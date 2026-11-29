@@ -333,8 +333,21 @@ export class LinearMemorySnapshots {
     return this.exports.memory instanceof WebAssembly.Memory ? this.exports.memory : null;
   }
 
+  /**
+   * Which ticks to keep, in place of every saveEvery-th one (the start is always kept): the match run keeps the newest canonical
+   * tick of a step and, between those, one tick in so many (OnlineMatchRun.keepTick). The rollbacks then go back to the newest
+   * kept tick before their tick and simulate forward from there, as with saveEvery.
+   */
+  keepTick: ((tick: number) => boolean) | null = null;
+
+  /** The newest kept tick (-1: the start), or null when nothing is kept. */
+  get newestKept(): number | null {
+    if (this.kept.length) return this.kept[this.kept.length - 1].tick;
+    return this.start ? -1 : null;
+  }
+
   save(tick: number): void {
-    if (tick >= 0 && tick % this.saveEvery !== 0) return;
+    if (tick >= 0 && !(this.keepTick ? this.keepTick(tick) : tick % this.saveEvery === 0)) return;
     const t0 = performance.now();
     if (tick < 0) this.saveStart();
     else this.saveKept(tick);

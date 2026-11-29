@@ -528,7 +528,7 @@ report.results = matches[0]?.results ?? null;
 report.perPage = logs.map((l) => ({
   page: l.page, name: l.name, phase: l.phase, where: l.where, seat: l.match?.seat, ticks: l.match?.ticks, ticksSimulated: l.match?.ticksSimulated,
   rollbacks: l.match?.rollbacks, maxRollbackDepth: l.match?.maxRollbackDepth, rollbackDepths: l.match?.rollbackDepths, frames: l.match?.frames,
-  beginMs: l.match?.beginMs, stats: l.match?.stats, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
+  beginMs: l.match?.beginMs, stats: l.match?.stats, cost: l.match?.cost, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
   resultsOnScreens: l.results,
 }));
 report.ok = report.failures.length === 0;

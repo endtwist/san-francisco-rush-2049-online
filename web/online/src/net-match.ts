@@ -27,7 +27,10 @@ export interface GameTimeline {
   readonly simulatedTick: number;
   /** Simulate exactly one tick, simulatedTick + 1, with these seat-indexed inputs and timeline events. */
   advance(inputs: TickInputs): void;
-  /** Restore the state from before `tick` (the state after tick - 1); simulatedTick becomes tick - 1. */
+  /**
+   * Restore the state from before `tick` (the state after tick - 1), or from an older tick when that one was not kept:
+   * simulatedTick becomes tick - 1 or less, and NetMatch simulates the ticks between again.
+   */
   rollbackTo(tick: number): void;
   /** The 64-bit state hash after `tick` (a tick the game simulated and still holds). */
   stateHash(tick: number): bigint;
@@ -57,6 +60,13 @@ export interface NetMatchOptions {
    * (long enough for the other peers to take its host, or its seat, for gone).
    */
   maxTicksPerStep?: number;
+  /**
+   * A step that reaches the session's target (the step whose last ticks the page shows, and so builds a frame for) simulates at
+   * most this many ticks (default: no limit). One that needs more stops two ticks short of the target, and the next step
+   * simulates those last two (and the ticks the clock added) with the frame: the re-simulation of a rollback and the frame's
+   * build fall in different host frames.
+   */
+  maxTicksWithFrame?: number;
 }
 
 export interface StepResult {
@@ -73,6 +83,11 @@ export class NetMatch {
   private readonly transport: DatagramSender;
   resyncs = 0;
   private readonly maxTicksPerStep: number;
+  private readonly maxTicksWithFrame: number;
+  /** The last tick the current (or last) step simulates to. */
+  stepEnd = -1;
+  /** Whether that is the session's target (not stopped short by maxTicksPerStep or maxTicksWithFrame). */
+  stepReachesTarget = true;
   /** Due hashes the game did not hold at the time (asked again at the next step). */
   hashesNotHeld = 0;
 
@@ -80,6 +95,7 @@ export class NetMatch {
     this.game = opts.game;
     this.transport = opts.transport;
     this.maxTicksPerStep = opts.maxTicksPerStep ?? Infinity;
+    this.maxTicksWithFrame = opts.maxTicksWithFrame ?? Infinity;
     this.session = new NetSession({
       match: matchInfoFromRequest(opts.request, opts.serverOffsetMs ?? 0),
       seat: opts.seat,
@@ -93,7 +109,11 @@ export class NetMatch {
     this.session.receive(seat, bytes, now);
   }
 
-  /** One host frame. */
+  /**
+   * One host frame. At most maxTicksPerStep ticks are simulated, the re-simulated ones of a rollback included: a rollback deeper
+   * than that is spread over several frames (the ticks between the restored state and the rollback's tick are canonical, so
+   * inputsFor gives their canonical records), and so is a catch-up.
+   */
   step(now: number): StepResult {
     const s = this.session;
     s.setLocalInput(this.game.readLocalPad(), now);
@@ -101,8 +121,13 @@ export class NetMatch {
     const rollback = s.takeRollback();
     if (rollback !== null && rollback <= this.game.simulatedTick) this.game.rollbackTo(rollback);
     let simulated = 0;
-    const target = Math.min(s.targetTick(now), this.game.simulatedTick + this.maxTicksPerStep);
-    for (let t = this.game.simulatedTick + 1; t <= target; t++) {
+    const from = this.game.simulatedTick;
+    const sessionTarget = s.targetTick(now);
+    let target = Math.min(sessionTarget, from + this.maxTicksPerStep);
+    if (target === sessionTarget && target - from > this.maxTicksWithFrame) target = sessionTarget - 2;
+    this.stepEnd = Math.max(from, target);
+    this.stepReachesTarget = target === sessionTarget;
+    for (let t = from + 1; t <= target; t++) {
       this.game.advance(s.inputsFor(t));
       simulated++;
     }

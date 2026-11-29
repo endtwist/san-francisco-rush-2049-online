@@ -46,6 +46,25 @@ export interface RollbackRecord {
   depth: number;
 }
 
+/** Where one step's time went (ms), and the ticks it simulated by kind (OnlineMatchRun.stepCost, reset at every step). */
+export interface StepCost {
+  /** Ticks simulated: all, the hash ticks among them (the C side hashes the whole state after each), the ones recording a frame. */
+  ticks: number;
+  hashTicks: number;
+  recordedTicks: number;
+  /** Time in gcb_match_advance: all ticks, the hash ticks, the recording ticks (their frame is built there), less the saves. */
+  tickMs: number;
+  hashTickMs: number;
+  recordedTickMs: number;
+  saves: number;
+  saveMs: number;
+  restoreMs: number;
+}
+
+export function emptyStepCost(): StepCost {
+  return { ticks: 0, hashTicks: 0, recordedTicks: 0, tickMs: 0, hashTickMs: 0, recordedTickMs: 0, saves: 0, saveMs: 0, restoreMs: 0 };
+}
+
 export interface OnlineMatchRunOptions {
   module: OnlineMatchModule;
   request: MatchRequest;
@@ -59,10 +78,16 @@ export interface OnlineMatchRunOptions {
   localPad: (run: OnlineMatchRun) => PackedInput;
   resources?: string;
   config?: Partial<ProtocolConfig>;
-  /** At most this many ticks per host frame (NetMatch maxTicksPerStep). */
+  /** At most this many ticks per host frame (NetMatch maxTicksPerStep), and per host frame that shows a new frame (maxTicksWithFrame). */
   maxTicksPerStep?: number;
-  /** Keep the state of every Nth tick (LinearMemorySnapshots saveEvery; default 5; the ring: LinearMemorySnapshots.ringFor). */
-  snapshotEvery?: number;
+  maxTicksWithFrame?: number;
+  /**
+   * Which ticks' states to keep for rollbacks. 'frontier' (default): the newest canonical tick a step simulates (a rollback is
+   * always to a tick after the newest canonical one, so the state there is the one it needs), and one tick in every
+   * rollbackWindow + 2 between those (a long run of right predictions, a catch-up); OnlineMatchRun.keepTick.
+   * A number N: every Nth tick (LinearMemorySnapshots saveEvery, the ring: LinearMemorySnapshots.ringFor).
+   */
+  snapshotEvery?: number | 'frontier';
 }
 
 /** The module's timeline, watched. */
@@ -79,16 +104,37 @@ class WatchedTimeline implements GameTimeline {
   }
   advance(inputs: TickInputs): void {
     if (inputs.tick <= this.run.debugTick) this.run.debugInputs[inputs.tick] = JSON.stringify(inputs);
-    this.run.recordFramesFor(inputs.tick);
+    const recorded = this.run.recordFramesFor(inputs.tick);
+    const snaps = this.run.snapshots;
+    const saveMs0 = snaps.saveMs, saves0 = snaps.saves;
+    const t0 = performance.now();
+    this.run.advancingCanonical = inputs.canonical;
     this.inner.advance(inputs);
+    const cost = this.run.stepCost;
+    const saveMs = snaps.saveMs - saveMs0;
+    const ms = performance.now() - t0 - saveMs;
+    cost.ticks++;
+    cost.tickMs += ms;
+    cost.saveMs += saveMs;
+    cost.saves += snaps.saves - saves0;
+    if (recorded) {
+      cost.recordedTicks++;
+      cost.recordedTickMs += ms;
+    }
+    if (inputs.tick % this.run.hashInterval === 0) {
+      cost.hashTicks++;
+      cost.hashTickMs += ms;
+    }
     this.run.afterTick(inputs.tick);
   }
   rollbackTo(tick: number): void {
     this.run.beforeRollback(tick, this.inner.simulatedTick);
+    const restoreMs0 = this.run.snapshots.restoreMs;
     this.inner.rollbackTo(tick);
-    // snapshots of every Nth tick: the game may be back further than tick - 1; the ticks between are canonical
-    // (a rollback is to the first tick whose canonical inputs differ from the prediction), so they run again here
-    while (this.inner.simulatedTick < tick - 1) this.advance(this.run.canonicalInputs(this.inner.simulatedTick + 1));
+    this.run.stepCost.restoreMs += this.run.snapshots.restoreMs - restoreMs0;
+    // the game is back at the newest kept tick before `tick`, which may be older than tick - 1: NetMatch simulates the ticks
+    // between again (canonical ones: a rollback is to the first tick whose canonical inputs differ from the prediction), within
+    // its ticks per step
   }
   hasStateHash(tick: number): boolean {
     return this.inner.hasStateHash(tick);
@@ -101,8 +147,12 @@ class WatchedTimeline implements GameTimeline {
   resetToStart(): void {
     this.run.beforeRollback(0, this.inner.simulatedTick);
     this.inner.resetToStart();
+    this.run.shownTick = -1;
   }
 }
+
+/** Kept ticks of the 'frontier' snapshots (each holds only the pages that changed after it: a few hundred KB). */
+const FRONTIER_RING = 24;
 
 export class OnlineMatchRun {
   /** The protocol session: made by startSession, once the machine is at its start (begin blocks the page for seconds). */
@@ -117,6 +167,10 @@ export class OnlineMatchRun {
   /** The results at overTick. */
   results: OnlineResults | null = null;
   ticksSimulated = 0;
+  /** Where the last step's time went. */
+  stepCost: StepCost = emptyStepCost();
+  /** The protocol's hash interval (the C side hashes the state after every tick that is a multiple of it). */
+  readonly hashInterval: number;
   /** This seat's controller port: the human seats take the ports in seat order (gcb_match_config_from_online). */
   readonly localPort: number;
   private readonly m: OnlineMatchModule;
@@ -133,9 +187,18 @@ export class OnlineMatchRun {
       .map((s) => s.seat)
       .sort((a, b) => a - b)
       .indexOf(opts.seat);
-    const every = opts.snapshotEvery ?? 5;
+    this.hashInterval = opts.config?.hashInterval ?? DEFAULT_CONFIG.hashInterval;
+    const every = opts.snapshotEvery ?? 'frontier';
     const window = opts.config?.rollbackWindow ?? DEFAULT_CONFIG.rollbackWindow;
-    this.snapshots = new LinearMemorySnapshots(this.m, LinearMemorySnapshots.ringFor(window, every), every);
+    this.keepSpacing = window + 2;
+    if (every === 'frontier') {
+      // frontier ticks come at every canonical batch (a few ticks apart), so the ring is longer than for every Nth tick: it
+      // still reaches FRONTIER_RING_TICKS back for a rollback below the canonical tick (a host change)
+      this.snapshots = new LinearMemorySnapshots(this.m, FRONTIER_RING);
+      this.snapshots.keepTick = (tick) => this.keepTick(tick);
+    } else {
+      this.snapshots = new LinearMemorySnapshots(this.m, LinearMemorySnapshots.ringFor(window, every), every);
+    }
     this.m.rushSnapshotImports = this.snapshots.imports();
     this.timeline = new WasmGameTimeline(this.m, () => opts.localPad(this));
     this.timeline.snapshots = this.snapshots;
@@ -163,6 +226,7 @@ export class OnlineMatchRun {
       serverOffsetMs: this.opts.serverOffsetMs,
       config: this.opts.config,
       maxTicksPerStep: this.opts.maxTicksPerStep,
+      maxTicksWithFrame: this.opts.maxTicksWithFrame,
     });
   }
 
@@ -196,8 +260,8 @@ export class OnlineMatchRun {
    * next frame; the game draws every other field): the frames of the ticks before them would never be shown.
    */
   step(now: number): StepResult {
-    this.stepNow = now;
     this.showFrom = null;   // known at the step's first tick: after the session took the datagrams that arrived
+    this.stepCost = emptyStepCost();
     try {
       return this.net.step(now);
     } finally {
@@ -206,21 +270,48 @@ export class OnlineMatchRun {
     }
   }
 
-  private stepNow = 0;
   private showFrom: number | null = null;
   private recording = true;
-  /** @internal WatchedTimeline: frames recorded only for the ticks that may be shown (the last two of the step's target) */
-  recordFramesFor(tick: number): void {
+  /** @internal The tick of the frame on screen: the last tick of the newest step that recorded one. */
+  shownTick = -1;
+  /**
+   * @internal WatchedTimeline: frames recorded only for the ticks that may be shown: the last two of the step's end. A step that
+   * stops short of the session's target (a rollback or a catch-up spread over several frames, NetMatch maxTicksPerStep and
+   * maxTicksWithFrame) records none, so the frame on screen stays and the frame's build falls in the step that reaches the
+   * target; except in a long catch-up, where the screen is a whole step or more behind the step's end and moves on with it.
+   */
+  recordFramesFor(tick: number): boolean {
     if (this.showFrom === null) {
-      const s = this.net.session;
-      const cap = this.timeline.simulatedTick + (this.opts.maxTicksPerStep ?? Infinity);
-      this.showFrom = Math.min(s.currentTick(this.stepNow), s.log.last + s.cfg.rollbackWindow, cap) - 1;
+      const end = this.net.stepEnd;
+      const show = end >= this.shownTick && (this.net.stepReachesTarget || end - this.shownTick >= (this.opts.maxTicksPerStep ?? Infinity));
+      this.showFrom = show ? end - 1 : Infinity;
+      if (show) this.shownTick = end;
     }
     const on = tick >= this.showFrom;
     if (on !== this.recording) {
       this.m._gcb_web_frame_recording(on ? 1 : 0);
       this.recording = on;
     }
+    return on;
+  }
+
+  /** @internal WatchedTimeline: whether the tick being simulated is canonical (for keepTick, which the save calls in it). */
+  advancingCanonical = false;
+  /** 'frontier' snapshots: keep at least one tick in this many. */
+  private readonly keepSpacing: number;
+
+  /**
+   * 'frontier' snapshots: whether to keep the state after `tick`, which the game has just simulated. A rollback is to the first
+   * tick whose canonical inputs differ from what was simulated, always after the newest canonical tick at the time; so the
+   * state after the newest canonical tick serves every rollback until the next canonical tick arrives, and the predicted ticks
+   * after it are never needed (their states are what a rollback throws away). Between those, one tick in keepSpacing is kept,
+   * so a rollback never simulates more than keepSpacing ticks again before its own tick (a long run of right predictions, a
+   * catch-up that stops short of the newest canonical tick).
+   */
+  keepTick(tick: number): boolean {
+    const newest = this.snapshots.newestKept;
+    if (newest === null || tick - newest >= this.keepSpacing) return true;
+    return this.advancingCanonical && !!this.netMatch && tick >= this.netMatch.session.log.last;
   }
 
   /** The race is over at a canonical tick: its results are final. */
@@ -231,13 +322,6 @@ export class OnlineMatchRun {
   /** The drone pilot's stick for this seat's car (a test driver). */
   autopilotStick(): number {
     return this.localPort >= 0 ? this.m._gcb_web_autopilot_stick(this.localPort) : 0;
-  }
-
-  /** @internal WatchedTimeline: the inputs of a canonical tick (its record in the protocol's log). */
-  canonicalInputs(tick: number): TickInputs {
-    const rec = this.net.session.log.get(tick);
-    if (!rec) throw new Error(`tick ${tick} is not canonical yet`);
-    return { tick, inputs: rec.inputs, events: rec.events, canonical: true } as TickInputs;
   }
 
   /** Digests of the snapshot ranges in 4 KB blocks after the hash ticks up to `debugTick`: where two peers differ. */

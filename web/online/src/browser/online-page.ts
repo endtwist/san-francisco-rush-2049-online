@@ -24,7 +24,7 @@ import { iceServers } from '../turn.js';
 import { LinkConditioner } from '../link-conditioner.js';
 import { WasmScreensPort, type ScreensModuleExports } from '../wasm-screens-port.js';
 import { encodeMatch } from '../state-layout.js';
-import { OnlineMatchRun, type OnlineMatchModule } from '../online-match-run.js';
+import { OnlineMatchRun, emptyStepCost, type OnlineMatchModule, type StepCost } from '../online-match-run.js';
 import type { DatagramSender } from '../net-match.js';
 import type { OnlineResults } from '../online-types.js';
 import { LocalPad, autopilotPad } from './local-pad.js';
@@ -120,6 +120,8 @@ interface MatchLog {
   /** How late after tick 0 (the lobby's startAt) this peer started its session. */
   lateMs: number;
   stats: Record<string, number>;
+  /** Where the display frames' work went (MatchInstance.cost), and the ticks per frame. */
+  cost?: Record<string, Record<string, number>>;
 }
 
 interface MemoryReport {
@@ -268,6 +270,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     private readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, drawMs: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0 };
     /** The work of each display frame (step + draw, ms) in 0.25 ms buckets up to 100 ms (the last bucket takes the rest): its p50 / p95 / p99. */
     private readonly frameWork = new Uint32Array(401);
+    /** Where the display frames' work went: summed over every frame, and over the frames of more than 16.7 ms (one 60 Hz frame). */
+    private readonly cost = { all: { frames: 0, stepMs: 0, drawMs: 0, ...emptyStepCost() }, heavy: { frames: 0, stepMs: 0, drawMs: 0, ...emptyStepCost() } };
+    /** Ticks simulated per display frame (0..40, the last bucket takes the rest). */
+    private readonly ticksPerFrame = new Uint32Array(41);
     /**
      * Wall-clock freezes: the longest time without a new canonical tick (what a player at full speed would see stall, less the
      * rollback window it may predict ahead), and without a new simulated tick (what this page showed).
@@ -385,8 +391,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         transport: sender,
         serverOffsetMs: host.localMinusServerMs,
         localPad: (run) => (autopilot ? autopilotPad(run.autopilotStick()) : pad.read()),
-        snapshotEvery: Number(settings.RUSH_SNAPSHOT_EVERY || 5),
-        maxTicksPerStep: Number(settings.RUSH_MAX_TICKS_PER_FRAME || 24),
+        snapshotEvery: settings.RUSH_SNAPSHOT_EVERY ? Number(settings.RUSH_SNAPSHOT_EVERY) : 'frontier',
+        maxTicksPerStep: Number(settings.RUSH_MAX_TICKS_PER_FRAME || 8),
+        maxTicksWithFrame: Number(settings.RUSH_MAX_TICKS_WITH_FRAME || 4),
         // the star has no links between peers, so the peers cannot agree on a new host among themselves (two of them that each
         // claimed it once split the match): the lobby is the arbiter. A peer reports a silent host (host-lost), the lobby moves
         // the host term on a majority of reports and signals it to everyone, and the star re-forms around the new host.
@@ -458,6 +465,13 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         const drawMs = performance.now() - d0;
         this.timing.drawMs += drawMs;
         this.frameWork[Math.min(400, Math.floor((stepMs + drawMs) * 4))]++;
+        this.ticksPerFrame[Math.min(40, r.simulated)]++;
+        for (const sum of stepMs + drawMs > 1000 / 60 ? [this.cost.all, this.cost.heavy] : [this.cost.all]) {
+          sum.frames++;
+          sum.stepMs += stepMs;
+          sum.drawMs += drawMs;
+          for (const [k, v] of Object.entries(run.stepCost) as [keyof StepCost, number][]) sum[k] += v;
+        }
         this.frames++;
         if (wantHash) this.log.pixelHashes[String(run.timeline.simulatedTick)] = pixels >>> 0;
         app.audioPump(m);
@@ -576,6 +590,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.term = run.net.session.epoch;
       this.log.events = run.net.session.log.allEvents();
       this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
+      this.log.cost = { all: { ...this.cost.all }, heavy: { ...this.cost.heavy }, ticksPerFrame: Object.fromEntries([...this.ticksPerFrame].map((n, i) => [String(i), n]).filter(([, n]) => n)) };
     }
 
     private viewCounts(): Record<string, number> {
