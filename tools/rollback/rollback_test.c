@@ -89,6 +89,7 @@ typedef struct Options {
     long dump_from;
     const char *view_state_out;                   /* --view-state-out DIR: the view state (gcb_view_state_regions) before every reference field */
     const char *view_state_in;                    /* --view-state-in DIR: that state, from another run, put in before every reference field */
+    int circuit_race;                             /* --circuit-race R: a circuit series' race (the direct start) */
     int venue_given;                              /* --venue was given (else --mode picks its first venue) */
     int scramble_handles;                         /* --scramble-handles random | unvoiced (sound_handles_scramble) */
     int trace_seat;                               /* --trace-seat S: the seat's car every 60 reference fields (TRACE lines) */
@@ -398,6 +399,7 @@ static int parse(int argc, char **argv, Options *o)
             if (o->mode == -2) return -1;
         }
         else if (!strcmp(a, "--circuit")) o->circuit = atoi(v);
+        else if (!strcmp(a, "--circuit-race")) o->circuit_race = atoi(v);
         else if (!strcmp(a, "--laps")) o->laps = atoi(v);
         else if (!strcmp(a, "--battle-win")) o->battle_win = atoi(v);
         else if (!strcmp(a, "--points")) o->points = atoi(v);
@@ -533,6 +535,7 @@ int main(int argc, char **argv)
         config.humans = o->players;
         if (config.cars == 0) config.cars = config.mode == GCB_MODE_RACE || config.mode == GCB_MODE_CIRCUIT ? (o->players > 6 ? o->players : 6) : o->players;
         config.circuit = o->circuit;
+        config.circuit_race = o->circuit_race;
         config.laps = o->laps;
         config.ai_level = config.catch_up = -1;
         config.battle_win = o->battle_win; config.points = o->points; config.minutes = o->minutes;
