@@ -5515,3 +5515,6 @@ rootattr horn_last_time | seats=16
 #   (4 x 4; a larger match indexes it 16 x 16, battle_score_cell)
 rootattr los | seats=64
 rootattr score_grid | seats=256
+#   battle pools (24 in the original): projectiles and their effect objects, for 16 players' weapons (battle_init: 96 in a larger match)
+rootattr weapon_recs | seats=96
+rootattr fx_nodes | seats=96

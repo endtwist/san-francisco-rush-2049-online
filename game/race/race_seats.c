@@ -301,3 +301,12 @@ s32 results_grid_count(s32 count, s32 axis)
         return count;
     return count - first < RESULTS_PAGE_PLAYERS ? count - first : RESULTS_PAGE_PLAYERS;
 }
+
+/* NEW content (not in the original): the arena starts of seats 4 .. 15, beside the original's four start records: the three seats sharing a
+ * record stand 12, -12 and 24 units to its side (a car is about 8 wide). */
+static const f32 arena_side_offsets[RACE_SEATS / ORIGINAL_PORTS] = { 0.0f, 12.0f, -12.0f, 24.0f };
+
+f32 arena_seat_side_offset(s32 slot)
+{
+    return arena_side_offsets[array_idx(slot / ORIGINAL_PORTS, RACE_SEATS / ORIGINAL_PORTS)];
+}

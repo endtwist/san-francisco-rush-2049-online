@@ -1489,13 +1489,13 @@ s16 team_frame[5];
 s16 icon_frame[5];
 u32 fx_res[10];
 u32 hud_res[7];
-WeaponRec weapon_recs[24];
+WeaponRec weapon_recs[96];
 WeaponPool weapon_pool;
 DecalNode decal_nodes[24];
 DecalPool decal_pool;
 Casing casings[30];
 CasingPool casing_pool;
-FxNode fx_nodes[24];
+FxNode fx_nodes[96];
 u32 car_select_ghost_rows;
 u8 *car_select_row_names[9];
 CarSelectScreen car_select_screens[4];
@@ -63781,13 +63781,13 @@ const LayoutRoot layout_roots[] = {
     { "icon_frame", (void *)icon_frame, 0x80399B08u, 5, 2, 2, -1, 2, 2 },
     { "fx_res", (void *)fx_res, 0x80399B18u, 10, 4, 4, -1, 5, 4 },
     { "hud_res", (void *)hud_res, 0x80399B40u, 7, 4, 4, -1, 5, 4 },
-    { "weapon_recs", (void *)weapon_recs, 0x80399B60u, 24, 104, sizeof(WeaponRec), 763, 0, 0 },
+    { "weapon_recs", (void *)weapon_recs, 0x80399B60u, 24, 104, sizeof(WeaponRec), 763, 0, 0, 96 },
     { "weapon_pool", (void *)&weapon_pool, 0x8039A520u, 1, 24, sizeof(WeaponPool), 764, 0, 0 },
     { "decal_nodes", (void *)decal_nodes, 0x8039A538u, 24, 8, sizeof(DecalNode), 771, 0, 0 },
     { "decal_pool", (void *)&decal_pool, 0x8039A5F8u, 1, 24, sizeof(DecalPool), 772, 0, 0 },
     { "casings", (void *)casings, 0x8039A610u, 30, 72, sizeof(Casing), 773, 0, 0 },
     { "casing_pool", (void *)&casing_pool, 0x8039AE80u, 1, 24, sizeof(CasingPool), 774, 0, 0 },
-    { "fx_nodes", (void *)fx_nodes, 0x8039AE98u, 24, 60, sizeof(FxNode), 765, 0, 0 },
+    { "fx_nodes", (void *)fx_nodes, 0x8039AE98u, 24, 60, sizeof(FxNode), 765, 0, 0, 96 },
     { "car_select_ghost_rows", (void *)&car_select_ghost_rows, 0x803AF980u, 1, 4, 4, -1, 5, 4 },
     { "car_select_row_names", (void *)car_select_row_names, 0x803AF984u, 9, 4, sizeof(void *), -1, 10, 4 },
     { "car_select_screens", (void *)car_select_screens, 0x803AF9A8u, 4, 2816, sizeof(CarSelectScreen), 735, 0, 0 },

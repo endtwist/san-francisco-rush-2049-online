@@ -443,7 +443,7 @@ static void out(const char *fmt, ...)
 }
 
 
-/* the 16-seat check (--seats): one line with the race's cars, "SEATS name field=.. cars=.. humans=.. views=.. car=slot:kind:laps:place:locked:distance:clock:x:z ..."
+/* the 16-seat check (--seats): one line with the race's cars, "SEATS name field=.. cars=.. humans=.. views=.. car=slot:kind:laps:place:locked:distance:clock:x:z:speed ..."
  * (kind 1 drone, 2 human), every 600 fields and at the end */
 /* --seat-setups: each remote seat (past the local views) hands over its own choices, as the host's seat table would: car body seat % 13, the
  * first option of each part, paint seat % 4, the original's wheels, gearbox automatic, the name "SEAT n" */
@@ -475,8 +475,8 @@ static void seats_report(u32 field)
     for (int i = 0; i < num_cars && i < RACE_SEATS && n < (int)sizeof line - 64; i++) {
         const Car *car = &cars[i];
         const CarData *rec = &game_car[car->slot];
-        n += snprintf(line + n, sizeof line - n, " %d:%d:%d:%d:%d:%.0f:%.0f:%.0f:%.0f", car->slot, cars[car->slot].kind, cars[car->slot].laps,
-                      rec->place, rec->place_locked, rec->distance, cars[car->slot].clock, rec->pos[0], rec->pos[2]);
+        n += snprintf(line + n, sizeof line - n, " %d:%d:%d:%d:%d:%.0f:%.0f:%.0f:%.0f:%.0f", car->slot, cars[car->slot].kind, cars[car->slot].laps,
+                      rec->place, rec->place_locked, rec->distance, cars[car->slot].clock, rec->pos[0], rec->pos[2], cars[car->slot].magvel);
     }
     out("%s\n", line);
 }

@@ -106,6 +106,10 @@ s32 grid_row_arena(s32 slot);              /* the arena row of car slot `slot` *
 int grid_row_is_race_seat(s32 row);        /* a race grid row of a seat past 6 */
 const struct grid_ofs_t *grid_row(s32 row);
 
+/* The battle and stunt start of a seat past four (car_place_on_path): the original has four start records (checkpoints 0 .. 3, one per player);
+ * seat s takes the record of s % 4 and stands beside it, this many units along the record's right axis (NEW content, race_seats.c). */
+f32 arena_seat_side_offset(s32 slot);
+
 /* The AI round-robin (sim_step.c): row = the AI car count, entry k = the AI cars updated in the k-th tick of a cycle, -1 ends the row. The
  * original's ai_schedule has rows 0 .. 6 (at most 3 a tick: 3, 2+2, 3+2, 3+3); rows of 7 .. 16 AI cars, in a match of more than six
  * cars, are new content following that rule (the original's table has more rows; a race of six cars reads them as before). */

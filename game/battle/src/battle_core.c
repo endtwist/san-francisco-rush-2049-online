@@ -294,14 +294,19 @@ void battle_lock_release(s32 player)
 
 /* Battle / HUD module init: the pools (projectiles 24 x 0x68, decals 24 x 8, effect objects 24 x 0x3C, casings 30 x 0x48), the resource handles from the name tables,
  * the sprite ids, the four shield bubble handles -1, then the particle and trail pools. */
+#define BATTLE_SEAT_POOL_RECORDS 96
+
 void battle_init(void)
 {
     s32 i;
 
     wall_decal_sprite = 0;
-    pp_pool_header_init(POOL_HDR(weapon_pool), (u8 *)weapon_recs, 0x68, 0x18, 0, sizeof(WeaponRec));
+    /* a larger match (race_seats.h): 16 players' projectiles and effects, 96 records each (the grown tables; the original's 24 keep their N64 home) */
+    s32 pool_records = race_car_limit() > ORIGINAL_RACE_CARS ? BATTLE_SEAT_POOL_RECORDS : 0x18;
+
+    pp_pool_header_init(POOL_HDR(weapon_pool), (u8 *)weapon_recs, 0x68, pool_records, 0, sizeof(WeaponRec));
     pp_pool_header_init(POOL_HDR(decal_pool), (u8 *)decal_nodes, 8, 0x18, 0, sizeof(DecalNode));
-    pp_pool_header_init(POOL_HDR(fx_pool), (u8 *)fx_nodes, 0x3C, 0x18, 0, sizeof(FxNode));
+    pp_pool_header_init(POOL_HDR(fx_pool), (u8 *)fx_nodes, 0x3C, pool_records, 0, sizeof(FxNode));
     pp_pool_header_init(POOL_HDR(casing_pool), (u8 *)casings, 0x48, 0x1E, 0, sizeof(Casing));
     for (i = 0; i < 10; i++)
         fx_res[i] = (u32)pp_res_record_find_by_name((const u8 *)fx_res_names[i], 0, resource_bank(), 0);
