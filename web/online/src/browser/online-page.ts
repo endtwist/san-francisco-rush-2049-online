@@ -410,6 +410,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         },
       });
       this.run.debugTick = Number(settings.RUSH_DEBUG_DIGEST_TICK ?? -1);
+      this.run.debugStacks = settings.RUSH_DEBUG_STACKS === '1';
       // the forced-desync test: one hashed byte of this peer's state flipped at this tick
       if (settings.RUSH_TEST_DESYNC_TICK) this.run.corruptAfterTick = Number(settings.RUSH_TEST_DESYNC_TICK);
       const debugRun = this.run;

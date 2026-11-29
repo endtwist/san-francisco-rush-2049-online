@@ -42,7 +42,7 @@ export interface OnlineMatchModule extends MatchModuleExports {
    *  stacks: [start, end) u32 pairs; the count), what the byte at an address is (text at outPtr, its length). Absent in an older
    *  module: the records name addresses only. */
   _gcb_web_live_hash?(outPtr: number): void;
-  _gcb_web_hash_holes?(outPtr: number, max: number): number;
+  _gcb_web_hash_holes?(outPtr: number, max: number, stacks: number): number;
   _gcb_web_describe_address?(address: number, outPtr: number, max: number): number;
 }
 
@@ -359,16 +359,19 @@ export class OnlineMatchRun {
   private debugFirst: number | null = null;
   /** The inputs of the last simulation of every tick up to debugTick. */
   readonly debugInputs: Record<number, string> = {};
+  /** Debugging: the digests and the image keep the fiber stacks' live frames (the hash leaves the stacks out). */
+  debugStacks = false;
   /** The hashed bytes of the state after debugTick (its last simulation): the snapshot's bytes with the hash's holes zeroed. */
   debugImage: { lo: number; bytes: Uint8Array } | null = null;
 
   /** What the sim hash leaves out now ([start, end), web_hash_holes: the view state's regions and the fiber stacks). */
-  hashHoles(): [number, number][] {
+  hashHoles(stacks = true): [number, number][] {
     const holes: [number, number][] = [];
     if (!this.m._gcb_web_hash_holes) return holes;
-    let n = this.m._gcb_web_hash_holes(0, 0);
+    const withStacks = stacks ? 1 : 0;
+    let n = this.m._gcb_web_hash_holes(0, 0, withStacks);
     const p = this.m._malloc(Math.max(n, 1) * 8);
-    n = Math.min(n, this.m._gcb_web_hash_holes(p, n));
+    n = Math.min(n, this.m._gcb_web_hash_holes(p, n, withStacks));
     const words = new Uint32Array(this.m.memory.buffer, p, n * 2);
     for (let i = 0; i < n; i++) holes.push([words[2 * i], words[2 * i + 1]]);
     this.m._free(p);
@@ -382,7 +385,7 @@ export class OnlineMatchRun {
     const mem = new Uint8Array(this.m.memory.buffer);
     const bytes = new Uint8Array(hi - lo);
     for (const [s, e] of ranges) bytes.set(mem.subarray(s, e), s - lo);
-    for (const [s, e] of this.hashHoles()) if (e > lo && s < hi) bytes.fill(0, Math.max(s, lo) - lo, Math.min(e, hi) - lo);
+    for (const [s, e] of this.hashHoles(!this.debugStacks)) if (e > lo && s < hi) bytes.fill(0, Math.max(s, lo) - lo, Math.min(e, hi) - lo);
     return { lo, bytes };
   }
 

@@ -100,10 +100,10 @@ static uint64_t hash_final(const LaneHash *h)
  *   the view state (gcb_view_state_regions): this machine's own views, which differ between peers on different view seats;
  *   every fiber stack, whole (kernel_fiber_stacks [base, high)): the frames of a suspended thread, in its stack and its Asyncify buffer,
  *   hold the locals of the view passes that ran on it (natively too, rb_snapshot.c hashes no fiber stack). A snapshot keeps both. */
-static int hash_holes(HashHole *out, int max)
+static int hash_holes(HashHole *out, int max, int stacks)
 {
     int nview = gcb_view_state_regions ? gcb_view_state_regions(NULL, 0) : 0;
-    int nstacks = kernel_fiber_stacks(NULL, 0);
+    int nstacks = stacks ? kernel_fiber_stacks(NULL, 0) : 0;
     int total = (nview > 0 ? nview : 0) + (nstacks > 0 ? nstacks : 0);
     if (total > max) return total;
     int n = 0;
@@ -130,9 +130,9 @@ static uint64_t ops_hash(void *user)
     int n = gcb_web_snapshot_ranges((unsigned)(uintptr_t)ranges, HASH_MAX_RANGES);
     if (n > HASH_MAX_RANGES) region_overflow("the snapshot's ranges (hash)", n, HASH_MAX_RANGES);
     /* the holes, as many as there are (sized from their count; on the C stack, never in a snapshot) */
-    int room = hash_holes(NULL, 0);
+    int room = hash_holes(NULL, 0, 1);
     HashHole holes[room > 0 ? room : 1];
-    int nholes = hash_holes(holes, room);
+    int nholes = hash_holes(holes, room, 1);
     if (nholes > room) region_overflow("the hash's holes", nholes, room);
     LaneHash h = { { FNV_OFFSET, FNV_OFFSET ^ 1, FNV_OFFSET ^ 2, FNV_OFFSET ^ 3 }, 0 };
     for (int i = 0; i < n; i++) {
@@ -317,13 +317,14 @@ EMSCRIPTEN_KEEPALIVE int gcb_web_snapshot_ranges(unsigned out_address, int max)
  * flips is hashed */
 EMSCRIPTEN_KEEPALIVE void web_match_live_hash(unsigned out) { *(uint64_t *)(uintptr_t)out = ops_hash(NULL); }
 
-/* what the sim hash leaves out now (hash_holes: the view state, the fiber stacks) as [start, end) u32 pairs at out, at most max; returns the
- * count (may exceed max). A desync's page compare leaves them out, as the hash does. */
-EMSCRIPTEN_KEEPALIVE int web_hash_holes(unsigned out, int max)
+/* what the sim hash leaves out now (hash_holes: the view state, and with stacks 1 the fiber stacks) as [start, end) u32 pairs at out, at
+ * most max; returns the count (may exceed max). A desync's page compare leaves them out, as the hash does; a debugging compare of the
+ * stacks' live frames asks without the stacks. */
+EMSCRIPTEN_KEEPALIVE int web_hash_holes(unsigned out, int max, int stacks)
 {
-    int room = hash_holes(NULL, 0);
+    int room = hash_holes(NULL, 0, stacks);
     HashHole holes[room > 0 ? room : 1];
-    int n = hash_holes(holes, room);
+    int n = hash_holes(holes, room, stacks);
     uint32_t *o = (uint32_t *)(uintptr_t)out;
     for (int i = 0; i < n && i < max; i++) {
         o[2 * i] = (uint32_t)holes[i].lo;
@@ -363,6 +364,22 @@ EMSCRIPTEN_KEEPALIVE int web_describe_address(unsigned address, unsigned out, in
     ProgramZoneInfo sim;
     program_heap_zone_info(PROGRAM_ZONE_SIM, &sim);
     int n;
+    {   /* a game thread's fiber stack: the lower half its Asyncify buffer (the saved frames, up to the used end), the upper half its C stack */
+        const void *base;
+        size_t bytes;
+        const char *thread = kernel_fiber_stack_owner(p, &base, &bytes);
+        if (thread) {
+            uintptr_t dead[128][2];
+            int nd = fiber_emscripten_dead_ranges(dead, 128);
+            const char *part = "live";
+            for (int i = 0; i < nd && i < 128; i++)
+                if ((uintptr_t)p >= dead[i][0] && (uintptr_t)p < dead[i][1]) part = "dead";
+            uintptr_t off = (uintptr_t)p - (uintptr_t)base;
+            if (off < bytes / 2) n = snprintf(o, cap, "fiber stack of %s: Asyncify buffer +0x%lx (%s)", thread, (unsigned long)off, part);
+            else n = snprintf(o, cap, "fiber stack of %s: C stack, 0x%lx below its top (%s)", thread, (unsigned long)(bytes - off), part);
+            return n < 0 ? 0 : (int)((size_t)n < cap ? (size_t)n : cap - 1);
+        }
+    }
     if (p >= sim.base && p < sim.top) {
         const HeapRecordEntry *r = heap_record_containing(p);
         unsigned zoff = (unsigned)(p - sim.base);

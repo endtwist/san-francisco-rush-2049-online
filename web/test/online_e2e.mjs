@@ -80,6 +80,7 @@ for (let i = 0; i < N; i++) {
     RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: '1', RUSH_AUDIO_CAPTURE: '1', RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
+    ...(args['debug-stacks'] ? { RUSH_DEBUG_STACKS: '1' } : {}),   // --debug-stacks 1: the compare keeps the fiber stacks' live frames
     ...(i === desyncPage ? { RUSH_TEST_DESYNC_TICK: String(desyncAt) } : {}),
   });
   await page.goto(webUrl + '?' + q.toString());
@@ -439,7 +440,8 @@ if (debugTick && pages.length > 1) {
     report.debugStartDiffBlocks = d.slice(0, 200);
     say(`at the start: ${d.length} blocks differ: ${d.slice(0, 30).map((x) => '0x' + x.toString(16)).join(' ')}`);
   }
-  const firstTick = report.debugFirstDifferentTick ?? Number(debugTick);
+  // the blocks of the first tick that differs, or with --debug-stacks those of --debug-tick (its hashed bytes are kept to name them)
+  const firstTick = args['debug-stacks'] ? Number(debugTick) : report.debugFirstDifferentTick ?? Number(debugTick);
   const blocks = await Promise.all(debugPair.map((i) => pages[i]).map((p) => p.page.evaluate((t) => window.rushOnline.debugBlocks && window.rushOnline.debugBlocks(t), firstTick).catch(() => null)));
   say(`blocks at tick ${firstTick}:`);
   if (blocks[0] && blocks[1]) {

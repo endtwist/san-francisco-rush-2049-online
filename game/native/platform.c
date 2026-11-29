@@ -882,8 +882,23 @@ int kernel_fiber_stacks(KernelStackRange *out, int max)
     return n;
 }
 void kernel_host_region(const void **p, size_t *n) { *p = &g_main_host; *n = sizeof g_main_host; }
+/* the thread whose fiber stack holds p ("T<id>(pri <priority>)"), the stack's base and its bytes; NULL: none (a host's debugging query) */
+const char *kernel_fiber_stack_owner(const void *p, const void **base, size_t *bytes)
+{
+    const unsigned char *a = p;
+    for (int i = 0; i < g_nall; i++) {
+        OSThread *t = g_all[i];
+        HostT *h = t->host;
+        if (!h || !h->stack || a < h->stack || a >= h->stack + FIBER_STACK_BYTES) continue;
+        *base = h->stack;
+        *bytes = FIBER_STACK_BYTES;
+        return kernel_thread_name(t);
+    }
+    return NULL;
+}
 #else
 void kernel_host_region(const void **p, size_t *n) { *p = NULL; *n = 0; }
+const char *kernel_fiber_stack_owner(const void *p, const void **base, size_t *bytes) { (void)p; (void)base; (void)bytes; return NULL; }
 void kernel_host_yield(void) {}
 int kernel_host_resume(void) { return -1; }
 int kernel_host_waiting(void) { return 0; }

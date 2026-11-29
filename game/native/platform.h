@@ -121,6 +121,7 @@ int kernel_host_waiting(void);              /* 1 while a game thread waits in ke
  * Returns the count, which may exceed max. */
 typedef struct KernelStackRange { const void *base, *low, *high; } KernelStackRange;
 int kernel_fiber_stacks(KernelStackRange *out, int max);
+const char *kernel_fiber_stack_owner(const void *p, const void **base, size_t *bytes);   /* debugging: the thread whose fiber stack holds p */
 /* the host's own context record (fiber mode: where the host's stack pointer is saved while the machine runs): host state, not machine
  * state, so a snapshot leaves it out (the threaded build: an empty region) */
 void kernel_host_region(const void **p, size_t *n);

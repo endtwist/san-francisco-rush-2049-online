@@ -23,5 +23,5 @@ Module['_gcb_web_autopilot_stick'] = (port) => Module['_web_autopilot_stick'](po
 Module['_gcb_web_frame_recording'] = (on) => Module['_web_match_frame_recording'](on);
 // desync diagnosis (web_match.c): the live sim hash, what the hash leaves out, what a byte of the state is
 Module['_gcb_web_live_hash'] = (out) => Module['_web_match_live_hash'](out >>> 0);
-Module['_gcb_web_hash_holes'] = (out, max) => Module['_web_hash_holes'](out >>> 0, max);
+Module['_gcb_web_hash_holes'] = (out, max, stacks) => Module['_web_hash_holes'](out >>> 0, max, stacks);
 Module['_gcb_web_describe_address'] = (address, out, max) => Module['_web_describe_address'](address >>> 0, out >>> 0, max);
