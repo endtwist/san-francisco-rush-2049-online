@@ -68,6 +68,11 @@ int gfx_origin_of(const void *p, u32 *word);
  * roots, the plain byte runs of the loaders and the thunks, the resources' byte objects and the frame's output blocks (gfx_frame_bytes). The
  * HLE renderer's frame record and the runner's frame dump read pages through it. */
 void gfx_page_read(u32 phys, u8 *dst, u32 n);
+/* A pass that reads many pages of a state that does not change meanwhile (the HLE renderer's frame record or build) brackets them with these:
+ * begin indexes the state's roots, records, heap headers and byte runs by page, so each page read walks only those that reach it (the same
+ * bytes); end drops the index. begin returns -1 when it could not index (the reads then walk everything). */
+int gfx_page_index_begin(void);
+void gfx_page_index_end(void);
 void gfx_resource_bytes(u32 phys, u8 *dst, u32 n);
 void *gfx_object_at(u32 word);
 

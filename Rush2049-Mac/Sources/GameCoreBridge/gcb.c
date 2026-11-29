@@ -309,7 +309,9 @@ static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
     uint32_t task = gfx_rsp_task_word(sc_task);   /* the OSTask of the frame's record as the RSP addresses it: the renderer reads the task there */
     view_scope_enter();
     pthread_mutex_lock(&g_bm);
+    (void)gfx_page_index_begin();   /* the state does not change while the frame's pages are read */
     hle_boot_record(task);   /* on this thread: the state is the boot thread's */
+    gfx_page_index_end();
     g_boot_task = task; g_boot_gfx++;
     pthread_mutex_unlock(&g_bm);
     view_scope_leave();

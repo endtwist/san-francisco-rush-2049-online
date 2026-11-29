@@ -36,6 +36,9 @@ uint32_t gfx_rsp_task_word(const struct OSScTask *task);
 void gfx_frame_bytes(uint32_t phys, uint8_t *dst, uint32_t n);
 /* the original's bytes of physical [phys, phys + n) composed from the typed state (game/native/records.c; gbi.h): the renderer's page source */
 void gfx_page_read(uint32_t phys, uint8_t *dst, uint32_t n);
+/* the page index of a pass of page reads (gbi.h): begin before them, end after */
+int gfx_page_index_begin(void);
+void gfx_page_index_end(void);
 int app_num_cars(void);                          /* cars in the race, 0..16 */
 int app_player_car(void);                        /* car index of the first local player */
 int app_player_car_of(int player);

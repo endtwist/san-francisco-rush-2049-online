@@ -64,29 +64,201 @@ static void raw_outside_heaps(u8 *dst, u32 phys, const u8 *run, u32 base, u32 lo
 }
 
 /* the header records of a heap (the Heap header at its origin, a Block header in front of every payload): their bytes are the arena's (heap_sync
- * writes them there) over any root that lies in the heap region, as the serializer's header objects claim their bytes over the roots */
-static void heap_headers(u8 *dst, u32 phys, u32 n)
+ * writes them there) over any root that lies in the heap region, as the serializer's header objects claim their bytes over the roots.
+ * b == NULL: the Heap header itself. */
+static void heap_header_overlay(const Heap *h, const Block *b, u8 *dst, u32 phys, u32 n)
 {
-    const Heap *h;
     u8 tmp[64];
-    for (unsigned i = 0; (h = heap_nth(i)) != NULL; i++) {
-        u32 hlo = PHYS(h->origin), hn = heap_end_pos(h), hb = layout_structs[SID_Heap].n64_size < sizeof tmp ? layout_structs[SID_Heap].n64_size : (u32)sizeof tmp;
-        if (hlo >= phys + n || hlo + hn <= phys) continue;
+    u32 hlo = PHYS(h->origin), hn = heap_end_pos(h), hb = layout_structs[SID_Heap].n64_size < sizeof tmp ? layout_structs[SID_Heap].n64_size : (u32)sizeof tmp;
+    if (hlo >= phys + n || hlo + hn <= phys) return;
+    if (!b) {
         if (hb <= hn) { heap_read_view(heap_place((Heap *)h, 0), tmp, hb); overlay_bytes(dst, phys, n, tmp, hlo, hb); }
-        for (const Block *b = h->first; b != NULL; b = b->next) {
-            if (hlo + b->pos >= phys + n || hlo + b->pos + HEAP_HEADER_BYTES <= phys || b->pos + HEAP_HEADER_BYTES > hn) continue;
-            heap_read_view(heap_place((Heap *)h, b->pos), tmp, HEAP_HEADER_BYTES);
-            overlay_bytes(dst, phys, n, tmp, hlo + b->pos, HEAP_HEADER_BYTES);
-        }
+        return;
     }
+    if (hlo + b->pos >= phys + n || hlo + b->pos + HEAP_HEADER_BYTES <= phys || b->pos + HEAP_HEADER_BYTES > hn) return;
+    heap_read_view(heap_place((Heap *)h, b->pos), tmp, HEAP_HEADER_BYTES);
+    overlay_bytes(dst, phys, n, tmp, hlo + b->pos, HEAP_HEADER_BYTES);
+}
+
+/* the scratch of one page read: the record codec's element or a record's bytes */
+typedef struct { u8 *tmp; size_t size; } Scratch;
+static u8 *scratch(Scratch *s, size_t n)
+{
+    if (s->size < n) { s->size = n; s->tmp = realloc(s->tmp, n); }
+    return s->tmp;
+}
+
+/* root i's bytes in [phys, phys + n) */
+static void root_overlay(unsigned i, u8 *dst, u32 phys, u32 n, Scratch *s)
+{
+    const LayoutRoot *rt = &layout_roots[i];
+    u32 base = PHYS(rt->n64_base), end = PHYS(roots_end(i));
+    u32 w = rt->sid >= 0 ? layout_structs[rt->sid].n64_size : rt->width;
+    if (end <= phys || base >= phys + n || !rt->n64_stride) return;
+    if (raw_run(rt)) {                                  /* an untyped run: its bytes outside the heap arenas */
+        raw_outside_heaps(dst, phys, (const u8 *)rt->ptr, base, base > phys ? base : phys, end < phys + n ? end : phys + n);
+        return;
+    }
+    u32 span = rt->sid >= 0 && layout_structs[rt->sid].span > w ? layout_structs[rt->sid].span : w;   /* the encoder writes every member, up to the span */
+    u8 *tmp = scratch(s, span + 8);
+    for (u32 e = base >= phys ? 0 : (phys - base) / rt->n64_stride; e < roots_count_in_ram[i]; e++) {
+        u32 eb = base + e * rt->n64_stride;
+        if (eb >= phys + n) break;
+        if (eb + w <= phys) continue;
+        memset(tmp, 0, span);
+        root_elem_read_view(rt, e, tmp);
+        if (rt->sid >= 0) overlay_members(dst, phys, n, tmp, eb, w, &layout_structs[rt->sid]);
+        else overlay_bytes(dst, phys, n, tmp, eb, w);
+    }
+}
+
+static u32 record_bytes(const HeapRecordEntry *r)
+{
+    return r->count > 1 ? r->count * r->stride : (r->bytes ? r->bytes : layout_structs[r->sid].n64_size);
+}
+
+/* a record over a payload: its bytes in [phys, phys + n) (they hold their bytes over a root of an overlay's statics) */
+static void record_overlay(const HeapRecordEntry *r, u8 *dst, u32 phys, u32 n, Scratch *s)
+{
+    u32 rlo = PHYS(r->heap->origin + r->pos), rn = record_bytes(r);
+    if (rlo >= phys + n || rlo + rn <= phys) return;
+    u8 *tmp = scratch(s, rn + 8);
+    memset(tmp, 0, rn);
+    heap_read_view(heap_place(r->heap, r->pos), tmp, rn);
+    overlay_bytes(dst, phys, n, tmp, rlo, rn);
+}
+
+/* a plain byte run of a loader or a thunk */
+static void run_overlay(const ForeignRun *f, u8 *dst, u32 phys, u32 n)
+{
+    if (f->elem_n64 || !f->host_size) return;
+    overlay_bytes(dst, phys, n, f->host, PHYS(f->n64), f->size < f->host_size ? f->size : f->host_size);
+}
+
+/* ---- the page index (gfx_page_index_begin / gfx_page_index_end) ---------------------------------------------------------------------
+ * A frame build reads a few hundred pages of a state that does not change while it runs, and every page read walked every root, record,
+ * heap header and byte run of the layout. Between begin and end, each 4 KB page of the low 8 MB lists the ones whose bytes can reach it
+ * (a superset: the overlays above still test their own ranges), in the order the full walk takes them, so a page read gives the same
+ * bytes from the candidates only. */
+#define INDEX_PAGE_SHIFT 12u
+#define INDEX_PAGES (0x800000u >> INDEX_PAGE_SHIFT)
+typedef struct { u32 *start; u32 *item; } PageLists;   /* the items of page p: item[start[p] .. start[p + 1]) */
+typedef struct { const Heap *heap; const Block *block; } HeaderRef;
+static struct {
+    int on;
+    PageLists roots, records, runs, headers;
+    HeaderRef *header_refs;
+} page_index;
+
+/* the pages of [lo, hi) (at least the page of lo) */
+static void page_span(u32 lo, u32 hi, u32 *first, u32 *last)
+{
+    if (hi <= lo) hi = lo + 1;
+    *first = lo >> INDEX_PAGE_SHIFT;
+    *last = (hi - 1) >> INDEX_PAGE_SHIFT;
+}
+
+/* lists of n items whose byte range item k gives (range: [lo, hi) physical, or 0 to leave the item out) */
+static int lists_build(PageLists *l, unsigned n, int (*range)(unsigned k, u32 *lo, u32 *hi))
+{
+    l->start = calloc(INDEX_PAGES + 1, sizeof *l->start);
+    if (!l->start) return -1;
+    u32 total = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1) {
+            for (u32 p = 0, at = 0; p <= INDEX_PAGES; p++) { u32 c = l->start[p]; l->start[p] = at; at += c; }
+            l->item = malloc((size_t)(total ? total : 1) * sizeof *l->item);
+            if (!l->item) return -1;
+        }
+        u32 *fill = pass == 1 ? calloc(INDEX_PAGES, sizeof *fill) : NULL;
+        if (pass == 1 && !fill) return -1;
+        for (unsigned k = 0; k < n; k++) {
+            u32 lo, hi, first, last;
+            if (!range(k, &lo, &hi)) continue;
+            if (lo >= 0x800000u) continue;                          /* no indexed page reaches it */
+            if (hi < lo) { first = 0; last = INDEX_PAGES - 1; }     /* a wrapped range: every page */
+            else page_span(lo, hi, &first, &last);
+            if (last >= INDEX_PAGES) last = INDEX_PAGES - 1;
+            for (u32 p = first; p <= last; p++) {
+                if (pass == 0) { l->start[p]++; total++; }
+                else l->item[l->start[p] + fill[p]++] = k;
+            }
+        }
+        free(fill);
+    }
+    return 0;
+}
+
+static int root_range(unsigned i, u32 *lo, u32 *hi)
+{
+    const LayoutRoot *rt = &layout_roots[i];
+    if (!rt->n64_stride) return 0;
+    *lo = PHYS(rt->n64_base); *hi = PHYS(roots_end(i));
+    return 1;
+}
+static int record_range(unsigned i, u32 *lo, u32 *hi)
+{
+    const HeapRecordEntry *r = heap_record_nth(i);
+    *lo = PHYS(r->heap->origin + r->pos); *hi = *lo + record_bytes(r);
+    return 1;
+}
+static int run_range(unsigned k, u32 *lo, u32 *hi)
+{
+    const ForeignRun *f = &foreign_runs[foreign_data_idx[k]];
+    if (f->elem_n64 || !f->host_size) return 0;
+    *lo = PHYS(f->n64); *hi = *lo + (f->size < f->host_size ? f->size : f->host_size);
+    return 1;
+}
+static int header_range(unsigned k, u32 *lo, u32 *hi)
+{
+    const HeaderRef *r = &page_index.header_refs[k];
+    *lo = PHYS(r->heap->origin) + (r->block ? r->block->pos : 0);
+    *hi = *lo + (r->block ? HEAP_HEADER_BYTES : 64u);
+    return 1;
+}
+
+static void lists_free(PageLists *l) { free(l->start); free(l->item); l->start = NULL; l->item = NULL; }
+
+void gfx_page_index_end(void)
+{
+    lists_free(&page_index.roots); lists_free(&page_index.records); lists_free(&page_index.runs); lists_free(&page_index.headers);
+    free(page_index.header_refs);
+    page_index.header_refs = NULL;
+    page_index.on = 0;
+}
+
+int gfx_page_index_begin(void)
+{
+    gfx_page_index_end();
+    roots_init();
+    unsigned nrecords = 0, nheaders = 0;
+    const Heap *h;
+    while (heap_record_nth(nrecords)) nrecords++;
+    for (unsigned i = 0; (h = heap_nth(i)) != NULL; i++) {
+        nheaders++;
+        for (const Block *b = h->first; b != NULL; b = b->next) nheaders++;
+    }
+    page_index.header_refs = malloc((size_t)(nheaders ? nheaders : 1) * sizeof *page_index.header_refs);
+    if (!page_index.header_refs) { gfx_page_index_end(); return -1; }
+    unsigned k = 0;
+    for (unsigned i = 0; (h = heap_nth(i)) != NULL; i++) {
+        page_index.header_refs[k++] = (HeaderRef){ h, NULL };
+        for (const Block *b = h->first; b != NULL; b = b->next) page_index.header_refs[k++] = (HeaderRef){ h, b };
+    }
+    if (lists_build(&page_index.roots, layout_nroots, root_range) || lists_build(&page_index.records, nrecords, record_range) ||
+        lists_build(&page_index.runs, foreign_ndata, run_range) || lists_build(&page_index.headers, nheaders, header_range)) {
+        gfx_page_index_end();
+        return -1;
+    }
+    page_index.on = 1;
+    return 0;
 }
 
 void gfx_page_read(u32 phys, u8 *dst, u32 n)
 {
     const Heap *h;
     const HeapRecordEntry *r;
-    u8 *tmp = NULL;
-    size_t tmp_size = 0;
+    Scratch s = { NULL, 0 };
 
     phys = PHYS(phys);
     memset(dst, 0, n);
@@ -97,45 +269,29 @@ void gfx_page_read(u32 phys, u8 *dst, u32 n)
         u32 lo = phys > hlo ? phys : hlo, hi = phys + n < hlo + hn ? phys + n : hlo + hn;
         if (lo < hi) heap_read_view(heap_place((Heap *)h, lo - hlo), dst + (lo - phys), hi - lo);
     }
-    /* the roots */
-    for (unsigned i = 0; i < layout_nroots; i++) {
-        const LayoutRoot *rt = &layout_roots[i];
-        u32 base = PHYS(rt->n64_base), end = PHYS(roots_end(i));
-        u32 w = rt->sid >= 0 ? layout_structs[rt->sid].n64_size : rt->width;
-        if (end <= phys || base >= phys + n || !rt->n64_stride) continue;
-        if (raw_run(rt)) {                                  /* an untyped run: its bytes outside the heap arenas */
-            raw_outside_heaps(dst, phys, (const u8 *)rt->ptr, base, base > phys ? base : phys, end < phys + n ? end : phys + n);
-            continue;
+    u32 page = phys >> INDEX_PAGE_SHIFT;
+    if (page_index.on && n && page < INDEX_PAGES && ((phys + n - 1) >> INDEX_PAGE_SHIFT) == page) {   /* the candidates of the page, in walk order */
+        const PageLists *l = &page_index.roots;
+        for (u32 j = l->start[page]; j < l->start[page + 1]; j++) root_overlay(l->item[j], dst, phys, n, &s);
+        l = &page_index.headers;
+        for (u32 j = l->start[page]; j < l->start[page + 1]; j++) {
+            const HeaderRef *ref = &page_index.header_refs[l->item[j]];
+            heap_header_overlay(ref->heap, ref->block, dst, phys, n);
         }
-        u32 span = rt->sid >= 0 && layout_structs[rt->sid].span > w ? layout_structs[rt->sid].span : w;   /* the encoder writes every member, up to the span */
-        if (tmp_size < span + 8) { tmp_size = span + 8; tmp = realloc(tmp, tmp_size); }
-        for (u32 e = base >= phys ? 0 : (phys - base) / rt->n64_stride; e < roots_count_in_ram[i]; e++) {
-            u32 eb = base + e * rt->n64_stride;
-            if (eb >= phys + n) break;
-            if (eb + w <= phys) continue;
-            memset(tmp, 0, span);
-            root_elem_read_view(rt, e, tmp);
-            if (rt->sid >= 0) overlay_members(dst, phys, n, tmp, eb, w, &layout_structs[rt->sid]);
-            else overlay_bytes(dst, phys, n, tmp, eb, w);
+        l = &page_index.records;
+        for (u32 j = l->start[page]; j < l->start[page + 1]; j++) record_overlay(heap_record_nth(l->item[j]), dst, phys, n, &s);
+        l = &page_index.runs;
+        for (u32 j = l->start[page]; j < l->start[page + 1]; j++) run_overlay(&foreign_runs[foreign_data_idx[l->item[j]]], dst, phys, n);
+    } else {
+        for (unsigned i = 0; i < layout_nroots; i++) root_overlay(i, dst, phys, n, &s);
+        for (unsigned i = 0; (h = heap_nth(i)) != NULL; i++) {
+            heap_header_overlay(h, NULL, dst, phys, n);
+            for (const Block *b = h->first; b != NULL; b = b->next) heap_header_overlay(h, b, dst, phys, n);
         }
-    }
-    heap_headers(dst, phys, n);
-    /* the records over payloads (they hold their bytes over a root of an overlay's statics) */
-    for (unsigned i = 0; (r = heap_record_nth(i)) != NULL; i++) {
-        u32 rlo = PHYS(r->heap->origin + r->pos), rn = r->count > 1 ? r->count * r->stride : (r->bytes ? r->bytes : layout_structs[r->sid].n64_size);
-        if (rlo >= phys + n || rlo + rn <= phys) continue;
-        if (tmp_size < rn + 8) { tmp_size = rn + 8; tmp = realloc(tmp, tmp_size); }
-        memset(tmp, 0, rn);
-        heap_read_view(heap_place(r->heap, r->pos), tmp, rn);
-        overlay_bytes(dst, phys, n, tmp, rlo, rn);
-    }
-    /* the plain byte runs of the loaders and the thunks */
-    for (u32 k = 0; k < foreign_ndata; k++) {
-        const ForeignRun *f = &foreign_runs[foreign_data_idx[k]];
-        if (f->elem_n64 || !f->host_size) continue;
-        overlay_bytes(dst, phys, n, f->host, PHYS(f->n64), f->size < f->host_size ? f->size : f->host_size);
+        for (unsigned i = 0; (r = heap_record_nth(i)) != NULL; i++) record_overlay(r, dst, phys, n, &s);
+        for (u32 k = 0; k < foreign_ndata; k++) run_overlay(&foreign_runs[foreign_data_idx[k]], dst, phys, n);
     }
     gfx_resource_bytes(phys, dst, n);
     gfx_frame_bytes(phys, dst, n);
-    free(tmp);
+    free(s.tmp);
 }
