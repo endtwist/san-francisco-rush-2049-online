@@ -582,6 +582,7 @@ int rdl_run_frame(const RdlParams *p, RdlFrame *f)
     memset(f, 0, sizeof *f);
     c->mem = p->mem; c->f = f;
     c->decode = p->decode_textures;
+    c->tex_cache = p->tex_cache;
     c->touch = p->touch_sources;
     c->no_culldl = p->no_culldl;
     c->clip_x = p->clip_x_scale > 1.0f ? p->clip_x_scale : 1.0f;

@@ -253,7 +253,16 @@ typedef struct {
     uint32_t       hud_lo, hud_hi;/* the game's 2D / HUD list [lo, hi) (live build:
                                      buffer the frame end called); transform states created
                                      inside a call into it are marked hud (never blended) */
+    /* --- append-only --- */
+    struct RdlTexCache *tex_cache; /* decoded textures kept across frames (rdl_tex_cache_new), or NULL */
 } RdlParams;
+
+/* The decoded-texture cache of decode_textures passes (rdl_tmem.c): a tile whose state, TMEM and load pattern a pass decoded before
+ * is copied instead of decoded again. Safe to share between threads. */
+typedef struct RdlTexCache RdlTexCache;
+RdlTexCache *rdl_tex_cache_new(void);
+void rdl_tex_cache_free(RdlTexCache *k);
+void rdl_tex_cache_stats(const RdlTexCache *k, uint64_t *hits, uint64_t *misses);
 
 /* Interpret one frame display list. Returns 0 on success (frame->stats.errors
  * may still be non-zero for recoverable problems); <0 on fatal error. */

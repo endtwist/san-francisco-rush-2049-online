@@ -73,7 +73,8 @@ typedef struct RdlCtx {
     RdlMemory *mem;
     RdlPageCursor cursor;   /* reads only: the readers take a const RdlCtx and update it (rdl_interp.c page_at) */
     RdlFrame *f;
-    int decode, no_culldl, touch;   /* touch: a TMEM load takes the pages of its source (RdlParams.touch_sources) */
+    int decode, no_culldl, touch;
+    struct RdlTexCache *tex_cache;  /* RdlParams.tex_cache */   /* touch: a TMEM load takes the pages of its source (RdlParams.touch_sources) */
     uint32_t seg[16];
     /* RSP */
     float mv[4][4], proj[4][4], mvp[4][4];

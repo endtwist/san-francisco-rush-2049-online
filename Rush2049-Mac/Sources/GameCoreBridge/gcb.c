@@ -849,6 +849,8 @@ int gcb_hle_build(void *snap, uint32_t task, uint8_t **out, size_t *len)
 }
 /* Same, and (blend != NULL) the frame's interpolation copy (rdl_blend_keep:
  * vertices + transform provenance; references/display-lists-and-textures.md) for gcb_hle_blend_*. */
+/* the decoded textures every build shares (view state: made in the view scope, kept by restores) */
+static RdlTexCache *g_tex_cache;
 static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, size_t *len, void **blend)
 {
     HleSnap *s = (HleSnap *)snap;
@@ -867,7 +869,8 @@ static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, s
     uint32_t dl, ds;
     rdl_task_dl(s->mem, task, &dl, &ds, NULL, NULL);
     RdlParams p; memset(&p, 0, sizeof p);
-    p.mem = s->mem; p.dl_start = dl; p.build_objects = 1; p.decode_textures = 1;
+    if (!g_tex_cache) g_tex_cache = rdl_tex_cache_new();   /* the first build makes it (a racing second one only leaks a cache) */
+    p.mem = s->mem; p.dl_start = dl; p.build_objects = 1; p.decode_textures = 1; p.tex_cache = g_tex_cache;
     p.objmap = s->objmap; p.nobjmap = s->nobjmap;
     p.clip_x_scale = s->clip_x;
     RdlFrame fr;
@@ -1076,6 +1079,7 @@ int gcb_view_regions(GcbRegion *out, int max)
     RegionList l = { out, max, 0 };
     region_add(&l, &g_boot_snap, sizeof g_boot_snap);
     region_add(&l, &g_built, sizeof g_built);
+    region_add(&l, &g_tex_cache, sizeof g_tex_cache);
     region_add(&l, &g_build_on_record, sizeof g_build_on_record);
     region_add(&l, &g_boot_task, sizeof g_boot_task);
     region_add(&l, &g_boot_gfx, sizeof g_boot_gfx);
