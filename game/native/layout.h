@@ -58,6 +58,8 @@ typedef struct LayoutRoot {
     u32 native_stride;    /* sizeof one native element */
     s32 sid;              /* struct id, or -1: scalar / array of scalars of `kind` and `width` */
     u8 kind, width;
+    u32 seats;            /* the native array's elements when it has seats past the original's `count` (the online version's 16 seats,
+                           * heap_types.spec `rootattr NAME | seats=N`): elements [count, seats) are host-only, with no N64 home; 0: count */
 } LayoutRoot;
 
 typedef struct LayoutHeapType { u32 size; s32 sid; } LayoutHeapType;

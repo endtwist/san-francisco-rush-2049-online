@@ -93,6 +93,9 @@ void roots_clear_range(u32 lo, u32 hi)
             u32 a = r->n64_base + e * r->n64_stride;
             if (a >= lo && a + w <= hi) memset((u8 *)r->ptr + (size_t)e * r->native_stride, 0, r->native_stride);
         }
+        /* the host-only seats past the original's count are cleared with element 0 (they have no place of their own in the original) */
+        if (r->seats > r->count && r->n64_base >= lo && r->n64_base + w <= hi)
+            memset((u8 *)r->ptr + (size_t)r->count * r->native_stride, 0, (size_t)(r->seats - r->count) * r->native_stride);
     }
 }
 
@@ -1402,11 +1405,14 @@ static void *overrun_element(u32 at, const ArrayElem *ep, unsigned line)
     return overrun_view(at, &e);
 }
 
+void (*overrun_note_hook)(u32 array_origin, u32 index, unsigned line);
+
 void *overrun_at(const void *first, size_t elem_size, u32 index, unsigned line)
 {
     ArrayElem e;
 
     if (!array_elem_of(first, elem_size, &e)) pp_fault("native array index out of range", line);
+    if (overrun_note_hook) overrun_note_hook(e.origin, index, line);
     return overrun_element(e.origin + index * e.stride, &e, line);   /* the original's 32-bit address arithmetic */
 }
 

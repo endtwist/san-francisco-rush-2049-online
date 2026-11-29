@@ -68,6 +68,7 @@ void pp_trace_dump(void);
 #endif
 
 static Step g_steps[4096];
+static u32 g_field_now;   /* the field of the retrace hook (--overrun-log) */
 static int g_nsteps;
 static u32 g_fields = 600, g_first_stub_field = 0xFFFFFFFFu;
 static int g_nstubs_seen, g_trace, g_stop_at_stub;
@@ -95,6 +96,7 @@ static u64 ram_hash(const u8 *p, u32 n)
 }
 #ifdef GC_NATIVE
 #include "native/layout.h"
+#include "native/overrun.h"
 #include "../tools/native/harness/n64_ser.h"
 /* G-ram adapter: the image of a field taken from the native state. n64_compose copies the direct image, poisons every byte the
  * model maps and exports the native state over it: the result equals the direct image iff the serializer is lossless. */
@@ -440,6 +442,7 @@ static void out(const char *fmt, ...)
 static int on_retrace(void *user, u32 field)
 {
     (void)user;
+    g_field_now = field;
     if (getenv("RUN_WATCH")) {
         static u32 wa[32]; static int wn = -1;
         if (wn < 0) { char *e = getenv("RUN_WATCH"); wn = 0; while (*e && wn < 32) { wa[wn++] = (u32)strtoul(e, &e, 16); if (*e == ',') e++; } }
@@ -707,6 +710,28 @@ static void rp_write(u32 a, const void *src, u32 n) { for (u32 i = 0; i < n; i++
 static void rp_zero(u32 a, u32 n) { for (u32 i = 0; i < n; i++) rp_w8(a + i, 0); }
 static void rp_copy(u32 d, u32 s, u32 n) { for (u32 i = 0; i < n; i++) rp_w8(d + i, rp_r8(s + i)); }
 static const GcMemOps run_peek_ops = { rp_r8, rp_r16, rp_r32, rp_w8, rp_w16, rp_w32, rp_read, rp_write, rp_zero, rp_copy };
+
+/* --overrun-log FILE: one line per distinct (array, index, source line) of an index past a native array (overrun.h), with the root that holds
+ * the array's element 0 and the field: "OVERRUN field=.. array=NAME origin=0x.. index=.. line=..". The 16-seat check compares the set of a
+ * session against the same session's set on the original's table sizes. */
+static FILE *g_overrun_log;
+static void overrun_note(u32 origin, u32 index, unsigned line)
+{
+    enum { SEEN = 4096 };
+    static struct { u32 origin, index, line; } seen[SEEN];
+    static int nseen;
+    const char *name = "?";
+    for (int k = 0; k < nseen; k++)
+        if (seen[k].origin == origin && seen[k].index == index && seen[k].line == line) return;
+    if (nseen < SEEN) { seen[nseen].origin = origin; seen[nseen].index = index; seen[nseen].line = line; nseen++; }
+    for (unsigned r = 0; r < layout_nroots; r++) {
+        const LayoutRoot *root = &layout_roots[r];
+        u32 w = root->sid >= 0 ? layout_structs[root->sid].n64_size : root->width;
+        if (origin >= root->n64_base && origin < root->n64_base + (root->count ? (root->count - 1) * root->n64_stride + w : 0)) { name = root->name; break; }
+    }
+    fprintf(g_overrun_log, "OVERRUN field=%u array=%s origin=0x%08X index=%u line=%u\n", g_field_now, name, origin, index, line);
+    fflush(g_overrun_log);
+}
 #endif
 
 int main(int argc, char **argv)
@@ -753,6 +778,10 @@ int main(int argc, char **argv)
         }
 #ifdef GC_NATIVE
         else if (!strcmp(argv[i], "--native-image")) g_native_img = 1;
+        else if (!strcmp(argv[i], "--overrun-log") && i + 1 < argc) {
+            if (!(g_overrun_log = fopen(argv[++i], "w"))) { fprintf(stderr, "run: cannot write %s\n", argv[i]); return 2; }
+            overrun_note_hook = overrun_note;
+        }
 #endif
 #ifdef GC_NATIVE
         else if (!strcmp(argv[i], "--frame-dump-at") && i + 2 < argc) { g_framedump_field = (u32)strtoul(argv[++i], 0, 0); g_framedump_file = argv[++i]; }
