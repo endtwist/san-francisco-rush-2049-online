@@ -51,6 +51,12 @@ export interface NetMatchOptions {
   /** This peer's clock minus the lobby server's clock (ms), for the request's startAt. */
   serverOffsetMs?: number;
   config?: Partial<ProtocolConfig>;
+  /**
+   * At most this many ticks per step (default: all the session allows). A peer that is far behind then catches up over
+   * several host frames, and keeps sending and taking datagrams between them, instead of going silent for seconds
+   * (long enough for the other peers to take its host, or its seat, for gone).
+   */
+  maxTicksPerStep?: number;
 }
 
 export interface StepResult {
@@ -66,12 +72,14 @@ export class NetMatch {
   private readonly game: GameTimeline;
   private readonly transport: DatagramSender;
   resyncs = 0;
+  private readonly maxTicksPerStep: number;
   /** Due hashes the game did not hold at the time (asked again at the next step). */
   hashesNotHeld = 0;
 
   constructor(opts: NetMatchOptions) {
     this.game = opts.game;
     this.transport = opts.transport;
+    this.maxTicksPerStep = opts.maxTicksPerStep ?? Infinity;
     this.session = new NetSession({
       match: matchInfoFromRequest(opts.request, opts.serverOffsetMs ?? 0),
       seat: opts.seat,
@@ -93,7 +101,7 @@ export class NetMatch {
     const rollback = s.takeRollback();
     if (rollback !== null && rollback <= this.game.simulatedTick) this.game.rollbackTo(rollback);
     let simulated = 0;
-    const target = s.targetTick(now);
+    const target = Math.min(s.targetTick(now), this.game.simulatedTick + this.maxTicksPerStep);
     for (let t = this.game.simulatedTick + 1; t <= target; t++) {
       this.game.advance(s.inputsFor(t));
       simulated++;

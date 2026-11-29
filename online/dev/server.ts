@@ -5,10 +5,11 @@
  *
  *   npm run dev            # http://localhost:8787/api/health
  *   PORT=9000 npm run dev
+ *   ONLINE_DEV_LIMIT_SCALE=20 npm run dev   # every rate limit 20 times higher: many local browser tabs share one IP
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { makeContext, type Ctx } from '../lib/server/context.js';
+import { DEFAULT_SERVER_CONFIG, makeContext, type Ctx, type ServerConfig } from '../lib/server/context.js';
 import { handle } from '../lib/server/router.js';
 
 async function toRequest(req: IncomingMessage, base: string): Promise<Request> {
@@ -56,9 +57,18 @@ export function startDevServer(
   });
 }
 
+/** The rate limits times `scale` (local end-to-end runs: every tab comes from 127.0.0.1). */
+export function scaledLimits(scale: number): ServerConfig['limits'] {
+  const out = { ...DEFAULT_SERVER_CONFIG.limits };
+  for (const k of Object.keys(out) as (keyof ServerConfig['limits'])[]) out[k] = [out[k][0] * scale, out[k][1]];
+  return out;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env.PORT ?? 8787);
-  void startDevServer(port).then(({ url, ctx }) => {
+  const scale = Number(process.env.ONLINE_DEV_LIMIT_SCALE ?? 1);
+  const ctx = makeContext(scale > 1 ? { configOverrides: { limits: scaledLimits(scale) } } : {});
+  void startDevServer(port, ctx).then(({ url, ctx }) => {
     console.log(`[online] dev server on ${url}  (store: ${ctx.store.kind})`);
   });
 }

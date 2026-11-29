@@ -73,7 +73,7 @@ async function state(p) {
   return p.page.evaluate(() => {
     const o = window.rushOnline;
     if (!o) return null;
-    return { phase: o.phase, error: o.error, where: o.where, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace,
+    return { phase: o.phase, error: o.error, where: o.where, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps,
              lobby: o.lobby(), last: o.matches.length ? o.matches[o.matches.length - 1] : null };
   });
 }
@@ -90,15 +90,30 @@ async function waitFor(p, what, cond, ms = 120000) {
   throw new Error(`page${p.i}: timed out waiting for ${what} (phase ${s?.phase}, where ${s?.where})`);
 }
 
-async function press(p, key, holdMs = 120) {
+async function press(p, key, holdMs = 200) {   // held across several fields: a busy page runs fewer of them
   await p.page.keyboard.down(key);
   await sleep(holdMs);
   await p.page.keyboard.up(key);
   await sleep(160);
 }
 
-const screenOf = (w) => (w < 0 ? -1 : (w & 255) >> 4);
+const screenOf = (w) => (w < 0 || w >= 512 ? -1 : (w & 255) >> 4);   // 512 + row: the MAIN MENU
 const rowOf = (w) => w & 15;
+
+/** Press `key` until `cond` holds (a busy page can miss a press): at most `tries` presses, `ms` each to see the effect. */
+async function act(p, key, what, cond, tries = 4, ms = 6000) {
+  for (let k = 0; k < tries; k++) {
+    await press(p, key);
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const s = await state(p);
+      if (s && s.phase === 'error') throw new Error(`page${p.i}: ${s.error}`);
+      if (s && cond(s)) return s;
+      await sleep(100);
+    }
+  }
+  throw new Error(`page${p.i}: ${what} did not happen after ${tries} presses of ${key}`);
+}
 
 /** Down until the row is selected on this screen. */
 async function selectRow(p, screen, row) {
@@ -133,43 +148,43 @@ async function capture(p, name) {
  * tools/playable/scripts/online/01_main_menu_online.txt presses it). No Controller Pak (RUSH_PAK=none): no profile screen. */
 async function toOnline(p) {
   await p.page.waitForFunction(() => window.rushOnline && window.rushOnline.phase === 'screens', null, { timeout: 120000 });
-  const MAIN_MENU = 0x10;
+  const MAIN_MENU = 512;   // online_screens_where on the MAIN MENU: 512 + its selected row
   const end = Date.now() + 180000;
-  let menuTries = 0;
   while (Date.now() < end) {
-    const s = await p.page.evaluate(() => ({ where: window.rushOnline.where, gs: window.rushOnline.gameState }));
-    if (screenOf(s.where) === SC.ONLINE) return;
-    if (s.gs === MAIN_MENU) {
-      await sleep(1000);   // the menu's entry animation
-      for (let k = 0; k < 5; k++) await press(p, 'ArrowDown');
-      await press(p, 'KeyX');
-      await sleep(2000);
-      if (screenOf((await state(p)).where) === SC.ONLINE) return;
-      menuTries++;
-      say(`page${p.i}: MAIN MENU row 5 was not ONLINE (try ${menuTries}); back`);
-      await press(p, 'Escape');
-      await sleep(1500);
-      if (menuTries >= 3) break;
+    const w = (await state(p)).where;
+    if (w >= 0 && w < 512 && screenOf(w) === SC.ONLINE) return;
+    if (w >= MAIN_MENU) {
+      const row = w - MAIN_MENU;
+      if (row === 5) { await press(p, 'KeyX'); await sleep(1500); continue; }
+      await press(p, row < 5 ? 'ArrowDown' : 'ArrowUp');
+      await sleep(150);
       continue;
     }
     await press(p, 'Enter');   // title, attract demo: START
-    await sleep(1500);
+    await sleep(1200);
   }
   throw new Error(`page${p.i}: the ONLINE screen was not reached`);
 }
 
-/** NAME: the game's name entry; A types the letter under the cursor, right, A, START. */
+/** NAME: the game's name entry; A types the letter under the cursor, right, A, START. A busy page may miss a key: the whole entry is
+ * tried again until the lobby has the new name. */
 async function rename(p) {
   const before = (await state(p)).name;
-  await selectRow(p, SC.ONLINE, ONLINE_ROW.NAME);
-  await press(p, 'KeyX');
-  await waitFor(p, 'the name entry', (s) => s.where >= 256, 10000);
-  await sleep(600);
-  for (const key of ['KeyX', 'ArrowRight', 'KeyX']) { await press(p, key); await sleep(400); }
-  for (let k = 0; k < 4 && (await state(p)).where >= 256; k++) { await press(p, 'Enter'); await sleep(1000); }
-  const s = await waitFor(p, 'the new name', (x) => x.where < 256 && x.name !== before, 20000);
-  say(`page${p.i}: NAME ${before} -> ${s.name}`);
-  return s.name;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await selectRow(p, SC.ONLINE, ONLINE_ROW.NAME);
+    await act(p, 'KeyX', 'the name entry', (s) => s.where >= 256 && s.where < 512);
+    await sleep(600);
+    for (const key of ['KeyX', 'ArrowRight', 'KeyX']) { await press(p, key); await sleep(500); }
+    await act(p, 'Enter', 'the name entry closing', (s) => s.where < 256);
+    const end = Date.now() + 8000;
+    while (Date.now() < end) {
+      const s = await state(p);
+      if (s.name !== before) { say(`page${p.i}: NAME ${before} -> ${s.name}`); return s.name; }
+      await sleep(200);
+    }
+    say(`page${p.i}: the name is still ${before} (attempt ${attempt + 1}); again`);
+  }
+  throw new Error(`page${p.i}: NAME did not change`);
 }
 
 const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, ok: false, failures: [] };
@@ -182,36 +197,36 @@ try {
   // page 0 creates the room: LAPS down to `laps`, CREATE ROOM
   const host = pages[0];
   await selectRow(host, SC.ONLINE, ONLINE_ROW.CREATE);
-  await press(host, 'KeyX');
-  await waitFor(host, 'CREATE ROOM', (s) => screenOf(s.where) === SC.CREATE, 10000);
+  await act(host, 'KeyX', 'CREATE ROOM', (s) => screenOf(s.where) === SC.CREATE);
   await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
-  for (let k = 0; k < 3 - laps; k++) await press(host, 'ArrowLeft');
+  for (let k = 0; k < 12 && (await state(host)).createLaps !== laps; k++) {   // short presses (a held side key repeats), checked
+    await press(host, (await state(host)).createLaps > laps ? 'ArrowLeft' : 'ArrowRight', 90);
+    await sleep(500);
+  }
   await selectRow(host, SC.CREATE, CREATE_ROW.CREATE);
-  await press(host, 'KeyX');
-  const hs = await waitFor(host, 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 20000);
+  const hs = await act(host, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
   say(`page0: room ${hs.lobby.room.name} (${hs.lobby.room.code}), laps ${hs.lobby.room.settings.laps}`);
+  if (hs.lobby.room.settings.laps !== laps) throw new Error(`the room has ${hs.lobby.room.settings.laps} laps, not ${laps}`);
   await capture(host, 'lobby');
 
   // the others browse and join it, then READY
   for (const p of pages.slice(1)) {
     await selectRow(p, SC.ONLINE, ONLINE_ROW.BROWSE);
-    await press(p, 'KeyX');
+    await act(p, 'KeyX', 'BROWSE ROOMS', (s) => screenOf(s.where) === SC.BROWSE);
     const listed = await waitFor(p, 'the room in the list', (s) => screenOf(s.where) === SC.BROWSE &&
       s.lobby.rooms.some((r) => r.id === hs.lobby.room.id), 30000);
     const index = listed.lobby.rooms.findIndex((r) => r.id === hs.lobby.room.id);   // the list may hold other rooms too
     for (let k = 0; k < index; k++) await press(p, 'ArrowDown');
-    await press(p, 'KeyX');
-    const joined = await waitFor(p, 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 30000);
+    const joined = await act(p, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
     if (joined.lobby.room.id !== hs.lobby.room.id) throw new Error(`page${p.i} joined room ${joined.lobby.room.name}, not page0's`);
     await selectRow(p, SC.LOBBY, 0);
-    await press(p, 'KeyX');
-    await waitFor(p, 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 20000);
+    await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 8000);
     say(`page${p.i}: joined and ready (seat ${(await state(p)).lobby.room.your_seat})`);
   }
   await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === N &&
     s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
   await selectRow(host, SC.LOBBY, 0);
-  await press(host, 'KeyX');
+  await act(host, 'KeyX', 'START RACE', (s) => s.lobby.match.valid === 1, 4, 8000);
   say('page0: START RACE');
 
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', 120000)));
@@ -267,21 +282,22 @@ try {
 }
 
 // ---- where the states differ (--debug-tick): the 4 KB blocks whose digests differ between page 0 and page 1
+const debugPair = (args['debug-pair'] || '0,1').split(',').map(Number);   // the two pages whose states are compared
 if (debugTick && pages.length > 1) {
-  const digests = await Promise.all(pages.slice(0, 2).map((p) => p.page.evaluate(() => window.rushOnline.debugTickDigests && window.rushOnline.debugTickDigests()).catch(() => null)));
+  const digests = await Promise.all(debugPair.map((i) => pages[i]).map((p) => p.page.evaluate(() => window.rushOnline.debugTickDigests && window.rushOnline.debugTickDigests()).catch(() => null)));
   if (digests[0] && digests[1]) {
     const ticks = Object.keys(digests[0]).map(Number).sort((a, b) => a - b);
     const first = ticks.find((t) => digests[1][t] !== undefined && digests[1][t] !== digests[0][t]);
     report.debugFirstDifferentTick = first ?? null;
     say(`state digests: first tick that differs ${first ?? 'none'} (of ${ticks.length} ticks)`);
   }
-  const inputs = await Promise.all(pages.slice(0, 2).map((p) => p.page.evaluate(() => window.rushOnline.debugInputs && window.rushOnline.debugInputs()).catch(() => null)));
+  const inputs = await Promise.all(debugPair.map((i) => pages[i]).map((p) => p.page.evaluate(() => window.rushOnline.debugInputs && window.rushOnline.debugInputs()).catch(() => null)));
   if (inputs[0] && inputs[1]) {
     const t = Object.keys(inputs[0]).map(Number).sort((a, b) => a - b).find((k) => inputs[1][k] !== undefined && inputs[1][k] !== inputs[0][k]);
     say(`inputs: first tick that differs ${t ?? 'none'}${t !== undefined ? `: ${inputs[0][t]} / ${inputs[1][t]}` : ''}`);
     report.debugInputs = [inputs[0][0], inputs[1][0]];
   }
-  const startBlocks = await Promise.all(pages.slice(0, 2).map((p) => p.page.evaluate(() => window.rushOnline.debugStartBlocks && window.rushOnline.debugStartBlocks()).catch(() => null)));
+  const startBlocks = await Promise.all(debugPair.map((i) => pages[i]).map((p) => p.page.evaluate(() => window.rushOnline.debugStartBlocks && window.rushOnline.debugStartBlocks()).catch(() => null)));
   if (startBlocks[0] && startBlocks[1]) {
     const d = [];
     startBlocks[0].forEach((r, i) => r.digests.forEach((x, k) => { if (startBlocks[1][i] && startBlocks[1][i].digests[k] !== x) d.push(r.start + k * 4096); }));
@@ -289,7 +305,7 @@ if (debugTick && pages.length > 1) {
     say(`at the start: ${d.length} blocks differ: ${d.slice(0, 30).map((x) => '0x' + x.toString(16)).join(' ')}`);
   }
   const firstTick = report.debugFirstDifferentTick ?? Number(debugTick);
-  const blocks = await Promise.all(pages.slice(0, 2).map((p) => p.page.evaluate((t) => window.rushOnline.debugBlocks && window.rushOnline.debugBlocks(t), firstTick).catch(() => null)));
+  const blocks = await Promise.all(debugPair.map((i) => pages[i]).map((p) => p.page.evaluate((t) => window.rushOnline.debugBlocks && window.rushOnline.debugBlocks(t), firstTick).catch(() => null)));
   say(`blocks at tick ${firstTick}:`);
   if (blocks[0] && blocks[1]) {
     const diffs = [];

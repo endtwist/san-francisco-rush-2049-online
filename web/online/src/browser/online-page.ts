@@ -44,6 +44,7 @@ type AppModule = ScreensModuleExports &
     _web_online_screens_where(): number;
     _web_game_state(): number;
     _web_online_your_place(): number;
+    _web_online_create_laps(): number;
     _web_snapshot_exclude(pairsPtr: number, count: number): number;
     _web_heap_zone(zone: number, outPtr: number): void;
     _web_view_counts(outPtr: number): void;
@@ -78,6 +79,8 @@ interface PageState {
   where: number;
   /** The place ONLINE RESULTS says this player finished (0 = first), -1 when none. */
   yourPlace: number;
+  /** The laps the CREATE ROOM screen shows. */
+  createLaps: number;
   /** The game's state word (0x10: the MAIN MENU). */
   gameState: number;
   matches: MatchLog[];
@@ -130,6 +133,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     where: -1,
     gameState: 0,
     yourPlace: -1,
+    createLaps: 0,
     matches: [],
     captureNext: (name) => pendingCaptures.push(name),
     memory: () => memoryReport(),
@@ -190,6 +194,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       page.where = screens._web_online_screens_where();
       page.gameState = screens._web_game_state() >>> 0;
       page.yourPlace = screens._web_online_your_place();
+      page.createLaps = screens._web_online_create_laps();
       page.name = host.state.player_name;
       screensFrames++;
       if (screensFrames % 30 === 0) app.status(`online: ${host.state.player_name} field ${screens._web_field()}`);
@@ -329,9 +334,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         players,
         iceServers: ice,
         onMessage: (from, bytes) => (conditioner ? conditioner.deliver(from, bytes) : deliver(from, bytes)),
-        onLinkState: (s, state) => {
+        onLinkState: (s, state, reason) => {
           this.log.linkStates[String(s)] = state;
-          console.log(`[online] link to seat ${s}: ${state}`);
+          const errors = this.transport?.errors.length ? ` (transport errors: ${this.transport.errors.join('; ')})` : '';
+          console.log(`[online] link to seat ${s}: ${state}${reason ? ` - ${reason}` : ''}${errors}`);
         },
       });
       this.transport = transport;
@@ -355,6 +361,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         serverOffsetMs: host.localMinusServerMs,
         localPad: (run) => (autopilot ? autopilotPad(run.autopilotStick()) : pad.read()),
         snapshotEvery: Number(settings.RUSH_SNAPSHOT_EVERY || 5),
+        maxTicksPerStep: Number(settings.RUSH_MAX_TICKS_PER_FRAME || 24),
+        // the star has no links between peers: a peer that took the host for gone could not reach a new one, so the browser
+        // waits longer than the protocol's default before it does (a busy tab's frame can take a second)
+        config: { hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 3000) },
       });
       this.run.debugTick = Number(settings.RUSH_DEBUG_DIGEST_TICK ?? -1);
       const debugRun = this.run;

@@ -193,10 +193,12 @@ int  online_link_post(const OnlineAction *action);
 void online_link_reset(void);
 /* where the ONLINE screens are, for hosts that drive them unattended (the web host's end-to-end test): the screen
  * (0 ONLINE, 1 CREATE ROOM, 2 BROWSE ROOMS, 3 the room lobby, 4 RESULTS) * 16 + the selected row, + 256 while a name
- * entry is open; -1 when the screens are not up (boot_online.c) */
+ * entry is open; 512 + the selected row on the MAIN MENU; -1 elsewhere (boot_online.c) */
 int  online_screens_where(void);
 /* the place (0 = first) ONLINE RESULTS gives this player in the last results ("YOU FINISHED ..."); -1 when none */
 int  online_screens_your_place(void);
+/* the settings the CREATE ROOM / ROOM SETTINGS screen shows now */
+void online_screens_create_settings(OnlineSettings *out);
 
 /* the demo provider (online_demo.c): made-up rooms and players, no network. online_demo_install() publishes its
  * first state and registers its pump. */

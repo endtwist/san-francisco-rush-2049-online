@@ -20,7 +20,8 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) =>
 const url = args.url || 'http://localhost:8049/';
 const ticks = Number(args.ticks || 900), every = Number(args.every || 7), depth = Number(args.depth || 8);
 const out = args.out || '/tmp/online-e2e/rollback';
-const players = String(args.players || 1);   // 2: a second human seat (neutral pad), as a two-player online race
+const players = String(args.players || 1);   // 2+: more human seats (gas held), as an online race
+const extraAll = { ...(args.events ? { RUSH_ROLLBACK_EVENTS: '1' } : {}), ...(args.deep ? { RUSH_ROLLBACK_DEEP: '1' } : {}) };   // takeover / park events; rollbacks to the start
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
 const { chromium } = require('playwright');
@@ -32,7 +33,7 @@ async function run(name, extra) {
   const log = [];
   page.on('console', (m) => log.push(m.text()));
   page.on('pageerror', (e) => log.push('PAGEERROR ' + e.message));
-  const q = new URLSearchParams({ RUSH_ROLLBACK_TEST: '1', RUSH_ROLLBACK_TICKS: String(ticks), RUSH_AUDIO_CAPTURE: '1', RUSH_ROLLBACK_PLAYERS: players, ...extra });
+  const q = new URLSearchParams({ RUSH_ROLLBACK_TEST: '1', RUSH_ROLLBACK_TICKS: String(ticks), RUSH_AUDIO_CAPTURE: '1', RUSH_ROLLBACK_PLAYERS: players, ...extraAll, ...extra });
   await page.goto(url + '?' + q);
   await page.waitForFunction(() => window.rushRollbackTest && window.rushRollbackTest.done, null, { timeout: 600000 });
   const r = await page.evaluate(() => ({ ...window.rushRollbackTest, audio: window.rushAudio }));

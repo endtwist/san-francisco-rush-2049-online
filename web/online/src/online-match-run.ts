@@ -59,6 +59,8 @@ export interface OnlineMatchRunOptions {
   localPad: (run: OnlineMatchRun) => PackedInput;
   resources?: string;
   config?: Partial<ProtocolConfig>;
+  /** At most this many ticks per host frame (NetMatch maxTicksPerStep). */
+  maxTicksPerStep?: number;
   /** Keep the state of every Nth tick (LinearMemorySnapshots saveEvery; default 5; four kept: 20 ticks back). */
   snapshotEvery?: number;
 }
@@ -158,6 +160,7 @@ export class OnlineMatchRun {
       now,
       serverOffsetMs: this.opts.serverOffsetMs,
       config: this.opts.config,
+      maxTicksPerStep: this.opts.maxTicksPerStep,
     });
   }
 
@@ -208,7 +211,8 @@ export class OnlineMatchRun {
   recordFramesFor(tick: number): void {
     if (this.showFrom === null) {
       const s = this.net.session;
-      this.showFrom = Math.min(s.currentTick(this.stepNow), s.log.last + s.cfg.rollbackWindow) - 1;
+      const cap = this.timeline.simulatedTick + (this.opts.maxTicksPerStep ?? Infinity);
+      this.showFrom = Math.min(s.currentTick(this.stepNow), s.log.last + s.cfg.rollbackWindow, cap) - 1;
     }
     const on = tick >= this.showFrom;
     if (on !== this.recording) {

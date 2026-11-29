@@ -34,3 +34,11 @@ EMSCRIPTEN_KEEPALIVE unsigned web_game_state(void) { return gcb_game_state(); }
 
 /* the place ONLINE RESULTS gives this player (online_link.h online_screens_your_place) */
 EMSCRIPTEN_KEEPALIVE int web_online_your_place(void) { return online_screens_your_place(); }
+
+/* the laps the CREATE ROOM screen shows now (online_screens_create_settings) */
+EMSCRIPTEN_KEEPALIVE int web_online_create_laps(void)
+{
+    OnlineSettings settings;
+    online_screens_create_settings(&settings);
+    return settings.laps;
+}

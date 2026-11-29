@@ -104,7 +104,11 @@ export async function startRollbackTest(app: App): Promise<void> {
     const players = Number(s.RUSH_ROLLBACK_PLAYERS || 1);   // 2: a second human seat, its pad neutral
     Object.assign(match, { seat_count: players, host_seat: 0, your_seat: 0, input_delay: 0 });
     match.seats[0] = { ...emptySeat(OnlineSeatKind.HUMAN), name: 'SOLO', car: 2, is_host: 1, is_you: 1 };
-    if (players > 1) match.seats[1] = { ...emptySeat(OnlineSeatKind.HUMAN), name: 'TWO', car: 3 };
+    for (let k = 1; k < players; k++) match.seats[k] = { ...emptySeat(OnlineSeatKind.HUMAN), name: `P${k}`, car: (2 + k) % 13 };
+    // RUSH_ROLLBACK_EVENTS=1: seat 1 is taken over at tick 100 and parked at 250, back at 400 (with 3 or more players)
+    const withEvents = s.RUSH_ROLLBACK_EVENTS === '1' && players > 2;
+    const events = (t: number) =>
+      !withEvents ? [] : t === 100 ? [{ type: 1, seat: 2 }] : t === 250 ? [{ type: 3, seat: 1 }] : t === 400 ? [{ type: 2, seat: 2 }, { type: 2, seat: 1 }] : [];
     const matchPtr = m._malloc(MATCH_SIZE);
     m.HEAPU8.set(encodeMatch(match), matchPtr);
     const res = m._malloc(8);
@@ -119,7 +123,8 @@ export async function startRollbackTest(app: App): Promise<void> {
     const inputs: number[] = [];
     const advance = (t: number) => {
       const t0 = performance.now();
-      timeline.advance({ tick: t, inputs: players > 1 ? [inputs[t], 0] : [inputs[t]], events: [] } as never);
+      const seats = Array.from({ length: players }, (_, k) => (k === 0 ? inputs[t] : 0x8000 * 65536));
+      timeline.advance({ tick: t, inputs: seats, events: events(t) } as never);
       out.tickMs += performance.now() - t0;
     };
 
@@ -128,7 +133,14 @@ export async function startRollbackTest(app: App): Promise<void> {
         const t = timeline.simulatedTick + 1;
         inputs[t] = autopilotPad(m._gcb_web_autopilot_stick(0));
         advance(t);
-        if (every > 0 && t >= depth && t % every === 0) {
+        const deep = s.RUSH_ROLLBACK_DEEP === '1' && (t === 600 || t === 750);   // past every kept tick: back to the start
+        if (every > 0 && deep) {
+          timeline.rollbackTo(t === 600 ? 3 : 520);
+          const from = timeline.simulatedTick + 1;
+          for (let k = from; k <= t; k++) advance(k);
+          out.rollbacks++;
+          out.resimulated += t - from + 1;
+        } else if (every > 0 && t >= depth && t % every === 0) {
           timeline.rollbackTo(t - depth + 1);   // or to the newest kept tick before it (snapshots of every 4th tick)
           const from = timeline.simulatedTick + 1;
           for (let k = from; k <= t; k++) advance(k);

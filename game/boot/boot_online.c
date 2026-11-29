@@ -921,6 +921,8 @@ static void follow_host(void)
     }
 }
 
+void online_screens_create_settings(OnlineSettings *out) { *out = g_cs; }
+
 int online_screens_your_place(void)
 {
     for (int p = 0; p < g_state.results.count && p < ONLINE_MAX_SEATS; p++)
@@ -930,6 +932,7 @@ int online_screens_your_place(void)
 
 int online_screens_where(void)
 {
+    if (gstate == 0x10u && (u32)gstate_next == 0x10u && boot_res_overlay == 1) return 512 + (int)menu_sel;   /* the MAIN MENU */
     if ((u32)gstate_next != 0x10000000u) return -1;
     return g_sc * 16 + g_sel[g_sc] + (g_entry != ENTRY_NONE ? 256 : 0);
 }

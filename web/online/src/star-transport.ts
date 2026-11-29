@@ -65,7 +65,8 @@ export interface StarTransportOptions {
   iceServers: IceServer[];
   peerConnection?: PeerConnectionFactory;
   onMessage: (seat: number, bytes: Uint8Array) => void;
-  onLinkState?: (seat: number, state: LinkState) => void;
+  /** A link's state changed; `reason` says why a link closed. */
+  onLinkState?: (seat: number, state: LinkState, reason?: string) => void;
 }
 
 interface Link {
@@ -179,7 +180,8 @@ export class StarTransport {
       else this.sendIce(link, msg);
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.setState(link, 'closed');
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed')
+        this.setState(link, 'closed', `connection ${pc.connectionState}`);
     };
     pc.ondatachannel = (ev) => this.attach(link, ev.channel);
     this.links.set(seat, link);
@@ -204,7 +206,7 @@ export class StarTransport {
     link.channel = channel;
     channel.binaryType = 'arraybuffer';
     channel.onopen = () => this.setState(link, 'open');
-    channel.onclose = () => this.setState(link, 'closed');
+    channel.onclose = () => this.setState(link, 'closed', 'data channel closed');
     channel.onmessage = (ev) => {
       const bytes = toBytes(ev.data);
       if (bytes) this.opts.onMessage(link.seat, bytes);
@@ -212,10 +214,10 @@ export class StarTransport {
     if (channel.readyState === 'open') this.setState(link, 'open');
   }
 
-  private setState(link: Link, state: LinkState) {
+  private setState(link: Link, state: LinkState, reason?: string) {
     if (link.state === state) return;
     link.state = state;
-    this.opts.onLinkState?.(link.seat, state);
+    this.opts.onLinkState?.(link.seat, state, reason);
   }
 
   private async offerTo(seat: number) {
@@ -235,7 +237,11 @@ export class StarTransport {
       switch (m.kind) {
         case 'offer': {
           if (this.isHost || seat !== this.opts.hostSeat) return; // only the host offers
-          this.links.get(seat)?.pc.close();
+          const old = this.links.get(seat);
+          if (old) {
+            this.setState(old, 'closed', 'replaced by a new offer');
+            old.pc.close();
+          }
           const link = this.newLink(seat);
           await link.pc.setRemoteDescription(JSON.parse(m.data) as RTCSessionDescriptionInit);
           await this.remoteReady(link);
@@ -269,7 +275,7 @@ export class StarTransport {
           if (!link) return;
           link.channel?.close();
           link.pc.close();
-          this.setState(link, 'closed');
+          this.setState(link, 'closed', 'bye');
           break;
         }
         default:

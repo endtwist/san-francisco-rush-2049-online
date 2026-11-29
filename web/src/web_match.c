@@ -41,19 +41,53 @@ static int ops_restore(void *user, long tick) { (void)user; return rush_snapshot
 /* the sim hash: FNV-1a 64 over the snapshot's ranges (gcb_web_snapshot_ranges), a 64-bit word at a time (the bytes of a range's
  * unaligned head and tail one at a time). In the module: hashing tens of MB in JavaScript BigInts took seconds. */
 #define HASH_MAX_RANGES 2048
+#define HASH_MAX_VIEW_STATE 512
+
+/* the view state a snapshot keeps but the sim hash leaves out (cameras, display lists, HUD: one peer's own view of the race; lane
+ * ownview's gcb_view_state_regions). Weak: a bridge without it leaves nothing out. Re-read at every hash: some of it lies in heap
+ * records that move. */
+extern int gcb_view_state_regions(GcbRegion *out, int max) __attribute__((weak));
+
+typedef struct { uintptr_t lo, hi; } HashHole;
+static int hash_hole_cmp(const void *a, const void *b)
+{
+    const HashHole *x = a, *y = b;
+    return x->lo < y->lo ? -1 : x->lo > y->lo;
+}
+
+static uint64_t hash_bytes(uint64_t h, const uint8_t *p, const uint8_t *end)
+{
+    const uint64_t prime = 0x100000001b3ull;
+    while (p < end && ((uintptr_t)p & 7)) h = (h ^ *p++) * prime;
+    for (; p + 8 <= end; p += 8) h = (h ^ *(const uint64_t *)p) * prime;
+    while (p < end) h = (h ^ *p++) * prime;
+    return h;
+}
+
 static uint64_t ops_hash(void *user)
 {
     (void)user;
     uint32_t ranges[2 * HASH_MAX_RANGES];   /* on the C stack, which no snapshot holds */
     int n = gcb_web_snapshot_ranges((unsigned)(uintptr_t)ranges, HASH_MAX_RANGES);
     if (n > HASH_MAX_RANGES) n = HASH_MAX_RANGES;
+    HashHole holes[HASH_MAX_VIEW_STATE];
+    int nholes = 0;
+    if (gcb_view_state_regions) {
+        GcbRegion view[HASH_MAX_VIEW_STATE];
+        nholes = gcb_view_state_regions(view, HASH_MAX_VIEW_STATE);
+        if (nholes > HASH_MAX_VIEW_STATE) nholes = HASH_MAX_VIEW_STATE;
+        for (int i = 0; i < nholes; i++) holes[i] = (HashHole){ (uintptr_t)view[i].p, (uintptr_t)view[i].p + view[i].n };
+        qsort(holes, (size_t)nholes, sizeof holes[0], hash_hole_cmp);
+    }
     uint64_t h = 0xcbf29ce484222325ull;
-    const uint64_t prime = 0x100000001b3ull;
     for (int i = 0; i < n; i++) {
-        const uint8_t *p = (const uint8_t *)(uintptr_t)ranges[2 * i], *end = (const uint8_t *)(uintptr_t)ranges[2 * i + 1];
-        while (p < end && ((uintptr_t)p & 7)) h = (h ^ *p++) * prime;
-        for (; p + 8 <= end; p += 8) h = (h ^ *(const uint64_t *)p) * prime;
-        while (p < end) h = (h ^ *p++) * prime;
+        uintptr_t at = ranges[2 * i], end = ranges[2 * i + 1];
+        for (int k = 0; k < nholes && at < end; k++) {   /* the range less the view state in it */
+            if (holes[k].hi <= at || holes[k].lo >= end) continue;
+            if (holes[k].lo > at) h = hash_bytes(h, (const uint8_t *)at, (const uint8_t *)holes[k].lo);
+            if (holes[k].hi > at) at = holes[k].hi;
+        }
+        if (at < end) h = hash_bytes(h, (const uint8_t *)at, (const uint8_t *)end);
     }
     return h;
 }
