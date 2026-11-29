@@ -14,6 +14,7 @@
  * strings are literals and the message buffers are locals. The text and box callees are called directly on typed pointers.
  */
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 #include "native/host.h"
 #include "native/lang_table.h"
 
@@ -405,7 +406,7 @@ void fe_cir_standings(void)
         text_at(x, y + 1, number);
         font(0xB);
         if (k < num_humans)
-            pp_text_strcpy(name, ARRAY_AT(players, k).profile->slot->name);
+            pp_text_strcpy(name, race_seat_name(k));
         else
             pp_text_strcpy(name, ARRAY_AT(random_names, rec->id_vj_id).name);
         x1 = (s16)(x0 + 0xF);

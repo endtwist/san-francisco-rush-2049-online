@@ -8,6 +8,7 @@
  * ROM: 0x800B4E68 (328 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/array_bounds.h"
 void RemoveBlit(Blit *blit);
 void pp_profile_options_sync(ProfileRef *handle);
@@ -23,7 +24,7 @@ void pp_pause_panel_clear(void)
             RemoveBlit(pause_panel.blit_kind_1);
             pause_panel.blit_kind_1 = NULL;
         }
-        for (i = 0; i < num_humans; i++) {
+        for (i = 0; i < race_local_humans(); i++) {   /* the profiles on this machine (race_seats.h) */
             ProfileRef *handle = ARRAY_AT(players, i).profile;
 
             if (handle != NULL && handle->slot->next != NULL) {

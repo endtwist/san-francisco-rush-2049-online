@@ -59,7 +59,10 @@ void carsetup(Car *m)
     car = ARRAY_AT(car_spec_table, type).spec;
     m->params = &ARRAY_AT(car_tunes, m->tune_type);
     m->tires = (CarSpec *)car;
-    m->wing_torque_gain = ARRAY_AT(car_param_vals.v, ARRAY_AT(car_param_idx.v, mode * 13 + type));
+    if (m->kind == 2 && race_seat_setup(m->slot) != NULL)   /* a remote seat's own wing (race_seats.h) */
+        m->wing_torque_gain = ARRAY_AT(car_param_vals.v, race_seat_setup(m->slot)->wing);
+    else
+        m->wing_torque_gain = ARRAY_AT(car_param_vals.v, ARRAY_AT(car_param_idx.v, mode * 13 + type));
     m->mass_scale = car_mass_scale_calc(m);
     mass_delta = ARRAY_AT(mass_part_value, m->mass_type).value - k_car_mass.part_reference_spring;
     type = m->car_type;

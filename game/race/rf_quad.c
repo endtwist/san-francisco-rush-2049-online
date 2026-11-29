@@ -16,6 +16,7 @@
  */
 #include "native/ptr_placeholders.h"
 #include "render/car_native.h"
+#include "race/race_seats.h"
 
 void poly_record_set(s32 record, s32 count, const Vec3 *positions, u16 parameter, const u32 *color, u16 flags, s32 indexed);
 f32 pp_atan2f(f32 y, f32 x);
@@ -92,11 +93,11 @@ static void car_quad(const CarSlot *task)
 
         if (mode == BATTLE)
             team = ARRAY_AT(team_table, team);
-        row = &ARRAY_AT(slot_quad_colors, team);
+        row = race_seat_marker_colour(team);   /* players past four: new colours (race_seats.h) */
         colour = colour_byte_set(colour, 0, row->r);
         colour = colour_byte_set(colour, 1, row->g);
         colour = colour_byte_set(colour, 2, row->b);
-        if (ARRAY_AT(los, car->slot * 4 + view_index) != 0 && !(colour_byte_get(colour, 3) < 0x71))
+        if (ARRAY_AT(los, car->slot * LOS_VIEWS + view_index) != 0 && !(colour_byte_get(colour, 3) < 0x71))
             colour = colour_byte_set(colour, 3, 0x70);
         if (mode == 2 && task->index > 0)
             colour = colour_byte_set(colour, 3, 0x80);

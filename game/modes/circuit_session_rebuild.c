@@ -17,6 +17,7 @@
 #include "native/array_bounds.h"
 #include "native/profile_view.h"
 #include "modes/circuit_tables.h"
+#include "race/race_seats.h"
 
 void pp_circuit_session_rebuild(const ProfileOwner *owner);
 
@@ -78,6 +79,31 @@ static void schedule_random_row(s32 i, s32 n)
         r = pp_rem_s32(r, 4);
         row->direction = (u8)(r & 1);
         row->mirror = (u8)((r >> 1) & 1);
+    }
+}
+
+/* NEW content (not in the original; race_seats.h): a match of more than six cars races drones in rows 6 .. 15, which the circuit code (six
+ * racers) does not hold. Each takes an opponent id after the original's (distinct, 55 ids), the skill row of the original's opponent
+ * (i - 6) % 5 (skill_rows, before its shuffle: the five opponents' strengths repeat), no points and the standings place after the six. */
+static void circuit_seat_rows_fill(void)
+{
+    s32 i;
+    s32 k;
+
+    if (race_car_limit() <= ORIGINAL_RACE_CARS)
+        return;
+    for (i = ORIGINAL_RACE_CARS; i < RACE_SEATS; i++) {
+        gShadowTextureId_t *racer = &ARRAY_AT(gShadowTextureId, i);
+
+        racer->id_vj_id = (u8)((ARRAY_AT(gShadowTextureId, ORIGINAL_RACE_CARS - 1).id_vj_id + 1 + (i - ORIGINAL_RACE_CARS) * 3) % 55);
+        for (k = 0; k != 12; k++)
+            racer->skill[k] = (s16)ARRAY_AT(skill_rows, (i - ORIGINAL_RACE_CARS) % 5).skill[k];
+        racer->h2 = 0;
+        for (k = 0; k < circuit_race_count; k++) {
+            ARRAY_AT(racer->races, k) = 6;
+            ARRAY_AT(racer->points, k) = 0;
+        }
+        racer->place = (u8)i;
     }
 }
 
@@ -204,6 +230,7 @@ void pp_circuit_session_rebuild(const ProfileOwner *owner)
     }
     for (i = 0; i < 6; i++)
         gShadowTextureId[ARRAY_AT(order, i)].place = (u8)i;
+    circuit_seat_rows_fill();
 }
 
 /* the profile of the current player slot */

@@ -17,6 +17,7 @@
  */
 #include "pp_rt.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/layout.h"
 #include "native/array_bounds.h"
 #include "native/array_idx.h"
@@ -88,13 +89,16 @@ void pp_unl_recompute(const ProfileOwner *const owners[4])
     s32 total2;
     s32 q;
     const NlProfile *profile;
+    /* the players whose profiles are on this machine: every human in the original; in a host's match the local views' players (race_seats.h),
+     * a remote player's unlocks are its own machine's */
+    const s16 humans = (s16)race_local_humans();
 
     if (cheat_allcars == 1) {
-        for (i = 0; i < num_humans; i++)
+        for (i = 0; i < humans; i++)
             for (j = 0; j < 13; j++)
                 ARRAY_AT(ARRAY_AT(unlock_cars, i).car, j) = 1;
     } else {
-        for (i = 0; i < num_humans; i++) {
+        for (i = 0; i < humans; i++) {
             n0 = 0;
             n1 = 0;
             n2 = 0;
@@ -133,7 +137,7 @@ void pp_unl_recompute(const ProfileOwner *const owners[4])
         }
     }
     if (cheat_allparts == 1) {
-        for (i = 0; i < num_humans; i++) {
+        for (i = 0; i < humans; i++) {
             if (loaded_profile(owners[array_idx(i, 4)]) == NULL)
                 continue;
             for (j = 0; j < 8; j++) {
@@ -150,7 +154,7 @@ void pp_unl_recompute(const ProfileOwner *const owners[4])
                 ARRAY_AT(ARRAY_AT(unlock_frames, i).frame, j) = 1;
         }
     } else {
-        for (i = 0; i < num_humans; i++) {
+        for (i = 0; i < humans; i++) {
             sum = 0;
             profile = loaded_profile(owners[array_idx(i, 4)]);
             if (profile == NULL)
@@ -189,11 +193,11 @@ void pp_unl_recompute(const ProfileOwner *const owners[4])
         }
     }
     if (cheat_alltracks == 1) {
-        for (i = 0; i < num_humans; i++)
+        for (i = 0; i < humans; i++)
             for (j = 0; j < 19; j++)
                 *unlock_track(i, j) = 1;
     } else {
-        for (i = 0; i < num_humans; i++) {
+        for (i = 0; i < humans; i++) {
             total2 = 0;
             total = 0;
             for (j = 0; j < 19; j++)
@@ -225,15 +229,15 @@ void pp_unl_recompute(const ProfileOwner *const owners[4])
         }
     }
     if (cheat_alltracks == 1) {
-        for (i = 0; i < num_humans; i++) {
+        for (i = 0; i < humans; i++) {
             for (j = 0; j < 4; j++)
                 ARRAY_AT(ARRAY_AT(unlock_circuits, i).circuit, j) = 1;
         }
         if (expansion_pak == 0)
-            ARRAY_AT(unlock_circuits, i).circuit[2] = 0;      /* once, after the loop, with i == num_humans (the original's brace): a fifth player's row is past the table */
+            ARRAY_AT(unlock_circuits, i).circuit[2] = 0;      /* once, after the loop, with i == humans (the original's brace): a fifth player's row is past the table */
     } else {
         i = 0;
-        if (i < num_humans) {
+        if (i < humans) {
             do {
                 profile = loaded_profile(owners[array_idx(i, 4)]);
                 if (profile == NULL)
@@ -256,7 +260,7 @@ void pp_unl_recompute(const ProfileOwner *const owners[4])
                     if (profile->circuit[2].first != 0 || profile->circuit[2].second != 0 || profile->circuit[2].third != 0 || circuit_placed.item3 != 0)
                         ARRAY_AT(unlock_circuits, i).circuit[3] = 1;
                 }
-            } while (++i < num_humans);
+            } while (++i < humans);
         }
     }
 }

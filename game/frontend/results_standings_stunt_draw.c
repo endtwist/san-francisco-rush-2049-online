@@ -8,6 +8,7 @@
  * ROM: 0x80101D84 (1176 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/host.h"
 #include "native/array_bounds.h"
 #include "native/lang_table.h"
@@ -31,7 +32,8 @@ void pp_results_standings_stunt_draw(void)
     u8 col[4];
     u8 name[0xCC];
     u8 num[0x28];
-    s32 nrows = num_cars + 1, ncols = 3, r, c;
+    s32 first = results_page_first(num_cars);   /* a page of four in a larger match (race_seats.h) */
+    s32 nrows = results_page_count(num_cars) + 1, ncols = 3, r, c;
     const u8 *text = NULL;
 
     memset(col, 0, sizeof col);
@@ -46,7 +48,7 @@ void pp_results_standings_stunt_draw(void)
             col[2] = 0;
             col[3] = 0xC0;
             if (c > 0 && r > 0) {
-                switch (ARRAY_AT(finish_order, r - 1).player) {
+                switch (ARRAY_AT(finish_order, first + r - 1).player) {
                 case 0: col[2] = 0x80; break;
                 case 1: col[0] = 0x80; break;
                 case 2: col[1] = 0x80; col[0] = 0x80; break;
@@ -62,21 +64,25 @@ void pp_results_standings_stunt_draw(void)
     slot_locked(11);
     for (r = 0; r < nrows; r++) {
         for (c = 0; c < ncols; c++) {
-            if (r == 0 && c == 0)
+            if (r == 0 && c == 0) {
+                const u8 *page = results_page_label(num_cars);   /* "5-8/16": the page shown (race_seats.h) */
+
+                if (page != NULL) {
+                    pp_text_color_set(1);
+                    pp_text_draw(100, 43, page);
+                }
                 continue;
+            }
             if (c == 0) {
                 s32 y = (s16)(r * 14 + 43), x = (s16)(c * 60 + 100);
                 s32 slot;
 
                 slot_locked(11);
-                slot = ARRAY_AT(finish_order, r - 1).player;
+                slot = ARRAY_AT(finish_order, first + r - 1).player;
                 if (slot < num_humans) {
-                    const ProfileRef *handle;
-
-                    pp_text_color_set(ARRAY_AT(player_text_colors, slot));
-                    slot = ARRAY_AT(finish_order, r - 1).player;
-                    handle = ARRAY_AT(players, slot).profile;
-                    text = ((const ProfileRef *)handle)->slot->name;
+                    pp_text_color_set(race_seat_text_colour(slot));
+                    slot = ARRAY_AT(finish_order, first + r - 1).player;
+                    text = race_seat_name(slot);   /* a remote seat: the name the host handed over (race_seats.h) */
                 } else {
                     text = stunt_drone_name;
                     pp_text_color_set(4);
@@ -99,7 +105,7 @@ void pp_results_standings_stunt_draw(void)
                 pp_text_color_set(1);
                 text = num;
                 {
-                    const RdlArg args[] = { { 'i', { .i = (s32)ARRAY_AT(stunt_scores, ARRAY_AT(finish_order, r - 1).player).key } }, { 0, { 0 } } };
+                    const RdlArg args[] = { { 'i', { .i = (s32)ARRAY_AT(stunt_scores, ARRAY_AT(finish_order, first + r - 1).player).key } }, { 0, { 0 } } };
 
                     pp_text_sprintf(num, fmt_stunt_score, args);
                 }
@@ -107,7 +113,7 @@ void pp_results_standings_stunt_draw(void)
                 pp_text_color_set(1);
                 text = num;
                 {
-                    const RdlArg args[] = { { 'i', { .i = (s32)ARRAY_AT(stunt_scores, ARRAY_AT(finish_order, r - 1).player).best } }, { 0, { 0 } } };
+                    const RdlArg args[] = { { 'i', { .i = (s32)ARRAY_AT(stunt_scores, ARRAY_AT(finish_order, first + r - 1).player).best } }, { 0, { 0 } } };
 
                     pp_text_sprintf(num, fmt_stunt_best, args);
                 }

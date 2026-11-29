@@ -9,6 +9,7 @@
  * ROM: 0x800F2718 (368 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/array_bounds.h"
 void pp_menu_input_sound_play(s32 arg0);
 void ui_box_release(UiBox *box);
@@ -22,7 +23,7 @@ void pp_unlocks_msg_update(void)
     s32 i;
     s32 done = 1;
 
-    for (i = 0; i < num_humans; i++) {
+    for (i = 0; i < race_local_humans(); i++) {   /* the panels of the players on this machine (race_seats.h) */
         if (ARRAY_AT(new_flag, i).flag == 1) {
             u32 edge = ARRAY_AT(players, i).edge;
             if ((edge & 3) || viDeadlinePassed()) {
@@ -34,7 +35,7 @@ void pp_unlocks_msg_update(void)
             ARRAY_AT(results_boxes, i).handle = NULL;
         }
     }
-    for (i = 0; i < num_humans; i++) {
+    for (i = 0; i < race_local_humans(); i++) {
         if (ARRAY_AT(new_flag, i).flag == 1)
             done = 0;
     }

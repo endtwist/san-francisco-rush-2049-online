@@ -33,7 +33,6 @@ void car_slots_clear(s32 car);
 #define PAD_KIND_B 2
 #define INPUT_FLAGS_A 0x70
 #define INPUT_FLAGS_B 0x10
-#define BATTLE_ARENA_ROWS 7     /* the AI schedule rows of the battle arena follow the others */
 #define GSTATE_ATTRACT 8
 
 /* the pad kind of local player `player`: the four bytes of the original's table are padkind and padkind_1 .. padkind_3 in the model */
@@ -156,6 +155,17 @@ static void init_slot(s32 i)
         car->traction_type = part_table(2, row, car->car_type);
         car->mass_type = part_table(3, row, car->car_type);
         car->body_type = part_table(4, row, car->car_type);
+        {
+            const SeatSetup *setup = race_seat_setup(car->slot);   /* a remote seat's own parts (race_seats.h) */
+
+            if (setup != NULL) {
+                car->tune_type = setup->tune;
+                car->category = setup->engine;
+                car->traction_type = setup->tires;
+                car->mass_type = setup->frame;
+                car->body_type = setup->paint;
+            }
+        }
         set_options(car, rec, slot);
     } else if (car->s7CA != 0) {
         car->car_type = slot->model;
@@ -234,7 +244,7 @@ void race_init(void)
     final_lap = 0;
     ai_sched_row = ai_count;
     if (local_player_count >= 2)
-        ai_sched_row = (s16)(ai_sched_row + BATTLE_ARENA_ROWS);
+        ai_sched_row = (s16)(ai_sched_row + ai_schedule_multi_human_rows());   /* 7: the rows of two or more local humans (race_seats.h) */
     track_state_block.sched_row = ai_sched_row;
     ai_sched_col = -1;
     track_state_block.ai_cursor = 0;

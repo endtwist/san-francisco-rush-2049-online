@@ -15,6 +15,7 @@
  * ghost_port_status[], the port names ui_word_table[] and the ghost_save flags. The text buffers are local arrays.
  */
 #include "fe10_pt_text.h"
+#include "race/race_seats.h"
 
 void pp_ui_box_move_record(const UiBox *box, s32 x1, s32 y1, s32 x2, s32 y2);    /* frontend/ui_box_move.c */
 
@@ -50,7 +51,7 @@ static void tint(u8 c[4], s32 team, u8 v)
 
 static const u8 *player_name(s32 player)
 {
-    return ARRAY_AT(players, player).profile->slot->name;
+    return race_seat_name(player);   /* a remote seat: the name the host handed over (race_seats.h) */
 }
 
 void pp_results_kills_table_draw(void)
@@ -60,8 +61,10 @@ void pp_results_kills_table_draw(void)
     u8 number[NUM_LEN];
     const u8 *text = NULL;
     s32 n = num_humans;
-    s32 rows = n + 2;
-    s32 cols = n + 1;
+    s32 scorer0 = results_grid_first(n, 0);   /* a page of scorers and one of victims in a larger match (race_seats.h) */
+    s32 victim0 = results_grid_first(n, 1);
+    s32 rows = results_grid_count(n, 1) + 2;
+    s32 cols = results_grid_count(n, 0) + 1;
     s32 r;
     s32 c;
 
@@ -88,7 +91,7 @@ void pp_results_kills_table_draw(void)
             }
             box_colour(colour);
             if (c != 0 && r != 0)
-                tint(colour, ARRAY_AT(team_table, c - 1), c + 1 == r ? 0x40 : 0x80);
+                tint(colour, ARRAY_AT(team_table, scorer0 + c - 1), scorer0 + c + 1 == victim0 + r ? 0x40 : 0x80);
             pp_results_cell_box_draw(x, 0x3C, colour, box_y, 0x10);
         }
     }
@@ -108,8 +111,8 @@ void pp_results_kills_table_draw(void)
             if (r == 0) {
                 s32 x = 0xA0 - cols * 60 / 2;
 
-                pp_text_color_set((s32)ARRAY_AT(player_text_colors, ARRAY_AT(team_table, c - 1)));
-                text = player_name(c - 1);
+                pp_text_color_set(race_seat_text_colour(ARRAY_AT(team_table, scorer0 + c - 1)));
+                text = player_name(scorer0 + c - 1);
                 pp_text_ellipsize_to_width(name, text, 0x3C);
                 pp_text_draw((s16)(x + c * 60 + 0x1E), (s16)(y + 8), name);
                 continue;
@@ -121,23 +124,23 @@ void pp_results_kills_table_draw(void)
                 } else {
                     s32 x = 0xA0 - cols * 60 / 2;
 
-                    pp_text_color_set((s32)ARRAY_AT(player_text_colors, ARRAY_AT(team_table, r - 2)));
-                    text = player_name(r - 2);
+                    pp_text_color_set(race_seat_text_colour(ARRAY_AT(team_table, victim0 + r - 2)));
+                    text = player_name(victim0 + r - 2);
                     pp_text_ellipsize_to_width(name, text, 0x3C);
                     pp_text_draw((s16)(x + 0x1E), (s16)(y + 8), name);
                     continue;
                 }
             } else if (r == 1) {
-                RdlArg args[] = { RDL_I(ARRAY_AT(game_car, player_first_byte(c - 1)).pl_kills), RDL_END };
+                RdlArg args[] = { RDL_I(ARRAY_AT(game_car, player_first_byte(scorer0 + c - 1)).pl_kills), RDL_END };
 
                 text = number;
                 pp_text_color_set(1);
                 pp_text_sprintf(number, fmt_kills_count, args);
             } else {
-                RdlArg args[] = { RDL_I(ARRAY_AT(score_grid, 4 * c + r - 6)), RDL_END };
+                RdlArg args[] = { RDL_I(*battle_score_cell(scorer0 + c - 1, victim0 + r - 2)), RDL_END };
 
                 text = number;
-                pp_text_color_set(c + 1 == r ? 4 : 1);
+                pp_text_color_set(scorer0 + c + 1 == victim0 + r ? 4 : 1);
                 pp_text_sprintf(number, fmt_kills_score, args);
             }
             pp_text_draw((s16)(c * 60 - cols * 60 / 2 + 0xBE), (s16)(y + 8), text);
@@ -209,7 +212,7 @@ void pp_unlocks_msg_draw(void)
 
     memset(line, 0, sizeof line);
     font_locked(0xB);
-    for (p = 0; p < num_humans; p++) {
+    for (p = 0; p < race_local_humans(); p++) {   /* the players on this machine (race_seats.h) */
         const u8 *tracks_now;
         const u8 *tracks_before;
         const ResultsBox *box;

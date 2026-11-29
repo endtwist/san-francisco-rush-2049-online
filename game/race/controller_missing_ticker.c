@@ -19,6 +19,7 @@
  *
  */
 #include "native/mutex_ids.h"
+#include "race/race_seats.h"
 #include "frontend/fe10_pt_text.h"
 
 u8 *pp_strcat(u8 *dest, const u8 *src);   /* libc/strcat.c */
@@ -35,7 +36,7 @@ void pp_controller_missing_ticker(void)
     s32 x;
     s32 w;
 
-    n = game_mode == 2 ? 1 : (s32)num_humans;
+    n = game_mode == 2 ? 1 : race_local_humans();   /* the controllers on this machine; a remote seat's pad comes from the host (race_seats.h) */
     for (i = 0; i < n; i++) {
         if (ARRAY_AT(pads, i).connected == 0) {
             break;

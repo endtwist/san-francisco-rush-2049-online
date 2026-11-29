@@ -16,6 +16,7 @@
  * carry from one call to the next (read before they are written, written back at the end) are carried_status_kind and carried_weapon_icon.
  */
 #include "battle.h"
+#include "race/race_seats.h"
 
 #define ROWS(m) ((f32 (*)[3])(m))
 #define TEXT_SIZE 64
@@ -57,7 +58,7 @@ s32 battle_healthbar(Blit *obj)
     s32 x, y, w, h;
     f32 frac;
 
-    if (!(p < num_humans)) {
+    if (!(p < race_local_humans())) {   /* a health bar per view on this machine (race_seats.h) */
         obj->anim_func = NULL;
         return pp_blit_hide_set(obj, 1);
     }
@@ -323,7 +324,7 @@ void battle_icons(void)
                     scene_node_hide(coin->handle, 1, 0xF);
                     scene_node_show(coin->handle, 0, ARRAY_AT(view_mask, v));
                 }
-                mat3_scale((const f32 (*)[3])cam->orientation, ROWS(coin->xf.m), num_humans < 3 ? small_scale : large_scale);
+                mat3_scale((const f32 (*)[3])cam->orientation, ROWS(coin->xf.m), race_local_humans() < 3 ? small_scale : large_scale);
                 mat3_rotate_x(turn, ROWS(coin->xf.m));
                 point[0] = (s16)ARRAY_AT(ARRAY_AT(battle_score_pos, nplayers - 1).x, v);
                 point[1] = (s16)ARRAY_AT(ARRAY_AT(battle_score_pos, nplayers - 1).y, v);
@@ -340,7 +341,7 @@ void battle_icons(void)
         return;
     {
         s32 p;
-        s32 np = num_humans;
+        s32 np = race_local_humans();   /* the stunt icons of the views on this machine (race_seats.h) */
         f32 big_scale;
         f32 small_scale;
 
@@ -421,7 +422,7 @@ void battle_icons(void)
                         scene_node_show(icon->handle, 0, ARRAY_AT(view_mask, p));
                     }
                 }
-                np = num_humans;
+                np = race_local_humans();
             } else if (rec->count == 0) {
                 s32 i;
 
@@ -430,9 +431,9 @@ void battle_icons(void)
                     release_icon(&ring->icon[i].handle);
                     ring->icon[i].kind = 11;
                 }
-                np = num_humans;
+                np = race_local_humans();
             } else {
-                np = num_humans;
+                np = race_local_humans();
             }
         }
     }
@@ -454,7 +455,7 @@ s32 battle_stunt_hud(void)
     pp_text_depth_set(0.0f);
     pp_text_mode_set(0, 1);
     pp_font_size_set(nplayers == 1 ? 10 : 12);
-    if (num_humans > 0) {
+    if (race_local_humans() > 0) {   /* the stunt HUD of the views on this machine (race_seats.h) */
         for (p = 0; ; ) {
             StuntScore *rec = &ARRAY_AT(stunt_scores, p);
             StuntIconRing *ring = &ARRAY_AT(stunt_icon_ring, p);
@@ -578,7 +579,7 @@ s32 battle_stunt_hud(void)
                 pp_text_draw((s16)x, (s16)s3, buf);
             }
             p++;
-            if (!(p < num_humans))
+            if (!(p < race_local_humans()))
                 break;
         }
     }

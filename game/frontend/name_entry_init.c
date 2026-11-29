@@ -1,7 +1,7 @@
 /*
  * name_entry_init — prepares the high-score name entry.
  *
- * For each human player (num_humans) records the source of the player's name (name_entry_source: the profile when it has a saved note, otherwise the
+ * For each human player on this machine (num_humans; a host's match: race_local_humans) records the source of the player's name (name_entry_source: the profile when it has a saved note, otherwise the
  * preset name row of the player's port, port_name_index). A player who finished in a place of the results table (places) gets an entry: without a
  * saved note new_aux is set, the cell is -1 and entry_names (13 bytes) starts as the preset name of the port (empty when it has none) with name_cursor
  * at its end; with a saved note new_aux is cleared and entry_names gets the profile's saved name. A preset index outside the 20 names of name_table is
@@ -13,6 +13,7 @@
 #include "native/array_bounds.h"
 #include "native/lib.h"
 #include "native/rank_id.h"
+#include "race/race_seats.h"
 
 u8 *pp_strcpy(u8 *dest, const u8 *src);
 
@@ -24,7 +25,7 @@ void pp_name_entry_init(void)
     ProfileRef *profile;
     u8 *entry;
 
-    for (i = 0; i < num_humans; i++) {
+    for (i = 0; i < race_local_humans(); i++) {   /* the players on this machine (race_seats.h): a remote player enters its name at home */
         PlayerRec *player = &ARRAY_AT(players, i);
 
         profile = player->profile;

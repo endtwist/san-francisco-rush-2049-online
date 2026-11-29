@@ -12,6 +12,7 @@
  */
 #include "native/array_idx.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/array_bounds.h"
 #include "native/n64_stage.h"
 #include "native/mutexes.h"
@@ -100,7 +101,7 @@ void pp_results_flow_update(void)
         }
     }
     unl_recompute();
-    for (i = 0; i < num_humans; i++) {
+    for (i = 0; i < race_local_humans(); i++) {   /* the players on this machine (race_seats.h): a remote player's unlocks are its own */
         new_flag[ARRAY_IDX(i, 5)].flag = (s8)unlocks_differ(i);
         if (ARRAY_AT(new_flag, i).flag != 0)
             changed = 1;

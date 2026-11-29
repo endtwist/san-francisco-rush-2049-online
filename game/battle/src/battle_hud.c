@@ -95,7 +95,7 @@ void battle_hud_setup(void)
         h = pp_text_line_height() + 4;
         half_w = w / 2;
         half_h = h / 2;
-        for (i = 0; i < num_humans; i++) {
+        for (i = 0; i < race_local_humans(); i++) {   /* a box per view on this machine (race_seats.h) */
             s32 x = ARRAY_AT(ARRAY_AT(stunt_box_pos, nplayers - 1).x, i);
             s32 y = ARRAY_AT(ARRAY_AT(stunt_box_pos, nplayers - 1).y, i);
             UiBox *box = pp_ui_box_create(x - half_w, y - half_h, x + half_w, y + half_h, 0x80, 0, i * 16, 1);
@@ -162,6 +162,8 @@ s32 battle_scoreboard_hud(void)
             CarData *who;
 
             ev->active = 0;
+            if (race_car_limit() > ORIGINAL_RACE_CARS)
+                continue;   /* a larger match scored the hit when it happened (battle_hit_event): the marker only shows it */
             if (v > 0) {
                 battle_score_add(ev->score_player, ev->source_player, (s8)v);
                 v = ev->value;
@@ -182,7 +184,7 @@ s32 battle_scoreboard_hud(void)
                 pp_text_draw((s16)x, (s16)y, (const u8 *)"-1");
                 x = ARRAY_AT(ARRAY_AT(wrong_way_anchor, nplayers - 1).x, ev->source_player);
                 y = ARRAY_AT(ARRAY_AT(wrong_way_anchor, nplayers - 1).y, ev->source_player);
-                if (!(num_humans < 3)) {
+                if (!(race_local_humans() < 3)) {
                     pp_font_size_set(11);
                     pp_text_color_set(0);
                     pp_text_draw((s16)(x + 1), (s16)(y + 1), lang_table_string(lang_text.strs, 0x6C));
@@ -197,11 +199,11 @@ s32 battle_scoreboard_hud(void)
                 x = ARRAY_AT(ARRAY_AT(wrong_way_anchor, nplayers - 1).x, ev->source_player);
                 y = ARRAY_AT(ARRAY_AT(wrong_way_anchor, nplayers - 1).y, ev->source_player);
                 pp_text_sprintf(buf, lang_table_string(lang_text.strs, 0x70), args);
-                if (!(num_humans < 3)) {
+                if (!(race_local_humans() < 3)) {
                     pp_font_size_set(11);
                     pp_text_color_set(0);
                     pp_text_draw_wrapped((s16)(x + 1), (s16)(y + 1), 0x90, 0x6E, -1, 0, buf);
-                    pp_text_color_set((s32)ARRAY_AT(player_text_colors, ARRAY_AT(team_table, ev->score_player)));
+                    pp_text_color_set(race_seat_text_colour(ARRAY_AT(team_table, ev->score_player)));
                     pp_text_draw_wrapped((s16)x, (s16)y, 0x90, 0x6E, -1, 0, buf);
                 }
             }

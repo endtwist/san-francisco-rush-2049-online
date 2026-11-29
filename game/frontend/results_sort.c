@@ -67,7 +67,8 @@ void pp_results_sort(void)
 {
     s32 i;
 
-    for (i = 0; i < nplayers; i++) {
+    /* the original orders its views' players (one per human); a larger match orders every human, remote ones too (race_seats.h) */
+    for (i = 0; i < (race_car_limit() > ORIGINAL_RACE_CARS ? (s32)num_humans : (s32)nplayers); i++) {
         finish_order[array_idx(i, RACE_SEATS)].player = (s8)i;
     }
     if (game_mode == 4) {

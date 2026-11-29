@@ -22,6 +22,7 @@
 #include "native/array_bounds.h"
 #include "native/ghost.h"
 #include "native/profile_types.h"
+#include "race/match_start.h"
 
 void race_state_update(void);
 void race_frame_update(void);
@@ -275,6 +276,7 @@ void race_state_update(void)
     u32 v = gstate;
     if (v & 0x40000u) {
         gstate_latch = 1;
+        match_race_load_apply();   /* NEW: an online match's seed (race/match_start.h); nothing without one */
         init_state_begin();
         race_slot_configs_assign();
         catchup_mode = catchup_setting.catchup_mode;

@@ -23,7 +23,18 @@ import { NativeGame } from './native-game.js';
 
 const BIN = process.env.NET_GAME ?? '/tmp/online-rollback/bin/net_game';
 const RESOURCES = process.env.RUSH_RESOURCES ?? resolve(__dirname, '../../../Rush2049-Mac/Resources');
-const TICK_LIMIT = Number(process.env.NATIVE_MATCH_TICKS ?? 9000); // 2.5 minutes of race: a lap of TRACK 1 by the drone pilot takes about 70 s
+// 2.5 minutes of race: a lap of TRACK 1 by the drone pilot takes about 70 s; a circuit's race is three laps (its own rule)
+const TICK_LIMIT = Number(process.env.NATIVE_MATCH_TICKS ?? (process.env.NATIVE_MATCH_MODE === 'circuit' ? 16000 : 9000));
+// the mode (NATIVE_MATCH_MODE race | circuit | battle | stunt): a race and a circuit run to the finish, a stunt to its time limit; a battle's
+// bots score no kills, so it runs to TICK_LIMIT (or its end) and checks the state and the scores
+const MODE = process.env.NATIVE_MATCH_MODE ?? 'race';
+const SETTINGS: Record<string, any> = {
+  race: { mode: 'race', track: 0, laps: 1 },
+  circuit: { mode: 'circuit', track: 0, laps: 1 },
+  battle: { mode: 'battle', track: 0, points: 5, minutes: 1 },
+  stunt: { mode: 'stunt', track: 0, minutes: 1 },
+};
+const RUNS_TO_END = MODE !== 'battle';
 
 let server: Server;
 let base = '';
@@ -63,13 +74,19 @@ function matchArgs(m: any): string[] {
     String(m.seed >>> 0),
     '--race-no',
     String(m.raceNo),
+    '--teams',
+    m.teams ? '1' : '0',
+    '--points',
+    String(m.points ?? 0),
+    '--minutes',
+    String(m.minutes ?? 0),
     '--seats',
     seats.join(','),
   ];
 }
 
-describe('two native peers race one lobby match through NetSession', () => {
-  it('lobby -> match start -> rollback race -> identical hashes and results -> finish', async () => {
+describe(`two native peers play one lobby match (${MODE}) through NetSession`, () => {
+  it('lobby -> match start -> rollback match -> identical hashes and results -> finish', async () => {
     const [host, guest] = await Promise.all(
       ['SKYLINE', 'RACER'].map((n, i) =>
         new Player(n, base, overHttp(), `198.51.100.${i + 1}`).login({ buildHash: 'deadbeef' }),
@@ -79,7 +96,7 @@ describe('two native peers race one lobby match through NetSession', () => {
       name: 'NATIVE',
       visibility: 'public',
       region: 'us-east',
-      settings: { mode: 'race', track: 0, laps: 1, maxSeats: 2, aiFill: false, aiLevel: 1 },
+      settings: { ...SETTINGS[MODE], maxSeats: 2, aiFill: false, aiLevel: 1 },
     });
     await guest.ok('POST', `/api/rooms/${room.id}/join`);
     await guest.ok('POST', `/api/rooms/${room.id}/ready`, { ready: true, car: 2, colour: 0 });
@@ -165,13 +182,14 @@ describe('two native peers race one lobby match through NetSession', () => {
       writeFileSync(process.env.NATIVE_MATCH_DUMP + '.args', args.join(' ') + '\n');
     }
     expect(differ).toEqual([]);
-    expect(overAt).toBeGreaterThan(0);
+    if (RUNS_TO_END) expect(overAt).toBeGreaterThan(0);
     expect(checked).toBe(shared.length);
 
     // the same results everywhere, the race really ran with rollbacks
     const results = peers.map((p) => p.game.results());
     expect(results[1]).toEqual(results[0]);
-    expect(results[0].places.filter((pl) => pl.seat >= 0 && pl.timeMs > 0)).toHaveLength(2);
+    if (MODE === 'race' || MODE === 'circuit') expect(results[0].places.filter((pl) => pl.seat >= 0 && pl.timeMs > 0)).toHaveLength(2);
+    else expect(results[0].places.map((pl) => pl.seat).sort()).toEqual([0, 1]);   // battle / stunt: the two humans, by score
     const stats = peers.map((p) => ({ net: p.session.stats, game: p.game.stats() }));
     expect(stats.reduce((n, s) => n + s.net.rollbacks, 0)).toBeGreaterThan(10);
     expect(stats.reduce((n, s) => n + s.game.resimulated, 0)).toBeGreaterThan(0);

@@ -28,6 +28,7 @@
 #include "gcb.h"
 #include "native/program_heap.h"
 #include "rb_snapshot.h"
+#include "rb_state.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -39,6 +40,7 @@
 #define MAX_SEATS 16
 #define MAX_FIELDS 20000
 #define RING 64                                   /* snapshots kept: the deepest rollback is RING - 1 fields */
+#define MAX_EVENTS 64
 
 typedef struct Pad { uint16_t buttons; int8_t x, y; } Pad;
 
@@ -48,23 +50,33 @@ typedef struct Options {
     uint32_t seed;
     int start_after, fields, delay, force_every, force_depth, view;
     const char *hash_out;
+    const char *state_out;                        /* --state-out FILE: the race state by name (rb_state.c) at tick -1 and every 60 reference ticks */
     int diagnose;                                 /* --diagnose: one field twice from the start snapshot, the differing bytes on stderr */
     int cars, humans;                             /* --cars / --humans: a 16-seat match (gcb_set_seat_match; one local view, the rest remote) */
     char local_seats[64];                         /* --local-seats S,S..: peers that have every other seat remote */
+    int nevents;                                  /* --events TICK:KIND:SEAT,..: the host's timeline events (kind takeover|park|return) */
+    GcbTimelineEvent event[MAX_EVENTS];
+    long event_tick[MAX_EVENTS];
+    int force_around_events;                      /* --force-around-events D: a rollback from D ticks after each event to D ticks before it */
+    int trace_seat;                               /* --trace-seat S: the seat's car every 60 reference fields (TRACE lines) */
+    int direct;                                   /* --direct: the direct start (game/race/match_start.h) instead of the menu presses */
+    int mode;                                     /* --mode race|circuit|battle|stunt|obstacle (default: from the venue) */
+    int circuit, laps, battle_win, points, minutes, mirror, backward;
 } Options;
 
 /* the test's own state lives outside the zones and the data sections: a restore never touches it */
 typedef struct TestState {
     Options opt;
-    long start;                                   /* the first scripted field is start + 1 */
+    long start;                                   /* the field of tick -1 (gcb_match_start_field); tick t is field start + 1 + t */
     uint64_t ref_hash[MAX_FIELDS];                /* by field - start */
     uint64_t start_hash;
-    MachineSnapshot *start_snap;
-    MachineSnapshot *ring[RING];
+    GcbSnapshotOps ring;                          /* rb_snapshot.c's ring under the match (gcb_match_begin) */
     uint64_t hash_at[MAX_FIELDS + RING];          /* a peer's hash of each field, the last time it simulated it */
     Pad predicted[MAX_FIELDS][MAX_SEATS];         /* what the peer used for each field */
+    int event_known[MAX_EVENTS];                  /* a peer run: the event has reached the peer */
     double save_ms_total, save_ms_max, restore_ms_total, restore_ms_max, hash_ms_total, tick_ms_total, resim_ms_total;
     long saves, restores, hashes, ticks, resim_fields;
+    long ticks_highest;                           /* the highest tick a peer run simulated (a step at or below it is a re-simulation) */
 } TestState;
 static TestState *T;
 
@@ -102,37 +114,26 @@ static Pad input_for(int seat, long field)
 
 static int pad_equal(Pad a, Pad b) { return a.buttons == b.buttons && a.x == b.x && a.y == b.y; }
 
-static void set_pads(const Pad *pads)
-{
-    for (int s = 0; s < T->opt.players; s++) gcb_set_pad(s, pads[s].buttons, pads[s].x, pads[s].y);
-}
+static long tick_of(long field) { return field - T->start - 1; }
 
-static void tick(void)
+/* the snapshot callbacks: rb_snapshot.c's ring, timed */
+static void timed_save(void *user, long tick)
 {
     double t0 = now_ms();
-    gcb_boot_tick();
+    T->ring.save(user, tick);
     double dt = now_ms() - t0;
-    if (gcb_resimulating()) { T->resim_ms_total += dt; T->resim_fields++; }
-    else { T->tick_ms_total += dt; T->ticks++; }
-}
-
-static void save(MachineSnapshot *s, long field)
-{
-    double t0 = now_ms();
-    machine_snapshot_save(s);
-    double dt = now_ms() - t0;
-    machine_snapshot_set_field(s, field);
     T->save_ms_total += dt; if (dt > T->save_ms_max) T->save_ms_max = dt;
     T->saves++;
 }
 
-static void restore(const MachineSnapshot *s)
+static int timed_restore(void *user, long tick)
 {
     double t0 = now_ms();
-    machine_snapshot_restore(s);
+    int rc = T->ring.restore(user, tick);
     double dt = now_ms() - t0;
     T->restore_ms_total += dt; if (dt > T->restore_ms_max) T->restore_ms_max = dt;
     T->restores++;
+    return rc;
 }
 
 static uint64_t sim_hash(void)
@@ -144,6 +145,8 @@ static uint64_t sim_hash(void)
     return h;
 }
 
+static uint64_t ops_hash(void *user) { (void)user; return sim_hash(); }
+
 static long current_field(void)
 {
     GcbBootInfo info;
@@ -151,14 +154,35 @@ static long current_field(void)
     return (long)info.field;
 }
 
-/* one field of a peer: its pads, the tick, its snapshot in the ring and its hash */
-static void peer_field(long f, const Pad *pads)
+/* one field: the seats' pads and the timeline events of its tick (the events a peer has heard of: all of them in the reference) through
+ * gcb_match_advance */
+static int match_field(long f, const Pad *pads, int all_events)
+{
+    GcbTickInputs ti;
+    memset(&ti, 0, sizeof ti);
+    ti.tick = (int32_t)tick_of(f);
+    ti.canonical = 1;
+    ti.seat_count = T->opt.players;
+    for (int s = 0; s < T->opt.players; s++)
+        ti.inputs[s] = (uint32_t)pads[s].buttons << 16 | (uint32_t)(uint8_t)pads[s].x << 8 | (uint8_t)pads[s].y;
+    for (int e = 0; e < T->opt.nevents && ti.nevents < GCB_MATCH_SEATS; e++)
+        if (T->opt.event_tick[e] == ti.tick && (all_events || T->event_known[e])) ti.events[ti.nevents++] = T->opt.event[e];
+    int rc = gcb_match_advance(&ti);
+    if (rc == 0 && current_field() != f) { fprintf(stderr, "rollback_test: tick %d ran at field %ld, wanted %ld\n", ti.tick, current_field(), f); rc = -1; }
+    return rc;
+}
+
+/* one field of a peer: its pads, the tick (its snapshot goes into the ring) and its hash */
+static int peer_field(long f, const Pad *pads)
 {
     memcpy(T->predicted[f], pads, sizeof(Pad) * MAX_SEATS);
-    set_pads(pads);
-    tick();
-    save(T->ring[f % RING], f);
+    double t0 = now_ms();
+    int resim = tick_of(f) <= T->ticks_highest;
+    if (match_field(f, pads, 0) != 0) return -1;
+    double dt = now_ms() - t0;
+    if (resim) { T->resim_ms_total += dt; T->resim_fields++; } else { T->tick_ms_total += dt; T->ticks++; T->ticks_highest = tick_of(f); }
     T->hash_at[f] = sim_hash();
+    return 0;
 }
 
 /* the pads a peer uses for field f when the remote seats' inputs up to `known` have arrived (remote: a bit per seat) */
@@ -178,20 +202,29 @@ static int mispredicted(uint32_t remote, long known)
     return 0;
 }
 
-/* re-simulates [from, to) from the ring's snapshot of from - 1, the view off */
+/* the host's events of field `known` reach the peer now (they travel with the remote inputs): 1 when there was one, which the peer's
+ * simulation of that field lacked */
+static int events_arrive(long known)
+{
+    int any = 0;
+    for (int e = 0; e < T->opt.nevents; e++)
+        if (!T->event_known[e] && T->opt.event_tick[e] == tick_of(known)) { T->event_known[e] = 1; any = 1; }
+    return any;
+}
+
+/* re-simulates [from, to) from the state after field from - 1, the view off (gcb_match: a tick at or below the highest one is a
+ * re-simulation) */
 static int peer_rewind(long from, long to, uint32_t remote, long known, long *rolled_fields)
 {
     if (to - from >= RING - 1) { fprintf(stderr, "rollback_test: a rollback of %ld fields is deeper than the ring\n", to - from); return -1; }
-    restore(T->ring[(from - 1) % RING]);
+    if (gcb_match_rollback_to(tick_of(from)) != 0) { fprintf(stderr, "rollback_test: no snapshot before field %ld\n", from); return -1; }
     if (current_field() != from - 1) { fprintf(stderr, "rollback_test: restored to field %ld, wanted %ld\n", current_field(), from - 1); return -1; }
-    gcb_set_resimulating(!getenv("RB_RESIM_VIEW"));   /* RB_RESIM_VIEW=1 (debugging): re-simulate with the view on */
     for (long f = from; f < to; f++) {
         Pad pads[MAX_SEATS];
         peer_pads(f, remote, known, pads);
-        peer_field(f, pads);
+        if (peer_field(f, pads) != 0) return -1;
         (*rolled_fields)++;
     }
-    gcb_set_resimulating(0);
     return 0;
 }
 
@@ -208,25 +241,41 @@ static void peer_check(long f, int *bad, long *first_bad)
     }
 }
 
-/* The peer whose remote seats are the bits of `remote`: returns the number of fields whose final state differs from the reference (-1: test error). */
+/* a forced rollback at `now`: every --force-every fields --force-depth deep, and --force-around-events D fields after each event back to D before
+ * it; returns the field to re-simulate from, or -1 */
+static long forced_rewind(long now)
+{
+    const Options *o = &T->opt;
+    if (o->force_every > 0 && (now - T->start) % o->force_every == 0 && now - o->force_depth > T->start) return now - o->force_depth;
+    for (int e = 0; o->force_around_events > 0 && e < o->nevents; e++) {
+        long ef = T->start + 1 + o->event_tick[e];
+        if (now == ef + o->force_around_events && ef - o->force_around_events > T->start) return ef - o->force_around_events;
+    }
+    return -1;
+}
+
+/* The peer whose remote seats are the bits of `remote`: returns the number of fields whose final state differs from the reference (-1: test error).
+ * The host's timeline events reach the peer `delay` fields late, as the remote inputs do. */
 static int peer_run(uint32_t remote, long *rollbacks, long *rolled_fields, long *forced)
 {
     const Options *o = &T->opt;
     long end = T->start + o->fields;
-    restore(T->start_snap);
+    if (gcb_match_reset_to_start() != 0) { fprintf(stderr, "rollback_test: no start snapshot\n"); return -1; }
     if (sim_hash() != T->start_hash) { fprintf(stderr, "rollback_test: the restored start differs from the saved one\n"); return -1; }
-    save(T->ring[T->start % RING], T->start);
+    memset(T->event_known, 0, sizeof T->event_known);
+    T->ticks_highest = -1;
     int bad = 0;
     long first_bad = -1;
     *rollbacks = *rolled_fields = *forced = 0;
     for (long now = T->start + 1; now <= end + o->delay; now++) {
         long known = now - o->delay;                /* the remote input of field `known` arrives at `now` */
-        long sim_to = now <= end ? now : end + 1;   /* the fields simulated so far: [start, sim_to) */
+        long sim_to = now <= end ? now : end + 1;   /* the fields simulated so far: [start + 1, sim_to) */
         long rewind_to = -1;
-        if (known > T->start && known < sim_to && mispredicted(remote, known)) rewind_to = known;
-        if (rewind_to < 0 && now <= end && o->force_every > 0 && (now - T->start) % o->force_every == 0 && now - o->force_depth > T->start) {
-            rewind_to = now - o->force_depth;       /* a forced rollback: the same inputs, the state must come out the same */
-            (*forced)++;
+        int late_event = known > T->start && known <= end && events_arrive(known);
+        if (known > T->start && known < sim_to && (mispredicted(remote, known) || late_event)) rewind_to = known;
+        if (rewind_to < 0 && now <= end) {
+            rewind_to = forced_rewind(now);   /* a forced rollback: the same inputs, the state must come out the same */
+            if (rewind_to >= 0) (*forced)++;
         }
         if (rewind_to >= 0) {
             if (peer_rewind(rewind_to, sim_to, remote, known, rolled_fields) != 0) return -1;
@@ -236,7 +285,7 @@ static int peer_run(uint32_t remote, long *rollbacks, long *rolled_fields, long 
         if (now <= end) {
             Pad pads[MAX_SEATS];
             peer_pads(now, remote, known, pads);
-            peer_field(now, pads);
+            if (peer_field(now, pads) != 0) return -1;
             if (known >= now) peer_check(now, &bad, &first_bad);   /* no delay */
         }
     }
@@ -244,10 +293,38 @@ static int peer_run(uint32_t remote, long *rollbacks, long *rolled_fields, long 
     return bad;
 }
 
+/* a TRACE line: the car of seat `trace_seat` (its port's player car) after reference field start + i */
+static void trace_seat(long i)
+{
+    int car = gcb_player_car_of(T->opt.trace_seat);
+    GcbCar c;
+    if (car < 0) return;
+    gcb_car(car, &c);
+    printf("TRACE tick=%ld seat=%d car=%d kind=%d lap=%d next_cp=%d place=%d dist=%.1f speed=%.1f pos=%.0f,%.0f,%.0f\n", i - 1, T->opt.trace_seat,
+           car, c.kind, c.lap, c.nextCp, c.place, c.raceDist, c.speed, c.pos[0], c.pos[1], c.pos[2]);
+}
+
+static int parse_events(const char *v, Options *o)
+{
+    for (const char *c = v; *c && o->nevents < MAX_EVENTS;) {
+        long tick; char kind[16]; int seat;
+        if (sscanf(c, "%ld:%15[a-z]:%d", &tick, kind, &seat) != 3) return -1;
+        int type = !strcmp(kind, "takeover") ? GCB_EV_AI_TAKEOVER : !strcmp(kind, "park") ? GCB_EV_PARK : !strcmp(kind, "return") ? GCB_EV_HUMAN_RETURN : 0;
+        if (!type || tick < 0) return -1;
+        o->event_tick[o->nevents] = tick;
+        o->event[o->nevents].type = type;
+        o->event[o->nevents].seat = seat;
+        o->nevents++;
+        while (*c && *c != ',') c++;
+        if (*c == ',') c++;
+    }
+    return 0;
+}
+
 static int parse(int argc, char **argv, Options *o)
 {
     memset(o, 0, sizeof *o);
-    o->venue = 0; o->car = 2; o->players = 1; o->seed = 2049; o->start_after = 60; o->fields = 600; o->delay = 6;
+    o->venue = 0; o->car = 2; o->players = 1; o->seed = 2049; o->start_after = 60; o->fields = 600; o->delay = 6; o->trace_seat = -1; o->mode = -1;
     if (argc < 2) return -1;
     o->resources = argv[1];
     for (int i = 2; i < argc; i++) {
@@ -255,6 +332,7 @@ static int parse(int argc, char **argv, Options *o)
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--view")) { o->view = 1; continue; }
         if (!strcmp(a, "--diagnose")) { o->diagnose = 1; continue; }
+        if (!strcmp(a, "--direct")) { o->direct = 1; continue; }
         if (!v) return -1;
         if (!strcmp(a, "--venue")) o->venue = atoi(v);
         else if (!strcmp(a, "--car")) o->car = atoi(v);
@@ -266,13 +344,29 @@ static int parse(int argc, char **argv, Options *o)
         else if (!strcmp(a, "--force-every")) o->force_every = atoi(v);
         else if (!strcmp(a, "--force-depth")) o->force_depth = atoi(v);
         else if (!strcmp(a, "--hash-out")) o->hash_out = v;
+        else if (!strcmp(a, "--state-out")) o->state_out = v;
         else if (!strcmp(a, "--cars")) o->cars = atoi(v);
         else if (!strcmp(a, "--humans")) o->humans = atoi(v);
         else if (!strcmp(a, "--local-seats")) snprintf(o->local_seats, sizeof o->local_seats, "%s", v);
+        else if (!strcmp(a, "--events")) { if (parse_events(v, o) != 0) return -1; }
+        else if (!strcmp(a, "--force-around-events")) o->force_around_events = atoi(v);
+        else if (!strcmp(a, "--trace-seat")) o->trace_seat = atoi(v);
+        else if (!strcmp(a, "--mode")) {
+            o->mode = !strcmp(v, "circuit") ? GCB_MODE_CIRCUIT : !strcmp(v, "battle") ? GCB_MODE_BATTLE : !strcmp(v, "stunt") ? GCB_MODE_STUNT
+                    : !strcmp(v, "obstacle") ? GCB_MODE_OBSTACLE : !strcmp(v, "race") ? GCB_MODE_RACE : -2;
+            if (o->mode == -2) return -1;
+        }
+        else if (!strcmp(a, "--circuit")) o->circuit = atoi(v);
+        else if (!strcmp(a, "--laps")) o->laps = atoi(v);
+        else if (!strcmp(a, "--battle-win")) o->battle_win = atoi(v);
+        else if (!strcmp(a, "--points")) o->points = atoi(v);
+        else if (!strcmp(a, "--minutes")) o->minutes = atoi(v);
+        else if (!strcmp(a, "--mirror")) o->mirror = atoi(v);
+        else if (!strcmp(a, "--backward")) o->backward = atoi(v);
         else return -1;
         i++;
     }
-    if (o->venue >= 6 && o->venue <= 13) o->players = 2;   /* battle is always two players (the quick start's battle path) */
+    if (o->venue >= 6 && o->venue <= 13 && !o->direct) o->players = 2;   /* the quick start's battle path is two players */
     if (o->humans > 0) o->players = o->humans;              /* a seat match: every human seat has a pad (ports 0..15) */
     if (o->players < 1 || o->players > MAX_SEATS || o->fields < 1 || o->fields >= MAX_FIELDS - 1 || o->delay < 0 || o->delay >= RING - 1) return -1;
     if (o->force_depth >= RING - 1) return -1;
@@ -296,63 +390,77 @@ int main(int argc, char **argv)
         gcb_audio_init(48000.0, 0);
         program_heap_view_leave();
     }
-    if (gcb_resources_init(o->resources) < 0) { fprintf(stderr, "rollback_test: no resources in %s\n", o->resources); return 2; }
     gcb_pak_setup(NULL);
-    if (o->cars > 0) gcb_set_seat_match(o->cars, o->humans, 1);   /* one view on this machine; the other humans are remote cars */
-    gcb_boot_quickstart_players(o->venue, o->car, o->humans > 0 ? 1 : o->players);
-    gcb_set_match_seed(o->seed);
-    if (gcb_boot_start(o->resources) != 0) { fprintf(stderr, "rollback_test: boot failed\n"); return 1; }
-
-    /* the canonical start: the quick start's presses, then start_after fields of neutral pads */
-    while (gcb_boot_quickstart_end_field() < 0 || current_field() < gcb_boot_quickstart_end_field() + o->start_after) {
-        gcb_boot_tick();
-        if (current_field() > 4000) { fprintf(stderr, "rollback_test: the quick start never ended\n"); return 1; }
+    GcbMatchConfig config;
+    memset(&config, 0, sizeof config);
+    config.mode = o->mode >= 0 ? o->mode : o->venue >= 6 && o->venue <= 13 ? GCB_MODE_BATTLE : o->venue >= 14 && o->venue <= 17 ? GCB_MODE_STUNT
+                : o->venue == 18 ? GCB_MODE_OBSTACLE : GCB_MODE_RACE;
+    config.venue = o->venue;
+    config.car = o->car;
+    config.players = o->humans > 0 ? 1 : o->players;
+    config.seed = o->seed;
+    config.start_after = o->start_after;
+    config.hash_interval = 30;
+    if (o->cars > 0) { config.cars = o->cars; config.humans = o->humans; config.local_views = 1; }   /* one view here; the other humans remote */
+    if (o->direct) {
+        config.direct = 1;
+        config.humans = o->players;
+        if (config.cars == 0) config.cars = config.mode == GCB_MODE_RACE || config.mode == GCB_MODE_CIRCUIT ? (o->players > 6 ? o->players : 6) : o->players;
+        config.circuit = o->circuit;
+        config.laps = o->laps;
+        config.ai_level = config.catch_up = -1;
+        config.battle_win = o->battle_win; config.points = o->points; config.minutes = o->minutes;
+        config.mirror = o->mirror; config.backward = o->backward;
+        for (int h = 0; h < MAX_SEATS; h++) { config.seat_car[h].car = o->car; config.seat_car[h].paint = -1; config.seat_car[h].team = h % 4; }
     }
-    T->start = current_field();
+    machine_snapshot_ring_ops(&T->ring, RING);
+    GcbSnapshotOps ops = { T->ring.user, timed_save, timed_restore, ops_hash };
+    if (gcb_match_begin(o->resources, &config, &ops) != 0) { fprintf(stderr, "rollback_test: the match start failed\n"); return 1; }
+    T->start = gcb_match_start_field();
     float audio_sink[2 * 4096];
-    machine_snapshot_setup();
-    T->start_snap = machine_snapshot_new();
-    for (int i = 0; i < RING; i++) T->ring[i] = machine_snapshot_new();
-    save(T->start_snap, T->start);
     T->start_hash = sim_hash();
     MachineSimSizes sz;
     machine_sim_sizes(&sz);
     unsigned start_state = gcb_game_state();
 
-    if (o->diagnose) {   /* the same field twice from the same snapshot: every differing byte is state the snapshot misses */
+    if (o->diagnose) {   /* the same field twice from the start: every differing byte is state the snapshot misses */
         MachineSnapshot *first = machine_snapshot_new(), *second = machine_snapshot_new();
         for (int k = 1; k <= 2; k++) {
-            if (k == 2) restore(T->start_snap);   /* the first run goes on from the live state, as the reference does */
-            gcb_set_resimulating(k == 2 && getenv("RB_DIAG_RESIM") != NULL);   /* the second pass with the view off */
+            if (k == 2 && gcb_match_reset_to_start() != 0) return 1;   /* the first run goes on from the live state, as the reference does */
             Pad pads[MAX_SEATS];
             for (int s = 0; s < o->players; s++) pads[s] = input_for(s, T->start + 1);
-            set_pads(pads);
-            tick();
-            save(k == 1 ? first : second, T->start + 1);
+            if (match_field(T->start + 1, pads, 1) != 0) return 1;
+            machine_snapshot_save(k == 1 ? first : second);
             fprintf(stderr, "DIAGNOSE pass %d hash %016llx\n", k, (unsigned long long)sim_hash());
-            for (int extra = 1; k == 1 && extra < o->fields; extra++) {   /* the first run goes on, as the reference does */
+            for (long extra = 1; k == 1 && extra < o->fields; extra++) {   /* the first run goes on, as the reference does */
                 for (int s = 0; s < o->players; s++) pads[s] = input_for(s, T->start + 1 + extra);
-                set_pads(pads);
-                tick();
+                if (match_field(T->start + 1 + extra, pads, 1) != 0) return 1;
             }
         }
         size_t d = machine_snapshot_diff(first, second, 40);
         printf("DIAGNOSE one field twice from the start snapshot: %zu bytes differ\n", d);
         return d ? 1 : 0;
     }
-    /* the reference: every input on time */
+    /* the reference: every input and event on time */
     T->ref_hash[0] = T->start_hash;
     FILE *hout = o->hash_out ? fopen(o->hash_out, "w") : NULL;
+    FILE *sout = o->state_out ? fopen(o->state_out, "w") : NULL;
+    if (sout) race_state_write(sout, -1, 1);
     for (long i = 1; i <= o->fields; i++) {
         Pad pads[MAX_SEATS];
         for (int s = 0; s < o->players; s++) pads[s] = input_for(s, T->start + i);
-        set_pads(pads);
-        tick();
+        double t0 = now_ms();
+        if (match_field(T->start + i, pads, 1) != 0) { fprintf(stderr, "rollback_test: the reference stopped at field %ld\n", T->start + i); return 1; }
+        T->tick_ms_total += now_ms() - t0;
+        T->ticks++;
         T->ref_hash[i] = sim_hash();
         if (hout) fprintf(hout, "%ld %016llx\n", T->start + i, (unsigned long long)T->ref_hash[i]);
         if (o->view) gcb_audio_render(audio_sink, 800);   /* the speakers' pull, as the app's audio thread */
+        if (o->trace_seat >= 0 && i % 60 == 0) trace_seat(i);
+        if (sout && i % 60 == 0) race_state_write(sout, i - 1, 0);
     }
     if (hout) fclose(hout);
+    if (sout) fclose(sout);
     GcbViewCounts vc;
     gcb_view_counts(&vc);
     int humans = 0, cars = gcb_num_cars();
@@ -396,7 +504,7 @@ int main(int argc, char **argv)
            T->hash_ms_total / (T->hashes ? T->hashes : 1), tick_ms_ref / (ticks_ref ? ticks_ref : 1),
            T->resim_ms_total / (T->resim_fields ? T->resim_fields : 1), T->saves, T->restores);
     printf("SIZES start_field=%ld state=%08x snapshot=%zu statics=%zu zone=%zu stacks_used=%zu | left out: view_statics=%zu stacks_dead=%zu view_zone=%zu\n",
-           T->start, start_state, machine_snapshot_bytes(T->start_snap), sz.statics, sz.zone, sz.stacks_used, sz.view_statics, sz.stacks_dead,
+           T->start, start_state, sz.statics + sz.zone + sz.stacks_used, sz.statics, sz.zone, sz.stacks_used, sz.view_statics, sz.stacks_dead,
            sz.view_zone);
     printf("RESULT %s\n", failures ? "FAIL" : "ok");
     return failures ? 1 : 0;

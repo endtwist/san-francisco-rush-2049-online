@@ -9,6 +9,7 @@
  * ROM: 0x800F64D4 (976 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/array_bounds.h"
 #include "native/n64_stage.h"
 #include "frontend/text_native.h"
@@ -48,7 +49,7 @@ void pp_results_screen_step(void)
         pp_unlocks_msg_update();
         break;
     case 2:
-        for (i = 0; i < num_humans; i++) {
+        for (i = 0; i < race_local_humans(); i++) {   /* the players on this machine (race_seats.h) */
             if ((ARRAY_AT(players, i).edge & 3) != 0 || viDeadlinePassed() != 0) {
                 pp_menu_input_sound_play(ARRAY_AT(players, i).edge);
                 pp_results_screen_mode_set(3);
@@ -57,7 +58,7 @@ void pp_results_screen_step(void)
         break;
     case 3:
         flag = 1;
-        for (i = 0; i < num_humans; i++) {
+        for (i = 0; i < race_local_humans(); i++) {
             if (ARRAY_AT(new_aux, i).flag == 1) {
                 pp_GetHighScoreName(i);
                 flag = 0;

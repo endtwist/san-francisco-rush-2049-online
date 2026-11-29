@@ -6,7 +6,8 @@
 #include "core.h"
 #include "native/layout.h"
 #include "native/app.h"  /* the race and car state as plain values */
-#include "race/race_seats.h"   /* seat_match: the online version's 16 seats */
+#include "race/race_seats.h"   /* the host's match and seat table */
+#include "race/match_start.h"   /* match_race_load: the match seed at the race load */
 #include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
 #include "render/rdl.h"
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
@@ -59,10 +60,46 @@ void gcb_clear_pad(int port)
     g_pad_present[port] = 0;
 }
 
+/* ---- the host's match and seat table (race/race_seats.h) ---------------------- */
+void gcb_set_seat_match(int cars, int humans, int local_views, int autopilot)
+{
+    seat_match.cars = cars;
+    seat_match.humans = humans;
+    seat_match.local = local_views;
+    seat_match.autopilot = autopilot;
+}
+void gcb_set_seat_setup(int seat, int model, int transmission, const int8_t parts[6], float wheel_front, float wheel_rear, const char *name)
+{
+    SeatSetup *setup;
+
+    if (seat < 0 || seat >= RACE_SEATS) return;
+    setup = &seat_setup[seat];
+    setup->model = (s8)model;
+    setup->transmission = (s8)transmission;
+    setup->tune = parts[0]; setup->engine = parts[1]; setup->tires = parts[2];
+    setup->frame = parts[3]; setup->paint = parts[4]; setup->wing = parts[5];
+    setup->wheel_front = wheel_front;
+    setup->wheel_rear = wheel_rear;
+    memset(setup->name, 0, sizeof setup->name);
+    if (name != NULL) strncpy((char *)setup->name, name, sizeof setup->name - 1);
+    setup->set = 1;
+}
+void gcb_clear_seat_setup(int seat)
+{
+    if (seat < 0 || seat >= RACE_SEATS) return;
+    memset(&seat_setup[seat], 0, sizeof seat_setup[seat]);
+}
+
 /* ---- frame ------------------------------------------------------------------ */
 int gcb_num_cars(void) { return app_num_cars(); }
 int gcb_player_car(void) { return app_player_car(); }
 int gcb_player_car_of(int port) { return app_player_car_of(port); }
+void gcb_car_scores(int car, GcbCarScores *out)
+{
+    out->battle_kills = app_car_battle_kills(car);
+    out->team_kills = app_car_team_kills(car);
+    out->stunt_score = app_car_stunt_score(car);
+}
 
 /* HOST fault guard (dev safety net, not game logic: it must never fire on states the original reaches). A function that dereferences a bad
  * address calls pp_fault(); in the validation build that is a test failure, in the app it would abort the process. The guard sits at the car
@@ -482,21 +519,10 @@ void gcb_boot_info(GcbBootInfo *o)
 enum { QS_RACE = 0, QS_STUNT = 1, QS_BATTLE = 2, QS_OBSTACLE = 3 };
 typedef struct { int path, venue, car, players; } QuickStart;
 static QuickStart g_qs;
-/* the match's random seed (plans/online.md "Match start": the host's MatchRequest.seed): written into the game's generator (seed.state)
- * at the first pad read after the quick start's last press, the same field on every peer */
-static int g_match_seed_set, g_match_seed_applied;
-static uint32_t g_match_seed;
-void gcb_set_match_seed(uint32_t seed) { g_match_seed = seed; g_match_seed_set = 1; g_match_seed_applied = 0; }
-static int g_match_laps;   /* the match's laps (0: the game's own), written with the seed */
-void gcb_set_match_laps(int laps) { g_match_laps = laps; }
-/* the 16-seat match (race/race_seats.h seat_match): cars in the race, human seats (local or remote), views on this machine; set before
- * the race loads (0: the original's rules) */
-void gcb_set_seat_match(int cars, int humans, int local)
-{
-    seat_match.cars = cars;
-    seat_match.humans = humans;
-    seat_match.local = local;
-}
+/* the match's random seed (plans/online.md "Match start": the host's MatchRequest.seed) and laps: the game writes them at the race load
+ * (race/match_start.h match_race_load), the same point for every peer and for both starts */
+void gcb_set_match_seed(uint32_t seed) { match_race_load.seed = seed; match_race_load.pending = 1; }
+void gcb_set_match_laps(int laps) { match_race_load.laps = laps; }   /* the match's laps (0: the game's own), written with the seed */
 static int g_qs_on;
 typedef struct { u32 f0, f1; u16 b; int pad; } SaPress;
 #define SA_MAXP 512
@@ -588,11 +614,6 @@ static int quickstart_pad(int ch, u16 *b, s8 *x, s8 *y)
     /* build once the main menu's overlay (the CHEAT code records) is resident: field 400 */
     if (g_sa_np < 0 && f >= 400) sa_build();
     if (g_sa_np >= 0 && f >= g_sa_last) {
-        if (g_match_seed_set && !g_match_seed_applied) {   /* the first pad read after the last press: every peer is at the same field */
-            g_match_seed_applied = 1;
-            app_set_random_seed(g_match_seed);
-            if (g_match_laps > 0) app_set_laps_to_win(g_match_laps);
-        }
         return 0;
     }
     *b = 0; *x = 0; *y = 0;
