@@ -199,6 +199,13 @@ void online_link_reset(void);
  * first state and registers its pump. */
 void online_demo_install(void);
 
+/* NEW (the online version): the statics of the screens, their mailbox and the demo: this machine's own (its player, room, seat and the fields
+ * it saw things at). They are view regions of an online match (gcb_view_regions): out of its snapshots and the sim hash. */
+#include <stddef.h>
+void boot_online_view_regions(void (*add)(void *user, const void *p, size_t n), void *user);
+void online_link_view_regions(void (*add)(void *user, const void *p, size_t n), void *user);
+void online_demo_view_regions(void (*add)(void *user, const void *p, size_t n), void *user);
+
 /* names of the enums the screens and hosts share (upper case, the game's character set) */
 const char *online_mode_name(int32_t mode);
 const char *online_region_name(int32_t region);

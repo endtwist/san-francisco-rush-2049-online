@@ -125,3 +125,16 @@ void online_settings_default(OnlineSettings *s)
     s->points = 5;
     s->minutes = 3;
 }
+
+/* this machine's mailbox (the published state names its player, its room and its seat): a view region of an online match (gcb_view_regions) */
+void online_link_view_regions(void (*add)(void *user, const void *p, size_t n), void *user)
+{
+    add(user, &link_mutex, sizeof link_mutex);
+    add(user, &published, sizeof published);
+    add(user, &published_once, sizeof published_once);
+    add(user, queue, sizeof queue);
+    add(user, &queue_head, sizeof queue_head);
+    add(user, &queue_len, sizeof queue_len);
+    add(user, &pump_fn, sizeof pump_fn);
+    add(user, &pump_user, sizeof pump_user);
+}

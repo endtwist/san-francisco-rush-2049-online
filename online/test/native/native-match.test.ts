@@ -25,9 +25,12 @@ import { NativeGame } from './native-game.js';
 
 const BIN = process.env.NET_GAME ?? '/tmp/online-rollback/bin/net_game';
 const RESOURCES = process.env.RUSH_RESOURCES ?? resolve(__dirname, '../../../Rush2049-Mac/Resources');
-// 2.5 minutes of race: a lap of TRACK 1 by the drone pilot takes about 70 s; a circuit's race is three laps (its own rule)
+// 2.5 minutes of race: a lap of TRACK 1 by the drone pilot takes about 70 s; a circuit's race is three laps (its own rule); a battle to
+// three kills takes the bots about 3000 to 30000 ticks
 const TICK_LIMIT = Number(
-  process.env.NATIVE_MATCH_TICKS ?? (process.env.NATIVE_MATCH_MODE === 'circuit' ? 16000 : 9000),
+  process.env.NATIVE_MATCH_TICKS ??
+    ({ circuit: 16000, battle: 36000 } as Record<string, number>)[process.env.NATIVE_MATCH_MODE ?? ''] ??
+    9000,
 );
 // the mode (NATIVE_MATCH_MODE race | circuit | battle | stunt): a race and a circuit run to the finish, a stunt to its time limit, a battle
 // to its points (the battle bots, net_game "pilot": gcb_battle_pilot, pick up weapons and shoot at each other)
@@ -125,10 +128,13 @@ async function playMatch(
     net: { minLat: 20, maxLat: 90, minLoss: 0.02, maxLoss: 0.05 },
     makeGame: (seat) => {
       // each peer watches its own seat (OnlineMatch.your_seat); the simulation hashes the same whichever seat a peer watches
+      // and its own player as its screens' host publishes it (--local-name): per-peer state that must stay out of the hash
       const g = new NativeGame(BIN, RESOURCES, dir, `${tag}-peer${seat}`, [
         ...args,
         '--view-seat',
         String(seat),
+        '--local-name',
+        seat === 0 ? 'SKYLINE' : 'RACER',
       ]);
       games.push(g);
       own.push(g);

@@ -320,3 +320,13 @@ void online_demo_install(void)
     online_link_publish(&demo);
     online_link_set_pump(demo_pump, NULL);
 }
+
+/* the demo's made-up lobby (this machine's): a view region of an online match (gcb_view_regions) */
+void online_demo_view_regions(void (*add)(void *user, const void *p, size_t n), void *user)
+{
+    add(user, &demo, sizeof demo);
+    add(user, &demo_filter_mode, sizeof demo_filter_mode);
+    add(user, &demo_filter_region, sizeof demo_filter_region);
+    add(user, &countdown_started, sizeof countdown_started);
+    add(user, &race_no, sizeof race_no);
+}

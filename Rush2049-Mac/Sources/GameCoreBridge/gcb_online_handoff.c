@@ -47,3 +47,12 @@ int gcb_online_results_take(OnlineResults *out)
     *out = g_results;
     return 1;
 }
+
+/* the request and results this machine keeps (the request names its seat): view regions (gcb_view_regions) */
+void gcb_online_handoff_regions(void (*add)(void *user, const void *p, size_t n), void *user)
+{
+    add(user, &g_request, sizeof g_request);
+    add(user, &g_request_pending, sizeof g_request_pending);
+    add(user, &g_results, sizeof g_results);
+    add(user, &g_results_pending, sizeof g_results_pending);
+}

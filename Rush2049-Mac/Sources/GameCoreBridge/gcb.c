@@ -10,6 +10,9 @@
 #include "native/view_pass.h"     /* the view passes' record cache: a view region */
 #include "race/view_state.h"       /* the state of this machine's views: left out of the sim hash */
 #include "race/match_start.h"   /* match_race_load: the match seed at the race load */
+#include "boot/online_link.h"   /* the ONLINE screens' statics: view regions */
+/* gcb_online_handoff.c: not in every program that links the bridge (weak: absent, it has no statics to list) */
+void gcb_online_handoff_regions(void (*add)(void *user, const void *p, size_t n), void *user) __attribute__((weak));
 #include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
 #include "render/rdl.h"
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
@@ -1062,6 +1065,11 @@ int gcb_view_regions(GcbRegion *out, int max)
         race_view_seat_region(&p, &n);
         region_add(&l, p, n);
     }
+    /* the ONLINE screens, their mailbox, the demo lobby and the bridge's hand-over: this machine's player, room, seat and timing */
+    boot_online_view_regions(region_add, &l);
+    online_link_view_regions(region_add, &l);
+    online_demo_view_regions(region_add, &l);
+    if (gcb_online_handoff_regions) gcb_online_handoff_regions(region_add, &l);
     {   /* the online match's host record (gcb_match.c) */
         const void *p; size_t n;
         gcb_match_host_region(&p, &n);

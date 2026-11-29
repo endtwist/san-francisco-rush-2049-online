@@ -4,7 +4,9 @@
  *   net_game RESOURCES IN_FIFO OUT_FIFO [--mode race|circuit|battle|stunt] [--track T] [--laps L] [--seed S] [--race-no N]
  *            [--teams 0|1] [--points P] [--minutes M] [--seats KIND:CAR:NAME[:COLOUR],...] [--start-after N] [--hash-interval K]
  *            [--view-seat S]   (the seat this peer watches: OnlineMatch.your_seat, gcb_set_view_seat)
- *            [--circuit-race R] [--standings P0,P1,..]   (a circuit series' race and each seat's points so far: OnlineMatch.circuit_race, standings)
+ *            [--circuit-race R] [--standings P0,P1,..]
+ *            [--local-name NAME]   (this machine's player as the ONLINE screens' host publishes it, with its seat: per-peer state that
+ *                                   must stay out of the sim hash, as gcb_view_regions keeps the screens' statics)   (a circuit series' race and each seat's points so far: OnlineMatch.circuit_race, standings)
  *
  * The match request (the lobby's, as the ONLINE screens' OnlineMatch) becomes the match start through gcb_match_config_from_online:
  * power-on, no Controller Pak, the direct start (game/race/match_start.h: every seat's car, the mode's rules), the host's seed and laps;
@@ -141,6 +143,7 @@ int main(int argc, char **argv)
     match.laps = 1;
     match.seed = 2049;
     int start_after = 60, hash_interval = 30, view_seat = -1;
+    const char *local_name = NULL;
     for (int i = 4; i + 1 < argc; i += 2) {
         const char *a = argv[i], *v = argv[i + 1];
         if (!strcmp(a, "--mode")) match.mode = !strcmp(v, "battle") ? ONLINE_MODE_BATTLE : !strcmp(v, "stunt") ? ONLINE_MODE_STUNT
@@ -171,6 +174,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--hash-interval")) hash_interval = atoi(v);
         else if (!strcmp(a, "--view-seat")) view_seat = atoi(v);
         else if (!strcmp(a, "--circuit-race")) match.circuit_race = atoi(v);
+        else if (!strcmp(a, "--local-name")) local_name = v;
         else if (!strcmp(a, "--standings")) {
             const char *c = v;
             for (int k = 0; k < ONLINE_MAX_SEATS && *c; k++) {
@@ -182,6 +186,15 @@ int main(int argc, char **argv)
         else { fprintf(stderr, "net_game: unknown option %s\n", a); return 2; }
     }
     match.your_seat = view_seat;   /* the seat this peer watches (gcb_match_config_from_online: gcb_set_view_seat) */
+    if (local_name) {   /* what the screens' host publishes on this machine: its player, its seat, the match it was handed */
+        OnlineState mine;   /* on the stack: the mailbox copies it */
+        memset(&mine, 0, sizeof mine);
+        snprintf(mine.player_name, sizeof mine.player_name, "%s", local_name);
+        mine.room.in_room = 1;
+        mine.room.your_seat = view_seat;
+        mine.match = match;
+        online_link_publish(&mine);
+    }
     GcbMatchConfig config;
     if (gcb_match_config_from_online(&match, &config) != 0) { fprintf(stderr, "net_game: the match start cannot build this match\n"); return 2; }
     config.start_after = start_after;

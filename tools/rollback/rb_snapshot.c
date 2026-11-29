@@ -18,7 +18,7 @@
 typedef struct Range { uint8_t *p; size_t n; } Range;
 
 #define MAX_RANGES 4096
-#define MAX_VIEW_REGIONS 64
+#define MAX_VIEW_REGIONS 256
 #define MAX_STACKS 64
 #define MAX_VIEW_STATE_REGIONS 1024
 
