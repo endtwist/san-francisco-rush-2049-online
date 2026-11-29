@@ -387,6 +387,26 @@ int game_init(void)
     return 0;
 }
 
+int game_init_view(void)
+{
+    venues_init();
+    memset(&G, 0, sizeof G);
+    car_names_init();
+    G.fixedStep = 1;
+    G.interpOn = 0;
+    ui.audioLabel = "AUDIO: RSP AUDIO TASKS -> HIGH-LEVEL MIXER";
+    if (overlay_init() != 0) fprintf(stderr, "[render] overlay shaders failed\n");
+    G.startTime = now_s();
+    G.state = G_BOOT;
+    return 0;
+}
+
+void game_latch(void)
+{
+    HleView *h = hle_view();
+    if (h) hle_latch(h);
+}
+
 /* Boot path: one VI field per 1/60 s tick (wall time; fixed step = 1 per frame). */
 static void update_boot(const Uint8 *held)
 {
@@ -435,6 +455,14 @@ static void update_boot(const Uint8 *held)
             if (l && atoi(l) > 0) gcb_set_laps_to_win(atoi(l));   /* the game's own laps option */
         }
     }
+#ifdef __EMSCRIPTEN__
+    /* the web build has one thread and builds only latched frames (hle.c syncBuild): at wall-time pace too, the frame shown is the
+     * one the game started by the last field it ran (the game runs inside gcb_boot_tick there) */
+    if (!G.fixedStep && ticks > 0) {
+        HleView *h = hle_view();
+        if (h) hle_latch(h);
+    }
+#endif
 }
 
 static void sync_ui(void)

@@ -187,6 +187,10 @@ static void view_scope_enter(void) { if (g_view_scope_enter) g_view_scope_enter(
 static void view_scope_leave(void) { if (g_view_scope_leave) g_view_scope_leave(); }
 void gcb_set_view_scope(void (*enter)(void), void (*leave)(void)) { g_view_scope_enter = enter; g_view_scope_leave = leave; }
 void gcb_set_resimulating(int on) { g_resimulating = on != 0; }
+/* a host that runs several fields per display frame (an online match catching up) records only the frames it may show: the others
+ * are never drawn, and recording one copies the pages the renderer reads. The audio is mixed either way. */
+static int g_frames_off;
+void gcb_set_frame_recording(int on) { g_frames_off = !on; }
 int gcb_resimulating(void) { return g_resimulating; }
 void gcb_view_counts(GcbViewCounts *out)
 {
@@ -263,7 +267,7 @@ static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
 {
     (void)u;
     if (type != 1) return;
-    if (g_resimulating) { g_view_frames_skipped++; return; }   /* a re-simulated field is never drawn (rollback, above) */
+    if (g_resimulating || g_frames_off) { g_view_frames_skipped++; return; }   /* a re-simulated field is never drawn (rollback, above) */
     g_view_frames_recorded++;
     uint32_t task = gfx_rsp_task_word(sc_task);   /* the OSTask of the frame's record as the RSP addresses it: the renderer reads the task there */
     view_scope_enter();
@@ -1021,6 +1025,7 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_view_audio_mixed, sizeof g_view_audio_mixed);
     region_add(&l, &g_view_audio_skipped, sizeof g_view_audio_skipped);
     region_add(&l, &g_resimulating, sizeof g_resimulating);
+    region_add(&l, &g_frames_off, sizeof g_frames_off);
     gc_audio_view_regions(region_add, &l);
     {   /* the online match's host record (gcb_match.c) */
         const void *p; size_t n;

@@ -33,6 +33,8 @@ export interface GameTimeline {
   stateHash(tick: number): bigint;
   /** Throw the state away and start again from the match start (desync re-sync). */
   resetToStart(): void;
+  /** Whether the game holds the hash after `tick` now (absent: always). A due hash it does not hold is asked again later. */
+  hasStateHash?(tick: number): boolean;
 }
 
 export interface DatagramSender {
@@ -64,6 +66,8 @@ export class NetMatch {
   private readonly game: GameTimeline;
   private readonly transport: DatagramSender;
   resyncs = 0;
+  /** Due hashes the game did not hold at the time (asked again at the next step). */
+  hashesNotHeld = 0;
 
   constructor(opts: NetMatchOptions) {
     this.game = opts.game;
@@ -94,7 +98,13 @@ export class NetMatch {
       this.game.advance(s.inputsFor(t));
       simulated++;
     }
-    for (const t of s.hashDue()) s.submitHash(t, this.game.stateHash(t), now);
+    for (const t of s.hashDue()) {
+      if (this.game.hasStateHash && !this.game.hasStateHash(t)) {
+        this.hashesNotHeld++;
+        break; // in tick order: the later ones wait too
+      }
+      s.submitHash(t, this.game.stateHash(t), now);
+    }
     const notices = s.drainNotices();
     for (const n of notices) {
       if (n.type === 'desync' && n.self) {

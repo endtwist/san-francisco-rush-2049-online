@@ -15,3 +15,9 @@ Module['_gcb_match_simulated_tick'] = () => Module['_web_match_simulated_tick'](
 Module['_gcb_match_over'] = () => Module['_web_match_over']();
 // the linear memory (LinearMemorySnapshots reads and writes it; .buffer is re-read after every call, so growth is seen)
 Module['memory'] = wasmMemory;
+// the match from the ONLINE screens' request (an OnlineMatch in this module's memory) and its results (web_match.c)
+Module['_gcb_web_match_begin_online'] = (resources, onlineMatch) =>
+  rushRun(() => Module['_web_match_begin_online'](resources >>> 0, onlineMatch >>> 0));
+Module['_gcb_web_match_results'] = (onlineMatch, out) => Module['_web_match_results'](onlineMatch >>> 0, out >>> 0);
+Module['_gcb_web_autopilot_stick'] = (port) => Module['_web_autopilot_stick'](port);
+Module['_gcb_web_frame_recording'] = (on) => Module['_web_match_frame_recording'](on);

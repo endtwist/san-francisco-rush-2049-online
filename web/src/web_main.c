@@ -21,6 +21,7 @@
 #include "game.h"
 #include "util.h"
 #include "native/program_heap.h"
+void web_online_install(void);   /* web_online.c */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -178,8 +179,88 @@ static void shader_prelude_choose(void)
     EM_ASM({ Module.webDepthClamp = $0; }, depth_clamp);
 }
 
+/* ------------------------------------------------------------------ the online match instance (RUSH_MATCH_INSTANCE=1)
+ * A second instance of the app that the page starts at the ONLINE screens' countdown end (web/online's browser page): no boot of
+ * its own; the page runs gcb_match_begin and the ticks (web_match.c, NetMatch) and calls web_match_frame once per display frame to
+ * draw the frame the game started last. */
+static int g_match_instance;
+
+static uint32_t pixels_hash(int w, int h)
+{
+    unsigned char *px = (unsigned char *)malloc((size_t)w * h * 4);
+    if (!px) return 0;
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    uint32_t hash = 2166136261u;   /* FNV-1a 32 */
+    for (size_t i = 0; i < (size_t)w * h * 4; i++) hash = (hash ^ px[i]) * 16777619u;
+    free(px);
+    return hash;
+}
+
+/* the page's capture of the next frame drawn (web_capture_next: tests of the online page), as a RUSH_SHOT capture */
+static char g_capture_next[512];
+
+EMSCRIPTEN_KEEPALIVE void web_capture_next(unsigned name)
+{
+    const char *n = (const char *)(uintptr_t)name, *base = strrchr(n, '/');
+    snprintf(g_capture_next, sizeof g_capture_next, "/shots/%s", base ? base + 1 : n);
+}
+
+static void take_shots(int W, int H)
+{
+    if (g_capture_next[0]) {
+        capture(g_capture_next, W, H, g_frames, game_field());
+        g_capture_next[0] = 0;
+    }
+    for (int i = 0; i < g_nshots; i++)
+        if (g_shots[i].frame == g_frames) {
+            capture(g_shots[i].path, W, H, g_frames, game_field());
+            g_shots[i] = g_shots[--g_nshots];
+            break;
+        }
+}
+
+/* draw the game's latest frame; with want_hash, the FNV-1a 32 of the drawn pixels (0 otherwise) */
+EMSCRIPTEN_KEEPALIVE unsigned web_match_frame(int want_hash)
+{
+    if (!g_match_instance) return 0;
+    game_latch();
+    int W, H;
+    SDL_GL_GetDrawableSize(g_window, &W, &H);
+    game_render(W, H, 1.0f / 60.0f);
+    g_frames++;
+    unsigned hash = want_hash ? pixels_hash(W, H) : 0;
+    take_shots(W, H);
+    SDL_GL_SwapWindow(g_window);
+    return hash;
+}
+
+/* the screens' instance is paused while the match instance runs: on its return, the keys pressed meanwhile are forgotten */
+EMSCRIPTEN_KEEPALIVE void web_input_flush(void)
+{
+    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+    memset(g_held, 0, sizeof g_held);
+}
+
+/* the page drops this instance (the match instance after the results): its DOM listeners go now, the rest with the module */
+EMSCRIPTEN_KEEPALIVE void web_instance_release(void)
+{
+    emscripten_html5_remove_all_event_listeners();
+}
+
+/* the program heap's zones (game/native/program_heap.h) as u32 words at out: base, top, limit, live bytes, peak bytes */
+EMSCRIPTEN_KEEPALIVE void web_heap_zone(int zone, unsigned out)
+{
+    ProgramZoneInfo z;
+    program_heap_zone_info(zone ? PROGRAM_ZONE_VIEW : PROGRAM_ZONE_SIM, &z);
+    uint32_t *o = (uint32_t *)(uintptr_t)out;
+    o[0] = (uint32_t)(uintptr_t)z.base; o[1] = (uint32_t)(uintptr_t)z.top; o[2] = (uint32_t)(uintptr_t)z.limit;
+    o[3] = (uint32_t)z.live_bytes; o[4] = (uint32_t)z.peak_bytes;
+}
+
 EMSCRIPTEN_KEEPALIVE void web_frame(void)
 {
+    if (g_match_instance) return;
     Uint8 pressed[SDL_NUM_SCANCODES];
     memset(pressed, 0, sizeof pressed);
     SDL_Event e;
@@ -205,12 +286,7 @@ EMSCRIPTEN_KEEPALIVE void web_frame(void)
     SDL_GL_GetDrawableSize(g_window, &W, &H);
     game_render(W, H, 1.0f / 60.0f);
     g_frames++;
-    for (int i = 0; i < g_nshots; i++)
-        if (g_shots[i].frame == g_frames) {
-            capture(g_shots[i].path, W, H, g_frames, game_field());
-            g_shots[i] = g_shots[--g_nshots];
-            break;
-        }
+    take_shots(W, H);
     SDL_GL_SwapWindow(g_window);
 }
 
@@ -220,6 +296,10 @@ int main(void)
     gcb_set_view_scope(program_heap_view_enter, program_heap_view_leave);
     gcb_set_machine_scope(machine_scope_enter, machine_scope_leave);
     program_heap_view_enter();   /* the host's own allocations: the view zone, for good */
+    /* SDL's Emscripten port yields to the browser in SDL_GL_SwapWindow (emscripten_sleep(0)) when the build has Asyncify. Here
+     * Asyncify is the game's fibers, and the page owns the loop: a yield inside web_frame would unwind a call that JavaScript made
+     * and rewind it later from the event loop (with no Asyncify data: the page faults). The page swaps after every frame anyway. */
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_ASYNCIFY, "0");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
@@ -240,7 +320,14 @@ int main(void)
     shader_prelude_choose();
     fprintf(stderr, "[resources] %s\n", res_dir());
     parse_shots();
-    game_init();   /* the game's own power-on boot (or the RUSH_VENUE quick start) runs to its first field wait */
+    const char *mi = getenv("RUSH_MATCH_INSTANCE"), *oh = getenv("RUSH_ONLINE_HOST");
+    g_match_instance = mi && !strcmp(mi, "1");
+    if (g_match_instance) {
+        game_init_view();   /* the page starts the machine: gcb_match_begin (web_match.c) */
+    } else {
+        if (oh && !strcmp(oh, "page")) web_online_install();   /* the ONLINE screens' host is the page's LobbyScreensHost */
+        game_init();   /* the game's own power-on boot (or the RUSH_VENUE quick start) runs to its first field wait */
+    }
     EM_ASM({ if (Module.webReady) Module.webReady(); });
     return 0;
 }

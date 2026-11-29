@@ -19,6 +19,8 @@ import {
   ONLINE_STATUS_LEN,
   emptyRoomSummary,
   type OnlineAction,
+  type OnlineMatch,
+  type OnlineResults,
   type OnlineState,
 } from './online-types.js';
 
@@ -369,4 +371,27 @@ export function layoutLines(def: StructDef, prefix = def.name, base = 0): string
     }
   }
   return lines;
+}
+
+export const MATCH_SIZE = sizeOf(struct(MATCH_DEF));
+export const RESULTS_SIZE = sizeOf(struct(RESULTS_DEF));
+
+/** Read the OnlineResults (RESULTS_SIZE bytes) a race left (gcb_match_results). */
+export function decodeResults(bytes: Uint8Array, offset = 0): OnlineResults {
+  return read(
+    new DataView(bytes.buffer, bytes.byteOffset + offset, RESULTS_SIZE),
+    0,
+    struct(RESULTS_DEF),
+  ) as OnlineResults;
+}
+
+/** Read one OnlineMatch (MATCH_SIZE bytes), e.g. the request the screens' countdown ended with. */
+export function decodeMatch(bytes: Uint8Array, offset = 0): OnlineMatch {
+  return read(new DataView(bytes.buffer, bytes.byteOffset + offset, MATCH_SIZE), 0, struct(MATCH_DEF)) as OnlineMatch;
+}
+
+/** Write an OnlineMatch (MATCH_SIZE bytes) in the C layout: a match request made by the host itself (tests, the solo rollback page). */
+export function encodeMatch(match: OnlineMatch, out = new Uint8Array(MATCH_SIZE), offset = 0): Uint8Array {
+  write(new DataView(out.buffer, out.byteOffset + offset, MATCH_SIZE), 0, struct(MATCH_DEF), match, 'match');
+  return out;
 }

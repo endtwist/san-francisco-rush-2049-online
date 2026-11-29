@@ -106,9 +106,12 @@ pointer (`(frame + 976) | 12`), so stores landed 8 bytes off. `fiber_create` now
 ## Online match (rollback)
 
 `src/web_match.c` is the glue for `web/online`'s `WasmGameTimeline`:
-- `gcb_web_match_begin` starts the match;
-- `gcb_web_snapshot_ranges` lists what a snapshot holds: the static data, less the view side, the host fiber and the adopted
-  contexts' Asyncify buffers; then the sim zone, less the dead bytes of the suspended fibers' stacks;
+- `gcb_web_match_begin` / `web_match_begin_online` start the match (the latter from the ONLINE screens' `OnlineMatch`, through
+  `gcb_match_config_from_online`);
+- `gcb_web_snapshot_ranges` lists what a snapshot holds: the static data, less the view side, the host fiber, the adopted
+  contexts' Asyncify buffers and, in the browser app, the host's statics (below); then the sim zone, less the dead bytes of the
+  suspended fibers' stacks;
+- the state hash is computed in C (FNV-1a 64 over those ranges, a word at a time);
 - the 32-bit wrappers are published under web/online's names by `src/match_exports.js`.
 
 The real-module test:
@@ -117,6 +120,56 @@ The real-module test:
 web/build.sh match
 cd web/online && RUSH_MATCH_MODULE=../build/rush2049_match.mjs npm test -- real-match-module
 ```
+
+### The browser app online (`?RUSH_ONLINE_LOBBY=<lobby url>`)
+
+`shell.js` then loads `online-page.js` (`web/online/src/browser/online-page.ts`, bundled by `web/build.sh page` with web/online's
+esbuild). The app is built with `MODULARIZE` (`createRush`), and the page runs two instances, one on screen at a time:
+1. **the screens' instance**: the game's own boot with the ONLINE screens. Their host is the page's `LobbyScreensHost` over the lobby
+   (`WasmScreensPort`: the `OnlineState` / `OnlineAction` records in the module's memory, `src/web_online.c`);
+2. **at the countdown's end**, the request (`gcb_online_match_install`) starts a **match instance** on its own canvas
+   (`RUSH_MATCH_INSTANCE=1`: no boot, no page settings in its environment, so it is the same on every peer). The page connects the
+   WebRTC star, runs the canonical start, waits for the links, and then starts the `NetMatch`. Per display frame it calls
+   `NetMatch.step` (the local pad: keyboard or gamepad, `browser/local-pad.ts`) and draws the latest frame (`web_match_frame`).
+   Meanwhile the screens' instance waits, with its lobby session and its screens as they were;
+3. the race is over at the first tick after which every human car has finished, once that tick is canonical
+   (`OnlineMatchRun`). Its results (`gcb_match_results` at that tick) go to the lobby (MATCH_DONE) and to ONLINE RESULTS; the match
+   instance is dropped (listeners, WebGL context), and the screens' instance carries on.
+
+Page settings: `RUSH_ONLINE_NAME` (the session's first name), `RUSH_ICE=none` (host candidates only), `RUSH_NET_DELAY_MS`,
+`RUSH_NET_JITTER_MS`, `RUSH_NET_LOSS` (a conditioned link, `LinkConditioner`: real rollbacks on localhost),
+`RUSH_ONLINE_AUTOPILOT=1` (gas and the drone pilot's steering as the local pad), `RUSH_SNAPSHOT_EVERY` (default 5).
+
+**Rollback safety.** A snapshot leaves out every static of the host: SDL, the renderer, the game session, the page glue, the C
+library, zlib. `web/tools/host_statics.py` lists them from the link map (`rush2049.map` -> `rush2049.host_statics.json`: every data
+chunk that is not the game library's or one of the bridge's game objects, and all read-only data); the page hands the list to
+`web_snapshot_exclude` before the match. `web/test/rollback_browser.mjs` checks it in the browser: a solo (or `--players 2`) race,
+once without rollbacks and once rolled back 8 ticks every 7 ticks, must draw the same pixels after every tick, pull the same audio
+stream and keep the same state hashes.
+
+**Costs that shaped it.** Snapshots keep every 5th tick, four of them (20 ticks back); a rollback between kept ticks goes back to
+the newest kept one and runs the canonical ticks between again. Of the ticks of one host frame, only the last two record a frame for
+the renderer (`gcb_set_frame_recording`): recording a frame costs about 10 ms in the browser, a tick without it about 1.6 ms.
+
+**End to end** (local only):
+
+```sh
+web/build.sh app                                                              # app + online-page.js
+web/serve.py &
+(cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 npm run dev) &
+node web/test/online_e2e.mjs --pages 2 --out /tmp/online-e2e/run            # --delay 40 --jitter 30 --loss 0 --laps 1
+```
+
+Each page is its own browser context. The pages drive the ONLINE screens with keys (NAME, CREATE ROOM or BROWSE ROOMS, READY,
+START RACE), race with the drone pilot over WebRTC with a 40 + 0..30 ms link, and must end at ONLINE RESULTS with the same results
+and the same hash at every tick two pages both reported. The test writes `report.json` and the frames (lobby, mid-race, results).
+
+## Memory
+
+The program heap's zones are sized from measured peaks (a 1-lap race with two human seats): the sim zone's top reached 40 MB (the
+match) and 22 MB (the screens), the view zone's 14 MB and 8 MB. The view zone (64 MB) lies first and is in memory from the start;
+the sim zone (256 MB of addresses) comes last, and its memory grows only with its top (`game/native/program_heap.c`). An instance
+starts at 128 MB of linear memory instead of 525 MB.
 
 ## Cost (measured on this Mac)
 

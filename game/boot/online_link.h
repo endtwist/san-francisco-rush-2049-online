@@ -191,6 +191,10 @@ int  online_link_read(OnlineState *out, uint32_t last_serial);
 int  online_link_post(const OnlineAction *action);
 /* forget everything (state, queue, pump): a new boot */
 void online_link_reset(void);
+/* where the ONLINE screens are, for hosts that drive them unattended (the web host's end-to-end test): the screen
+ * (0 ONLINE, 1 CREATE ROOM, 2 BROWSE ROOMS, 3 the room lobby, 4 RESULTS) * 16 + the selected row, + 256 while a name
+ * entry is open; -1 when the screens are not up (boot_online.c) */
+int  online_screens_where(void);
 
 /* the demo provider (online_demo.c): made-up rooms and players, no network. online_demo_install() publishes its
  * first state and registers its pump. */

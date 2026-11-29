@@ -72,22 +72,43 @@ static uint8_t *reserve(size_t bytes, int zone)
     void *p = mmap(want, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | (want ? MAP_FIXED : 0), -1, 0);
     return p == MAP_FAILED ? NULL : (uint8_t *)p;
 #else
-    (void)zone;
-    /* the linear memory above the program's data and stack (__heap_base), grown as zones are reserved: with -sMALLOC=none nothing else
-     * allocates there, so the sim zone always starts at the same address, and the view zone lies above it */
+    /* the linear memory above the program's data and stack (__heap_base): with -sMALLOC=none nothing else allocates there. The view zone
+     * comes first, the whole of it in memory at once; the sim zone last, its memory grown only as its top grows (zone_grow), so a page
+     * holds what the game uses, not the zone's reservation. The sim zone starts at the same address in every instance of a build. */
     static uintptr_t next;
     if (!next) next = ((uintptr_t)&__heap_base + 15u) & ~(uintptr_t)15u;
     uintptr_t base = next, end = base + bytes;
-    if (end > emscripten_get_heap_size() && !emscripten_resize_heap(end)) return NULL;
+    uintptr_t now = zone == PROGRAM_ZONE_SIM ? base + 65536 : end;   /* the sim zone: its record and the first blocks */
+    if (now > emscripten_get_heap_size() && !emscripten_resize_heap(now)) return NULL;
     next = end;
     return (uint8_t *)base;
+#endif
+}
+
+/* the sim zone's memory up to `end` (Emscripten: the linear memory grows with the zone's top, in steps of at least 4 MB) */
+static int zone_grow(const ZoneRecord *r, const uint8_t *end)
+{
+#if defined(__EMSCRIPTEN__)
+    if (r->zone != PROGRAM_ZONE_SIM || (uintptr_t)end <= emscripten_get_heap_size()) return 1;
+    uintptr_t want = (uintptr_t)end + ((size_t)4 << 20);
+    if (want > (uintptr_t)r->limit) want = (uintptr_t)r->limit;
+    return emscripten_resize_heap(want);
+#else
+    (void)r; (void)end;
+    return 1;
 #endif
 }
 
 static void zones_init(void)
 {
     static const size_t sizes[PROGRAM_ZONES] = { PROGRAM_SIM_ZONE_BYTES, PROGRAM_VIEW_ZONE_BYTES };
-    for (int z = 0; z < PROGRAM_ZONES; z++) {
+#if defined(__EMSCRIPTEN__)
+    static const int order[PROGRAM_ZONES] = { PROGRAM_ZONE_VIEW, PROGRAM_ZONE_SIM };   /* the growing zone last (reserve) */
+#else
+    static const int order[PROGRAM_ZONES] = { PROGRAM_ZONE_SIM, PROGRAM_ZONE_VIEW };
+#endif
+    for (int k = 0; k < PROGRAM_ZONES; k++) {
+        int z = order[k];
         uint8_t *base = reserve(sizes[z], z);
         if (!base) { fputs("program_heap: cannot reserve a zone\n", stderr); abort(); }
         ZoneRecord *r = (ZoneRecord *)base;
@@ -133,7 +154,10 @@ static void count_alloc(ZoneRecord *r, size_t bytes)
 
 static BlockHeader *from_top(ZoneRecord *r, size_t need)
 {
-    if ((size_t)(r->limit - r->top) < need) { fputs("program_heap: zone exhausted\n", stderr); abort(); }
+    if ((size_t)(r->limit - r->top) < need || !zone_grow(r, r->top + need)) {
+        fputs("program_heap: zone exhausted\n", stderr);
+        abort();
+    }
     BlockHeader *b = (BlockHeader *)r->top;
     r->top += need;
     b->size = need;

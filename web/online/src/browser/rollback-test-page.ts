@@ -1,0 +1,162 @@
+/**
+ * The rollback test of the browser app (web/shell/index.html?RUSH_ROLLBACK_TEST=1; web/test/rollback_browser.mjs).
+ *
+ * One match instance of the app runs a solo race from the canonical start, one tick per display frame, the local car
+ * on the drone pilot. With RUSH_ROLLBACK_EVERY=N, every N ticks the game goes back RUSH_ROLLBACK_DEPTH ticks and
+ * simulates them again with the same inputs, as a real rollback does. After every display frame the page records the
+ * drawn pixels' hash (web_match_frame) and the mixer's output stream is hashed as it is pulled (RUSH_AUDIO_CAPTURE).
+ *
+ * A run with rollbacks must draw the same pixels at every tick and pull the same audio as a run without: a rollback
+ * restores the game's state only, never the renderer's, SDL's or the audio output's (web/tools/host_statics.py). With
+ * RUSH_ROLLBACK_EXCLUDE_HOST=0 the snapshots keep the host's statics, the control that shows what that exclusion is for.
+ * window.rushRollbackTest holds the results.
+ */
+import { OnlineSeatKind, emptyMatch, emptySeat } from '../online-types.js';
+import { encodeMatch, MATCH_SIZE } from '../state-layout.js';
+import { LinearMemorySnapshots, WasmGameTimeline } from '../wasm-game-timeline.js';
+import type { OnlineMatchModule } from '../online-match-run.js';
+import { autopilotPad } from './local-pad.js';
+
+interface App {
+  settings: Record<string, string>;
+  status(text: string): void;
+  firstCanvas: HTMLCanvasElement;
+  createInstance(opts: {
+    canvas: HTMLCanvasElement;
+    env?: Record<string, string>;
+    label?: string;
+    pak?: boolean;
+    inheritSettings?: boolean;
+  }): Promise<
+    OnlineMatchModule & {
+      HEAPU8: Uint8Array<ArrayBuffer>;
+      _web_malloc(n: number): number;
+      _web_free(p: number): void;
+      _web_match_frame(wantHash: number): number;
+      _web_snapshot_exclude(p: number, n: number): number;
+    }
+  >;
+  audioAttach(m: unknown): void;
+  audioPump(m: unknown): void;
+}
+
+interface TestState {
+  done: boolean;
+  error: string | null;
+  ticks: number;
+  rollbacks: number;
+  resimulated: number;
+  pixelHashes: number[];
+  stateHashes: Record<string, string>;
+  finalFrame: string | null;
+  excludeHost: boolean;
+  snapshotRanges: number;
+  snapshotBytes: number;
+  /** Milliseconds spent in the game's ticks (advance, its snapshot saves and hashes included), and in drawing. */
+  tickMs: number;
+  drawMs: number;
+}
+
+export async function startRollbackTest(app: App): Promise<void> {
+  const s = app.settings;
+  const ticks = Number(s.RUSH_ROLLBACK_TICKS || 900);
+  const every = Number(s.RUSH_ROLLBACK_EVERY || 0);
+  const depth = Number(s.RUSH_ROLLBACK_DEPTH || 8);
+  const excludeHost = s.RUSH_ROLLBACK_EXCLUDE_HOST !== '0';
+  const out: TestState = {
+    done: false,
+    error: null,
+    ticks: 0,
+    rollbacks: 0,
+    resimulated: 0,
+    pixelHashes: [],
+    stateHashes: {},
+    finalFrame: null,
+    excludeHost,
+    snapshotRanges: 0,
+    snapshotBytes: 0,
+    tickMs: 0,
+    drawMs: 0,
+  };
+  (window as unknown as { rushRollbackTest: TestState }).rushRollbackTest = out;
+  try {
+    const m = await app.createInstance({
+      canvas: app.firstCanvas,
+      env: { RUSH_MATCH_INSTANCE: '1' },
+      label: 'match',
+      pak: false,
+      inheritSettings: false,
+    });
+    if (excludeHost) {
+      const j = (await (await fetch('rush2049.host_statics.json')).json()) as { ranges: [number, number][] };
+      const p = m._web_malloc(j.ranges.length * 8);
+      new Uint32Array(m.HEAPU8.buffer, p, j.ranges.length * 2).set(j.ranges.flat());
+      m._web_snapshot_exclude(p, j.ranges.length);
+      m._web_free(p);
+    }
+    const snapshots = new LinearMemorySnapshots(m, 4, Number(s.RUSH_SNAPSHOT_EVERY || 5));
+    m.rushSnapshotImports = snapshots.imports();
+    const timeline = new WasmGameTimeline(m, () => 0);
+    timeline.snapshots = snapshots;
+    // a solo race: TRACK 1, one lap, one human seat
+    const match = emptyMatch();
+    Object.assign(match, { valid: 1, match_id: 'rollback-test', race_no: 1, mode: 0, track: 0, laps: 1, seed: 2049 });
+    const players = Number(s.RUSH_ROLLBACK_PLAYERS || 1);   // 2: a second human seat, its pad neutral
+    Object.assign(match, { seat_count: players, host_seat: 0, your_seat: 0, input_delay: 0 });
+    match.seats[0] = { ...emptySeat(OnlineSeatKind.HUMAN), name: 'SOLO', car: 2, is_host: 1, is_you: 1 };
+    if (players > 1) match.seats[1] = { ...emptySeat(OnlineSeatKind.HUMAN), name: 'TWO', car: 3 };
+    const matchPtr = m._malloc(MATCH_SIZE);
+    m.HEAPU8.set(encodeMatch(match), matchPtr);
+    const res = m._malloc(8);
+    m.HEAPU8.set([...new TextEncoder().encode('/res'), 0], res);
+    const rc = m._gcb_web_match_begin_online(res, matchPtr);
+    if (rc !== 0) throw new Error(`the canonical start failed (${rc})`);
+    const ranges = snapshots.ranges();
+    out.snapshotRanges = ranges.length;
+    out.snapshotBytes = ranges.reduce((a, [lo, hi]) => a + hi - lo, 0);
+    app.audioAttach(m);
+    if (s.RUSH_FRAME_RECORDING === '0') m._gcb_web_frame_recording(0);   // a cost measurement: the ticks without their frames
+    const inputs: number[] = [];
+    const advance = (t: number) => {
+      const t0 = performance.now();
+      timeline.advance({ tick: t, inputs: players > 1 ? [inputs[t], 0] : [inputs[t]], events: [] } as never);
+      out.tickMs += performance.now() - t0;
+    };
+
+    const frame = () => {
+      try {
+        const t = timeline.simulatedTick + 1;
+        inputs[t] = autopilotPad(m._gcb_web_autopilot_stick(0));
+        advance(t);
+        if (every > 0 && t >= depth && t % every === 0) {
+          timeline.rollbackTo(t - depth + 1);   // or to the newest kept tick before it (snapshots of every 4th tick)
+          const from = timeline.simulatedTick + 1;
+          for (let k = from; k <= t; k++) advance(k);
+          out.rollbacks++;
+          out.resimulated += t - from + 1;
+        }
+        if (t % 30 === 0) out.stateHashes[String(t)] = timeline.stateHash(t).toString(16);
+        const d0 = performance.now();
+        out.pixelHashes.push(m._web_match_frame(1) >>> 0);
+        out.drawMs += performance.now() - d0;
+        app.audioPump(m);
+        out.ticks = t + 1;
+        if (t % 60 === 0) app.status(`rollback test: tick ${t}, rollbacks ${out.rollbacks}`);
+        if (out.ticks >= ticks) {
+          out.finalFrame = app.firstCanvas.toDataURL('image/png');
+          out.done = true;
+          return;
+        }
+      } catch (e) {
+        out.error = e instanceof Error ? `${e.message}\n${e.stack}` : String(e);
+        out.done = true;
+        return;
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  } catch (e) {
+    out.error = e instanceof Error ? `${e.message}\n${e.stack}` : String(e);
+    out.done = true;
+  }
+}

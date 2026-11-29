@@ -1,0 +1,476 @@
+/**
+ * The browser app's online page (web/shell/index.html?RUSH_ONLINE_LOBBY=<lobby url>; loaded by web/shell/shell.js).
+ *
+ * Two instances of the app, one at a time on screen:
+ *   1. the screens' instance: the game's own boot with the ONLINE screens (RUSH_ONLINE=1), whose host is this page's
+ *      LobbyScreensHost over the lobby (WasmScreensPort);
+ *   2. at the screens' countdown end, a match instance on its own canvas (RUSH_MATCH_INSTANCE=1): the canonical start
+ *      of the match request (gcb_match_begin), then per display frame NetMatch.step over the WebRTC star and a drawing
+ *      of the latest frame. The screens' instance waits meanwhile, with its lobby session and its screens as they were.
+ *   3. when the race is over at a canonical tick, its results go to the lobby and to the ONLINE RESULTS screen, the
+ *      match instance is dropped and the screens' instance carries on.
+ *
+ * Settings (URL query): RUSH_ONLINE_LOBBY the lobby's base URL; RUSH_ONLINE_NAME the session's first name (RACER);
+ * RUSH_ICE=none host candidates only (no STUN / TURN: a local test); RUSH_NET_DELAY_MS, RUSH_NET_JITTER_MS, RUSH_NET_LOSS
+ * a conditioned link (LinkConditioner); RUSH_ONLINE_AUTOPILOT=1 the local car drives itself (gas and the drone pilot);
+ * RUSH_ROLLBACK_EXCLUDE_HOST=0 snapshots keep the host's statics (the rollback test's control run).
+ * window.rushOnline is the page's state for tests (hashes, rollbacks, results, the screens' position, captures).
+ */
+import { LobbyClient, type MatchRequest } from '../lobby-client.js';
+import { LobbyScreensHost } from '../screens-host.js';
+import { SignalChannel } from '../signalling.js';
+import { StarTransport, type SeatPlayer } from '../star-transport.js';
+import { iceServers } from '../turn.js';
+import { LinkConditioner } from '../link-conditioner.js';
+import { WasmScreensPort, type ScreensModuleExports } from '../wasm-screens-port.js';
+import { OnlineMatchRun, type OnlineMatchModule } from '../online-match-run.js';
+import type { DatagramSender } from '../net-match.js';
+import type { OnlineResults } from '../online-types.js';
+import { LocalPad, autopilotPad } from './local-pad.js';
+
+export { startRollbackTest } from './rollback-test-page.js';
+
+/** The app module as the page sees it (web/build.sh app exports). */
+type AppModule = ScreensModuleExports &
+  OnlineMatchModule & {
+    canvas: HTMLCanvasElement;
+    HEAPU8: Uint8Array<ArrayBuffer>;
+    _web_frame(): void;
+    _web_field(): number;
+    _web_match_frame(wantHash: number): number;
+    _web_input_flush(): void;
+    _web_capture_next(namePtr: number): void;
+    _web_online_screens_where(): number;
+    _web_game_state(): number;
+    _web_snapshot_exclude(pairsPtr: number, count: number): number;
+    _web_heap_zone(zone: number, outPtr: number): void;
+    _web_view_counts(outPtr: number): void;
+  };
+
+/** web/shell/shell.js window.RushApp */
+interface RushApp {
+  settings: Record<string, string>;
+  status(text: string): void;
+  sizeCanvas(canvas: HTMLCanvasElement): void;
+  firstCanvas: HTMLCanvasElement;
+  createInstance(opts: {
+    canvas: HTMLCanvasElement;
+    env?: Record<string, string>;
+    label?: string;
+    pak?: boolean;
+    inheritSettings?: boolean;
+  }): Promise<AppModule>;
+  destroyInstance(m: AppModule): void;
+  pollGamepad(m: AppModule): void;
+  audioAttach(m: AppModule | null): void;
+  audioPump(m: AppModule): void;
+  audioContextStart(): Promise<void>;
+  pakSaver(m: AppModule): () => void;
+}
+
+/** What tests read (window.rushOnline). */
+interface PageState {
+  phase: 'loading' | 'screens' | 'starting' | 'racing' | 'finishing' | 'results-sent' | 'error';
+  error: string | null;
+  name: string;
+  where: number;
+  /** The game's state word (0x10: the MAIN MENU). */
+  gameState: number;
+  matches: MatchLog[];
+  captureNext(name: string): void;
+  memory(): MemoryReport;
+  /** The screens' host state (rooms, room, match, results). */
+  lobby(): unknown;
+}
+
+interface MatchLog {
+  matchId: string;
+  raceNo: number;
+  seat: number;
+  hostSeat: number;
+  hashes: Record<string, string>;
+  rollbacks: number;
+  maxRollbackDepth: number;
+  rollbackDepths: Record<string, number>;
+  ticks: number;
+  ticksSimulated: number;
+  overTick: number | null;
+  results: OnlineResults | null;
+  notices: string[];
+  linkStates: Record<string, string>;
+  frames: number;
+  pixelHashes: Record<string, number>;
+  beginMs: number;
+  stats: Record<string, number>;
+}
+
+interface MemoryReport {
+  screensWasmBytes: number;
+  matchWasmBytes: number;
+  zones: Record<string, number[]>;
+  jsHeapBytes: number;
+}
+
+const LINGER_MS = 3000; // after the end: keep the session running so the other peers get every canonical tick and hash
+
+export async function startOnlinePage(app: RushApp): Promise<void> {
+  const settings = app.settings;
+  const lobbyUrl = settings.RUSH_ONLINE_LOBBY;
+  const firstName = settings.RUSH_ONLINE_NAME || 'RACER';
+  const page: PageState = {
+    phase: 'loading',
+    error: null,
+    name: firstName,
+    where: -1,
+    gameState: 0,
+    matches: [],
+    captureNext: (name) => pendingCaptures.push(name),
+    memory: () => memoryReport(),
+    lobby: () => structuredClone(host.state),
+  };
+  (window as unknown as { rushOnline: PageState }).rushOnline = page;
+  const pendingCaptures: string[] = [];
+  const fail = (e: unknown) => {
+    page.phase = 'error';
+    page.error = e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e);
+    app.status('online: ' + page.error);
+    console.error('[online] ' + page.error);
+  };
+
+  // ---- the screens' instance
+  const screensCanvas = app.firstCanvas;
+  const screens = await app.createInstance({
+    canvas: screensCanvas,
+    env: { RUSH_ONLINE: '1', RUSH_ONLINE_HOST: 'page' },
+    label: 'screens',
+  });
+  const port = new WasmScreensPort(screens);
+  const client = new LobbyClient(lobbyUrl);
+  const host = new LobbyScreensHost(client, port, { pollMs: 1000 });
+  await host.connect(firstName);
+  host.startLoop(100);
+  page.phase = 'screens';
+  app.audioAttach(screens);
+  void app.audioContextStart();
+  const savePak = app.pakSaver(screens);
+  const pad = new LocalPad(window);
+  const hostStatics = await loadHostStatics(settings.RUSH_ROLLBACK_EXCLUDE_HOST !== '0');
+
+  let match: MatchInstance | null = null;
+  let screensFrames = 0;
+
+  /** The next capture asked for is taken of the frame the module draws next (web_capture_next; it lands in window.rushShots). */
+  function requestCapture(m: AppModule) {
+    const name = pendingCaptures.shift();
+    if (!name) return;
+    const bytes = new TextEncoder().encode(`${name}.png`);
+    const p = m._web_malloc(bytes.length + 1);
+    m.HEAPU8.set(bytes, p);
+    m.HEAPU8[p + bytes.length] = 0;
+    m._web_capture_next(p);
+    m._web_free(p);
+  }
+
+  function screensFrame() {
+    if (match) return;
+    try {
+      app.pollGamepad(screens);
+      requestCapture(screens);
+      screens._web_frame();
+      app.audioPump(screens);
+      savePak();
+      page.where = screens._web_online_screens_where();
+      page.gameState = screens._web_game_state() >>> 0;
+      page.name = host.state.player_name;
+      screensFrames++;
+      if (screensFrames % 30 === 0) app.status(`online: ${host.state.player_name} field ${screens._web_field()}`);
+      const start = port.takeMatchStart();
+      if (start && host.matchRequest) {
+        match = new MatchInstance(start, host.matchRequest);
+        return;
+      }
+    } catch (e) {
+      fail(e);
+      return;
+    }
+    requestAnimationFrame(screensFrame);
+  }
+
+  function backToScreens() {
+    match = null;
+    screensCanvas.style.display = '';
+    screens._web_input_flush();
+    app.audioAttach(screens);
+    page.phase = 'screens';
+    requestAnimationFrame(screensFrame);
+  }
+
+  function memoryReport(): MemoryReport {
+    const zones: Record<string, number[]> = {};
+    const read = (m: AppModule, label: string) => {
+      const out = m._web_malloc(20);
+      for (const z of [0, 1]) {
+        m._web_heap_zone(z, out);
+        const v = new Uint32Array(m.HEAPU8.buffer, out, 5);
+        zones[`${label}.${z ? 'view' : 'sim'}`] = [v[0], v[1], v[2], v[3], v[4]];
+      }
+      m._web_free(out);
+    };
+    read(screens, 'screens');
+    if (match?.module) read(match.module, 'match');
+    const perf = performance as unknown as { memory?: { usedJSHeapSize: number } };
+    return {
+      screensWasmBytes: screens.HEAPU8.buffer.byteLength,
+      matchWasmBytes: match?.module ? match.module.HEAPU8.buffer.byteLength : 0,
+      zones,
+      jsHeapBytes: perf.memory?.usedJSHeapSize ?? 0,
+    };
+  }
+
+  /** One match: its instance, its transport, its run, from the canonical start to the results. */
+  class MatchInstance {
+    module: AppModule | null = null;
+    private canvas: HTMLCanvasElement;
+    private transport: StarTransport | null = null;
+    private run: OnlineMatchRun | null = null;
+    private readonly log: MatchLog;
+    private finishedAt = 0;
+    private frames = 0;
+    private readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, drawMs: 0 };
+
+    constructor(
+      private readonly onlineMatch: Uint8Array,
+      private readonly request: MatchRequest,
+    ) {
+      page.phase = 'starting';
+      const seat = host.state.match.your_seat;
+      this.log = {
+        matchId: request.matchId,
+        raceNo: request.raceNo,
+        seat,
+        hostSeat: request.hostSeat,
+        hashes: {},
+        rollbacks: 0,
+        maxRollbackDepth: 0,
+        rollbackDepths: {},
+        ticks: -1,
+        ticksSimulated: 0,
+        overTick: null,
+        results: null,
+        notices: [],
+        linkStates: {},
+        frames: 0,
+        pixelHashes: {},
+        beginMs: 0,
+        stats: {},
+      };
+      page.matches.push(this.log);
+      this.canvas = document.createElement('canvas');
+      this.canvas.width = screensCanvas.width;
+      this.canvas.height = screensCanvas.height;
+      this.canvas.className = screensCanvas.className;
+      this.canvas.tabIndex = 0;
+      app.sizeCanvas(this.canvas);
+      screensCanvas.after(this.canvas);
+      screensCanvas.style.display = 'none';
+      this.start().catch((e) => {
+        fail(e);
+        this.close();
+      });
+    }
+
+    private async start() {
+      const request = this.request;
+      const seat = this.log.seat;
+      console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat}`);
+      const m = await app.createInstance({
+        canvas: this.canvas,
+        env: { RUSH_MATCH_INSTANCE: '1' },
+        label: 'match',
+        pak: false,
+        inheritSettings: false,
+      });
+      this.module = m;
+      if (hostStatics.length) {
+        const ptr = m._web_malloc(hostStatics.length * 8);
+        const words = new Uint32Array(m.HEAPU8.buffer, ptr, hostStatics.length * 2);
+        hostStatics.forEach(([lo, hi], i) => {
+          words[2 * i] = lo;
+          words[2 * i + 1] = hi;
+        });
+        m._web_snapshot_exclude(ptr, hostStatics.length);
+        m._web_free(ptr);
+      }
+      // the transport first: its signalling runs while the canonical start below holds the page
+      const players: SeatPlayer[] = request.seats
+        .filter((s) => (s.kind === 'human' || s.kind === 'parked') && s.playerId)
+        .map((s) => ({ seat: s.seat, playerId: s.playerId! }));
+      const ice = settings.RUSH_ICE === 'none' ? [] : (await iceServers(client)).iceServers;
+      let conditioner: LinkConditioner | null = null;
+      const deliver = (from: number, bytes: Uint8Array) => this.run?.receive(from, bytes, Date.now());
+      const transport = new StarTransport({
+        signal: new SignalChannel(client, request.roomId, { waitMs: 2000 }),
+        selfSeat: seat,
+        hostSeat: request.hostSeat,
+        players,
+        iceServers: ice,
+        onMessage: (from, bytes) => (conditioner ? conditioner.deliver(from, bytes) : deliver(from, bytes)),
+        onLinkState: (s, state) => {
+          this.log.linkStates[String(s)] = state;
+          console.log(`[online] link to seat ${s}: ${state}`);
+        },
+      });
+      this.transport = transport;
+      let sender: DatagramSender = transport;
+      const delayMs = Number(settings.RUSH_NET_DELAY_MS || 0);
+      const jitterMs = Number(settings.RUSH_NET_JITTER_MS || 0);
+      const loss = Number(settings.RUSH_NET_LOSS || 0);
+      if (delayMs > 0 || jitterMs > 0 || loss > 0) {
+        conditioner = new LinkConditioner({ delayMs, jitterMs, loss, seed: 2049 + seat }, transport, deliver);
+        sender = conditioner;
+        console.log(`[online] link conditioned: ${delayMs} ms + jitter ${jitterMs} ms, loss ${loss}`);
+      }
+      await transport.start();
+      const autopilot = settings.RUSH_ONLINE_AUTOPILOT === '1';
+      this.run = new OnlineMatchRun({
+        module: m,
+        request,
+        onlineMatch: this.onlineMatch,
+        seat,
+        transport: sender,
+        serverOffsetMs: host.localMinusServerMs,
+        localPad: (run) => (autopilot ? autopilotPad(run.autopilotStick()) : pad.read()),
+        snapshotEvery: Number(settings.RUSH_SNAPSHOT_EVERY || 5),
+      });
+      this.run.debugTick = Number(settings.RUSH_DEBUG_DIGEST_TICK ?? -1);
+      const debugRun = this.run;
+      Object.assign(page, {
+        debugBlocks: () => debugRun.debugBlocks,
+        debugStartBlocks: () => debugRun.debugStartBlocks,
+        debugTickDigests: () => debugRun.debugTickDigests,
+        debugInputs: () => debugRun.debugInputs,
+      });
+      const t0 = performance.now();
+      this.run.begin();
+      this.log.beginMs = Math.round(performance.now() - t0);
+      console.log(`[online] canonical start in ${this.log.beginMs} ms`);
+      // the links up before the session's clock starts (at most 15 s: a missing peer is then the protocol's to handle)
+      const linkDeadline = Date.now() + 15000;
+      while (Date.now() < linkDeadline && !transport.remoteSeats().every((s) => transport.linkState(s) === 'open'))
+        await new Promise((r) => setTimeout(r, 50));
+      this.run.startSession(Date.now());
+      app.audioAttach(m);
+      page.phase = 'racing';
+      requestAnimationFrame(() => this.frame());
+    }
+
+    private frame() {
+      const run = this.run!;
+      const m = this.module!;
+      try {
+        const now = Date.now();
+        app.pollGamepad(m);
+        const s0 = performance.now();
+        const r = run.step(now);
+        const stepMs = performance.now() - s0;
+        this.timing.stepMs += stepMs;
+        this.timing.stepMsMax = Math.max(this.timing.stepMsMax, stepMs);
+        this.timing.ticksPerStepMax = Math.max(this.timing.ticksPerStepMax, r.simulated);
+        for (const n of r.notices) {
+          const text = JSON.stringify(n, (_k, v) => (typeof v === 'bigint' ? v.toString(16) : v));
+          this.log.notices.push(text);
+          if (n.type === 'desync') console.error('[online] DESYNC ' + text);
+        }
+        const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
+        requestCapture(m);
+        const d0 = performance.now();
+        const pixels = m._web_match_frame(wantHash);
+        this.timing.drawMs += performance.now() - d0;
+        this.frames++;
+        if (wantHash) this.log.pixelHashes[String(run.timeline.simulatedTick)] = pixels >>> 0;
+        app.audioPump(m);
+        this.sync();
+        if (this.frames % 30 === 0)
+          app.status(`online: tick ${run.timeline.simulatedTick} rollbacks ${run.net.session.stats.rollbacks}`);
+        if (run.finished && !this.finishedAt) {
+          this.finishedAt = now;
+          page.phase = 'finishing';
+          console.log(`[online] race over at tick ${run.overTick}: ${JSON.stringify(run.results)}`);
+        }
+        if (this.finishedAt && now - this.finishedAt >= LINGER_MS) {
+          void this.finish();
+          return;
+        }
+      } catch (e) {
+        fail(e);
+        this.close();
+        return;
+      }
+      requestAnimationFrame(() => this.frame());
+    }
+
+    private sync() {
+      const run = this.run!;
+      const s = run.net.session.stats;
+      this.log.hashes = Object.fromEntries([...run.hashes].map(([t, h]) => [String(t), h]));
+      this.log.rollbacks = s.rollbacks;
+      this.log.maxRollbackDepth = s.maxRollbackDepth;
+      const depths: Record<string, number> = {};
+      for (const rb of run.rollbacks) depths[String(rb.depth)] = (depths[String(rb.depth)] ?? 0) + 1;
+      this.log.rollbackDepths = depths;
+      this.log.ticks = run.timeline.simulatedTick;
+      this.log.ticksSimulated = run.ticksSimulated;
+      this.log.overTick = run.overTick;
+      this.log.results = run.results;
+      this.log.frames = this.frames;
+      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, snapshotBytesKept: run.snapshots.keptBytes };
+    }
+
+    private viewCounts(): Record<string, number> {
+      const m = this.module!;
+      const p = m._web_malloc(16);
+      m._web_view_counts(p);
+      const v = new Uint32Array(m.HEAPU8.buffer, p, 4);
+      const out = { framesRecorded: v[0], framesSkipped: v[1], audioMixed: v[2], audioSkipped: v[3] };
+      m._web_free(p);
+      return out;
+    }
+
+    private async finish() {
+      this.sync();
+      const results = this.run!.results!;
+      await host.matchFinished(results);
+      page.phase = 'results-sent';
+      await this.close();
+      backToScreens();
+    }
+
+    private async close() {
+      try {
+        await this.transport?.close();
+      } catch {
+        /* the links are gone */
+      }
+      this.run?.dispose();
+      if (this.module) app.destroyInstance(this.module);
+      this.canvas.remove();
+      this.module = null;
+      this.run = null;
+    }
+  }
+
+  requestAnimationFrame(screensFrame);
+}
+
+/** The host's statics of this build (web/tools/host_statics.py), which a snapshot leaves out. */
+async function loadHostStatics(exclude: boolean): Promise<[number, number][]> {
+  if (!exclude) {
+    console.warn('[online] RUSH_ROLLBACK_EXCLUDE_HOST=0: snapshots keep the host statics');
+    return [];
+  }
+  const r = await fetch('rush2049.host_statics.json');
+  if (!r.ok) throw new Error(`rush2049.host_statics.json: ${r.status}`);
+  const j = (await r.json()) as { ranges: [number, number][]; bytes: number };
+  console.log(`[online] host statics left out of snapshots: ${j.ranges.length} ranges, ${j.bytes} bytes`);
+  return j.ranges;
+}

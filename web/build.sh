@@ -4,6 +4,7 @@
 #   web/build.sh app        the browser module: game code + bridge (gcb.c) + web host (web/src) -> web/build/rush2049.{js,wasm}
 #   web/build.sh runner     the headless runner (tools/playable/run.c) for Node -> web/build/run_bin.js (+ .wasm)
 #   web/build.sh match      the online match module for Node, no renderer (web/online's real-module test) -> web/build/rush2049_match.mjs
+#   web/build.sh page       the online page (web/online/src/browser, bundled with esbuild) -> web/build/online-page.js
 #   web/build.sh all        all three (default)
 #   web/build.sh clean ...  drop web/build and the game intermediates first
 #
@@ -34,8 +35,8 @@ what=all
 for a in "$@"; do
   case "$a" in
     clean) rm -rf "$WEB/build" "${GC_BUILD_DIR:-$WEB/$(gc_tree_default .gcbuild)}" "$WEB/$(gc_tree_default .gamecore)";;
-    app|runner|match|all) what=$a;;
-    *) echo "usage: web/build.sh [clean] [app|runner|match|all]"; exit 2;;
+    app|runner|match|page|all) what=$a;;
+    *) echo "usage: web/build.sh [clean] [app|runner|match|page|all]"; exit 2;;
   esac
 done
 
@@ -50,15 +51,19 @@ export CC="emcc $TARGET -Wno-error=incompatible-pointer-types" AR=emar NM=emnm
 LINK_COMMON="-sMEMORY64=2 -sUSE_ZLIB=1 -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=65536 -sSTACK_SIZE=8MB -sINITIAL_MEMORY=64MB -sALLOW_MEMORY_GROWTH=1"
 LINK_COMMON="$LINK_COMMON -sMAXIMUM_MEMORY=1GB -sMALLOC=none"
 # the allocator is the game's program heap (game/native/program_heap.c: malloc itself), not Emscripten's dlmalloc: deterministic
-# addresses, the sim zone (the game) below the view zone (renderer, mixer), so a rollback snapshot is linear memory up to the sim
-# zone's top. Zones sized for a 1 GB memory (the native defaults reserve 768 + 256 MB of address space).
+# addresses; the view zone (renderer, mixer, the page's buffers) first, then the sim zone (the game), whose memory grows only with its
+# top (game/native/program_heap.c), so a rollback snapshot is the statics plus the sim zone up to its top.
+# Sized from measured peaks (web/README.md "Memory"): the sim zone's top reached 40 MB in a race, the view zone's 14 MB; the sim zone
+# may reach 256 MB (address space, used only as it grows), the view zone has 64 MB, all in memory from the start.
 PROGRAM_HEAP="$GC/native/program_heap.c"
-PROGRAM_HEAP_FLAGS="-DPROGRAM_HEAP_OVERRIDE=1 -DPROGRAM_SIM_ZONE_BYTES=((size_t)320<<20) -DPROGRAM_VIEW_ZONE_BYTES=((size_t)160<<20)"
+PROGRAM_HEAP_FLAGS="-DPROGRAM_HEAP_OVERRIDE=1 -DPROGRAM_SIM_ZONE_BYTES=((size_t)256<<20) -DPROGRAM_VIEW_ZONE_BYTES=((size_t)64<<20)"
 # no host object below 64 KB of the linear memory: the game tells a small index from a pointer by that (game/native/index_union.h
 # INDEX_WORDS), as on a 64-bit host where every object lies above 4 GB; the data, the stack and the heap all start above it
 LINK_COMMON="$LINK_COMMON -sGLOBAL_BASE=65536"
 # ASYNCIFY_ADVISE=1 (the environment): list the functions Asyncify instruments (web/README.md: the Asyncify cost)
 [ "${ASYNCIFY_ADVISE:-0}" = 1 ] && LINK_COMMON="$LINK_COMMON -sASYNCIFY_ADVISE=1"
+# WEB_PROFILING=1 (the environment): keep the function names in the module, so a fault's stack names the C functions
+[ "${WEB_PROFILING:-0}" = 1 ] && LINK_COMMON="$LINK_COMMON --profiling-funcs"
 
 echo "[web] emcc $v, game tree $GC_TREE_NAME, intermediates $GC_BUILD_DIR"
 
@@ -127,13 +132,29 @@ build_app() {
     --preload "$RES/data@/res/data" --preload "$RES/textures@/res/textures" --preload "$RES/ui@/res/ui" \
     --js-output="$OUT/rush2049.data.js" >/dev/null
   echo "[web] app: link -> build/rush2049.{js,wasm}"
-  local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes,$MATCH_EXPORTS"
+  local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
+  EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending"
+  EXPORTS="$EXPORTS,_web_online_screens_where,_web_game_state,_web_instance_release,_web_capture_next,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
+  # MODULARIZE: one page runs two instances of the app (the ONLINE screens, then the match: web/online/src/browser/online-page.ts),
+  # each with its own memory, canvas and file system; the resources bundle's loader runs inside each (--pre-js).
+  # The objects of the game go first and the host's after them, so the host's statics lie in few runs of the data segments; the link
+  # map lists them (web/tools/host_statics.py -> rush2049.host_statics.json), and a match snapshot leaves them out.
+  local SIM_OBJS="" HOST_OBJS="" o
+  for o in "$OBJ"/*.o; do
+    case "$(basename "$o")" in
+      gcb.o|gcb_match.o|gcb_online_match.o|program_heap.o|fiber_emscripten.o) SIM_OBJS="$SIM_OBJS $o";;
+      *) HOST_OBJS="$HOST_OBJS $o";;
+    esac
+  done
   # shellcheck disable=SC2086
-  $CC -o "$OUT/rush2049.js" "$OBJ"/*.o "$GCLIB" "$ZB/libz.a" ${LINK_COMMON/-sUSE_ZLIB=1/} -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -lidbfs.js -sFORCE_FILESYSTEM=1 \
-     -sENVIRONMENT=web -sEXPORTED_FUNCTIONS="$EXPORTS" -sEXPORTED_RUNTIME_METHODS=FS,ENV,UTF8ToString,HEAPF32 \
-     --js-library "$WEB/src/match_library.js" --post-js "$WEB/src/match_exports.js" \
-     2>"$OUT/link_app.log" || { cat "$OUT/link_app.log"; exit 1; }
+  $CC -o "$OUT/rush2049.js" $SIM_OBJS "$GCLIB" $HOST_OBJS "$ZB/libz.a" ${LINK_COMMON/-sUSE_ZLIB=1/} -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -lidbfs.js -sFORCE_FILESYSTEM=1 \
+     -sENVIRONMENT=web -sMODULARIZE=1 -sEXPORT_NAME=createRush -sEXPORTED_FUNCTIONS="$EXPORTS" \
+     -sEXPORTED_RUNTIME_METHODS=FS,ENV,IDBFS,UTF8ToString,HEAPF32,HEAPU8 \
+     --pre-js "$OUT/rush2049.data.js" --js-library "$WEB/src/match_library.js" --post-js "$WEB/src/match_exports.js" \
+     -Wl,-Map="$OUT/rush2049.map" 2>"$OUT/link_app.log" || { cat "$OUT/link_app.log"; exit 1; }
+  python3 "$WEB/tools/host_statics.py" "$OUT/rush2049.map" "$OUT/rush2049.host_statics.json"
   cp "$WEB/shell/index.html" "$WEB/shell/shell.js" "$WEB/shell/audio-worklet.js" "$OUT/"
+  build_page
   ls -l "$OUT/rush2049.wasm" | awk '{print "[web] app: rush2049.wasm " $5 " bytes"}'
   echo "[web] app: serve with web/serve.py, then open http://localhost:8049/"
 }
@@ -141,6 +162,17 @@ build_app() {
 # the online match's glue exports (web/src/web_match.c; web/src/match_exports.js publishes them under web/online's names)
 MATCH_EXPORTS="_web_match_result,_web_match_begin,_web_match_advance,_web_match_rollback_to,_web_match_reset_to_start,_web_match_state_hash"
 MATCH_EXPORTS="$MATCH_EXPORTS,_web_match_simulated_tick,_web_match_over,_web_malloc,_web_free,_gcb_web_snapshot_ranges"
+# the match from the ONLINE screens' request, and its results (web_match.c)
+ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_online_record_size,_web_autopilot_stick,_web_match_frame_recording,_web_view_counts"
+
+# the online page (web/online/src/browser): TypeScript bundled for the browser with web/online's esbuild -> build/online-page.js
+build_page() {
+  local ESBUILD="$WEB/online/node_modules/.bin/esbuild"
+  if [ ! -x "$ESBUILD" ]; then echo "[web] page: no esbuild (cd web/online && npm ci): build/online-page.js not built"; return 0; fi
+  "$ESBUILD" "$WEB/online/src/browser/online-page.ts" --bundle --format=esm --target=es2022 --sourcemap \
+     --outfile="$OUT/online-page.js" --log-level=warning
+  echo "[web] page: build/online-page.js"
+}
 
 build_match() {
   echo "[web] match: game code + bridge + match glue (no renderer, no SDL) -> build/rush2049_match.mjs"
@@ -156,7 +188,7 @@ build_match() {
   $CC -O2 -std=gnu11 -I$GC -c "$GC/native/fiber_emscripten.c" -o "$OBJ/fiber_emscripten.o"
   # shellcheck disable=SC2086
   $CC -o "$OUT/rush2049_match.mjs" "$OBJ"/*.o "$GCLIB" "$GC_BUILD_DIR/zlib/libz.a" ${LINK_COMMON/-sUSE_ZLIB=1/} \
-     -sENVIRONMENT=node -sNODERAWFS=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORTED_FUNCTIONS="$MATCH_EXPORTS" \
+     -sENVIRONMENT=node -sNODERAWFS=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORTED_FUNCTIONS="$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS" \
      --js-library "$WEB/src/match_library.js" --post-js "$WEB/src/match_exports.js" 2>"$OUT/link_match.log" \
      || { cat "$OUT/link_match.log"; exit 1; }
   ls -l "$OUT/rush2049_match.wasm" | awk '{print "[web] match: rush2049_match.wasm " $5 " bytes"}'
@@ -166,5 +198,6 @@ case "$what" in
   runner) build_runner;;
   app) build_app;;
   match) build_match;;
+  page) build_page;;
   all) build_runner; build_app; build_match;;
 esac

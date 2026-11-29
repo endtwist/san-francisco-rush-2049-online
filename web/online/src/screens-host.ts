@@ -28,12 +28,14 @@ import {
   OnlineSeatKind,
   REGION_IDS,
   REGION_NAMES,
+  emptyAction,
   emptyMatch,
   emptyRoom,
   emptySeat,
   emptyState,
   type OnlineAction,
   type OnlineMatch,
+  type OnlineResults,
   type OnlineRoomState,
   type OnlineRoomSummary,
   type OnlineSeat,
@@ -234,6 +236,21 @@ export class LobbyScreensHost {
     this.now = opts.now ?? Date.now;
     this.region = opts.region ?? 0;
     this.state.region_name = REGION_NAMES[this.region] ?? REGION_NAMES[0];
+  }
+
+  /** This machine's clock minus the lobby server's (ms), for NetMatch's serverOffsetMs. */
+  get localMinusServerMs(): number {
+    return -this.serverOffsetMs;
+  }
+
+  /**
+   * The race of the current match is over: its results go to the ONLINE RESULTS screen (published with the next
+   * state), and the lobby hears that the game left the race (MATCH_DONE: the host finishes the room's race).
+   */
+  async matchFinished(results: OnlineResults): Promise<void> {
+    this.state.results = structuredClone(results);
+    await this.perform({ ...emptyAction(OnlineActionKind.MATCH_DONE) });
+    this.publish();
   }
 
   /** The lobby server's clock now, estimated from /api/health at connect. */

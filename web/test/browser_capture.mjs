@@ -44,7 +44,7 @@ while (Date.now() < deadline) {
   if (saved >= wanted.length) break;
   await page.waitForTimeout(500);
 }
-const fps = await page.evaluate(() => window.rushReady ? Module._web_field() : -1);
+const fps = await page.evaluate(() => window.rushReady ? window.rushModule._web_field() : -1);
 console.log(`field at the end: ${fps}; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 fs.writeFileSync(path.join(out, 'console.log'), log.join('\n') + '\n');
 await browser.close();

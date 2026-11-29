@@ -125,7 +125,11 @@ const MASK64 = (1n << 64n) - 1n;
 
 interface Snapshot {
   tick: number;
-  ranges: { start: number; bytes: Uint8Array }[];
+  /** [start, end) of every range, in order; their bytes back to back in buf. */
+  ranges: [number, number][];
+  /** Reused from save to save (it grows when a state needs more): no garbage at every save. */
+  buf: Uint8Array;
+  bytes: number;
 }
 
 /**
@@ -138,12 +142,26 @@ export class LinearMemorySnapshots {
   saves = 0;
   restores = 0;
 
+  /**
+   * `saveEvery`: keep the state of every Nth tick only (and the start). A rollback to a tick whose previous state was
+   * not kept goes back to the newest kept tick before it and simulates the ticks between again
+   * (WasmGameTimeline.rollbackTo). Copying tens of MB at every tick costs more than re-simulating a few ticks.
+   */
   constructor(
     private exports: Pick<MatchModuleExports, 'memory' | '_malloc' | '_free' | '_gcb_web_snapshot_ranges'>,
     ringSize = 64,
+    readonly saveEvery = 1,
   ) {
     if ('_gcb_match_advance' in exports) this.exports = checkedMatchExports(exports as MatchModuleExports);
     this.ring = new Array<Snapshot | undefined>(ringSize);
+  }
+
+  /** The newest kept tick at or before `tick` (-1: the start), or null when none is kept. */
+  keptAtOrBefore(tick: number): number | null {
+    let best: number | null = null;
+    for (const snap of this.ring) if (snap && snap.tick <= tick && (best === null || snap.tick > best)) best = snap.tick;
+    if (best === null && this.start && tick >= -1) best = -1;
+    return best;
   }
 
   /** The [start, end) ranges the glue reports now, the sim zone last. */
@@ -161,30 +179,50 @@ export class LinearMemorySnapshots {
     }
   }
 
+  private slotOf(tick: number): number {
+    return Math.floor(tick / this.saveEvery) % this.ring.length;
+  }
+
   save(tick: number): void {
+    if (tick >= 0 && tick % this.saveEvery !== 0) return;
     const mem = new Uint8Array(this.exports.memory.buffer);
-    const snap: Snapshot = {
-      tick,
-      ranges: this.ranges().map(([s, e]) => ({ start: s, bytes: mem.slice(s, e) })),
-    };
+    const ranges = this.ranges();
+    const total = ranges.reduce((a, [s, e]) => a + e - s, 0);
+    const old = tick < 0 ? this.start : this.ring[this.slotOf(tick)];
+    const buf = old && old.buf.length >= total ? old.buf : new Uint8Array(Math.ceil(total * 1.125));
+    let at = 0;
+    for (const [s, e] of ranges) {
+      buf.set(mem.subarray(s, e), at);
+      at += e - s;
+    }
+    const snap: Snapshot = { tick, ranges, buf, bytes: total };
     if (tick < 0) this.start = snap;
-    else this.ring[tick % this.ring.length] = snap;
+    else this.ring[this.slotOf(tick)] = snap;
     this.saves++;
   }
 
   /** 1 when the state after `tick` was kept and is back, else 0. */
   restore(tick: number): number {
-    const snap = tick < 0 ? this.start : this.ring[tick % this.ring.length];
+    const snap = tick < 0 ? this.start : this.ring[this.slotOf(tick)];
     if (!snap || snap.tick !== tick) return 0;
     const current = this.ranges();
     const mem = new Uint8Array(this.exports.memory.buffer);
-    for (const r of snap.ranges) mem.set(r.bytes, r.start);
+    let at = 0;
+    for (const [s, e] of snap.ranges) {
+      mem.set(snap.buf.subarray(at, at + e - s), s);
+      at += e - s;
+    }
     const zone = snap.ranges[snap.ranges.length - 1];
     const liveTop = current.length ? current[current.length - 1][1] : 0;
-    const keptTop = zone ? zone.start + zone.bytes.length : liveTop;
+    const keptTop = zone ? zone[1] : liveTop;
     if (liveTop > keptTop) mem.fill(0, keptTop, liveTop);
     this.restores++;
     return 1;
+  }
+
+  /** The bytes the kept snapshots hold. */
+  get keptBytes(): number {
+    return [this.start, ...this.ring].reduce((a, s) => a + (s ? s.buf.length : 0), 0);
   }
 
   /** FNV-1a 64 over the live ranges. */
@@ -288,9 +326,22 @@ export class WasmGameTimeline implements GameTimeline {
       throw new Error(`gcb_match_advance: tick ${ti.tick} is not ${this.simulatedTick + 1}`);
   }
 
+  /**
+   * Back to the state after tick - 1, or, when that one was not kept (LinearMemorySnapshots saveEvery), after the newest
+   * kept tick before it: simulatedTick then says where the game is, and the caller simulates forward from there.
+   */
   rollbackTo(tick: number): void {
-    if (this.exports._gcb_match_rollback_to(tick) !== 0)
-      throw new Error(`gcb_match_rollback_to(${tick}): the state before it was not kept`);
+    if (this.exports._gcb_match_rollback_to(tick) === 0) return;
+    const kept = this.snapshots?.keptAtOrBefore(tick - 1);
+    if (kept !== null && kept !== undefined && this.exports._gcb_match_rollback_to(kept + 1) === 0) return;
+    throw new Error(`gcb_match_rollback_to(${tick}): the state before it was not kept`);
+  }
+
+  /** The snapshot store behind the module's snapshot ops (for rollbacks to a tick between kept ones). */
+  snapshots: LinearMemorySnapshots | null = null;
+
+  hasStateHash(tick: number): boolean {
+    return this.exports._gcb_match_state_hash(tick, this.hashOut) === 1;
   }
 
   stateHash(tick: number): bigint {

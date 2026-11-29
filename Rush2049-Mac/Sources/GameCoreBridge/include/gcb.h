@@ -177,6 +177,7 @@ void gcb_boot_info(GcbBootInfo *out);
 typedef struct { const void *p; size_t n; } GcbRegion;
 typedef struct { long frames_recorded, frames_skipped, audio_mixed, audio_skipped; } GcbViewCounts;
 void gcb_set_resimulating(int on);
+void gcb_set_frame_recording(int on);   /* 0: fields run now record no frame for the renderer (the audio is still mixed); default 1 */
 int  gcb_resimulating(void);
 void gcb_set_view_scope(void (*enter)(void), void (*leave)(void));
 /* The machine scope hooks run around every call that runs the game (gcb_boot_start, gcb_boot_tick, gcb_resources_init,

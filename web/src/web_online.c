@@ -1,0 +1,33 @@
+/* web/src/web_online.c — the web host's side of the ONLINE screens (gcb_online.h), for web/online's browser page
+ * (web/online/src/browser/online-page.ts).
+ *
+ * The screens' instance of the app: the page's LobbyScreensHost publishes OnlineStates into it and takes the actions the screens
+ * posted (the records are web/online's state-layout.ts, byte for byte); when the screens' countdown ends, the match request is kept
+ * (gcb_online_match_install) and the page takes it (web_online_match_pending) to start the match in a second instance of the app.
+ * The exports take and return 32-bit values only (web_main.c: the module is wasm64 lowered to wasm32). */
+#include <SDL.h>
+#include <emscripten.h>
+#include <string.h>
+#include "gcb.h"
+#include "gcb_online.h"
+
+/* the screens' host is the page: no demo rooms, the countdown's end is kept for the page (call before the boot) */
+EMSCRIPTEN_KEEPALIVE void web_online_install(void)
+{
+    gcb_set_online_option(1);
+    gcb_online_match_install();
+}
+
+EMSCRIPTEN_KEEPALIVE void web_online_publish(unsigned state) { gcb_online_publish((const OnlineState *)(uintptr_t)state); }
+
+/* the oldest action the screens posted into the OnlineAction at out: 1, or 0 when none is waiting */
+EMSCRIPTEN_KEEPALIVE int web_online_take_action(unsigned out) { return gcb_online_take_action((OnlineAction *)(uintptr_t)out); }
+
+/* the match request of the countdown that ended, into the OnlineMatch at out: 1 once per request, else 0 */
+EMSCRIPTEN_KEEPALIVE int web_online_match_pending(unsigned out) { return gcb_online_match_pending((OnlineMatch *)(uintptr_t)out); }
+
+/* where the screens are (online_link.h online_screens_where) */
+EMSCRIPTEN_KEEPALIVE int web_online_screens_where(void) { return online_screens_where(); }
+
+/* the game's state word (gcb_game_state: 0x10 the MAIN MENU, 0x10000000 the ONLINE screens), for unattended drivers of the page */
+EMSCRIPTEN_KEEPALIVE unsigned web_game_state(void) { return gcb_game_state(); }

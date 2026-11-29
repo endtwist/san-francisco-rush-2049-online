@@ -1,0 +1,354 @@
+// web/test/online_e2e.mjs -- an online match of the browser app, end to end, on this machine: N headless Chromium pages, each running
+// the web build, meet in the local lobby through the in-game ONLINE screens (driven with keys: NAME, CREATE ROOM or BROWSE ROOMS,
+// READY, START RACE), race over WebRTC (host candidates on localhost) with a conditioned link so that rollbacks really happen, and must
+// end at ONLINE RESULTS with the same results and the same state hash at every tick two pages both reported.
+//
+//   web/serve.py &                                                      # the web build on :8049
+//   (cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 npm run dev) &    # the lobby on :8787
+//   node web/test/online_e2e.mjs --pages 2 --out /tmp/online-e2e/run [--delay 40 --jitter 30 --loss 0] [--laps 1] [--timeout 900]
+//
+// Needs Playwright (PLAYWRIGHT_DIR, default /tmp/online-tools/pw) and its Chromium (PLAYWRIGHT_BROWSERS_PATH). Every page is its own
+// browser context (its own IndexedDB, its own renderer process). The cars drive themselves (RUSH_ONLINE_AUTOPILOT=1: gas and the
+// drone pilot's steering through the page's readLocalPad). Writes <out>/report.json, <out>/page<i>.log and the captured frames
+// (<out>/page<i>_<name>.png: lobby, mid-race, results). Exit 0 only when the match finished on every page with no desync verdict,
+// equal hashes and equal results.
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
+const N = Number(args.pages || 2);
+const webUrl = args.url || 'http://localhost:8049/';
+const lobbyUrl = args.lobby || 'http://localhost:8787';
+const out = args.out || '/tmp/online-e2e/run';
+const timeoutS = Number(args.timeout || 900);
+const delay = Number(args.delay ?? 40), jitter = Number(args.jitter ?? 30), loss = Number(args.loss ?? 0);
+const laps = Number(args.laps || 1);
+const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
+process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
+const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
+const { chromium } = require('playwright');
+fs.mkdirSync(out, { recursive: true });
+
+const t0 = Date.now();
+const elapsed = () => ((Date.now() - t0) / 1000).toFixed(1) + ' s';
+const deadline = t0 + timeoutS * 1000;
+const say = (s) => console.log(`[e2e ${elapsed()}] ${s}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// the ONLINE screens (game/boot/online_link.h online_screens_where): screen * 16 + row, + 256 with a name entry open
+const SC = { ONLINE: 0, CREATE: 1, BROWSE: 2, LOBBY: 3, RESULTS: 4 };
+const ONLINE_ROW = { BROWSE: 0, CREATE: 1, CODE: 2, QUICK: 3, NAME: 4 };
+const CREATE_ROW = { LAPS: 5, CREATE: 12 };
+
+const browser = await chromium.launch({
+  headless: true,
+  args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
+         '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
+});
+
+const pages = [];
+for (let i = 0; i < N; i++) {
+  const ctx = await browser.newContext({ viewport: { width: 720, height: 560 } });
+  const page = await ctx.newPage();
+  const log = [];
+  page.on('console', (m) => {
+    const t = m.text();
+    log.push(t);
+    if (/\[online\]|DESYNC|error|abort|RuntimeError|failed/i.test(t)) console.log(`page${i}: ${t}`);
+  });
+  page.on('pageerror', (e) => { log.push('PAGEERROR ' + e.message); console.log(`page${i} error: ${e.message}`); });
+  page.on('crash', () => { log.push('CRASH'); console.log(`page${i}: the page crashed`); });
+  const q = new URLSearchParams({
+    RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: '1', RUSH_AUDIO_CAPTURE: '1', RUSH_PAK: 'none',
+    RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
+    ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
+  });
+  await page.goto(webUrl + '?' + q.toString());
+  pages.push({ i, page, log, ctx });
+}
+
+async function state(p) {
+  return p.page.evaluate(() => {
+    const o = window.rushOnline;
+    if (!o) return null;
+    return { phase: o.phase, error: o.error, where: o.where, name: o.name, matches: o.matches.length,
+             lobby: o.lobby(), last: o.matches.length ? o.matches[o.matches.length - 1] : null };
+  });
+}
+
+async function waitFor(p, what, cond, ms = 120000) {
+  const end = Math.min(deadline, Date.now() + ms);
+  let s = null;
+  while (Date.now() < end) {
+    s = await state(p);
+    if (s && s.phase === 'error') throw new Error(`page${p.i}: ${s.error}`);
+    if (s && cond(s)) return s;
+    await sleep(100);
+  }
+  throw new Error(`page${p.i}: timed out waiting for ${what} (phase ${s?.phase}, where ${s?.where})`);
+}
+
+async function press(p, key, holdMs = 120) {
+  await p.page.keyboard.down(key);
+  await sleep(holdMs);
+  await p.page.keyboard.up(key);
+  await sleep(160);
+}
+
+const screenOf = (w) => (w < 0 ? -1 : (w & 255) >> 4);
+const rowOf = (w) => w & 15;
+
+/** Down until the row is selected on this screen. */
+async function selectRow(p, screen, row) {
+  for (let n = 0; n < 20; n++) {
+    const s = await state(p);
+    if (screenOf(s.where) === screen && rowOf(s.where) === row) return;
+    await press(p, 'ArrowDown');
+  }
+  throw new Error(`page${p.i}: row ${row} of screen ${screen} not reached`);
+}
+
+async function capture(p, name) {
+  await p.page.evaluate((n) => window.rushOnline.captureNext(n), name);
+  const end = Date.now() + 10000;
+  while (Date.now() < end) {
+    const png = await p.page.evaluate((n) => {
+      const c = (window.rushShots || []).find((x) => x.name === n + '.png');
+      return c ? Array.from(c.png) : null;
+    }, name);
+    if (png) {
+      const file = path.join(out, `page${p.i}_${name}.png`);
+      fs.writeFileSync(file, Buffer.from(png));
+      return file;
+    }
+    await sleep(100);
+  }
+  say(`page${p.i}: no capture ${name}`);
+  return null;
+}
+
+/** Power-on to the ONLINE screen: START at the title, START on the next screen, then the MAIN MENU's row 5 (as
+ * tools/playable/scripts/online/01_main_menu_online.txt presses it). No Controller Pak (RUSH_PAK=none): no profile screen. */
+async function toOnline(p) {
+  await p.page.waitForFunction(() => window.rushOnline && window.rushOnline.phase === 'screens', null, { timeout: 120000 });
+  const MAIN_MENU = 0x10;
+  const end = Date.now() + 180000;
+  let menuTries = 0;
+  while (Date.now() < end) {
+    const s = await p.page.evaluate(() => ({ where: window.rushOnline.where, gs: window.rushOnline.gameState }));
+    if (screenOf(s.where) === SC.ONLINE) return;
+    if (s.gs === MAIN_MENU) {
+      await sleep(1000);   // the menu's entry animation
+      for (let k = 0; k < 5; k++) await press(p, 'ArrowDown');
+      await press(p, 'KeyX');
+      await sleep(2000);
+      if (screenOf((await state(p)).where) === SC.ONLINE) return;
+      menuTries++;
+      say(`page${p.i}: MAIN MENU row 5 was not ONLINE (try ${menuTries}); back`);
+      await press(p, 'Escape');
+      await sleep(1500);
+      if (menuTries >= 3) break;
+      continue;
+    }
+    await press(p, 'Enter');   // title, attract demo: START
+    await sleep(1500);
+  }
+  throw new Error(`page${p.i}: the ONLINE screen was not reached`);
+}
+
+/** NAME: the game's name entry; A types the letter under the cursor, right, A, START. */
+async function rename(p) {
+  const before = (await state(p)).name;
+  await selectRow(p, SC.ONLINE, ONLINE_ROW.NAME);
+  await press(p, 'KeyX');
+  await waitFor(p, 'the name entry', (s) => s.where >= 256, 10000);
+  await sleep(600);
+  for (const key of ['KeyX', 'ArrowRight', 'KeyX']) { await press(p, key); await sleep(400); }
+  for (let k = 0; k < 4 && (await state(p)).where >= 256; k++) { await press(p, 'Enter'); await sleep(1000); }
+  const s = await waitFor(p, 'the new name', (x) => x.where < 256 && x.name !== before, 20000);
+  say(`page${p.i}: NAME ${before} -> ${s.name}`);
+  return s.name;
+}
+
+const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, ok: false, failures: [] };
+try {
+  await Promise.all(pages.map((p) => toOnline(p)));
+  say('every page is on the ONLINE screen');
+  report.names = [];
+  for (const p of pages) report.names.push(await rename(p));
+
+  // page 0 creates the room: LAPS down to `laps`, CREATE ROOM
+  const host = pages[0];
+  await selectRow(host, SC.ONLINE, ONLINE_ROW.CREATE);
+  await press(host, 'KeyX');
+  await waitFor(host, 'CREATE ROOM', (s) => screenOf(s.where) === SC.CREATE, 10000);
+  await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
+  for (let k = 0; k < 3 - laps; k++) await press(host, 'ArrowLeft');
+  await selectRow(host, SC.CREATE, CREATE_ROW.CREATE);
+  await press(host, 'KeyX');
+  const hs = await waitFor(host, 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 20000);
+  say(`page0: room ${hs.lobby.room.name} (${hs.lobby.room.code}), laps ${hs.lobby.room.settings.laps}`);
+  await capture(host, 'lobby');
+
+  // the others browse and join it, then READY
+  for (const p of pages.slice(1)) {
+    await selectRow(p, SC.ONLINE, ONLINE_ROW.BROWSE);
+    await press(p, 'KeyX');
+    await waitFor(p, 'the room in the list', (s) => screenOf(s.where) === SC.BROWSE && s.lobby.room_count > 0, 30000);
+    await press(p, 'KeyX');
+    await waitFor(p, 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 30000);
+    await selectRow(p, SC.LOBBY, 0);
+    await press(p, 'KeyX');
+    await waitFor(p, 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 20000);
+    say(`page${p.i}: joined and ready (seat ${(await state(p)).lobby.room.your_seat})`);
+  }
+  await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === N &&
+    s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
+  await selectRow(host, SC.LOBBY, 0);
+  await press(host, 'KeyX');
+  say('page0: START RACE');
+
+  await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', 120000)));
+  say('every page is racing');
+  report.beginMs = [];
+  // mid-race frames
+  await Promise.all(pages.map(async (p) => {
+    await waitFor(p, 'tick 900', (s) => s.last && s.last.ticks >= 900, 300000);
+    await capture(p, 'race');
+  }));
+  say('mid-race frames captured');
+  if (args.profile) {   // --profile 1: 8 s of each page's CPU profile, the functions with the most self time
+    await Promise.all(pages.map(async (p) => {
+      const cdp = await p.ctx.newCDPSession(p.page);
+      await cdp.send('Profiler.enable');
+      await cdp.send('Profiler.start');
+      await sleep(8000);
+      const { profile } = await cdp.send('Profiler.stop');
+      const self = new Map();
+      const dt = profile.timeDeltas || [];
+      const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+      profile.samples.forEach((id, k) => {
+        const n = byId.get(id);
+        const name = `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').pop()}:${n.callFrame.lineNumber}`;
+        self.set(name, (self.get(name) || 0) + (dt[k] || 0) / 1000);
+      });
+      const top = [...self].sort((a, b) => b[1] - a[1]).slice(0, 15);
+      say(`page${p.i} profile:\n` + top.map(([n, ms]) => `   ${ms.toFixed(0)} ms  ${n}`).join('\n'));
+    }));
+  }
+  // the end, then ONLINE RESULTS (a progress line every 30 s)
+  const progress = setInterval(async () => {
+    const lines = [];
+    for (const p of pages) {
+      const s = await state(p).catch(() => null);
+      const m = s && s.last;
+      lines.push(m ? `page${p.i} ${s.phase} tick ${m.ticks} canonical ${m.stats.canonicalTick} rollbacks ${m.rollbacks} frames ${m.frames} stalls ${m.stats.stalls} step ${Math.round(m.stats.stepMs)} ms (max ${Math.round(m.stats.stepMsMax)}, ${m.stats.ticksPerStepMax} ticks) draw ${Math.round(m.stats.drawMs)} ms, frames recorded ${m.stats.framesRecorded} skipped ${m.stats.framesSkipped}` : `page${p.i} ${s ? s.phase : 'gone'}`);
+    }
+    say(lines.join(' | '));
+  }, 30000);
+  try {
+    await Promise.all(pages.map((p) => waitFor(p, 'the results', (s) => s.phase === 'screens' && s.matches > 0, timeoutS * 1000)));
+  } finally {
+    clearInterval(progress);
+  }
+  await Promise.all(pages.map((p) => waitFor(p, 'ONLINE RESULTS', (s) => screenOf(s.where) === SC.RESULTS, 30000)));
+  await sleep(1500);
+  for (const p of pages) await capture(p, 'results');
+  say('every page is on ONLINE RESULTS');
+} catch (e) {
+  report.failures.push(String(e.message || e));
+  say('FAILED: ' + (e.message || e));
+}
+
+// ---- where the states differ (--debug-tick): the 4 KB blocks whose digests differ between page 0 and page 1
+if (debugTick && pages.length > 1) {
+  const digests = await Promise.all(pages.slice(0, 2).map((p) => p.page.evaluate(() => window.rushOnline.debugTickDigests && window.rushOnline.debugTickDigests()).catch(() => null)));
+  if (digests[0] && digests[1]) {
+    const ticks = Object.keys(digests[0]).map(Number).sort((a, b) => a - b);
+    const first = ticks.find((t) => digests[1][t] !== undefined && digests[1][t] !== digests[0][t]);
+    report.debugFirstDifferentTick = first ?? null;
+    say(`state digests: first tick that differs ${first ?? 'none'} (of ${ticks.length} ticks)`);
+  }
+  const inputs = await Promise.all(pages.slice(0, 2).map((p) => p.page.evaluate(() => window.rushOnline.debugInputs && window.rushOnline.debugInputs()).catch(() => null)));
+  if (inputs[0] && inputs[1]) {
+    const t = Object.keys(inputs[0]).map(Number).sort((a, b) => a - b).find((k) => inputs[1][k] !== undefined && inputs[1][k] !== inputs[0][k]);
+    say(`inputs: first tick that differs ${t ?? 'none'}${t !== undefined ? `: ${inputs[0][t]} / ${inputs[1][t]}` : ''}`);
+    report.debugInputs = [inputs[0][0], inputs[1][0]];
+  }
+  const startBlocks = await Promise.all(pages.slice(0, 2).map((p) => p.page.evaluate(() => window.rushOnline.debugStartBlocks && window.rushOnline.debugStartBlocks()).catch(() => null)));
+  if (startBlocks[0] && startBlocks[1]) {
+    const d = [];
+    startBlocks[0].forEach((r, i) => r.digests.forEach((x, k) => { if (startBlocks[1][i] && startBlocks[1][i].digests[k] !== x) d.push(r.start + k * 4096); }));
+    report.debugStartDiffBlocks = d.slice(0, 200);
+    say(`at the start: ${d.length} blocks differ: ${d.slice(0, 30).map((x) => '0x' + x.toString(16)).join(' ')}`);
+  }
+  const blocks = await Promise.all(pages.slice(0, 2).map((p) => p.page.evaluate(() => window.rushOnline.debugBlocks && window.rushOnline.debugBlocks()).catch(() => null)));
+  if (blocks[0] && blocks[1]) {
+    const diffs = [];
+    blocks[0].forEach((r, i) => {
+      const o = blocks[1][i];
+      if (!o || o.start !== r.start) { diffs.push(`range ${i} differs in place: ${r.start} / ${o && o.start}`); return; }
+      r.digests.forEach((d, k) => { if (o.digests[k] !== d) diffs.push(r.start + k * 4096); });
+    });
+    report.debugDiffBlocks = diffs.slice(0, 200);
+    say(`tick ${debugTick}: ${diffs.length} blocks differ: ${diffs.slice(0, 40).map((x) => typeof x === 'number' ? '0x' + x.toString(16) : x).join(' ')}`);
+  } else say('no block digests');
+}
+
+// ---- the verdict
+const logs = [];
+for (const p of pages) {
+  const s = await state(p).catch(() => null);
+  const mem = await p.page.evaluate(() => window.rushOnline && window.rushOnline.memory()).catch(() => null);
+  const audio = await p.page.evaluate(() => window.rushAudio).catch(() => null);
+  logs.push({ page: p.i, match: s?.last ?? null, phase: s?.phase, where: s?.where, name: s?.name, results: s?.lobby?.results ?? null, memory: mem, audio });
+  fs.writeFileSync(path.join(out, `page${p.i}.log`), p.log.join('\n') + '\n');
+}
+// renderer processes' resident memory (the pages' own processes: one per context)
+try {
+  const ps = execFileSync('ps', ['-axo', 'pid=,rss=,command=']).toString().split('\n').filter((l) => /--type=renderer/.test(l) && /chrom/i.test(l));
+  report.rendererRssMB = ps.map((l) => Math.round(Number(l.trim().split(/\s+/)[1]) / 1024));
+} catch { /* no ps */ }
+
+const matches = logs.map((l) => l.match).filter(Boolean);
+if (matches.length !== N) report.failures.push(`${N - matches.length} page(s) have no match log`);
+const desyncs = matches.flatMap((m, i) => m.notices.filter((n) => n.includes('"desync"')).map((n) => `page${i}: ${n}`));
+if (desyncs.length) report.failures.push(`desync notices: ${desyncs.join('; ')}`);
+let compared = 0;
+const mismatches = [];
+for (let a = 0; a < matches.length; a++)
+  for (let b = a + 1; b < matches.length; b++)
+    for (const [t, h] of Object.entries(matches[a].hashes)) {
+      const o = matches[b].hashes[t];
+      if (o === undefined) continue;
+      compared++;
+      if (o !== h) mismatches.push(`tick ${t}: page${a} ${h} page${b} ${o}`);
+    }
+if (mismatches.length) report.failures.push(`hash mismatches: ${mismatches.slice(0, 10).join('; ')}`);
+if (matches.length > 1 && compared === 0) report.failures.push('no hash tick was reported by two pages');
+const resultKey = (r) => JSON.stringify(r && r.places ? r.places.slice(0, r.count) : null);
+const results = matches.map((m) => resultKey(m.results));
+if (new Set(results).size > 1) report.failures.push('the pages finished with different results');
+if (matches.some((m) => !m.results || !m.results.count)) report.failures.push('a page has no results');
+const overTicks = matches.map((m) => m.overTick);
+if (new Set(overTicks).size > 1) report.failures.push(`the race ended at different ticks: ${overTicks.join(', ')}`);
+report.hashTicksCompared = compared;
+report.hashTicksPerPage = matches.map((m) => Object.keys(m.hashes).length);
+report.overTick = overTicks;
+report.results = matches[0]?.results ?? null;
+report.perPage = logs.map((l) => ({
+  page: l.page, name: l.name, phase: l.phase, where: l.where, seat: l.match?.seat, ticks: l.match?.ticks, ticksSimulated: l.match?.ticksSimulated,
+  rollbacks: l.match?.rollbacks, maxRollbackDepth: l.match?.maxRollbackDepth, rollbackDepths: l.match?.rollbackDepths, frames: l.match?.frames,
+  beginMs: l.match?.beginMs, stats: l.match?.stats, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
+  resultsOnScreens: l.results,
+}));
+report.ok = report.failures.length === 0;
+report.seconds = Number(((Date.now() - t0) / 1000).toFixed(1));
+fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
+say(`${report.ok ? 'PASS' : 'FAIL'}: ${compared} hash ticks compared, ${mismatches.length} mismatches; rollbacks ${matches.map((m) => m.rollbacks).join(' / ')}, ` +
+    `max depth ${matches.map((m) => m.maxRollbackDepth).join(' / ')}; frames ${matches.map((m) => m.frames).join(' / ')}; over at ${overTicks.join(' / ')}`);
+for (const f of report.failures) say('  ' + f);
+await browser.close();
+process.exit(report.ok ? 0 : 1);

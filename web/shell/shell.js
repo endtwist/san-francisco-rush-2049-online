@@ -1,17 +1,19 @@
-// web/shell/shell.js -- the page side of the web host (web/src/web_main.c): the loop, the Gamepad API, audio, the Controller
-// Pak's IndexedDB folder, the settings from the URL. Loaded before rush2049.data.js (the resources bundle, cached in IndexedDB by
-// Emscripten's file packager: --use-preload-cache) and rush2049.js (the game).
+// web/shell/shell.js -- the page side of the web host (web/src/web_main.c): instances of the app, the loop, the Gamepad API, audio, the
+// Controller Pak's IndexedDB folder, the settings from the URL. Loaded after rush2049.js (createRush, the app built with MODULARIZE; the
+// resources bundle's loader runs inside every instance: Emscripten's file packager, cached in IndexedDB with --use-preload-cache).
 //
 // Settings: the other hosts' environment variables, from the URL query. ?RUSH_VENUE=track1&RUSH_CAR=2 is the developer quick
 // start, ?RUSH_SHOT=120:attract.png captures display frame 120 (the PNG is offered for download; window.rushShots lists them),
 // ?RUSH_FIXEDSTEP=1 runs one field per display frame, ?RUSH_WINDOW_SIZE=1500x940 sets the drawing size,
 // ?RUSH_BOOT_SCRIPT_LINES=300 1000 0 0 6 presses START at field 300 (a pad script, lines separated by ';'). No query: the game's own
 // power-on boot.
+// ?RUSH_ONLINE_LOBBY=http://localhost:8787 plays online: the page loads online-page.js (web/online/src/browser/online-page.ts), which
+// runs the ONLINE screens on that lobby in one instance and each match in a second one (window.RushApp below).
 'use strict';
 
 (function () {
   const statusLine = document.getElementById('status');
-  const canvas = document.getElementById('canvas');
+  const firstCanvas = document.getElementById('canvas');
   const query = new URLSearchParams(location.search);
   const settings = {};
   for (const [k, v] of query) if (/^RUSH_[A-Z0-9_]+$/.test(k)) settings[k] = v;
@@ -20,10 +22,12 @@
 
   // RUSH_WINDOW_SIZE=WxH: the drawing size (default 640x480; the Mac app's window size makes captures comparable pixel for pixel)
   const size = /^(\d+)x(\d+)$/.exec(settings.RUSH_WINDOW_SIZE || '');
-  if (size) {
+  function sizeCanvas(canvas) {
+    if (!size) return;
     canvas.width = Number(size[1]); canvas.height = Number(size[2]);
     canvas.style.aspectRatio = size[1] + ' / ' + size[2];
   }
+  sizeCanvas(firstCanvas);
 
   // ---- the Gamepad API, "standard" mapping -> HostGamepad (Rush2049-Win/src/game.h HOST_PAD_* bit order)
   // standard indices: 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 LT, 7 RT, 9 Start, 12-15 D-pad up / down / left / right; axes 0-3 LX LY RX RY (down +)
@@ -34,15 +38,15 @@
     for (const p of pads) if (p && p.connected && p.mapping === 'standard') return p;
     return null;
   }
-  function pollGamepad() {
+  function pollGamepad(module) {
     const p = firstStandardPad();
-    if (!p) { if (gamepadIndex >= 0) { gamepadIndex = -1; Module._web_set_gamepad(0, 0, 0, 0, 0, 0, 0, 0); } return; }
+    if (!p) { if (gamepadIndex >= 0) { gamepadIndex = -1; module._web_set_gamepad(0, 0, 0, 0, 0, 0, 0, 0); } return; }
     if (p.index !== gamepadIndex) { gamepadIndex = p.index; console.log('[input] gamepad connected: ' + p.id); }
     let bits = 0;
     for (const [standard, host] of STANDARD_TO_HOST) if (p.buttons[standard] && p.buttons[standard].pressed) bits |= 1 << host;
     const axis = (i) => (p.axes[i] || 0);
     const trigger = (i) => (p.buttons[i] ? p.buttons[i].value : 0);
-    Module._web_set_gamepad(1, bits >>> 0, axis(0), -axis(1), axis(2), -axis(3), trigger(6), trigger(7));
+    module._web_set_gamepad(1, bits >>> 0, axis(0), -axis(1), axis(2), -axis(3), trigger(6), trigger(7));
   }
   function rumble(on) {
     const p = firstStandardPad();
@@ -52,11 +56,13 @@
     else if (act.reset) act.reset().catch(() => {});
   }
 
-  // ---- audio: an AudioWorklet fed from the mixer's ring (gcb_audio_render) after every frame
-  const audio = { ctx: null, node: null, starting: false };
+  // ---- audio: one AudioWorklet for the page, fed after every frame from the mixer ring (gcb_audio_render) of the instance on screen.
+  // RUSH_AUDIO_CAPTURE=1 (tests): no AudioContext; the samples are pulled at 48 kHz all the same and hashed (window.rushAudio).
+  const audio = { ctx: null, node: null, starting: false, module: null, capture: settings.RUSH_AUDIO_CAPTURE === '1' };
   const AUDIO_PULL_FRAMES = 2048;   // web_main.c WEB_AUDIO_FRAMES
-  async function audioStart() {
-    if (audio.ctx || audio.starting || settings.RUSH_AUDIO === '0' || !window.AudioContext) return;
+  window.rushAudio = { frames: 0, hash: 2166136261 };
+  async function audioContextStart() {
+    if (audio.ctx || audio.starting || audio.capture || settings.RUSH_AUDIO === '0' || !window.AudioContext) return;
     audio.starting = true;
     try {
       const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
@@ -64,42 +70,49 @@
       const node = new AudioWorkletNode(ctx, 'rush-mixer-output', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       node.connect(ctx.destination);
       if (ctx.state !== 'running') await ctx.resume();
-      Module._web_audio_start(ctx.sampleRate);
       audio.ctx = ctx; audio.node = node;
     } catch (e) {
       console.warn('[audio] unavailable: ' + e);
     }
     audio.starting = false;
+    if (audio.module) audioAttach(audio.module);
   }
-  function audioPump() {
-    if (!audio.node) return;
-    const base = Module._web_audio_buffer_address() >>> 2;
-    let avail = Module._web_audio_buffered();
+  // the instance whose sound plays (the screens, then the match, then the screens again)
+  function audioAttach(module) {
+    audio.module = module;
+    if (!module || module.rushAudioStarted) return;
+    if (audio.capture) { module._web_audio_start(48000); module.rushAudioStarted = true; }
+    else if (audio.ctx) { module._web_audio_start(audio.ctx.sampleRate); module.rushAudioStarted = true; }
+  }
+  function audioPump(module) {
+    if (module !== audio.module || !module.rushAudioStarted || (!audio.node && !audio.capture)) return;
+    const base = module._web_audio_buffer_address() >>> 2;
+    let avail = module._web_audio_buffered();
     while (avail > 0) {
-      const n = Module._web_audio_pull(Math.min(avail, AUDIO_PULL_FRAMES));
-      const samples = Module.HEAPF32.slice(base, base + 2 * n);
-      audio.node.port.postMessage(samples, [samples.buffer]);
+      const n = module._web_audio_pull(Math.min(avail, AUDIO_PULL_FRAMES));
+      if (n <= 0) break;
+      const samples = module.HEAPF32.slice(base, base + 2 * n);
+      if (audio.capture) {
+        const bytes = new Uint8Array(samples.buffer);
+        let h = window.rushAudio.hash;
+        for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 16777619) >>> 0;
+        window.rushAudio.hash = h;
+        window.rushAudio.frames += n;
+      } else {
+        audio.node.port.postMessage(samples, [samples.buffer]);
+      }
       avail -= n;
     }
   }
   // browsers start audio only after a user gesture (or with an autoplay policy that allows it: headless test runs)
-  for (const ev of ['keydown', 'pointerdown', 'gamepadconnected']) window.addEventListener(ev, audioStart);
+  for (const ev of ['keydown', 'pointerdown', 'gamepadconnected']) window.addEventListener(ev, () => { audioContextStart(); });
 
-  // ---- the Controller Pak's folder: IndexedDB (IDBFS), loaded before the game starts, saved after the game writes it
-  let pakWrites = 0, pakSaving = false;
-  function pakSave() {
-    const w = Module._web_pak_writes();
-    if (w === pakWrites || pakSaving) return;
-    pakWrites = w; pakSaving = true;
-    FS.syncfs(false, (err) => { pakSaving = false; if (err) console.warn('[pak] save failed: ' + err); });
-  }
-
-  // ---- captures (RUSH_SHOT): web_main.c writes /shots/<name>
+  // ---- captures (RUSH_SHOT): web_main.c writes /shots/<name> in the instance's file system
   window.rushShots = [];
-  function shot(path, frame, field) {
-    const bytes = FS.readFile(path);
+  function saveShot(module, label, path, frame, field) {
+    const bytes = module.FS.readFile(path);
     const name = path.split('/').pop();
-    window.rushShots.push({ name, frame, field, png: bytes });
+    window.rushShots.push({ name, frame, field, png: bytes, instance: label });
     if (!navigator.webdriver) {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
@@ -108,49 +121,109 @@
     }
   }
 
-  // ---- the loop: one web_frame per display refresh
-  let frames = 0;
-  function frame() {
-    pollGamepad();
-    Module._web_frame();
-    audioPump();
-    pakSave();
-    frames++;
-    if (frames % 30 === 0) status('field ' + Module._web_field() + (audio.ctx ? '' : '  (press a key or click for sound)'));
-    requestAnimationFrame(frame);
+  // ---- an instance of the app on its own canvas. env RUSH_MATCH_INSTANCE=1: no boot of its own, the page starts the match
+  // (web_match.c); otherwise the game's own boot (single player, or the ONLINE screens). Resolves once main() has run.
+  function createInstance(opts) {
+    const canvas = opts.canvas || firstCanvas;
+    // the match instance takes no page settings: its environment (in its memory before main) is the same on every peer
+    const env = Object.assign({}, opts.inheritSettings === false ? {} : settings, opts.env || {});
+    const label = opts.label || 'game';
+    return new Promise((resolve, reject) => {
+      let module = null, mainDone = false;
+      const settle = () => { if (module && mainDone) resolve(module); };
+      createRush({
+        canvas,
+        arguments: [],
+        preRun: [function (m) {
+          m.ENV.RUSH_RESOURCES = '/res';
+          for (const k in env) m.ENV[k] = env[k];
+          // RUSH_BOOT_SCRIPT_LINES: a pad script (tools/playable/scripts format, lines separated by ';') for unattended runs
+          if (env.RUSH_BOOT_SCRIPT_LINES) {
+            m.FS.writeFile('/boot_script.txt', env.RUSH_BOOT_SCRIPT_LINES.split(';').join('\n') + '\n');
+            m.ENV.RUSH_BOOT_SCRIPT = '/boot_script.txt';
+          }
+          m.FS.mkdir('/shots');
+          m.FS.mkdir('/pak');
+          if (opts.pak !== false) {
+            m.FS.mount(m.IDBFS, {}, "/pak");
+            m.addRunDependency('pak');
+            m.FS.syncfs(true, (err) => {
+              if (err) console.warn('[pak] load failed: ' + err);
+              m.removeRunDependency('pak');
+            });
+          }
+        }],
+        setStatus: (text) => { if (text) status(text); },
+        print: (text) => console.log(text),
+        printErr: (text) => console.log((label === 'game' ? '' : '[' + label + '] ') + text),
+        webRumble: rumble,
+        // a fault: its own stack (the C functions with WEB_PROFILING=1 builds), for the logs
+        onAbort: (what) => console.log(`[${label}] abort: ${what && what.stack ? what.stack : what}`),
+        webShot: (path, frame, field) => saveShot(module, label, path, frame, field),
+        webReady: () => { mainDone = true; settle(); },
+      }).then((m) => { module = m; settle(); }, reject);
+    });
   }
 
-  window.Module = {
-    canvas,
-    arguments: [],
-    preRun: [function () {
-      ENV.RUSH_RESOURCES = '/res';
-      for (const k in settings) ENV[k] = settings[k];
-      // RUSH_BOOT_SCRIPT_LINES: a pad script (tools/playable/scripts format, lines separated by ';') for unattended runs
-      if (settings.RUSH_BOOT_SCRIPT_LINES) {
-        FS.writeFile('/boot_script.txt', settings.RUSH_BOOT_SCRIPT_LINES.split(';').join('\n') + '\n');
-        ENV.RUSH_BOOT_SCRIPT = '/boot_script.txt';
-      }
-      FS.mkdir('/shots');
-      FS.mkdir('/pak');
-      FS.mount(IDBFS, {}, '/pak');
-      Module.addRunDependency('pak');
-      FS.syncfs(true, (err) => {
-        if (err) console.warn('[pak] load failed: ' + err);
-        Module.removeRunDependency('pak');
-      });
-    }],
-    setStatus: (text) => { if (text) status(text); },
-    print: (text) => console.log(text),
-    printErr: (text) => console.log(text),
-    webRumble: rumble,
-    webShot: shot,
-    webReady: () => {
-      status('running');
-      canvas.focus();
-      window.rushReady = true;
-      audioStart();
+  // the Controller Pak's folder: saved after the game writes it
+  function pakSaver(module) {
+    let pakWrites = 0, pakSaving = false;
+    return () => {
+      const w = module._web_pak_writes();
+      if (w === pakWrites || pakSaving) return;
+      pakWrites = w; pakSaving = true;
+      module.FS.syncfs(false, (err) => { pakSaving = false; if (err) console.warn('[pak] save failed: ' + err); });
+    };
+  }
+
+  // drop an instance: its listeners and its WebGL context (its memory goes with the last reference to the module)
+  function destroyInstance(module) {
+    try { if (module._web_instance_release) module._web_instance_release(); } catch (e) { console.warn('[instance] release: ' + e); }
+    try {
+      const gl = module.canvas.getContext('webgl2');
+      const lose = gl && gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+    } catch (e) { /* no context */ }
+    if (audio.module === module) audio.module = null;
+  }
+
+  window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump,
+                     audioContextStart, pakSaver, audio };
+
+  if (settings.RUSH_ROLLBACK_TEST === '1') {   // the rollback test of the browser app (web/test/rollback_browser.mjs)
+    import('./online-page.js').then((page) => page.startRollbackTest(window.RushApp)).catch((e) => {
+      status('rollback test failed: ' + e);
+      console.error(e);
+    });
+    return;
+  }
+  if (settings.RUSH_ONLINE_LOBBY) {
+    import('./online-page.js').then((page) => page.startOnlinePage(window.RushApp)).catch((e) => {
+      status('online page failed: ' + e);
+      console.error(e);
+    });
+    return;
+  }
+
+  // ---- single player: one instance, one web_frame per display refresh
+  createInstance({ canvas: firstCanvas }).then((module) => {
+    status('running');
+    firstCanvas.focus();
+    window.rushReady = true;
+    window.rushModule = module;
+    audioAttach(module);
+    audioContextStart();
+    const savePak = pakSaver(module);
+    let frames = 0;
+    function frame() {
+      pollGamepad(module);
+      module._web_frame();
+      audioPump(module);
+      savePak();
+      frames++;
+      if (frames % 30 === 0) status('field ' + module._web_field() + (audio.ctx || audio.capture ? '' : '  (press a key or click for sound)'));
       requestAnimationFrame(frame);
-    },
-  };
+    }
+    requestAnimationFrame(frame);
+  }).catch((e) => { status('failed: ' + e); console.error(e); });
 })();

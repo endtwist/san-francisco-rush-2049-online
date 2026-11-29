@@ -7,6 +7,10 @@
 /* the bridge + resources, then the game's own boot (RUSH_VENUE: with the
  * quick start's menu presses); GL context current (renderers). 0 ok */
 int  game_init(void);
+/* a session that only draws: the machine is started by someone else (the web host's online match instance runs
+ * gcb_match_begin), so no boot, no pads; game_latch takes the frame the game started last, game_render draws it */
+int  game_init_view(void);
+void game_latch(void);
 /* one display frame: held[] / pressed[] are SDL scancode states (pressed =
  * key-down edges since the last call). */
 void game_update(const Uint8 *held, const Uint8 *pressed);

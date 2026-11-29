@@ -920,6 +920,12 @@ static void follow_host(void)
     }
 }
 
+int online_screens_where(void)
+{
+    if ((u32)gstate_next != 0x10000000u) return -1;
+    return g_sc * 16 + g_sel[g_sc] + (g_entry != ENTRY_NONE ? 256 : 0);
+}
+
 /* the online screens' per-frame handler (state 0x10000000) */
 static void online_frame(void)
 {

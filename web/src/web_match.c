@@ -15,13 +15,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gcb.h"
+#include "gcb_online.h"            /* OnlineMatch, OnlineResults */
 #include "native/platform.h"       /* kernel_host_region */
 #include "native/program_heap.h"   /* the sim zone */
 
 /* the module's imports (web/src/match_library.js -> Module.rushSnapshotImports, LinearMemorySnapshots.imports()) */
 extern void rush_snapshot_save(int tick);
 extern int rush_snapshot_restore(int tick);
-extern void rush_snapshot_hash(unsigned out_address);
 
 /* wasm-ld: the start of the program's data and the end of its static data (the C stack follows it, then __heap_base) */
 extern unsigned char __global_base;
@@ -31,18 +31,31 @@ void fiber_emscripten_main_buffers(const void **p, size_t *n);
 int fiber_emscripten_dead_ranges(uintptr_t (*out)[2], int max);
 
 static int g_result;
+int gcb_web_snapshot_ranges(unsigned out_address, int max);
 
 EMSCRIPTEN_KEEPALIVE int web_match_result(void) { return g_result; }
 
 static void ops_save(void *user, long tick) { (void)user; rush_snapshot_save((int)tick); }
 /* GcbSnapshotOps.restore answers 0 when the state was kept; the import answers 1 then (LinearMemorySnapshots.restore) */
 static int ops_restore(void *user, long tick) { (void)user; return rush_snapshot_restore((int)tick) == 1 ? 0 : -1; }
+/* the sim hash: FNV-1a 64 over the snapshot's ranges (gcb_web_snapshot_ranges), a 64-bit word at a time (the bytes of a range's
+ * unaligned head and tail one at a time). In the module: hashing tens of MB in JavaScript BigInts took seconds. */
+#define HASH_MAX_RANGES 2048
 static uint64_t ops_hash(void *user)
 {
-    static uint64_t out;
     (void)user;
-    rush_snapshot_hash((unsigned)(uintptr_t)&out);
-    return out;
+    uint32_t ranges[2 * HASH_MAX_RANGES];   /* on the C stack, which no snapshot holds */
+    int n = gcb_web_snapshot_ranges((unsigned)(uintptr_t)ranges, HASH_MAX_RANGES);
+    if (n > HASH_MAX_RANGES) n = HASH_MAX_RANGES;
+    uint64_t h = 0xcbf29ce484222325ull;
+    const uint64_t prime = 0x100000001b3ull;
+    for (int i = 0; i < n; i++) {
+        const uint8_t *p = (const uint8_t *)(uintptr_t)ranges[2 * i], *end = (const uint8_t *)(uintptr_t)ranges[2 * i + 1];
+        while (p < end && ((uintptr_t)p & 7)) h = (h ^ *p++) * prime;
+        for (; p + 8 <= end; p += 8) h = (h ^ *(const uint64_t *)p) * prime;
+        while (p < end) h = (h ^ *p++) * prime;
+    }
+    return h;
 }
 
 /* gcb_match_begin with the config from these values; the result (0: at tick -1) in web_match_result */
@@ -55,6 +68,50 @@ EMSCRIPTEN_KEEPALIVE void web_match_begin(unsigned resources, int venue, int car
     gcb_set_view_scope(program_heap_view_enter, program_heap_view_leave);
     GcbMatchConfig config = { venue, car, players, seed, start_after, hash_interval };
     g_result = gcb_match_begin((const char *)(uintptr_t)resources, &config, &ops);
+}
+
+/* gcb_match_begin from the ONLINE screens' match request (an OnlineMatch the page copied in from the screens' instance:
+ * gcb_match_config_from_online); the result in web_match_result (-2: a match the canonical start cannot build yet) */
+EMSCRIPTEN_KEEPALIVE void web_match_begin_online(unsigned resources, unsigned online_match)
+{
+    static const GcbSnapshotOps ops = { NULL, ops_save, ops_restore, ops_hash };
+    GcbMatchConfig config;
+    if (gcb_match_config_from_online((const OnlineMatch *)(uintptr_t)online_match, &config) != 0) { g_result = -2; return; }
+    gcb_set_view_scope(program_heap_view_enter, program_heap_view_leave);
+    g_result = gcb_match_begin((const char *)(uintptr_t)resources, &config, &ops);
+}
+
+/* the race's results now (gcb_match_results) into the OnlineResults at out; the number of places */
+EMSCRIPTEN_KEEPALIVE int web_match_results(unsigned online_match, unsigned out)
+{
+    return gcb_match_results((const OnlineMatch *)(uintptr_t)online_match, (OnlineResults *)(uintptr_t)out);
+}
+
+/* the drone pilot's stick X for the car of the local player on controller `port` (a test driver of the page: RUSH_ONLINE_AUTOPILOT) */
+EMSCRIPTEN_KEEPALIVE int web_autopilot_stick(int port) { return gcb_autopilot_stick_car(gcb_player_car_of(port), 12); }
+
+/* the sizes of the ONLINE screens' records in this build (the page checks web/online's layout against them) */
+EMSCRIPTEN_KEEPALIVE int web_online_record_size(int which)
+{
+    switch (which) {
+    case 0: return (int)sizeof(OnlineState);
+    case 1: return (int)sizeof(OnlineAction);
+    case 2: return (int)sizeof(OnlineMatch);
+    case 3: return (int)sizeof(OnlineResults);
+    default: return -1;
+    }
+}
+
+/* 0: the next ticks record no frame for the renderer (they will not be shown); 1 again for the ticks that may be */
+EMSCRIPTEN_KEEPALIVE void web_match_frame_recording(int on) { gcb_set_frame_recording(on); }
+
+/* the view side's counts (gcb_view_counts) as u32 at out: frames recorded, frames skipped, audio tasks mixed, audio tasks skipped */
+EMSCRIPTEN_KEEPALIVE void web_view_counts(unsigned out)
+{
+    GcbViewCounts c;
+    gcb_view_counts(&c);
+    uint32_t *o = (uint32_t *)(uintptr_t)out;
+    o[0] = (uint32_t)c.frames_recorded; o[1] = (uint32_t)c.frames_skipped; o[2] = (uint32_t)c.audio_mixed; o[3] = (uint32_t)c.audio_skipped;
 }
 
 EMSCRIPTEN_KEEPALIVE void web_match_advance(unsigned tick_inputs) { g_result = gcb_match_advance((const GcbTickInputs *)(uintptr_t)tick_inputs); }
@@ -73,7 +130,26 @@ EMSCRIPTEN_KEEPALIVE void web_free(unsigned p) { free((void *)(uintptr_t)p); }
  * dead bytes of the suspended fibers' stacks; the last range ends at the zone's top.
  * The C stack lies between __data_end and the heap: it is the host's, live during a save or a restore, and never in a snapshot. */
 typedef struct { uintptr_t lo, hi; } Hole;
-#define MAX_HOLES 128
+#define MAX_HOST_STATICS 1024
+#define MAX_HOLES (128 + MAX_HOST_STATICS)
+
+/* the browser app's host statics: SDL, the renderer, the page glue, the C library and everything else of the app that is not the
+ * game. The build lists them from the link map (web/tools/host_statics.py -> rush2049.host_statics.json) and the page hands the list in
+ * before the match begins: a snapshot leaves them out, so a rollback never writes back a renderer's, SDL's or the mixer output's state.
+ * The match module (Node, no host) has none. */
+static Hole g_host_statics[MAX_HOST_STATICS];
+static int g_host_statics_count;
+
+/* `count` [lo, hi) u32 pairs at `pairs`; returns the count kept (at most MAX_HOST_STATICS) */
+EMSCRIPTEN_KEEPALIVE int web_snapshot_exclude(unsigned pairs, int count)
+{
+    const uint32_t *p = (const uint32_t *)(uintptr_t)pairs;
+    if (count > MAX_HOST_STATICS) count = MAX_HOST_STATICS;
+    if (count < 0) count = 0;
+    for (int i = 0; i < count; i++) g_host_statics[i] = (Hole){ p[2 * i], p[2 * i + 1] };
+    g_host_statics_count = count;
+    return count;
+}
 
 static int hole_cmp(const void *a, const void *b)
 {
@@ -84,12 +160,12 @@ static int hole_cmp(const void *a, const void *b)
 EMSCRIPTEN_KEEPALIVE int gcb_web_snapshot_ranges(unsigned out_address, int max)
 {
     uint32_t *out = (uint32_t *)(uintptr_t)out_address;
-    Hole holes[MAX_HOLES];
+    Hole holes[MAX_HOLES];   /* on the C stack, which no snapshot holds */
     int nholes = 0, n = 0;
 
-    GcbRegion view[MAX_HOLES - 2];
-    int nview = gcb_view_regions(view, MAX_HOLES - 2);
-    if (nview > MAX_HOLES - 2) nview = MAX_HOLES - 2;
+    GcbRegion view[126];
+    int nview = gcb_view_regions(view, 126);
+    if (nview > 126) nview = 126;
     for (int i = 0; i < nview; i++) holes[nholes++] = (Hole){ (uintptr_t)view[i].p, (uintptr_t)view[i].p + view[i].n };
     const void *p;
     size_t bytes;
@@ -97,12 +173,13 @@ EMSCRIPTEN_KEEPALIVE int gcb_web_snapshot_ranges(unsigned out_address, int max)
     if (p) holes[nholes++] = (Hole){ (uintptr_t)p, (uintptr_t)p + bytes };
     fiber_emscripten_main_buffers(&p, &bytes);
     if (p) holes[nholes++] = (Hole){ (uintptr_t)p, (uintptr_t)p + bytes };
+    for (int i = 0; i < g_host_statics_count && nholes < MAX_HOLES; i++) holes[nholes++] = g_host_statics[i];
     qsort(holes, (size_t)nholes, sizeof holes[0], hole_cmp);
     /* the sim zone less the dead bytes of the suspended fibers' stacks (fiber_emscripten_dead_ranges) */
-    uintptr_t dead[MAX_HOLES][2];
-    int ndead = fiber_emscripten_dead_ranges(dead, MAX_HOLES);
-    if (ndead > MAX_HOLES) ndead = MAX_HOLES;
-    Hole zone_holes[MAX_HOLES];
+    uintptr_t dead[128][2];
+    int ndead = fiber_emscripten_dead_ranges(dead, 128);
+    if (ndead > 128) ndead = 128;
+    Hole zone_holes[128];
     for (int i = 0; i < ndead; i++) zone_holes[i] = (Hole){ dead[i][0], dead[i][1] };
     qsort(zone_holes, (size_t)ndead, sizeof zone_holes[0], hole_cmp);
 
