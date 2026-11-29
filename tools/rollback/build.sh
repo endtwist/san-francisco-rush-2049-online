@@ -12,9 +12,9 @@ LIB="$ROOT/Rush2049-Mac/.gamecore-game/libgamecore_app.a"
 OUT="${ROLLBACK_OUT:-/tmp/online-rollback/bin}"
 mkdir -p "$OUT"
 [ -f "$LIB" ] || { echo "rollback/build: $LIB missing (run Rush2049-Mac/scripts/build_gamecore.sh)" >&2; exit 1; }
-CF="-O2 -g -std=gnu11 -ffp-contract=off -fwrapv -fno-strict-aliasing -DPLATFORM_FIBERS=1 -DPROGRAM_HEAP_OVERRIDE=1 -DPROGRAM_HEAP_DEBUG=1 -I$GC -I$GC/core -I$GC/runtime -I$GC/boot -I$ROOT/Rush2049-Mac/Sources/GameCoreBridge/include -I$ROOT/Rush2049-Mac/Sources/GameCoreBridge"
+CF="-O2 -g -std=gnu11 -ffp-contract=off -fwrapv -fno-strict-aliasing -DPLATFORM_FIBERS=1 -DPROGRAM_HEAP_OVERRIDE=1 -DPROGRAM_HEAP_DEBUG=1 -DPROGRAM_HEAP_FIXED_BASE=0x600000000ull -I$GC -I$GC/core -I$GC/runtime -I$GC/boot -I$ROOT/Rush2049-Mac/Sources/GameCoreBridge/include -I$ROOT/Rush2049-Mac/Sources/GameCoreBridge"
 # the bridge, the kernel in fiber mode, the context switch and the program heap (malloc / free over its two zones): the objects named here win over the library's threaded platform.o
-COMMON="$ROOT/Rush2049-Mac/Sources/GameCoreBridge/gcb.c $GC/native/platform.c $GC/native/fiber_native.c $GC/native/program_heap.c"
+COMMON="$ROOT/Rush2049-Mac/Sources/GameCoreBridge/gcb.c $ROOT/Rush2049-Mac/Sources/GameCoreBridge/gcb_match.c $GC/native/platform.c $GC/native/fiber_native.c $GC/native/program_heap.c"
 for f in $HERE/rb_*.c; do [ -f "$f" ] && COMMON="$COMMON $f"; done
 PROGS=("$@")
 [ ${#PROGS[@]} -gt 0 ] || PROGS=($(grep -l '^int main' "$HERE"/*.c))

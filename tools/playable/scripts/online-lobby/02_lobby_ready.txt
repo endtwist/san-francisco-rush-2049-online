@@ -1,0 +1,17 @@
+# ONLINE screens on a local lobby: BROWSE ROOMS, A on the first room (SKYLINE CLUB, whose bot host starts the race once
+# everyone else is ready): its 16 seats; READY: the lobby's match request and the countdown to its start.
+# shot 760 lobby
+# shot 880 ready
+# shot 960 countdown
+# shot 1500 started
+300 1000 0 0 6
+360 1000 0 0 6
+420 0400 0 0 6
+440 0400 0 0 6
+460 0400 0 0 6
+480 0400 0 0 6
+500 0400 0 0 6
+540 8000 0 0 6
+600 8000 0 0 6
+660 8000 0 0 6
+800 8000 0 0 6

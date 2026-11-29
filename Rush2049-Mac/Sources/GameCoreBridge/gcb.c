@@ -324,6 +324,10 @@ void gcb_set_exit_game_option(int on) { g_exit_game_opt = on != 0; }
 int  gcb_exit_game_requested(void) { return g_exit_game_req; }
 /* the ONLINE screens (NEW, opt-in; game/boot/boot_online.c, references/front-end-screens.md) */
 void gcb_set_online_option(int on) { boot_online_set(on); }
+/* the screens' host (gcb_online.h, game/boot/online_link.h) */
+void gcb_online_publish(const OnlineState *state) { online_link_publish(state); }
+int  gcb_online_take_action(OnlineAction *out) { return online_link_take_action(out); }
+void gcb_online_use_demo(void) { online_demo_install(); }
 
 /* RUSH_MEM=4: a console without the Expansion Pak (the RAM size the IPL3 reports, osMemSize, is 4 MB: the game's heap ends at 0x80400000, expansion_pak is
  * 0 and the game takes its smaller-memory paths), as the headless runner's --mem 4 / script line "# mem 4" (tools/playable/run.c). Default 8 MB. */
@@ -935,11 +939,12 @@ static int road_xz(int i, float *x, float *z)
     *x = (float)px; *z = (float)pz;
     return 1;
 }
-int8_t gcb_autopilot_stick(int ahead)
+int8_t gcb_autopilot_stick(int ahead) { return gcb_autopilot_stick_car(gcb_player_car(), ahead); }
+int8_t gcb_autopilot_stick_car(int car, int ahead)
 {
     int n = app_road_points();
-    if (n < 2) return 0;
-    GcbCar c; gcb_car(gcb_player_car(), &c);
+    if (n < 2 || car < 0) return 0;
+    GcbCar c; gcb_car(car, &c);
     int best = 0; float bd = 1e30f;
     for (int i = 0; i < n; i++) {
         float x, z;
@@ -975,6 +980,7 @@ int8_t gcb_autopilot_stick(int ahead)
  * The statics of the bridge's view side and of the audio output (gc_audio_view_regions): snapshots leave them out and restores keep them
  * (the view section above). */
 typedef struct { GcbRegion *out; int max, n; } RegionList;
+void gcb_match_host_region(const void **p, size_t *n);   /* gcb_match.c */
 static void region_add(void *user, const void *p, size_t n)
 {
     RegionList *l = (RegionList *)user;
@@ -994,5 +1000,10 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_view_audio_skipped, sizeof g_view_audio_skipped);
     region_add(&l, &g_resimulating, sizeof g_resimulating);
     gc_audio_view_regions(region_add, &l);
+    {   /* the online match's host record (gcb_match.c) */
+        const void *p; size_t n;
+        gcb_match_host_region(&p, &n);
+        region_add(&l, p, n);
+    }
     return l.n;
 }

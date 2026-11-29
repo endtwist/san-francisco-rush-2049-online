@@ -1,0 +1,22 @@
+# ONLINE screens on a local lobby: NAME opens the game's own high-score name entry; A types the letter under the cursor,
+# right, A again, START: the new name goes to the lobby (a session rename) and comes back on the ONLINE screen.
+# shot 760 name_entry
+# shot 880 name_typed
+# shot 1000 name_set
+300 1000 0 0 6
+360 1000 0 0 6
+420 0400 0 0 6
+440 0400 0 0 6
+460 0400 0 0 6
+480 0400 0 0 6
+500 0400 0 0 6
+540 8000 0 0 6
+600 0400 0 0 6
+620 0400 0 0 6
+640 0400 0 0 6
+660 0400 0 0 6
+700 8000 0 0 6
+800 8000 0 0 6
+820 0100 0 0 6
+840 8000 0 0 6
+900 1000 0 0 6

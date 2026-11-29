@@ -1,0 +1,152 @@
+/* GameCoreBridge/gcb_match.c -- HOST: the game side of an online match's input timeline (gcb.h "the online match"). NOT game code: it
+ * decides which pad bytes each seat's controller gives the game at each tick (the network's, a parked seat's neutral pad, the drone
+ * pilot's) and when the host's snapshots are taken. Every game rule still runs in the game. */
+#include "gcb.h"
+#include "native/app.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+enum { SEAT_HUMAN = 0, SEAT_DRONE = 1, SEAT_PARKED = 2 };
+#define HASHES_KEPT 64
+#define DRONE_LOOKAHEAD 12            /* road points ahead the drone pilot steers at (the RUSH_AUTOPILOT value) */
+#define PAD_A 0x8000u
+
+/* simulation state: what the timeline's events did, restored with every snapshot */
+static uint8_t g_seat_mode[GCB_MATCH_SEATS];
+static long g_simulated = -1;
+
+/* host state: survives a restore (a view region: gcb_view_regions) */
+typedef struct MatchHost {
+    int active;
+    GcbSnapshotOps ops;
+    GcbMatchConfig config;
+    long start_field;
+    long highest;                     /* the highest tick ever simulated: a step at or below it is a re-simulation */
+    long hash_tick[HASHES_KEPT];
+    uint64_t hash[HASHES_KEPT];
+} MatchHost;
+static MatchHost g_host;
+
+void gcb_match_host_region(const void **p, size_t *n) { *p = &g_host; *n = sizeof g_host; }
+
+static long boot_field(void)
+{
+    GcbBootInfo info;
+    gcb_boot_info(&info);
+    return (long)info.field;
+}
+
+int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops)
+{
+    if (g_host.active || !config || !ops || !ops->save || !ops->restore || !ops->hash) return -1;
+    memset(&g_host, 0, sizeof g_host);
+    g_host.ops = *ops;
+    g_host.config = *config;
+    if (g_host.config.start_after <= 0) g_host.config.start_after = 60;
+    if (g_host.config.hash_interval <= 0) g_host.config.hash_interval = 30;
+    for (int port = 0; port < 4; port++) gcb_pak_set(port, 0, NULL);   /* no accessory: nothing of a local Controller Pak enters the match */
+    if (gcb_resources_init(resources_dir) < 0) return -1;
+    gcb_boot_quickstart_players(config->venue, config->car, config->players);
+    gcb_set_match_seed(config->seed);
+    if (gcb_boot_start(resources_dir) != 0) return -1;
+    while (gcb_boot_quickstart_end_field() < 0 || boot_field() < gcb_boot_quickstart_end_field() + g_host.config.start_after) {
+        gcb_boot_tick();
+        if (boot_field() > 6000) return -1;   /* the quick start never reached its race */
+    }
+    memset(g_seat_mode, SEAT_HUMAN, sizeof g_seat_mode);
+    g_simulated = -1;
+    g_host.start_field = boot_field();
+    g_host.highest = -1;
+    for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
+    g_host.active = 1;
+    g_host.ops.save(g_host.ops.user, -1);
+    return 0;
+}
+
+long gcb_match_simulated_tick(void) { return g_simulated; }
+long gcb_match_start_field(void) { return g_host.start_field; }
+
+static void apply_event(const GcbTimelineEvent *e)
+{
+    if (e->seat < 0 || e->seat >= GCB_MATCH_SEATS) return;
+    switch (e->type) {
+    case GCB_EV_AI_TAKEOVER: g_seat_mode[e->seat] = SEAT_DRONE; break;
+    case GCB_EV_PARK: g_seat_mode[e->seat] = SEAT_PARKED; break;
+    case GCB_EV_HUMAN_RETURN: g_seat_mode[e->seat] = SEAT_HUMAN; break;
+    default: break;   /* GCB_EV_HOST_CHANGE: who sends the timeline, nothing in the game */
+    }
+}
+
+static void seat_pad(int seat, uint32_t packed)
+{
+    uint16_t buttons = (uint16_t)((packed >> 16) & 0xFFFFu);
+    int8_t x = (int8_t)((packed >> 8) & 0xFFu), y = (int8_t)(packed & 0xFFu);
+    if (g_seat_mode[seat] == SEAT_PARKED) { buttons = 0; x = 0; y = 0; }
+    else if (g_seat_mode[seat] == SEAT_DRONE) {
+        buttons = PAD_A;
+        x = gcb_autopilot_stick_car(app_player_car_of(seat), DRONE_LOOKAHEAD);
+        y = 0;
+    }
+    gcb_set_pad(seat, buttons, x, y);
+}
+
+int gcb_match_advance(const GcbTickInputs *ti)
+{
+    if (!g_host.active || !ti || ti->tick != g_simulated + 1) return -1;
+    for (int i = 0; i < ti->nevents && i < GCB_MATCH_SEATS; i++) apply_event(&ti->events[i]);
+    int seats = ti->seat_count < 4 ? ti->seat_count : 4;   /* controller ports 0..3 (16 seats: lane seats16's ports) */
+    for (int s = 0; s < seats; s++) seat_pad(s, ti->inputs[s]);
+    int resim = ti->tick <= g_host.highest;
+    gcb_set_resimulating(resim);
+    gcb_boot_tick();
+    gcb_set_resimulating(0);
+    g_simulated = ti->tick;
+    if (ti->tick > g_host.highest) g_host.highest = ti->tick;
+    g_host.ops.save(g_host.ops.user, ti->tick);
+    if (ti->tick % g_host.config.hash_interval == 0) {
+        int k = (int)((ti->tick / g_host.config.hash_interval) % HASHES_KEPT);
+        g_host.hash_tick[k] = ti->tick;
+        g_host.hash[k] = g_host.ops.hash(g_host.ops.user);
+    }
+    return 0;
+}
+
+int gcb_match_rollback_to(long tick)
+{
+    if (!g_host.active || tick < 0 || tick > g_simulated + 1) return -1;
+    if (g_host.ops.restore(g_host.ops.user, tick - 1) != 0) return -1;
+    /* g_simulated and g_seat_mode came back with the state; the hashes of the ticks after it are void */
+    for (int i = 0; i < HASHES_KEPT; i++) if (g_host.hash_tick[i] >= tick) g_host.hash_tick[i] = -1;
+    return 0;
+}
+
+int gcb_match_state_hash(long tick, uint64_t *out)
+{
+    if (!g_host.active || tick < 0 || tick % g_host.config.hash_interval) return 0;
+    int k = (int)((tick / g_host.config.hash_interval) % HASHES_KEPT);
+    if (g_host.hash_tick[k] != tick) return 0;
+    *out = g_host.hash[k];
+    return 1;
+}
+
+int gcb_match_reset_to_start(void)
+{
+    if (!g_host.active || g_host.ops.restore(g_host.ops.user, -1) != 0) return -1;
+    g_host.highest = -1;   /* the fast-forward's fields are "now" fields again */
+    for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
+    return 0;
+}
+
+int gcb_match_over(void)
+{
+    int humans = 0, done = 0, cars = gcb_num_cars();
+    for (int i = 0; i < cars; i++) {
+        GcbCar c;
+        gcb_car(i, &c);
+        if (c.kind != 2) continue;
+        humans++;
+        done += c.finished != 0;
+    }
+    return humans > 0 && done == humans;
+}

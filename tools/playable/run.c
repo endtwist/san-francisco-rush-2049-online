@@ -18,6 +18,9 @@
  *                         native serializer composes (game/native/n64_ser.c n64_compose), and the run says at the end whether
  *                         that image equalled the direct one on every field: "NATIVE-IMAGE name fields=.. mismatches=..")
  *            [--online]   the ONLINE screens (NEW, not original behaviour; references/front-end-screens.md)
+ *            [--online-lobby http://HOST:PORT [--online-name NAME]]   the ONLINE screens on a local lobby (cd online && npm run dev)
+ *                         through the native development bridge (gcb_online.h), instead of the demo provider
+ *            [--realtime-from FIELD]   from that field on, one field per 1/60 s of wall time
  *            [--unlock-all]   "Unlock all" (NEW, not original behaviour; references/unlocks-and-cheats.md): the app option RUSH_UNLOCK_ALL,
  *                         same code (Rush2049-Mac/Sources/GameCoreBridge/gcb_unlock_all.h); at the end a line
  *                         "UNLOCKALL name applied=.. recomputes=.."
@@ -45,6 +48,7 @@
  * Output: one line per new stub ("STUB field=... addr=... label=..."), a
  * state line whenever 0x801174B4 changes, and a summary
  * ("frames before first stub", swaps, tasks). Exit 0 unless the machine died. */
+#include "gcb_online.h"   /* the ONLINE screens' host (--online-lobby) */
 #include "boot.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -437,9 +441,15 @@ static void out(const char *fmt, ...)
 }
 
 
+/* --realtime-from FIELD: from that field on, one field per 1/60 s of wall time (a live lobby's bots and timers run on
+ * the wall clock: tools/online/lobby_frames.sh). realtime_pace.c: its own unit, the game names a global `clock` */
+static u32 g_realtime_from = 0xFFFFFFFFu;
+void realtime_pace(unsigned field, unsigned from);
+
 static int on_retrace(void *user, u32 field)
 {
     (void)user;
+    realtime_pace(field, g_realtime_from);
     if (getenv("RUN_WATCH")) {
         static u32 wa[32]; static int wn = -1;
         if (wn < 0) { char *e = getenv("RUN_WATCH"); wn = 0; while (*e && wn < 32) { wa[wn++] = (u32)strtoul(e, &e, 16); if (*e == ',') e++; } }
@@ -723,6 +733,7 @@ static const GcMemOps run_peek_ops = { rp_r8, rp_r16, rp_r32, rp_w8, rp_w16, rp_
 int main(int argc, char **argv)
 {
     BootConfig cfg; memset(&cfg, 0, sizeof cfg);
+    const char *online_lobby = NULL, *online_name = NULL;
     cfg.resources = getenv("RUSH_RESOURCES");
     const char *report = NULL;
     const char *list_ports = NULL;
@@ -746,6 +757,9 @@ int main(int argc, char **argv)
             snprintf(g_pokes[g_npokes].hex, sizeof g_pokes[g_npokes].hex, "%s", argv[++i]); g_npokes++;
         }
         else if (!strcmp(argv[i], "--online")) boot_online_set(1);   /* the ONLINE screens (NEW, references/front-end-screens.md) */
+        else if (!strcmp(argv[i], "--online-name") && i + 1 < argc) online_name = argv[++i];
+        else if (!strcmp(argv[i], "--realtime-from") && i + 1 < argc) g_realtime_from = (u32)strtoul(argv[++i], 0, 0);
+        else if (!strcmp(argv[i], "--online-lobby") && i + 1 < argc) online_lobby = argv[++i];   /* the screens on a lobby (gcb_online.h) */
         else if (!strcmp(argv[i], "--unlock-all")) gcb_ua_on = 1;   /* "Unlock all" (NEW, references/unlocks-and-cheats.md) */
         else if (!strcmp(argv[i], "--dump-first") && i + 2 < argc) { g_dump_state = (u32)strtoul(argv[++i], 0, 16); g_dump_first = argv[++i]; }
         else if ((sbs_k = sbs_arg(argc, argv, i)) != 0) i += sbs_k;
@@ -807,6 +821,7 @@ int main(int argc, char **argv)
         g_ua_prev_frame = boot_game_loop_hook;
         boot_game_loop_hook = ua_frame;
     }
+    if (online_lobby && gcb_online_use_lobby(online_lobby, online_name) != 0) return 2;
     int rc = boot_run(&cfg);
     if (rc != 0) { fprintf(stderr, "run: boot failed (%d)\n", rc); return 1; }
     if (list_ports) {   /* shipped-port audit: production dispatches nothing by ROM address (the library has no call registry): header only */

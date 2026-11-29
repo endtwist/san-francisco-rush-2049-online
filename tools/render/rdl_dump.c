@@ -31,7 +31,9 @@ static uint8_t *load_dump(const char *path, uint32_t *size)
     /* libultra exception vector at 0 starts 'lui k0,0x80xx' (0x3C1A80xx). */
     uint32_t be = ((uint32_t)d[0] << 24) | (d[1] << 16) | (d[2] << 8) | d[3];
     uint32_t le = ((uint32_t)d[3] << 24) | (d[2] << 16) | (d[1] << 8) | d[0];
-    if ((be & 0xFFFFFF00u) != 0x3C1A8000u) {
+    /* a frame dump of the native runner (tools/playable/run --frame-dump-at) holds only the pages the frame reads, in
+     * N64 byte order: no exception vector, word 0 is zero */
+    if (be != 0 && (be & 0xFFFFFF00u) != 0x3C1A8000u) {
         if ((le & 0xFFFFFF00u) != 0x3C1A8000u) {
             fprintf(stderr, "%s: cannot tell byte order (word0 %08x)\n", path, be);
             free(d); return NULL;

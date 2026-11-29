@@ -29,6 +29,11 @@ int app_player_car(void)
     return players[0].car_slot;
 }
 
+int app_player_car_of(int player)
+{
+    return player >= 0 && player < 4 ? players[player].car_slot : -1;
+}
+
 void app_car(int i, AppCar *o)
 {
     const Car *car;

@@ -1,0 +1,13 @@
+# ONLINE screens on a local lobby (NEW; tools/online/lobby_shots.sh seeds it with online/dev/seed-lobby.ts and runs the
+# Mac app with RUSH_ONLINE_LOBBY). MAIN MENU -> ONLINE (the player's lobby name), A on BROWSE ROOMS: the lobby's rooms.
+# shot 580 online
+# shot 720 browse
+300 1000 0 0 6
+360 1000 0 0 6
+420 0400 0 0 6
+440 0400 0 0 6
+460 0400 0 0 6
+480 0400 0 0 6
+500 0400 0 0 6
+540 8000 0 0 6
+600 8000 0 0 6

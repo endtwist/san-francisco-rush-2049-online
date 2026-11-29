@@ -258,3 +258,42 @@ size_t machine_snapshot_diff(const MachineSnapshot *a, const MachineSnapshot *b,
     }
     return diff;
 }
+
+/* ---- the bridge's snapshot callbacks (gcb.h GcbSnapshotOps) over a ring of machine snapshots ---- */
+typedef struct SnapshotRing {
+    int depth;
+    MachineSnapshot *start;
+    MachineSnapshot **ring;                 /* the state after tick t at t % depth */
+} SnapshotRing;
+
+static void ring_save(void *user, long tick)
+{
+    SnapshotRing *r = user;
+    MachineSnapshot *s = tick < 0 ? r->start : r->ring[tick % r->depth];
+    machine_snapshot_save(s);
+    machine_snapshot_set_field(s, tick);
+}
+
+static int ring_restore(void *user, long tick)
+{
+    SnapshotRing *r = user;
+    MachineSnapshot *s = tick < 0 ? r->start : r->ring[tick % r->depth];
+    if (machine_snapshot_field(s) != tick) return -1;    /* overwritten: deeper than the ring */
+    machine_snapshot_restore(s);
+    return 0;
+}
+
+static uint64_t ring_hash(void *user) { (void)user; return machine_sim_hash(); }
+
+void machine_snapshot_ring_ops(GcbSnapshotOps *ops, int depth)
+{
+    SnapshotRing *r = map_bytes(sizeof *r);
+    r->depth = depth;
+    r->start = machine_snapshot_new();
+    r->ring = map_bytes((size_t)depth * sizeof *r->ring);
+    for (int i = 0; i < depth; i++) r->ring[i] = machine_snapshot_new();
+    ops->user = r;
+    ops->save = ring_save;
+    ops->restore = ring_restore;
+    ops->hash = ring_hash;
+}

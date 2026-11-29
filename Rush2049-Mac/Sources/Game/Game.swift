@@ -86,7 +86,13 @@ class Game {
         }
         if AppSettings.online {         // NEW, not original behaviour
             gcb_set_online_option(1)
-            FileHandle.standardError.write(Data("[boot] option Online on (NEW, not original behaviour): MAIN MENU row 5 ONLINE opens the online screens (demo data)\n".utf8))
+            // RUSH_ONLINE_LOBBY=http://127.0.0.1:8787 (and RUSH_ONLINE_NAME): the screens on a local lobby (cd online && npm run dev)
+            // through the native development bridge; else the demo provider's made-up rooms
+            if let lobby = env["RUSH_ONLINE_LOBBY"], gcb_online_use_lobby(lobby, env["RUSH_ONLINE_NAME"]) == 0 {
+                FileHandle.standardError.write(Data("[boot] option Online on (NEW, not original behaviour): MAIN MENU row 5 ONLINE opens the online screens on the lobby \(lobby)\n".utf8))
+            } else {
+                FileHandle.standardError.write(Data("[boot] option Online on (NEW, not original behaviour): MAIN MENU row 5 ONLINE opens the online screens (demo rooms)\n".utf8))
+            }
         }
         if AppSettings.unlockAll {      // NEW, not original behaviour
             gcb_set_unlock_all_option(1)

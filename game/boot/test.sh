@@ -24,10 +24,10 @@ make -s -C "$G/runtime" lib GC_BUILD_DIR="$GCB" >/dev/null   # the production li
 # the shadow stacks and the native state of the image (the serializer and its live view) under the oracle and the two checks
 N64_LINK="$G/runtime/pp_shadow.c $ROOT/tools/native/harness/n64_live_view.c $ROOT/tools/native/harness/n64_ser.c"
 # inflate_check runs the native decoder on the native state of the image (harness/state_native.c, the serializer) and links the boot sources the library names
-INFL_LINK="$N64_LINK $ROOT/tools/native/harness/state_native.c $D/boot_spine.c $D/boot_sched.c $D/boot_libultra.c $D/boot_vi.c $D/boot_gfx.c $D/boot_frontend.c $D/boot_menu.c $D/boot_players.c $D/boot_mode.c $D/boot_adapters.c $D/boot_pfs.c $D/boot_pfs_rom.c $D/boot_online.c"
+INFL_LINK="$N64_LINK $ROOT/tools/native/harness/state_native.c $D/boot_spine.c $D/boot_sched.c $D/boot_libultra.c $D/boot_vi.c $D/boot_gfx.c $D/boot_frontend.c $D/boot_menu.c $D/boot_players.c $D/boot_mode.c $D/boot_adapters.c $D/boot_pfs.c $D/boot_pfs_rom.c $D/boot_online.c $D/online_link.c $D/online_demo.c"
 # thread_bodies_check: the four thread bodies of boot_spine.c (idle, game, loader, sim) against the ROM's, their callees stubbed. The unit compiles
 # boot_spine.c itself with the two same-file calls of the bodies renamed (bsp_game_loop / bsp_pad_read at their call sites), so this copy is made here
-TBC_SRCS="$D/boot_inflate.c $D/boot_res.c $D/boot_sched.c $D/boot_libultra.c $D/boot_vi.c $D/boot_gfx.c $D/boot_frontend.c $D/boot_menu.c $D/boot_players.c $D/boot_mode.c $D/boot_adapters.c $D/boot_pfs.c $D/boot_pfs_rom.c $D/boot_online.c"
+TBC_SRCS="$D/boot_inflate.c $D/boot_res.c $D/boot_sched.c $D/boot_libultra.c $D/boot_vi.c $D/boot_gfx.c $D/boot_frontend.c $D/boot_menu.c $D/boot_players.c $D/boot_mode.c $D/boot_adapters.c $D/boot_pfs.c $D/boot_pfs_rom.c $D/boot_online.c $D/online_link.c $D/online_demo.c"
 build_tbc() {
   sed -e 's/^        bsp_game_loop();$/        bsp_game_loop_call();/' -e 's/^        if (bsp_pad_read() == 0)$/        if (bsp_pad_read_call() == 0)/' "$D/boot_spine.c" > "$OUT/thread_bodies_spine.c"
   [ "$(grep -c 'bsp_game_loop_call();\|bsp_pad_read_call() == 0' "$OUT/thread_bodies_spine.c")" = 2 ] || { echo "FAIL thread_bodies_check: the two body calls of boot_spine.c moved"; return 1; }
@@ -45,7 +45,7 @@ build_rom_checks() {
      "$G/core/test/rdram_mirror.c" "$G/core/pi_map.c" "$GCB/ported/libgamecore_ported.a" "$G/physics/pa_flag_reset.c" "$G/physics/pa_input_smooth.c" \
      "$G/physics/pa_pre_sub.c" -lz -lm -lpthread
 }
-BOOT_SRCS="$D/test/oracle_spine.c $D/boot_inflate.c $D/boot_sched.c $D/boot_libultra.c $D/boot_vi.c $D/boot_gfx.c $D/boot_frontend.c $D/boot_menu.c $D/boot_players.c $D/boot_mode.c $D/boot_adapters.c $D/boot_pfs.c $D/boot_pfs_rom.c $D/boot_online.c"
+BOOT_SRCS="$D/test/oracle_spine.c $D/boot_inflate.c $D/boot_sched.c $D/boot_libultra.c $D/boot_vi.c $D/boot_gfx.c $D/boot_frontend.c $D/boot_menu.c $D/boot_players.c $D/boot_mode.c $D/boot_adapters.c $D/boot_pfs.c $D/boot_pfs_rom.c $D/boot_online.c $D/online_link.c $D/online_demo.c"
 # the C side of the cases' stubs (test/gen_oracle_stubs.py): the sources under test compiled from copies whose calls of a stubbed callee go to
 # its C stub (orc_stubs_gen.c), which logs the call as the ROM's stub does, or runs the real callee when the case does not stub it
 ORC_INC="-I$G -I$G/core -I$G/runtime -I$D -I$ROOT/tools/native/harness"
@@ -61,7 +61,7 @@ if [ "$BUILD_ONLY" = 1 ]; then
   # the two ROM-data check programs build too
   CHK_LINK="$G/core/pi_map.c $GCB/ported/libgamecore_ported.a $G/physics/pa_flag_reset.c $G/physics/pa_input_smooth.c $G/physics/pa_pre_sub.c"
   cc $CF -w -I"$G" -I"$G/core" -I"$G/runtime" -I"$D" -I"$ROOT/tools/native/harness" -o "$OUT/lzss_check" "$D/test/lzss_check.c" "$D/test/host_stubs.c" "$D/boot_res.c" "$D/boot_spine.c" $N64_LINK \
-     $D/boot_inflate.c $D/boot_sched.c $D/boot_libultra.c $D/boot_vi.c $D/boot_gfx.c $D/boot_frontend.c $D/boot_menu.c $D/boot_players.c $D/boot_mode.c $D/boot_adapters.c $D/boot_pfs.c $D/boot_pfs_rom.c $D/boot_online.c \
+     $D/boot_inflate.c $D/boot_sched.c $D/boot_libultra.c $D/boot_vi.c $D/boot_gfx.c $D/boot_frontend.c $D/boot_menu.c $D/boot_players.c $D/boot_mode.c $D/boot_adapters.c $D/boot_pfs.c $D/boot_pfs_rom.c $D/boot_online.c $D/online_link.c $D/online_demo.c \
      "$G/runtime/pp_registry.c" "$G/runtime/test/pp_fallback_rom.c" "$G/runtime/test/mipsi.c" "$G/core/core.c" "$G/core/test/rdram_mirror.c" $CHK_LINK -lz -lm -lpthread
   cc $CF -w -I"$G" -I"$G/core" -I"$G/runtime" -I"$D" -I"$ROOT/tools/native/harness" -o "$OUT/inflate_check" "$D/test/inflate_check.c" "$D/test/host_stubs.c" "$D/boot_res.c" "$D/boot_inflate.c" \
      $INFL_LINK "$G/runtime/pp_registry.c" "$G/runtime/test/pp_fallback_rom.c" "$G/runtime/test/mipsi.c" "$G/core/core.c" "$G/core/test/rdram_mirror.c" $CHK_LINK -lz -lm -lpthread
@@ -86,7 +86,7 @@ if [ -f "$ROMF" ]; then
   # the production library (native state, platform kernel, hardware) and the host core under the two checks
   CHK_LINK="$G/core/pi_map.c $GCB/ported/libgamecore_ported.a $G/physics/pa_flag_reset.c $G/physics/pa_input_smooth.c $G/physics/pa_pre_sub.c"
   cc $CF -w -I"$G" -I"$G/core" -I"$G/runtime" -I"$D" -I"$ROOT/tools/native/harness" -o "$OUT/lzss_check" "$D/test/lzss_check.c" "$D/test/host_stubs.c" "$D/boot_res.c" "$D/boot_spine.c" $N64_LINK \
-     $D/boot_inflate.c $D/boot_sched.c $D/boot_libultra.c $D/boot_vi.c $D/boot_gfx.c $D/boot_frontend.c $D/boot_menu.c $D/boot_players.c $D/boot_mode.c $D/boot_adapters.c $D/boot_pfs.c $D/boot_pfs_rom.c $D/boot_online.c \
+     $D/boot_inflate.c $D/boot_sched.c $D/boot_libultra.c $D/boot_vi.c $D/boot_gfx.c $D/boot_frontend.c $D/boot_menu.c $D/boot_players.c $D/boot_mode.c $D/boot_adapters.c $D/boot_pfs.c $D/boot_pfs_rom.c $D/boot_online.c $D/online_link.c $D/online_demo.c \
      "$G/runtime/pp_registry.c" "$G/runtime/test/pp_fallback_rom.c" "$G/runtime/test/mipsi.c" "$G/core/core.c" "$G/core/test/rdram_mirror.c" $CHK_LINK -lz -lm -lpthread
   RES="${RUSH_RESOURCES:-$GCB/resources}"
   grep -q 'consumed$' "$RES/data/MANIFEST.txt" 2>/dev/null || python3 "$ROOT/tools/playable/make_resources.py" "$RES" >/dev/null
