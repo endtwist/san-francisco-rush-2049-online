@@ -69,7 +69,11 @@ build_runner() {
   # the sources and flags of tools/playable/run (the native runner), plus the fiber backend
   local CF="-O2 -g -std=gnu11 -fwrapv -ffp-contract=off -fno-strict-aliasing -Wall -Wno-unused-function $GC_RT_IFLAGS -I$GC/core -I$GC/boot -I$GC -DGC_NATIVE=1"
   local S="$GC/boot"
-  local SRCS="$S/boot_os.c $S/boot_pak.c $S/boot_pfs.c $S/boot_pfs_rom.c $S/boot_res.c $S/boot_spine.c $S/boot_inflate.c $S/boot_sched.c $S/boot_libultra.c $S/boot_vi.c $S/boot_gfx.c $S/boot_frontend.c $S/boot_menu.c $S/boot_players.c $S/boot_mode.c $S/boot_adapters.c $S/boot_online.c $ROOT/tools/playable/run.c"
+  local SRCS="$S/boot_os.c $S/boot_pak.c $S/boot_pfs.c $S/boot_pfs_rom.c $S/boot_res.c $S/boot_spine.c $S/boot_inflate.c $S/boot_sched.c $S/boot_libultra.c $S/boot_vi.c $S/boot_gfx.c $S/boot_frontend.c $S/boot_menu.c $S/boot_players.c $S/boot_mode.c $S/boot_adapters.c $S/boot_online.c $S/online_link.c $S/online_demo.c"
+  # the ONLINE screens' native development bridge (--online-lobby), as tools/playable/run builds it
+  local GCB_SRC="$ROOT/Rush2049-Mac/Sources/GameCoreBridge"
+  SRCS="$SRCS $GCB_SRC/online_lobby_client.c $GCB_SRC/gcb_online_lobby.c $GCB_SRC/gcb_online_handoff.c $ROOT/tools/playable/realtime_pace.c $ROOT/tools/playable/run.c"
+  CF="$CF -I$GCB_SRC/include"
   $CC -O2 -std=gnu11 -I$GC $PROGRAM_HEAP_FLAGS -c "$PROGRAM_HEAP" -o "$OUT/program_heap_runner.o"
   local NATIVE_SRCS="$OUT/program_heap_runner.o $GC/native/platform.c $GC/native/hw.c $GC/native/fiber_emscripten.c $GC/runtime/pp_shadow.c $ROOT/tools/native/harness/n64_live_view.c $ROOT/tools/native/harness/n64_ser.c"
   echo "[web] runner: link -> build/run_bin.js"
@@ -92,8 +96,9 @@ build_app() {
   local CFLAGS_GCB="-O2 -std=gnu11 -ffp-contract=off -fwrapv -fno-strict-aliasing -w -I$GC -I$GC/core -I$GC_RT -I$MAC/GameCoreBridge/include"
   local CFLAGS_APP="-O2 -std=gnu11 -Wall -Wno-unused-function -sUSE_SDL=2 -I$MAC/GameCoreBridge/include -I$WIN -I$GC"
   echo "[web] app: bridge + host"
-  $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/gcb.c" -o "$OBJ/gcb.o"
-  $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/gcb_match.c" -o "$OBJ/gcb_match.o"
+  for f in gcb gcb_match gcb_online_match gcb_online_handoff; do   # the bridge, its online match calls and the screens' hand-over
+    $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/$f.c" -o "$OBJ/$f.o"
+  done
   $CC -O2 -std=gnu11 -I$GC $PROGRAM_HEAP_FLAGS -c "$PROGRAM_HEAP" -o "$OBJ/program_heap.o"
   # the Windows host's renderer and game session, compiled in place (as Windows compiles gcb.c from the Mac tree); web/src: the rest
   local f
@@ -143,8 +148,9 @@ build_match() {
   local GCLIB="$WEB/$(gc_tree_default .gamecore)/libgamecore_app.a" MAC="$ROOT/Rush2049-Mac/Sources"
   local OBJ="$GC_BUILD_DIR/web-match"; rm -rf "$OBJ"; mkdir -p "$OBJ"
   local CFLAGS_GCB="-O2 -std=gnu11 -ffp-contract=off -fwrapv -fno-strict-aliasing -w -I$GC -I$GC/core -I$GC_RT -I$MAC/GameCoreBridge/include"
-  $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/gcb.c" -o "$OBJ/gcb.o"
-  $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/gcb_match.c" -o "$OBJ/gcb_match.o"
+  for f in gcb gcb_match gcb_online_match gcb_online_handoff; do   # the bridge, its online match calls and the screens' hand-over
+    $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/$f.c" -o "$OBJ/$f.o"
+  done
   $CC $CFLAGS_GCB -c "$WEB/src/web_match.c" -o "$OBJ/web_match.o"
   $CC -O2 -std=gnu11 -I$GC $PROGRAM_HEAP_FLAGS -c "$PROGRAM_HEAP" -o "$OBJ/program_heap.o"
   $CC -O2 -std=gnu11 -I$GC -c "$GC/native/fiber_emscripten.c" -o "$OBJ/fiber_emscripten.o"
