@@ -35,6 +35,15 @@ int  gcb_init(void);
  * field; a seat port is connected from its first gcb_set_pad until gcb_clear_pad) */
 void gcb_set_pad(int port, uint16_t buttons, int8_t sx, int8_t sy);
 void gcb_clear_pad(int port);
+/* The host's match (the online version's 16 seats, race/race_seats.h), set before the race loads: cars in the race, the humans of them (local
+ * and remote), the humans with a view on this machine (the first ones), the last N humans driven by the game's AI (a dropped player).
+ * 0 everywhere: the original's rules. */
+void gcb_set_seat_match(int cars, int humans, int local_views, int autopilot);
+/* A remote seat's own choices (race_seats.h SeatSetup), from the host's seat table: car body 0..12, gearbox (bit 0 manual), the parts it
+ * picked for that car (parts[0..5]: tune, engine, tires, frame, paint, wing: the per-car values of car_trans .. car_param_idx), the wheel scales
+ * and the name (up to 12 characters). gcb_clear_seat_setup: the seat takes the local setup rows again. */
+void gcb_set_seat_setup(int seat, int model, int transmission, const int8_t parts[6], float wheel_front, float wheel_rear, const char *name);
+void gcb_clear_seat_setup(int seat);
 
 /* HOST dev switch "AI off": car updates of cars that are not human are skipped while it is off (default on). */
 void gcb_set_ai_enabled(int on);
@@ -156,12 +165,9 @@ void gcb_boot_quickstart(int venue, int car);
 /* the same with 1 or 2 players (battle is always 2; two players: PLAYERS = 2, pad 2 picks the same car and confirms first) */
 void gcb_boot_quickstart_players(int venue, int car, int players);
 int  gcb_boot_quickstart_end_field(void);   /* the field after the quick start's last press (-1 before the presses are built, field 400) */
-/* the match's random seed: written into the game's generator at the first pad read after the quick start (the same field on every peer) */
+/* the match's random seed and laps: the game writes them at the race load (game/race/match_start.h match_race_load), on every peer alike */
 void gcb_set_match_seed(uint32_t seed);
-void gcb_set_match_laps(int laps);   /* the match's laps, written at the same field as the seed (0: the game's own setting) */
-/* the 16-seat match (lane seats16, game/race/race_seats.h): cars in the race, human seats (local or remote: a remote human's pad is port
- * = its player index, 4..15 the seat pads), views on this machine; before the race loads (0, 0, 0: the original's rules) */
-void gcb_set_seat_match(int cars, int humans, int local);
+void gcb_set_match_laps(int laps);   /* the match's laps (0: the game's own setting) */
 int  gcb_boot_start(const char *resources_dir);
 int  gcb_booted(void);
 long gcb_boot_tick(void);
@@ -236,7 +242,8 @@ typedef struct {
     int32_t ai_level, catch_up;               /* -1: the game's default option */
     int32_t backward, mirror;                 /* the track's alternate direction, mirrored */
     int32_t battle_win, points, minutes;      /* battle: 0 points / 1 time, the points, the minutes; stunt: the minutes (0: default) */
-    struct { int32_t car, paint, team; } seat_car[GCB_MATCH_SEATS];   /* human seat h (in seat order): car 0-12, paint (-1: the car's own), battle team */
+    struct { int32_t car, paint, team; char name[16]; } seat_car[GCB_MATCH_SEATS];   /* human seat h (in seat order): car 0-12, paint
+                                                                                      (-1: the car's own), battle team, name ("": the profile's) */
 } GcbMatchConfig;
 int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1 */
 long gcb_match_simulated_tick(void);

@@ -27,6 +27,7 @@ typedef struct MatchSeat {
     s32 car;          /* 0-12, the game's car list order */
     s32 paint;        /* the paint index of the car's three paint slots (-1: the profile's paints of that car) */
     s32 team;         /* battle: 0-3 */
+    u8 name[SEAT_NAME_LEN];   /* the seat's name (empty: the profile's) */
 } MatchSeat;
 
 typedef struct MatchStart {

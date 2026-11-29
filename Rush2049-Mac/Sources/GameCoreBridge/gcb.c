@@ -6,7 +6,7 @@
 #include "core.h"
 #include "native/layout.h"
 #include "native/app.h"  /* the race and car state as plain values */
-#include "race/race_seats.h"   /* seat_match: the online version's 16 seats */
+#include "race/race_seats.h"   /* the host's match and seat table */
 #include "race/match_start.h"   /* match_race_load: the match seed at the race load */
 #include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
 #include "render/rdl.h"
@@ -58,6 +58,36 @@ void gcb_clear_pad(int port)
     if (port < 4 || port >= GCB_PAD_PORTS) return;
     memset(&g_pads[port], 0, sizeof g_pads[port]);
     g_pad_present[port] = 0;
+}
+
+/* ---- the host's match and seat table (race/race_seats.h) ---------------------- */
+void gcb_set_seat_match(int cars, int humans, int local_views, int autopilot)
+{
+    seat_match.cars = cars;
+    seat_match.humans = humans;
+    seat_match.local = local_views;
+    seat_match.autopilot = autopilot;
+}
+void gcb_set_seat_setup(int seat, int model, int transmission, const int8_t parts[6], float wheel_front, float wheel_rear, const char *name)
+{
+    SeatSetup *setup;
+
+    if (seat < 0 || seat >= RACE_SEATS) return;
+    setup = &seat_setup[seat];
+    setup->model = (s8)model;
+    setup->transmission = (s8)transmission;
+    setup->tune = parts[0]; setup->engine = parts[1]; setup->tires = parts[2];
+    setup->frame = parts[3]; setup->paint = parts[4]; setup->wing = parts[5];
+    setup->wheel_front = wheel_front;
+    setup->wheel_rear = wheel_rear;
+    memset(setup->name, 0, sizeof setup->name);
+    if (name != NULL) strncpy((char *)setup->name, name, sizeof setup->name - 1);
+    setup->set = 1;
+}
+void gcb_clear_seat_setup(int seat)
+{
+    if (seat < 0 || seat >= RACE_SEATS) return;
+    memset(&seat_setup[seat], 0, sizeof seat_setup[seat]);
 }
 
 /* ---- frame ------------------------------------------------------------------ */
@@ -463,14 +493,6 @@ static QuickStart g_qs;
  * (race/match_start.h match_race_load), the same point for every peer and for both starts */
 void gcb_set_match_seed(uint32_t seed) { match_race_load.seed = seed; match_race_load.pending = 1; }
 void gcb_set_match_laps(int laps) { match_race_load.laps = laps; }   /* the match's laps (0: the game's own), written with the seed */
-/* the 16-seat match (race/race_seats.h seat_match): cars in the race, human seats (local or remote), views on this machine; set before
- * the race loads (0: the original's rules) */
-void gcb_set_seat_match(int cars, int humans, int local)
-{
-    seat_match.cars = cars;
-    seat_match.humans = humans;
-    seat_match.local = local;
-}
 static int g_qs_on;
 typedef struct { u32 f0, f1; u16 b; int pad; } SaPress;
 #define SA_MAXP 512

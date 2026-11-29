@@ -15,6 +15,7 @@
  * ROM: 0x800F497C (528 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/array_bounds.h"
 #include "native/profile_blk.h"
 
@@ -45,9 +46,9 @@ static void stat_add(BattleStat *stats, s32 player)
 
     for (other = 0; other < num_humans; other++) {
         if (other != player) {
-            stats->others = (u16)(stats->others + ARRAY_AT(score_grid, player * 4 + other));
+            stats->others = (u16)(stats->others + *battle_score_cell(player, other));
         }
-        value = ARRAY_AT(score_grid, other * 4 + player);
+        value = *battle_score_cell(other, player);
         stats->absolute = (u16)(stats->absolute + (value >= 0 ? value : -value));
     }
     stats->count = (u16)(stats->count + 1);

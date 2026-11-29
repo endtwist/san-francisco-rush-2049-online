@@ -40,7 +40,7 @@
  * Session scripts (batch 13): a script whose first command line starts with a word is
  * run as a tools/coverage/sessions-style session, one step per VI field from the field of the first gfx
  * task on (the emulator's first frame callback, references/input-and-controls.md), frame-exact:
- *   wait N | press P HEX [HOLD GAP] | hold P HEX | release [P] | waitstate MASK [TIMEOUT] |
+ *   wait N | press P HEX [HOLD GAP] | hold P HEX (P 4..15: a seat pad, --seats) | release [P] | waitstate MASK [TIMEOUT] |
  *   waitw ADDR MASK VAL [TIMEOUT] | auto P SIGN [AHEAD] | phase NAME | quit | @include FILE
  * HEX is the mupen64plus pad word (low byte R L D U START Z B A, then C / triggers, X axis bits 16-23, Y
  * 24-31), as in the emulator sessions, so a coverage session runs unchanged; shot / dump / pak are ignored.
@@ -229,7 +229,8 @@ static void out(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* ---- session scripts: the emulator session language of tools/coverage/emu/m64cov.c ---- */
 static char *g_sl[8192]; static int g_nsl, g_spc, g_sess, g_squit;
-static u32 g_spad[4];                     /* mupen layout */
+static u32 g_spad[RACE_SEATS];            /* mupen layout; 4..15: the seat pads of the online version (--seats) */
+static u8 g_spad_seat[RACE_SEATS];        /* a session drove this seat pad (`hold P HEX`, P 4..15): it is present */
 static int g_wait_kind; static u32 g_wait_left, g_gap_after, g_wait_addr, g_wait_mask, g_wait_val, g_wait_to;
 static int g_press_port, g_release_after, g_sauto[4], g_sahead[4];
 static int g_wait_timeouts;
@@ -393,7 +394,7 @@ static void sess_step(u32 field)
         char cmd[32] = "", a[256] = "", b[64] = "", c[64] = "", d[64] = "";
         if (sscanf(l, "%31s %255s %63s %63s %63s", cmd, a, b, c, d) < 1 || cmd[0] == '#') continue;
         if (!strcmp(cmd, "wait")) { g_wait_left = (u32)strtoul(a, 0, 0); if (g_wait_left) { g_wait_kind = 1; return; } }
-        else if (!strcmp(cmd, "hold")) g_spad[atoi(a) & 3] = (u32)strtoul(b, 0, 16);
+        else if (!strcmp(cmd, "hold")) { int p = atoi(a) & 15; g_spad[p] = (u32)strtoul(b, 0, 16); g_spad_seat[p] = 1; }
         else if (!strcmp(cmd, "release")) { if (a[0]) g_spad[atoi(a) & 3] = 0; else g_spad[0] = g_spad[1] = g_spad[2] = g_spad[3] = 0; }
         else if (!strcmp(cmd, "press")) {
             g_press_port = atoi(a) & 3; g_spad[g_press_port] = (u32)strtoul(b, 0, 16);
@@ -450,8 +451,28 @@ static void out(const char *fmt, ...)
  * the wall clock: tools/online/lobby_frames.sh). realtime_pace.c: its own unit, the game names a global `clock` */
 static u32 g_realtime_from = 0xFFFFFFFFu;
 void realtime_pace(unsigned field, unsigned from);
-/* the 16-seat check (--seats): one line with the race's cars, "SEATS name field=.. cars=.. humans=.. views=.. car=slot:kind:laps:place:locked:distance:clock:x:z ..."
+/* the 16-seat check (--seats): one line with the race's cars, "SEATS name field=.. cars=.. humans=.. views=.. car=slot:kind:laps:place:locked:distance:clock:x:z:speed ..."
  * (kind 1 drone, 2 human), every 600 fields and at the end */
+/* --seat-setups: each remote seat (past the local views) hands over its own choices, as the host's seat table would: car body seat % 13, the
+ * first option of each part, paint seat % 4, the original's wheels, gearbox automatic, the name "SEAT n" */
+static int g_seat_setups;
+static void seat_setups_apply(void)
+{
+    int first = seat_match.local > 0 ? seat_match.local : 1;
+
+    for (int seat = first; seat < RACE_SEATS; seat++) {
+        SeatSetup *setup = &seat_setup[seat];
+
+        memset(setup, 0, sizeof *setup);
+        setup->model = (s8)(seat % 13);
+        setup->paint = (s8)(seat % 4);
+        setup->wheel_front = 1.0f;
+        setup->wheel_rear = 1.0f;
+        snprintf((char *)setup->name, sizeof setup->name, "SEAT %d", seat + 1);
+        setup->set = 1;
+    }
+}
+
 static void seats_report(u32 field)
 {
     char line[4096];
@@ -462,8 +483,8 @@ static void seats_report(u32 field)
     for (int i = 0; i < num_cars && i < RACE_SEATS && n < (int)sizeof line - 64; i++) {
         const Car *car = &cars[i];
         const CarData *rec = &game_car[car->slot];
-        n += snprintf(line + n, sizeof line - n, " %d:%d:%d:%d:%d:%.0f:%.0f:%.0f:%.0f", car->slot, cars[car->slot].kind, cars[car->slot].laps,
-                      rec->place, rec->place_locked, rec->distance, cars[car->slot].clock, rec->pos[0], rec->pos[2]);
+        n += snprintf(line + n, sizeof line - n, " %d:%d:%d:%d:%d:%.0f:%.0f:%.0f:%.0f:%.0f", car->slot, cars[car->slot].kind, cars[car->slot].laps,
+                      rec->place, rec->place_locked, rec->distance, cars[car->slot].clock, rec->pos[0], rec->pos[2], cars[car->slot].magvel);
     }
     out("%s\n", line);
 }
@@ -596,11 +617,12 @@ static void on_pad(void *user, int ch, u16 *b, s8 *x, s8 *y, int *present)
     if (ch >= 4) {   /* a seat pad of the online version (boot.h): present when a script line drives it */
         *present = 0;
         for (int i = 0; i < g_nsteps; i++) if (g_steps[i].pad == ch) *present = 1;
+        if (g_sess && g_spad_seat[ch & 15]) *present = 1;
         if (!*present) return;
     }
     if (sbs_on && sbs_pad(ch, b, x, y)) return;
     if (g_sess) {   /* mupen layout -> N64: the two button bytes swap; axes from bits 16-23 / 24-31 */
-        u32 v = g_spad[ch & 3];
+        u32 v = g_spad[ch & 15];
         *b = (u16)(((v & 0xFF) << 8) | ((v >> 8) & 0xFF)); *x = (s8)(v >> 16); *y = (s8)(v >> 24);
         return;
     }
@@ -800,6 +822,7 @@ int main(int argc, char **argv)
             if (*e == ':') seat_match.local = (s32)strtol(e + 1, &e, 0);
         }
         else if (!strcmp(argv[i], "--autopilot") && i + 1 < argc) seat_match.autopilot = (s32)strtol(argv[++i], 0, 0);   /* the last N humans' cars: the game's AI */
+        else if (!strcmp(argv[i], "--seat-setups")) g_seat_setups = 1;   /* the remote seats' own cars and names (race_seats.h SeatSetup) */
         else if (!strcmp(argv[i], "--online")) boot_online_set(1);   /* the ONLINE screens (NEW, references/front-end-screens.md) */
         else if (!strcmp(argv[i], "--online-name") && i + 1 < argc) online_name = argv[++i];
         else if (!strcmp(argv[i], "--realtime-from") && i + 1 < argc) g_realtime_from = (u32)strtoul(argv[++i], 0, 0);
@@ -843,6 +866,7 @@ int main(int argc, char **argv)
         }
         boot_pak_motor_hook = on_motor;
     }
+    if (g_seat_setups) seat_setups_apply();
     if (report) g_rep = fopen(report, "w");
     cfg.hooks.retrace = on_retrace;
     cfg.hooks.pad = on_pad;

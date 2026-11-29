@@ -7,6 +7,7 @@
  * ROM: 0x80094FE8 (164 bytes)
  */
 #include "pp_rt.h"
+#include "race/race_seats.h"
 #include "native/types.h"
 #include "native/layout.h"
 #include "native/array_bounds.h"
@@ -18,7 +19,7 @@ s32 blit_controllers_present_update(Blit *spr)
     s32 i;
     s32 flag = 1;
 
-    for (i = 0; i < num_humans; i++) {
+    for (i = 0; i < race_local_humans(); i++) {   /* the controllers on this machine (race_seats.h) */
         if (ARRAY_AT(paks, ARRAY_AT(players, i).port).rumble_pak == 0)
             flag = 0;
     }

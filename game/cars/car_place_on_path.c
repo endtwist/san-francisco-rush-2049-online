@@ -3,7 +3,8 @@
  *
  * mode 0 puts the car at a start position and sets its speed to 0. With bit 3 of debug_flags set, it uses the section index: takes the car's current
  * and next section and the route point of its player. In game_mode 4 or 6 it takes the position and orientation from the start-slot record (the
- * checkpoint table, slots in the order 0, 2, 1, 3) and builds a normalised heading matrix. Otherwise it uses the track point of the car's current
+ * checkpoint table, slots in the order 0, 2, 1, 3) and builds a normalised heading matrix; a seat past four of a larger match takes the record of
+ * slot % 4 and a place beside it (race_seats.h arena_seat_side_offset). Otherwise it uses the track point of the car's current
  * section. mode 2 restores the saved position and saved speed. Other modes do nothing. The callbackFlag argument is not used.
  *
  * The car is a Car record; the points are read in place from road_data_load's tables (the point table and the route list of the player's path,
@@ -55,7 +56,8 @@ void car_place_on_path(s16 mode, Car *state, s32 callbackFlag)
             position[1] = (f32)p->y;
             position[2] = (f32)p->z;
         } else if (game_mode == 6 || game_mode == 4) {
-            s32 slot = state->slot == 0 ? 0 : (state->slot == 1 ? 2 : (state->slot == 2 ? 1 : 3));
+            s32 seat = state->slot >= ORIGINAL_PORTS && race_car_limit() > ORIGINAL_RACE_CARS ? state->slot % ORIGINAL_PORTS : state->slot;
+            s32 slot = seat == 0 ? 0 : (seat == 1 ? 2 : (seat == 2 ? 1 : 3));
             const Checkpoint *c = &checkpoints[array_idx(slot, 10)];
 
             position[0] = c->pos[0];     /* the position of the start-slot record */
@@ -73,6 +75,14 @@ void car_place_on_path(s16 mode, Car *state, s32 callbackFlag)
             matrix[1] = matrix[5] * matrix[6] - matrix[8] * matrix[3];
             matrix[2] = matrix[3] * matrix[7] - matrix[6] * matrix[4];
             pp_vec3_normalize(matrix);
+            if (state->slot >= ORIGINAL_PORTS && race_car_limit() > ORIGINAL_RACE_CARS) {
+                /* a seat past four (race_seats.h): the start record of slot % 4 and a place beside it along the record's right axis */
+                f32 side = arena_seat_side_offset(state->slot);
+
+                position[0] = position[0] + matrix[0] * side;
+                position[1] = position[1] + matrix[1] * side;
+                position[2] = position[2] + matrix[2] * side;
+            }
             car_path_point_from_section(state->slot);
         } else {
             const RoadPoint *p = road_point(checkpoints[array_idx(state->last_cp, 10)].node);

@@ -155,6 +155,17 @@ static void init_slot(s32 i)
         car->traction_type = part_table(2, row, car->car_type);
         car->mass_type = part_table(3, row, car->car_type);
         car->body_type = part_table(4, row, car->car_type);
+        {
+            const SeatSetup *setup = race_seat_setup(car->slot);   /* a remote seat's own parts (race_seats.h) */
+
+            if (setup != NULL) {
+                car->tune_type = setup->tune;
+                car->category = setup->engine;
+                car->traction_type = setup->tires;
+                car->mass_type = setup->frame;
+                car->body_type = setup->paint;
+            }
+        }
         set_options(car, rec, slot);
     } else if (car->s7CA != 0) {
         car->car_type = slot->model;

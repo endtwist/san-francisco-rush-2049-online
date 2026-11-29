@@ -32,7 +32,7 @@ static void team_color(s32 row)
 {
     s32 v = ARRAY_AT(ARRAY_AT(places, results.record_kind).slot, row);
 
-    COLOR(v == -1 ? 1u : ARRAY_AT(player_text_colors, v));
+    COLOR(v == -1 ? 1u : (u32)race_seat_text_colour(v));
 }
 
 s32 pp_postrace_screen_draw(Blit *blit)

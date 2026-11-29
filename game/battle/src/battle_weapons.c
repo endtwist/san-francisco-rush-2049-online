@@ -22,6 +22,7 @@
  * floats written out.
  */
 #include "battle.h"
+#include "race/race_seats.h"
 
 #define HOST_POOL(p) ((HostPool *)&(p))
 
@@ -576,7 +577,7 @@ void battle_smoke_trails(void)
         }
         if (!(flags & 0x2000u))
             p->flags = flags | 0x2000u;
-        if (num_humans < 3)
+        if (race_local_humans() < 3)   /* the trail density of the views on this machine (race_seats.h) */
             p->life = 0.0333333f;
         else
             p->life = 0.1f;
@@ -612,7 +613,7 @@ void battle_smoke_trails(void)
             }
             s->color = battle_color_word(ARRAY_AT(battle_ovl_trail_colour, row).r, ARRAY_AT(battle_ovl_trail_colour, row).g,
                                          ARRAY_AT(battle_ovl_trail_colour, row).b, ARRAY_AT(battle_ovl_trail_colour, row).a);
-            if (!(num_humans < 3))
+            if (!(race_local_humans() < 3))
                 s->life = s->life * 0.5f;
             if (p->flags & 8u)
                 s->fade = 0.0f;

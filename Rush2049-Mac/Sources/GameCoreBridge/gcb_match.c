@@ -75,6 +75,7 @@ static void direct_start_set(const GcbMatchConfig *c)
         match_start.seat[s].car = c->seat_car[s].car;
         match_start.seat[s].paint = c->seat_car[s].paint;
         match_start.seat[s].team = c->seat_car[s].team;
+        memcpy(match_start.seat[s].name, c->seat_car[s].name, sizeof match_start.seat[s].name - 1);
     }
     match_start.valid = 1;
 }
@@ -92,7 +93,7 @@ int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, con
     if (config->direct) {
         direct_start_set(config);
     } else {
-        if (config->cars > 0) gcb_set_seat_match(config->cars, config->humans, config->local_views);
+        if (config->cars > 0) gcb_set_seat_match(config->cars, config->humans, config->local_views, 0);
         gcb_boot_quickstart_players(config->venue, config->car, config->players);
         gcb_set_match_seed(config->seed);
         gcb_set_match_laps(config->laps);

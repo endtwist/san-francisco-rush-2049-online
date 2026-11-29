@@ -9,8 +9,8 @@
 /* The online match's start is the direct start (gcb.h GcbMatchConfig.direct, game/race/match_start.h) for every mode:
  *   the human seats in seat order are the players 0, 1, ...: player h plays on port h (0..3 the controllers, 4..15 the seat pads) with the
  *   seat's car and colour (OnlineSeat.colour: the paint of the car's three paint slots; -1 the car's own);
- *   race and circuit: the AI seats are the drones (cars = humans + AI seats, at most 16); battle and stunt have no drones and at most four
- *   humans (the original's tables of those modes hold four players);
+ *   race and circuit: the AI seats are the drones (cars = humans + AI seats, at most 16); battle and stunt have no drones (up to 16
+ *   humans: lane seats16's tables);
  *   battle: OnlineMatch.teams 0: every player on a team of his own (players 0..3); 1: two teams, the seats alternating; the win rule
  *   is points when points is set, else minutes;
  *   circuit: OnlineMatch.track is the circuit (0-3), its first race;
@@ -29,6 +29,7 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
         out->seat_car[humans].car = seat->car >= 0 && seat->car <= 12 ? seat->car : 2;
         out->seat_car[humans].paint = seat->colour >= 0 ? seat->colour : -1;
         out->seat_car[humans].team = m->teams ? humans % 2 : humans % 4;
+        memcpy(out->seat_car[humans].name, seat->name, sizeof out->seat_car[humans].name - 1);
         humans++;
     }
     if (humans < 1) return -1;
@@ -57,7 +58,7 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
         out->cars = humans + ai > GCB_MATCH_SEATS ? GCB_MATCH_SEATS : humans + ai;
         break;
     case ONLINE_MODE_BATTLE:
-        if (m->track < 0 || m->track > 7 || humans < 2 || humans > 4) return -1;
+        if (m->track < 0 || m->track > 7 || humans < 2) return -1;
         out->mode = GCB_MODE_BATTLE;
         out->venue = 6 + m->track;
         out->cars = humans;
@@ -67,7 +68,7 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
         out->minutes = m->minutes;
         break;
     case ONLINE_MODE_STUNT:
-        if (m->track < 0 || m->track > 3 || humans > 4) return -1;
+        if (m->track < 0 || m->track > 3) return -1;
         out->mode = GCB_MODE_STUNT;
         out->venue = 14 + m->track;
         out->cars = humans;

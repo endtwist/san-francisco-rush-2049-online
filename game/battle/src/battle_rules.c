@@ -10,11 +10,12 @@
  * Native: the matrix is score_grid (s8 [scorer][victim]) of native/types.h.
  */
 #include "battle.h"
+#include "race/race_seats.h"
 
 /* score[(s8)a][(s8)b] += c (byte add, wraps). Callers: the damage on a kill, the hit event, the scoreboard. */
 void battle_score_add(s32 a, s32 b, s32 c)
 {
-    s8 *cell = &ARRAY_AT(score_grid, (s8)a * 4 + (s8)b);
+    s8 *cell = battle_score_cell((s8)a, (s8)b);   /* 4 x 4, or 16 x 16 in a larger match (race_seats.h) */
 
     *cell = (s8)(*cell + c);
 }

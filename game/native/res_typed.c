@@ -340,15 +340,11 @@ static int heap_holds(const void *p)
 {
     unsigned i;
     const Heap *h;
-    const HeapRecordEntry *r;
 
     for (i = 0; (h = heap_nth(i)) != NULL; i++)
         if ((const u8 *)p >= h->arena && (const u8 *)p < h->arena + heap_end_pos(h))
             return 1;
-    for (i = 0; (r = heap_record_nth(i)) != NULL; i++)
-        if ((const u8 *)p >= (const u8 *)r->host && (const u8 *)p < (const u8 *)r->host + (size_t)(r->count ? r->count : 1) * layout_structs[r->sid].native_size)
-            return 1;
-    return 0;
+    return heap_record_containing(p) != NULL;   /* a record's native bytes (heap.c's index) */
 }
 
 int gfx_origin_of(const void *p, u32 *word)

@@ -131,6 +131,32 @@ static void seat_commit(s32 s)
     }
 }
 
+/* seat s's setup (race_seats.h): what the car select's rows of its player hold for its car, its name */
+static void seat_setup_commit(s32 s)
+{
+    SeatSetup *setup = &seat_setup[s];
+    s32 row = s < ORIGINAL_PORTS ? s : 0;
+    s32 car = clamp(match_start.seat[s].car, 0, CARS - 1);
+    s32 o = CARS * row + car;
+
+    memset(setup, 0, sizeof *setup);
+    setup->model = (s8)car;
+    setup->transmission = (s8)players[row].active;
+    setup->tune = ARRAY_AT(car_trans.current, o);
+    setup->engine = ARRAY_AT(car_engine.current, o);
+    setup->tires = ARRAY_AT(car_tire.current, o);
+    setup->frame = ARRAY_AT(car_frame.current, o);
+    setup->paint = ARRAY_AT(car_tex_index, OPTION_CURRENT + o);
+    setup->wing = ARRAY_AT(car_param_idx.v, OPTION_CURRENT + o);
+    setup->wheel_front = ARRAY_AT(wheel_scale_front, OPTION_CURRENT + o);
+    setup->wheel_rear = ARRAY_AT(wheel_scale_rear, OPTION_CURRENT + o);
+    if (match_start.seat[s].name[0] != 0)
+        memcpy(setup->name, match_start.seat[s].name, SEAT_NAME_LEN - 1);
+    else
+        memcpy(setup->name, players[row].profile->slot->name, SEAT_NAME_LEN - 1);
+    setup->set = 1;
+}
+
 int match_start_take(void)
 {
     const MatchStart *m = &match_start;
@@ -144,9 +170,9 @@ int match_start_take(void)
     /* the cars of a race (drones included): up to the original's six by its own DRONES option (race_options), more as a seat match;
      * battle, stunt and obstacle have the humans only, by the original's rule */
     cars = m->game_mode == MATCH_GAME_RACE || m->game_mode == MATCH_GAME_CIRCUIT ? clamp(m->cars, humans, RACE_SEATS) : humans;
-    seat_match.cars = cars > ORIGINAL_RACE_CARS ? cars : 0;
-    seat_match.humans = humans;
-    seat_match.local = m->local_views;
+    seat_match.cars = 0;   /* the menus' commit below runs by the original's rules: the seat match is set after it */
+    seat_match.humans = 0;
+    seat_match.local = 0;
     match_race_load.seed = m->seed;   /* the game's generator: the match's seed, at the race load */
     match_race_load.laps = 0;
     match_race_load.pending = 1;
@@ -176,9 +202,14 @@ int match_start_take(void)
         fe_car_parts_from_profile(p);
         fe_car_gearbox_from_profile(p);
     }
-    for (p = 0; p < humans; p++)
+    for (p = 0; p < humans; p++) {
         seat_commit(p);
+        seat_setup_commit(p);
+    }
     pp_controls_map_apply(0);
+    seat_match.cars = cars > ORIGINAL_RACE_CARS ? cars : 0;   /* the race load's seats (race_seats.h) */
+    seat_match.humans = humans;
+    seat_match.local = m->local_views;
     pp_set_next_game_state(STATE_RACE_LOAD);
     return 1;
 }

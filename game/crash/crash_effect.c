@@ -21,6 +21,7 @@
  */
 #include <stddef.h>
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 #include "native/bits.h"
 #include "native/pool.h"
 #include "native/loaders/nl_objs.h"
@@ -115,7 +116,7 @@ static void flag_toggle(s32 slot, u32 bit, EffectEntity *ent)
 /* the byte of the per-slot colour-choice table (13 bytes per slot from the second row of car_param_idx) */
 static s32 color_choice(s32 slot, u32 car_type)
 {
-    return ARRAY_AT(car_param_idx.v, 13u + (u32)slot * 13u + car_type);
+    return race_seat_wing(slot, (s32)car_type);   /* the slot's row; a remote seat's own (race_seats.h) */
 }
 
 void crash_effect_spawn(s32 slot_w, u32 type, s32 alt, const f32 *vec)
