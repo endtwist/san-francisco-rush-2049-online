@@ -47,7 +47,8 @@ What the build does differently from the native builds, and why:
   (`src/web_main.c`, `src/web_match.c`).
   (Emscripten 7.0.0 marks `MEMORY64=2` as deprecated.)
 - The flags are the same semantic flags as the native builds: `-O2 -fwrapv -ffp-contract=off -fno-strict-aliasing`, from
-  game/'s own Makefiles.
+  game/'s own Makefiles. The links run at `-O3` (`WEB_LINK_OPT`), so binaryen optimizes the module after Asyncify's
+  instrumentation; the per-field state hashes are the same at `-O0` and `-O3`.
 - **`-sMALLOC=none`.** malloc is the game's program heap (`game/native/program_heap.c`): a sim zone for the game, with a
   view zone above it for the renderer and the mixer. The page itself is a view pass throughout. The bridge's machine scope
   (`gcb_set_machine_scope`) puts the game's own allocations in the sim zone.
@@ -151,7 +152,14 @@ stream and keep the same state hashes.
 
 **Costs that shaped it.** Snapshots keep every 5th tick, four of them (20 ticks back); a rollback between kept ticks goes back to
 the newest kept one and runs the canonical ticks between again. Of the ticks of one host frame, only the last two record a frame for
-the renderer (`gcb_set_frame_recording`): recording a frame costs about 10 ms in the browser, a tick without it about 1.6 ms.
+the renderer (`gcb_set_frame_recording`).
+
+**The frame.** The web build has one thread, so it builds each frame where the game starts its gfx task, in one pass over the live
+state (`gcb_hle_set_build_on_record`; the native hosts record the pages there, then probe and build on another thread). Decoded
+textures are kept across frames (`RdlParams.tex_cache`, game/render/rdl_tmem.c: keyed by the TMEM bytes and loads a tile samples,
+compared in full; a race frame finds about 290 of its textures there and decodes about 30), and the page source indexes the state by
+page for the pass (`gfx_page_index_begin`, game/native/page.c), so a page read walks only what reaches that page. The game starts a gfx
+task every other field; the game's field itself costs about 0.6 ms (Node).
 
 **End to end** (local only):
 
@@ -160,6 +168,7 @@ web/build.sh app                                                              # 
 web/serve.py &
 (cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 npm run dev) &
 node web/test/online_e2e.mjs --pages 2 --out /tmp/online-e2e/run            # --delay 40 --jitter 30 --loss 0 --laps 1
+# --gl metal: on the GPU (ANGLE/Metal) instead of SwiftShader; the report has startTimeline, zoneSamples and frame work percentiles
 ```
 
 Each page is its own browser context. The pages drive the ONLINE screens with keys (NAME, CREATE ROOM or BROWSE ROOMS, READY,
@@ -178,5 +187,8 @@ starts at 128 MB of linear memory instead of 525 MB.
 | | |
 |---|---|
 | race.txt, 2400 fields, no drawing | native 1.0 s; Wasm in Node 1.5 s, including about 0.15 s of startup |
-| Asyncify | instruments 6,305 functions (every function from which an indirect call or an os* call can reach a fiber switch). The match module is 6.09 MB with it and 3.02 MB without (gzip: 2.35 MB / 0.85 MB) |
-| browser module | rush2049.wasm 7.2 MB (2.8 MB gzip), rush2049.js 0.5 MB, rush2049.data 21.8 MB (the resources) |
+| Asyncify | Asyncify's own scan instruments about 2,260 functions of the app (every function from which an indirect call can reach a fiber switch). A sound narrower scan (indirect calls only to the table's functions of the same Wasm type) still keeps 2,183 of 3,652, and the frame time did not change, so the build keeps Asyncify's scan |
+| browser module | rush2049.wasm 4.9 MB (1.5 MB gzip) at -O3, rush2049.js 0.5 MB, rush2049.data 21.8 MB (the resources); match module 3.6 MB |
+| frame time, single-player race (`web/test/frame_time.mjs`, ANGLE on Metal, M3 Max) | per display frame (60 Hz): mean 3.6 ms, p50 5.0-5.1, p95 6.8-7.1, p99 8.7-9.0, headless and headed (was mean 41.9, p95 59: the one-pass build, the texture cache, the page index, the -O3 link) |
+| frame work with rollback (`web/test/online_e2e.mjs --gl metal`: every page on this one Mac, 40 + 0..30 ms link) | step + draw per display frame, p50 / p95 / p99: 2 pages host 7.3 / 16.3 / 19.8 ms, client 1.3 / 24.3 / 28.3; 4 pages host 8.3 / 17.8 / 21.3, clients p95 24.5-24.8. A client's heavy frames re-simulate up to 10 ticks after a stall and catch up up to 16 ticks in one step; its CPU profile has the snapshot page compare (`wasm-game-timeline.ts`, the whole state at every kept tick) as the largest item |
+| SwiftShader | the e2e tests' software GL: a page draws no frame for about 11 s after the match's tick 0 (the GPU process, not the page's step or draw: `report.startTimeline` of `web/test/online_e2e.mjs`). On ANGLE/Metal (`--gl metal`) there is no such gap |
