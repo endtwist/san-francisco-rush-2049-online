@@ -442,11 +442,11 @@ static void out(const char *fmt, ...)
 }
 
 
-/* the 16-seat check (--seats): one line with the race's cars, "SEATS name field=.. cars=.. humans=.. views=.. car=slot:kind:laps:place:locked:distance:clock ..."
+/* the 16-seat check (--seats): one line with the race's cars, "SEATS name field=.. cars=.. humans=.. views=.. car=slot:kind:laps:place:locked:distance:clock:x:z ..."
  * (kind 1 drone, 2 human), every 600 fields and at the end */
 static void seats_report(u32 field)
 {
-    char line[2048];
+    char line[4096];
     int n = snprintf(line, sizeof line, "SEATS %s field=%u mode=%d cars=%d humans=%d views=%d", g_name, field, (int)game_mode, (int)num_cars,
                      (int)num_humans, (int)nplayers);
     n += snprintf(line + n, sizeof line - n, " ai=%d:", (int)ai_count);
@@ -454,8 +454,8 @@ static void seats_report(u32 field)
     for (int i = 0; i < num_cars && i < RACE_SEATS && n < (int)sizeof line - 64; i++) {
         const Car *car = &cars[i];
         const CarData *rec = &game_car[car->slot];
-        n += snprintf(line + n, sizeof line - n, " %d:%d:%d:%d:%d:%.0f:%.0f", car->slot, cars[car->slot].kind, cars[car->slot].laps, rec->place,
-                      rec->place_locked, rec->distance, cars[car->slot].clock);
+        n += snprintf(line + n, sizeof line - n, " %d:%d:%d:%d:%d:%.0f:%.0f:%.0f:%.0f", car->slot, cars[car->slot].kind, cars[car->slot].laps,
+                      rec->place, rec->place_locked, rec->distance, cars[car->slot].clock, rec->pos[0], rec->pos[2]);
     }
     out("%s\n", line);
 }

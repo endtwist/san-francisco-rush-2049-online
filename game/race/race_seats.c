@@ -55,6 +55,11 @@ s32 race_local_views(s32 humans)
     return humans;
 }
 
+s32 race_local_humans(void)
+{
+    return race_local_views(num_humans);
+}
+
 #define CAR_PARTICLES 4   /* the records of a car's explosion pool (car_particles_<k>) */
 
 static CarSlot car_slots_seats[SEAT_ROWS][CAR_SLOT_COUNT];
@@ -147,6 +152,11 @@ static const s16 ai_schedule_seats[AI_ROWS_SEATS][AI_ROW_COLUMNS] = {
     { 3, 3, 3, 3, 3, -1, -1 },     /* 15 */
     { 3, 3, 3, 3, 2, 2, -1 },      /* 16 */
 };
+
+s32 ai_schedule_multi_human_rows(void)
+{
+    return race_car_limit() > ORIGINAL_RACE_CARS ? 0 : AI_ROWS_ORIGINAL;
+}
 
 s16 ai_schedule_entry(s32 row, s32 col)
 {

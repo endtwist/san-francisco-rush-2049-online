@@ -84,6 +84,13 @@ static void player_level_set(Car *car, CarData *rec, PlayerRec *pl)
     ARRAY_AT(paks, pl->port).request = (s8)level;
 }
 
+/* the rumble request of a player's controller goes off; a seat pad (a remote player's, race_seats.h) has no accessory here */
+static void rumble_request_clear(const PlayerRec *pl)
+{
+    if (pl->port < ORIGINAL_PORTS)
+        ARRAY_AT(paks, pl->port).request = 0;
+}
+
 void pp_update_model(s32 index)
 {
     s32 i = (s32)(index);
@@ -98,9 +105,11 @@ void pp_update_model(s32 index)
         car->selected = 0;
         car->magvel = 0.0f;
         if (pl != NULL) {
-            if (track_state_block.sched_row >= 7)
-                track_state_block.sched_row = (s16)(track_state_block.sched_row - 7);
-            ARRAY_AT(paks, pl->port).request = 0;
+            s32 multi = ai_schedule_multi_human_rows();   /* 7, or 0 in a larger match (race_seats.h) */
+
+            if (multi > 0 && track_state_block.sched_row >= multi)
+                track_state_block.sched_row = (s16)(track_state_block.sched_row - multi);
+            rumble_request_clear(pl);
             return;
         }
         {
@@ -132,7 +141,7 @@ void pp_update_model(s32 index)
     if (car->respawn >= 0) {
         update_resurrecting_car(car);
         if (pl != NULL && (gstate & 4194304))
-            ARRAY_AT(paks, pl->port).request = 0;
+            rumble_request_clear(pl);
         race_car_snapshot(i, f32_bits(car->clock));
     } else if (car->selected != 0) {
         if (pl != NULL) {

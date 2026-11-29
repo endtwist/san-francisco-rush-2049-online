@@ -8,6 +8,7 @@
  * ROM: 0x800DEC8C (236 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/layout.h"
 #include "native/none.h"
 #include "audio/snd_listener.h"
@@ -18,7 +19,7 @@ void pp_snd_listener_vectors_set(f32 (*node_vectors)[3], const f32 *a, const f32
 void pp_snd_listeners_update(void)
 {
     s32 i;
-    for (i = 0; i < num_humans; i++) {
+    for (i = 0; i < race_local_humans(); i++) {   /* the listeners of the views on this machine (race_seats.h) */
         if (!snd_listener_is_none(ARRAY_AT(players, i).listener)) {
             ListenerNode *node = ARRAY_AT(players, i).listener;
             u8 model = ARRAY_AT(players, i).car_slot;

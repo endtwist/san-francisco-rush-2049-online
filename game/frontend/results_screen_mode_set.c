@@ -9,6 +9,7 @@
  * ROM: 0x800F1210 (1816 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/array_idx.h"
 #include "native/lang_table.h"
 #include "native/mutexes.h"
@@ -42,7 +43,7 @@ static void player_boxes_make(void)
 {
     s32 i;
 
-    for (i = 0; i < num_humans; i++) {
+    for (i = 0; i < race_local_humans(); i++) {   /* the panels of the players on this machine (race_seats.h) */
         UiBox **handle = &results_boxes[array_idx(i, 4)].handle;
         const ResultsBox *rect;
 
@@ -80,7 +81,7 @@ void pp_results_screen_mode_set(s32 mode)
     switch (cur) {                                   /* tear down the old mode */
     case 1:
     case 3:
-        for (i = 0; i < num_humans; i++)
+        for (i = 0; i < race_local_humans(); i++)
             box_clear(&results_boxes[array_idx(i, 4)].handle);
         break;
     case 2:

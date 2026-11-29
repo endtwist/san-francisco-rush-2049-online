@@ -45,6 +45,9 @@ void race_seat_humans_apply(void);
 s32 race_seat_setup_player(s32 player);
 /* the views on this machine for h humans in the sim: seat_match.local when it is set (at most h), else h */
 s32 race_local_views(s32 humans);
+/* the humans of the race whose players are on this machine (profiles, unlocks, results panels): race_local_views(num_humans), every human in
+ * the original. The local players are the first ones (players 0 .. local - 1). */
+s32 race_local_humans(void);
 
 /* Start grid rows (car->camera, the row of grid_ofs respawn.c's first placement adds to the place on the path). The original's 12 rows are the race
  * grid of places 0 .. 5 and the arena rows of slots 0 .. 5 (+6). The seats past 6 get rows of their own past the 12, new content (labelled in
@@ -59,6 +62,10 @@ const struct grid_ofs_t *grid_row(s32 row);
  * original's ai_schedule has rows 0 .. 6 (at most 3 a tick: 3, 2+2, 3+2, 3+3); rows of 7 .. 16 AI cars, in a match of more than six
  * cars, are new content following that rule (the original's table has more rows; a race of six cars reads them as before). */
 s16 ai_schedule_entry(s32 row, s32 col);
+/* The rows the original adds to the AI count when two or more humans drive on this machine (rows 7 .. 11: at most two AI cars a tick, for the
+ * split screen's frame time): 7. A match of more than six cars keeps the rows of the AI count (0 .. 16) whatever its human count: its humans are
+ * remote ones with no view here, and rows 7 .. 16 are the AI counts of the larger match. */
+s32 ai_schedule_multi_human_rows(void);
 
 /* the per-car rows the model keeps as six separate roots (car_slots_<k>: 21 scene-node slots, car_particles_<k>: 4 explosion particles): the
  * rows of cars 6 .. 15, host-only seats (registered in the seat word space, layout.h seat_run_add, on first use) */
