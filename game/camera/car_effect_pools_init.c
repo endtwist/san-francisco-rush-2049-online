@@ -7,6 +7,7 @@
  * ROM: 0x800AF51C (196 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 
 Xform *pp_xform_alloc(void);   /* render/xform_alloc.c */
 
@@ -16,7 +17,7 @@ void car_effect_pools_init(void)
 
     for (i = 0; i < 50; i++)
         blast_effect_nodes[i].node = pp_xform_alloc();   /* an element of xform_pool */
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < race_car_slots(); i++) {
         car_effect_recs[i].handle = -1;
         car_particle_pools[i].handle_4 = -1;
         car_particle_pools[i].explosion_node = -1;

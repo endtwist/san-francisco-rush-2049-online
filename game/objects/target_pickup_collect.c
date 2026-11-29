@@ -10,6 +10,7 @@
  */
 #include "native/array_idx.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 void scene_node_hide(s32 node, s32 mode, u32 views);
 u32 track_coin_collected_of_player(s32 index, s32 bit);   /* track/track_coin_collected.c */
 void pp_track_coin_mark_collected(s32 index, s32 bit);   /* math/track_coin_mark_collected.c */
@@ -24,8 +25,8 @@ void pp_target_pickup_collect(Target *t)
 
     t->flags = (u8)(t->flags & 0xFB);
     data = t->data;
-    if (game_car[array_idx(slot, 6)].view_slot >= 0 && track_coin_collected_of_player((s32)slot, (s32)data->coin) == 0) {
-        s32 bit = 1 << (game_car[array_idx(t->slot, 6)].view_slot & 31);
+    if (game_car[array_idx(slot, RACE_SEATS)].view_slot >= 0 && track_coin_collected_of_player((s32)slot, (s32)data->coin) == 0) {
+        s32 bit = 1 << (game_car[array_idx(t->slot, RACE_SEATS)].view_slot & 31);
 
         pp_track_coin_mark_collected((s32)t->slot, (s32)data->coin);
         scene_node_hide((u32)t->node, 1, (u32)bit);

@@ -297,3 +297,25 @@ void machine_snapshot_ring_ops(GcbSnapshotOps *ops, int depth)
     ops->restore = ring_restore;
     ops->hash = ring_hash;
 }
+
+/* debugging: the bytes the sim hash covers, written to `path` as records "address (8 bytes), length (8 bytes), bytes": two processes'
+ * dumps compared show the state that depends on the process (addresses of host memory) */
+int machine_sim_dump(const char *path)
+{
+    if (!layout) machine_snapshot_setup();
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    Range *pieces = layout->scratch;
+    int n = zone_ranges(pieces, 0, MAX_RANGES, 1, NULL, NULL);
+    for (int pass = 0; pass < 2; pass++) {
+        const Range *list = pass == 0 ? layout->statics : pieces;
+        int count = pass == 0 ? layout->nstatics : n;
+        for (int i = 0; i < count; i++) {
+            uint64_t head[2] = { (uint64_t)(uintptr_t)list[i].p, (uint64_t)list[i].n };
+            fwrite(head, sizeof head, 1, f);
+            fwrite(list[i].p, 1, list[i].n, f);
+        }
+    }
+    fclose(f);
+    return 0;
+}

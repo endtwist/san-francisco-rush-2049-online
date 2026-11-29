@@ -16,6 +16,7 @@
 #include "native/array_idx.h"
 #include "physics/car_spark.h"
 #include "render/car_native.h"
+#include "race/race_seats.h"
 
 void scene_node_show(s32 node, s32 mode, u32 views);
 void scene_node_hide(s32 node, s32 mode, u32 views);
@@ -73,7 +74,7 @@ static void node_orient_place(s32 node, f32 x, f32 y, f32 z, f32 nx, f32 ny, f32
 /* places the model at the car's position along (dx, dy, dz) and scales it by speed / 100 below a speed of 100 */
 static void spark_place(const CarSlot *slot, f32 dx, f32 dy, f32 dz)
 {
-    s32 car = (s32)array_idx(slot->index, 6);
+    s32 car = (s32)array_idx(slot->index, RACE_SEATS);
     s16 t;
     Xform *m;
 

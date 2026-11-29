@@ -15,7 +15,10 @@
  *              the final state.
  *
  *   rollback_test RESOURCES [--venue V] [--car C] [--players 1|2] [--seed S] [--start-after N] [--fields N] [--delay D]
- *                 [--force-every K] [--force-depth N] [--view] [--hash-out FILE]
+ *                 [--force-every K] [--force-depth N] [--view] [--hash-out FILE] [--cars N --humans H] [--local-seats S,S..]
+ *   --cars/--humans  a 16-seat match (lane seats16: gcb_set_seat_match): N cars, H human seats, one local view; every human seat's pad
+ *                is scripted (ports 0..H-1)
+ *   --local-seats    instead of one remote seat per peer run: for each listed seat, a peer that has every other seat remote and late
  *   --view       the renderer feed and the mixer run as in the app (frames recorded, audio mixed) in the reference and in "now" fields
  *   --hash-out   writes "field hash" per reference field
  *   --diagnose   runs the first field twice from the start snapshot (the second time with the view off when RB_DIAG_RESIM is set) and prints
@@ -46,6 +49,8 @@ typedef struct Options {
     int start_after, fields, delay, force_every, force_depth, view;
     const char *hash_out;
     int diagnose;                                 /* --diagnose: one field twice from the start snapshot, the differing bytes on stderr */
+    int cars, humans;                             /* --cars / --humans: a 16-seat match (gcb_set_seat_match; one local view, the rest remote) */
+    char local_seats[64];                         /* --local-seats S,S..: peers that have every other seat remote */
 } Options;
 
 /* the test's own state lives outside the zones and the data sections: a restore never touches it */
@@ -156,15 +161,25 @@ static void peer_field(long f, const Pad *pads)
     T->hash_at[f] = sim_hash();
 }
 
-/* the pads a peer uses for field f when the remote seat's inputs up to `known` have arrived */
-static void peer_pads(long f, int remote, long known, Pad *pads)
+/* the pads a peer uses for field f when the remote seats' inputs up to `known` have arrived (remote: a bit per seat) */
+static void peer_pads(long f, uint32_t remote, long known, Pad *pads)
 {
-    for (int s = 0; s < T->opt.players; s++) pads[s] = input_for(s, f);
-    if (f > known) pads[remote] = input_for(remote, known > T->start ? known : T->start);   /* the newest known input predicts it */
+    for (int s = 0; s < T->opt.players; s++) {
+        pads[s] = input_for(s, f);
+        if (f > known && (remote >> s & 1)) pads[s] = input_for(s, known > T->start ? known : T->start);   /* the newest known input predicts it */
+    }
+}
+
+/* a remote seat's input of field `known`, now arrived, differs from what the peer used */
+static int mispredicted(uint32_t remote, long known)
+{
+    for (int s = 0; s < T->opt.players; s++)
+        if ((remote >> s & 1) && !pad_equal(input_for(s, known), T->predicted[known][s])) return 1;
+    return 0;
 }
 
 /* re-simulates [from, to) from the ring's snapshot of from - 1, the view off */
-static int peer_rewind(long from, long to, int remote, long known, long *rolled_fields)
+static int peer_rewind(long from, long to, uint32_t remote, long known, long *rolled_fields)
 {
     if (to - from >= RING - 1) { fprintf(stderr, "rollback_test: a rollback of %ld fields is deeper than the ring\n", to - from); return -1; }
     restore(T->ring[(from - 1) % RING]);
@@ -193,8 +208,8 @@ static void peer_check(long f, int *bad, long *first_bad)
     }
 }
 
-/* The peer whose remote seat is `remote`: returns the number of fields whose final state differs from the reference (-1: test error). */
-static int peer_run(int remote, long *rollbacks, long *rolled_fields, long *forced)
+/* The peer whose remote seats are the bits of `remote`: returns the number of fields whose final state differs from the reference (-1: test error). */
+static int peer_run(uint32_t remote, long *rollbacks, long *rolled_fields, long *forced)
 {
     const Options *o = &T->opt;
     long end = T->start + o->fields;
@@ -208,7 +223,7 @@ static int peer_run(int remote, long *rollbacks, long *rolled_fields, long *forc
         long known = now - o->delay;                /* the remote input of field `known` arrives at `now` */
         long sim_to = now <= end ? now : end + 1;   /* the fields simulated so far: [start, sim_to) */
         long rewind_to = -1;
-        if (known > T->start && known < sim_to && !pad_equal(input_for(remote, known), T->predicted[known][remote])) rewind_to = known;
+        if (known > T->start && known < sim_to && mispredicted(remote, known)) rewind_to = known;
         if (rewind_to < 0 && now <= end && o->force_every > 0 && (now - T->start) % o->force_every == 0 && now - o->force_depth > T->start) {
             rewind_to = now - o->force_depth;       /* a forced rollback: the same inputs, the state must come out the same */
             (*forced)++;
@@ -225,7 +240,7 @@ static int peer_run(int remote, long *rollbacks, long *rolled_fields, long *forc
             if (known >= now) peer_check(now, &bad, &first_bad);   /* no delay */
         }
     }
-    if (bad) fprintf(stderr, "rollback_test: remote seat %d: %d fields differ from the reference, the first at field %ld\n", remote, bad, first_bad);
+    if (bad) fprintf(stderr, "rollback_test: remote seats %04x: %d fields differ from the reference, the first at field %ld\n", remote, bad, first_bad);
     return bad;
 }
 
@@ -251,10 +266,14 @@ static int parse(int argc, char **argv, Options *o)
         else if (!strcmp(a, "--force-every")) o->force_every = atoi(v);
         else if (!strcmp(a, "--force-depth")) o->force_depth = atoi(v);
         else if (!strcmp(a, "--hash-out")) o->hash_out = v;
+        else if (!strcmp(a, "--cars")) o->cars = atoi(v);
+        else if (!strcmp(a, "--humans")) o->humans = atoi(v);
+        else if (!strcmp(a, "--local-seats")) snprintf(o->local_seats, sizeof o->local_seats, "%s", v);
         else return -1;
         i++;
     }
     if (o->venue >= 6 && o->venue <= 13) o->players = 2;   /* battle is always two players (the quick start's battle path) */
+    if (o->humans > 0) o->players = o->humans;              /* a seat match: every human seat has a pad (ports 0..15) */
     if (o->players < 1 || o->players > MAX_SEATS || o->fields < 1 || o->fields >= MAX_FIELDS - 1 || o->delay < 0 || o->delay >= RING - 1) return -1;
     if (o->force_depth >= RING - 1) return -1;
     return 0;
@@ -279,7 +298,8 @@ int main(int argc, char **argv)
     }
     if (gcb_resources_init(o->resources) < 0) { fprintf(stderr, "rollback_test: no resources in %s\n", o->resources); return 2; }
     gcb_pak_setup(NULL);
-    gcb_boot_quickstart_players(o->venue, o->car, o->players);
+    if (o->cars > 0) gcb_set_seat_match(o->cars, o->humans, 1);   /* one view on this machine; the other humans are remote cars */
+    gcb_boot_quickstart_players(o->venue, o->car, o->humans > 0 ? 1 : o->players);
     gcb_set_match_seed(o->seed);
     if (gcb_boot_start(o->resources) != 0) { fprintf(stderr, "rollback_test: boot failed\n"); return 1; }
 
@@ -342,14 +362,29 @@ int main(int argc, char **argv)
     long ticks_ref = T->ticks; double tick_ms_ref = T->tick_ms_total;
 
     int failures = 0;
-    for (int remote = 0; remote < o->players; remote++) {
+    /* the peer runs: each seat remote alone, or (--local-seats) for each listed seat a peer that has every other seat remote */
+    uint32_t runs[MAX_SEATS];
+    int nruns = 0;
+    if (o->local_seats[0]) {
+        uint32_t all = o->players >= 32 ? 0xFFFFFFFFu : (1u << o->players) - 1;
+        for (const char *c = o->local_seats; *c && nruns < MAX_SEATS;) {
+            int seat = atoi(c);
+            if (seat >= 0 && seat < o->players) runs[nruns++] = all & ~(1u << seat);
+            while (*c && *c != ',') c++;
+            if (*c == ',') c++;
+        }
+    } else {
+        for (int seat = 0; seat < o->players; seat++) runs[nruns++] = 1u << seat;
+    }
+    for (int run = 0; run < nruns; run++) {
+        uint32_t remote = runs[run];
         long rollbacks, rolled, forced;
         GcbViewCounts before;
         gcb_view_counts(&before);
         int bad = peer_run(remote, &rollbacks, &rolled, &forced);
         GcbViewCounts after;
         gcb_view_counts(&after);
-        printf("ROLLBACK remote_seat=%d delay=%d rollbacks=%ld forced=%ld resimulated_fields=%ld | view: frames_recorded=%ld frames_skipped=%ld "
+        printf("ROLLBACK remote_seats=%04x delay=%d rollbacks=%ld forced=%ld resimulated_fields=%ld | view: frames_recorded=%ld frames_skipped=%ld "
                "audio_mixed=%ld audio_skipped=%ld | mismatches=%d %s\n", remote, o->delay, rollbacks, forced, rolled,
                after.frames_recorded - before.frames_recorded, after.frames_skipped - before.frames_skipped,
                after.audio_mixed - before.audio_mixed, after.audio_skipped - before.audio_skipped, bad, bad == 0 ? "ok" : "FAIL");

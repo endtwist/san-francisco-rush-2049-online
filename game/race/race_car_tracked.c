@@ -22,6 +22,7 @@
 #include "native/layout.h"
 #include "physics/venue_native.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 
 s32 race_car_tracked(s32 slot);
 
@@ -67,7 +68,7 @@ s32 race_car_tracked(s32 slot)
     CarData *rec;
     Car *car;
 
-    if (s == 6 || s == 7)
+    if ((s == 6 || s == 7) && race_car_limit() <= ORIGINAL_RACE_CARS)   /* in a match of more cars, slots 6 and 7 are cars (race_seats.h) */
         return tracked_past_tables(s);
     rec = &ARRAY_AT(game_car, s);
     car = &ARRAY_AT(cars, s);

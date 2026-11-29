@@ -19,6 +19,7 @@
 #include "native/array_bounds.h"
 #include "native/ptr_placeholders.h"
 #include "render/car_native.h"
+#include "race/race_seats.h"
 
 /* the handle a failed allocation leaves in the record (the original stored the wrapped index of a null polygon record) */
 #define FAILED_PRIMITIVE_HANDLE 7673
@@ -52,13 +53,13 @@ void car_models_quads_create(void)
     CarSlot *main_slot;
 
     _Static_assert(sizeof(QuadCorner) == sizeof(Vec3), "the corner table is an array of Vec3");
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < race_car_slots(); i++) {
         if (ARRAY_AT(cars, i).in_game) {
             pp_car_model_build(i, 15, 1);
             car_scene_slots_init(i);
         }
     }
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < race_car_slots(); i++) {
         u32 colour_word;
 
         if (!ARRAY_AT(cars, i).in_game)

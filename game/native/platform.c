@@ -61,6 +61,7 @@ typedef struct HostT {
     Fiber fiber;
     unsigned char *stack;                       /* [stack, stack + FIBER_STACK_BYTES), made on the first launch and kept */
     int launched;
+    const char *stack_mark;                     /* the host's record only: an address on the host's stack, taken in kernel_run */
 } HostT;
 #else
 typedef struct HostT {
@@ -84,7 +85,6 @@ static void stack_record(HostT *h);
 static HostT g_host_pool[MAX_THREADS];
 static int g_host_pool_used;
 static OSThread *g_host_yielder;                /* the thread that gave the processor to the host (kernel_host_yield) */
-static const char *g_host_stack_mark;           /* an address on the host's stack, taken in kernel_run (kernel_on_stack) */
 #else
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 #define kernel_lock() pthread_mutex_lock(&g_mu)
@@ -961,7 +961,7 @@ int kernel_run(void)
     dispatch(n);
 #if PLATFORM_FIBERS
     char mark;
-    g_host_stack_mark = &mark;
+    g_main_host.stack_mark = &mark;   /* host state: in the host record, which snapshots leave out */
     hand_over(&g_main, n);              /* back here at kernel_halt or at the first kernel_host_yield */
 #else
     while (!g_halted) pthread_cond_wait(&g_done_cv, &g_mu);
@@ -1062,7 +1062,8 @@ static int on_host_stack(const HostT *h, const void *p)
 static int on_own_stack(const void *p)
 {
     if (g_cur && g_cur != &g_main && g_cur->host && on_host_stack((const HostT *)g_cur->host, p)) return 1;
-    return g_host_stack_mark && (const char *)p <= g_host_stack_mark + 4096 && (const char *)p > g_host_stack_mark - (8 << 20);
+    const char *mark = g_main_host.stack_mark;
+    return mark && (const char *)p <= mark + 4096 && (const char *)p > mark - (8 << 20);
 }
 #else
 static int on_thread_stack(pthread_t th, const void *p)

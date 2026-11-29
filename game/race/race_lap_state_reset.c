@@ -11,6 +11,7 @@
  */
 #include "native/array_idx.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 
 void race_lap_state_reset(void);
 
@@ -20,7 +21,7 @@ void race_lap_state_reset(void)
     s32 j;
 
     for (i = 0; i < num_humans; i++) {
-        lap_index[ARRAY_IDX(i, 4)] = 0;
+        lap_index[ARRAY_IDX(i, RACE_SEATS)] = 0;
         best_lap[ARRAY_IDX(i, 1013)] = 5999.999f;
     }
     for (i = 0; i < 3; i++) {

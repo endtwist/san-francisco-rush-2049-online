@@ -21,6 +21,17 @@ void gcb_online_use_demo(void);
  * Returns 0, or -1 when the URL is not a plain http://host:port URL or the build has no bridge. */
 int  gcb_online_use_lobby(const char *base_url, const char *player_name);
 
+/* ---- the match (gcb_online_match.c) ----
+ * gcb_online_match_install: the screens' countdown end (boot_online_match_start) keeps the match request; gcb_online_match_pending
+ * hands it to the host once (1), which starts the match instance between fields: gcb_match_config_from_online (0, or -1 for a match
+ * the quick start cannot build: CIRCUIT, more than two humans in a race until the 16-seat start) and gcb_match_begin. After the race:
+ * gcb_match_results (the places in finishing order, times in ms, -1 for a car that did not finish) and gcb_online_match_done, which
+ * posts ONLINE_ACT_MATCH_DONE and leaves the results for the screens' host to publish (gcb_online_results_take; the lobby bridge does). */
+void gcb_online_match_install(void);
+int  gcb_online_match_pending(OnlineMatch *out);
+int  gcb_online_results_take(OnlineResults *out);
+void gcb_online_match_done(const OnlineResults *results);
+
 #ifdef __cplusplus
 }
 #endif

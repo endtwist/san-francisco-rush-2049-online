@@ -17,6 +17,7 @@
 #include "native/types.h"
 #include "native/array_bounds.h"
 #include "render/car_native.h"   /* car_slot_table: the 21 scene-node slots of a car record */
+#include "race/race_seats.h"
 
 void pp_race_record_init(Car *car, CarData *rec);
 void car_slots_clear(s32 car);
@@ -105,7 +106,7 @@ static void init_slot(s32 i)
     rec->saved_render_state = 2;
     rec->view_slot = -1;
     rec->render_state = rec->saved_render_state;
-    grid = slot->kind == KIND_LOCAL ? 6 - i : i - num_humans + 1;
+    grid = slot->kind == KIND_LOCAL ? race_car_limit() - i : i - num_humans + 1;   /* the humans behind the drones: 6, or the match's cars (race_seats.h) */
     rec->distance = (f32)-grid;
     car->done_b = 1;
     car->done_a = 1;
@@ -133,7 +134,7 @@ static void init_slot(s32 i)
     rec->place = (s8)slot->start_place;
     car->kind = (s8)(slot->kind < KIND_LOCAL ? OWNER_AI : OWNER_INPUT);
     if (car->kind == OWNER_INPUT) {
-        s32 pad = pad_kind(i);
+        s32 pad = pad_kind(race_seat_setup_player(i));   /* a remote human past the four: player 0's (race_seats.h) */
 
         rec->pl_input = &ARRAY_AT(players, i);
         if (pad == PAD_KIND_A) {
@@ -145,7 +146,7 @@ static void init_slot(s32 i)
         }
     }
     if (rec->pl_input != NULL) {
-        s32 row = car->slot + 1;
+        s32 row = race_seat_setup_player(car->slot) + 1;
 
         car->car_type = slot->model;
         car->transmission_type = (s8)rec->pl_input->active;

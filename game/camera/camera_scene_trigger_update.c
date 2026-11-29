@@ -11,11 +11,12 @@
 #include "native/types.h"
 #include "native/level_obj.h"
 #include "camera_native.h"
+#include "race/race_seats.h"
 
 s32 camera_scene_trigger_update(AnimObj *cam, s16 player, s32 arg2, s32 arg3)
 {
     s32 idx = player;
-    const Car *car = &cars[array_idx(idx, 6)];
+    const Car *car = &cars[array_idx(idx, RACE_SEATS)];
     AnimScene *sc;
     s32 id;
     u16 f0, f1, f2, f3;

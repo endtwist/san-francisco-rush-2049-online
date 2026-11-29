@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['test/**/*.test.ts'],
+    exclude: ['test/native/**', 'node_modules/**'], // the native end to end: npm run test:native
     environment: 'node',
     testTimeout: 60_000,
     // The functions pick the in-memory store when these are unset; make sure a developer's shell

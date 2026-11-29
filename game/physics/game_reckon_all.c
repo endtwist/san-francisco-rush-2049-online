@@ -8,6 +8,7 @@
  * ROM: 0x800D4EF4
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 
 _Static_assert(offsetof(Car, UV_22) - offsetof(Car, UV_00) == 8 * sizeof(f32), "Car.UV is one 3x3 matrix");
 _Static_assert(offsetof(Car, reckon_UV_22) - offsetof(Car, reckon_UV_00) == 8 * sizeof(f32), "Car.reckon_UV is one 3x3 matrix");
@@ -23,7 +24,7 @@ void game_reckon_all(f32 time)
     f32 deltime;
     f32 vec[3];
 
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < race_car_slots(); i++) {
         Car *m = &cars[i];
 
         if (m->in_game && game_car[i].pl_excluded < 2) {

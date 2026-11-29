@@ -400,6 +400,10 @@ u32 n64_map(const void *p)
     /* a record over a heap payload that is no longer the active view of its bytes (heap_view made a view of another type over them: the level
      * objects' ctrl words name 24-byte motion records that import as 72-byte AnimCtl views, each deactivating its neighbours): the original's address
      * of the bytes it names */
+    {   /* a host-only seat of the online version's 16 seats (layout.h): its seat word */
+        u32 a;
+        if (seat_origin(p, &a)) return a;
+    }
     if (heap_is_place(p)) return heap_payload_origin(p);
     {   /* a member of an overrun view (game/native/overrun.h): the element an index past its array names, e.g. a returned view_projections[idx] */
         u32 a;

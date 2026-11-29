@@ -49,6 +49,7 @@ static void bridge_pump(void *user)
         bridge_next_refresh = bridge_frames + BRIDGE_REFRESH_FRAMES;
         changed = 1;
     }
+    if (gcb_online_results_take(&bridge.state.results)) changed = 1;   /* the race's own results (gcb_online_match_done) */
     if (changed) {
         online_link_publish(&bridge.state);
         bridge_log();

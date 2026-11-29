@@ -28,6 +28,7 @@
  *
  */
 #include "race.h"
+#include "race/race_seats.h"
 #include "native/types.h"
 #include "native/array_bounds.h"
 
@@ -37,7 +38,7 @@ RaceHooks race_hooks;
 void race_passed_checkpoint(Car *car, f32 t);
 void pp_race_record_init(Car *car, CarData *rec);
 
-#define CARS 6                  /* car records and slots of a race */
+#define CARS RACE_SEATS          /* car records and slots of a race: 6 in the original, the seats of the online version (race_seats.h) */
 #define KIND_LOCAL_HUMAN 6      /* SlotStatus.kind of a local player's slot */
 #define OWNER_INPUT 2           /* Car.kind of a car driven from an input struct */
 #define GAME_MODE_NO_RACE 1     /* game mode with no race logic */
@@ -189,7 +190,7 @@ void race_finish_place(s32 slot, f32 t)
         ARRAY_AT(list, k) = s;
         cc = &ARRAY_AT(cars, s);                    /* car indexed by slot */
         ARRAY_AT(times, k) = r->fintime;
-        if (cc->kind == OWNER_INPUT) {
+        if (cc->kind == OWNER_INPUT || race_seat_autopilot(s)) {   /* a human seat the AI drives finishes as a human (race_seats.h) */
             if (game_mode != GAME_MODE_REPLAY || cc == &cars[0])
                 fincount++;
         }
@@ -202,7 +203,7 @@ void race_finish_place(s32 slot, f32 t)
         }
     }
 
-    if (ARRAY_AT(cars, slot).kind == OWNER_INPUT) {
+    if (ARRAY_AT(cars, slot).kind == OWNER_INPUT || race_seat_autopilot(slot)) {
         if (fincount == num_humans ||
             (game_mode == GAME_MODE_REPLAY && fincount == 1)) {
             if (race_over_b == 0) {

@@ -31,7 +31,10 @@ int  gcb_init(void);
 /* Controller port p (0..3): raw OSContPad button word (N64 bits: A 0x8000,
  * B 0x4000, Z 0x2000, START 0x1000, DU..DR 0x0800..0x0100, L 0x20, R 0x10,
  * CU..CR 0x08..0x01) and stick bytes (-80..80 typical). Read by the game at its next pad read. */
+/* the pad of port 0..15 for the next fields: 0..3 the console's controllers, 4..15 the online version's seat pads (a remote player's pad per
+ * field; a seat port is connected from its first gcb_set_pad until gcb_clear_pad) */
 void gcb_set_pad(int port, uint16_t buttons, int8_t sx, int8_t sy);
+void gcb_clear_pad(int port);
 
 /* HOST dev switch "AI off": car updates of cars that are not human are skipped while it is off (default on). */
 void gcb_set_ai_enabled(int on);
@@ -155,6 +158,10 @@ void gcb_boot_quickstart_players(int venue, int car, int players);
 int  gcb_boot_quickstart_end_field(void);   /* the field after the quick start's last press (-1 before the presses are built, field 400) */
 /* the match's random seed: written into the game's generator at the first pad read after the quick start (the same field on every peer) */
 void gcb_set_match_seed(uint32_t seed);
+void gcb_set_match_laps(int laps);   /* the match's laps, written at the same field as the seed (0: the game's own setting) */
+/* the 16-seat match (lane seats16, game/race/race_seats.h): cars in the race, human seats (local or remote: a remote human's pad is port
+ * = its player index, 4..15 the seat pads), views on this machine; before the race loads (0, 0, 0: the original's rules) */
+void gcb_set_seat_match(int cars, int humans, int local);
 int  gcb_boot_start(const char *resources_dir);
 int  gcb_booted(void);
 long gcb_boot_tick(void);
@@ -216,6 +223,9 @@ typedef struct {
     uint32_t seed;                            /* MatchRequest.seed */
     int32_t start_after;                      /* fields after the quick start's last press before tick 0 (60) */
     int32_t hash_interval;                    /* 30 */
+    int32_t laps;                             /* a race's laps (0: the game's own setting) */
+    int32_t cars, humans, local_views;        /* the 16-seat match (gcb_set_seat_match; all 0: the quick start's players only) */
+    int32_t seat_port[GCB_MATCH_SEATS];       /* 1 + the controller port of seat s; 0: none (all 0: seat s plays on port s) */
 } GcbMatchConfig;
 int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1 */
 long gcb_match_simulated_tick(void);
@@ -225,6 +235,10 @@ int  gcb_match_state_hash(long tick, uint64_t *out);      /* 1 when the hash aft
 int  gcb_match_reset_to_start(void);
 int  gcb_match_over(void);                                /* 1 once every human seat's car finished */
 long gcb_match_start_field(void);                         /* the field of tick -1 */
+int  gcb_player_car_of(int port);                         /* the car of the local player on controller port `port` */
+/* the online match from the ONLINE screens' request (gcb_online.h "the match"; gcb_online_match.c) */
+int  gcb_match_config_from_online(const OnlineMatch *match, GcbMatchConfig *out);
+int  gcb_match_results(const OnlineMatch *match, OnlineResults *out);
 /* Optional extra, NOT original behaviour (off by default; ):
  * "Show EXIT GAME" enables the MAIN MENU's hidden row 9 (enable-table byte
  * 0x803B65E4+9 = 1 in every load of the front-end image) and reports the game's

@@ -90,6 +90,18 @@ static void pif_run(void)
     g_pif[63] = 0;
 }
 
+/* the online version's seat pads (NEW, boot.h): ports past the console's four have no joybus channel; the host's pad hook gives them */
+int boot_os_seat_pad(int port, u16 *buttons, s8 *x, s8 *y)
+{
+    int present = 0;
+
+    *buttons = 0;
+    *x = 0;
+    *y = 0;
+    if (port >= 4 && g_cfg && g_cfg->hooks.pad) g_cfg->hooks.pad(g_cfg->hooks.user, port, buttons, x, y, &present);
+    return present;
+}
+
 /* the PIF alone, for tools/gate/pak_selftest.c: run one 64-byte joybus block in place, as an OS_READ of __osSiRawStartDma does
  * after its write */
 void boot_os_pif_exec(u8 *ram64)

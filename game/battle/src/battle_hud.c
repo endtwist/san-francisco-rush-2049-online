@@ -15,6 +15,7 @@
  * typed strings and argument lists; the HUD scripts are the BlitDescriptor tables battle_hud_blits and stunt_hud_blits.
  */
 #include "battle.h"
+#include "race/race_seats.h"
 
 #define HUD_TEXT_BUF_SIZE 32
 
@@ -142,7 +143,7 @@ s32 battle_scoreboard_hud(void)
     pp_text_depth_set(0.0f);
     pp_font_size_set(10);
     pp_text_mode_set(1, 1);
-    for (i = 0; i < num_humans; i++) {
+    for (i = 0; i < race_local_views(num_humans); i++) {   /* the scores of the players with a view here (race_seats.h) */
         s32 x = ARRAY_AT(ARRAY_AT(battle_score_pos, nplayers - 1).x, i);
         s32 y = ARRAY_AT(ARRAY_AT(battle_score_pos, nplayers - 1).y, i);
 

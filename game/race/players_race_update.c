@@ -8,6 +8,7 @@
 #include "native/types.h"
 void car_reckon_snapshot(Car *object);
 #include "race/native_bound.h"
+#include "race/race_seats.h"
 void car_reckon_snapshot(Car *object);
 
 void pp_players_race_update(void);
@@ -16,7 +17,7 @@ void pp_players_race_update(void)
 {
     s32 i;
     for (i = 0; i != 6; i++) {
-        if (cars[nb_idx(i, 6)].in_game != 0 && game_car[i].pl_excluded < 2)
+        if (cars[nb_idx(i, RACE_SEATS)].in_game != 0 && game_car[i].pl_excluded < 2)
             car_reckon_snapshot(&cars[i]);
     }
 }

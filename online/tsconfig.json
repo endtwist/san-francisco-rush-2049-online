@@ -15,5 +15,5 @@
     "verbatimModuleSyntax": true,
     "noEmit": true
   },
-  "include": ["api", "lib", "dev", "test", "vitest.config.ts"]
+  "include": ["api", "lib", "dev", "test", "vitest.config.ts", "vitest.native.config.ts"]
 }

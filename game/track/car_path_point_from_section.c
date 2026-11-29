@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include "native/array_idx.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 
 /* the nine s16 path-point words of a checkpoint record are consecutive */
 _Static_assert(offsetof(Checkpoint, first_point_alt) == offsetof(Checkpoint, first_point) + 2 &&
@@ -22,8 +23,8 @@ void car_path_point_from_section(s16 index);
 
 void car_path_point_from_section(s16 index)
 {
-    CarData *gc = &game_car[ARRAY_IDX(index, 6)];
-    s16 *points = &checkpoints[ARRAY_IDX(cars[ARRAY_IDX(index, 6)].last_cp, 10)].first_point;
+    CarData *gc = &game_car[ARRAY_IDX(index, RACE_SEATS)];
+    s16 *points = &checkpoints[ARRAY_IDX(cars[ARRAY_IDX(index, RACE_SEATS)].last_cp, 10)].first_point;
     s16 slot = (s16)(gc->route >> 16);                          /* the high half of route */
     s16 point = points[ARRAY_IDX(slot, 9)];
 

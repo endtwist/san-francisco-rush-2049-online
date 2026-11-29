@@ -26,7 +26,9 @@ typedef struct {
     /* once per VI retrace (60 Hz field), after the VI manager ran; return
      * nonzero to stop the machine (boot_run returns) */
     int  (*retrace)(void *user, u32 field);
-    /* controller state for port `ch` (0..3) at SI read time: buttons, stick */
+    /* controller state for port `ch` at SI read time: buttons, stick. Ports 0..3 are the console's controllers (the PIF read); ports 4..15
+     * are the online version's seat pads (NEW: a remote player's pad the host hands over per field, read after the PIF read, boot_spine.c),
+     * present only when the host says so */
     void (*pad)(void *user, int ch, u16 *buttons, s8 *x, s8 *y, int *present);
     /* RSP task started (osSpTaskStartGo): type 1 gfx, 2 audio; the task is the scheduler's record (its embedded OSTask has the
      * type, flags, ucode and data pointers) */
@@ -157,4 +159,6 @@ extern int boot_res_overlay;
 long boot_res_consumed(u32 rom);   /* LZSS: compressed bytes the ROM decoder reads (MANIFEST) */
 extern const char *(*boot_res_thread_name)(void);   /* cartridge-log thread names (boot_run sets it) */
 extern u32 boot_res_overlay_rom;
+/* the online version's seat pads (NEW): port 4..15's state from the host's pad hook (0: no pad there) */
+int boot_os_seat_pad(int port, u16 *buttons, s8 *x, s8 *y);
 #endif

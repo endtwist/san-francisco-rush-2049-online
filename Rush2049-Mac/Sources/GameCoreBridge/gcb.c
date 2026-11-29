@@ -6,6 +6,7 @@
 #include "core.h"
 #include "native/layout.h"
 #include "native/app.h"  /* the race and car state as plain values */
+#include "race/race_seats.h"   /* seat_match: the online version's 16 seats */
 #include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
 #include "render/rdl.h"
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
@@ -42,16 +43,26 @@ int gcb_init(void)
 /* ---- input ---------------------------------------------------------------- */
 /* the controller state the host hands to the game's pad read (the layout of OSContPad) */
 typedef struct { u16 button; s8 stick_x; s8 stick_y; u8 errnum; } InContPad;
-static InContPad g_pads[4];
+#define GCB_PAD_PORTS 16   /* the console's four controllers and the online version's seat pads 4..15 (boot.h) */
+static InContPad g_pads[GCB_PAD_PORTS];
+static uint8_t g_pad_present[GCB_PAD_PORTS];   /* seat pads 4..15: set once the host hands a state for the port */
 void gcb_set_pad(int port, uint16_t buttons, int8_t sx, int8_t sy)
 {
-    if (port < 0 || port > 3) return;
+    if (port < 0 || port >= GCB_PAD_PORTS) return;
     g_pads[port].button = buttons; g_pads[port].stick_x = sx; g_pads[port].stick_y = sy; g_pads[port].errnum = 0;
+    g_pad_present[port] = 1;
+}
+void gcb_clear_pad(int port)
+{
+    if (port < 4 || port >= GCB_PAD_PORTS) return;
+    memset(&g_pads[port], 0, sizeof g_pads[port]);
+    g_pad_present[port] = 0;
 }
 
 /* ---- frame ------------------------------------------------------------------ */
 int gcb_num_cars(void) { return app_num_cars(); }
 int gcb_player_car(void) { return app_player_car(); }
+int gcb_player_car_of(int port) { return app_player_car_of(port); }
 
 /* HOST fault guard (dev safety net, not game logic: it must never fire on states the original reaches). A function that dereferences a bad
  * address calls pp_fault(); in the validation build that is a test failure, in the app it would abort the process. The guard sits at the car
@@ -75,7 +86,7 @@ long gcb_ai_skipped(void) { return g_ai_skipped; }
 static void car_update_guard(s32 slot, void (*update)(s32 slot))
 {
     int i = (int)slot;
-    if (i < 0 || i >= 8) { update(slot); return; }
+    if (i < 0 || i >= RACE_SEATS) { update(slot); return; }
     if (!g_ai_enabled && app_car_kind(i) != 2) { g_ai_skipped++; return; }
     static u8 save[APP_CAR_STATE_MAX];
     app_car_state_save(i, save);
@@ -243,9 +254,9 @@ static int bh_retrace(void *u, u32 field)
 static void bh_pad(void *u, int ch, u16 *b, s8 *x, s8 *y, int *present)
 {
     (void)u;
-    *present = 1;
-    if (ch < 0 || ch > 3) return;
-    if (quickstart_pad(ch, b, x, y)) return;
+    if (ch < 0 || ch >= GCB_PAD_PORTS) { *present = 0; return; }
+    *present = ch < 4 ? 1 : g_pad_present[ch];   /* four controllers; a seat pad when the host set one */
+    if (ch < 4 && quickstart_pad(ch, b, x, y)) return;
     *b = g_pads[ch].button; *x = g_pads[ch].stick_x; *y = g_pads[ch].stick_y;
 }
 static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
@@ -472,6 +483,16 @@ static QuickStart g_qs;
 static int g_match_seed_set, g_match_seed_applied;
 static uint32_t g_match_seed;
 void gcb_set_match_seed(uint32_t seed) { g_match_seed = seed; g_match_seed_set = 1; g_match_seed_applied = 0; }
+static int g_match_laps;   /* the match's laps (0: the game's own), written with the seed */
+void gcb_set_match_laps(int laps) { g_match_laps = laps; }
+/* the 16-seat match (race/race_seats.h seat_match): cars in the race, human seats (local or remote), views on this machine; set before
+ * the race loads (0: the original's rules) */
+void gcb_set_seat_match(int cars, int humans, int local)
+{
+    seat_match.cars = cars;
+    seat_match.humans = humans;
+    seat_match.local = local;
+}
 static int g_qs_on;
 typedef struct { u32 f0, f1; u16 b; int pad; } SaPress;
 #define SA_MAXP 512
@@ -566,6 +587,7 @@ static int quickstart_pad(int ch, u16 *b, s8 *x, s8 *y)
         if (g_match_seed_set && !g_match_seed_applied) {   /* the first pad read after the last press: every peer is at the same field */
             g_match_seed_applied = 1;
             app_set_random_seed(g_match_seed);
+            if (g_match_laps > 0) app_set_laps_to_win(g_match_laps);
         }
         return 0;
     }

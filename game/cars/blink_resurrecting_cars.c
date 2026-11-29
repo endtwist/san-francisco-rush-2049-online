@@ -10,13 +10,14 @@
  * ROM: 0x800CFCA8
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 
 void blink_resurrecting_cars(void);
 
 void blink_resurrecting_cars(void)
 {
     s16 i;
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < race_car_slots(); i++) {
         Car *car = &cars[i];
         CarData *gc = &game_car[i];
         f32 elapsed;

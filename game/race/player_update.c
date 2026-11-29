@@ -23,6 +23,7 @@
  */
 #include "native/types.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 
 void CheckCameraView(void);
 void init_view3(CarData *gc);
@@ -197,7 +198,7 @@ void CheckCameraView(void)
     }
 
     blink_resurrecting_cars();
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < race_car_slots(); i++) {
         Car *car = &cars[i];
         CarData *rec = &game_car[i];
         s32 model;

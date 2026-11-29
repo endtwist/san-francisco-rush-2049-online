@@ -13,6 +13,7 @@
  * ROM: 0x800C4F68  car_place_on_path_model
  */
 #include "native/track_b6.h"
+#include "race/race_seats.h"
 void mat3_copy(const f32 *src, f32 *dst);
 f32 pp_vec3_normalize(f32 *v);
 void car_path_point_from_section(s16 index);
@@ -48,7 +49,7 @@ void car_place_on_path(s16 mode, Car *state, s32 callbackFlag)
                 }
             }
             path_nearest_point_set(state, (s16)-1, debug_spawn_section);
-            player = &game_car[array_idx(state->slot, 6)];
+            player = &game_car[array_idx(state->slot, RACE_SEATS)];
             p = route_list_point((s16)((u32)player->route >> 16), (s16)((u32)player->nav_point >> 16));
             position[0] = (f32)p->x;
             position[1] = (f32)p->y;

@@ -11,6 +11,7 @@
  */
 #include "native/types.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 
 void init_view3(CarData *gc);
 void init_steady_move_cam(CarData *car);
@@ -30,6 +31,6 @@ void init_view(void)
         else
             ARRAY_AT(cheat_frame_scale_table, i - 3) = 0.0f;       /* the fourth hold time is the word that starts the car squash table (see above) */
     }
-    for (i = 0; i < 6; i++)
+    for (i = 0; i < race_car_slots(); i++)
         ARRAY_AT(finished, i).controller = 0;
 }

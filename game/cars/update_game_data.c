@@ -18,6 +18,7 @@
 #include "native/track_b5.h"
 #include "native/platform.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 
 OSThread *boot_sim_thread(void);    /* boot/boot_spine.c: the sim thread */
 void wheel_surface_flags_update(s16 index);
@@ -42,8 +43,8 @@ void update_game_data(void)
 
     osStopThread(boot_sim_thread());
     game_reckon_all(race_clock);
-    for (i = 0; i < 6; i++) {
-        Car *m = &ARRAY_AT(cars, i);                 /* the six cars (the table has more elements: they are not cars) */
+    for (i = 0; i < race_car_slots(); i++) {
+        Car *m = &ARRAY_AT(cars, i);                 /* the six cars, or every seat of a larger match (race_seats.h) */
         CarData *gc = &ARRAY_AT(game_car, i);
         const BodyCurve *curve;
         const f32 *force;

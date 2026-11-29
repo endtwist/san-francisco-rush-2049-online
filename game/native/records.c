@@ -93,6 +93,9 @@ void roots_clear_range(u32 lo, u32 hi)
             u32 a = r->n64_base + e * r->n64_stride;
             if (a >= lo && a + w <= hi) memset((u8 *)r->ptr + (size_t)e * r->native_stride, 0, r->native_stride);
         }
+        /* the host-only seats past the original's count are cleared with element 0 (they have no place of their own in the original) */
+        if (r->seats > r->count && r->n64_base >= lo && r->n64_base + w <= hi)
+            memset((u8 *)r->ptr + (size_t)r->count * r->native_stride, 0, (size_t)(r->seats - r->count) * r->native_stride);
     }
 }
 
@@ -431,6 +434,88 @@ static int overrun_view_origin(const void *p, u32 *word);
 
 /* the original's address of a place: a heap place, a place of the layout table, a foreign run, an output block of the frame (gfx_origin_of), a
  * member of an overrun view (overrun.h) */
+/* ------------------------------------------------------------------------------------------------- seats (the online version's 16 seats)
+ * The elements of a grown root past the original's count (LayoutRoot.seats) and the host-only seat runs (seat_run_add: per-car rows the model keeps
+ * as six separate roots, car_slots_<k>) have no N64 home. A pointer to one is a word of the seat word space [SEAT_WORDS, SEAT_WORDS_END), above
+ * the console memory, so a record that holds it (a heap record's bytes, an overrun view) keeps a word that names it again. */
+typedef struct SeatRun { const u8 *host; u32 count, native_stride, n64_stride, word; s32 sid; const char *what; } SeatRun;
+static SeatRun seat_runs[96];
+static u32 seat_nruns, seat_word_next = SEAT_WORDS;
+static int seat_roots_ready;
+
+static void seat_run_push(const void *host, u32 count, s32 sid, u32 native_stride, u32 n64_stride, const char *what)
+{
+    SeatRun *r;
+
+    if (seat_nruns == sizeof seat_runs / sizeof seat_runs[0]) pp_fault("seat_run_add: too many seat runs", seat_nruns);
+    r = &seat_runs[seat_nruns++];
+    r->host = (const u8 *)host;
+    r->count = count;
+    r->sid = sid;
+    r->native_stride = native_stride;
+    r->n64_stride = n64_stride;
+    r->what = what;
+    r->word = seat_word_next;
+    seat_word_next += (count * n64_stride + 15u) & ~15u;
+    if (seat_word_next > SEAT_WORDS_END) pp_fault("seat_run_add: the seat word space is full", seat_word_next);
+}
+
+static void seat_roots_init(void)
+{
+    if (seat_roots_ready) return;
+    seat_roots_ready = 1;
+    for (unsigned i = 0; i < layout_nroots; i++) {
+        const LayoutRoot *r = &layout_roots[i];
+        if (r->seats > r->count)
+            seat_run_push((const u8 *)r->ptr + (size_t)r->count * r->native_stride, r->seats - r->count, r->sid, r->native_stride, r->n64_stride, r->name);
+    }
+}
+
+void seat_run_add(const void *host, u32 count, s32 sid, u32 native_stride, u32 n64_stride, const char *what)
+{
+    seat_roots_init();
+    seat_run_push(host, count, sid, native_stride, n64_stride, what);
+}
+
+int seat_origin(const void *p, u32 *word)
+{
+    seat_roots_init();
+    for (u32 i = 0; i < seat_nruns; i++) {
+        const SeatRun *r = &seat_runs[i];
+        size_t off, idx, rem;
+        u32 o;
+
+        if ((const u8 *)p < r->host || (const u8 *)p >= r->host + (size_t)r->count * r->native_stride) continue;
+        off = (size_t)((const u8 *)p - r->host);
+        idx = off / r->native_stride;
+        rem = off % r->native_stride;
+        o = r->sid >= 0 ? n64_struct_origin_off(&layout_structs[r->sid], rem) : (rem == 0 ? 0 : ~0u);
+        if (o == ~0u) return 0;
+        *word = r->word + (u32)idx * r->n64_stride + o;
+        return 1;
+    }
+    return 0;
+}
+
+void *seat_place(u32 word)
+{
+    seat_roots_init();
+    for (u32 i = 0; i < seat_nruns; i++) {
+        const SeatRun *r = &seat_runs[i];
+        u32 off, idx, rem;
+        char *eh;
+
+        if (word < r->word || word - r->word >= r->count * r->n64_stride) continue;
+        off = word - r->word;
+        idx = off / r->n64_stride;
+        rem = off - idx * r->n64_stride;
+        eh = (char *)r->host + (size_t)idx * r->native_stride;
+        if (r->sid < 0) return rem == 0 ? eh : NULL;
+        return (void *)struct_place(&layout_structs[r->sid], rem, eh);
+    }
+    return NULL;
+}
+
 static int place_origin(const void *p, u32 *word)
 {
     u32 off;
@@ -453,6 +538,7 @@ static int place_origin(const void *p, u32 *word)
         return 1;
     }
     if (gfx_origin_of(p, word)) return 1;
+    if (seat_origin(p, word)) return 1;      /* a host-only seat (the online version's 16 seats) */
     return n64_heap_stale_origin(p, word);   /* a caller's records whose bytes went: the address they had */
 }
 
@@ -620,6 +706,7 @@ static void *place_of_word(u32 v)
     if ((p = root_place(v)) != NULL) return p;
     if (h) return heap_place(h, pos);
     if ((p = gfx_object_at(v)) != NULL) return p;
+    if (v >= SEAT_WORDS && v < SEAT_WORDS_END && (p = seat_place(v)) != NULL) return p;
     return (void *)token_of(v);
 }
 
@@ -1402,11 +1489,14 @@ static void *overrun_element(u32 at, const ArrayElem *ep, unsigned line)
     return overrun_view(at, &e);
 }
 
+void (*overrun_note_hook)(const void *first, u32 array_origin, u32 index, unsigned line);
+
 void *overrun_at(const void *first, size_t elem_size, u32 index, unsigned line)
 {
     ArrayElem e;
 
     if (!array_elem_of(first, elem_size, &e)) pp_fault("native array index out of range", line);
+    if (overrun_note_hook) overrun_note_hook(first, e.origin, index, line);
     return overrun_element(e.origin + index * e.stride, &e, line);   /* the original's 32-bit address arithmetic */
 }
 
@@ -1443,5 +1533,6 @@ void *overrun_row(const void *row0, const void *row1, size_t row_size, u32 index
     ArrayElem e, e1;
 
     if (!array_elem_of(row0, row_size, &e) || !array_elem_of(row1, row_size, &e1)) pp_fault("native array index out of range", line);
+    if (overrun_note_hook) overrun_note_hook(row0, e.origin, index, line);
     return overrun_element(e.origin + index * (e1.origin - e.origin), &e, line);
 }

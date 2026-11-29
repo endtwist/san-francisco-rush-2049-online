@@ -10,6 +10,7 @@
  */
 #include "native/types.h"
 #include "native/track_b6.h"
+#include "race/race_seats.h"
 s16 path_point_next(s16 point, s16 path);
 void car_route_marker_init(const Car *car, s16 point);
 
@@ -19,7 +20,7 @@ void path_nearest_point_set(Car *state, s16 selector, s16 point);
 /* the path (route set) of the car's slot: the halfword at the start of its route word */
 static s16 car_path(const Car *state)
 {
-    return (s16)(game_car[array_idx(state->slot, 6)].route >> 16);
+    return (s16)(game_car[array_idx(state->slot, RACE_SEATS)].route >> 16);
 }
 
 /* the point indices [start, stop) of the car's path that are searched: from the first point of the checkpoint last_cp up to the

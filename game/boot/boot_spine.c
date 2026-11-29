@@ -45,6 +45,7 @@
 #include "native/array_idx.h"
 #include "native/mutex_ids.h"
 #include "native/data_section.h"
+#include "race/race_seats.h"
 
 void pp_res_models_mirror_apply(s32 index);
 void pp_pak_insert_poll(void);
@@ -494,6 +495,41 @@ static void controller_status_store(const OSContStatus *status)
     }
 }
 
+/* NEW (the online version's 16 seats, race/race_seats.h): the pad records of ports 4..15 from the host's seat pads, filled as the console's
+ * ports are (connected, the remapped button bits, the sticks, the trailing bytes cleared). A port the host gives no pad is disconnected. */
+static void seat_pads_read(void)
+{
+    int port;
+
+    for (port = CONT_PORTS; port < RACE_SEATS; port++) {
+        PadState *record = &pads[port];
+        u16 buttons;
+        s8 x, y;
+        int bit;
+
+        record->connected = (u8)(boot_os_seat_pad(port, &buttons, &x, &y) != 0);
+        if (pad_calib[port].x == 0) {   /* a seat pad connected from its first read: the stick range a disconnected pad starts with (pad_process) */
+            pad_calib[port].x = 70;
+            pad_calib[port].y = 70;
+        }
+        if (record->connected == 0) {
+            buttons = 0;
+            x = 0;
+            y = 0;
+        }
+        record->buttons = 0;
+        for (bit = 0; bit < PAD_BUTTON_BITS; bit++)
+            if (remap[bit].hw_button_mask & buttons)
+                record->buttons |= 1u << bit;
+        record->sx = (u8)x;
+        record->sy = y;
+        record->unused_a = 0;
+        record->unused_b = 0;
+        record->throttle = 0;
+        record->brake = 0;
+    }
+}
+
 s32 bsp_pad_read(void)
 {
     OSMesg message = NULL;
@@ -555,6 +591,7 @@ s32 bsp_pad_read(void)
         record->throttle = 0;
         record->brake = 0;
     }
+    seat_pads_read();
     pp_pad_process();
     return 1;
 }

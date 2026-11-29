@@ -1,0 +1,16 @@
+# fields 2400
+# circuit (16-seat check, run with --seats 16 --autopilot 1): race.txt with 3 x D-pad down on SELECT MODE (SINGLE RACE, PRACTICE, GHOST RACE,
+# CIRCUIT) before A, then A through the circuit's screens to the race load.
+300 1000 0 0 6
+360 1000 0 0 6
+420 8000 0 0 6
+480 8000 0 0 6
+500 0400 0 0 6
+515 0400 0 0 6
+530 0400 0 0 6
+560 8000 0 0 6
+620 8000 0 0 6
+680 8000 0 0 6
+740 8000 0 0 6
+800 8000 0 0 6
+860 8000 0 0 6
