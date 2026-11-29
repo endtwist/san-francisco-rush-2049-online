@@ -4,7 +4,8 @@
 //
 // Settings: the other hosts' environment variables, from the URL query. ?RUSH_VENUE=track1&RUSH_CAR=2 is the developer quick
 // start, ?RUSH_SHOT=120:attract.png captures display frame 120 (the PNG is offered for download; window.rushShots lists them),
-// ?RUSH_FIXEDSTEP=1 runs one field per display frame, ?RUSH_WINDOW_SIZE=1500x940 sets the drawing size. No query: the game's own
+// ?RUSH_FIXEDSTEP=1 runs one field per display frame, ?RUSH_WINDOW_SIZE=1500x940 sets the drawing size,
+// ?RUSH_BOOT_SCRIPT_LINES=300 1000 0 0 6 presses START at field 300 (a pad script, lines separated by ';'). No query: the game's own
 // power-on boot.
 'use strict';
 
@@ -125,6 +126,11 @@
     preRun: [function () {
       ENV.RUSH_RESOURCES = '/res';
       for (const k in settings) ENV[k] = settings[k];
+      // RUSH_BOOT_SCRIPT_LINES: a pad script (tools/playable/scripts format, lines separated by ';') for unattended runs
+      if (settings.RUSH_BOOT_SCRIPT_LINES) {
+        FS.writeFile('/boot_script.txt', settings.RUSH_BOOT_SCRIPT_LINES.split(';').join('\n') + '\n');
+        ENV.RUSH_BOOT_SCRIPT = '/boot_script.txt';
+      }
       FS.mkdir('/shots');
       FS.mkdir('/pak');
       FS.mount(IDBFS, {}, '/pak');
