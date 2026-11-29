@@ -24,6 +24,7 @@
  *   --view-seat  the seat this machine watches (gcb_set_view_seat): two runs on different seats must hash alike (run them without ASLR)
  *   --view-state-out DIR / --view-state-in DIR   the view state before every reference field, written / put in from another run
  *                (view_state_swap: the simulation never reads it)
+ *   --scramble-handles random   the sound handles the sim keeps set to random words before every reference field (sound_handles_scramble)
  *   --dump-dir   with --dump-from F: the hashed bytes after reference fields F .. F+3 to DIR/FIELD.bin (rb_snapshot.h machine_sim_dump; two
  *                runs' dumps compared)
  *   --diagnose   runs the first field twice from the start snapshot (the second time with the view off when RB_DIAG_RESIM is set) and prints
@@ -39,6 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <spawn.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -85,6 +87,7 @@ typedef struct Options {
     long dump_from;
     const char *view_state_out;                   /* --view-state-out DIR: the view state (gcb_view_state_regions) before every reference field */
     const char *view_state_in;                    /* --view-state-in DIR: that state, from another run, put in before every reference field */
+    int scramble_handles;                         /* --scramble-handles random: the sound handles the sim keeps set so before every reference field */
     int trace_seat;                               /* --trace-seat S: the seat's car every 60 reference fields (TRACE lines) */
     int direct;                                   /* --direct: the direct start (game/race/match_start.h) instead of the menu presses */
     int mode;                                     /* --mode race|circuit|battle|stunt|obstacle (default: from the venue) */
@@ -105,6 +108,7 @@ typedef struct TestState {
     long saves, restores, hashes, ticks, resim_fields;
     long ticks_highest;                           /* the highest tick a peer run simulated (a step at or below it is a re-simulation) */
     GcbRegion view_state_regions[4096];   /* view_state_swap's list: here, outside the statics the hash covers */
+    uint64_t scramble_state;              /* sound_handles_scramble's generator */
 } TestState;
 static TestState *T;
 
@@ -384,6 +388,7 @@ static int parse(int argc, char **argv, Options *o)
         else if (!strcmp(a, "--dump-from")) o->dump_from = atol(v);
         else if (!strcmp(a, "--view-state-out")) o->view_state_out = v;
         else if (!strcmp(a, "--view-state-in")) o->view_state_in = v;
+        else if (!strcmp(a, "--scramble-handles")) o->scramble_handles = !strcmp(v, "random") ? 2 : -1;
         else if (!strcmp(a, "--mode")) {
             o->mode = !strcmp(v, "circuit") ? GCB_MODE_CIRCUIT : !strcmp(v, "battle") ? GCB_MODE_BATTLE : !strcmp(v, "stunt") ? GCB_MODE_STUNT
                     : !strcmp(v, "obstacle") ? GCB_MODE_OBSTACLE : !strcmp(v, "race") ? GCB_MODE_RACE : -2;
@@ -401,6 +406,7 @@ static int parse(int argc, char **argv, Options *o)
     }
     if (o->venue >= 6 && o->venue <= 13 && !o->direct) o->players = 2;   /* the quick start's battle path is two players */
     if (o->humans > 0) o->players = o->humans;              /* a seat match: every human seat has a pad (ports 0..15) */
+    if (o->scramble_handles < 0) return -1;
     if (o->players < 1 || o->players > MAX_SEATS || o->fields < 1 || o->fields >= MAX_FIELDS - 1 || o->delay < 0 || o->delay >= RING - 1) return -1;
     if (o->force_depth >= RING - 1) return -1;
     return 0;
@@ -414,9 +420,22 @@ static void view_state_swap(const Options *o, long field)
     GcbRegion *regions = T->view_state_regions;
     int n = gcb_view_state_regions(regions, 4096);
     if (n > 4096) { fprintf(stderr, "rollback_test: %d view state regions\n", n); exit(1); }
-    char path[1024];
+    char path[1024], part[1040];
     snprintf(path, sizeof path, "%s/%ld.view", o->view_state_out ? o->view_state_out : o->view_state_in, field);
-    FILE *f = fopen(path, o->view_state_out ? "wb" : "rb");
+    snprintf(part, sizeof part, "%s.part", path);
+    /* the writer renames a finished file into place; the reader waits for it and removes it once read (the two runs go side by side, so the
+     * directory holds a few fields at a time) */
+    FILE *f;
+    if (o->view_state_out) {
+        char behind[1024];   /* at most 32 fields ahead of the reader */
+        snprintf(behind, sizeof behind, "%s/%ld.view", o->view_state_out, field - 32);
+        for (int waited = 0; access(behind, F_OK) == 0 && waited < 120000; waited++) usleep(10000);
+        f = fopen(part, "wb");
+    }
+    else {
+        int waited = 0;
+        while ((f = fopen(path, "rb")) == NULL && waited++ < 120000) usleep(10000);
+    }
     if (!f) { fprintf(stderr, "rollback_test: cannot open %s\n", path); exit(1); }
     for (int i = 0; i < n; i++) {
         uint64_t len = regions[i].n;
@@ -425,6 +444,27 @@ static void view_state_swap(const Options *o, long field)
         if (fread((void *)regions[i].p, 1, regions[i].n, f) != regions[i].n) { fprintf(stderr, "rollback_test: %s short\n", path); exit(1); }
     }
     fclose(f);
+    if (o->view_state_out) rename(part, path);
+    else unlink(path);
+}
+
+/* The stronger check for the sound handles the sim keeps (gcb_view_sound_handle_regions): before every reference field they are set to random
+ * words (--scramble-handles random; a generator of this run, outside the sim): handles of no sound, as a peer whose sounds ended or never
+ * started would hold. (0 is no legal handle: it names the unused node 0, whose voice is NULL. -1 in every field starts every sound again in
+ * every field until the node pool runs out. Neither is a state a peer can be in; the other seat's handles are the swap check's.) The run's sim hashes must equal a plain
+ * run's on the same seat: a simulation decision that read a handle would make them differ. */
+static void sound_handles_scramble(const Options *o, long field)
+{
+    GcbRegion *regions = T->view_state_regions;
+    int n = gcb_view_sound_handle_regions(regions, 4096);
+    if (n > 4096) { fprintf(stderr, "rollback_test: %d handle regions\n", n); exit(1); }
+    for (int i = 0; i < n; i++) {
+        uint8_t *p = (uint8_t *)regions[i].p;
+        for (size_t k = 0; k < regions[i].n; k++) {
+            T->scramble_state = T->scramble_state * 6364136223846793005ull + 1442695040888963407ull + (uint64_t)field;
+            p[k] = (uint8_t)(T->scramble_state >> 56);
+        }
+    }
 }
 
 int main(int argc, char **argv)
@@ -511,6 +551,7 @@ int main(int argc, char **argv)
             view_state_swap(o, T->start + i);
             program_heap_view_leave();
         }
+        if (o->scramble_handles > 0) sound_handles_scramble(o, T->start + i);
         double t0 = now_ms();
         if (match_field(T->start + i, pads, 1) != 0) { fprintf(stderr, "rollback_test: the reference stopped at field %ld\n", T->start + i); return 1; }
         T->tick_ms_total += now_ms() - t0;

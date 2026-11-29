@@ -5,6 +5,7 @@
 #include "gcb.h"
 #include "native/platform.h"
 #include "native/program_heap.h"
+#include "native/view_pass.h"
 
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
@@ -179,6 +180,7 @@ void machine_snapshot_restore(const MachineSnapshot *s)
     for (int i = 0; i < s->nranges; i++) { memcpy(s->ranges[i].p, at, s->ranges[i].n); at += s->ranges[i].n; }
     program_heap_zone_info(PROGRAM_ZONE_SIM, &after);
     if (before.top > after.top) memset(after.top, 0, (size_t)(before.top - after.top));   /* above the top every byte is zero */
+    heap_record_index_drop();   /* the heap's record index is a cache outside the snapshot (native/view_pass.h) */
 }
 
 size_t machine_snapshot_bytes(const MachineSnapshot *s) { return s->bytes; }

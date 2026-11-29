@@ -130,6 +130,11 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
         service_queue_slots_region(SERVICE_QUEUE_DMA, &p, &n);
         add(user, p, n);
         add(user, &hw_dma_queue, sizeof hw_dma_queue);
+        /* the sound side's threads (the DMA list, the audio, the audio interface and the sound command threads): where each stands among the
+         * threads of its priority (kernel_seq_compact) follows the work the listener's sounds gave it */
+        static const ServiceThreadId sound_threads[] = { SERVICE_THREAD_DMA, SERVICE_THREAD_AUDIO, SERVICE_THREAD_AI, SERVICE_THREAD_SND_CMD };
+        for (i = 0; i < sizeof sound_threads / sizeof sound_threads[0]; i++)
+            add(user, &service_thread(sound_threads[i])->seq, sizeof service_thread(sound_threads[i])->seq);
         add(user, hw_dma_queue.msg, hw_dma_queue.msg != NULL ? (size_t)hw_dma_queue.msgCount * sizeof(OSMesg) : 0);
     }
     /* the view's scene nodes (the HUD's icons, render/scene_native.h) */
@@ -156,4 +161,25 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
             add(user, codebook_buffers, (size_t)r->count * CODEBOOK_NODE_BYTES);
         add(user, r->heap->arena + r->pos, r->bytes ? r->bytes : r->stride);
     }
+}
+
+void view_sound_handle_regions(void (*add)(void *user, const void *p, size_t n), void *user)
+{
+    unsigned i;
+
+    add(user, impact_snd_handle, sizeof impact_snd_handle);
+    add(user, horn_handle, sizeof horn_handle);
+    add(user, bog_sound_handle, sizeof bog_sound_handle);
+    for (i = 0; i < sizeof layers / sizeof layers[0]; i++)
+        add(user, layers[i].handle, sizeof layers[i].handle);
+    for (i = 0; i < sizeof car_wheel_layers / sizeof car_wheel_layers[0]; i++)
+        add(user, &car_wheel_layers[i].handle, sizeof car_wheel_layers[i].handle);
+    for (i = 0; i < sizeof car_sound_sets / sizeof car_sound_sets[0]; i++) {
+        add(user, car_sound_sets[i].handle, sizeof car_sound_sets[i].handle);
+        add(user, &car_sound_sets[i].extra_handle, sizeof car_sound_sets[i].extra_handle);
+    }
+    for (i = 0; i < RACE_SEATS; i++)
+        add(user, &cars[i].sound, sizeof cars[i].sound);
+    for (i = 0; i < sizeof level_objects / sizeof level_objects[0]; i++)
+        add(user, &level_objects[i].handle, sizeof level_objects[i].handle);
 }

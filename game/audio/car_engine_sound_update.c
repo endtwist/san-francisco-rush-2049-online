@@ -14,6 +14,10 @@
  * part of the behaviour.
  *
  * ROM: 0x800E0050 (1440 bytes)
+ *
+ * NEW (the online version): whether the extra voice still plays is the sound side's (it follows the listener), which the simulation must not
+ * read. In an online match (view_pass_isolation) the draws are made every countdown frame whatever the voice does, and a voice that still
+ * plays is left alone; every local game keeps the original's condition.
  */
 #include "pp_rt.h"
 #include "native/types.h"
@@ -22,6 +26,7 @@
 #include "native/array_bounds.h"
 #include "audio/snd_layer.h"
 #include <string.h>
+#include "native/view_pass.h"
 void snd_params_set(s32 h, f32 x, f32 y, f32 z, f32 w);
 void snd_volume_set(s32 h, f32 opacity);
 void pp_player_conditional_check(SndLayerRef layer, s32 arg1);
@@ -29,6 +34,12 @@ s32 voice_play_3d(const f32 *pos, u32 a1, f32 volume, f32 a3, f32 x, f32 y, u32 
 void voice_position_set(s32 h, const f32 *p, s32 unused, f32 a, f32 b);
 f32 pp_rand_float_max(f32 max);
 s32 voice_is_playing(s32 h);
+
+/* the extra layer may start a voice: always in a local game (its condition was checked before the draw); online, when the voice is not playing */
+static s32 extra_voice_free(const CarSoundSet *set)
+{
+    return !view_pass_isolation || set->extra_handle == -1 || voice_is_playing(set->extra_handle) == 0;
+}
 
 #define GSTATE_RACE_RUNNING 0x400000u
 
@@ -96,11 +107,14 @@ void car_engine_sound_update(Car *vehicle)
                 if (set->extra_handle != -1)
                     pp_player_conditional_check(snd_layer_extra(set), 1);
             } else if (0.75f < (f32)(s32)countdown_value) {
-                if (set->extra_handle == -1 || voice_is_playing(set->extra_handle) == 0) {
+                if (view_pass_isolation || set->extra_handle == -1 || voice_is_playing(set->extra_handle) == 0) {
                     if (pp_f2i_s32(pp_rand_float_max(5.0f)) == 0) {
-                        set->extra_handle = (s32)voice_play_3d(&c_identity[0].pos_x, 0, 4.0e2f, 0.0f, 1.0f, 0.0f,
-                                                               pp_f2i_s32(pp_rand_float_max(3.0f) + 98.0f), player, 0, 128);
-                        voice_position_set(set->extra_handle, vehicle->RWR, 0, 0.8f, -2.0f);
+                        u32 sound = (u32)pp_f2i_s32(pp_rand_float_max(3.0f) + 98.0f);   /* drawn before the voice starts, as the call's argument */
+
+                        if (extra_voice_free(set)) {
+                            set->extra_handle = (s32)voice_play_3d(&c_identity[0].pos_x, 0, 4.0e2f, 0.0f, 1.0f, 0.0f, sound, player, 0, 128);
+                            voice_position_set(set->extra_handle, vehicle->RWR, 0, 0.8f, -2.0f);
+                        }
                     }
                 }
             }

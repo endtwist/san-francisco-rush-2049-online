@@ -33,7 +33,10 @@ void view_alloc_leave(void);
  * bytes (at most 8) as they are now go back when the pass ends, so the simulation never holds what one machine's camera decided. Outside
  * a view pass with the isolation on (every local game) it does nothing. */
 void view_pass_keep(void *p, size_t n);
-void view_pass_kept_region(const void **p, size_t *n);   /* the kept bytes (empty between passes): a view region */
+void view_pass_kept_region(const void **p, size_t *n);
+/* the heap's record index (heap_record_containing's cache): a view region in an online match, dropped after every restore */
+void heap_record_index_region(const void **p, size_t *n);
+void heap_record_index_drop(void);   /* the kept bytes (empty between passes): a view region */
 
 /* the view cache's state, left out of snapshots and hashes (gcb_view_regions) */
 void heap_view_cache_regions(void (*add)(void *user, const void *p, size_t n), void *user);

@@ -221,6 +221,7 @@ int gcb_match_rollback_to(long tick)
 {
     if (!g_host.active || tick < 0 || tick > g_simulated + 1) return -1;
     if (g_host.ops.restore(g_host.ops.user, tick - 1) != 0) return -1;
+    heap_record_index_drop();   /* a cache of the records that were live (native/view_pass.h) */
     /* g_simulated and g_seat_mode came back with the state; the hashes of the ticks after it are void */
     for (int i = 0; i < HASHES_KEPT; i++) if (g_host.hash_tick[i] >= tick) g_host.hash_tick[i] = -1;
     return 0;
@@ -238,6 +239,7 @@ int gcb_match_state_hash(long tick, uint64_t *out)
 int gcb_match_reset_to_start(void)
 {
     if (!g_host.active || g_host.ops.restore(g_host.ops.user, -1) != 0) return -1;
+    heap_record_index_drop();
     g_host.highest = -1;   /* the fast-forward's fields are "now" fields again */
     for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
     return 0;

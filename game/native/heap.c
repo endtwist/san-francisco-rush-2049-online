@@ -111,8 +111,28 @@ static size_t host_bytes(const HeapRecordEntry *r) { return (size_t)(r->count ? 
  * changed. heap_record_containing answers what a scan of heap_record_nth in order would (the first record whose bytes hold p) without the scan:
  * a native image of a long session (thousands of road polygon views) asked it for every pointer it wrote. */
 typedef struct HostSpan { const u8 *lo, *hi; const u8 *max_hi; unsigned slot; const Rec *rec; } HostSpan;
-static HostSpan *spans;
-static unsigned nspans, spans_cap, spans_generation = ~0u;
+/* NEW (the online version): the index is a cache. Who asks first in a field (a view pass's lookup may) decides when it is rebuilt, so in an
+ * online match its memory is the view zone's and its statics a view region (heap_record_index_region): they stay out of snapshots and the sim
+ * hash, and a restore drops the index (heap_record_index_drop). */
+static struct {
+    HostSpan *spans;
+    unsigned nspans, spans_cap, spans_generation;
+} record_index = { NULL, 0, 0, ~0u };
+#define spans record_index.spans
+#define nspans record_index.nspans
+#define spans_cap record_index.spans_cap
+#define spans_generation record_index.spans_generation
+
+void heap_record_index_region(const void **p, size_t *n)
+{
+    *p = &record_index;
+    *n = sizeof record_index;
+}
+
+void heap_record_index_drop(void)
+{
+    spans_generation = ~0u;
+}
 
 static int span_cmp(const void *a, const void *b)
 {
@@ -124,7 +144,9 @@ static void spans_rebuild(void)
 {
     if (spans_cap < nrecords) {
         spans_cap = nrecords + 256;
+        view_alloc_enter();
         spans = realloc(spans, spans_cap * sizeof *spans);
+        view_alloc_leave();
         if (spans == NULL) pp_fault("heap: out of host memory for the record index", spans_cap);
     }
     nspans = nrecords;

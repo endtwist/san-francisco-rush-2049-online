@@ -18,5 +18,8 @@
 #include <stddef.h>
 
 void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *user);
+/* of those, the sound handles the simulation keeps (the sound driver's node tags, voice handles): the riskiest exclusion, a handle the game might
+ * test; rollback_test --scramble-handles puts other values in them before every field to show that no simulation decision reads one */
+void view_sound_handle_regions(void (*add)(void *user, const void *p, size_t n), void *user);
 
 #endif

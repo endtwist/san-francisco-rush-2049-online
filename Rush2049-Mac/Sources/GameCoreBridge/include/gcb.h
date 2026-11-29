@@ -191,6 +191,7 @@ int  gcb_view_regions(GcbRegion *out, int max);
  * back (it is this machine's own past), but the sim hash peers compare leaves it out. Returns the count (may exceed max); the list changes
  * with the heap's records, so take it at every hash. */
 int  gcb_view_state_regions(GcbRegion *out, int max);
+int  gcb_view_sound_handle_regions(GcbRegion *out, int max);   /* of those, the sound handles the sim keeps (race/view_state.h) */
 void gcb_view_counts(GcbViewCounts *out);
 
 /* ---- the online match: the game side of the protocol's timeline (gcb_match.c; plans/online.md "Rollback in the game", "Match start") ----
