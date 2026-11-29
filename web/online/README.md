@@ -49,3 +49,9 @@ restore / hash of the linear memory ranges the web glue reports, the sim zone la
 `_gcb_match_simulated_tick`, `_gcb_match_over`; and the module imports `env.rush_snapshot_save(tick)`,
 `env.rush_snapshot_restore(tick)` and `env.rush_snapshot_hash(outPtr)`. Tested against a mock module with the same
 semantics (`test/mock-match-module.ts`), including three NetMatch peers with rollbacks.
+
+The module is built with `-sMEMORY64=2`: wasm32 underneath, but its pointer, `size_t` and `long` parameters are i64,
+which JavaScript passes as BigInt. The web host calls lane wasm's u32 wrapper exports under the names above and
+passes every argument as a u32 number. `checkedMatchExports` wraps every call: an export that still takes or
+returns a BigInt throws an `ExportSignatureError` naming it. `test/export-signatures.test.ts` checks this against
+real hand-assembled Wasm modules.

@@ -45,6 +45,60 @@ export interface MatchModuleExports {
   _gcb_match_over(): number;
 }
 
+/** The function exports of MatchModuleExports (everything but memory). */
+export const MATCH_EXPORT_FUNCTIONS = [
+  '_malloc',
+  '_free',
+  '_gcb_web_match_begin',
+  '_gcb_web_snapshot_ranges',
+  '_gcb_match_advance',
+  '_gcb_match_rollback_to',
+  '_gcb_match_state_hash',
+  '_gcb_match_reset_to_start',
+  '_gcb_match_simulated_tick',
+  '_gcb_match_over',
+] as const;
+
+/** An export that takes or returns a 64-bit value (BigInt in JS) where the web host passes u32 numbers. */
+export class ExportSignatureError extends Error {}
+
+/**
+ * The module's exports with every call checked: the game module is built with -sMEMORY64=2 (wasm32 underneath, but
+ * pointer, size_t and long parameters are i64, so BigInt in JS). The web host calls the u32 wrapper exports lane wasm
+ * provides under these names; every argument goes in as a u32 number, and an export that still takes or returns a
+ * BigInt fails loudly here, naming itself, instead of corrupting a pointer.
+ */
+export function checkedMatchExports(raw: MatchModuleExports): MatchModuleExports {
+  if (!(raw.memory instanceof WebAssembly.Memory))
+    throw new ExportSignatureError('the module exports no memory');
+  const checked: Record<string, unknown> = { memory: raw.memory };
+  for (const name of MATCH_EXPORT_FUNCTIONS) {
+    const fn = raw[name] as unknown;
+    if (typeof fn !== 'function') throw new ExportSignatureError(`the module exports no ${name}`);
+    checked[name] = (...args: number[]): number => {
+      let result: unknown;
+      try {
+        result = (fn as (...a: number[]) => unknown).apply(
+          raw,
+          args.map((a) => a >>> 0),
+        );
+      } catch (e) {
+        if (e instanceof TypeError && /bigint/i.test(e.message))
+          throw new ExportSignatureError(
+            `${name} takes a 64-bit (BigInt) argument; the web host needs its u32 wrapper export (${e.message})`,
+          );
+        throw e;
+      }
+      if (typeof result === 'bigint')
+        throw new ExportSignatureError(
+          `${name} returns a 64-bit (BigInt) value; the web host needs its u32 wrapper export`,
+        );
+      return result === undefined ? 0 : (result as number);
+    };
+  }
+  return checked as unknown as MatchModuleExports;
+}
+
 /** The imports the web glue's snapshot ops call (module `env`). */
 export interface SnapshotImports {
   rush_snapshot_save(tick: number): void;
@@ -85,12 +139,10 @@ export class LinearMemorySnapshots {
   restores = 0;
 
   constructor(
-    private readonly exports: Pick<
-      MatchModuleExports,
-      'memory' | '_malloc' | '_free' | '_gcb_web_snapshot_ranges'
-    >,
+    private exports: Pick<MatchModuleExports, 'memory' | '_malloc' | '_free' | '_gcb_web_snapshot_ranges'>,
     ringSize = 64,
   ) {
+    if ('_gcb_match_advance' in exports) this.exports = checkedMatchExports(exports as MatchModuleExports);
     this.ring = new Array<Snapshot | undefined>(ringSize);
   }
 
@@ -174,12 +226,15 @@ export class WasmGameTimeline implements GameTimeline {
   private readonly ticks: number;
   private readonly hashOut: number;
 
+  private readonly exports: MatchModuleExports;
+
   constructor(
-    private readonly exports: MatchModuleExports,
+    exports: MatchModuleExports,
     private readonly localPad: () => PackedInput,
   ) {
-    this.ticks = exports._malloc(TICK_INPUTS.size);
-    this.hashOut = exports._malloc(8);
+    this.exports = checkedMatchExports(exports);
+    this.ticks = this.exports._malloc(TICK_INPUTS.size);
+    this.hashOut = this.exports._malloc(8);
   }
 
   /** The canonical start (tick -1). Call once the module is instantiated with LinearMemorySnapshots' imports. */
@@ -206,7 +261,7 @@ export class WasmGameTimeline implements GameTimeline {
   }
 
   get simulatedTick(): number {
-    return this.exports._gcb_match_simulated_tick();
+    return this.exports._gcb_match_simulated_tick() | 0; // an i32: -1 before tick 0
   }
 
   get over(): boolean {
