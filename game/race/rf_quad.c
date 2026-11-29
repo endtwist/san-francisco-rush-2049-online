@@ -64,6 +64,8 @@ static void car_quad(const CarSlot *task)
 
     if (player_arrows == 0 || (s32)(gstate << 9) >= 0)
         hide = 1;
+    else if (race_view_seat() >= 0 && index == race_view_car(view_index))
+        hide = 1;   /* NEW (online): the car the view watches carries no marker (car_models_quads_create gives it one per view) */
     else if (rec->clear == 0 && car->respawn < 0)
         hide = 0;
     else

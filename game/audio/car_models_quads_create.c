@@ -12,6 +12,9 @@
  * record (-1: all in use).
  *
  * ROM: 0x800B1B48 (992 bytes)
+ *
+ * NEW (the online version): in an online match (view_pass_isolation) a view watches whichever seat its machine plays, which the simulation never
+ * reads, so every car gets the peer record of every view, its own included; rf_quad hides the record of the car the view watches.
  */
 #include "pp_rt.h"
 #include "native/types.h"
@@ -20,6 +23,7 @@
 #include "native/ptr_placeholders.h"
 #include "render/car_native.h"
 #include "race/race_seats.h"
+#include "native/view_pass.h"
 
 /* the handle a failed allocation leaves in the record (the original stored the wrapped index of a null polygon record) */
 #define FAILED_PRIMITIVE_HANDLE 7673
@@ -93,7 +97,7 @@ void car_models_quads_create(void)
         for (j = 0; j < nplayers; j++) {
             CarSlot *slot;
 
-            if (i == j)
+            if (i == j && !view_pass_isolation)   /* NEW (online): every car gets one per view; the view's own car hides it (race/rf_quad.c) */
                 continue;
             slot = &car_slots[11 + peer];
             slot->cb = rf_car_quad_cb;                /* the car quad update of a peer record */
