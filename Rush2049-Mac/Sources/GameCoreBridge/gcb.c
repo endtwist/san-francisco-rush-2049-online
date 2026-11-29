@@ -147,6 +147,7 @@ int gcb_resources_init(const char *dir)
  *            task (type 1) is the frame the HLE renderer shows: the pages it reads are recorded at that moment (the display list is
  *            complete when the scheduler starts the task) and interpreted off-thread. */
 #include "boot/boot.h"
+#include "native/platform.h"   /* kernel_host_yield / kernel_host_resume (fiber mode) */
 #include <pthread.h>
 static int g_boot;
 static pthread_mutex_t g_bm = PTHREAD_MUTEX_INITIALIZER;
@@ -161,9 +162,20 @@ static uint32_t g_boot_task;
 static long g_boot_gfx;
 static char g_boot_dir[1024];
 static int quickstart_pad(int ch, u16 *b, s8 *x, s8 *y);
+#ifndef PLATFORM_FIBERS
+#define PLATFORM_FIBERS 0
+#endif
+/* The boot thread waits for the field's grant. Threaded: on the condition variable gcb_boot_tick signals. Fiber mode (PLATFORM_FIBERS=1,
+ * game/native/fiber.h): the machine runs on the host's own thread, inside gcb_boot_start and gcb_boot_tick; the wait hands the processor
+ * back to the host (kernel_host_yield), and the next grant resumes it (kernel_host_resume). */
 static int bh_retrace(void *u, u32 field)
 {
     (void)u;
+#if PLATFORM_FIBERS
+    g_boot_field_now = field;
+    while (!g_boot_stop && (long)field >= g_boot_granted) kernel_host_yield();
+    return g_boot_stop;
+#endif
     pthread_mutex_lock(&g_bm);
     g_boot_field_now = field;
     pthread_cond_broadcast(&g_bc);   /* gcb_boot_wait_field waits for the field */
@@ -193,10 +205,18 @@ static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
 static void *boot_thread(void *arg)
 {
     (void)arg;
-    BootConfig cfg; memset(&cfg, 0, sizeof cfg);
+#if PLATFORM_FIBERS
+    static BootConfig cfg;   /* the machine keeps reading the hooks after boot_run returned to the host */
+#else
+    BootConfig cfg;
+#endif
+    memset(&cfg, 0, sizeof cfg);
     cfg.resources = g_boot_dir;
     cfg.hooks.retrace = bh_retrace; cfg.hooks.pad = bh_pad; cfg.hooks.sp_task = bh_sp;
     g_boot_rc = boot_run(&cfg);
+#if PLATFORM_FIBERS
+    return NULL;   /* fiber mode: the machine is suspended at its first field wait, not done */
+#endif
     pthread_mutex_lock(&g_bm); g_boot_alive = 0; pthread_mutex_unlock(&g_bm);
     fprintf(stderr, "[gcb boot] boot_run returned %d\n", g_boot_rc);
     return NULL;
@@ -266,6 +286,12 @@ int gcb_boot_start(const char *resources)
     race_load_spin_hook = boot_os_spin;
     snprintf(g_boot_dir, sizeof g_boot_dir, "%s", resources);
     g_boot = 1; g_boot_alive = 1;
+#if PLATFORM_FIBERS
+    boot_thread(NULL);   /* boot_run returns at the first field wait (or when the machine halts or cannot boot) */
+    if (g_boot_rc != 0) { g_boot_alive = 0; return -1; }
+    g_boot_alive = !kernel_halted();
+    return 0;
+#endif
     pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 16u << 20);
     pthread_t t;
     if (pthread_create(&t, &at, boot_thread, NULL) != 0) { g_boot = 0; g_boot_alive = 0; return -1; }
@@ -309,6 +335,13 @@ int gcb_pak_setup(const char *dir)
 }
 long gcb_boot_tick(void)
 {
+#if PLATFORM_FIBERS
+    long granted = ++g_boot_granted;
+    if (g_boot_alive && kernel_host_waiting()) {   /* the machine runs to its next field wait on this thread */
+        if (kernel_host_resume() != 0) g_boot_alive = 0;
+    }
+    return granted;
+#endif
     pthread_mutex_lock(&g_bm);
     long f = ++g_boot_granted;
     pthread_cond_broadcast(&g_bc);
@@ -317,6 +350,10 @@ long gcb_boot_tick(void)
 }
 int gcb_boot_wait_field(long field, int ms)
 {
+#if PLATFORM_FIBERS
+    (void)ms;   /* gcb_boot_tick already ran the machine to the field */
+    return (long)g_boot_field_now >= field;
+#endif
     struct timespec dl;
     clock_gettime(CLOCK_REALTIME, &dl);
     dl.tv_sec += ms / 1000; dl.tv_nsec += (long)(ms % 1000) * 1000000L;
