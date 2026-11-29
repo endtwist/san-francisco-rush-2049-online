@@ -1,0 +1,17 @@
+// web/src/match_exports.js (--post-js) -- the online match's exports under the names web/online's WasmGameTimeline uses
+// (MatchModuleExports), all taking and returning 32-bit numbers. They call the web_* glue of web/src/web_match.c: the module is
+// wasm64 lowered to wasm32, so the C functions themselves would take BigInt pointers, and a call that runs the game switches fibers
+// and returns its result through web_match_result instead of the export's own return value.
+function rushRun(call) { call(); return Module['_web_match_result'](); }
+Module['_malloc'] = (bytes) => Module['_web_malloc'](bytes >>> 0);
+Module['_free'] = (ptr) => Module['_web_free'](ptr >>> 0);
+Module['_gcb_web_match_begin'] = (resources, venue, car, players, seed, startAfter, hashInterval) =>
+  rushRun(() => Module['_web_match_begin'](resources >>> 0, venue, car, players, seed >>> 0, startAfter, hashInterval));
+Module['_gcb_match_advance'] = (tickInputs) => rushRun(() => Module['_web_match_advance'](tickInputs >>> 0));
+Module['_gcb_match_rollback_to'] = (tick) => rushRun(() => Module['_web_match_rollback_to'](tick));
+Module['_gcb_match_reset_to_start'] = () => rushRun(() => Module['_web_match_reset_to_start']());
+Module['_gcb_match_state_hash'] = (tick, out) => Module['_web_match_state_hash'](tick, out >>> 0);
+Module['_gcb_match_simulated_tick'] = () => Module['_web_match_simulated_tick']();
+Module['_gcb_match_over'] = () => Module['_web_match_over']();
+// the linear memory (LinearMemorySnapshots reads and writes it; .buffer is re-read after every call, so growth is seen)
+Module['memory'] = wasmMemory;

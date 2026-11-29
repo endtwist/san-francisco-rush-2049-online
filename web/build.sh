@@ -3,7 +3,8 @@
 #
 #   web/build.sh app        the browser module: game code + bridge (gcb.c) + web host (web/src) -> web/build/rush2049.{js,wasm}
 #   web/build.sh runner     the headless runner (tools/playable/run.c) for Node -> web/build/run_bin.js (+ .wasm)
-#   web/build.sh all        both (default)
+#   web/build.sh match      the online match module for Node, no renderer (web/online's real-module test) -> web/build/rush2049_match.mjs
+#   web/build.sh all        all three (default)
 #   web/build.sh clean ...  drop web/build and the game intermediates first
 #
 # The game code is compiled in place by game/'s own Makefiles, as for the Mac and Windows apps, with the same semantic flags
@@ -33,8 +34,8 @@ what=all
 for a in "$@"; do
   case "$a" in
     clean) rm -rf "$WEB/build" "${GC_BUILD_DIR:-$WEB/$(gc_tree_default .gcbuild)}" "$WEB/$(gc_tree_default .gamecore)";;
-    app|runner|all) what=$a;;
-    *) echo "usage: web/build.sh [clean] [app|runner|all]"; exit 2;;
+    app|runner|match|all) what=$a;;
+    *) echo "usage: web/build.sh [clean] [app|runner|match|all]"; exit 2;;
   esac
 done
 
@@ -92,6 +93,7 @@ build_app() {
   local CFLAGS_APP="-O2 -std=gnu11 -Wall -Wno-unused-function -sUSE_SDL=2 -I$MAC/GameCoreBridge/include -I$WIN -I$GC"
   echo "[web] app: bridge + host"
   $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/gcb.c" -o "$OBJ/gcb.o"
+  $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/gcb_match.c" -o "$OBJ/gcb_match.o"
   $CC -O2 -std=gnu11 -I$GC $PROGRAM_HEAP_FLAGS -c "$PROGRAM_HEAP" -o "$OBJ/program_heap.o"
   # the Windows host's renderer and game session, compiled in place (as Windows compiles gcb.c from the Mac tree); web/src: the rest
   local f
@@ -120,18 +122,43 @@ build_app() {
     --preload "$RES/data@/res/data" --preload "$RES/textures@/res/textures" --preload "$RES/ui@/res/ui" \
     --js-output="$OUT/rush2049.data.js" >/dev/null
   echo "[web] app: link -> build/rush2049.{js,wasm}"
-  local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
+  local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes,$MATCH_EXPORTS"
   # shellcheck disable=SC2086
   $CC -o "$OUT/rush2049.js" "$OBJ"/*.o "$GCLIB" "$ZB/libz.a" ${LINK_COMMON/-sUSE_ZLIB=1/} -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -lidbfs.js -sFORCE_FILESYSTEM=1 \
      -sENVIRONMENT=web -sEXPORTED_FUNCTIONS="$EXPORTS" -sEXPORTED_RUNTIME_METHODS=FS,ENV,UTF8ToString,HEAPF32 \
+     --js-library "$WEB/src/match_library.js" --post-js "$WEB/src/match_exports.js" \
      2>"$OUT/link_app.log" || { cat "$OUT/link_app.log"; exit 1; }
   cp "$WEB/shell/index.html" "$WEB/shell/shell.js" "$WEB/shell/audio-worklet.js" "$OUT/"
   ls -l "$OUT/rush2049.wasm" | awk '{print "[web] app: rush2049.wasm " $5 " bytes"}'
   echo "[web] app: serve with web/serve.py, then open http://localhost:8049/"
 }
 
+# the online match's glue exports (web/src/web_match.c; web/src/match_exports.js publishes them under web/online's names)
+MATCH_EXPORTS="_web_match_result,_web_match_begin,_web_match_advance,_web_match_rollback_to,_web_match_reset_to_start,_web_match_state_hash"
+MATCH_EXPORTS="$MATCH_EXPORTS,_web_match_simulated_tick,_web_match_over,_web_malloc,_web_free,_gcb_web_snapshot_ranges"
+
+build_match() {
+  echo "[web] match: game code + bridge + match glue (no renderer, no SDL) -> build/rush2049_match.mjs"
+  GAMECORE_OUT="$WEB/$(gc_tree_default .gamecore)" JOBS=$J bash "$ROOT/Rush2049-Win/scripts/build_gamecore.sh" >/dev/null
+  local GCLIB="$WEB/$(gc_tree_default .gamecore)/libgamecore_app.a" MAC="$ROOT/Rush2049-Mac/Sources"
+  local OBJ="$GC_BUILD_DIR/web-match"; rm -rf "$OBJ"; mkdir -p "$OBJ"
+  local CFLAGS_GCB="-O2 -std=gnu11 -ffp-contract=off -fwrapv -fno-strict-aliasing -w -I$GC -I$GC/core -I$GC_RT -I$MAC/GameCoreBridge/include"
+  $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/gcb.c" -o "$OBJ/gcb.o"
+  $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/gcb_match.c" -o "$OBJ/gcb_match.o"
+  $CC $CFLAGS_GCB -c "$WEB/src/web_match.c" -o "$OBJ/web_match.o"
+  $CC -O2 -std=gnu11 -I$GC $PROGRAM_HEAP_FLAGS -c "$PROGRAM_HEAP" -o "$OBJ/program_heap.o"
+  $CC -O2 -std=gnu11 -I$GC -c "$GC/native/fiber_emscripten.c" -o "$OBJ/fiber_emscripten.o"
+  # shellcheck disable=SC2086
+  $CC -o "$OUT/rush2049_match.mjs" "$OBJ"/*.o "$GCLIB" "$GC_BUILD_DIR/zlib/libz.a" ${LINK_COMMON/-sUSE_ZLIB=1/} \
+     -sENVIRONMENT=node -sNODERAWFS=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORTED_FUNCTIONS="$MATCH_EXPORTS" \
+     --js-library "$WEB/src/match_library.js" --post-js "$WEB/src/match_exports.js" 2>"$OUT/link_match.log" \
+     || { cat "$OUT/link_match.log"; exit 1; }
+  ls -l "$OUT/rush2049_match.wasm" | awk '{print "[web] match: rush2049_match.wasm " $5 " bytes"}'
+}
+
 case "$what" in
   runner) build_runner;;
   app) build_app;;
-  all) build_runner; build_app;;
+  match) build_match;;
+  all) build_runner; build_app; build_match;;
 esac

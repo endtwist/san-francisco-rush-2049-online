@@ -43,14 +43,52 @@ static void *main_context_buffer(Fiber *f)
     abort();
 }
 
+/* the static Asyncify buffers of adopted contexts: their bytes mean something only while that context is switched out, so a rollback
+ * snapshot taken from the running host leaves them out (web/src/web_match.c) */
+void fiber_emscripten_main_buffers(const void **p, size_t *n);
+void fiber_emscripten_main_buffers(const void **p, size_t *n)
+{
+    *p = main_context_buffers;
+    *n = sizeof main_context_buffers;
+}
+
 void fiber_main_init(Fiber *f, void *buffer, size_t size)
 {
     if (!buffer) { buffer = main_context_buffer(f); size = MAIN_CONTEXT_BUFFER_BYTES; }
     emscripten_fiber_init_from_current_context(record_of(f), buffer, size);
 }
 
+/* every fiber record fiber_create prepared (the game's threads: a fixed set, their records never move) */
+#define MAX_FIBERS 64
+static Fiber *created[MAX_FIBERS];
+static int ncreated;
+
+static void remember(Fiber *f)
+{
+    for (int i = 0; i < ncreated; i++) if (created[i] == f) return;
+    if (ncreated < MAX_FIBERS) created[ncreated++] = f;
+}
+
+/* The dead bytes of every suspended fiber: between the top of its Asyncify buffer's saved frames and its C stack pointer. What lies
+ * there is left over from calls that have returned (a frame the view side made, say, on the first run of a field and not on a
+ * re-simulation): a rollback snapshot and its hash leave it out (web/src/web_match.c). Returns the count of [lo, hi) pairs. */
+int fiber_emscripten_dead_ranges(uintptr_t (*out)[2], int max);
+int fiber_emscripten_dead_ranges(uintptr_t (*out)[2], int max)
+{
+    int n = 0;
+    for (int i = 0; i < ncreated; i++) {
+        const emscripten_fiber_t *r = record_of(created[i]);
+        uintptr_t lo = (uintptr_t)r->asyncify_data.stack_ptr, hi = (uintptr_t)r->stack_ptr;
+        if (lo >= hi) continue;
+        if (n < max) { out[n][0] = lo; out[n][1] = hi; }
+        n++;
+    }
+    return n;
+}
+
 void fiber_create(Fiber *f, void *stack, size_t size, void (*entry)(void *), void *arg)
 {
+    remember(f);
     if (size < FIBER_STACK_MIN) { fprintf(stderr, "fiber_emscripten: a stack of %zu bytes is below FIBER_STACK_MIN\n", size); abort(); }
     /* both halves start and end on 16 bytes: the compiler assumes the shadow stack pointer is 16-byte aligned (it addresses a
      * local array's element as (frame + offset) | 12, for one), and the stack pointer of a fiber starts at the end of its C stack.
