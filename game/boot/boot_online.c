@@ -246,6 +246,7 @@ static OnlineState g_state;
 static u32 g_state_serial;
 void (*boot_online_match_start)(const OnlineMatch *match);   /* the match start of the game (NULL: wait for the host's results) */
 
+static int result_is_you(const OnlineResults *res, int p);
 static void post(OnlineAction *a) { online_link_post(a); }
 static void post_kind(int kind, int value, int value2)
 {
@@ -920,6 +921,13 @@ static void follow_host(void)
     }
 }
 
+int online_screens_your_place(void)
+{
+    for (int p = 0; p < g_state.results.count && p < ONLINE_MAX_SEATS; p++)
+        if (result_is_you(&g_state.results, p)) return p;
+    return -1;
+}
+
 int online_screens_where(void)
 {
     if ((u32)gstate_next != 0x10000000u) return -1;
@@ -1131,6 +1139,13 @@ static void draw_lobby(void)
         line_s(133, b, 3);
     }
 }
+/* the results row of this player: a place's seat is -1 for a drone (no seat), so only a seat in range is looked up */
+static int result_is_you(const OnlineResults *res, int p)
+{
+    s32 seat = res->places[p].seat;
+    return res->places[p].kind == ONLINE_SEAT_HUMAN && seat >= 0 && seat < ONLINE_MAX_SEATS && room()->seats[seat].is_you;
+}
+
 static void draw_results(void)
 {
     char b[48], t[24];
@@ -1143,7 +1158,7 @@ static void draw_results(void)
         cell(x, ty, 152, rh - 1, 0, 0, 0x60, 0xC0);
         for (int r = 0; r < 8; r++) {
             int p = c * 8 + r;
-            int used = p < res->count, you = used && room()->seats[res->places[p].seat].is_you;
+            int used = p < res->count, you = used && result_is_you(res, p);
             cell(x, ty + (r + 1) * rh, 152, rh - 1, 0, you ? 0x40 : 0, used && res->places[p].kind == ONLINE_SEAT_HUMAN ? 0x80 : 0x30, 0xC0);
         }
     }
@@ -1159,7 +1174,7 @@ static void draw_results(void)
             int p = c * 8 + r;
             if (p >= res->count) break;
             s32 y = ty + (r + 1) * rh + 5;
-            int human = res->places[p].kind == ONLINE_SEAT_HUMAN, you = room()->seats[res->places[p].seat].is_you;
+            int human = res->places[p].kind == ONLINE_SEAT_HUMAN, you = result_is_you(res, p);
             if (you) your_place = p;
             /* 1ST .. 6TH are the game's strings (350..355) */
             if (p < 6) gcopy(t, sizeof t, gstr(350u + (u32)p)); else snprintf(t, sizeof t, "%dTH", p + 1);

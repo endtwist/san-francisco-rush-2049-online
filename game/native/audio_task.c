@@ -14,6 +14,14 @@ static int s_alog_n;
 static unsigned s_alog_total;
 
 void audio_set_sink(AudioSink fn, void *ud) { s_asink = fn; s_asink_ud = ud; }
+/* the host's hooks (the sink and its user data, the statistics hook) are per-machine view state: the host sets them when it starts its
+ * audio, whatever tick the game is at, so a rollback snapshot leaves them out and a restore leaves them alone */
+void audio_task_view_regions(void (*region)(void *user, const void *p, size_t n), void *user)
+{
+    region(user, (const void *)&s_asink, sizeof s_asink);
+    region(user, &s_asink_ud, sizeof s_asink_ud);
+    region(user, (const void *)&s_stat_hook, sizeof s_stat_hook);
+}
 void audio_set_stat_hook(void (*fn)(void)) { s_stat_hook = fn; }
 void audio_task_clear(void) { s_alog_n = 0; s_alog_total = 0; }
 unsigned audio_task_total(void) { return s_alog_total; }

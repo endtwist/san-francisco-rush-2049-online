@@ -23,6 +23,7 @@ import { StarTransport, type SeatPlayer } from '../star-transport.js';
 import { iceServers } from '../turn.js';
 import { LinkConditioner } from '../link-conditioner.js';
 import { WasmScreensPort, type ScreensModuleExports } from '../wasm-screens-port.js';
+import { encodeMatch } from '../state-layout.js';
 import { OnlineMatchRun, type OnlineMatchModule } from '../online-match-run.js';
 import type { DatagramSender } from '../net-match.js';
 import type { OnlineResults } from '../online-types.js';
@@ -42,6 +43,7 @@ type AppModule = ScreensModuleExports &
     _web_capture_next(namePtr: number): void;
     _web_online_screens_where(): number;
     _web_game_state(): number;
+    _web_online_your_place(): number;
     _web_snapshot_exclude(pairsPtr: number, count: number): number;
     _web_heap_zone(zone: number, outPtr: number): void;
     _web_view_counts(outPtr: number): void;
@@ -74,6 +76,8 @@ interface PageState {
   error: string | null;
   name: string;
   where: number;
+  /** The place ONLINE RESULTS says this player finished (0 = first), -1 when none. */
+  yourPlace: number;
   /** The game's state word (0x10: the MAIN MENU). */
   gameState: number;
   matches: MatchLog[];
@@ -101,6 +105,8 @@ interface MatchLog {
   frames: number;
   pixelHashes: Record<string, number>;
   beginMs: number;
+  /** How late after tick 0 (the lobby's startAt) this peer started its session. */
+  lateMs: number;
   stats: Record<string, number>;
 }
 
@@ -123,6 +129,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     name: firstName,
     where: -1,
     gameState: 0,
+    yourPlace: -1,
     matches: [],
     captureNext: (name) => pendingCaptures.push(name),
     memory: () => memoryReport(),
@@ -171,8 +178,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     m._web_free(p);
   }
 
+  let preparedFor: string | null = null;
   function screensFrame() {
-    if (match) return;
+    if (match?.onScreen) return;
     try {
       app.pollGamepad(screens);
       requestCapture(screens);
@@ -181,14 +189,19 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       savePak();
       page.where = screens._web_online_screens_where();
       page.gameState = screens._web_game_state() >>> 0;
+      page.yourPlace = screens._web_online_your_place();
       page.name = host.state.player_name;
       screensFrames++;
       if (screensFrames % 30 === 0) app.status(`online: ${host.state.player_name} field ${screens._web_field()}`);
-      const start = port.takeMatchStart();
-      if (start && host.matchRequest) {
-        match = new MatchInstance(start, host.matchRequest);
-        return;
+      // the match instance is made as soon as the lobby's request arrives: its canonical start and its links are ready by the
+      // request's startAt, when the screens' countdown ends (the screens' own hand-over, takeMatchStart, is then only a signal)
+      port.takeMatchStart();
+      const request = host.matchRequest;
+      if (request && !match && preparedFor !== request.matchId && host.state.match.valid) {
+        preparedFor = request.matchId;
+        match = new MatchInstance(encodeMatch(host.state.match), request);
       }
+      if (match?.onScreen) return;
     } catch (e) {
       fail(e);
       return;
@@ -262,6 +275,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         frames: 0,
         pixelHashes: {},
         beginMs: 0,
+        lateMs: 0,
         stats: {},
       };
       page.matches.push(this.log);
@@ -271,8 +285,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.canvas.className = screensCanvas.className;
       this.canvas.tabIndex = 0;
       app.sizeCanvas(this.canvas);
+      this.canvas.style.display = 'none';
       screensCanvas.after(this.canvas);
-      screensCanvas.style.display = 'none';
       this.start().catch((e) => {
         fail(e);
         this.close();
@@ -345,7 +359,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.run.debugTick = Number(settings.RUSH_DEBUG_DIGEST_TICK ?? -1);
       const debugRun = this.run;
       Object.assign(page, {
-        debugBlocks: () => debugRun.debugBlocks,
+        debugBlocks: (tick?: number) => (tick === undefined ? debugRun.debugBlocks : debugRun.debugBlocksByTick[tick] ?? null),
         debugStartBlocks: () => debugRun.debugStartBlocks,
         debugTickDigests: () => debugRun.debugTickDigests,
         debugInputs: () => debugRun.debugInputs,
@@ -358,11 +372,22 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       const linkDeadline = Date.now() + 15000;
       while (Date.now() < linkDeadline && !transport.remoteSeats().every((s) => transport.linkState(s) === 'open'))
         await new Promise((r) => setTimeout(r, 50));
+      // the match takes the screen at the request's tick 0 (the lobby's startAt, on this machine's clock)
+      const startLocal = request.startAt + host.localMinusServerMs;
+      while (Date.now() < startLocal) await new Promise((r) => setTimeout(r, 10));
+      this.log.lateMs = Date.now() - startLocal;
+      this.onScreen = true;
+      screensCanvas.style.display = 'none';
+      this.canvas.style.display = '';
       this.run.startSession(Date.now());
       app.audioAttach(m);
       page.phase = 'racing';
+      console.log(`[online] racing (${this.log.lateMs} ms after tick 0)`);
       requestAnimationFrame(() => this.frame());
     }
+
+    /** The match is on screen (from its tick 0 to its results); the screens' instance waits meanwhile. */
+    onScreen = false;
 
     private frame() {
       const run = this.run!;

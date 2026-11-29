@@ -226,6 +226,7 @@ typedef struct AudioBlock AudioBlock;
 typedef struct AudioTask { const AudioBlock *commands; uint32_t blocks; } AudioTask;
 typedef void (*AudioSink)(const AudioTask *task, void *ud);
 void audio_set_sink(AudioSink fn, void *ud);
+void audio_task_view_regions(void (*region)(void *user, const void *p, size_t n), void *user);   /* the host's hooks (rollback) */
 int32_t audio_task_hand_off(const AudioTask *task);   /* 1 if the task was posted to the mixer, 0 if it was empty */
 int audio_task_log(AudioTask *out, int max);        /* tasks posted since the last clear, oldest first */
 unsigned audio_task_total(void);                    /* tasks posted since the last clear (the log keeps AUDIO_LOG of them) */

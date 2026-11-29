@@ -234,11 +234,13 @@ export class OnlineMatchRun {
     return { tick, inputs: rec.inputs, events: rec.events, canonical: true } as TickInputs;
   }
 
-  /** Digests of the snapshot ranges in 4 KB blocks after `debugTick` (the last simulation of it): where two peers differ. */
+  /** Digests of the snapshot ranges in 4 KB blocks after the hash ticks up to `debugTick`: where two peers differ. */
   debugTick = -1;
   debugBlocks: { start: number; digests: number[] }[] | null = null;
   /** The digest of the whole state after every tick up to debugTick (its last simulation), and at the start (-1). */
   readonly debugTickDigests: Record<number, number> = {};
+  /** The block digests of the state after each hash tick up to debugTick (the last simulation of it). */
+  readonly debugBlocksByTick: Record<number, { start: number; digests: number[] }[]> = {};
   debugStartBlocks: { start: number; digests: number[] }[] | null = null;
   private debugFirst: number | null = null;
   /** The inputs of the last simulation of every tick up to debugTick. */
@@ -264,10 +266,10 @@ export class OnlineMatchRun {
   /** @internal WatchedTimeline */
   afterTick(tick: number): void {
     this.ticksSimulated++;
-    if (tick <= this.debugTick) {
+    if (tick <= this.debugTick && tick % 30 === 0) {
       const blocks = this.digestBlocks();
       this.debugTickDigests[tick] = blocks.reduce((h, r) => r.digests.reduce((a, d) => Math.imul(a ^ d, 16777619), h), 0x811c9dc5) >>> 0;
-      if (tick === this.debugTick || this.debugFirst === null) this.debugBlocks = blocks;
+      this.debugBlocksByTick[tick] = blocks;
     }
     if (this.overTick !== null || this.m._gcb_match_over() === 0) return;
     this.overTick = tick;

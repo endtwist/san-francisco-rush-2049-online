@@ -369,4 +369,5 @@ void gc_mixer_view_regions(void (*region)(void* user, const void* p, size_t n), 
     region(user, g_sinc, sizeof g_sinc);
     region(user, &g_sinc_ready, sizeof g_sinc_ready);
     region(user, &g_src, sizeof g_src);
+    region(user, (const void*)&gc_mixer_sample_bytes, sizeof gc_mixer_sample_bytes);   /* set when the host starts its audio */
 }

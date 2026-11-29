@@ -127,9 +127,11 @@ cd web/online && RUSH_MATCH_MODULE=../build/rush2049_match.mjs npm test -- real-
 esbuild). The app is built with `MODULARIZE` (`createRush`), and the page runs two instances, one on screen at a time:
 1. **the screens' instance**: the game's own boot with the ONLINE screens. Their host is the page's `LobbyScreensHost` over the lobby
    (`WasmScreensPort`: the `OnlineState` / `OnlineAction` records in the module's memory, `src/web_online.c`);
-2. **at the countdown's end**, the request (`gcb_online_match_install`) starts a **match instance** on its own canvas
-   (`RUSH_MATCH_INSTANCE=1`: no boot, no page settings in its environment, so it is the same on every peer). The page connects the
-   WebRTC star, runs the canonical start, waits for the links, and then starts the `NetMatch`. Per display frame it calls
+2. **as soon as the lobby's match request arrives**, a **match instance** is made on a hidden canvas (`RUSH_MATCH_INSTANCE=1`: no
+   boot, no page settings in its environment, so it is the same on every peer). The page connects the WebRTC star, runs the
+   canonical start and waits for the links while the screens count down; at the request's tick 0 (`startAt`) the match takes the
+   screen and the `NetMatch` starts. (Started at the countdown's end instead, the peers began 2-3 s late: the host took the late
+   seats over at tick 0 and the pages caught up hundreds of ticks at once.) Per display frame it calls
    `NetMatch.step` (the local pad: keyboard or gamepad, `browser/local-pad.ts`) and draws the latest frame (`web_match_frame`).
    Meanwhile the screens' instance waits, with its lobby session and its screens as they were;
 3. the race is over at the first tick after which every human car has finished, once that tick is canonical

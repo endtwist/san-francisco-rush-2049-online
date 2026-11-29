@@ -73,7 +73,7 @@ async function state(p) {
   return p.page.evaluate(() => {
     const o = window.rushOnline;
     if (!o) return null;
-    return { phase: o.phase, error: o.error, where: o.where, name: o.name, matches: o.matches.length,
+    return { phase: o.phase, error: o.error, where: o.where, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace,
              lobby: o.lobby(), last: o.matches.length ? o.matches[o.matches.length - 1] : null };
   });
 }
@@ -196,9 +196,13 @@ try {
   for (const p of pages.slice(1)) {
     await selectRow(p, SC.ONLINE, ONLINE_ROW.BROWSE);
     await press(p, 'KeyX');
-    await waitFor(p, 'the room in the list', (s) => screenOf(s.where) === SC.BROWSE && s.lobby.room_count > 0, 30000);
+    const listed = await waitFor(p, 'the room in the list', (s) => screenOf(s.where) === SC.BROWSE &&
+      s.lobby.rooms.some((r) => r.id === hs.lobby.room.id), 30000);
+    const index = listed.lobby.rooms.findIndex((r) => r.id === hs.lobby.room.id);   // the list may hold other rooms too
+    for (let k = 0; k < index; k++) await press(p, 'ArrowDown');
     await press(p, 'KeyX');
-    await waitFor(p, 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 30000);
+    const joined = await waitFor(p, 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 30000);
+    if (joined.lobby.room.id !== hs.lobby.room.id) throw new Error(`page${p.i} joined room ${joined.lobby.room.name}, not page0's`);
     await selectRow(p, SC.LOBBY, 0);
     await press(p, 'KeyX');
     await waitFor(p, 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 20000);
@@ -284,7 +288,9 @@ if (debugTick && pages.length > 1) {
     report.debugStartDiffBlocks = d.slice(0, 200);
     say(`at the start: ${d.length} blocks differ: ${d.slice(0, 30).map((x) => '0x' + x.toString(16)).join(' ')}`);
   }
-  const blocks = await Promise.all(pages.slice(0, 2).map((p) => p.page.evaluate(() => window.rushOnline.debugBlocks && window.rushOnline.debugBlocks()).catch(() => null)));
+  const firstTick = report.debugFirstDifferentTick ?? Number(debugTick);
+  const blocks = await Promise.all(pages.slice(0, 2).map((p) => p.page.evaluate((t) => window.rushOnline.debugBlocks && window.rushOnline.debugBlocks(t), firstTick).catch(() => null)));
+  say(`blocks at tick ${firstTick}:`);
   if (blocks[0] && blocks[1]) {
     const diffs = [];
     blocks[0].forEach((r, i) => {
@@ -303,7 +309,7 @@ for (const p of pages) {
   const s = await state(p).catch(() => null);
   const mem = await p.page.evaluate(() => window.rushOnline && window.rushOnline.memory()).catch(() => null);
   const audio = await p.page.evaluate(() => window.rushAudio).catch(() => null);
-  logs.push({ page: p.i, match: s?.last ?? null, phase: s?.phase, where: s?.where, name: s?.name, results: s?.lobby?.results ?? null, memory: mem, audio });
+  logs.push({ page: p.i, yourPlace: s?.yourPlace, match: s?.last ?? null, phase: s?.phase, where: s?.where, name: s?.name, results: s?.lobby?.results ?? null, memory: mem, audio });
   fs.writeFileSync(path.join(out, `page${p.i}.log`), p.log.join('\n') + '\n');
 }
 // renderer processes' resident memory (the pages' own processes: one per context)
@@ -332,6 +338,13 @@ const resultKey = (r) => JSON.stringify(r && r.places ? r.places.slice(0, r.coun
 const results = matches.map((m) => resultKey(m.results));
 if (new Set(results).size > 1) report.failures.push('the pages finished with different results');
 if (matches.some((m) => !m.results || !m.results.count)) report.failures.push('a page has no results');
+// ONLINE RESULTS' "YOU FINISHED" line: each page's own seat's place
+for (const l of logs) {
+  const r = l.match && l.match.results;
+  if (!r) continue;
+  const want = r.places.slice(0, r.count).findIndex((x) => x.kind === 1 && x.seat === l.match.seat);
+  if (l.yourPlace !== want) report.failures.push(`page${l.page}: ONLINE RESULTS says place ${l.yourPlace + 1}, its seat ${l.match.seat} finished ${want + 1}`);
+}
 const overTicks = matches.map((m) => m.overTick);
 if (new Set(overTicks).size > 1) report.failures.push(`the race ended at different ticks: ${overTicks.join(', ')}`);
 report.hashTicksCompared = compared;

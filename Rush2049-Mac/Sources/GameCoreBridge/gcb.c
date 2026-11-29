@@ -1048,6 +1048,7 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_resimulating, sizeof g_resimulating);
     region_add(&l, &g_frames_off, sizeof g_frames_off);
     gc_audio_view_regions(region_add, &l);
+    audio_task_view_regions(region_add, &l);
     {   /* the online match's host record (gcb_match.c) */
         const void *p; size_t n;
         gcb_match_host_region(&p, &n);
