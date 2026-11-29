@@ -15,6 +15,7 @@
 #include "native/array_idx.h"
 #include <string.h>
 #include "hud/blit_native.h"
+#include "race/race_seats.h"
 
 void mat3_mul_vec3(const f32 *vec, f32 *out, const f32 *mat);   /* math/mat3_mul_vec3.c */
 s32 race_car_tracked(s32 slot);                                 /* race/race_car_tracked.c */
@@ -46,7 +47,7 @@ static s16 in_game_word(s16 slot)
 
 static s32 slot_in_game(s16 slot)
 {
-    if (slot >= 0 && slot < 6)
+    if (slot >= 0 && slot < race_car_slots())   /* a match of more than six cars: cars 6 .. 15 are seats (race_seats.h) */
         return ARRAY_AT(cars, slot).in_game != 0;
     return in_game_word(slot) != 0;
 }

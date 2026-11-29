@@ -2,7 +2,7 @@
  * race_clock_preset — presets the race tick counter and clock to -t.
  *
  * Sets the global time offset to -t and, for each of the six cars (stride 0x808
- * from cars), its tick offset and scale. In link mode (game_mode == 2) the
+ * from cars; every seat in a match of more cars, race_seats.h), its tick offset and scale. In link mode (game_mode == 2) the
  * remote records keep their own scale and get round(t * k / scale).
  *
  * ROM: 0x800E762C (228 bytes)
@@ -21,7 +21,7 @@ void pp_race_clock_preset(s32 t)
     f32 clock = (f32)neg * k;
     race_clock = clock;
     s32 mode = game_mode;
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < race_car_slots(); i++) {   /* cars 6 .. 15 too: else their first step spans the whole countdown */
         Car *car = &cars[nb_idx(i, RACE_SEATS)];
         f32 scale = car->fastin_modeltime;
         if (mode != 2 || i == 0 || scale == 0.0f) {
