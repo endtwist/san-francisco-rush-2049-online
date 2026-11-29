@@ -125,14 +125,40 @@ async function act(p, key, what, cond, tries = 4, ms = 6000) {
   throw new Error(`page${p.i}: ${what} did not happen after ${tries} presses of ${key}`);
 }
 
-/** Down until the row is selected on this screen. */
+/** Down until the row is selected on this screen (and still is a moment later: a busy page can take a press late). */
 async function selectRow(p, screen, row) {
   for (let n = 0; n < 20; n++) {
     const s = await state(p);
-    if (screenOf(s.where) === screen && rowOf(s.where) === row) return;
+    if (screenOf(s.where) === screen && rowOf(s.where) === row) {
+      await sleep(600);
+      const again = await state(p);
+      if (screenOf(again.where) === screen && rowOf(again.where) === row) return;
+      continue;
+    }
     await press(p, 'ArrowDown');
+    // one press at a time: wait until the page has taken it (a loaded page takes a press late)
+    const end = Date.now() + 3000;
+    while (Date.now() < end && (await state(p)).where === s.where) await sleep(100);
   }
   throw new Error(`page${p.i}: row ${row} of screen ${screen} not reached`);
+}
+
+/** From the ONLINE screen into BROWSE ROOMS; a press that landed on another screen is backed out of (B) and tried again. */
+async function enterBrowse(p) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await selectRow(p, SC.ONLINE, ONLINE_ROW.BROWSE);
+    await press(p, 'KeyX', 200 + 150 * attempt);   // longer each time: a loaded page polls its keys seldom
+    const end = Date.now() + 10000;
+    while (Date.now() < end) {
+      const s = await state(p);
+      if (screenOf(s.where) === SC.BROWSE) return;
+      if (screenOf(s.where) !== SC.ONLINE) break;
+      await sleep(100);
+    }
+    say(`page${p.i}: not on BROWSE ROOMS (where ${(await state(p)).where}); back and again`);
+    for (let k = 0; k < 4 && screenOf((await state(p)).where) !== SC.ONLINE; k++) { await press(p, 'Escape'); await sleep(800); }
+  }
+  throw new Error(`page${p.i}: BROWSE ROOMS not reached`);
 }
 
 async function capture(p, name) {
@@ -214,7 +240,7 @@ async function memoryProbe(live) {
   }));
   let rendererRssMB = [];
   try {
-    const ps = execFileSync('ps', ['-axo', 'pid=,rss=,command=']).toString().split('\n').filter((l) => /--type=renderer/.test(l) && /chrom/i.test(l));
+    const ps = execFileSync('ps', ['-axo', 'pid=,rss=,command=']).toString().split('\n').filter((l) => /--type=renderer/.test(l) && l.includes(process.env.PLAYWRIGHT_BROWSERS_PATH));
     rendererRssMB = ps.map((l) => Math.round(Number(l.trim().split(/\s+/)[1]) / 1024)).filter((x) => x > 50);
   } catch { /* no ps */ }
   return { rendererRssMB, perPage };
@@ -223,7 +249,8 @@ try {
   await Promise.all(pages.map((p) => toOnline(p)));
   say('every page is on the ONLINE screen');
   report.names = [];
-  for (const p of pages) report.names.push(await rename(p));
+  // --rename 0: keep the first names (the NAME entry is the menu step a loaded machine most often misses)
+  for (const p of pages) report.names.push(args.rename === '0' ? (await state(p)).name : await rename(p));
 
   // page 0 creates the room: LAPS down to `laps`, CREATE ROOM
   const host = pages[0];
@@ -242,8 +269,7 @@ try {
 
   // the others browse and join it, then READY
   for (const p of pages.slice(1)) {
-    await selectRow(p, SC.ONLINE, ONLINE_ROW.BROWSE);
-    await act(p, 'KeyX', 'BROWSE ROOMS', (s) => screenOf(s.where) === SC.BROWSE);
+    await enterBrowse(p);
     const listed = await waitFor(p, 'the room in the list', (s) => screenOf(s.where) === SC.BROWSE &&
       s.lobby.rooms.some((r) => r.id === hs.lobby.room.id), 30000);
     const index = listed.lobby.rooms.findIndex((r) => r.id === hs.lobby.room.id);   // the list may hold other rooms too
@@ -251,7 +277,7 @@ try {
     const joined = await act(p, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
     if (joined.lobby.room.id !== hs.lobby.room.id) throw new Error(`page${p.i} joined room ${joined.lobby.room.name}, not page0's`);
     await selectRow(p, SC.LOBBY, 0);
-    await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 8000);
+    await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);   // a press toggles: give a busy page time to show it
     say(`page${p.i}: joined and ready (seat ${(await state(p)).lobby.room.your_seat})`);
   }
   await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === N &&
@@ -267,6 +293,7 @@ try {
     const victim = pages[closePage];
     const at = await waitFor(victim, `tick ${closeAt}`, (s) => s.last && s.last.ticks >= closeAt, 300000);
     victim.seat = at.last.seat;
+    report.closedAtMs = Date.now();
     await victim.ctx.close();
     victim.closed = true;
     say(`page${closePage}: tab closed at tick ${at.last.ticks} (seat ${victim.seat}${at.last.hostSeat === victim.seat ? ', the host' : ''})`);
@@ -275,6 +302,7 @@ try {
     const victim = pages[stallPage];
     const at = await waitFor(victim, `tick ${stallAt}`, (s) => s.last && s.last.ticks >= stallAt, 300000);
     say(`page${stallPage}: main thread held for ${stallMs} ms at tick ${at.last.ticks} (seat ${at.last.seat}${at.last.hostSeat === at.last.seat ? ', the host' : ''})`);
+    report.stalledAtMs = Date.now();
     await victim.page.evaluate((ms) => { const end = Date.now() + ms; while (Date.now() < end); }, stallMs);
     say(`page${stallPage}: running again`);
   }
@@ -315,6 +343,12 @@ try {
       lines.push(m ? `page${p.i} ${s.phase} tick ${m.ticks} canonical ${m.stats.canonicalTick} rollbacks ${m.rollbacks} frames ${m.frames} stalls ${m.stats.stalls} step ${Math.round(m.stats.stepMs)} ms (max ${Math.round(m.stats.stepMsMax)}, ${m.stats.ticksPerStepMax} ticks) draw ${Math.round(m.stats.drawMs)} ms, frames recorded ${m.stats.framesRecorded} skipped ${m.stats.framesSkipped}` : `page${p.i} ${s ? s.phase : 'gone'}`);
     }
     say(lines.join(' | '));
+    try {   // the renderers' resident memory through the race (the peak is in the report)
+      const ps = execFileSync('ps', ['-axo', 'rss=,command=']).toString().split('\n').filter((l) => /--type=renderer/.test(l) && l.includes(process.env.PLAYWRIGHT_BROWSERS_PATH));
+      const rss = ps.map((l) => Math.round(Number(l.trim().split(/\s+/)[0]) / 1024)).filter((x) => x > 50).sort((x, y) => y - x);
+      (report.rssSamplesMB ||= []).push(rss);
+      report.peakRendererRssMB = Math.max(report.peakRendererRssMB || 0, ...rss);
+    } catch { /* no ps */ }
   }, 30000);
   try {
     await Promise.all(live.map((p) => waitFor(p, 'the results', (s) => s.phase === 'screens' && s.matches > 0, timeoutS * 1000)));
@@ -379,7 +413,7 @@ for (const p of pages.filter((x) => !x.closed)) {
 }
 // renderer processes' resident memory (the pages' own processes: one per context)
 try {
-  const ps = execFileSync('ps', ['-axo', 'pid=,rss=,command=']).toString().split('\n').filter((l) => /--type=renderer/.test(l) && /chrom/i.test(l));
+  const ps = execFileSync('ps', ['-axo', 'pid=,rss=,command=']).toString().split('\n').filter((l) => /--type=renderer/.test(l) && l.includes(process.env.PLAYWRIGHT_BROWSERS_PATH));
   report.rendererRssMB = ps.map((l) => Math.round(Number(l.trim().split(/\s+/)[1]) / 1024));
 } catch { /* no ps */ }
 
@@ -401,6 +435,12 @@ if (closed && matches[0]?.results) {   // the closed page's seat: its car still 
 }
 // the host term at the end: every live page on the same term and host
 report.hostTerms = matches.map((m) => ({ term: m.term, hostSeat: m.hostSeat, changes: m.hostChanges }));
+// the wall-clock freeze each page saw: the longest time without a new canonical tick (a player at full speed stalls for that
+// long, less the rollback window it predicts ahead), and without a new simulated tick (what the page showed)
+report.freezes = matches.map((m) => ({ canonicalGapMaxMs: Math.round(m.stats.canonicalGapMaxMs), simulatedGapMaxMs: Math.round(m.stats.simulatedGapMaxMs),
+  gaps: (m.canonicalGaps || []).map((g) => ({ ms: Math.round(g.ms), endsAfterEventMs: (report.closedAtMs || report.stalledAtMs) ? g.endMs - (report.closedAtMs || report.stalledAtMs) : null, tick: g.tick })),
+  hostChangeAfterMs: m.hostChanges.length && (report.closedAtMs || report.stalledAtMs) ? m.hostChanges[0].atMs - (report.closedAtMs || report.stalledAtMs) : null }));
+say(`freezes: ${JSON.stringify(report.freezes)}`);
 if (new Set(matches.map((m) => `${m.term}/${m.hostSeat}`)).size > 1)
   report.failures.push(`the pages ended on different host terms: ${matches.map((m) => `${m.term}/${m.hostSeat}`).join(', ')}`);
 if (closed && closed.seat === 0 && matches.some((m) => m.term < 1 || m.hostSeat === 0)) report.failures.push('the host closed, but the host term did not move');

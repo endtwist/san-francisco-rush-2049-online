@@ -109,9 +109,11 @@ interface MatchLog {
   pixelHashes: Record<string, number>;
   /** The host term (the protocol's epoch) and its host at the end; every host change seen. */
   term: number;
-  hostChanges: { atTick: number; term: number; hostSeat: number; how: string }[];
+  hostChanges: { atTick: number; atMs: number; term: number; hostSeat: number; how: string }[];
   /** The timeline events of the canonical log (AI takeover 1, human return 2, park 3, host change 4). */
   events: { tick: number; type: number; seat: number }[];
+  /** Every wall-clock gap of more than a second without a new canonical tick: when it ended, how long, the tick it ended at. */
+  canonicalGaps: { endMs: number; ms: number; tick: number }[];
   beginMs: number;
   /** How late after tick 0 (the lobby's startAt) this peer started its session. */
   lateMs: number;
@@ -259,7 +261,12 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     private readonly log: MatchLog;
     private finishedAt = 0;
     private frames = 0;
-    private readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, drawMs: 0 };
+    private readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, drawMs: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0 };
+    /**
+     * Wall-clock freezes: the longest time without a new canonical tick (what a player at full speed would see stall, less the
+     * rollback window it may predict ahead), and without a new simulated tick (what this page showed).
+     */
+    private readonly gaps = { canonical: -1, canonicalAt: 0, simulated: -1, simulatedAt: 0 };
 
     constructor(
       private readonly onlineMatch: Uint8Array,
@@ -287,6 +294,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         term: 0,
         hostChanges: [],
         events: [],
+        canonicalGaps: [],
         beginMs: 0,
         lateMs: 0,
         stats: {},
@@ -378,7 +386,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         // the host term on a majority of reports and signals it to everyone, and the star re-forms around the new host.
         config: {
           hostArbiter: 'lobby',
-          hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 2500),
+          hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 1200),
           gatherTimeoutMs: Number(settings.RUSH_GATHER_TIMEOUT_MS || 6000),
           relinkGraceMs: 10000,
         },
@@ -425,6 +433,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         const s0 = performance.now();
         const r = run.step(now);
         const stepMs = performance.now() - s0;
+        this.trackGaps(now);
         this.timing.stepMs += stepMs;
         this.timing.stepMsMax = Math.max(this.timing.stepMsMax, stepMs);
         this.timing.ticksPerStepMax = Math.max(this.timing.ticksPerStepMax, r.simulated);
@@ -462,6 +471,27 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         return;
       }
       requestAnimationFrame(() => this.frame());
+    }
+
+    private trackGaps(now: number) {
+      const run = this.run!;
+      const g = this.gaps;
+      const canonical = run.net.session.log.last;
+      const simulated = run.timeline.simulatedTick;
+      if (g.canonical < 0 && canonical < 0) g.canonicalAt = now;
+      if (canonical !== g.canonical) {
+        if (g.canonical >= 0) {
+          this.timing.canonicalGapMaxMs = Math.max(this.timing.canonicalGapMaxMs, now - g.canonicalAt);
+          if (now - g.canonicalAt > 1000) this.log.canonicalGaps.push({ endMs: now, ms: now - g.canonicalAt, tick: canonical });
+        }
+        g.canonical = canonical;
+        g.canonicalAt = now;
+      }
+      if (simulated !== g.simulated) {
+        if (g.simulated >= 0) this.timing.simulatedGapMaxMs = Math.max(this.timing.simulatedGapMaxMs, now - g.simulatedAt);
+        g.simulated = simulated;
+        g.simulatedAt = now;
+      }
     }
 
     private lobbyAsk: Promise<void> | null = null;
@@ -503,7 +533,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     private noteHost(hostSeat: number, term: number, how: string) {
       const last = this.log.hostChanges[this.log.hostChanges.length - 1];
       if (term === 0 || (last && last.term >= term)) return;
-      this.log.hostChanges.push({ atTick: this.run?.timeline.simulatedTick ?? -1, term, hostSeat, how });
+      this.log.hostChanges.push({ atTick: this.run?.timeline.simulatedTick ?? -1, atMs: Date.now(), term, hostSeat, how });
       console.log(`[online] host term ${term}: seat ${hostSeat} (${how})`);
     }
 
@@ -524,7 +554,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.hostSeat = run.net.session.hostSeat;
       this.log.term = run.net.session.epoch;
       this.log.events = run.net.session.log.allEvents();
-      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs };
+      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
     }
 
     private viewCounts(): Record<string, number> {
