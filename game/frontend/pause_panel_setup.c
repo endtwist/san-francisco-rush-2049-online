@@ -8,6 +8,7 @@
  * ROM: 0x800B4FB0 (1472 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/layout.h"
 #include "native/array_bounds.h"
 #include "native/lang_table.h"
@@ -88,7 +89,7 @@ void pp_pause_panel_setup(s32 kind)
         wa = str_width(lang_str(0x2AC));
         wb = str_width(lang_str(0x2A8));
         if (!((u32)wb < (u32)wa)) wa = str_width(lang_str(0x2A8));
-        n = num_humans;
+        n = race_local_humans();   /* a panel per view on this machine (race_seats.h) */
         if (n > 0) {
             s32 i;
 
@@ -96,11 +97,11 @@ void pp_pause_panel_setup(s32 kind)
             for (i = 0; i < n; i++) {
                 s32 px = ARRAY_AT(pause_pos, (n - 1) * 4 + i).x;
                 s32 h1 = pp_text_line_height();
-                s32 py = ARRAY_AT(pause_pos, (num_humans - 1) * 4 + i).y - h1;
+                s32 py = ARRAY_AT(pause_pos, (race_local_humans() - 1) * 4 + i).y - h1;
                 s32 h2 = pp_text_line_height();
 
                 panel_box(px - half - 8, py - 4, half + px + 8, h2 * 2 + py + 4, NULL);
-                n = num_humans;
+                n = race_local_humans();
             }
         }
         pause_panel.blit_shared = sound(1);

@@ -7,6 +7,7 @@
  * ROM: 0x800F1114 (252 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/array_idx.h"
 #include "frontend/text_native.h"
 
@@ -19,7 +20,7 @@ void pp_results_boxes_free(void)
         results_sound_box.sound_handles = NULL;
     }
     /* one box per human player; the table has room for 4 */
-    for (i = 0; i < num_humans; i++) {
+    for (i = 0; i < race_local_humans(); i++) {   /* the panels of the players on this machine (race_seats.h) */
         UiBox **box = &results_boxes[array_idx(i, 4)].handle;
         if (*box != NULL) {
             ui_box_release(*box);

@@ -9,6 +9,7 @@
  * ROM: 0x80105480 (1780 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/layout.h"
 #include "native/array_bounds.h"
 #include "native/host.h"
@@ -80,13 +81,13 @@ s32 pp_postrace_screen_draw(Blit *blit)
         break;
     }
     case 3: {
-        s32 np = num_humans;
+        s32 np = race_local_humans();   /* the players on this machine (race_seats.h) */
         s32 i;
 
         for (i = 0; i < np; i++) {
             if (ARRAY_AT(new_aux, i).flag == 1) {
                 hs_entry_draw(i);
-                np = num_humans;
+                np = race_local_humans();
             }
         }
         break;

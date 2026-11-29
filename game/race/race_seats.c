@@ -210,6 +210,11 @@ s32 race_local_views(s32 humans)
     return humans;
 }
 
+s32 race_local_humans(void)
+{
+    return race_local_views(num_humans);
+}
+
 #define CAR_PARTICLES 4   /* the records of a car's explosion pool (car_particles_<k>) */
 
 static CarSlot car_slots_seats[SEAT_ROWS][CAR_SLOT_COUNT];
@@ -307,6 +312,11 @@ static const s16 ai_schedule_seats[AI_ROWS_SEATS][AI_ROW_COLUMNS] = {
  * four drones); a human seat taken over by the AI makes it (race_seat_drone_request). The rule of rows 7 .. 11: at most two a tick. */
 #define AI_ROW_TWO_HUMANS_FIVE 12
 static const s16 ai_schedule_two_humans_five[] = { 2, 2, 1, -1 };
+
+s32 ai_schedule_multi_human_rows(void)
+{
+    return race_car_limit() > ORIGINAL_RACE_CARS ? 0 : AI_ROWS_ORIGINAL;
+}
 
 s16 ai_schedule_entry(s32 row, s32 col)
 {

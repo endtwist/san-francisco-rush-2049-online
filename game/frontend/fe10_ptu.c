@@ -15,6 +15,7 @@
  * ghost_port_status[], the port names ui_word_table[] and the ghost_save flags. The text buffers are local arrays.
  */
 #include "fe10_pt_text.h"
+#include "race/race_seats.h"
 
 void pp_ui_box_move_record(const UiBox *box, s32 x1, s32 y1, s32 x2, s32 y2);    /* frontend/ui_box_move.c */
 
@@ -209,7 +210,7 @@ void pp_unlocks_msg_draw(void)
 
     memset(line, 0, sizeof line);
     font_locked(0xB);
-    for (p = 0; p < num_humans; p++) {
+    for (p = 0; p < race_local_humans(); p++) {   /* the players on this machine (race_seats.h) */
         const u8 *tracks_now;
         const u8 *tracks_before;
         const ResultsBox *box;
