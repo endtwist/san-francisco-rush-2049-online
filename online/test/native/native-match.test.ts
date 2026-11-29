@@ -4,8 +4,10 @@
  * (tools/rollback/net_game: the canonical start, fiber mode, machine snapshots); two NetSessions race them over a lossy, jittery
  * simulated network with prediction and rollback, each player a bot reading its own peer's state; the host reports the finish.
  *
+ * Each peer watches its own seat (net_game --view-seat): its cameras, HUD and listener follow its own car.
  * Checks: the race ends on both peers with the same results; no desync verdict; every hash both peers reported is the same; and the
- * same hashes come out of a third game process that steps the host's canonical log once, with every input on time.
+ * same hashes come out of a third game process that steps the host's canonical log once, with every input on time (it watches the
+ * game's own view, seat 0's).
  *
  * NET_GAME (default /tmp/online-rollback/bin/net_game) and RUSH_RESOURCES (default ../Rush2049-Mac/Resources) say where things are.
  */
@@ -25,8 +27,8 @@ const BIN = process.env.NET_GAME ?? '/tmp/online-rollback/bin/net_game';
 const RESOURCES = process.env.RUSH_RESOURCES ?? resolve(__dirname, '../../../Rush2049-Mac/Resources');
 // 2.5 minutes of race: a lap of TRACK 1 by the drone pilot takes about 70 s; a circuit's race is three laps (its own rule)
 const TICK_LIMIT = Number(process.env.NATIVE_MATCH_TICKS ?? (process.env.NATIVE_MATCH_MODE === 'circuit' ? 16000 : 9000));
-// the mode (NATIVE_MATCH_MODE race | circuit | battle | stunt): a race and a circuit run to the finish, a stunt to its time limit; a battle's
-// bots score no kills, so it runs to TICK_LIMIT (or its end) and checks the state and the scores
+// the mode (NATIVE_MATCH_MODE race | circuit | battle | stunt): a race and a circuit run to the finish, a stunt to its time limit, a battle
+// to its points (the battle bots, net_game "pilot": gcb_battle_pilot, pick up weapons and shoot at each other)
 const MODE = process.env.NATIVE_MATCH_MODE ?? 'race';
 const SETTINGS: Record<string, any> = {
   race: { mode: 'race', track: 0, laps: 1 },
@@ -34,7 +36,10 @@ const SETTINGS: Record<string, any> = {
   battle: { mode: 'battle', track: 0, points: 5, minutes: 1 },
   stunt: { mode: 'stunt', track: 0, minutes: 1 },
 };
-const RUNS_TO_END = MODE !== 'battle';
+const RUNS_TO_END = true;
+// NATIVE_MATCH_FRAMES=DIR: each peer's frame at tick NATIVE_MATCH_FRAME_TICK (default 900) into DIR/<mode>_seat<S>.bin
+const FRAMES = process.env.NATIVE_MATCH_FRAMES;
+const FRAME_TICK = Number(process.env.NATIVE_MATCH_FRAME_TICK ?? 900);
 
 let server: Server;
 let base = '';
@@ -112,7 +117,8 @@ describe(`two native peers play one lobby match (${MODE}) through NetSession`, (
       match: { ...info, startMs: 1500 },
       net: { minLat: 20, maxLat: 90, minLoss: 0.02, maxLoss: 0.05 },
       makeGame: (seat) => {
-        const g = new NativeGame(BIN, RESOURCES, dir, `peer${seat}`, args);
+        // each peer watches its own seat (OnlineMatch.your_seat); the simulation hashes the same whichever seat a peer watches
+        const g = new NativeGame(BIN, RESOURCES, dir, `peer${seat}`, [...args, '--view-seat', String(seat)]);
         games.push(g);
         return g;
       },
@@ -124,14 +130,20 @@ describe(`two native peers play one lobby match (${MODE}) through NetSession`, (
 
     // race until both peers saw the finish, then a second more for the last inputs to become canonical
     let overAt = -1;
+    let framesTaken = false;
     while (sim.now < sim.tickTime(TICK_LIMIT)) {
       sim.run(sim.now + 1000);
+      if (FRAMES && !framesTaken && sim.now >= sim.tickTime(FRAME_TICK)) {
+        // what each peer shows: its own seat's car (tools/render rdl_dump + rhle_render turn these into pictures)
+        for (const p of peers) p.game.frame(join(FRAMES, `${MODE}_seat${p.seat}.bin`));
+        framesTaken = true;
+      }
       // the players keep their lobby seats alive while they race, as the browsers' heartbeats do (each sent again once: the race
       // blocks this process's event loop, and the in-process server's kept-alive sockets close meanwhile)
       await Promise.all(
         [host, guest].map((p) => {
           const beat = () => p.ok('POST', `/api/rooms/${room.id}/heartbeat`);
-          return beat().catch(beat);
+          return beat().catch(beat).catch(beat);
         }),
       );
       if (overAt < 0 && peers.every((p) => p.game.results().over)) overAt = sim.now;
@@ -190,6 +202,11 @@ describe(`two native peers play one lobby match (${MODE}) through NetSession`, (
     expect(results[1]).toEqual(results[0]);
     if (MODE === 'race' || MODE === 'circuit') expect(results[0].places.filter((pl) => pl.seat >= 0 && pl.timeMs > 0)).toHaveLength(2);
     else expect(results[0].places.map((pl) => pl.seat).sort()).toEqual([0, 1]);   // battle / stunt: the two humans, by score
+    if (MODE === 'battle') {
+      // the battle ended on points: the winner has the match's points, from real kills
+      expect(results[0].places[0].score).toBe(SETTINGS.battle.points);
+      expect(results[0].places[0].score).toBeGreaterThan(results[0].places[1].score);
+    }
     const stats = peers.map((p) => ({ net: p.session.stats, game: p.game.stats() }));
     expect(stats.reduce((n, s) => n + s.net.rollbacks, 0)).toBeGreaterThan(10);
     expect(stats.reduce((n, s) => n + s.game.resimulated, 0)).toBeGreaterThan(0);

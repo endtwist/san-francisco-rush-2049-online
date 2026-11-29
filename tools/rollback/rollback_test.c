@@ -21,6 +21,9 @@
  *   --local-seats    instead of one remote seat per peer run: for each listed seat, a peer that has every other seat remote and late
  *   --view       the renderer feed and the mixer run as in the app (frames recorded, audio mixed) in the reference and in "now" fields
  *   --hash-out   writes "field hash" per reference field
+ *   --view-seat  the seat this machine watches (gcb_set_view_seat): two runs on different seats must hash alike (run them without ASLR)
+ *   --dump-dir   with --dump-from F: the hashed bytes after reference fields F .. F+3 to DIR/FIELD.bin (rb_snapshot.h machine_sim_dump; two
+ *                runs' dumps compared)
  *   --diagnose   runs the first field twice from the start snapshot (the second time with the view off when RB_DIAG_RESIM is set) and prints
  *                the bytes that differ (DIFF lines: image addresses for lldb "image lookup -a", zone offsets for PROGRAM_HEAP_TRACE)
  *   RB_RESIM_VIEW=1  re-simulates with the view on (debugging: tells a view pass that writes simulation state from a missed byte)
@@ -34,10 +37,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <spawn.h>
 #include <sys/mman.h>
 #include <time.h>
 
 #define MAX_SEATS 16
+#define POSIX_SPAWN_DISABLE_ASLR 0x0100           /* Darwin's private posix_spawn flag (net_game.c) */
+
+extern char **environ;
+
+/* the same process again without address randomisation (net_game.c): two runs' hashes and dumps are then comparable */
+static void reexec_without_aslr(char **argv)
+{
+    if (getenv("NET_GAME_NO_ASLR")) return;
+    setenv("NET_GAME_NO_ASLR", "1", 1);
+    posix_spawnattr_t at;
+    posix_spawnattr_init(&at);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_DISABLE_ASLR | POSIX_SPAWN_SETEXEC);
+    posix_spawn(NULL, argv[0], NULL, &at, argv, environ);
+    fprintf(stderr, "rollback_test: cannot re-exec without ASLR\n");
+    exit(2);
+}
 #define MAX_FIELDS 20000
 #define RING 64                                   /* snapshots kept: the deepest rollback is RING - 1 fields */
 #define MAX_EVENTS 64
@@ -58,6 +78,9 @@ typedef struct Options {
     GcbTimelineEvent event[MAX_EVENTS];
     long event_tick[MAX_EVENTS];
     int force_around_events;                      /* --force-around-events D: a rollback from D ticks after each event to D ticks before it */
+    int view_seat;                                /* --view-seat S: the seat this machine watches (gcb_set_view_seat) */
+    const char *dump_dir;                         /* --dump-dir DIR --dump-from F: the hashed bytes after reference fields F .. F+3, DIR/FIELD.bin */
+    long dump_from;
     int trace_seat;                               /* --trace-seat S: the seat's car every 60 reference fields (TRACE lines) */
     int direct;                                   /* --direct: the direct start (game/race/match_start.h) instead of the menu presses */
     int mode;                                     /* --mode race|circuit|battle|stunt|obstacle (default: from the venue) */
@@ -324,7 +347,7 @@ static int parse_events(const char *v, Options *o)
 static int parse(int argc, char **argv, Options *o)
 {
     memset(o, 0, sizeof *o);
-    o->venue = 0; o->car = 2; o->players = 1; o->seed = 2049; o->start_after = 60; o->fields = 600; o->delay = 6; o->trace_seat = -1; o->mode = -1;
+    o->venue = 0; o->car = 2; o->players = 1; o->seed = 2049; o->start_after = 60; o->fields = 600; o->delay = 6; o->trace_seat = -1; o->mode = -1; o->view_seat = -1;
     if (argc < 2) return -1;
     o->resources = argv[1];
     for (int i = 2; i < argc; i++) {
@@ -351,6 +374,9 @@ static int parse(int argc, char **argv, Options *o)
         else if (!strcmp(a, "--events")) { if (parse_events(v, o) != 0) return -1; }
         else if (!strcmp(a, "--force-around-events")) o->force_around_events = atoi(v);
         else if (!strcmp(a, "--trace-seat")) o->trace_seat = atoi(v);
+        else if (!strcmp(a, "--view-seat")) o->view_seat = atoi(v);
+        else if (!strcmp(a, "--dump-dir")) o->dump_dir = v;
+        else if (!strcmp(a, "--dump-from")) o->dump_from = atol(v);
         else if (!strcmp(a, "--mode")) {
             o->mode = !strcmp(v, "circuit") ? GCB_MODE_CIRCUIT : !strcmp(v, "battle") ? GCB_MODE_BATTLE : !strcmp(v, "stunt") ? GCB_MODE_STUNT
                     : !strcmp(v, "obstacle") ? GCB_MODE_OBSTACLE : !strcmp(v, "race") ? GCB_MODE_RACE : -2;
@@ -375,7 +401,9 @@ static int parse(int argc, char **argv, Options *o)
 
 int main(int argc, char **argv)
 {
-    T = mmap(NULL, sizeof *T, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    reexec_without_aslr(argv);
+    /* at a fixed address: T (a static the sim hash covers) then holds the same value in every run, whatever the run mapped before */
+    T = mmap((void *)0x500000000ull, sizeof *T, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
     if (T == MAP_FAILED) return 2;
     if (parse(argc, argv, &T->opt) != 0) {
         fprintf(stderr, "usage: rollback_test RESOURCES [--venue V] [--car C] [--players 1|2] [--seed S] [--start-after N] [--fields N] [--delay D] "
@@ -413,6 +441,7 @@ int main(int argc, char **argv)
         config.mirror = o->mirror; config.backward = o->backward;
         for (int h = 0; h < MAX_SEATS; h++) { config.seat_car[h].car = o->car; config.seat_car[h].paint = -1; config.seat_car[h].team = h % 4; }
     }
+    gcb_set_view_seat(o->view_seat);
     machine_snapshot_ring_ops(&T->ring, RING);
     GcbSnapshotOps ops = { T->ring.user, timed_save, timed_restore, ops_hash };
     if (gcb_match_begin(o->resources, &config, &ops) != 0) { fprintf(stderr, "rollback_test: the match start failed\n"); return 1; }
@@ -455,6 +484,11 @@ int main(int argc, char **argv)
         T->ticks++;
         T->ref_hash[i] = sim_hash();
         if (hout) fprintf(hout, "%ld %016llx\n", T->start + i, (unsigned long long)T->ref_hash[i]);
+        if (o->dump_dir && T->start + i >= o->dump_from && T->start + i < o->dump_from + 4) {
+            char path[1024];
+            snprintf(path, sizeof path, "%s/%ld.bin", o->dump_dir, T->start + i);
+            machine_sim_dump(path);
+        }
         if (o->view) gcb_audio_render(audio_sink, 800);   /* the speakers' pull, as the app's audio thread */
         if (o->trace_seat >= 0 && i % 60 == 0) trace_seat(i);
         if (sout && i % 60 == 0) race_state_write(sout, i - 1, 0);

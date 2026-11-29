@@ -9,7 +9,9 @@
  *   sim zone  [base, top) of the program heap's sim zone (records over heap payloads, resources, heap arenas, the allocator's lists),
  *             less the dead part of every fiber stack (below its saved stack pointer; a stopped thread's whole stack);
  * and that is what a snapshot saves and a restore writes back at the same addresses. The view zone and the view regions are never
- * touched. The sim hash covers the same bytes without the fiber stacks (their dead slots differ with the view passes that ran on them).
+ * touched. The sim hash covers the same bytes without the fiber stacks (their dead slots differ with the view passes that ran on them) and
+ * without the state of this machine's views (gcb_view_state_regions: snapshotted and restored, but it differs between peers on different
+ * view seats).
  */
 #ifndef ROLLBACK_SNAPSHOT_H
 #define ROLLBACK_SNAPSHOT_H

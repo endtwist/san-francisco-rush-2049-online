@@ -97,6 +97,12 @@ export class NativeGame implements SimGame {
     return h;
   }
 
+  /** The last frame this peer drew, as the renderer reads its memory (8 MB; tools/render rdl_dump --task 0, rhle_render). */
+  frame(path: string): void {
+    const r = this.call(`frame ${path}`);
+    if (r !== 'ok') throw new Error(`frame: ${r}`);
+  }
+
   /** A bot player's pad for the seat, read from this peer's own (possibly predicted) state. */
   pilot(seat: number): number {
     return Number(this.call(`pilot ${seat}`).split(' ')[1]);

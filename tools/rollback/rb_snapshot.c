@@ -19,6 +19,7 @@ typedef struct Range { uint8_t *p; size_t n; } Range;
 #define MAX_RANGES 4096
 #define MAX_VIEW_REGIONS 64
 #define MAX_STACKS 64
+#define MAX_VIEW_STATE_REGIONS 1024
 
 /* this module's record: outside the zones and the data sections (mmap), so a restore never rewrites it */
 typedef struct SnapshotLayout {
@@ -27,6 +28,7 @@ typedef struct SnapshotLayout {
     int nstatics;
     size_t statics_bytes, view_bytes;
     Range scratch[MAX_RANGES];              /* the zone pieces of a size count or a hash */
+    Range hashed[MAX_RANGES];               /* the pieces a hash covers (hashed_ranges) */
 } SnapshotLayout;
 static SnapshotLayout *layout;              /* set once by machine_snapshot_setup, constant afterwards */
 
@@ -211,14 +213,38 @@ static void hash_bytes(Hasher *x, const uint8_t *p, size_t n)
     x->len += n;
 }
 
+/* the hashed pieces: the statics and the sim zone (less every fiber stack), less the state of this machine's views (gcb_view_state_regions),
+ * into layout->hashed */
+static int hashed_ranges(void)
+{
+    static GcbRegion view_state[MAX_VIEW_STATE_REGIONS];
+    static Range holes[MAX_VIEW_STATE_REGIONS];
+    Range *pieces = layout->scratch;
+    int n = 0;
+    for (int i = 0; i < layout->nstatics; i++) pieces[n++] = layout->statics[i];
+    n = zone_ranges(pieces, n, MAX_RANGES, 1, NULL, NULL);
+    int nv = gcb_view_state_regions(view_state, MAX_VIEW_STATE_REGIONS);
+    if (nv > MAX_VIEW_STATE_REGIONS) { fprintf(stderr, "rb_snapshot: %d view state regions\n", nv); abort(); }
+    for (int i = 0; i < nv; i++) holes[i] = (Range){ (uint8_t *)view_state[i].p, view_state[i].n };
+    qsort(holes, (size_t)nv, sizeof *holes, range_cmp);
+    int m = 0;
+    for (int i = 0; i < nv; i++) {   /* merged, so subtract sees sorted non-overlapping holes */
+        if (m > 0 && holes[i].p <= holes[m - 1].p + holes[m - 1].n) {
+            uint8_t *end = holes[i].p + holes[i].n;
+            if (end > holes[m - 1].p + holes[m - 1].n) holes[m - 1].n = (size_t)(end - holes[m - 1].p);
+        } else holes[m++] = holes[i];
+    }
+    int k = 0;
+    for (int i = 0; i < n; i++) k = subtract(pieces[i].p, pieces[i].p + pieces[i].n, holes, m, layout->hashed, k, MAX_RANGES);
+    return k;
+}
+
 uint64_t machine_sim_hash(void)
 {
     if (!layout) machine_snapshot_setup();
-    Range *pieces = layout->scratch;
-    int n = zone_ranges(pieces, 0, MAX_RANGES, 1, NULL, NULL);
+    int n = hashed_ranges();
     Hasher x = { { 0x9E3779B97F4A7C15ull, 0xC2B2AE3D27D4EB4Full, 0x165667B19E3779F9ull, 0x27D4EB2F165667C5ull }, 0 };
-    for (int i = 0; i < layout->nstatics; i++) hash_bytes(&x, layout->statics[i].p, layout->statics[i].n);
-    for (int i = 0; i < n; i++) hash_bytes(&x, pieces[i].p, pieces[i].n);
+    for (int i = 0; i < n; i++) hash_bytes(&x, layout->hashed[i].p, layout->hashed[i].n);
     uint64_t r = 0;
     for (int k = 0; k < 4; k++) { r ^= x.h[k]; r *= 0xFF51AFD7ED558CCDull; r ^= r >> 33; }
     return r ^ x.len;
@@ -305,16 +331,12 @@ int machine_sim_dump(const char *path)
     if (!layout) machine_snapshot_setup();
     FILE *f = fopen(path, "wb");
     if (!f) return -1;
-    Range *pieces = layout->scratch;
-    int n = zone_ranges(pieces, 0, MAX_RANGES, 1, NULL, NULL);
-    for (int pass = 0; pass < 2; pass++) {
-        const Range *list = pass == 0 ? layout->statics : pieces;
-        int count = pass == 0 ? layout->nstatics : n;
-        for (int i = 0; i < count; i++) {
-            uint64_t head[2] = { (uint64_t)(uintptr_t)list[i].p, (uint64_t)list[i].n };
-            fwrite(head, sizeof head, 1, f);
-            fwrite(list[i].p, 1, list[i].n, f);
-        }
+    int n = hashed_ranges();
+    for (int i = 0; i < n; i++) {
+        const Range *piece = &layout->hashed[i];
+        uint64_t head[2] = { (uint64_t)(uintptr_t)piece->p, (uint64_t)piece->n };
+        fwrite(head, sizeof head, 1, f);
+        fwrite(piece->p, 1, piece->n, f);
     }
     fclose(f);
     return 0;
