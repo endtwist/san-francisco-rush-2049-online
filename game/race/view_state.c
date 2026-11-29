@@ -9,6 +9,7 @@
 #include "native/service_queues.h"
 #include "race/race_seats.h"
 #include "render/scene_native.h"
+#include "audio/musyx/musyx_os.h"
 
 void hw_task_blocks_region(const void **p, size_t *n);   /* audio/musyx/hw_task_submit.c */
 void render_vertex_buffers_region(const void **p, size_t *n);   /* render/render_view.c */
@@ -21,6 +22,7 @@ static const char *const view_roots[] = {
     /* the frame being drawn: the graphics task, the display list's cursors and the objects it draws from */
     "taskrec", "gfx_frame", "gfxp", "xform_pool", "billboard_mtx", "look_mtx", "view_mtx", "scaled_view_mtx", "track_render", "gfx_stunt_map_misc",
     "poly_vertices_0", "poly_vertices_1", "poly_vertices_2", "poly_vertices_3",
+    "palette_cache",   /* the color table the display list loaded last (render/tex_tlut_load.c) */
     /* the views and their cameras */
     "views", "chase_follow_timer", "steady_cam_leg", "steady_cam_leg_time", "steady_cam_pos", "view3_blend_skip", "view3_last_lift_dir",
     "view3_last_offset_dir", "view3_lift_timer", "wheel_contact_avg", "wheel_contact_count",
@@ -33,6 +35,8 @@ static const char *const view_roots[] = {
     "skid_marks", "skid_pool", "effect_objs", "scorch_ring",
     /* the HUD's 2D sprites: their records and draw slots (positions, images) */
     "blits", "input_buffer", "ui_sprites",
+    /* the HUD's text: its font, colour and cursor, and the palette the display list loaded last for it (frontend/ui_palette_set.c) */
+    "text", "ui_palette_img",
     /* the HUD's animations and icons */
     "battle_hud", "battle_lock", "battle_ovl_hud_marker_state",   /* the weapon markers over each car (battle_hud3.c, drawn by a view pass) */
     "hud_coin_icon", "hud_icons", "hud_icon_angle", "battle_status_icon", "battle_team_coin", "battle_weapon_icon", "stunt_icon_ring",
@@ -44,7 +48,12 @@ static const char *const view_roots[] = {
     "voice_pool", "voice_free_links_prev_next", "voice_free_links", "voice_priority_links", "voice_channel_head", "voice_level_links",
     "voice_group_list", "voice_handle_state", "voice_release_history", "voice_req", "voice_entity_free_list", "voice_entity_active_list",
     "stream_slots", "audio_stream_slots", "snd_manager", "snd_manager_request", "snd_manager_request_sequenced", "snd_sources",
-    "snd_priority_tree", "snd_cmds", "snd_serials", "snd_handle", "snd_buffers", "snd_stats", "snd_voices", "snd_voices_total",
+    "snd_priority_tree", "priority_tree", "snd_cmds", "snd_serials", "snd_handle", "snd_buffers", "snd_stats", "snd_voices", "snd_voices_total",
+    /* the sounds' handles the simulation keeps: the sound driver's node tags (the node pool's order is the sound side's), which only go back
+     * to it (snd_free, the sound's parameters); the engine and surface sound layers with them */
+    "impact_snd_handle", "horn_handle", "bog_sound_handle", "layers", "car_wheel_layers", "car_sound_sets",
+    /* the sound emitters (audio/sound_emitter_schedule.c): chains of sounds the game posts, which the sound side steps and frees */
+    "event_list", "event_free_list",
     "pi_list", "pi_io_message",   /* the cartridge reads the sample cache asks for (what the listener hears decides which) */
     "snd_free_list", "snd_playing_list", "snd_wait_list", "snd_listener_free_list", "snd_listener_list", "audiotime", "audio_thread_record", "snd_cmd_pool", "snd_start_queue", "snd_stop_queue", "voice_req_active_list", "voice_req_free_list",
 };
@@ -59,7 +68,8 @@ static const char *const view_roots[] = {
 
 /* the heap record types of the sound driver */
 static const s32 view_record_sids[] = { SID_AudioVoiceBlock, SID_AudioBlock, SID_VoiceReq, SID_SndNode, SID_ListenerNode, SID_SndPriorityNode,
-                                        SID_SampleCacheLine, SID_VoiceSlot, SID_CodebookNode, SID_PiRequest };
+                                        SID_SampleCacheLine, SID_VoiceSlot, SID_CodebookNode, SID_PiRequest, SID_EventNode,
+                                        SID_VoiceEntity };
 
 static const LayoutRoot *root_named(const char *name)
 {
@@ -114,15 +124,25 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
         add(user, p, n);
         service_queue_slots_region(SERVICE_QUEUE_SND_CMD, &p, &n);
         add(user, p, n);
+        /* the sample reads' completions: the PI's reply queue and the sound driver's (whether one is still pending at the field's end) */
+        service_queue_region(SERVICE_QUEUE_DMA, &p, &n);
+        add(user, p, n);
+        service_queue_slots_region(SERVICE_QUEUE_DMA, &p, &n);
+        add(user, p, n);
+        add(user, &hw_dma_queue, sizeof hw_dma_queue);
+        add(user, hw_dma_queue.msg, hw_dma_queue.msg != NULL ? (size_t)hw_dma_queue.msgCount * sizeof(OSMesg) : 0);
     }
     /* the view's scene nodes (the HUD's icons, render/scene_native.h) */
     add(user, &models[SCENE_VIEW_FIRST], sizeof models - SCENE_VIEW_FIRST * sizeof models[0]);
     add(user, &scene_view_node_count, sizeof scene_view_node_count);
     add(user, &scene_view_root, sizeof scene_view_root);
     add(user, &track_state_block.wrong_way_time, sizeof track_state_block.wrong_way_time);   /* the HUD's wrong-way timers, one per view */
+    for (i = 0; i < sizeof level_objects / sizeof level_objects[0]; i++)   /* an object's sound handle (objects/anim_object_sound_*.c) */
+        add(user, &level_objects[i].handle, sizeof level_objects[i].handle);
     for (i = 0; i < RACE_SEATS; i++) {   /* a car's camera: the view that shows it and the camera's mode */
         CarData *car = &game_car[i];
         add(user, &car->view_slot, (size_t)((u8 *)&car->saved_render_state - (u8 *)&car->view_slot) + sizeof car->saved_render_state);
+        add(user, &cars[i].sound, sizeof cars[i].sound);   /* the car's sound handle (render/car_visuals_update.c) */
     }
     for (i = 0; (r = heap_record_nth(i)) != NULL; i++) {
         unsigned k;

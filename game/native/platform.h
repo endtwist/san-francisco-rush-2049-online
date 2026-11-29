@@ -126,6 +126,7 @@ int kernel_fiber_stacks(KernelStackRange *out, int max);
 void kernel_host_region(const void **p, size_t *n);
 int kernel_thread_count(void);                     /* the threads created so far */
 void kernel_dump(FILE *f);                  /* every thread: state, the queue it waits on */
+void kernel_seq_compact(void);              /* each priority's runnable order renumbered 1..k: the same order, no count of switches (online match) */
 const char *kernel_thread_name(const OSThread *t); /* "T<id>(pri <priority>)", "boot" for NULL */
 
 /* ---- message queues */

@@ -891,15 +891,58 @@ static void view_cache_check_writes(void)
     view_cache->nread = 0;
 }
 
+/* the simulation's words a view pass changes for its own drawing (view_pass_keep): their bytes before the pass, put back when it ends */
+#define VIEW_PASS_KEPT 1024
+#define VIEW_PASS_KEPT_BYTES 8
+typedef struct ViewPassKept { void *at; u32 n; u8 bytes[VIEW_PASS_KEPT_BYTES]; } ViewPassKept;
+static struct { ViewPassKept entry[VIEW_PASS_KEPT]; u32 n; } view_pass_kept;
+
+void view_pass_keep(void *p, size_t n)
+{
+    u32 i;
+
+    if (!view_pass_active())
+        return;
+    if (n > VIEW_PASS_KEPT_BYTES || view_pass_kept.n >= VIEW_PASS_KEPT)
+        pp_fault("view_pass_keep: more than the pass can keep", (u32)n);
+    for (i = 0; i < view_pass_kept.n; i++)
+        if (view_pass_kept.entry[i].at == p)
+            return;   /* kept already: the bytes before the pass */
+    view_pass_kept.entry[view_pass_kept.n].at = p;
+    view_pass_kept.entry[view_pass_kept.n].n = (u32)n;
+    memcpy(view_pass_kept.entry[view_pass_kept.n].bytes, p, n);
+    view_pass_kept.n++;
+}
+
+void view_pass_kept_region(const void **p, size_t *n)
+{
+    *p = &view_pass_kept;
+    *n = sizeof view_pass_kept;
+}
+
 void view_pass_leave(void)
 {
     if (view_pass_depth > 0 && --view_pass_depth == 0) {
+        while (view_pass_kept.n > 0) {   /* the simulation's words as they were before the pass (last kept first) */
+            const ViewPassKept *k = &view_pass_kept.entry[--view_pass_kept.n];
+            memcpy(k->at, k->bytes, k->n);
+        }
         if (view_cache != NULL && view_cache->check) view_cache_check_writes();
         if (view_pass_isolation && view_pass_alloc_leave != NULL) view_pass_alloc_leave();
     }
 }
 
 int view_pass_active(void) { return view_pass_isolation && view_pass_depth > 0; }
+
+void view_alloc_enter(void)
+{
+    if (view_pass_isolation && view_pass_alloc_enter != NULL) view_pass_alloc_enter();
+}
+
+void view_alloc_leave(void)
+{
+    if (view_pass_isolation && view_pass_alloc_leave != NULL) view_pass_alloc_leave();
+}
 
 /* the host memory of a record a view pass makes comes from the simulation's side (the record list and its records are the simulation's) */
 static void view_pass_sim_alloc_begin(s32 sid, u32 pos)

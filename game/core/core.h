@@ -274,6 +274,7 @@ int  gc_res_cart_read(u32 rom, void* dst, u32 len);
  * (gc_cart_ctx). A summary line is appended at exit. */
 void gc_cart_ctx(const char* who);          /* who is making the next accesses (static string) */
 void gc_cart_log(const char* kind, u32 rom, u32 len, u32 dst, const char* served);
+int gc_cart_log_on(void);                  /* 1: $RUSH_CARTLOG names the log (opened on the first call) */
 long gc_rom_image_reads(void);             /* reads served from a ROM image so far */
 
 void gc_cart_log_close(void);              /* write the summary line and close the log (at exit; the code guard of core/test/rdram_mirror.c before it stops) */

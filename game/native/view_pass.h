@@ -25,6 +25,15 @@ extern void (*view_pass_alloc_leave)(void);
 void view_pass_enter(void);
 void view_pass_leave(void);
 int view_pass_active(void);   /* inside a view pass with the isolation on */
+/* view-side work that runs outside a view pass (the sound driver's sample reads on the audio and DMA threads: what the listener hears decides
+ * which samples are read): between these, with the isolation on, its host allocations go to the view zone (view_pass_alloc_enter) */
+void view_alloc_enter(void);
+void view_alloc_leave(void);
+/* a word of the simulation's state that the view pass changes for its own drawing (the scenery nodes' hidden flag, from the camera): its
+ * bytes (at most 8) as they are now go back when the pass ends, so the simulation never holds what one machine's camera decided. Outside
+ * a view pass with the isolation on (every local game) it does nothing. */
+void view_pass_keep(void *p, size_t n);
+void view_pass_kept_region(const void **p, size_t *n);   /* the kept bytes (empty between passes): a view region */
 
 /* the view cache's state, left out of snapshots and hashes (gcb_view_regions) */
 void heap_view_cache_regions(void (*add)(void *user, const void *p, size_t n), void *user);

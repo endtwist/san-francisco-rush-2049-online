@@ -3,6 +3,7 @@
  * pilot's) and when the host's snapshots are taken. Every game rule still runs in the game. */
 #include "gcb.h"
 #include "native/app.h"
+#include "native/platform.h"   /* kernel_seq_compact */
 #include "race/race_seats.h"   /* race_seat_drone_request: the game's own drone AI takes a seat's car */
 #include "race/match_start.h"  /* the direct start */
 #include "native/view_pass.h"  /* every peer's view passes read the heap without changing it */
@@ -127,6 +128,7 @@ int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, con
     g_host.highest = -1;
     for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
     g_host.active = 1;
+    kernel_seq_compact();
     g_host.ops.save(g_host.ops.user, -1);
     return 0;
 }
@@ -201,6 +203,7 @@ int gcb_match_advance(const GcbTickInputs *ti)
     gcb_set_resimulating(resim);
     gcb_boot_tick();
     gcb_set_resimulating(0);
+    kernel_seq_compact();   /* the threads' order without the count of switches (the view side's wake-ups differ between peers) */
     g_simulated = ti->tick;
     if (ti->tick > g_host.highest) g_host.highest = ti->tick;
     g_host.ops.save(g_host.ops.user, ti->tick);

@@ -1036,6 +1036,11 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, car_update_save, sizeof car_update_save);
     gc_audio_view_regions(region_add, &l);
     heap_view_cache_regions(region_add, &l);   /* the view passes' record cache (native/view_pass.h) */
+    {   /* the bytes a view pass keeps to put back (native/view_pass.h view_pass_keep): empty between passes */
+        const void *p; size_t n;
+        view_pass_kept_region(&p, &n);
+        region_add(&l, p, n);
+    }
     {   /* the view seat: this machine's choice of the player it watches (race_seats.h race_view_seat_set) */
         const void *p; size_t n;
         race_view_seat_region(&p, &n);
