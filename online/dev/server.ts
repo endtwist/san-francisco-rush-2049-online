@@ -60,7 +60,8 @@ export function startDevServer(
 /** The rate limits times `scale` (local end-to-end runs: every tab comes from 127.0.0.1). */
 export function scaledLimits(scale: number): ServerConfig['limits'] {
   const out = { ...DEFAULT_SERVER_CONFIG.limits };
-  for (const k of Object.keys(out) as (keyof ServerConfig['limits'])[]) out[k] = [out[k][0] * scale, out[k][1]];
+  for (const k of Object.keys(out) as (keyof ServerConfig['limits'])[])
+    out[k] = [out[k][0] * scale, out[k][1]];
   return out;
 }
 
