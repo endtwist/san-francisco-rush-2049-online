@@ -20,7 +20,7 @@ static uint8_t g_seat_mode[GCB_MATCH_SEATS];
 static long g_simulated = -1;
 
 /* the battle bot's memory of one car (gcb_battle_pilot) */
-typedef struct BattleBot { float px[16], pz[16]; int ph, stuck, reverse; unsigned tick; } BattleBot;
+typedef struct BattleBot { float px[16], pz[16]; int ph, stuck, reverse, unwind; unsigned tick; } BattleBot;
 
 /* host state: survives a restore (a view region: gcb_view_regions) */
 typedef struct MatchHost {
@@ -257,10 +257,16 @@ int gcb_match_over(void)
 
 /* ---- the battle bot (test drivers: tools/rollback/net_game "pilot", the native online tests) ----
  * HOST, not game code: a pad from the car's state, as tools/playable/run.c `hunt P 1` drives it. Armed (pl_weapon != 8): steer at the nearest other
- * car in the game and fire (Z, 3 fields on, 3 off); unarmed: drive to the nearest weapon pickup on show (level_objects kinds 350..360, flags bit 1).
- * Stuck (moved under 4 units in 16 fields for 45 fields): back off (C-left) for 180 fields. Its memory is the match host's record (a view region): the pad it
- * gives goes into the match's inputs, which every peer replays alike. */
+ * car in the game and fire (Z, the battle's weapon button: 3 fields on, 3 off); unarmed: drive to the nearest weapon pickup on show (level_objects
+ * kinds 350..360, flags bit 1). A pickup is touched within its radius (6 units), inside the car's turning circle at full speed: the bot eases off
+ * (no A, B over the wanted speed) as it closes in and while it turns hard. Stuck (moved under 4 units in 16 fields for 45 fields): back off (C-left,
+ * the reverse gear) on full lock for 60 fields, then forward on the other lock for 45. Its memory is the match host's record (a view region): the
+ * pad it gives goes into the match's inputs, which every peer replays alike. */
 #define BATTLE_NO_WEAPON 8
+#define PAD_A 0x8000u       /* gas */
+#define PAD_B 0x4000u       /* brake */
+#define PAD_Z 0x2000u       /* battle: the weapon */
+#define PAD_C_LEFT 0x0002u  /* the reverse gear */
 uint32_t gcb_battle_pilot(int car)
 {
     if (car < 0 || car >= RACE_SEATS) return 0;
@@ -269,13 +275,13 @@ uint32_t gcb_battle_pilot(int car)
     int weapon, other_weapon;
     if (!app_car_battle_view(car, me, nose, &weapon)) return 0;
     float x = me[0], z = me[2], tx = x, tz = z, best = 1e30f;
-    int fire = 0;
-    if (weapon != BATTLE_NO_WEAPON) {
+    int armed = weapon != BATTLE_NO_WEAPON;
+    if (armed) {
         for (int q = 0; q < race_car_slots(); q++) {
             if (q == car || !app_car_battle_view(q, other, other_nose, &other_weapon)) continue;
             float dx = other[0] - x, dz = other[2] - z;
             if (dx * dx + dz * dz >= best) continue;
-            best = dx * dx + dz * dz; tx = x + dx; tz = z + dz; fire = 1;
+            best = dx * dx + dz * dz; tx = x + dx; tz = z + dz;
         }
     } else {
         for (int i = 0; i < app_level_objects(); i++) {
@@ -290,13 +296,26 @@ uint32_t gcb_battle_pilot(int car)
     float mx = x - b->px[b->ph], mz = z - b->pz[b->ph];
     b->px[b->ph] = x; b->pz[b->ph] = z; b->ph = (b->ph + 1) & 15;
     if (mx * mx + mz * mz < 16.0f) b->stuck++; else b->stuck = 0;
-    if (b->stuck > 45 && !b->reverse) { b->reverse = 180; b->stuck = 0; }
+    if (b->stuck > 45 && !b->reverse && !b->unwind) { b->reverse = 60; b->stuck = 0; }
     float ang = atan2f(hx * tz - hz * tx, hx * tx + hz * tz);
     int st = (int)(ang * -90.0f);
     if (st > 80) st = 80;
     if (st < -80) st = -80;
-    uint32_t buttons = fire && (b->tick++ % 6) < 3 ? 0x2000u : 0;   /* Z: the weapon */
-    if (b->reverse) { b->reverse--; buttons |= 0x0002u; st = -st; }   /* C-left: reverse */
-    else buttons |= 0x8000u;   /* A: accelerate */
+    if (b->reverse) {   /* backing off, the wheel turned the other way; then forward on full lock away from what held the car */
+        if (--b->reverse == 0) { b->unwind = 45; b->stuck = 0; }
+        return (PAD_C_LEFT * 65536u) + ((uint32_t)(uint8_t)(int8_t)(st >= 0 ? -80 : 80) << 8);
+    }
+    if (b->unwind) {
+        b->unwind--;
+        return (PAD_A * 65536u) + ((uint32_t)(uint8_t)(int8_t)(st >= 0 ? 80 : -80) << 8);
+    }
+    GcbCar c;
+    gcb_car(car, &c);
+    float dist = best < 1e29f ? sqrtf(best) : 1e9f;
+    float want = armed ? 1e9f : 20.0f + dist * 0.6f;   /* closing in on a pickup */
+    if (fabsf(ang) > 0.8f && want > 30.0f) want = 30.0f;   /* a hard turn */
+    uint32_t buttons = c.speed < want ? PAD_A : 0;
+    if (c.speed > want + 15.0f) buttons |= PAD_B;
+    if (armed && best < 1e29f && (b->tick++ % 6) < 3) buttons |= PAD_Z;
     return buttons * 65536u + ((uint32_t)(uint8_t)(int8_t)st << 8);
 }
