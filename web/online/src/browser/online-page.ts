@@ -83,6 +83,8 @@ interface PageState {
   createLaps: number;
   /** The game's state word (0x10: the MAIN MENU). */
   gameState: number;
+  /** The screens' instance's field counter (a test holds a key until the game has run fields with it down, and up). */
+  field: number;
   matches: MatchLog[];
   captureNext(name: string): void;
   memory(): MemoryReport;
@@ -139,6 +141,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     name: firstName,
     where: -1,
     gameState: 0,
+    field: 0,
     yourPlace: -1,
     createLaps: 0,
     matches: [],
@@ -200,6 +203,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       savePak();
       page.where = screens._web_online_screens_where();
       page.gameState = screens._web_game_state() >>> 0;
+      page.field = screens._web_field();
       page.yourPlace = screens._web_online_your_place();
       page.createLaps = screens._web_online_create_laps();
       page.name = host.state.player_name;

@@ -83,7 +83,7 @@ async function state(p) {
   return p.page.evaluate(() => {
     const o = window.rushOnline;
     if (!o) return null;
-    return { phase: o.phase, error: o.error, where: o.where, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps,
+    return { phase: o.phase, error: o.error, where: o.where, field: o.field, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps,
              lobby: o.lobby(), last: o.matches.length ? o.matches[o.matches.length - 1] : null };
   });
 }
@@ -100,18 +100,42 @@ async function waitFor(p, what, cond, ms = 120000) {
   throw new Error(`page${p.i}: timed out waiting for ${what} (phase ${s?.phase}, where ${s?.where})`);
 }
 
-async function press(p, key, holdMs = 200) {   // held across several fields: a busy page runs fewer of them
+/** The screens' field counter now. */
+const fieldOf = (p) => p.page.evaluate(() => (window.rushOnline ? window.rushOnline.field : 0));
+
+/** Wait until the screens have run `n` more fields than `from` (at most ms): the game has polled its keys meanwhile. */
+async function fieldsPass(p, from, n, ms = 15000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end && (await fieldOf(p)) < from + n) await sleep(30);
+}
+
+/**
+ * One press the game sees exactly once, however loaded the machine: the key goes down, stays down until the screens have run
+ * 3 fields with it, goes up, and stays up for 3 more fields (the game acts on the press edge, polled once per frame).
+ */
+async function press(p, key, minHoldMs = 60) {
   await p.page.keyboard.down(key);
-  await sleep(holdMs);
+  await fieldsPass(p, await fieldOf(p), 3);
+  await sleep(minHoldMs);
   await p.page.keyboard.up(key);
-  await sleep(160);
+  await fieldsPass(p, await fieldOf(p), 3);
+}
+
+/** Wait until the screens' position differs from `where` (at most ms). */
+async function whereChanges(p, where, ms = 8000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const s = await state(p);
+    if (s.where !== where || Date.now() >= end) return s;
+    await sleep(60);
+  }
 }
 
 const screenOf = (w) => (w < 0 || w >= 512 ? -1 : (w & 255) >> 4);   // 512 + row: the MAIN MENU
 const rowOf = (w) => w & 15;
 
 /** Press `key` until `cond` holds (a busy page can miss a press): at most `tries` presses, `ms` each to see the effect. */
-async function act(p, key, what, cond, tries = 4, ms = 6000) {
+async function act(p, key, what, cond, tries = 4, ms = 10000) {
   for (let k = 0; k < tries; k++) {
     await press(p, key);
     const end = Date.now() + ms;
@@ -125,20 +149,13 @@ async function act(p, key, what, cond, tries = 4, ms = 6000) {
   throw new Error(`page${p.i}: ${what} did not happen after ${tries} presses of ${key}`);
 }
 
-/** Down until the row is selected on this screen (and still is a moment later: a busy page can take a press late). */
+/** Down until the row is selected on this screen, one press at a time. */
 async function selectRow(p, screen, row) {
   for (let n = 0; n < 20; n++) {
     const s = await state(p);
-    if (screenOf(s.where) === screen && rowOf(s.where) === row) {
-      await sleep(600);
-      const again = await state(p);
-      if (screenOf(again.where) === screen && rowOf(again.where) === row) return;
-      continue;
-    }
+    if (screenOf(s.where) === screen && rowOf(s.where) === row) return;
     await press(p, 'ArrowDown');
-    // one press at a time: wait until the page has taken it (a loaded page takes a press late)
-    const end = Date.now() + 3000;
-    while (Date.now() < end && (await state(p)).where === s.where) await sleep(100);
+    await whereChanges(p, s.where);   // one press at a time: the row has moved before the next
   }
   throw new Error(`page${p.i}: row ${row} of screen ${screen} not reached`);
 }
@@ -147,7 +164,7 @@ async function selectRow(p, screen, row) {
 async function enterBrowse(p) {
   for (let attempt = 0; attempt < 4; attempt++) {
     await selectRow(p, SC.ONLINE, ONLINE_ROW.BROWSE);
-    await press(p, 'KeyX', 200 + 150 * attempt);   // longer each time: a loaded page polls its keys seldom
+    await press(p, 'KeyX');
     const end = Date.now() + 10000;
     while (Date.now() < end) {
       const s = await state(p);
