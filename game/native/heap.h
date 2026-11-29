@@ -143,6 +143,8 @@ typedef struct HeapRecordEntry {
     int active;             /* 1: the view that holds the bytes (registered, flushed, reloaded); 0: a dormant view of them (heap_view) */
 } HeapRecordEntry;
 const HeapRecordEntry *heap_record_nth(unsigned i);
+/* the first record (in heap_record_nth order) whose native bytes hold p, NULL: none (an index by host address, rebuilt as the list changes) */
+const HeapRecordEntry *heap_record_containing(const void *p);
 /* the harness import: a Heap the importer made (origin, arena, Block.pos / Block.heap set) joins the list heap_nth gives (it replaces the heap of the
  * same origin); a record the importer made over a payload joins the record list (the serializer keeps owning it: the release only drops the entry).
  * heap.c calls both itself for heap.default_heap's chain and its handle tables at the first lookup after an import. */

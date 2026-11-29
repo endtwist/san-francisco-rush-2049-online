@@ -406,20 +406,20 @@ ViModeState vi_mode_state;                 /* the two VI mode buffers (boot/boot
 /* the record over a heap payload whose host records hold p: the entry and the original's offset of the member p names (~0u: padding) */
 static const HeapRecordEntry *heap_record_holding(const void *p, u32 *off)
 {
-    const HeapRecordEntry *r;
+    const HeapRecordEntry *r = heap_record_containing(p);   /* the first record holding p (heap.c's index) */
+    u32 size;
+    size_t d;
+    u32 k;
+    u32 o;
 
-    for (unsigned i = 0; (r = heap_record_nth(i)) != NULL; i++) {
-        u32 size = layout_structs[r->sid].native_size;
-        u32 count = r->count ? r->count : 1;
-        const u8 *lo = r->host;
-        if ((const u8 *)p < lo || (const u8 *)p >= lo + (size_t)count * size) continue;
-        size_t d = (size_t)((const u8 *)p - lo);
-        u32 k = (u32)(d / size);
-        u32 o = n64_struct_origin_off(&layout_structs[r->sid], d - (size_t)k * size);
-        *off = o == ~0u ? ~0u : k * r->stride + o;
-        return r;
-    }
-    return NULL;
+    if (r == NULL)
+        return NULL;
+    size = layout_structs[r->sid].native_size;
+    d = (size_t)((const u8 *)p - (const u8 *)r->host);
+    k = (u32)(d / size);
+    o = n64_struct_origin_off(&layout_structs[r->sid], d - (size_t)k * size);
+    *off = o == ~0u ? ~0u : k * r->stride + o;
+    return r;
 }
 
 static int heap_arena_holds(const void *p)
@@ -522,6 +522,8 @@ static int place_origin(const void *p, u32 *word)
     const HeapRecordEntry *r;
 
     if (overrun_view_origin(p, word)) return 1;
+    if (seat_origin(p, word)) return 1;      /* a host-only seat (the online version's 16 seats): before the scans of the heap records, which never
+                                              * hold one (a 16-seat image read every seat pointer through them) */
 
     if (heap_arena_holds(p)) {
         *word = heap_payload_origin(p);
@@ -538,7 +540,6 @@ static int place_origin(const void *p, u32 *word)
         return 1;
     }
     if (gfx_origin_of(p, word)) return 1;
-    if (seat_origin(p, word)) return 1;      /* a host-only seat (the online version's 16 seats) */
     return n64_heap_stale_origin(p, word);   /* a caller's records whose bytes went: the address they had */
 }
 

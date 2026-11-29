@@ -95,10 +95,64 @@ static Rec *by_pos[REC_HASH];
 static Rec *by_host[REC_HASH];
 static const Rec *last_holding;   /* the record the last host lookup found */
 
+static unsigned records_generation;   /* changes whenever a record joins or leaves the list (the host index below is rebuilt) */
+
 const HeapRecordEntry *heap_record_nth(unsigned i) { return i < nrecords ? &recs[i]->r : NULL; }
 
 static u32 native_size_of(s32 sid) { return layout_structs[sid].native_size; }
 static size_t host_bytes(const HeapRecordEntry *r) { return (size_t)(r->count ? r->count : 1) * native_size_of(r->sid); }
+
+/* The records by host address: the list sorted by the start of each record's native bytes, with the largest end so far, rebuilt when the list
+ * changed. heap_record_containing answers what a scan of heap_record_nth in order would (the first record whose bytes hold p) without the scan:
+ * a native image of a long session (thousands of road polygon views) asked it for every pointer it wrote. */
+typedef struct HostSpan { const u8 *lo, *hi; const u8 *max_hi; unsigned slot; const Rec *rec; } HostSpan;
+static HostSpan *spans;
+static unsigned nspans, spans_cap, spans_generation = ~0u;
+
+static int span_cmp(const void *a, const void *b)
+{
+    const HostSpan *x = a, *y = b;
+    return x->lo < y->lo ? -1 : x->lo > y->lo;
+}
+
+static void spans_rebuild(void)
+{
+    if (spans_cap < nrecords) {
+        spans_cap = nrecords + 256;
+        spans = realloc(spans, spans_cap * sizeof *spans);
+        if (spans == NULL) pp_fault("heap: out of host memory for the record index", spans_cap);
+    }
+    nspans = nrecords;
+    for (unsigned i = 0; i < nrecords; i++) {
+        spans[i].lo = recs[i]->r.host;
+        spans[i].hi = spans[i].lo + host_bytes(&recs[i]->r);
+        spans[i].rec = recs[i];
+    }
+    qsort(spans, nspans, sizeof *spans, span_cmp);
+    for (unsigned i = 0; i < nspans; i++)
+        spans[i].max_hi = i > 0 && spans[i - 1].max_hi > spans[i].hi ? spans[i - 1].max_hi : spans[i].hi;
+    spans_generation = records_generation;
+}
+
+const HeapRecordEntry *heap_record_containing(const void *p)
+{
+    const u8 *q = p;
+    const Rec *best = NULL;
+    unsigned lo = 0, hi;
+
+    if (spans_generation != records_generation) spans_rebuild();
+    hi = nspans;
+    while (lo < hi) {   /* the first span starting past q */
+        unsigned mid = (lo + hi) / 2;
+        if (spans[mid].lo <= q) lo = mid + 1;
+        else hi = mid;
+    }
+    while (lo > 0 && spans[lo - 1].max_hi > q) {   /* every span that may hold q: the first one in list order wins */
+        const HostSpan *s = &spans[--lo];
+        if (q >= s->lo && q < s->hi && (best == NULL || s->rec->slot < best->slot)) best = s->rec;
+    }
+    return best != NULL ? &best->r : NULL;
+}
 
 static unsigned pos_hash(const Heap *h, u32 pos) { return (unsigned)((((uintptr_t)h >> 4) * 2654435761u) ^ (pos * 40503u)) & (REC_HASH - 1); }
 static unsigned host_hash(const void *host) { return (unsigned)(((uintptr_t)host >> 3) * 2654435761u) & (REC_HASH - 1); }
@@ -164,6 +218,7 @@ static Rec *record_entry(Heap *h, u32 pos, s32 sid, u32 count, u32 stride, u32 b
     e->r.active = 1;
     e->slot = nrecords;
     recs[nrecords++] = e;
+    records_generation++;
     e->pos_next = by_pos[pos_hash(h, pos)];
     by_pos[pos_hash(h, pos)] = e;
     e->host_next = by_host[host_hash(host)];
@@ -194,6 +249,7 @@ static void record_drop(Rec *e)
         rec_unregister(e);
     recs[slot] = recs[--nrecords];
     recs[slot]->slot = slot;
+    records_generation++;
     if (last_holding == e) last_holding = NULL;
     free(e);
 }
