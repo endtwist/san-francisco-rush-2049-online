@@ -12,6 +12,7 @@
 #include <emscripten.h>
 #include <emscripten/stack.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "gcb.h"
@@ -41,7 +42,14 @@ static int ops_restore(void *user, long tick) { (void)user; return rush_snapshot
 /* the sim hash: FNV-1a 64 over the snapshot's ranges (gcb_web_snapshot_ranges), a 64-bit word at a time (the bytes of a range's
  * unaligned head and tail one at a time). In the module: hashing tens of MB in JavaScript BigInts took seconds. */
 #define HASH_MAX_RANGES 2048
-#define HASH_MAX_VIEW_STATE 512
+
+/* a list that would not fit where it goes: a dropped region would leave state in a snapshot or a hash that must not be there, or the
+ * other way round (a desync or a corrupted rollback later), so the module stops here instead */
+static void region_overflow(const char *what, int count, int max)
+{
+    fprintf(stderr, "web_match: %s: %d entries, room for %d\n", what, count, max);
+    abort();
+}
 
 /* the view state a snapshot keeps but the sim hash leaves out (cameras, display lists, HUD: one peer's own view of the race; lane
  * ownview's gcb_view_state_regions). Weak: a bridge without it leaves nothing out. Re-read at every hash: some of it lies in heap
@@ -69,13 +77,15 @@ static uint64_t ops_hash(void *user)
     (void)user;
     uint32_t ranges[2 * HASH_MAX_RANGES];   /* on the C stack, which no snapshot holds */
     int n = gcb_web_snapshot_ranges((unsigned)(uintptr_t)ranges, HASH_MAX_RANGES);
-    if (n > HASH_MAX_RANGES) n = HASH_MAX_RANGES;
-    HashHole holes[HASH_MAX_VIEW_STATE];
+    if (n > HASH_MAX_RANGES) region_overflow("the snapshot's ranges (hash)", n, HASH_MAX_RANGES);
+    /* the view state's regions, as many as the bridge has (sized from its count; on the C stack, never in a snapshot) */
+    int nview = gcb_view_state_regions ? gcb_view_state_regions(NULL, 0) : 0;
+    GcbRegion view[nview > 0 ? nview : 1];
+    HashHole holes[nview > 0 ? nview : 1];
     int nholes = 0;
-    if (gcb_view_state_regions) {
-        GcbRegion view[HASH_MAX_VIEW_STATE];
-        nholes = gcb_view_state_regions(view, HASH_MAX_VIEW_STATE);
-        if (nholes > HASH_MAX_VIEW_STATE) nholes = HASH_MAX_VIEW_STATE;
+    if (nview > 0) {
+        nholes = gcb_view_state_regions(view, nview);
+        if (nholes > nview) region_overflow("gcb_view_state_regions", nholes, nview);
         for (int i = 0; i < nholes; i++) holes[i] = (HashHole){ (uintptr_t)view[i].p, (uintptr_t)view[i].p + view[i].n };
         qsort(holes, (size_t)nholes, sizeof holes[0], hash_hole_cmp);
     }
@@ -165,7 +175,6 @@ EMSCRIPTEN_KEEPALIVE void web_free(unsigned p) { free((void *)(uintptr_t)p); }
  * The C stack lies between __data_end and the heap: it is the host's, live during a save or a restore, and never in a snapshot. */
 typedef struct { uintptr_t lo, hi; } Hole;
 #define MAX_HOST_STATICS 1024
-#define MAX_HOLES (128 + MAX_HOST_STATICS)
 
 /* the browser app's host statics: SDL, the renderer, the page glue, the C library and everything else of the app that is not the
  * game. The build lists them from the link map (web/tools/host_statics.py -> rush2049.host_statics.json) and the page hands the list in
@@ -178,7 +187,7 @@ static int g_host_statics_count;
 EMSCRIPTEN_KEEPALIVE int web_snapshot_exclude(unsigned pairs, int count)
 {
     const uint32_t *p = (const uint32_t *)(uintptr_t)pairs;
-    if (count > MAX_HOST_STATICS) count = MAX_HOST_STATICS;
+    if (count > MAX_HOST_STATICS) region_overflow("the host statics (web_snapshot_exclude)", count, MAX_HOST_STATICS);
     if (count < 0) count = 0;
     for (int i = 0; i < count; i++) g_host_statics[i] = (Hole){ p[2 * i], p[2 * i + 1] };
     g_host_statics_count = count;
@@ -194,12 +203,13 @@ static int hole_cmp(const void *a, const void *b)
 EMSCRIPTEN_KEEPALIVE int gcb_web_snapshot_ranges(unsigned out_address, int max)
 {
     uint32_t *out = (uint32_t *)(uintptr_t)out_address;
-    Hole holes[MAX_HOLES];   /* on the C stack, which no snapshot holds */
+    /* the view regions, as many as the bridge has (sized from its count); every list here lies on the C stack, which no snapshot holds */
+    int nview_max = gcb_view_regions(NULL, 0);
+    GcbRegion view[nview_max > 0 ? nview_max : 1];
+    int nview = gcb_view_regions(view, nview_max);
+    if (nview > nview_max) region_overflow("gcb_view_regions", nview, nview_max);
+    Hole holes[nview + 2 + MAX_HOST_STATICS];
     int nholes = 0, n = 0;
-
-    GcbRegion view[126];
-    int nview = gcb_view_regions(view, 126);
-    if (nview > 126) nview = 126;
     for (int i = 0; i < nview; i++) holes[nholes++] = (Hole){ (uintptr_t)view[i].p, (uintptr_t)view[i].p + view[i].n };
     const void *p;
     size_t bytes;
@@ -207,12 +217,12 @@ EMSCRIPTEN_KEEPALIVE int gcb_web_snapshot_ranges(unsigned out_address, int max)
     if (p) holes[nholes++] = (Hole){ (uintptr_t)p, (uintptr_t)p + bytes };
     fiber_emscripten_main_buffers(&p, &bytes);
     if (p) holes[nholes++] = (Hole){ (uintptr_t)p, (uintptr_t)p + bytes };
-    for (int i = 0; i < g_host_statics_count && nholes < MAX_HOLES; i++) holes[nholes++] = g_host_statics[i];
+    for (int i = 0; i < g_host_statics_count; i++) holes[nholes++] = g_host_statics[i];
     qsort(holes, (size_t)nholes, sizeof holes[0], hole_cmp);
     /* the sim zone less the dead bytes of the suspended fibers' stacks (fiber_emscripten_dead_ranges) */
     uintptr_t dead[128][2];
     int ndead = fiber_emscripten_dead_ranges(dead, 128);
-    if (ndead > 128) ndead = 128;
+    if (ndead > 128) region_overflow("the fibers' dead stack ranges", ndead, 128);
     Hole zone_holes[128];
     for (int i = 0; i < ndead; i++) zone_holes[i] = (Hole){ dead[i][0], dead[i][1] };
     qsort(zone_holes, (size_t)ndead, sizeof zone_holes[0], hole_cmp);

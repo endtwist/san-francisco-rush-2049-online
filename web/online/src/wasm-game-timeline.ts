@@ -316,7 +316,9 @@ export class LinearMemorySnapshots {
   ranges(): [number, number][] {
     const out = this.exports._malloc(MAX_RANGES * 8);
     try {
-      const n = Math.min(this.exports._gcb_web_snapshot_ranges(out, MAX_RANGES), MAX_RANGES);
+      const n = this.exports._gcb_web_snapshot_ranges(out, MAX_RANGES);
+      // a dropped range would leave game state out of every snapshot and hash: stop instead
+      if (n > MAX_RANGES) throw new Error(`snapshot ranges: the glue reports ${n}, room for ${MAX_RANGES}`);
       const view = new DataView(this.exports.memory.buffer);
       const list: [number, number][] = [];
       for (let i = 0; i < n; i++)
