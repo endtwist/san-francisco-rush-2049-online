@@ -44,6 +44,8 @@ static const char *const view_roots[] = {
     "battle_hud", "battle_lock", "battle_ovl_hud_marker_state", "health_color",   /* the weapon markers over each car (battle_hud3.c, drawn by a view pass) */
     "hud_coin_icon", "hud_icons", "hud_icon_angle", "battle_status_icon", "battle_team_coin", "battle_weapon_icon", "stunt_icon_ring",
     "laptime_timer",
+    /* the finish camera: the race sets a car's at its finish, the circling camera of the view that shows it runs it (camera/circle_camera_around_car.c) */
+    "finished", "finish_cam",
     /* the pulsing text colour: the HUD starts it at its first pulsing text, as the table's one per-frame callback (frontend/text_color_set.c) */
     "text_pulse", "text_pulse_phase", "text_pulse_started", "frame_callbacks", "frame_callbacks_1_9",   /* the lap-time popup's timers: a split sets one, the popup of the view that shows it runs it down (hud/hud_laptime_popup_anim.c) */
     "wrong_way", "wrong_way_active", "rumble_box", "stunt_bonus_timer", "clock_seconds_left", "hint_next_time", "laptime_color",
