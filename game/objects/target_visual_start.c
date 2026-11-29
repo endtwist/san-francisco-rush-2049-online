@@ -12,6 +12,7 @@
  */
 #include "native/array_idx.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 EffectNode *effect_node_alloc(void);
 void LookInDir(const f32 *dir, f32 (*m)[3]);
 void mat3_copy(const f32 *src, f32 *dst);
@@ -35,7 +36,7 @@ void pp_target_visual_start(Target *t)
     v->value = 0.0333333f;
     t->state = 4;
     t->flags = (u8)(t->flags & ~6);
-    car = &game_car[array_idx(t->slot, 6)];
+    car = &game_car[array_idx(t->slot, RACE_SEATS)];
     LookInDir(car->vel, (f32 (*)[3])uvs);
     mat3_copy(uvs, t->uv);
     v->next = freelist;

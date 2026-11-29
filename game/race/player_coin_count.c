@@ -8,6 +8,7 @@
 #include "native/types.h"
 #include "native/array_idx.h"
 #include "native/profile_types.h"
+#include "race/race_seats.h"
 
 u8 player_coin_count(s32 index, s32 lane, const ProfileOwner *owner);
 s32 pp_unl_bitcount(u32 x, u8 n);
@@ -28,7 +29,7 @@ u8 player_coin_count(s32 index, s32 lane, const ProfileOwner *owner)
     if (mode >= 0 && mode < 6) {
         const ProfileResource *resource;
 
-        player = &players[ARRAY_IDX(index, 4)];
+        player = &players[ARRAY_IDX(index, RACE_SEATS)];
         if (player->profile == NULL)
             player->profile = &default_car[ARRAY_IDX(player_selector(player), 4)];
         resource = owner->object->resource;
@@ -36,7 +37,7 @@ u8 player_coin_count(s32 index, s32 lane, const ProfileOwner *owner)
             return 16;
         bits = resource->fields->track[mode].coins;
     } else if (mode >= 14 && mode < 18) {
-        player = &players[ARRAY_IDX(index, 4)];
+        player = &players[ARRAY_IDX(index, RACE_SEATS)];
         if (player->profile == NULL)
             player->profile = &default_car[ARRAY_IDX(player_selector(player), 4)];
         bits = owner->object->resource->fields->stunt[mode - 14].coins;

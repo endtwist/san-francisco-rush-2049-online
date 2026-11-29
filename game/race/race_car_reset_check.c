@@ -9,6 +9,7 @@
  */
 #include "native/track_b6.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 void car_respawn_start(s16 slot, s32 arg1);
 s32 race_car_tracked(s32 slot);
 void car_place_on_path(s16 mode, Car *state, s32 callbackFlag);
@@ -45,7 +46,7 @@ void race_car_reset_check(void)
     f32 rotated[3];
 
     if (race_clock < 5.0f) {
-        for (reset_index = 0; reset_index < 6; reset_index++) {
+        for (reset_index = 0; reset_index < race_car_slots(); reset_index++) {
             cars[reset_index].stuck_time = 0.0f;
             game_car[reset_index].start = 0.0f;
             game_car[reset_index].angle = 0.0f;

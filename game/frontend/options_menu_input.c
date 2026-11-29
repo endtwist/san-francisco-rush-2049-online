@@ -12,6 +12,7 @@
 #include "native/language.h"
 #include "native/array_idx.h"
 #include "modes/modes.h"
+#include "race/race_seats.h"
 void pp_lang_update(void);
 void pp_options_menu_leave(void);
 void pp_options_menu_anim(void);
@@ -139,10 +140,10 @@ void pp_options_menu_input(void)
     }
     pp_options_menu_anim();
     if (gstate & 0x7C0000u) {
-        s32 none = pads[array_idx(menu_player, 4)].connected == 0;
+        s32 none = pads[array_idx(menu_player, RACE_SEATS)].connected == 0;
 
         if (none != options_menu.controller_removed) {
-            options_menu.controller_removed = (s8)(pads[array_idx(menu_player, 4)].connected == 0);
+            options_menu.controller_removed = (s8)(pads[array_idx(menu_player, RACE_SEATS)].connected == 0);
             pp_options_title_box_place();
         }
     }

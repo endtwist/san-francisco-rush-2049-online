@@ -15,6 +15,7 @@
 #include "native/types.h"
 #include "native/array_idx.h"
 #include "native/loaders/nl_core.h"
+#include "race/race_seats.h"
 
 void pp_profile_coins_commit(ProfileRef *handle, u8 mode);
 
@@ -30,7 +31,7 @@ static void coins_or(u8 *coins, u32 mask)
 
 void pp_track_coin_mark_collected(s32 index, s32 bit)
 {
-    const PlayerRec *player = &players[ARRAY_IDX(index, 4)];
+    const PlayerRec *player = &players[ARRAY_IDX(index, RACE_SEATS)];
     s32 mode = track_index;
     u32 mask;
     ProfileBlock *profile;

@@ -34,6 +34,7 @@
 #include "native/array_bounds.h"
 #include "native/track_b6.h"
 #include "race/race.h"
+#include "race/race_seats.h"
 s32 viDeadlinePassed(void);   /* boot/boot_vi.c */
 
 void race_respawn_place(Car *car);
@@ -112,7 +113,7 @@ static void zero_grid(Car *car)
 /* the grid offset of row `row` of the table grid_ofs */
 static void set_grid(Car *car, s32 row)
 {
-    const grid_ofs_t *g = &ARRAY_AT(grid_ofs, row);
+    const grid_ofs_t *g = grid_row(row);   /* rows past the original's 12: the seats past 6 (race_seats.h) */
 
     car->grid_pos_x = g->x;
     car->grid_pos_y = g->y;
@@ -214,7 +215,7 @@ void race_respawn_place(Car *car)
         car->init_pos[2] = car->resurrect_pos_z;
         (mat3_copy)(&car->resurrect_uvs_00, &car->inituv_0);
         mode = game_mode;
-        if (mode == 6 || mode == 4 || mode == 5 || (!arena && car->camera >= 6))
+        if (mode == 6 || mode == 4 || mode == 5 || (!arena && car->camera >= 6 && !grid_row_is_race_seat(car->camera)))
             zero_grid(car);
         else
             set_grid(car, car->camera);
@@ -439,7 +440,7 @@ void race_respawn_place(Car *car)
                 s32 m;
 
                 if (game_mode == 2) set_grid(car, 6);
-                else set_grid(car, car->slot + 6);
+                else set_grid(car, grid_row_arena(car->slot));
                 m = game_mode;
                 if (m != 6 && m != 4 && m != 5 && ARENA_RELOCATE_MODE == 0) {
                     vec3_mul_mat3(&car->grid_pos_x, vec, &car->resurrect_uvs_00);

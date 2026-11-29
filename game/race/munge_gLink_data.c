@@ -9,6 +9,7 @@
  */
 #include "native/types.h"
 #include "race/native_bound.h"
+#include "race/race_seats.h"
 
 void pp_munge_gLink_data(void);
 
@@ -30,23 +31,23 @@ void pp_munge_gLink_data(void)
     s32 j;
     num_cars = 0;
     for (i = 0; i < track_state_block.nslots; i++) {
-        Car *m = &cars[nb_idx(i, 6)];
+        Car *m = &cars[nb_idx(i, RACE_SEATS)];
         CarData *gc = &game_car[i];
-        m->s7CA = (s16)(slots[nb_idx(i, 14)].kind == 0);
+        m->s7CA = (s16)(slots[nb_idx(i, RACE_SEATS)].kind == 0);
         m->kind = 0;
         m->in_game = (s16)((slots[i].flags_6_ & 128) != 0);
         if (m->in_game) {
             s8 old = num_cars;
             num_cars = (s8)(old + 1);
-            cars[nb_idx(old, 6)].slot = (s16)i;
+            cars[nb_idx(old, RACE_SEATS)].slot = (s16)i;
             gc->pl_car = (s8)i;
             gc->place = slots[i].start_place;
             m->kind = (s8)(slots[i].kind < 6 ? 1 : 2);
         }
     }
-    for (i = track_state_block.nslots; i < 6; i++) {
-        Car *m = &cars[nb_idx(i, 6)];
-        m->s7CA = (s16)(slots[nb_idx(i, 14)].kind == 0);
+    for (i = track_state_block.nslots; i < RACE_SEATS; i++) {   /* the seats past the original's 6 have no N64 home */
+        Car *m = &cars[nb_idx(i, RACE_SEATS)];
+        m->s7CA = (s16)(slots[nb_idx(i, RACE_SEATS)].kind == 0);
         m->kind = 0;
         m->in_game = 0;
     }
@@ -55,19 +56,19 @@ void pp_munge_gLink_data(void)
     hi16_set(&rr_count, (s16)j);
     local_player_count = (s16)j;
     for (i = 0; i < num_cars; i++) {
-        index = cars[nb_idx(i, 6)].slot;
-        if (cars[nb_idx(index, 6)].kind == 2) {
+        index = cars[nb_idx(i, RACE_SEATS)].slot;
+        if (cars[nb_idx(index, RACE_SEATS)].kind == 2) {
             j = local_player_count;
-            local_player_list[nb_idx(j, 7)] = (s16)index;
+            local_player_list[nb_idx(j, RACE_SEATS)] = (s16)index;
             local_player_count = (s16)(j + 1);
         } else {
             j = hi16_get(rr_count);
-            rr_list[nb_idx(j, 8)] = (s16)index;
+            rr_list[nb_idx(j, RACE_SEATS)] = (s16)index;
             hi16_set(&rr_count, (s16)(j + 1));
             if (cars[index].s7CA) {
                 s16 old = ai_count;
                 ai_count = (s16)(old + 1);
-                ai_list[nb_idx(old, 8)].car_index = (s16)index;
+                ai_list[nb_idx(old, RACE_SEATS)].car_index = (s16)index;
             }
         }
     }

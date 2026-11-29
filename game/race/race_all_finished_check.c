@@ -8,6 +8,7 @@
  */
 #include "native/types.h"
 #include "race/native_bound.h"
+#include "race/race_seats.h"
 
 s32 pp_race_all_finished_check(void);
 
@@ -24,7 +25,7 @@ s32 pp_race_all_finished_check(void)
                 return 1;
         } else {
             for (i = 0; i < num_humans; i++) {
-                if (total_laps == cars[nb_idx(i, 6)].laps)
+                if (total_laps == cars[nb_idx(i, RACE_SEATS)].laps)
                     elimination_timer.elapsed = tick_dt;
             }
         }
@@ -36,8 +37,8 @@ s32 pp_race_all_finished_check(void)
     else
         n = num_cars;
     for (i = 0; i < n; i++) {
-        idx = cars[nb_idx(i, 6)].slot;
-        if (cars[nb_idx(idx, 6)].kind == 2) {
+        idx = cars[nb_idx(i, RACE_SEATS)].slot;
+        if (cars[nb_idx(idx, RACE_SEATS)].kind == 2) {
             if (elimination_rule == 0 || total_laps == cars[idx].laps) {
                 if (cars[idx].magvel > 5.0f) {
                     result = 0;

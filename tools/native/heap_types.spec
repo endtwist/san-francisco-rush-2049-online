@@ -5419,3 +5419,95 @@ arraycount SampleCacheLine sample_cache_lines block ;;   /* hw_sample_cache_init
 arraycount PakEntry profile_slot_records block ;;   /* profile_slots_init: (expansion_pak ? 12 : 1) * 3 records, a count no member keeps */
 arraycount VtxRec track_venue_dl[].verts fe_ovl.track_select_vertex_rows*4+4 ;;   /* fe10_tracksetup.c: heap_block(rows * 64 + 0x40) of 16-byte vertices */
 arraycount GfxCmd track_venue_dl[].dl fe_ovl.track_select_vertex_rows*5+7 ;;   /* fe10_tracksetup.c: heap_block(rows * 40 + 0x38) of 8-byte commands */
+
+# ---- The online version's 16 seats (plans/online.md "Getting to 16 players", plans/online-seats16.md). `rootattr NAME | seats=16` grows the native
+# array to 16 elements; the original's elements keep their N64 home (the layout row keeps the original's count), elements from that count on are
+# host-only seats with no N64 home, so the memory image, the serializer and G-ram see the original's tables unchanged.
+#   per car (6 in the original: the race's six cars)
+rootattr cars | seats=16
+rootattr game_car | seats=16
+rootattr ai_steer | seats=16
+rootattr ai_brake | seats=16
+rootattr ai_gas | seats=16
+rootattr ai_prev | seats=16
+rootattr ai_base | seats=16
+rootattr carflags | seats=16
+rootattr car_specs | seats=16
+rootattr crash_trail_points | seats=16
+rootattr car_effect_recs | seats=16
+rootattr car_particle_pools | seats=16
+rootattr car_sound_sets | seats=16
+rootattr car_wheel_layers | seats=16
+rootattr finish_cam | seats=16
+rootattr place_points | seats=16
+rootattr gShadowTextureId | seats=16
+rootattr finished | seats=16
+#   per car (8 in the original)
+rootattr ai_list | seats=16
+rootattr car_sound_skip_next | seats=16
+rootattr car_appearance_applied | seats=16
+rootattr battle_stats | seats=16
+rootattr battle_ovl_hud_marker_state | seats=16
+rootattr battle_mount | seats=16
+rootattr hud_coin_icon | seats=16
+rootattr controls_changed | seats=16
+#   the car slot table (14 in the original)
+rootattr slots | seats=16
+#   per controller port (4 in the original): the pad layer, a pad per seat
+rootattr pads | seats=16
+rootattr pad_cur | seats=16
+rootattr pad_calib | seats=16
+rootattr pad_sticks | seats=16
+rootattr pad_repeat_ts | seats=16
+rootattr prev | seats=16
+rootattr latch | seats=16
+rootattr pad_edge_now | seats=16
+rootattr stickb | seats=16
+rootattr stick_dpad | seats=16
+#   per player (4 in the original)
+rootattr players | seats=16
+rootattr lap_index | seats=16
+rootattr best_lap | seats=16
+rootattr lap_times | seats=16
+rootattr finish_order | seats=16
+rootattr stunt_stats | seats=16
+rootattr stunt_scores | seats=16
+rootattr stunt_tricks | seats=16
+rootattr bomb_slots | seats=16
+rootattr team_kills | seats=16
+rootattr team_table | seats=16
+#   the race's car lists (7 and 8 in the original): the human list and the round-robin list
+rootattr local_player_list | seats=16
+rootattr rr_list | seats=16
+#   the results order (12 in the original, 6 used)
+rootattr results_order_slots | seats=16
+#   per car: the sound-ready flags (8 in the original) and the four skid marks of a car (24 = 6 x 4 in the original)
+rootattr sfx_ready | seats=16
+rootattr skid_marks | seats=64
+#   the results' tie flags per human (8 in the original)
+rootattr tied_with_winner | seats=16
+#   per car: the checkpoint crossing state (6 in the original) and the lap-time popups and splits (4 in the original, by car slot of a human)
+rootattr prev_pos | seats=16
+rootattr prev_dot | seats=16
+rootattr laptime_timer | seats=16
+rootattr split_time | seats=16
+rootattr split_last | seats=16
+# ---- pools that hold per-car records, grown for 16 cars (the original's records keep their N64 home; the rest are host-only)
+#   the transform pool (150 in the original)
+rootattr xform_pool | seats=400
+rootattr crash_fx_alpha | seats=16
+#   battle, per player (4 in the original): the last placement time, the lock-on state, the HUD record of a player
+rootattr arena_last_placed | seats=16
+rootattr battle_lock | seats=16
+rootattr battle_hud | seats=16
+#   per human car (4 in the original; impact_points 5 a car): the impact, scrape, horn and bog sound state
+rootattr layers | seats=16
+rootattr impact_snd_handle | seats=16
+rootattr impact_scrape_timers | seats=16
+rootattr impact_scrape_state | seats=16
+rootattr impact_points | seats=80
+rootattr impact_kind_time | seats=16
+rootattr impact_hit_time | seats=16
+rootattr horn_handle | seats=16
+rootattr bog_sound_handle | seats=16
+rootattr horn_last_time | seats=16

@@ -16,6 +16,7 @@
  */
 #include "native/types.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 void car_place_on_path(s16 mode, Car *state, s32 callbackFlag);   /* cars/car_place_on_path.c */
 void car_sounds_start(Car *vehicle);
 void race_finish_place(s32 slot, f32 t);   /* race/race.c */
@@ -46,10 +47,10 @@ void race_car_reset(s32 action_w, s32 index_w)
         rec->pl_excluded = 0;
     car->selected = 0;
     if (action == 0) {
-        car->camera = game_mode == 2 ? 0 : (s16)slot->start_place;
+        car->camera = game_mode == 2 ? 0 : (s16)grid_row_race(slot->start_place);   /* the place's grid row (race_seats.h) */
         car_place_on_path(0, car, 0);
     } else {
-        car->camera = (s16)(game_mode == 2 ? 6 : index + 6);
+        car->camera = (s16)(game_mode == 2 ? 6 : grid_row_arena(index));
     }
     race_respawn_place(car);
     rec->clear = 0;

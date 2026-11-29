@@ -11,6 +11,7 @@
 #include "native/array_idx.h"
 #include "native/mutexes.h"
 #include "frontend/text_native.h"
+#include "race/race_seats.h"
 void video_options_title_box_set(void);
 
 s32 pp_notice_box_create_once(Blit *blit)
@@ -22,7 +23,7 @@ s32 pp_notice_box_create_once(Blit *blit)
         if (!(gstate & 2080636926)) {
             font_set_guarded(13);
             /* the controller flag is set when the menu player's pad is not connected */
-            video_options.controller_flag = (s8)(pads[array_idx(menu_player, 4)].connected == 0);
+            video_options.controller_flag = (s8)(pads[array_idx(menu_player, RACE_SEATS)].connected == 0);
             video_options_title_box_set();
             line_y = (s16)(pp_text_line_height() * 2 + 10);
             pp_ui_box_create(video_options.name_box_x - 8, line_y - 4, video_options.name_box_x + (s32)video_options.name_box_width + 8, line_y + (s32)video_options.name_box_height + 4, 176, 0, 0, 0);

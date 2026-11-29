@@ -14,6 +14,7 @@
  */
 #include "native/types.h"
 #include <assert.h>
+#include "race/race_seats.h"
 
 void car_model_ids_lookup(s16 slot, s16 car, s8 model);
 void *pp_MBOX_FindTexture_Err(const char *name, s16 *out, s8 lo, s8 hi, s32 err);   /* hud/MBOX_FindTexture_Err.c */
@@ -52,7 +53,7 @@ void car_model_tables_init(s32 for_game)
         for (i = 0; i < 156; i++)
             texframes[i].res_id = 0;
     } else {
-        for (i = 0; i < 13; i++) {
+        for (i = 0; i < (race_car_slots() > 13 ? race_car_slots() : 13); i++) {   /* 13 slots; every seat of a larger match (race_seats.h) */
             car_model_ids_lookup((s16)i, (s16)slots[i].model, car_model_slot[i]);
             car_model_slot_ready[i] = 0;
         }

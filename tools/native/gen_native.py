@@ -2490,8 +2490,9 @@ def root_decl(r, ext):
     pre = 'extern ' if ext else ''
     at, cc = root_attrs(r)
     cc = (cc or '') if ext else ''
+    n = root_seats(r)
     if r.struct is not None:
-        return '%s%s %s%s;%s' % (pre, r.struct.name, r.cname, '[%d]' % r.count if r.array else '', cc)
+        return '%s%s %s%s;%s' % (pre, r.struct.name, r.cname, '[%d]' % n if r.array else '', cc)
     if r.ctype == 'fn':
         t = at['fn'] + ' '
     elif r.ctype == 'ptr':
@@ -2500,7 +2501,24 @@ def root_decl(r, ext):
             t = 'const ' + t
     else:
         t = r.ctype + ' '
-    return '%s%s%s%s;%s' % (pre, t, r.cname, '[%d]' % r.count if r.array else '', cc)
+    return '%s%s%s%s;%s' % (pre, t, r.cname, '[%d]' % n if r.array else '', cc)
+
+
+def root_seats(r):
+    """the elements of a root's native array: `rootattr NAME | seats=N` (the online version's 16 seats) grows the array to N; elements from the
+    original's count on are host-only seats with no N64 home (the layout row keeps the original's count, its last field is N)"""
+    n = int(root_attrs(r)[0].get('seats', 0) or 0)
+    if n and not r.array:
+        raise SystemExit('heap_types.spec: rootattr %s | seats=%d: not an array root' % (r.cname, n))
+    if n and n < r.count:
+        raise SystemExit('heap_types.spec: rootattr %s | seats=%d: fewer than the original\'s %d elements' % (r.cname, n, r.count))
+    return n or r.count
+
+
+def seats_field(r):
+    """the native element count of a layout_roots row when the array has seats past the original's count (else nothing: the field is 0)"""
+    n = root_seats(r)
+    return ', %d' % n if r.array and n != r.count else ''
 
 
 def emit_array_counts(M, A):
@@ -2621,14 +2639,16 @@ def emit_layout_c(M):
         elif mac == 'TEXT_ROOT':
             A('    TEXT_ROOT(%s, %08X, %d),' % (r.cname, r.base + getattr(r, 'off0', 0), r.count))
         elif r.struct is not None:
-            A('    { "%s", %s, 0x%08Xu, %d, %d, sizeof(%s), %d, 0, 0 },' % (r.cname, ('(void *)' + r.cname) if r.array else '(void *)&' + r.cname,
-                                                                           r.base, r.count, r.stride if r.array else r.size, r.struct.name, r.struct.sid))
+            A('    { "%s", %s, 0x%08Xu, %d, %d, sizeof(%s), %d, 0, 0%s },' % (r.cname, ('(void *)' + r.cname) if r.array else '(void *)&' + r.cname,
+                                                                           r.base, r.count, r.stride if r.array else r.size, r.struct.name, r.struct.sid,
+                                                                           seats_field(r)))
         else:
             w = SIZE.get(r.ctype, 4)
             base = r.base + getattr(r, 'off0', 0)
             es = r.stride if r.array else w
-            A('    { "%s", %s, 0x%08Xu, %d, %d, %s, -1, %d, %d },' % (r.cname, ('(void *)' + r.cname) if r.array else '(void *)&' + r.cname,
-                                                                      base, r.count, es, ('sizeof(void *)' if r.ctype in ('ptr', 'fn') else str(w)), KIND_ID[r.ctype], w))
+            A('    { "%s", %s, 0x%08Xu, %d, %d, %s, -1, %d, %d%s },' % (r.cname, ('(void *)' + r.cname) if r.array else '(void *)&' + r.cname,
+                                                                      base, r.count, es, ('sizeof(void *)' if r.ctype in ('ptr', 'fn') else str(w)), KIND_ID[r.ctype], w,
+                                                                      seats_field(r)))
     A('};')
     A('const unsigned layout_nroots = %d;' % len(M.live_roots))
     # heap record types by allocation size

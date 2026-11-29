@@ -20,18 +20,19 @@
  */
 #include "native/types.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 
 void race_drone_catchup(void);
 void set_catchup(void);
 f32 map_range_clamped(f32 in_bound1, f32 in_bound2, f32 input, f32 out_bound1, f32 out_bound2);
 
 typedef struct Frame {
-    s16 place[6];       /* race place of each car, by slot */
-    s16 order[6];       /* the slot at each place */
-    s16 pairs[6];       /* the pairing count of each slot */
-    s16 drone[6];       /* the drone slots, in race order */
-    s16 human[6];       /* the human slots, in race order */
-    f32 dist[6][6];     /* squared distance between two cars */
+    s16 place[RACE_SEATS];       /* race place of each car, by slot */
+    s16 order[RACE_SEATS];       /* the slot at each place */
+    s16 pairs[RACE_SEATS];       /* the pairing count of each slot */
+    s16 drone[RACE_SEATS];       /* the drone slots, in race order */
+    s16 human[RACE_SEATS];       /* the human slots, in race order */
+    f32 dist[RACE_SEATS][RACE_SEATS];     /* squared distance between two cars */
     f32 delta[3];       /* position difference of two cars */
 } Frame;
 

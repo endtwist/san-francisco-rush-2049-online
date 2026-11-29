@@ -9,12 +9,13 @@
  */
 #include "native/array_idx.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 
 void car_route_marker_init(const Car *car, s16 point);
 
 void car_route_marker_init(const Car *car, s16 point)
 {
-    CarData *gc = &game_car[ARRAY_IDX(car->slot, 6)];
+    CarData *gc = &game_car[ARRAY_IDX(car->slot, RACE_SEATS)];
 
     gc->nav_point = (s32)(((u32)(u16)point << 16) | 0xFFFFu);   /* high half = point, low half = -1 */
     gc->nav_switch_time = race_clock;

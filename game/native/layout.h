@@ -58,6 +58,8 @@ typedef struct LayoutRoot {
     u32 native_stride;    /* sizeof one native element */
     s32 sid;              /* struct id, or -1: scalar / array of scalars of `kind` and `width` */
     u8 kind, width;
+    u32 seats;            /* the native array's elements when it has seats past the original's `count` (the online version's 16 seats,
+                           * heap_types.spec `rootattr NAME | seats=N`): elements [count, seats) are host-only, with no N64 home; 0: count */
 } LayoutRoot;
 
 typedef struct LayoutHeapType { u32 size; s32 sid; } LayoutHeapType;
@@ -114,6 +116,16 @@ const void *root_elem_place(unsigned ri, u32 phys);
  * original address names there (NULL: none) */
 int n64_root_origin(const void *p, u32 *word);
 void *root_place(u32 word);
+
+/* ---- seats: the host-only elements of the online version's 16 seats (a grown root's elements past the original's count, LayoutRoot.seats, and the
+ * runs seat_run_add registers) have no N64 home. A pointer to one has a word of the seat word space, above the console memory: seat_origin gives it,
+ * seat_place the place it names again. seat_run_add: `count` host records of struct sid (-1: scalars) native_stride apart, n64_stride bytes each
+ * in the word space. */
+#define SEAT_WORDS 0x90000000u
+#define SEAT_WORDS_END 0x98000000u
+void seat_run_add(const void *host, u32 count, s32 sid, u32 native_stride, u32 n64_stride, const char *what);
+int seat_origin(const void *p, u32 *word);
+void *seat_place(u32 word);
 
 /* ---- foreign runs: host objects owned by someone else (the loaders' arrays, the track venue blocks) and the original's addresses of their bytes
  * [n64, n64 + size). elem_n64 / elem_host describe an array of records whose native size differs from the original's (0: a plain byte run). what

@@ -20,7 +20,7 @@ Xform *pp_xform_alloc(void)
     xform_count = xform_count + 1;
     if (xform_peak < xform_count)               /* the high-water mark follows the count */
         xform_peak = xform_count;
-    e = xform_pool + ARRAY_IDX(xform_count, 150);
+    e = xform_pool + ARRAY_IDX(xform_count, (s32)(sizeof xform_pool / sizeof xform_pool[0]));   /* 150 in the original; more with 16 cars (heap_types.spec seats) */
     e->pos_x = 0.0f;
     e->pos_y = 0.0f;
     e->pos_z = 0.0f;

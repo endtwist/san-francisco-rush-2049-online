@@ -31,7 +31,10 @@ int  gcb_init(void);
 /* Controller port p (0..3): raw OSContPad button word (N64 bits: A 0x8000,
  * B 0x4000, Z 0x2000, START 0x1000, DU..DR 0x0800..0x0100, L 0x20, R 0x10,
  * CU..CR 0x08..0x01) and stick bytes (-80..80 typical). Read by the game at its next pad read. */
+/* the pad of port 0..15 for the next fields: 0..3 the console's controllers, 4..15 the online version's seat pads (a remote player's pad per
+ * field; a seat port is connected from its first gcb_set_pad until gcb_clear_pad) */
 void gcb_set_pad(int port, uint16_t buttons, int8_t sx, int8_t sy);
+void gcb_clear_pad(int port);
 
 /* HOST dev switch "AI off": car updates of cars that are not human are skipped while it is off (default on). */
 void gcb_set_ai_enabled(int on);

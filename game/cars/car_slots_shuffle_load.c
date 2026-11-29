@@ -12,6 +12,7 @@
  */
 #include "native/types.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 s32 bsp_resource_request(u32 id, u32 reload, u32 async, u32 kind, void *arena);   /* boot/boot_spine.c: res_request */
 void car_model_slot_init(s32 index, s32 kind, CarModelBuf *data);
 s32 pp_res_slot_find(s32 arg0, s8 arg1);
@@ -44,14 +45,16 @@ static void load_model(s32 slot, SlotStatus *sel, s32 *loaded)
     (*loaded)++;
 }
 
-/* gives the slot a random model that no earlier slot has */
+/* gives the slot a random model that no earlier slot has. With more cars than the 13 models (the online version's seats) the models repeat: a
+ * slot past the 13th takes one that no earlier slot of its own run of 13 has. */
 static void pick_unused_model(s32 slot, SlotStatus *sel)
 {
     s32 scan;
+    s32 first = slot - slot % MODEL_COUNT;
 
     do {
         sel->model = (u8)(u32)(((f32)next_rand() * 13.0f) / 32768.0f);
-        for (scan = 0; scan < slot; scan++)
+        for (scan = first; scan < slot; scan++)
             if (sel->model == slots[scan].model)
                 break;
     } while (scan != slot);
@@ -108,9 +111,9 @@ void pp_car_slots_shuffle_load(s32 force)
         return;
     }
     loaded = 0;
-    for (i = 0; i < 13; i++) {
+    for (i = 0; i < (race_car_slots() > 13 ? race_car_slots() : 13); i++) {   /* 13 slots; every seat of a larger match (race_seats.h) */
         sel = &ARRAY_AT(slots, i);
-        if (i < 6 && ((gstate & 8) || ARRAY_AT(cars, i).kind == 1)) {
+        if (i < race_car_slots() && ((gstate & 8) || ARRAY_AT(cars, i).kind == 1)) {
             pick_unused_model(i, sel);
             sel->car_type = (u8)ARRAY_AT(car_tex_index, CAR_MODEL_TYPE_ROW + sel->model);
             sel->tune_3_ = (u8)ARRAY_AT(car_tune_idx, sel->model);
@@ -121,7 +124,7 @@ void pp_car_slots_shuffle_load(s32 force)
             }
             load_model(i, sel, &loaded);
             car_model_slot_init(i, (s32)sel->model, 0);
-        } else if (i < 6 && ARRAY_AT(cars, i).kind == 2) {
+        } else if (i < race_car_slots() && ARRAY_AT(cars, i).kind == 2) {
             if (heap_free_bytes(NULL) < model_need(sel->model)) {
                 for (sel->model = 0; sel->model < MODEL_COUNT; sel->model = (u8)(sel->model + 1)) {
                     if (heap_free_bytes(NULL) >= model_need(sel->model))

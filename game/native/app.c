@@ -172,7 +172,7 @@ void app_road_clear_caches(void)
 {
     s32 i, w;
 
-    for (i = 0; i < CAR_COUNT; i++) {
+    for (i = 0; i < (s32)(sizeof cars / sizeof cars[0]); i++) {   /* every car seat (16 in the online version) */
         Car *car = &cars[i];
 
         car->wheel_cell_0 = 0; car->wheel_cell_1 = 0; car->wheel_cell_2 = 0; car->wheel_cell_3 = 0;

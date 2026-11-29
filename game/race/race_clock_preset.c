@@ -9,6 +9,7 @@
  */
 #include "native/types.h"
 #include "race/native_bound.h"
+#include "race/race_seats.h"
 
 void pp_race_clock_preset(s32 t);
 
@@ -21,7 +22,7 @@ void pp_race_clock_preset(s32 t)
     race_clock = clock;
     s32 mode = game_mode;
     for (int i = 0; i < 6; i++) {
-        Car *car = &cars[nb_idx(i, 6)];
+        Car *car = &cars[nb_idx(i, RACE_SEATS)];
         f32 scale = car->fastin_modeltime;
         if (mode != 2 || i == 0 || scale == 0.0f) {
             car->fastin_lasttime = neg;

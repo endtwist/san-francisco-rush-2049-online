@@ -9,6 +9,7 @@
  * ROM: 0x800DE860
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 
 void set_catchup(void);
 
@@ -31,13 +32,13 @@ void set_catchup(void)
     s8 mode = catchup_mode;
 
     if ((num_humans == 1 && diff < 5) || mode == 0) {
-        for (j = 0; j < 6; j++) {
+        for (j = 0; j < race_car_slots(); j++) {
             if (slots[j].kind == 0 || slots[j].kind == 6)
                 cars[j].scale = 1.0f;
         }
     } else {
         best = -1;
-        for (i = 0; i < 6; i++) {
+        for (i = 0; i < race_car_slots(); i++) {
             if (catchup_car(i)) {
                 if (best == -1)
                     best = i;
@@ -49,7 +50,7 @@ void set_catchup(void)
         k2 = 1.5e3f;
         /* with no candidate the loop below does not run */
         bd = best >= 0 ? game_car[best].distance : 0.0f;
-        for (i = 0; i < 6; i++) {
+        for (i = 0; i < race_car_slots(); i++) {
             if (catchup_car(i)) {
                 d = bd - game_car[i].distance;
                 if (d > k2)

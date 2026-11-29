@@ -8,6 +8,7 @@
 #include "native/array_idx.h"
 #include "native/types.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 
 /* a node of the collision grid (20 bytes in the resource): next sibling index (-1 ends the chain), quadrant mask, rectangle
  * (upper bounds exclusive) and the four child indices */
@@ -68,6 +69,8 @@ static inline CarParticle *car_particles_of(s32 car)
 
     if ((u32)car < 6)
         return all[car];
+    if ((u32)car < RACE_SEATS)
+        return car_particles_seat_row(car);   /* a seat of the online version's 16 (race_seats.h) */
     return (CarParticle *)overrun_row(car_particles_0, car_particles_1, sizeof car_particles_0, (u32)car, __LINE__);
 }
 
