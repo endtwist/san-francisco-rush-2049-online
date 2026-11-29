@@ -25,7 +25,7 @@ import { LinkConditioner } from '../link-conditioner.js';
 import { WasmScreensPort, type ScreensModuleExports } from '../wasm-screens-port.js';
 import { encodeMatch } from '../state-layout.js';
 import { OnlineMatchRun, emptyStepCost, type OnlineMatchModule, type StepCost } from '../online-match-run.js';
-import type { DatagramSender } from '../net-match.js';
+import type { DatagramSender, DesyncRecord } from '../net-match.js';
 import type { OnlineResults } from '../online-types.js';
 import { LocalPad, autopilotPad } from './local-pad.js';
 
@@ -122,6 +122,9 @@ interface MatchLog {
   stats: Record<string, number>;
   /** Where the display frames' work went (MatchInstance.cost), and the ticks per frame. */
   cost?: Record<string, Record<string, number>>;
+  /** Every desync of this peer and its re-sync (NetMatch.desyncs), and the forced desync's flip (RUSH_TEST_DESYNC_TICK). */
+  desyncs: DesyncRecord[];
+  corrupted: { tick: number; address: number; what: string } | null;
 }
 
 interface MemoryReport {
@@ -310,6 +313,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         beginMs: 0,
         lateMs: 0,
         stats: {},
+        desyncs: [],
+        corrupted: null,
       };
       page.matches.push(this.log);
       this.canvas = document.createElement('canvas');
@@ -405,12 +410,20 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         },
       });
       this.run.debugTick = Number(settings.RUSH_DEBUG_DIGEST_TICK ?? -1);
+      // the forced-desync test: one hashed byte of this peer's state flipped at this tick
+      if (settings.RUSH_TEST_DESYNC_TICK) this.run.corruptAfterTick = Number(settings.RUSH_TEST_DESYNC_TICK);
       const debugRun = this.run;
       Object.assign(page, {
         debugBlocks: (tick?: number) => (tick === undefined ? debugRun.debugBlocks : debugRun.debugBlocksByTick[tick] ?? null),
         debugStartBlocks: () => debugRun.debugStartBlocks,
         debugTickDigests: () => debugRun.debugTickDigests,
         debugInputs: () => debugRun.debugInputs,
+        // the hashed bytes after RUSH_DEBUG_DIGEST_TICK at [address, address + n), and what the byte at an address is
+        debugBytes: (address: number, n: number) => {
+          const img = debugRun.debugImage;
+          return img ? Array.from(img.bytes.subarray(address - img.lo, address - img.lo + n)) : null;
+        },
+        describeAddress: (address: number) => debugRun.describeAddress(address),
       });
       const t0 = performance.now();
       this.run.begin();
@@ -428,6 +441,19 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       screensCanvas.style.display = 'none';
       this.canvas.style.display = '';
       this.run.startSession(Date.now());
+      this.run.net.onDesync = (d, phase) => {
+        if (phase === 'found')
+          console.error(
+            `[online] DESYNC at tick ${d.tick}: own hash ${d.ownHash}, majority ${d.majorityHash}; re-sync from ` +
+              (d.how === 'agreed' ? `agreed tick ${d.from}` : 'the start') + ` (was at tick ${d.simulatedBefore})`,
+          );
+        else
+          console.error(
+            `[online] DESYNC at tick ${d.tick} re-synced in ${d.recoveryMs} ms (${d.ticksResimulated} ticks): hash now ${d.resimulatedHash}` +
+              ` (${d.recovered ? 'the majority' : d.recovered === null ? 'unknown' : 'STILL DIFFERS'}); first difference: ` +
+              (d.differences?.length ? d.differences.slice(0, 4).join('; ') : 'none found'),
+          );
+      };
       app.audioAttach(m);
       page.phase = 'racing';
       console.log(`[online] racing (${this.log.lateMs} ms after tick 0)`);
@@ -589,7 +615,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.hostSeat = run.net.session.hostSeat;
       this.log.term = run.net.session.epoch;
       this.log.events = run.net.session.log.allEvents();
-      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
+      this.log.desyncs = run.net.desyncs.map((d) => ({ ...d }));
+      this.log.corrupted = run.corrupted;
+      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: run.snapshots.agreedTick ?? -2, agreedPromotions: run.snapshots.agreedPromotions, agreedMissed: run.snapshots.agreedMissed, candidatesCaptured: run.snapshots.candidatesCaptured, candidateCaptureMs: run.snapshots.captureMs, agreedPromoteMs: run.snapshots.promoteMs, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
       this.log.cost = { all: { ...this.cost.all }, heavy: { ...this.cost.heavy }, ticksPerFrame: Object.fromEntries([...this.ticksPerFrame].map((n, i) => [String(i), n]).filter(([, n]) => n)) };
     }
 

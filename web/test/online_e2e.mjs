@@ -35,6 +35,11 @@ const closeAt = Number(args['close-at'] || 1500);
 const stallPage = args['stall-page'] !== undefined ? Number(args['stall-page']) : -1;
 const stallAt = Number(args['stall-at'] || 1500);
 const stallMs = Number(args['stall-ms'] || 3000);
+// --desync-page I --desync-at T: page I flips one hashed byte of its state at its first canonical tick from T on (the forced desync:
+// RUSH_TEST_DESYNC_TICK). That page must be found outside the majority, go back to the newest tick every page agreed on, re-simulate
+// and agree again; its re-sync time is reported, and the desync notices of that one seat are expected
+const desyncPage = args['desync-page'] !== undefined ? Number(args['desync-page']) : -1;
+const desyncAt = Number(args['desync-at'] || 9000);
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
@@ -75,6 +80,7 @@ for (let i = 0; i < N; i++) {
     RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: '1', RUSH_AUDIO_CAPTURE: '1', RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
+    ...(i === desyncPage ? { RUSH_TEST_DESYNC_TICK: String(desyncAt) } : {}),
   });
   await page.goto(webUrl + '?' + q.toString());
   pages.push({ i, page, log, ctx });
@@ -445,6 +451,24 @@ if (debugTick && pages.length > 1) {
     });
     report.debugDiffBlocks = diffs.slice(0, 200);
     say(`tick ${debugTick}: ${diffs.length} blocks differ: ${diffs.slice(0, 40).map((x) => typeof x === 'number' ? '0x' + x.toString(16) : x).join(' ')}`);
+    // the differing bytes of the first blocks, at --debug-tick, named by page 0 (web_describe_address)
+    const named = [];
+    for (const block of diffs.filter((x) => typeof x === 'number').slice(0, 24)) {
+      const bytes = await Promise.all(debugPair.map((i) => pages[i].page.evaluate(([a, n]) => window.rushOnline.debugBytes && window.rushOnline.debugBytes(a, n), [block, 4096]).catch(() => null)));
+      if (!bytes[0] || !bytes[1]) break;
+      for (let k = 0; k < bytes[0].length; k++) {
+        if (bytes[0][k] === bytes[1][k]) continue;
+        let e = k;
+        while (e < bytes[0].length && bytes[0][e] !== bytes[1][e]) e++;
+        const what = await pages[debugPair[0]].page.evaluate((a) => window.rushOnline.describeAddress(a), block + k).catch(() => '?');
+        named.push(`${what} @0x${(block + k).toString(16)} (${e - k} bytes: ${bytes[0].slice(k, Math.min(e, k + 8)).join(',')} / ${bytes[1].slice(k, Math.min(e, k + 8)).join(',')})`);
+        k = e;
+        if (named.length >= 60) break;
+      }
+      if (named.length >= 60) break;
+    }
+    report.debugDiffBytes = named;
+    for (const n of named) say(`  differs: ${n}`);
   } else say('no block digests');
 }
 
@@ -494,8 +518,27 @@ const lastCommon = Math.min(...matches.map((m) => m.overTick ?? -1));
 const events = matches.map((m) => JSON.stringify((m.events || []).filter((e) => e.tick <= lastCommon)));
 if (new Set(events).size > 1) report.failures.push('the pages hold different timeline events');
 report.events = matches[0]?.events ?? [];
-const desyncs = matches.flatMap((m, i) => m.notices.filter((n) => n.includes('"desync"')).map((n) => `page${i}: ${n}`));
+// the forced desync: the seat of the page that flipped a byte, its record of the flip and of every re-sync
+const forced = desyncPage >= 0 ? logs.find((l) => l.page === desyncPage)?.match ?? null : null;
+const forcedNotice = (n) => forced && JSON.parse(n).minority?.length === 1 && JSON.parse(n).minority[0] === forced.seat;
+const desyncs = matches.flatMap((m, i) => m.notices.filter((n) => n.includes('"desync"') && !forcedNotice(n)).map((n) => `page${i}: ${n}`));
 if (desyncs.length) report.failures.push(`desync notices: ${desyncs.join('; ')}`);
+for (const [i, m] of matches.entries())
+  if (m !== forced && m.desyncs?.length) report.failures.push(`page${i} re-synced without a forced desync: ${JSON.stringify(m.desyncs)}`);
+if (desyncPage >= 0) {
+  report.forcedDesync = forced ? { page: desyncPage, seat: forced.seat, corrupted: forced.corrupted, desyncs: forced.desyncs } : null;
+  const d = forced?.desyncs?.[0];
+  if (!forced?.corrupted) report.failures.push(`page${desyncPage} did not flip a byte (forced desync at tick ${desyncAt})`);
+  else if (!d) report.failures.push(`page${desyncPage}: the forced desync at tick ${forced.corrupted.tick} was never found`);
+  else {
+    if (d.how !== 'agreed') report.failures.push(`page${desyncPage}: the re-sync went back to the start, not to an agreed tick`);
+    if (d.recovered !== true) report.failures.push(`page${desyncPage}: after the re-sync its hash at tick ${d.tick} is ${d.resimulatedHash}, the majority's ${d.majorityHash}`);
+    if (d.recoveryMs === null) report.failures.push(`page${desyncPage}: the re-sync never caught up`);
+    say(`forced desync: flipped ${forced.corrupted.what} at tick ${forced.corrupted.tick}; found at tick ${d.tick} (own ${d.ownHash}, majority ${d.majorityHash}), ` +
+        `back to agreed tick ${d.from}, ${d.ticksResimulated} ticks re-simulated in ${d.recoveryMs} ms; differences: ${(d.differences || []).slice(0, 3).join('; ')}`);
+  }
+  if ((forced?.desyncs?.length ?? 0) > 1) report.failures.push(`page${desyncPage} re-synced ${forced.desyncs.length} times`);
+}
 let compared = 0;
 const mismatches = [];
 for (let a = 0; a < matches.length; a++)

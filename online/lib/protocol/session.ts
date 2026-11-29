@@ -268,8 +268,22 @@ export class NetSession {
    * lost memory): every prediction is void and the next inputsFor() call starts again at tick 0.
    */
   resetSim(): void {
-    this.predictor.rewind(0);
+    this.rewindSim(0);
+  }
+
+  /**
+   * The game went back to the state after tick - 1 outside a rollback this session asked for (a desync re-sync from the
+   * newest tick every peer agreed on): every prediction from `tick` on is void, and the next inputsFor() call is for `tick`.
+   * The hashes already reported stay reported (the ticks re-simulated up to them are not reported again).
+   */
+  rewindSim(tick: number): void {
+    this.predictor.rewind(Math.max(tick, 0));
     this.rollback = null;
+  }
+
+  /** The newest tick whose hash this peer has reported. */
+  get reportedHashTick(): number {
+    return this.lastHashTick;
   }
 
   /** The app learned the current host from elsewhere (e.g. the lobby server): connect to it. */

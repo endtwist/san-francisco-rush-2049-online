@@ -39,8 +39,27 @@ class SparseTimelineGame extends TimelineGame {
   }
 }
 
+/** A game that keeps the state of the newest hash tick every peer agreed on, and goes back there on a desync (the browser's agreed image). */
+class RewindTimelineGame extends TimelineGame {
+  agreed: number | null = null;
+  rewinds = 0;
+  hashAgreed(tick: number): void {
+    if (this.agreed === null || tick > this.agreed) this.agreed = tick;
+  }
+  rewindToAgreed(): number | null {
+    if (this.agreed === null) return null;
+    this.rewinds++;
+    this.game.restore(this.agreed + 1);
+    return this.agreed;
+  }
+  describeDesync(): string[] {
+    return ['the fake state word'];
+  }
+}
+
 function runPeers(opts: {
   game: (seat: number) => TimelineGame;
+  allowDesync?: boolean;
   maxTicksPerStep?: number;
   frameMs?: number;
   frames?: number;
@@ -95,7 +114,7 @@ function runPeers(opts: {
       const r = matches[s].step(now);
       if (r.rollback !== null) rollbacks++;
       maxSimulated = Math.max(maxSimulated, r.simulated);
-      expect(r.notices.filter((n) => n.type === 'desync')).toEqual([]);
+      if (!opts.allowDesync) expect(r.notices.filter((n) => n.type === 'desync')).toEqual([]);
     }
   }
   return { matches, games, rollbacks, maxSimulated };
@@ -139,6 +158,51 @@ describe('NetMatch', () => {
     const truth = replay(hostLog, last);
     for (const g of games) if (g.simulatedTick >= last) expect(g.stateHash(last)).toBe(truth);
     for (const m of matches) expect(m.session.stats.desyncsSelf).toBe(0);
+  });
+
+  it('a peer whose state goes wrong goes back to the newest tick every peer agreed on, not to the start, and agrees again', () => {
+    const { matches, games } = runPeers({
+      game: (s) => {
+        const g = new RewindTimelineGame(s);
+        if (s === 2) g.game.corruptAt = 400;
+        return g;
+      },
+      allowDesync: true,
+      frames: 1200,
+    });
+    const g = games[2] as RewindTimelineGame;
+    expect(g.game.corrupted).toBe(true);
+    expect(g.game.resyncs).toBe(0); // never back to the start
+    expect(g.rewinds).toBe(1);
+    const d = matches[2].desyncs;
+    expect(d).toHaveLength(1);
+    expect(d[0].how).toBe('agreed');
+    expect(d[0].tick).toBe(420); // the first hash tick after the flip
+    expect(d[0].from).toBeLessThan(420);
+    expect(d[0].from).toBeGreaterThanOrEqual(360);
+    expect(d[0].recovered).toBe(true);
+    expect(d[0].resimulatedHash).toBe(d[0].majorityHash);
+    expect(d[0].ownHash).not.toBe(d[0].majorityHash);
+    expect(d[0].recoveryMs).not.toBeNull();
+    expect(d[0].differences).toEqual(['the fake state word']);
+    for (const m of matches.slice(0, 2)) expect(m.desyncs).toEqual([]);
+    const last = Math.min(...matches.map((m) => m.session.log.last));
+    const truth = replay(matches[0].session.log, last);
+    for (const x of games) expect(x.stateHash(last)).toBe(truth);
+  });
+
+  it('with no agreed tick yet, a desync goes back to the start', () => {
+    const { matches, games } = runPeers({
+      game: (s) => {
+        const g = new TimelineGame(s);
+        if (s === 1) g.game.corruptAt = 100;
+        return g;
+      },
+      allowDesync: true,
+    });
+    expect(games[1].game.resyncs).toBe(1);
+    expect(matches[1].desyncs.map((d) => d.how)).toEqual(['start']);
+    expect(matches[1].desyncs[0].recovered).toBe(true);
   });
 
   it('at 20 host frames a second the ticks per step grow with the frame interval (up to 3 times), so the game keeps up', () => {

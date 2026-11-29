@@ -109,8 +109,11 @@ build_app() {
   local f
   for f in "$WIN"/gl.c "$WIN"/hle.c "$WIN"/hle_frame.c "$WIN"/hle_render.c "$WIN"/hle_shaders.c "$WIN"/hle_tex.c "$WIN"/overlay.c "$WIN"/util.c "$WIN"/game.c \
            "$GC"/native/fiber_emscripten.c "$WEB"/src/*.c; do
+    case "$f" in */web_match.c) continue;; esac
     $CC $CFLAGS_APP -c "$f" -o "$OBJ/$(basename "${f%.c}").o"
   done
+  # the match glue reads the game's layout tables and heap records (its desync diagnosis): the bridge's include paths
+  $CC $CFLAGS_GCB -Wall -Wno-unused-function -c "$WEB/src/web_match.c" -o "$OBJ/web_match.o"
   # zlib: the game has its own deflate with the names of zlib's internal trees.c functions (game/inflate: _tr_init, _tr_tally, ...); a
   # static libz.a defines them too, so zlib is built from the Emscripten port's source with those internal names renamed, as
   # Rush2049-Win/build.sh does (no public zlib.h function changes)
@@ -164,6 +167,8 @@ MATCH_EXPORTS="_web_match_result,_web_match_begin,_web_match_advance,_web_match_
 MATCH_EXPORTS="$MATCH_EXPORTS,_web_match_simulated_tick,_web_match_over,_web_malloc,_web_free,_gcb_web_snapshot_ranges"
 # the match from the ONLINE screens' request, and its results (web_match.c)
 ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_online_record_size,_web_autopilot_stick,_web_match_frame_recording,_web_view_counts"
+# desync diagnosis: the live hash, what the hash leaves out, what a byte of the state is (web_match.c)
+ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes,_web_describe_address"
 
 # the online page (web/online/src/browser): TypeScript bundled for the browser with web/online's esbuild -> build/online-page.js
 build_page() {

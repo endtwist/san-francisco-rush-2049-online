@@ -19,6 +19,9 @@
 #include "gcb_online.h"            /* OnlineMatch, OnlineResults */
 #include "native/platform.h"       /* kernel_host_region */
 #include "native/program_heap.h"   /* the sim zone */
+#include "native/layout.h"         /* layout_roots, layout_structs: the names of the game's state (web_describe_address) */
+#include "native/heap.h"           /* heap_record_containing */
+#include "native/view_pass.h"      /* heap_record_index_drop */
 
 /* the module's imports (web/src/match_library.js -> Module.rushSnapshotImports, LinearMemorySnapshots.imports()) */
 extern void rush_snapshot_save(int tick);
@@ -53,9 +56,9 @@ static void region_overflow(const char *what, int count, int max)
     abort();
 }
 
-/* the view state a snapshot keeps but the sim hash leaves out (cameras, display lists, HUD: one peer's own view of the race; lane
- * ownview's gcb_view_state_regions). Weak: a bridge without it leaves nothing out. Re-read at every hash: some of it lies in heap
- * records that move. */
+/* the view state a snapshot keeps but the sim hash leaves out (cameras, display lists, HUD: one peer's own view of the race;
+ * gcb_view_state_regions). Weak: a bridge without it leaves nothing out. Re-read at every hash: some of it lies in heap records that
+ * move. */
 extern int gcb_view_state_regions(GcbRegion *out, int max) __attribute__((weak));
 
 typedef struct { uintptr_t lo, hi; } HashHole;
@@ -93,27 +96,48 @@ static uint64_t hash_final(const LaneHash *h)
     return (r ^ h->words) * FNV_PRIME;
 }
 
+/* What the sim hash leaves out of the snapshot's ranges, into out (at most max; returns the count, which may exceed max):
+ *   the view state (gcb_view_state_regions): this machine's own views, which differ between peers on different view seats;
+ *   every fiber stack, whole (kernel_fiber_stacks [base, high)): the frames of a suspended thread, in its stack and its Asyncify buffer,
+ *   hold the locals of the view passes that ran on it (natively too, rb_snapshot.c hashes no fiber stack). A snapshot keeps both. */
+static int hash_holes(HashHole *out, int max)
+{
+    int nview = gcb_view_state_regions ? gcb_view_state_regions(NULL, 0) : 0;
+    int nstacks = kernel_fiber_stacks(NULL, 0);
+    int total = (nview > 0 ? nview : 0) + (nstacks > 0 ? nstacks : 0);
+    if (total > max) return total;
+    int n = 0;
+    if (nview > 0) {
+        GcbRegion view[nview];
+        int got = gcb_view_state_regions(view, nview);
+        if (got > nview) region_overflow("gcb_view_state_regions", got, nview);
+        for (int i = 0; i < got; i++) out[n++] = (HashHole){ (uintptr_t)view[i].p, (uintptr_t)view[i].p + view[i].n };
+    }
+    if (nstacks > 0) {
+        KernelStackRange stacks[nstacks];
+        int got = kernel_fiber_stacks(stacks, nstacks);
+        if (got > nstacks) region_overflow("kernel_fiber_stacks", got, nstacks);
+        for (int i = 0; i < got; i++) out[n++] = (HashHole){ (uintptr_t)stacks[i].base, (uintptr_t)stacks[i].high };
+    }
+    qsort(out, (size_t)n, sizeof out[0], hash_hole_cmp);
+    return n;
+}
+
 static uint64_t ops_hash(void *user)
 {
     (void)user;
     uint32_t ranges[2 * HASH_MAX_RANGES];   /* on the C stack, which no snapshot holds */
     int n = gcb_web_snapshot_ranges((unsigned)(uintptr_t)ranges, HASH_MAX_RANGES);
     if (n > HASH_MAX_RANGES) region_overflow("the snapshot's ranges (hash)", n, HASH_MAX_RANGES);
-    /* the view state's regions, as many as the bridge has (sized from its count; on the C stack, never in a snapshot) */
-    int nview = gcb_view_state_regions ? gcb_view_state_regions(NULL, 0) : 0;
-    GcbRegion view[nview > 0 ? nview : 1];
-    HashHole holes[nview > 0 ? nview : 1];
-    int nholes = 0;
-    if (nview > 0) {
-        nholes = gcb_view_state_regions(view, nview);
-        if (nholes > nview) region_overflow("gcb_view_state_regions", nholes, nview);
-        for (int i = 0; i < nholes; i++) holes[i] = (HashHole){ (uintptr_t)view[i].p, (uintptr_t)view[i].p + view[i].n };
-        qsort(holes, (size_t)nholes, sizeof holes[0], hash_hole_cmp);
-    }
+    /* the holes, as many as there are (sized from their count; on the C stack, never in a snapshot) */
+    int room = hash_holes(NULL, 0);
+    HashHole holes[room > 0 ? room : 1];
+    int nholes = hash_holes(holes, room);
+    if (nholes > room) region_overflow("the hash's holes", nholes, room);
     LaneHash h = { { FNV_OFFSET, FNV_OFFSET ^ 1, FNV_OFFSET ^ 2, FNV_OFFSET ^ 3 }, 0 };
     for (int i = 0; i < n; i++) {
         uintptr_t at = ranges[2 * i], end = ranges[2 * i + 1];
-        for (int k = 0; k < nholes && at < end; k++) {   /* the range less the view state in it */
+        for (int k = 0; k < nholes && at < end; k++) {   /* the range less the holes in it */
             if (holes[k].hi <= at || holes[k].lo >= end) continue;
             if (holes[k].lo > at) hash_bytes(&h, (const uint8_t *)at, (const uint8_t *)holes[k].lo);
             if (holes[k].hi > at) at = holes[k].hi;
@@ -285,4 +309,86 @@ EMSCRIPTEN_KEEPALIVE int gcb_web_snapshot_ranges(unsigned out_address, int max)
     if (n < max) { out[2 * n] = (uint32_t)at; out[2 * n + 1] = (uint32_t)end; }
     n++;
     return n;
+}
+
+/* ---- desync diagnosis (web/online NetMatch's desync records) ---- */
+
+/* the sim hash of the live state now, as the hash ticks take it (ops_hash), to out (u64): the forced-desync test checks that the byte it
+ * flips is hashed */
+EMSCRIPTEN_KEEPALIVE void web_match_live_hash(unsigned out) { *(uint64_t *)(uintptr_t)out = ops_hash(NULL); }
+
+/* what the sim hash leaves out now (hash_holes: the view state, the fiber stacks) as [start, end) u32 pairs at out, at most max; returns the
+ * count (may exceed max). A desync's page compare leaves them out, as the hash does. */
+EMSCRIPTEN_KEEPALIVE int web_hash_holes(unsigned out, int max)
+{
+    int room = hash_holes(NULL, 0);
+    HashHole holes[room > 0 ? room : 1];
+    int n = hash_holes(holes, room);
+    uint32_t *o = (uint32_t *)(uintptr_t)out;
+    for (int i = 0; i < n && i < max; i++) {
+        o[2 * i] = (uint32_t)holes[i].lo;
+        o[2 * i + 1] = (uint32_t)holes[i].hi;
+    }
+    return n;
+}
+
+/* the member of struct sid that holds native byte offset off (the last member starting at or before it), or NULL */
+static const LayoutMember *member_at(int32_t sid, uint32_t off)
+{
+    if (sid < 0 || (unsigned)sid >= layout_nstructs) return NULL;
+    const LayoutStruct *st = &layout_structs[sid];
+    const LayoutMember *best = NULL;
+    for (uint32_t i = st->first; i < st->first + st->nmem; i++)
+        if (layout_members[i].native_off <= off && (!best || layout_members[i].native_off >= best->native_off)) best = &layout_members[i];
+    return best;
+}
+
+/* "<struct>[<element>].<member>+<bytes>" for byte off of an array of struct sid elements stride bytes apart */
+static int name_in_struct(char *o, size_t max, const char *what, int32_t sid, uint32_t stride, uint32_t off)
+{
+    uint32_t elem = stride ? off / stride : 0, in = stride ? off % stride : off;
+    const LayoutMember *m = member_at(sid, in);
+    if (m) return snprintf(o, max, "%s[%u].%s+%u", what, elem, m->name, in - m->native_off);
+    return snprintf(o, max, "%s[%u]+%u", what, elem, in);
+}
+
+/* What the byte at `address` is, as text at out (at most max bytes, NUL-terminated); returns its length. A heap record's struct, element and
+ * member (with the sim zone offset), a layout root's name, element and member, or the address in the statics or the sim zone. */
+EMSCRIPTEN_KEEPALIVE int web_describe_address(unsigned address, unsigned out, int max)
+{
+    char *o = (char *)(uintptr_t)out;
+    size_t cap = max > 0 ? (size_t)max : 0;
+    if (!cap) return 0;
+    const uint8_t *p = (const uint8_t *)(uintptr_t)address;
+    ProgramZoneInfo sim;
+    program_heap_zone_info(PROGRAM_ZONE_SIM, &sim);
+    int n;
+    if (p >= sim.base && p < sim.top) {
+        const HeapRecordEntry *r = heap_record_containing(p);
+        unsigned zoff = (unsigned)(p - sim.base);
+        if (r) {
+            uint32_t size = layout_structs[r->sid].native_size;
+            char what[96];
+            snprintf(what, sizeof what, "heap %s", layout_structs[r->sid].name);
+            n = name_in_struct(o, cap, what, r->sid, size, (uint32_t)(p - (const uint8_t *)r->host));
+            if (n >= 0 && (size_t)n < cap) n += snprintf(o + n, cap - (size_t)n, " (sim zone+0x%x)", zoff);
+        } else {
+            n = snprintf(o, cap, "sim zone+0x%x (no heap record)", zoff);
+        }
+        heap_record_index_drop();   /* the index is a cache of the view side: leave none built by a host query */
+        return n < 0 ? 0 : (int)((size_t)n < cap ? (size_t)n : cap - 1);
+    }
+    for (unsigned i = 0; i < layout_nroots; i++) {
+        const LayoutRoot *r = &layout_roots[i];
+        uint32_t elems = r->seats > r->count ? r->seats : r->count;
+        uint32_t stride = r->native_stride ? r->native_stride : r->width;
+        const uint8_t *lo = r->ptr, *hi = lo + (size_t)(elems ? elems : 1) * stride;
+        if (p < lo || p >= hi) continue;
+        uint32_t off = (uint32_t)(p - lo);
+        if (r->sid >= 0) n = name_in_struct(o, cap, r->name, r->sid, stride, off);
+        else n = snprintf(o, cap, "%s[%u]+%u", r->name, stride ? off / stride : 0, stride ? off % stride : off);
+        return n < 0 ? 0 : (int)((size_t)n < cap ? (size_t)n : cap - 1);
+    }
+    n = snprintf(o, cap, "static 0x%x", address);
+    return n < 0 ? 0 : (int)((size_t)n < cap ? (size_t)n : cap - 1);
 }

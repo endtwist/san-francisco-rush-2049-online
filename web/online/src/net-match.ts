@@ -38,7 +38,43 @@ export interface GameTimeline {
   resetToStart(): void;
   /** Whether the game holds the hash after `tick` now (absent: always). A due hash it does not hold is asked again later. */
   hasStateHash?(tick: number): boolean;
+  /** Every peer's hash after `tick` agreed with this one's (a unanimous verdict): a desync re-sync may go back there. */
+  hashAgreed?(tick: number): void;
+  /**
+   * A desync was found at hash tick `desyncTick`: restore the state after the newest agreed tick, and return that tick (simulatedTick
+   * is then that tick); null when the game holds none (NetMatch then resets to the start).
+   */
+  rewindToAgreed?(desyncTick: number): number | null;
+  /** After the re-sync's re-simulation passed `desyncTick` again: what differed in the state there (text, first first), or null. */
+  describeDesync?(desyncTick: number): string[] | null;
 }
+
+/** One desync of this peer and its re-sync (NetMatch.desyncs). */
+export interface DesyncRecord {
+  /** The hash tick the verdict found this peer outside the majority at. */
+  tick: number;
+  /** This peer's hash there, the majority's (hex). */
+  ownHash: string;
+  majorityHash: string;
+  /** 'agreed': back to the newest tick every peer agreed on (`from`); 'start': back to the match start (no tick agreed yet). */
+  how: 'agreed' | 'start';
+  from: number;
+  /** The newest tick simulated when it was found (the re-simulation runs up to it with the view off). */
+  simulatedBefore: number;
+  /** Wall time it was found (ms, the step's clock); how long until the game was back at simulatedBefore. */
+  foundAt: number;
+  recoveryMs: number | null;
+  ticksResimulated: number;
+  /** This peer's hash at `tick` after the re-simulation (hex), and whether it is the majority's. */
+  resimulatedHash: string | null;
+  recovered: boolean | null;
+  /** What differed (the game's describeDesync: the first differing bytes' places), once the re-simulation passed tick. */
+  differences: string[] | null;
+}
+
+const hex = (h: bigint) => h.toString(16).padStart(16, '0');
+/** The hashes this peer reported, and the verdicts' majorities, kept for the desync records (the newest so many). */
+const HASH_LOG = 64;
 
 export interface DatagramSender {
   send(seat: number, bytes: Uint8Array): boolean | void;
@@ -104,6 +140,18 @@ export class NetMatch {
   stepReachesTarget = true;
   /** Due hashes the game did not hold at the time (asked again at the next step). */
   hashesNotHeld = 0;
+  /** Every desync of this peer and how it re-synced. */
+  readonly desyncs: DesyncRecord[] = [];
+  /** Self desync notices for hash ticks a re-sync had already re-simulated (their hashes were of the state it replaced). */
+  desyncsSuperseded = 0;
+  /** The newest hash tick reported when the last re-sync began: desyncs at or before it are of the replaced state. */
+  private resyncedThrough = -1;
+  private readonly reported = new Map<number, bigint>();
+  private readonly majorities = new Map<number, bigint | null>();
+  /** The re-sync under way (its record), until the game is back at the tick it was at. */
+  private resync: DesyncRecord | null = null;
+  /** Called with each desync record when it is found and again when its re-sync is done (the page logs it). */
+  onDesync: ((d: DesyncRecord, phase: 'found' | 'recovered') => void) | null = null;
 
   constructor(opts: NetMatchOptions) {
     this.game = opts.game;
@@ -149,22 +197,91 @@ export class NetMatch {
     for (let t = from + 1; t <= target; t++) {
       this.game.advance(s.inputsFor(t));
       simulated++;
+      if (this.resync && t === this.resync.tick) this.resyncPassed(t);
+    }
+    if (this.resync) {
+      this.resync.ticksResimulated += simulated;
+      if (this.game.simulatedTick >= this.resync.simulatedBefore) {
+        this.resync.recoveryMs = now - this.resync.foundAt;
+        this.onDesync?.(this.resync, 'recovered');
+        this.resync = null;
+      }
     }
     for (const t of s.hashDue()) {
       if (this.game.hasStateHash && !this.game.hasStateHash(t)) {
         this.hashesNotHeld++;
         break; // in tick order: the later ones wait too
       }
-      s.submitHash(t, this.game.stateHash(t), now);
+      const h = this.game.stateHash(t);
+      this.remember(this.reported, t, h);
+      s.submitHash(t, h, now);
     }
     const notices = s.drainNotices();
     for (const n of notices) {
-      if (n.type === 'desync' && n.self) {
-        this.game.resetToStart();
-        s.resetSim();
-        this.resyncs++;
+      if (n.type === 'verdict') {
+        this.remember(this.majorities, n.tick, n.tally.majority);
+        if (n.tally.minority.length === 0 && n.tally.agree.includes(s.seat)) this.game.hashAgreed?.(n.tick);
       }
+      if (n.type === 'desync' && n.self) this.resyncFrom(n.tick, now);
     }
     return { simulated, rollback, notices };
+  }
+
+  private remember<V>(map: Map<number, V>, tick: number, v: V) {
+    map.set(tick, v);
+    if (map.size > HASH_LOG) map.delete(map.keys().next().value as number);
+  }
+
+  /**
+   * This peer's hash after `tick` was outside the majority: back to the newest tick every peer agreed on and re-simulate from there
+   * with the view off (or, with none agreed yet, from the start). A desync at a hash tick reported before the last re-sync began is of
+   * the state that re-sync replaced, and changes nothing.
+   */
+  private resyncFrom(tick: number, now: number) {
+    if (tick <= this.resyncedThrough) {
+      this.desyncsSuperseded++;
+      return;
+    }
+    const s = this.session;
+    const own = this.reported.get(tick);
+    const majority = this.majorities.get(tick);
+    const before = this.game.simulatedTick;
+    const agreed = this.game.rewindToAgreed?.(tick) ?? null;
+    if (agreed !== null) s.rewindSim(agreed + 1);
+    else {
+      this.game.resetToStart();
+      s.resetSim();
+    }
+    this.resyncs++;
+    this.resyncedThrough = s.reportedHashTick;
+    const d: DesyncRecord = {
+      tick,
+      ownHash: own !== undefined ? hex(own) : '?',
+      majorityHash: majority !== undefined && majority !== null ? hex(majority) : '?',
+      how: agreed !== null ? 'agreed' : 'start',
+      from: agreed ?? -1,
+      simulatedBefore: before,
+      foundAt: now,
+      recoveryMs: null,
+      ticksResimulated: 0,
+      resimulatedHash: null,
+      recovered: null,
+      differences: null,
+    };
+    this.desyncs.push(d);
+    if (this.resync) this.onDesync?.(this.resync, 'recovered'); // a re-sync cut short by the next one
+    this.resync = d;
+    this.onDesync?.(d, 'found');
+  }
+
+  /** The re-sync's re-simulation reached its desync's tick again: the hash there now, and what had differed. */
+  private resyncPassed(t: number) {
+    const d = this.resync!;
+    if (!this.game.hasStateHash || this.game.hasStateHash(t)) {
+      const h = hex(this.game.stateHash(t));
+      d.resimulatedHash = h;
+      d.recovered = d.majorityHash === '?' ? null : h === d.majorityHash;
+    }
+    d.differences = this.game.describeDesync?.(t) ?? null;
   }
 }

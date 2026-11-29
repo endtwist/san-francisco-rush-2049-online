@@ -20,6 +20,7 @@ import type { OnlineResults } from './online-types.js';
 import { MATCH_SIZE, RESULTS_SIZE, decodeResults } from './state-layout.js';
 import {
   LinearMemorySnapshots,
+  SNAPSHOT_PAGE,
   WasmGameTimeline,
   type MatchModuleExports,
   type SnapshotImports,
@@ -37,6 +38,12 @@ export interface OnlineMatchModule extends MatchModuleExports {
   _gcb_web_autopilot_stick(port: number): number;
   /** Where the snapshot ops' imports are looked up (web/src/match_library.js). */
   rushSnapshotImports?: SnapshotImports;
+  /** Desync diagnosis (web_match.c): the live sim hash (u64 at outPtr), what the hash leaves out (the view state and the fiber
+   *  stacks: [start, end) u32 pairs; the count), what the byte at an address is (text at outPtr, its length). Absent in an older
+   *  module: the records name addresses only. */
+  _gcb_web_live_hash?(outPtr: number): void;
+  _gcb_web_hash_holes?(outPtr: number, max: number): number;
+  _gcb_web_describe_address?(address: number, outPtr: number, max: number): number;
 }
 
 export interface RollbackRecord {
@@ -109,6 +116,7 @@ class WatchedTimeline implements GameTimeline {
     const saveMs0 = snaps.saveMs, saves0 = snaps.saves;
     const t0 = performance.now();
     this.run.advancingCanonical = inputs.canonical;
+    this.run.beforeTick(inputs.tick, inputs.canonical);
     this.inner.advance(inputs);
     const cost = this.run.stepCost;
     const saveMs = snaps.saveMs - saveMs0;
@@ -147,7 +155,21 @@ class WatchedTimeline implements GameTimeline {
   resetToStart(): void {
     this.run.beforeRollback(0, this.inner.simulatedTick);
     this.inner.resetToStart();
-    this.run.shownTick = -1;
+  }
+  hashAgreed(tick: number): void {
+    this.inner.hashAgreed(tick);
+  }
+  rewindToAgreed(desyncTick: number): number | null {
+    const agreed = this.run.snapshots.agreedTick;
+    if (agreed === null || agreed < 0) return null;
+    this.run.beforeRollback(agreed + 1, this.inner.simulatedTick);
+    const restoreMs0 = this.run.snapshots.restoreMs;
+    const at = this.inner.rewindToAgreed(desyncTick);
+    this.run.stepCost.restoreMs += this.run.snapshots.restoreMs - restoreMs0;
+    return at;
+  }
+  describeDesync(desyncTick: number): string[] | null {
+    return this.run.describeDesync(desyncTick);
   }
 }
 
@@ -202,6 +224,7 @@ export class OnlineMatchRun {
     this.m.rushSnapshotImports = this.snapshots.imports();
     this.timeline = new WasmGameTimeline(this.m, () => opts.localPad(this));
     this.timeline.snapshots = this.snapshots;
+    this.timeline.hashInterval = this.hashInterval;
     this.matchPtr = this.m._malloc(MATCH_SIZE);
     this.resultsPtr = this.m._malloc(RESULTS_SIZE);
     new Uint8Array(this.m.memory.buffer).set(opts.onlineMatch, this.matchPtr);
@@ -311,6 +334,7 @@ export class OnlineMatchRun {
   keepTick(tick: number): boolean {
     const newest = this.snapshots.newestKept;
     if (newest === null || tick - newest >= this.keepSpacing) return true;
+    if (this.corrupted && this.corrupted.tick === tick) return true; // the forced desync's tick: no rollback goes back past it
     return this.advancingCanonical && !!this.netMatch && tick >= this.netMatch.session.log.last;
   }
 
@@ -335,22 +359,106 @@ export class OnlineMatchRun {
   private debugFirst: number | null = null;
   /** The inputs of the last simulation of every tick up to debugTick. */
   readonly debugInputs: Record<number, string> = {};
-  private digestBlocks(): { start: number; digests: number[] }[] {
+  /** The hashed bytes of the state after debugTick (its last simulation): the snapshot's bytes with the hash's holes zeroed. */
+  debugImage: { lo: number; bytes: Uint8Array } | null = null;
+
+  /** What the sim hash leaves out now ([start, end), web_hash_holes: the view state's regions and the fiber stacks). */
+  hashHoles(): [number, number][] {
+    const holes: [number, number][] = [];
+    if (!this.m._gcb_web_hash_holes) return holes;
+    let n = this.m._gcb_web_hash_holes(0, 0);
+    const p = this.m._malloc(Math.max(n, 1) * 8);
+    n = Math.min(n, this.m._gcb_web_hash_holes(p, n));
+    const words = new Uint32Array(this.m.memory.buffer, p, n * 2);
+    for (let i = 0; i < n; i++) holes.push([words[2 * i], words[2 * i + 1]]);
+    this.m._free(p);
+    return holes;
+  }
+
+  /** The snapshot's ranges' bytes with the hash's holes zeroed (what the sim hash covers), as a copy from the first range on. */
+  private hashedImage(): { lo: number; bytes: Uint8Array } {
+    const ranges = this.snapshots.ranges();
+    const lo = ranges[0][0], hi = ranges[ranges.length - 1][1];
     const mem = new Uint8Array(this.m.memory.buffer);
-    const words = new Int32Array(this.m.memory.buffer);
+    const bytes = new Uint8Array(hi - lo);
+    for (const [s, e] of ranges) bytes.set(mem.subarray(s, e), s - lo);
+    for (const [s, e] of this.hashHoles()) if (e > lo && s < hi) bytes.fill(0, Math.max(s, lo) - lo, Math.min(e, hi) - lo);
+    return { lo, bytes };
+  }
+
+  private digestBlocks(): { start: number; digests: number[] }[] {
+    const { lo: base, bytes: mem } = this.hashedImage();
     return this.snapshots.ranges().map(([lo, hi]) => {
       const digests: number[] = [];
       for (let b = lo; b < hi; b += 4096) {
         const end = Math.min(hi, b + 4096);
         let h = 0x811c9dc5;
-        let i = b;
-        for (; i < end && i & 3; i++) h = Math.imul(h ^ mem[i], 16777619);
-        for (; i + 4 <= end; i += 4) h = Math.imul(h ^ words[i >> 2], 16777619);
-        for (; i < end; i++) h = Math.imul(h ^ mem[i], 16777619);
+        for (let i = b; i < end; i++) h = Math.imul(h ^ mem[i - base], 16777619);
         digests.push(h >>> 0);
       }
       return { start: lo, digests };
     });
+  }
+
+  /**
+   * After a desync's re-sync re-simulated its tick: the first bytes where this peer's state there differed from the state now (the
+   * majority's, when the re-sync recovered), less what the hash leaves out, each as "<what it is> @0x<address> (<bytes> bytes)".
+   */
+  describeDesync(tick: number): string[] | null {
+    const holes = this.hashHoles();
+    const runs = this.snapshots.desyncDiff(tick, holes);
+    if (!runs) return null;
+    return runs.map(([lo, hi]) => `${this.describeAddress(lo)} @0x${lo.toString(16)} (${hi - lo} bytes)`);
+  }
+
+  /** What the byte at `address` is (web_describe_address), or its address. */
+  describeAddress(address: number): string {
+    if (!this.m._gcb_web_describe_address) return `0x${address.toString(16)}`;
+    const p = this.m._malloc(160);
+    const n = this.m._gcb_web_describe_address(address, p, 160);
+    const text = new TextDecoder().decode(new Uint8Array(this.m.memory.buffer, p, n).slice());
+    this.m._free(p);
+    return text;
+  }
+
+  /** Test hook (the forced-desync test): at the first canonical tick from this one on, flip one hashed byte of the sim zone before the
+   *  tick runs, once (-1: never). The tick's state is kept, so no rollback goes back past the flip. */
+  corruptAfterTick = -1;
+  /** What the test hook flipped: its address and what it is; null until it has. */
+  corrupted: { tick: number; address: number; what: string } | null = null;
+
+  /** Flip one byte of the sim zone that the sim hash covers (checked with the live hash), so this peer's state is wrong from here on. */
+  /** @internal WatchedTimeline: before a tick runs */
+  beforeTick(tick: number, canonical: boolean): void {
+    if (this.corruptAfterTick >= 0 && !this.corrupted && canonical && tick >= this.corruptAfterTick) this.corruptOneByte(tick);
+  }
+
+  private corruptOneByte(tick: number) {
+    const liveHash = this.m._gcb_web_live_hash;
+    if (!liveHash) throw new Error('the forced desync needs the module export _gcb_web_live_hash');
+    const out = this.m._malloc(8);
+    const hashNow = () => {
+      liveHash(out);
+      return new DataView(this.m.memory.buffer).getBigUint64(out, true);
+    };
+    try {
+      const ranges = this.snapshots.ranges();
+      const [lo, hi] = ranges[ranges.length - 1]; // the sim zone
+      const before = hashNow();
+      for (let k = 0; k < 64; k++) {
+        const address = lo + Math.floor((hi - lo) / 2) + k * SNAPSHOT_PAGE + 13;
+        const mem = new Uint8Array(this.m.memory.buffer);
+        mem[address] ^= 0x5a;
+        if (hashNow() !== before) {
+          this.corrupted = { tick, address, what: this.describeAddress(address) };
+          return;
+        }
+        mem[address] ^= 0x5a; // not hashed (view state): put it back, try the next page
+      }
+      throw new Error('the forced desync found no hashed byte to flip');
+    } finally {
+      this.m._free(out);
+    }
   }
 
   /** @internal WatchedTimeline */
@@ -361,6 +469,7 @@ export class OnlineMatchRun {
       this.debugTickDigests[tick] = blocks.reduce((h, r) => r.digests.reduce((a, d) => Math.imul(a ^ d, 16777619), h), 0x811c9dc5) >>> 0;
       this.debugBlocksByTick[tick] = blocks;
     }
+    if (tick === this.debugTick) this.debugImage = this.hashedImage();
     if (this.overTick !== null || this.m._gcb_match_over() === 0) return;
     this.overTick = tick;
     this.m._gcb_web_match_results(this.matchPtr, this.resultsPtr);
