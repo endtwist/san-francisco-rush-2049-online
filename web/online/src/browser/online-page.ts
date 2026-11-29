@@ -266,6 +266,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     private finishedAt = 0;
     private frames = 0;
     private readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, drawMs: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0 };
+    /** The work of each display frame (step + draw, ms) in 0.25 ms buckets up to 100 ms (the last bucket takes the rest): its p50 / p95 / p99. */
+    private readonly frameWork = new Uint32Array(401);
     /**
      * Wall-clock freezes: the longest time without a new canonical tick (what a player at full speed would see stall, less the
      * rollback window it may predict ahead), and without a new simulated tick (what this page showed).
@@ -453,7 +455,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         requestCapture(m);
         const d0 = performance.now();
         const pixels = m._web_match_frame(wantHash);
-        this.timing.drawMs += performance.now() - d0;
+        const drawMs = performance.now() - d0;
+        this.timing.drawMs += drawMs;
+        this.frameWork[Math.min(400, Math.floor((stepMs + drawMs) * 4))]++;
         this.frames++;
         if (wantHash) this.log.pixelHashes[String(run.timeline.simulatedTick)] = pixels >>> 0;
         app.audioPump(m);
@@ -475,6 +479,19 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         return;
       }
       requestAnimationFrame(() => this.frame());
+    }
+
+    private frameWorkPercentiles() {
+      const total = this.frameWork.reduce((a, b) => a + b, 0);
+      const at = (q: number) => {
+        let seen = 0;
+        for (let i = 0; i < this.frameWork.length; i++) {
+          seen += this.frameWork[i];
+          if (seen > q * total) return (i + 1) / 4;
+        }
+        return 0;
+      };
+      return { frameWorkP50: at(0.5), frameWorkP95: at(0.95), frameWorkP99: at(0.99) };
     }
 
     private trackGaps(now: number) {
@@ -558,7 +575,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.hostSeat = run.net.session.hostSeat;
       this.log.term = run.net.session.epoch;
       this.log.events = run.net.session.log.allEvents();
-      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
+      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
     }
 
     private viewCounts(): Record<string, number> {

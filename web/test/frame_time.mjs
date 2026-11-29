@@ -4,7 +4,7 @@
 //
 //   node web/test/frame_time.mjs --url http://localhost:8049/ [--gl metal|swiftshader] [--headed 1] [--frames 600]
 //
-// Prints one JSON line: the GL renderer, frame time mean / p50 / p95 / max (ms), refresh interval mean / p95 (ms).
+// Prints one JSON line: the GL renderer, frame time mean / p50 / p95 / p99 / max (ms), refresh interval mean / p95 (ms).
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -42,6 +42,6 @@ const r = await page.evaluate((n) => new Promise((resolve) => {
     if (work.length === n) { m._web_frame = inner; resolve({ work, refresh, field: m._web_field() }); }
   };
 }), frames);
-const stats = (xs) => { const s = [...xs].sort((a, b) => a - b); const q = (p) => s[Math.min(s.length - 1, Math.floor(p * s.length))]; return { mean: +(s.reduce((a, b) => a + b, 0) / s.length).toFixed(2), p50: +q(0.5).toFixed(2), p95: +q(0.95).toFixed(2), max: +s[s.length - 1].toFixed(2) }; };
+const stats = (xs) => { const s = [...xs].sort((a, b) => a - b); const q = (p) => s[Math.min(s.length - 1, Math.floor(p * s.length))]; return { mean: +(s.reduce((a, b) => a + b, 0) / s.length).toFixed(2), p50: +q(0.5).toFixed(2), p95: +q(0.95).toFixed(2), p99: +q(0.99).toFixed(2), max: +s[s.length - 1].toFixed(2) }; };
 console.log(JSON.stringify({ gl, headed, renderer, frames, endField: r.field, frameMs: stats(r.work), refreshMs: stats(r.refresh) }));
 await browser.close();

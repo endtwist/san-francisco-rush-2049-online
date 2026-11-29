@@ -374,7 +374,7 @@ try {
     for (const p of pages.filter((x) => !x.closed)) {
       const s = await state(p).catch(() => null);
       const m = s && s.last;
-      lines.push(m ? `page${p.i} ${s.phase} tick ${m.ticks} canonical ${m.stats.canonicalTick} rollbacks ${m.rollbacks} frames ${m.frames} stalls ${m.stats.stalls} step ${Math.round(m.stats.stepMs)} ms (max ${Math.round(m.stats.stepMsMax)}, ${m.stats.ticksPerStepMax} ticks) draw ${Math.round(m.stats.drawMs)} ms, frames recorded ${m.stats.framesRecorded} skipped ${m.stats.framesSkipped}` : `page${p.i} ${s ? s.phase : 'gone'}`);
+      lines.push(m ? `page${p.i} ${s.phase} tick ${m.ticks} canonical ${m.stats.canonicalTick} rollbacks ${m.rollbacks} frames ${m.frames} stalls ${m.stats.stalls} step ${Math.round(m.stats.stepMs)} ms (max ${Math.round(m.stats.stepMsMax)}, ${m.stats.ticksPerStepMax} ticks) draw ${Math.round(m.stats.drawMs)} ms, frame work p50/p95/p99 ${m.stats.frameWorkP50}/${m.stats.frameWorkP95}/${m.stats.frameWorkP99} ms, frames recorded ${m.stats.framesRecorded} skipped ${m.stats.framesSkipped}` : `page${p.i} ${s ? s.phase : 'gone'}`);
     }
     say(lines.join(' | '));
     // every instance's heap zones through the race (report.zoneSamples): MB of each zone's top above its base, live and peak bytes
