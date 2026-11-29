@@ -208,7 +208,7 @@ void gcb_view_counts(GcbViewCounts *out);
  *                          a re-simulation (no frame recorded, no audio mixed);
  *   gcb_match_rollback_to  the state after tick - 1 (ops.restore); the next advance is tick;
  *   gcb_match_state_hash   the hash kept after tick (a multiple of hash_interval that was simulated and not rolled back past);
- *   gcb_match_reset_to_start  back to the start (a re-sync by fast-forward follows).
+ *   gcb_match_reset_to_start  back to the start (a re-sync by fast-forward follows; the ticks simulated before run again with the view off).
  * The snapshots are the host's (ops): rb_snapshot.c natively, the linear memory in the web build.
  * A packed input is the protocol's PackedInput: buttons * 65536 + (x & 255) * 256 + (y & 255); the low 16 button bits are the N64
  * controller word (A 0x8000, B 0x4000, Z 0x2000, START 0x1000, D-pad 0x0800..0x0100, L 0x0020, R 0x0010, C 0x0008..0x0001).

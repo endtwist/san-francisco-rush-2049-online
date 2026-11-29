@@ -255,7 +255,7 @@ int main(int argc, char **argv)
             else fprintf(out, "hash %ld %016llx\n", t, (unsigned long long)h);
         } else if (!strcmp(cmd, "reset")) {
             if (gcb_match_reset_to_start() != 0) fprintf(out, "error reset\n");
-            else { G->highest = -1; fprintf(out, "ok\n"); }
+            else fprintf(out, "ok\n");   /* the fast-forward's steps are re-simulations (stats: resimulated) */
         } else if (!strcmp(cmd, "stats")) {
             fprintf(out, "stats ticks=%ld resimulated=%ld restores=%ld tick_ms=%.3f resim_tick_ms=%.3f restore_ms=%.3f over=%d\n", G->ticks,
                     G->resimulated, G->restores, G->tick_ms / (G->ticks ? G->ticks : 1), G->resim_ms / (G->resimulated ? G->resimulated : 1),

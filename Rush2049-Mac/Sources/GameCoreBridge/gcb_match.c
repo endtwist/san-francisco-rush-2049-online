@@ -263,7 +263,8 @@ int gcb_match_reset_to_start(void)
 {
     if (!g_host.active || g_host.ops.restore(g_host.ops.user, -1) != 0) return -1;
     heap_record_index_drop();
-    g_host.highest = -1;   /* the fast-forward's fields are "now" fields again */
+    /* the fast-forward re-simulates every tick this machine has shown: highest stays, so each of them runs with the view off (no frame
+     * recorded, no audio mixed: gcb_set_resimulating) and only the ticks past it are drawn */
     for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
     return 0;
 }
