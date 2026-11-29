@@ -7,7 +7,12 @@
 #include "native/layout.h"
 #include "native/app.h"  /* the race and car state as plain values */
 #include "race/race_seats.h"   /* the host's match and seat table */
+#include "native/view_pass.h"     /* the view passes' record cache: a view region */
+#include "race/view_state.h"       /* the state of this machine's views: left out of the sim hash */
 #include "race/match_start.h"   /* match_race_load: the match seed at the race load */
+#include "boot/online_link.h"   /* the ONLINE screens' statics: view regions */
+/* gcb_online_handoff.c: not in every program that links the bridge (weak: absent, it has no statics to list) */
+void gcb_online_handoff_regions(void (*add)(void *user, const void *p, size_t n), void *user) __attribute__((weak));
 #include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
 #include "render/rdl.h"
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
@@ -120,12 +125,13 @@ long gcb_ai_skipped(void) { return g_ai_skipped; }
 /* The car update of race_sim_step (game/race, the car index of a local player or the slot of an AI car), wrapped by the HOST: the fault
  * guard above plus the dev switch "AI off" (H key / RUSH_AI=0): when off, updates of cars whose kind is not 2 (human) are skipped. The
  * original has no such switch; with AI on (default) every call runs `update` unchanged. */
+static u8 car_update_save[APP_CAR_STATE_MAX];   /* the car's state before its update (a view region: a scratch copy, of the view's camera too) */
 static void car_update_guard(s32 slot, void (*update)(s32 slot))
 {
     int i = (int)slot;
     if (i < 0 || i >= RACE_SEATS) { update(slot); return; }
     if (!g_ai_enabled && app_car_kind(i) != 2) { g_ai_skipped++; return; }
-    static u8 save[APP_CAR_STATE_MAX];
+    u8 *save = car_update_save;
     app_car_state_save(i, save);
     jmp_buf jb, *prev = pp_fault_jmp;
     if (setjmp(jb)) {
@@ -222,7 +228,13 @@ static void (*g_view_scope_enter)(void);
 static void (*g_view_scope_leave)(void);
 static void view_scope_enter(void) { if (g_view_scope_enter) g_view_scope_enter(); }
 static void view_scope_leave(void) { if (g_view_scope_leave) g_view_scope_leave(); }
-void gcb_set_view_scope(void (*enter)(void), void (*leave)(void)) { g_view_scope_enter = enter; g_view_scope_leave = leave; }
+void gcb_set_view_scope(void (*enter)(void), void (*leave)(void))
+{
+    g_view_scope_enter = enter;
+    g_view_scope_leave = leave;
+    view_pass_alloc_enter = enter;   /* the game's own view passes allocate there too (native/view_pass.h) */
+    view_pass_alloc_leave = leave;
+}
 void gcb_set_resimulating(int on) { g_resimulating = on != 0; }
 /* a host that runs several fields per display frame (an online match catching up) records only the frames it may show: the others
  * are never drawn, and recording one copies the pages the renderer reads. The audio is mixed either way. */
@@ -1029,7 +1041,19 @@ static int road_xz(int i, float *x, float *z)
     return 1;
 }
 int8_t gcb_autopilot_stick(int ahead) { return gcb_autopilot_stick_car(gcb_player_car(), ahead); }
+
+static int8_t autopilot_stick_car(int car, int ahead);
+/* A host query between fields reads the game's state as a view pass does (native/view_pass.h): online, a heap object with no record is read
+ * through the view's cache instead of getting a record, so what each peer asks (its own seat's pilot) never changes the simulation. */
 int8_t gcb_autopilot_stick_car(int car, int ahead)
+{
+    view_pass_enter();
+    int8_t stick = autopilot_stick_car(car, ahead);
+    view_pass_leave();
+    return stick;
+}
+
+static int8_t autopilot_stick_car(int car, int ahead)
 {
     int n = app_road_points();
     if (n < 2 || car < 0) return 0;
@@ -1076,6 +1100,27 @@ static void region_add(void *user, const void *p, size_t n)
     if (l->n < l->max) { l->out[l->n].p = p; l->out[l->n].n = n; }
     l->n++;
 }
+int gcb_view_state_regions(GcbRegion *out, int max)
+{
+    RegionList l = { out, max, 0 };
+    view_state_regions(region_add, &l);
+    return l.n;
+}
+
+int gcb_view_sound_handle_regions(GcbRegion *out, int max)
+{
+    RegionList l = { out, max, 0 };
+    view_sound_handle_regions(region_add, &l);
+    return l.n;
+}
+
+int gcb_view_voice_handle_regions(GcbRegion *out, int max)
+{
+    RegionList l = { out, max, 0 };
+    view_voice_handle_regions(region_add, &l);
+    return l.n;
+}
+
 int gcb_view_regions(GcbRegion *out, int max)
 {
     RegionList l = { out, max, 0 };
@@ -1092,8 +1137,27 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_view_audio_skipped, sizeof g_view_audio_skipped);
     region_add(&l, &g_resimulating, sizeof g_resimulating);
     region_add(&l, &g_frames_off, sizeof g_frames_off);
+    region_add(&l, car_update_save, sizeof car_update_save);
     gc_audio_view_regions(region_add, &l);
     audio_task_view_regions(region_add, &l);
+    heap_view_cache_regions(region_add, &l);   /* the view passes' record cache (native/view_pass.h) */
+    {   /* the bytes a view pass keeps to put back (native/view_pass.h view_pass_keep): empty between passes */
+        const void *p; size_t n;
+        view_pass_kept_region(&p, &n);
+        region_add(&l, p, n);
+        heap_record_index_region(&p, &n);   /* the heap's record index: a cache, rebuilt when a lookup first needs it */
+        region_add(&l, p, n);
+    }
+    {   /* the view seat: this machine's choice of the player it watches (race_seats.h race_view_seat_set) */
+        const void *p; size_t n;
+        race_view_seat_region(&p, &n);
+        region_add(&l, p, n);
+    }
+    /* the ONLINE screens, their mailbox, the demo lobby and the bridge's hand-over: this machine's player, room, seat and timing */
+    boot_online_view_regions(region_add, &l);
+    online_link_view_regions(region_add, &l);
+    online_demo_view_regions(region_add, &l);
+    if (gcb_online_handoff_regions) gcb_online_handoff_regions(region_add, &l);
     {   /* the online match's host record (gcb_match.c) */
         const void *p; size_t n;
         gcb_match_host_region(&p, &n);

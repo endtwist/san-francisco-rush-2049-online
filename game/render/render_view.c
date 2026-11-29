@@ -19,6 +19,7 @@
  *
  */
 #include "native/types.h"
+#include "render/scene_native.h"   /* the view's nodes */
 #include "native/lib.h"
 #include "native/gbi.h"
 #include "native/gfx3d.h"
@@ -41,6 +42,13 @@ void billboard_yaw_mtx(Mtx4F *m);
 
 /* the vertices the poly list of the frame writes (3200 per frame block; the original had no bound), output to the RSP, not game state */
 VtxRec vtx_buffer[2][GFX3D_VTX_COUNT];
+
+/* NEW (online, race/view_state.h): the frame's vertices */
+void render_vertex_buffers_region(const void **p, size_t *n)
+{
+    *p = vtx_buffer;
+    *n = sizeof vtx_buffer;
+}
 
 #define POLY_HIDDEN 0x8000u         /* flag: record not drawn */
 #define POLY_RECT 0x4000u           /* flag: a filled rectangle between the first two vertices */
@@ -356,6 +364,11 @@ void render_view(s32 view, const View *eye)
     scene_extra.root_b = -1;
     if (scene.root >= 0) {
         scene_walk(&gfxp, NULL, &ARRAY_AT(models, scene.root), view, 0, 1, 0, NULL);
+        scene_ortho_state = -1;
+        gfx_state.last_texture = 0;
+    }
+    if (scene_view_root >= 0) {   /* the view's own nodes (scene_native.h) */
+        scene_walk(&gfxp, NULL, &ARRAY_AT(models, scene_view_root), view, 0, 1, 0, NULL);
         scene_ortho_state = -1;
         gfx_state.last_texture = 0;
     }

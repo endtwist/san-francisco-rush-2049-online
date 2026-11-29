@@ -259,6 +259,26 @@ int app_car_kind(int i) { return cars[ARRAY_IDX(i, CAR_COUNT)].kind; }
 
 uint32_t app_game_frames(void) { return game_frames; }
 
+int app_car_battle_view(int car, float pos[3], float nose[3], int *weapon)
+{
+    const CarData *c = &game_car[ARRAY_IDX(car, CAR_COUNT)];
+    for (int k = 0; k < 3; k++) { pos[k] = c->pos[k]; nose[k] = c->matrix[6 + k]; }
+    *weapon = c->pl_weapon;
+    return cars[ARRAY_IDX(car, CAR_COUNT)].in_game != 0;
+}
+
+#define BATTLE_PICKUP_FIRST 350
+#define BATTLE_PICKUP_LAST 360
+int app_level_objects(void) { return (int)(sizeof level_objects / sizeof level_objects[0]); }
+int app_battle_pickup(int i, float pos[3])
+{
+    if (i < 0 || i >= app_level_objects()) return 0;
+    const LevelObject *o = &level_objects[i];
+    if (o->kind < BATTLE_PICKUP_FIRST || o->kind > BATTLE_PICKUP_LAST || !(o->flags & 2u)) return 0;
+    for (int k = 0; k < 3; k++) pos[k] = o->pos[k];
+    return 1;
+}
+
 int app_cheat_code(int k, int *n, uint32_t held[20], uint32_t pressed[20])
 {
     const CheatCode *code;

@@ -131,6 +131,8 @@ export const MATCH_DEF: StructDef = {
     ['input_delay', i32],
     ['start_in_ms', i32],
     ['seats', array(struct(SEAT_DEF), ONLINE_MAX_SEATS)],
+    ['circuit_race', i32],
+    ['standings', array(i32, ONLINE_MAX_SEATS)],
   ],
 };
 
@@ -152,6 +154,7 @@ export const RESULTS_DEF: StructDef = {
     ['race_no', i32],
     ['count', i32],
     ['places', array(struct(RESULT_PLACE_DEF), ONLINE_MAX_SEATS)],
+    ['circuit_races', i32],
   ],
 };
 

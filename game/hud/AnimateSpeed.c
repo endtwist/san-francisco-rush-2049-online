@@ -12,6 +12,7 @@
 #include "native/lang_table.h"
 #include "native/font.h"
 #include "frontend/text_native.h"
+#include "race/race_seats.h"
 s32 pp_font_char_width(u16 id);
 
 s32 pp_AnimateSpeed(Blit *blit)
@@ -42,9 +43,9 @@ s32 pp_AnimateSpeed(Blit *blit)
         NlFontMetrics *bank;
         u8 t1;
 
-        if (ARRAY_AT(game_car, ARRAY_AT(cars, i).slot).place_locked == 1)
+        if (ARRAY_AT(game_car, race_view_listed_car(i)).place_locked == 1)   /* the view's car (race_seats.h view seat) */
             continue;
-        f0 = (f32)(ARRAY_AT(game_car, i).mph >> 2) * speed_k;
+        f0 = (f32)(ARRAY_AT(game_car, race_view_car(i)).mph >> 2) * speed_k;
         if (metric != 0)
             f0 = f0 * speed_kph;
         if (f0 < 0.0f)

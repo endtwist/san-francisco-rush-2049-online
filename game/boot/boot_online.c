@@ -260,30 +260,63 @@ static void post_kind(int kind, int value, int value2)
 
 /* ---- screen state ---------------------------------------------------------- */
 enum { SC_ONLINE, SC_CREATE, SC_BROWSE, SC_LOBBY, SC_RESULTS, SC_COUNT };
-static int g_sc = SC_ONLINE, g_built = -1, g_snap;
-static Blit *g_elem;                       /* the text layer: the blit whose draw callback is online_draw */
-static int g_sel[SC_COUNT];                /* selected row per screen */
-/* CREATE ROOM: the settings being edited; g_edit_room: the screen edits the room the player hosts (SAVE SETTINGS) */
-static OnlineSettings g_cs;
-static char g_cname[ONLINE_ROOM_NAME] = "RACER ROOM";
-static int g_cpriv, g_edit_room;
-/* browse */
-static int g_bsel, g_btop, g_fmode = -1, g_fregion = -1, g_bfocus, g_bfsel;
-/* waiting for the host to put the player in a room (after create / join / join by code / quick match) */
-static int g_wait_room, g_wait_from;
-static int g_lobby_from = SC_ONLINE;
-/* lobby: the host's seat pick (kick / hand over host); the match countdown */
-static int g_pick, g_pick_seat;
-static char g_match_seen[ONLINE_ID_LEN];
-static u32 g_match_field;                  /* VI field the screens first saw the current match */
-static int g_match_started;
-static s32 g_results_seen;
-
 typedef struct { int kind; char label[24]; char value[24]; } Row;   /* kind 0 action, 1 label + value */
-static Row g_rows[MAXROWS];
-static int g_nrows, g_rowon[MAXROWS], g_hrow;   /* g_hrow: 1 = compact rows of small pills under a table (lobby / results) */
-static const char *g_title = "ONLINE";
-static char g_titlebuf[32];
+/* NEW (the online version): the screens' state is this machine's (its player, its room, the fields it saw the match at), so it is a view
+ * region (boot_online_view_regions): out of the match's snapshots and sim hash */
+static struct {
+    int sc, built, snap;
+    Blit *elem;                       /* the text layer: the blit whose draw callback is online_draw */
+    int sel[SC_COUNT];                /* selected row per screen */
+    /* CREATE ROOM: the settings being edited; edit_room: the screen edits the room the player hosts (SAVE SETTINGS) */
+    OnlineSettings cs;
+    char cname[ONLINE_ROOM_NAME];
+    int cpriv, edit_room;
+    /* browse */
+    int bsel, btop, fmode, fregion, bfocus, bfsel;
+    /* waiting for the host to put the player in a room (after create / join / join by code / quick match) */
+    int wait_room, wait_from;
+    int lobby_from;
+    /* lobby: the host's seat pick (kick / hand over host); the match countdown */
+    int pick, pick_seat;
+    char match_seen[ONLINE_ID_LEN];
+    u32 match_field;                  /* VI field the screens first saw the current match */
+    int match_started;
+    s32 results_seen;
+    Row rows[MAXROWS];
+    int nrows, rowon[MAXROWS], hrow;  /* hrow: 1 = compact rows of small pills under a table (lobby / results) */
+    const char *title;
+    char titlebuf[32];
+} screens = { .sc = SC_ONLINE, .built = -1, .cname = "RACER ROOM", .fmode = -1, .fregion = -1, .lobby_from = SC_ONLINE, .title = "ONLINE" };
+#define g_sc screens.sc
+#define g_built screens.built
+#define g_snap screens.snap
+#define g_elem screens.elem
+#define g_sel screens.sel
+#define g_cs screens.cs
+#define g_cname screens.cname
+#define g_cpriv screens.cpriv
+#define g_edit_room screens.edit_room
+#define g_bsel screens.bsel
+#define g_btop screens.btop
+#define g_fmode screens.fmode
+#define g_fregion screens.fregion
+#define g_bfocus screens.bfocus
+#define g_bfsel screens.bfsel
+#define g_wait_room screens.wait_room
+#define g_wait_from screens.wait_from
+#define g_lobby_from screens.lobby_from
+#define g_pick screens.pick
+#define g_pick_seat screens.pick_seat
+#define g_match_seen screens.match_seen
+#define g_match_field screens.match_field
+#define g_match_started screens.match_started
+#define g_results_seen screens.results_seen
+#define g_rows screens.rows
+#define g_nrows screens.nrows
+#define g_rowon screens.rowon
+#define g_hrow screens.hrow
+#define g_title screens.title
+#define g_titlebuf screens.titlebuf
 
 static const char *track_name(int mode, int t, char *buf, size_t n)
 {
@@ -1307,4 +1340,29 @@ void boot_online_install(void)
     fe_online_frame_pre = online_frame_pre;
     fe_online_frame_post = online_frame_post;
     fprintf(stderr, "[boot] online screens on (NEW, not original behaviour): MAIN MENU row 5 ONLINE, state 0x10000000\n");
+}
+
+/* NEW (the online version): every static of the screens, this machine's own (gcb_view_regions): the screens' state, its player's name and room,
+ * the host's published state it copied, the text pool and the records of its models */
+void boot_online_view_regions(void (*add)(void *user, const void *p, size_t n), void *user)
+{
+    add(user, &boot_online_on, sizeof boot_online_on);
+    add(user, &boot_online_match_start, sizeof boot_online_match_start);
+    add(user, g_rec, sizeof g_rec);
+    add(user, g_spd, sizeof g_spd);
+    add(user, g_pool_bytes, sizeof g_pool_bytes);
+    add(user, &g_pool, sizeof g_pool);
+    add(user, &g_state, sizeof g_state);
+    add(user, &g_state_serial, sizeof g_state_serial);
+    add(user, &screens, sizeof screens);
+    add(user, &g_entry, sizeof g_entry);
+    add(user, &g_entry_saved, sizeof g_entry_saved);
+    add(user, &g_car_select, sizeof g_car_select);
+    add(user, &g_car_saved_mode, sizeof g_car_saved_mode);
+    add(user, &g_car_saved_profile, sizeof g_car_saved_profile);
+    add(user, &g_desc, sizeof g_desc);
+    add(user, g_rowy, sizeof g_rowy);
+    add(user, g_rowx, sizeof g_rowx);
+    add(user, g_rowa, sizeof g_rowa);
+    add(user, &g_init, sizeof g_init);
 }

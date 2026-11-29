@@ -13,7 +13,7 @@
  *
  * Native: the icon slots are HudIcon / CoinIcon / StuntIcon records (their transforms are the scene nodes' transforms, the position of the transform the point the icon
  * is drawn at by view_screen_point_unproject); the layouts are the position tables of the model. The two stack words the ROM's status and weapon icon functions
- * carry from one call to the next (read before they are written, written back at the end) are carried_status_kind and carried_weapon_icon.
+ * carry from one call to the next (read before they are written, written back at the end) are carried.status_kind and carried.weapon_icon.
  */
 #include "battle.h"
 #include "race/race_seats.h"
@@ -23,8 +23,17 @@
 
 /* the kind of status icon (0 none, 1 armour, 2 shield) the last viewport showed, and the weapon icon id of the last weapon icon built (the ROM keeps both in a stack
  * word that survives between calls) */
-static s32 carried_status_kind;
-static s32 carried_weapon_icon;
+static struct {
+    s32 status_kind;
+    s32 weapon_icon;
+} carried;
+
+/* NEW (online, race/view_state.h): the values the icons carry from one frame to the next */
+void battle_hud_carried_region(const void **p, size_t *n)
+{
+    *p = &carried;
+    *n = sizeof carried;
+}
 
 static const char *const status_icon_names[3] = { "", "WEPICON_INVSG1", "WEPICON_SHLDG1" };
 static const char *const team_coin_names[4] = { "BCOIN_BLUEG1", "BCOIN_REDG1", "BCOIN_YELLOWG1", "BCOIN_GREENG1" };
@@ -64,7 +73,7 @@ s32 battle_healthbar(Blit *obj)
     }
     x = ARRAY_AT(ARRAY_AT(battle_health_pos, nplayers - 1).x, p);
     w = obj->width;
-    frac = (f32)BATTLE_PLAYER(p)->pl_health / 800.0f;
+    frac = (f32)BATTLE_PLAYER(race_view_car(p))->pl_health / 800.0f;   /* the view's car (race_seats.h view seat) */
     h = obj->height;
     obj->x = (s16)(x - w / 2);
     y = ARRAY_AT(ARRAY_AT(battle_health_pos, nplayers - 1).y, p);
@@ -143,11 +152,11 @@ s32 battle_status_icons(void)
     if (nplayers <= 0)
         return 1;
     scale = 0.025f;
-    kind = carried_status_kind;
+    kind = carried.status_kind;
     for (v = 0; v < nplayers; v++) {
         HudIcon *slot = &ARRAY_AT(battle_status_icon, v);
         View *cam = &ARRAY_AT(views, v);
-        u32 st = BATTLE_PLAYER(v)->pl_flags;
+        u32 st = BATTLE_PLAYER(race_view_car(v))->pl_flags;
         s32 shown;
         s16 point[2];
 
@@ -175,7 +184,7 @@ s32 battle_status_icons(void)
         point[1] = (s16)ARRAY_AT(status_icon_pos, nplayers - 1).y[v];
         view_screen_point_unproject(v, point, cam, 2.0f, &slot->xf.pos_x);
     }
-    carried_status_kind = kind;
+    carried.status_kind = kind;
     return 1;
 }
 
@@ -193,9 +202,9 @@ s32 battle_weapon_icons(void)
         return 1;
     small_scale = 0.069f;
     ring_scale = 0.175f;
-    icon = carried_weapon_icon;
+    icon = carried.weapon_icon;
     for (v = 0; v < nplayers; v++) {
-        CarData *pl = BATTLE_PLAYER(v);
+        CarData *pl = BATTLE_PLAYER(race_view_car(v));
         HudIcon *slot = &ARRAY_AT(battle_weapon_icon, v);
         View *cam = &ARRAY_AT(views, v);
         s32 kind = pl->pl_weapon;
@@ -228,7 +237,7 @@ s32 battle_weapon_icons(void)
         point[1] = (s16)ARRAY_AT(ammo_pos, nplayers - 1).y[v];
         view_screen_point_unproject(v, point, cam, slot->kind == 7 ? 5.75f : 2.0f, &slot->xf.pos_x);
     }
-    carried_weapon_icon = icon;
+    carried.weapon_icon = icon;
     return 1;
 }
 
@@ -316,7 +325,7 @@ void battle_icons(void)
                 s16 point[2];
 
                 if (coin->handle == -1) {
-                    s32 team = ARRAY_AT(team_table, v);
+                    s32 team = ARRAY_AT(team_table, race_view_player(v));
                     s32 res = res_lookup(ARRAY_AT(team_coin_names, team));
 
                     coin->handle = (s16)battle_scene_create((u32)res, &coin->xf, -1, 0);

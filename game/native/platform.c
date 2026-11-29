@@ -979,6 +979,35 @@ int kernel_thread_count(void)
     return n;
 }
 
+/* NEW (the online version): the order of becoming runnable renumbered 1, 2, ... among the threads of each priority (g_seq the largest). The
+ * seq values are only ever compared between threads of the same priority (pick, preempt_check, deadlock_break: FIFO among equals), so nothing
+ * the threads do changes. What goes away is the count of switches so far and the order between threads of different priorities, both of
+ * which differ between peers when view-side work (the sound driver's sample reads on the audio and DMA threads) wakes threads a different
+ * number of times. */
+void kernel_seq_compact(void)
+{
+    OSThread *order[MAX_THREADS];
+    int n = 0;
+    uint64_t last = 0;
+    kernel_lock();
+    for (int i = 0; i < g_nall; i++) {   /* by priority, then seq */
+        OSThread *t = g_all[i];
+        int k = n++;
+        while (k > 0 && (order[k - 1]->priority > t->priority || (order[k - 1]->priority == t->priority && order[k - 1]->seq > t->seq))) {
+            order[k] = order[k - 1];
+            k--;
+        }
+        order[k] = t;
+    }
+    for (int i = 0, rank = 0; i < n; i++) {
+        rank = i > 0 && order[i - 1]->priority == order[i]->priority ? rank + 1 : 1;
+        order[i]->seq = (uint64_t)rank;
+        if ((uint64_t)rank > last) last = (uint64_t)rank;
+    }
+    g_seq = last;
+    kernel_unlock();
+}
+
 void kernel_dump(FILE *f)
 {
     static const char *sn[] = { "?", "stopped", "runnable", "?", "running", "?", "?", "?", "waiting" };

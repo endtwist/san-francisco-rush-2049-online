@@ -17,6 +17,7 @@
 #include "native/array_bounds.h"
 #include "frontend/text_native.h"
 #include "hud/blit_native.h"
+#include "race/race_seats.h"
 s32 pp_font_char_width(u16 id);
 
 s32 pp_hud_laptime_box_anim(Blit *blit)
@@ -44,9 +45,9 @@ s32 pp_hud_laptime_box_anim(Blit *blit)
     if (!hide) {
         hide = clock_on == 0;
         if (!hide) {
-            hide = (f32_to_bits(ARRAY_AT(laptime_timer, player)) >> 24) == 0;
+            hide = (f32_to_bits(ARRAY_AT(laptime_timer, race_view_player(player))) >> 24) == 0;   /* the view's player's timer */
             if (!hide) {
-                hide = ARRAY_AT(game_car, player).place_locked == 1;
+                hide = ARRAY_AT(game_car, race_view_car(player)).place_locked == 1;
             }
         }
     }
@@ -62,7 +63,7 @@ s32 pp_hud_laptime_box_anim(Blit *blit)
     old_spacing = (s8)pp_text_spacing_set(0);
     colon_width = pp_font_char_width(58) + 1;
     pp_text_spacing_set(old_spacing);
-    timer = ARRAY_AT(laptime_timer, player);
+    timer = ARRAY_AT(laptime_timer, race_view_player(player));
     color = &ARRAY_AT(laptime_color, player);
     if (timer < 3.0f) {
         f32 scaled = (timer * 192.0f) / 3.0f;

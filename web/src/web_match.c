@@ -131,7 +131,15 @@ EMSCRIPTEN_KEEPALIVE void web_match_begin(unsigned resources, int venue, int car
     /* the view side's allocations (frame recording, mixing) in the view zone: a re-simulated tick, which records and mixes nothing,
      * then leaves the sim zone exactly as the first simulation of that tick did */
     gcb_set_view_scope(program_heap_view_enter, program_heap_view_leave);
-    GcbMatchConfig config = { venue, car, players, seed, start_after, hash_interval };
+    GcbMatchConfig config = { 0 };
+    /* the quick start's venue (0-5 TRACK 1-6, 6-13 BATTLE 1-8, 14-17 STUNT 1-4, 18 the obstacle course) is its mode */
+    config.mode = venue <= 5 ? GCB_MODE_RACE : venue <= 13 ? GCB_MODE_BATTLE : venue <= 17 ? GCB_MODE_STUNT : GCB_MODE_OBSTACLE;
+    config.venue = venue;
+    config.car = car;
+    config.players = players;
+    config.seed = seed;
+    config.start_after = start_after;
+    config.hash_interval = hash_interval;
     g_result = gcb_match_begin((const char *)(uintptr_t)resources, &config, &ops);
 }
 

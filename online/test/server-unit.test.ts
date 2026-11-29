@@ -199,6 +199,64 @@ describe('rooms', () => {
     expect(v2.room.match.matchId).not.toBe(m.matchId);
   });
 
+  it('runs a circuit series: one match per race, the standings carried from race to race', async () => {
+    const h = await player('HOST');
+    const { room } = await h.ok('POST', '/api/rooms', {
+      settings: { mode: 'circuit', track: 1, maxSeats: 3, aiFill: true },
+    });
+    const g = await player('GUEST');
+    await g.ok('POST', `/api/rooms/${room.id}/join`);
+    await g.ok('POST', `/api/rooms/${room.id}/ready`);
+    const { room: r1 } = await h.ok('POST', `/api/rooms/${room.id}/start`);
+    expect(r1.match).toMatchObject({ mode: 'circuit', circuitRace: 0, standings: [0, 0, 0], raceNo: 1 });
+    const seed = r1.match.seed;
+    const report = (raceNo: number, scores: number[], circuitRaces = 3) => ({
+      results: {
+        raceNo,
+        circuitRaces,
+        places: scores.map((score, seat) => ({ seat, timeMs: 60000 + seat, score })),
+      },
+    });
+    // the guest cannot report, nor a report of another race count
+    expect((await g.call('POST', `/api/rooms/${room.id}/finish`, report(1, [10, 6, 4]))).body.error).toBe(
+      'not_host',
+    );
+    expect((await h.call('POST', `/api/rooms/${room.id}/finish`, report(7, [10, 6, 4]))).body.error).toBe(
+      'stale_results',
+    );
+    expect(
+      (
+        await h.call('POST', `/api/rooms/${room.id}/finish`, {
+          results: { raceNo: 1, places: [{ seat: 9, score: 1 }] },
+        })
+      ).body.error,
+    ).toBe('bad_results');
+    // race 1 done: race 2 starts at once, same seed (the circuit's schedule), the points so far
+    const { room: r2 } = await h.ok('POST', `/api/rooms/${room.id}/finish`, report(1, [10, 6, 4]));
+    expect(r2.phase).toBe('racing');
+    expect(r2.match).toMatchObject({ circuitRace: 1, standings: [10, 6, 4], raceNo: 2, seed });
+    expect(r2.match.matchId).not.toBe(r1.match.matchId);
+    const { room: r3 } = await h.ok('POST', `/api/rooms/${room.id}/finish`, report(2, [4, 10, 6]));
+    expect(r3.match).toMatchObject({ circuitRace: 2, standings: [14, 16, 10], raceNo: 3, seed });
+    // the last race: back to the lobby with the series' final standings
+    const { room: end } = await h.ok('POST', `/api/rooms/${room.id}/finish`, report(3, [6, 4, 10]));
+    expect(end.phase).toBe('lobby');
+    expect(end.series).toMatchObject({ circuitRace: 3, races: 3, standings: [20, 20, 20], over: true });
+    expect(end.series.history).toEqual([
+      [10, 6, 4],
+      [4, 10, 6],
+      [6, 4, 10],
+    ]);
+    // the next start is a new series
+    await g.ok('POST', `/api/rooms/${room.id}/ready`);
+    const { room: again } = await h.ok('POST', `/api/rooms/${room.id}/start`);
+    expect(again.match).toMatchObject({ circuitRace: 0, standings: [0, 0, 0] });
+    // a finish without results ends the series
+    const { room: stopped } = await h.ok('POST', `/api/rooms/${room.id}/finish`);
+    expect(stopped.phase).toBe('lobby');
+    expect(stopped.series.over).toBe(true);
+  });
+
   it('battle never fills seats with AI and needs two players', async () => {
     const h = await player('HOST');
     const { room } = await h.ok('POST', '/api/rooms', {

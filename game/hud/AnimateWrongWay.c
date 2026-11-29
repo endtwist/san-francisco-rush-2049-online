@@ -13,6 +13,7 @@
 #include "native/array_bounds.h"
 #include "native/lang_table.h"
 #include "frontend/text_native.h"
+#include "race/race_seats.h"
 
 /* the "wrong way" string: entry 26 of the language string table */
 static const u8 *warning_text(void)
@@ -33,7 +34,7 @@ s32 pp_AnimateWrongWay(Blit *blit)
     justify = 1;
     justify_v = 1;
     for (i = 0; i < n; i++) {
-        const CarData *car = &ARRAY_AT(game_car, i);
+        const CarData *car = &ARRAY_AT(game_car, race_view_car(i));   /* the view's car (race_seats.h view seat) */
         f32 angle = car->angle;
         f32 d;
         int quiet;

@@ -35,6 +35,18 @@ static QueueSlots queues[SERVICE_QUEUE_COUNT] = {
 static OSThread threads[SERVICE_THREAD_COUNT];
 static FrameMsg frame_request;
 
+void service_queue_region(ServiceQueueId id, const void **p, size_t *n)
+{
+    *p = &queues[id].queue;
+    *n = sizeof queues[id].queue;
+}
+
+void service_queue_slots_region(ServiceQueueId id, const void **p, size_t *n)
+{
+    *p = queues[id].slots;
+    *n = (size_t)queues[id].count * sizeof(OSMesg);
+}
+
 FrameMsg *frame_request_msg(void)
 {
     return &frame_request;

@@ -37,7 +37,7 @@ static const char *who(void)
     snprintf(buf, sizeof buf, "%s", t ? t : "-");
     return buf;
 }
-static void ctx(void) { gc_cart_ctx(who()); }
+static void ctx(void) { if (gc_cart_log_on()) gc_cart_ctx(who()); }   /* the thread's name only for the log */
 
 int boot_res_open(const char *dir)
 {

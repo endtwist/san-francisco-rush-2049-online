@@ -13,6 +13,7 @@
 #include "native/lang_table.h"
 #include "frontend/text_native.h"
 #include "render/rdl_text.h"
+#include "race/race_seats.h"
 
 void pp_text_printf(s32 x, s32 y, const u8 *fmt, const RdlArg *args);
 
@@ -41,11 +42,11 @@ s32 pp_hud_lap_counter_anim(Blit *blit)
     }
     for (i = 0; i < nplayers; i++) {
         s32 x, y;
-        const RdlArg lap_args[] = { { 'i', { .i = cars[i].laps + 1 } }, { 'i', { .i = total_laps } }, { 0, { .i = 0 } } };
+        const RdlArg lap_args[] = { { 'i', { .i = cars[race_view_car(i)].laps + 1 } }, { 'i', { .i = total_laps } }, { 0, { .i = 0 } } };
 
-        if (total_laps == cars[i].laps)
+        if (total_laps == cars[race_view_car(i)].laps)
             continue;
-        if (game_car[i].place_locked == 1)
+        if (game_car[race_view_car(i)].place_locked == 1)
             continue;
         x = lap_xy[nplayers - 1][i][0];
         y = lap_xy[nplayers - 1][i][1];

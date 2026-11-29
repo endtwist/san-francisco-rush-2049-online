@@ -112,6 +112,8 @@ typedef struct {
     int32_t input_delay;
     int32_t start_in_ms;      /* time left until tick 0 when the host published it (0: now) */
     OnlineSeat seats[ONLINE_MAX_SEATS];
+    int32_t circuit_race;     /* circuit: the race of the series (0: the first; one match per race) */
+    int32_t standings[ONLINE_MAX_SEATS];   /* circuit: each seat's series points before this race */
 } OnlineMatch;
 
 /* the results of the last race, in finishing order */
@@ -124,8 +126,9 @@ typedef struct {
         int32_t kind;         /* OnlineSeatKind of the seat */
         char    name[ONLINE_PLAYER_NAME];
         int32_t time_ms;      /* -1: did not finish */
-        int32_t score;        /* battle / stunt */
+        int32_t score;        /* battle / stunt: the score; circuit: the race's series points */
     } places[ONLINE_MAX_SEATS];
+    int32_t circuit_races;    /* circuit: the races of the series */
 } OnlineResults;
 
 /* everything the screens show */
@@ -203,6 +206,13 @@ void online_screens_create_settings(OnlineSettings *out);
 /* the demo provider (online_demo.c): made-up rooms and players, no network. online_demo_install() publishes its
  * first state and registers its pump. */
 void online_demo_install(void);
+
+/* NEW (the online version): the statics of the screens, their mailbox and the demo: this machine's own (its player, room, seat and the fields
+ * it saw things at). They are view regions of an online match (gcb_view_regions): out of its snapshots and the sim hash. */
+#include <stddef.h>
+void boot_online_view_regions(void (*add)(void *user, const void *p, size_t n), void *user);
+void online_link_view_regions(void (*add)(void *user, const void *p, size_t n), void *user);
+void online_demo_view_regions(void (*add)(void *user, const void *p, size_t n), void *user);
 
 /* names of the enums the screens and hosts share (upper case, the game's character set) */
 const char *online_mode_name(int32_t mode);

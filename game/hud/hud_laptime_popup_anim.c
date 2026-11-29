@@ -11,6 +11,7 @@
 #include "native/types.h"
 #include "native/array_bounds.h"
 #include "frontend/text_native.h"
+#include "race/race_seats.h"
 s32 pp_font_char_width(u16 id);
 
 s32 pp_hud_laptime_popup_anim(Blit *blit)
@@ -42,16 +43,18 @@ s32 pp_hud_laptime_popup_anim(Blit *blit)
     width2 = (u8)pp_font_char_width(58) + 1;
     pp_text_spacing_set(old_spacing);
     for (i = 0; i < nplayers; i++) {
+        s32 p = race_view_player(i);   /* the view's player (race_seats.h view seat): its timer and lap time */
+
         if (walk_disable == 0) {
-            ARRAY_AT(laptime_timer, i) = ARRAY_AT(laptime_timer, i) - tick_dt;
+            ARRAY_AT(laptime_timer, p) = ARRAY_AT(laptime_timer, p) - tick_dt;
         }
-        t = ARRAY_AT(laptime_timer, i);
-        if (t <= 0.0f || ARRAY_AT(game_car, i).place_locked == 1) {
-            ARRAY_AT(laptime_timer, i) = 0.0f;
+        t = ARRAY_AT(laptime_timer, p);
+        if (t <= 0.0f || ARRAY_AT(game_car, race_view_car(i)).place_locked == 1) {
+            ARRAY_AT(laptime_timer, p) = 0.0f;
             continue;
         }
         half_width = (6 * width1 + 2 * width2) / 2;
-        ms = pp_f2i_s32(ARRAY_AT(split_time, i) * 1000.0f);
+        ms = pp_f2i_s32(ARRAY_AT(split_time, p) * 1000.0f);
         ms = ms < 0 ? 0 : ms;
         digits[0] = (u8)(ms / 600000 + 48);
         digits[1] = (u8)((ms / 60000) % 10 + 48);

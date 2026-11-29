@@ -13,7 +13,9 @@
  */
 #ifndef RACE_SEATS_H
 #define RACE_SEATS_H
+#include <stddef.h>
 #include "pp_rt.h"
+#include "race/race_seats.h"
 
 #define RACE_SEATS 16             /* cars, players and pad ports of the online version */
 #define ORIGINAL_RACE_CARS 6      /* the original's car count of a race */
@@ -106,6 +108,28 @@ s32 results_grid_count(s32 count, s32 axis);
 s32 race_seat_setup_player(s32 player);
 /* the views on this machine for h humans in the sim: seat_match.local when it is set (at most h), else h */
 s32 race_local_views(s32 humans);
+/* The view seat (NEW, online; plans/online.md "Sim and view"): the human player this machine watches. Each peer of an online match watches its
+ * own seat while every peer simulates the same match, so the choice is the machine's, not the game's: it lives outside the game state (a view
+ * region, race_view_seat_region: the snapshots and the sim hash leave it out, a rollback keeps it), and only the view side reads it (the
+ * cameras, the HUD, the radar's own marker, the listener, the rumble). Unset (-1, the original and every local game): view v watches player v.
+ * Set: view v watches player view_seat + v. race_view_player(v) is the player of view v; race_view_car(v) that player's car slot. */
+void race_view_seat_set(s32 player);
+s32 race_view_seat(void);
+s32 race_view_player(s32 view);
+s32 race_view_car(s32 view);
+/* the car of view v where the original takes the v-th car of the race's list (cars[v].slot): that one when the view seat is unset */
+s32 race_view_listed_car(s32 view);
+/* the player (0 .. num_humans - 1) whose car is `car`, -1 for none: the simulation's own index, the same on every peer (the original used a car's
+ * view slot, which a split screen gives player p, but an online machine gives only the car it watches) */
+s32 race_player_of_car(s32 car);
+/* the views of this machine that watch `car` (bit v: view v): the per-view hidden bits of a scene node (scene_node_hide) for that car */
+u32 race_view_bits_of_car(s32 car);
+void race_view_seat_region(const void **p, size_t *n);
+/* The rumble of every seat (NEW, online): the level the game asks of a player's Rumble Pak (update_model.c), kept for every controller port, the
+ * seat pads past the four too, which have no accessory. An online match has no accessories (every peer alike), so the machine that watches a
+ * seat drives its own controller from that seat's request (race_view_rumble, gcb_view_rumble). Simulation state, the same on every peer. */
+void seat_rumble_request_set(s32 port, s32 level);
+s32 race_view_rumble(void);   /* the request of the view seat's controller port (0 when the view seat is unset) */
 /* the humans of the race whose players are on this machine (profiles, unlocks, results panels): once the match's humans are in the sim,
  * race_local_views(num_humans); else (the original, the menus before a match) every human. The local players are the first ones. */
 s32 race_local_humans(void);

@@ -3,6 +3,10 @@
  *
  *   net_game RESOURCES IN_FIFO OUT_FIFO [--mode race|circuit|battle|stunt] [--track T] [--laps L] [--seed S] [--race-no N]
  *            [--teams 0|1] [--points P] [--minutes M] [--seats KIND:CAR:NAME[:COLOUR],...] [--start-after N] [--hash-interval K]
+ *            [--view-seat S]   (the seat this peer watches: OnlineMatch.your_seat, gcb_set_view_seat)
+ *            [--circuit-race R] [--standings P0,P1,..]
+ *            [--local-name NAME]   (this machine's player as the ONLINE screens' host publishes it, with its seat: per-peer state that
+ *                                   must stay out of the sim hash, as gcb_view_regions keeps the screens' statics)   (a circuit series' race and each seat's points so far: OnlineMatch.circuit_race, standings)
  *
  * The match request (the lobby's, as the ONLINE screens' OnlineMatch) becomes the match start through gcb_match_config_from_online:
  * power-on, no Controller Pak, the direct start (game/race/match_start.h: every seat's car, the mode's rules), the host's seed and laps;
@@ -15,9 +19,11 @@
  *   reset                gcb_match_reset_to_start -> "ok"
  *   stats                -> "stats ticks=.. resimulated=.. restores=.. tick_ms=.. resim_tick_ms=.. restore_ms=.. over=.."
  *   pilot SEAT           a bot player's pad for the seat, read from this peer's state: A held, the drone pilot's stick -> "pilot PACKED"
- *   results              gcb_match_results -> "results N over=0|1 SEAT:KIND:TIME_MS:SCORE ..." in the mode's results order
- *                        (seat -1: a drone; time -1: not finished or not a race; score: battle kills, stunt points)
+ *   results              gcb_match_results -> "results N over=0|1 races=R SEAT:KIND:TIME_MS:SCORE ..." in the mode's results order
+ *                        (a drone's seat is its AI seat; time -1: not finished or not a race; score: battle kills, stunt points, a circuit
+ *                        race's series points; R: a circuit's races)
  *   dump FILE            the bytes the hash covers, to FILE (debugging: two processes' dumps compared) -> "ok"
+ *   frame FILE           the last frame's memory as the renderer reads it (8 MB; tools/render rdl_dump --task 0, rhle_render) -> "ok"
  *   quit
  * A step of a tick that was simulated before (after a restore) is a re-simulation: the view is off. The hash is
  * the raw sim memory hash (rb_snapshot.h): the process runs without ASLR and the program heap at fixed addresses, so two processes of
@@ -25,6 +31,7 @@
 #include "gcb.h"
 #include "gcb_online.h"
 #include "native/program_heap.h"
+#include "native/app.h"   /* gfx_page_read */
 #include "rb_snapshot.h"
 
 #include <errno.h>
@@ -72,6 +79,34 @@ static void reexec_without_aslr(char **argv)
     exit(2);
 }
 
+/* the 8 MB the renderer reads, page by page as the bridge's frame recording reads it (gfx_page_read: the frame blocks and vertex buffers
+ * composed from the typed state); the first word is the byte-order mark rdl_dump looks for (the page source has no exception vector there) */
+#define FRAME_IMAGE_BYTES 0x800000u
+static int frame_image_write_in_view(const char *path);
+/* the frame's memory as the renderer reads it, to a file: a host query, so its buffers (the image, the record encodings gfx_page_read
+ * makes) are the view zone's; in the sim zone they would move the allocator's top and every later allocation with it */
+static int frame_image_write(const char *path)
+{
+    program_heap_view_enter();
+    int rc = frame_image_write_in_view(path);
+    program_heap_view_leave();
+    return rc;
+}
+
+static int frame_image_write_in_view(const char *path)
+{
+    uint8_t *img = calloc(1, FRAME_IMAGE_BYTES);
+    if (!img) return -1;
+    for (uint32_t pa = 0; pa < FRAME_IMAGE_BYTES; pa += 4096) gfx_page_read(pa, img + pa, 4096);
+    static const uint8_t mark[4] = { 0x3c, 0x1a, 0x80, 0x00 };
+    memcpy(img, mark, sizeof mark);
+    FILE *f = fopen(path, "wb");
+    int ok = f && fwrite(img, 1, FRAME_IMAGE_BYTES, f) == FRAME_IMAGE_BYTES;
+    if (f) fclose(f);
+    free(img);
+    return ok ? 0 : -1;
+}
+
 /* "step T C N I0 .. I(N-1) [M TYPE0 SEAT0 ..]" */
 static int parse_step(const char *p, GcbTickInputs *ti)
 {
@@ -110,14 +145,16 @@ int main(int argc, char **argv)
     reexec_without_aslr(argv);
     G = mmap(NULL, sizeof *G, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (G == MAP_FAILED) return 2;
-    /* the lobby's match request, as the ONLINE screens hand it to the match start (OnlineMatch, game/boot/online_link.h) */
-    static OnlineMatch match;
+    /* the lobby's match request, as the ONLINE screens hand it to the match start (OnlineMatch, game/boot/online_link.h). On this function's
+     * stack, not in the program's statics: the sim hash covers those, and your_seat is this peer's own */
+    OnlineMatch match;
     memset(&match, 0, sizeof match);
     match.valid = 1;
     match.mode = ONLINE_MODE_RACE;
     match.laps = 1;
     match.seed = 2049;
-    int start_after = 60, hash_interval = 30;
+    int start_after = 60, hash_interval = 30, view_seat = -1;
+    const char *local_name = NULL;
     for (int i = 4; i + 1 < argc; i += 2) {
         const char *a = argv[i], *v = argv[i + 1];
         if (!strcmp(a, "--mode")) match.mode = !strcmp(v, "battle") ? ONLINE_MODE_BATTLE : !strcmp(v, "stunt") ? ONLINE_MODE_STUNT
@@ -146,7 +183,28 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a, "--start-after")) start_after = atoi(v);
         else if (!strcmp(a, "--hash-interval")) hash_interval = atoi(v);
+        else if (!strcmp(a, "--view-seat")) view_seat = atoi(v);
+        else if (!strcmp(a, "--circuit-race")) match.circuit_race = atoi(v);
+        else if (!strcmp(a, "--local-name")) local_name = v;
+        else if (!strcmp(a, "--standings")) {
+            const char *c = v;
+            for (int k = 0; k < ONLINE_MAX_SEATS && *c; k++) {
+                match.standings[k] = atoi(c);
+                while (*c && *c != ',') c++;
+                if (*c == ',') c++;
+            }
+        }
         else { fprintf(stderr, "net_game: unknown option %s\n", a); return 2; }
+    }
+    match.your_seat = view_seat;   /* the seat this peer watches (gcb_match_config_from_online: gcb_set_view_seat) */
+    if (local_name) {   /* what the screens' host publishes on this machine: its player, its seat, the match it was handed */
+        OnlineState mine;   /* on the stack: the mailbox copies it */
+        memset(&mine, 0, sizeof mine);
+        snprintf(mine.player_name, sizeof mine.player_name, "%s", local_name);
+        mine.room.in_room = 1;
+        mine.room.your_seat = view_seat;
+        mine.match = match;
+        online_link_publish(&mine);
     }
     GcbMatchConfig config;
     if (gcb_match_config_from_online(&match, &config) != 0) { fprintf(stderr, "net_game: the match start cannot build this match\n"); return 2; }
@@ -165,6 +223,9 @@ int main(int argc, char **argv)
     ProgramZoneInfo zone;
     program_heap_zone_info(PROGRAM_ZONE_SIM, &zone);
     fprintf(out, "ready start_field=%ld zone=%p image=%p\n", gcb_match_start_field(), (void *)zone.base, (void *)&G);
+    /* debugging: NET_GAME_PAGE_LOG=PREFIX writes each hashed tick's per-page hashes, its latest step, to PREFIX.<view seat>.<tick>
+     * (rb_snapshot.h machine_sim_page_hashes; tools compare two peers') */
+    const char *page_prefix = getenv("NET_GAME_PAGE_LOG");
     char line[4096];
     while (fgets(line, sizeof line, in)) {
         char cmd[16];
@@ -177,6 +238,17 @@ int main(int argc, char **argv)
             if (parse_step(rest, &ti) != 0) { fprintf(out, "error bad step\n"); continue; }
             double t0 = now_ms();
             if (gcb_match_advance(&ti) != 0) { fprintf(out, "error step %d after %ld\n", ti.tick, gcb_match_simulated_tick()); continue; }
+            if (page_prefix && ti.tick % hash_interval == 0) {   /* NET_GAME_PAGE_LOG=PREFIX: the latest step of each hashed tick */
+                char path[1100];
+                snprintf(path, sizeof path, "%s.%d.%d", page_prefix, view_seat, ti.tick);
+                FILE *f = fopen(path, "wb");
+                if (f) { machine_sim_page_hashes(f, ti.tick); fclose(f); }
+            }
+            if (page_prefix && getenv("NET_GAME_DUMP_TICK") && ti.tick == atoi(getenv("NET_GAME_DUMP_TICK"))) {
+                char path[1100];   /* NET_GAME_DUMP_TICK=T: the hashed bytes after the latest step of tick T, to PREFIX.<view seat>.dump */
+                snprintf(path, sizeof path, "%s.%d.dump", page_prefix, view_seat);
+                machine_sim_dump(path);
+            }
             double dt = now_ms() - t0;
             if (ti.tick <= G->highest) { G->resim_ms += dt; G->resimulated++; } else { G->tick_ms += dt; G->ticks++; G->highest = ti.tick; }
             fprintf(out, "ok %d\n", ti.tick);
@@ -194,7 +266,7 @@ int main(int argc, char **argv)
             else fprintf(out, "hash %ld %016llx\n", t, (unsigned long long)h);
         } else if (!strcmp(cmd, "reset")) {
             if (gcb_match_reset_to_start() != 0) fprintf(out, "error reset\n");
-            else { G->highest = -1; fprintf(out, "ok\n"); }
+            else fprintf(out, "ok\n");   /* the fast-forward's steps are re-simulations (stats: resimulated) */
         } else if (!strcmp(cmd, "stats")) {
             fprintf(out, "stats ticks=%ld resimulated=%ld restores=%ld tick_ms=%.3f resim_tick_ms=%.3f restore_ms=%.3f over=%d\n", G->ticks,
                     G->resimulated, G->restores, G->tick_ms / (G->ticks ? G->ticks : 1), G->resim_ms / (G->resimulated ? G->resimulated : 1),
@@ -202,17 +274,25 @@ int main(int argc, char **argv)
         } else if (!strcmp(cmd, "pilot")) {   /* "pilot SEAT": a bot player's pad for the seat from this peer's state (A held, the drone pilot's stick) */
             sscanf(rest, "%ld", &t);
             int port = t >= 0 && t < GCB_MATCH_SEATS && config.seat_port[t] ? config.seat_port[t] - 1 : (int)t;
+            if (match.mode == ONLINE_MODE_BATTLE) {   /* battle: the battle bot (gcb_battle_pilot: pickups, then aim and fire) */
+                fprintf(out, "pilot %lu\n", (unsigned long)gcb_battle_pilot(gcb_player_car_of(port)));
+                continue;
+            }
             int8_t stick = gcb_autopilot_stick_car(gcb_player_car_of(port), 12);
             fprintf(out, "pilot %lu\n", (unsigned long)(0x8000ul * 65536ul + ((unsigned long)(uint8_t)stick << 8)));
         } else if (!strcmp(cmd, "results")) {   /* "results N over=.. SEAT:KIND:TIME_MS:SCORE ..." */
             OnlineResults r;
             int n = gcb_match_results(&match, &r);
-            fprintf(out, "results %d over=%d", n, gcb_match_over());
+            fprintf(out, "results %d over=%d races=%d", n, gcb_match_over(), r.circuit_races);
             for (int i = 0; i < n; i++) fprintf(out, " %d:%d:%d:%d", r.places[i].seat, r.places[i].kind, r.places[i].time_ms, r.places[i].score);
             fprintf(out, "\n");
         } else if (!strcmp(cmd, "dump")) {   /* "dump FILE": the hashed bytes (machine_sim_dump), for comparing two processes */
             char path[1024];
             if (sscanf(rest, "%1023s", path) != 1 || machine_sim_dump(path) != 0) fprintf(out, "error dump\n");
+            else fprintf(out, "ok\n");
+        } else if (!strcmp(cmd, "frame")) {   /* "frame FILE": the last frame's memory as the renderer reads it (tools/render rdl_dump, rhle_render) */
+            char path[1024];
+            if (sscanf(rest, "%1023s", path) != 1 || frame_image_write(path) != 0) fprintf(out, "error frame\n");
             else fprintf(out, "ok\n");
         } else if (!strcmp(cmd, "quit")) {
             fprintf(out, "ok\n");

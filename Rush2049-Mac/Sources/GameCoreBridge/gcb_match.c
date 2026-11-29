@@ -3,9 +3,13 @@
  * pilot's) and when the host's snapshots are taken. Every game rule still runs in the game. */
 #include "gcb.h"
 #include "native/app.h"
+#include "native/platform.h"   /* kernel_seq_compact */
 #include "race/race_seats.h"   /* race_seat_drone_request: the game's own drone AI takes a seat's car */
 #include "race/match_start.h"  /* the direct start */
+#include "native/view_pass.h"  /* every peer's view passes read the heap without changing it */
 
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,6 +20,9 @@ enum { SEAT_HUMAN = 0, SEAT_DRONE = 1, SEAT_PARKED = 2 };
 static uint8_t g_seat_mode[GCB_MATCH_SEATS];
 static long g_simulated = -1;
 
+/* the battle bot's memory of one car (gcb_battle_pilot) */
+typedef struct BattleBot { float px[16], pz[16]; int ph, stuck, reverse, unwind; unsigned tick; long last_tick; uint32_t last_pad; } BattleBot;   /* last_tick: the simulated tick + 1 of its last decision */
+
 /* host state: survives a restore (a view region: gcb_view_regions) */
 typedef struct MatchHost {
     int active;
@@ -23,6 +30,9 @@ typedef struct MatchHost {
     GcbMatchConfig config;
     long start_field;
     long highest;                     /* the highest tick ever simulated: a step at or below it is a re-simulation */
+    int view_seat;                    /* the seat this machine watches (gcb_set_view_seat; -1: the game's own views) */
+    int view_seat_set;
+    BattleBot battle_bots[RACE_SEATS];
     long hash_tick[HASHES_KEPT];
     uint64_t hash[HASHES_KEPT];
 } MatchHost;
@@ -52,6 +62,9 @@ static int game_mode_of(int mode)
     }
 }
 
+static int seat_port_of(int seat);
+static void view_seat_apply(void);
+
 /* the game's match start (match_start.h) from the config, before the boot */
 static void direct_start_set(const GcbMatchConfig *c)
 {
@@ -71,6 +84,8 @@ static void direct_start_set(const GcbMatchConfig *c)
     match_start.points = c->points;
     match_start.minutes = c->minutes;
     match_start.seed = c->seed;
+    match_start.circuit_race = c->circuit_race;
+    for (int s = 0; s < GCB_MATCH_SEATS && s < RACE_SEATS; s++) match_start.circuit_points[s] = c->circuit_points[s];
     for (int s = 0; s < GCB_MATCH_SEATS && s < RACE_SEATS; s++) {
         match_start.seat[s].car = c->seat_car[s].car;
         match_start.seat[s].paint = c->seat_car[s].paint;
@@ -80,10 +95,35 @@ static void direct_start_set(const GcbMatchConfig *c)
     match_start.valid = 1;
 }
 
+/* why the game cannot run the config (NULL: it can): a mode on a venue of another mode, too many views or seats. A lobby bug may send such
+ * a match; the game would hang (a battle's pickup respawn on a race track finds no slot) or fault (sixteen split-screen views). */
+static const char *match_config_problem(const GcbMatchConfig *c)
+{
+    int humans = c->direct ? c->humans : c->players;
+    int views = c->local_views > 0 ? c->local_views : humans;
+    if (humans < 1 || humans > GCB_MATCH_SEATS) return "the humans are 1 to 16";
+    if (c->cars > GCB_MATCH_SEATS || (c->cars > 0 && c->cars < humans)) return "the cars are the humans' and the drones', at most 16";
+    if (views < 1 || views > 4) return "a machine shows 1 to 4 views (local_views)";
+    switch (c->mode) {
+    case GCB_MODE_RACE: if (c->venue < 0 || c->venue > 5) return "a race is on a race track (venue 0-5)"; break;
+    case GCB_MODE_CIRCUIT: if (c->direct && (c->circuit < 0 || c->circuit > 3)) return "a circuit is circuit 0-3"; break;
+    case GCB_MODE_BATTLE: if (c->venue < 6 || c->venue > 13) return "a battle is in a battle arena (venue 6-13)"; break;
+    case GCB_MODE_STUNT: if (c->venue < 14 || c->venue > 17) return "a stunt is in a stunt arena (venue 14-17)"; break;
+    case GCB_MODE_OBSTACLE: if (c->venue != 18) return "the obstacle course is venue 18"; break;
+    default: return "no such mode";
+    }
+    return NULL;
+}
+
 int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops)
 {
     if (g_host.active || !config || !ops || !ops->save || !ops->restore || !ops->hash) return -1;
+    const char *problem = match_config_problem(config);
+    if (problem) { fprintf(stderr, "gcb_match_begin: the game cannot run this match: %s\n", problem); return -1; }
+    int view_seat = g_host.view_seat_set ? g_host.view_seat : -1;
     memset(&g_host, 0, sizeof g_host);
+    g_host.view_seat = view_seat;
+    g_host.view_seat_set = view_seat >= 0;
     g_host.ops = *ops;
     g_host.config = *config;
     if (g_host.config.start_after <= 0) g_host.config.start_after = 60;
@@ -98,6 +138,8 @@ int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, con
         gcb_set_match_seed(config->seed);
         gcb_set_match_laps(config->laps);
     }
+    view_seat_apply();
+    view_pass_isolation = 1;
     if (gcb_boot_start(resources_dir) != 0) return -1;
     long race_field = -1;   /* tick 0 is start_after fields after the race's first frame, in both starts */
     while (race_field < 0 || boot_field() < race_field + g_host.config.start_after) {
@@ -111,9 +153,27 @@ int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, con
     g_host.highest = -1;
     for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
     g_host.active = 1;
+    kernel_seq_compact();
     g_host.ops.save(g_host.ops.user, -1);
     return 0;
 }
+
+/* the view seat into the game (race_seats.h race_view_seat_set): the player of the seat's controller port (player h plays on port h) */
+static void view_seat_apply(void)
+{
+    int port = g_host.view_seat_set ? seat_port_of(g_host.view_seat) : -1;
+    race_view_seat_set(port);
+}
+
+void gcb_set_view_seat(int seat)
+{
+    g_host.view_seat = seat >= 0 && seat < GCB_MATCH_SEATS ? seat : -1;
+    g_host.view_seat_set = g_host.view_seat >= 0;
+    if (g_host.active) view_seat_apply();   /* the views take it at the next race's start */
+}
+
+int gcb_view_seat(void) { return g_host.view_seat_set ? g_host.view_seat : -1; }
+int gcb_view_rumble(void) { return race_view_rumble(); }
 
 long gcb_match_simulated_tick(void) { return g_simulated; }
 long gcb_match_start_field(void) { return g_host.start_field; }
@@ -168,6 +228,7 @@ int gcb_match_advance(const GcbTickInputs *ti)
     gcb_set_resimulating(resim);
     gcb_boot_tick();
     gcb_set_resimulating(0);
+    kernel_seq_compact();   /* the threads' order without the count of switches (the view side's wake-ups differ between peers) */
     g_simulated = ti->tick;
     if (ti->tick > g_host.highest) g_host.highest = ti->tick;
     g_host.ops.save(g_host.ops.user, ti->tick);
@@ -183,6 +244,7 @@ int gcb_match_rollback_to(long tick)
 {
     if (!g_host.active || tick < 0 || tick > g_simulated + 1) return -1;
     if (g_host.ops.restore(g_host.ops.user, tick - 1) != 0) return -1;
+    heap_record_index_drop();   /* a cache of the records that were live (native/view_pass.h) */
     /* g_simulated and g_seat_mode came back with the state; the hashes of the ticks after it are void */
     for (int i = 0; i < HASHES_KEPT; i++) if (g_host.hash_tick[i] >= tick) g_host.hash_tick[i] = -1;
     return 0;
@@ -200,10 +262,15 @@ int gcb_match_state_hash(long tick, uint64_t *out)
 int gcb_match_reset_to_start(void)
 {
     if (!g_host.active || g_host.ops.restore(g_host.ops.user, -1) != 0) return -1;
-    g_host.highest = -1;   /* the fast-forward's fields are "now" fields again */
+    heap_record_index_drop();
+    /* the fast-forward re-simulates every tick this machine has shown: highest stays, so each of them runs with the view off (no frame
+     * recorded, no audio mixed: gcb_set_resimulating) and only the ticks past it are drawn */
     for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
     return 0;
 }
+
+int gcb_circuit_points(int car) { return match_circuit_points(car); }
+int gcb_circuit_races(void) { return match_circuit_races(); }
 
 int gcb_match_over(void)
 {
@@ -217,4 +284,84 @@ int gcb_match_over(void)
     }
     if (humans > 0 && done == humans) return 1;
     return (gcb_game_state() & STATE_RACE_OVER) != 0;   /* a battle's or stunt's end (points, time) leaves the racing state */
+}
+
+/* ---- the battle bot (test drivers: tools/rollback/net_game "pilot", the native online tests) ----
+ * HOST, not game code: a pad from the car's state, as tools/playable/run.c `hunt P 1` drives it. Armed (pl_weapon != 8): steer at the nearest other
+ * car in the game and fire (Z, the battle's weapon button: 3 fields on, 3 off); unarmed: drive to the nearest weapon pickup on show (level_objects
+ * kinds 350..360, flags bit 1). A pickup is touched within its radius (6 units), inside the car's turning circle at full speed: the bot eases off
+ * (no A, B over the wanted speed) as it closes in and while it turns hard. Stuck (moved under 4 units in 16 fields for 45 fields): back off (C-left,
+ * the reverse gear) on full lock for 60 fields, then forward on the other lock for 45. Its memory is the match host's record (a view region): the
+ * pad it gives goes into the match's inputs, which every peer replays alike. */
+#define BATTLE_NO_WEAPON 8
+#define PAD_A 0x8000u       /* gas */
+#define PAD_B 0x4000u       /* brake */
+#define PAD_Z 0x2000u       /* battle: the weapon */
+#define PAD_C_LEFT 0x0002u  /* the reverse gear */
+static uint32_t battle_pilot_decide(BattleBot *b, int car, const float me[3], const float nose[3], int weapon);
+uint32_t gcb_battle_pilot(int car)
+{
+    if (car < 0 || car >= RACE_SEATS) return 0;
+    BattleBot *b = &g_host.battle_bots[car];
+    float me[3], nose[3];
+    int weapon;
+    if (!app_car_battle_view(car, me, nose, &weapon)) return 0;
+    /* one decision a simulated tick: a host asks once a frame, maybe more often than the ticks advance (its counters are in ticks) */
+    long now = gcb_match_simulated_tick() + 1;   /* 0: no decision yet */
+    if (b->last_tick == now) return b->last_pad;
+    b->last_tick = now;
+    view_pass_enter();   /* a host query: it reads the state as a view pass does, never making a record (gcb_autopilot_stick_car) */
+    b->last_pad = battle_pilot_decide(b, car, me, nose, weapon);
+    view_pass_leave();
+    return b->last_pad;
+}
+
+static uint32_t battle_pilot_decide(BattleBot *b, int car, const float me[3], const float nose[3], int weapon)
+{
+    float other[3], other_nose[3];
+    int other_weapon;
+    float x = me[0], z = me[2], tx = x, tz = z, best = 1e30f;
+    int armed = weapon != BATTLE_NO_WEAPON;
+    if (armed) {
+        for (int q = 0; q < race_car_slots(); q++) {
+            if (q == car || !app_car_battle_view(q, other, other_nose, &other_weapon)) continue;
+            float dx = other[0] - x, dz = other[2] - z;
+            if (dx * dx + dz * dz >= best) continue;
+            best = dx * dx + dz * dz; tx = x + dx; tz = z + dz;
+        }
+    } else {
+        for (int i = 0; i < app_level_objects(); i++) {
+            if (!app_battle_pickup(i, other)) continue;
+            float dx = other[0] - x, dz = other[2] - z;
+            if (dx * dx + dz * dz >= best) continue;
+            best = dx * dx + dz * dz; tx = x + dx; tz = z + dz;
+        }
+    }
+    tx -= x; tz -= z;
+    float hx = nose[0], hz = nose[2];
+    float mx = x - b->px[b->ph], mz = z - b->pz[b->ph];
+    b->px[b->ph] = x; b->pz[b->ph] = z; b->ph = (b->ph + 1) & 15;
+    if (mx * mx + mz * mz < 16.0f) b->stuck++; else b->stuck = 0;
+    if (b->stuck > 45 && !b->reverse && !b->unwind) { b->reverse = 60; b->stuck = 0; }
+    float ang = atan2f(hx * tz - hz * tx, hx * tx + hz * tz);
+    int st = (int)(ang * -90.0f);
+    if (st > 80) st = 80;
+    if (st < -80) st = -80;
+    if (b->reverse) {   /* backing off, the wheel turned the other way; then forward on full lock away from what held the car */
+        if (--b->reverse == 0) { b->unwind = 45; b->stuck = 0; }
+        return (PAD_C_LEFT * 65536u) + ((uint32_t)(uint8_t)(int8_t)(st >= 0 ? -80 : 80) << 8);
+    }
+    if (b->unwind) {
+        b->unwind--;
+        return (PAD_A * 65536u) + ((uint32_t)(uint8_t)(int8_t)(st >= 0 ? 80 : -80) << 8);
+    }
+    GcbCar c;
+    gcb_car(car, &c);
+    float dist = best < 1e29f ? sqrtf(best) : 1e9f;
+    float want = armed ? 1e9f : 20.0f + dist * 0.6f;   /* closing in on a pickup */
+    if (fabsf(ang) > 0.8f && want > 30.0f) want = 30.0f;   /* a hard turn */
+    uint32_t buttons = c.speed < want ? PAD_A : 0;
+    if (c.speed > want + 15.0f) buttons |= PAD_B;
+    if (armed && best < 1e29f && (b->tick++ % 6) < 3) buttons |= PAD_Z;
+    return buttons * 65536u + ((uint32_t)(uint8_t)(int8_t)st << 8);
 }

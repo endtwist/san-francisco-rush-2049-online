@@ -14,10 +14,12 @@
  * the roots poison then go to it. In the game n64_ser_hooks is NULL.
  */
 #include "native/layout.h"
+#include "native/view_pass.h"
 #include "native/heap.h"
 #include "native/overrun.h"
 #include "native/gbi.h"
 #include "boot/boot_vi.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1498,6 +1500,8 @@ void *overrun_at(const void *first, size_t elem_size, u32 index, unsigned line)
 
     if (!array_elem_of(first, elem_size, &e)) pp_fault("native array index out of range", line);
     if (overrun_note_hook) overrun_note_hook(first, e.origin, index, line);
+    if (view_pass_active() && getenv("VIEW_PASS_CHECK"))
+        fprintf(stderr, "view_pass: a view pass read past an array (origin 0x%08x, index %u, line %u)\n", e.origin, index, line);
     return overrun_element(e.origin + index * e.stride, &e, line);   /* the original's 32-bit address arithmetic */
 }
 

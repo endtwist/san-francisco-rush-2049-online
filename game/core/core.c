@@ -292,7 +292,7 @@ void gc_cart_log_close(void)
         s_cart_log = NULL;
     }
 }
-void gc_cart_log(const char* kind, u32 rom, u32 len, u32 dst, const char* served)
+int gc_cart_log_on(void)
 {
     if (s_cart_log_state == 0) {
         const char* p = getenv("RUSH_CARTLOG");
@@ -304,10 +304,15 @@ void gc_cart_log(const char* kind, u32 rom, u32 len, u32 dst, const char* served
             atexit(gc_cart_log_close);
         }
     }
+    return s_cart_log_state > 0;
+}
+/* with the log off nothing is written: the reads of the view side (the sound driver's samples) leave no trace in the program's state */
+void gc_cart_log(const char* kind, u32 rom, u32 len, u32 dst, const char* served)
+{
+    if (!gc_cart_log_on()) return;
     s_cart_n++;
-    if (s_cart_log_state > 0)
-        fprintf(s_cart_log, "%s\t0x%06X\t0x%X\t0x%08X\t%s\t%s\n", kind, rom, len, dst,
-                served ? served : "-", s_cart_who ? s_cart_who : "-");
+    fprintf(s_cart_log, "%s\t0x%06X\t0x%X\t0x%08X\t%s\t%s\n", kind, rom, len, dst,
+            served ? served : "-", s_cart_who ? s_cart_who : "-");
 }
 
 /* ---- test helpers ------------------------------------------------------- */

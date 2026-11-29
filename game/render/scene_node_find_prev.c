@@ -13,7 +13,7 @@ s16 scene_node_find_prev(s16 node)
 {
     s32 i;
 
-    for (i = 0; i < SCENE_NODE_COUNT; i++) {
+    SCENE_NODE_SEARCH(i) {   /* the simulation's nodes, then the view's (scene_native.h) */
         if (node == SCENE_NODE(i).sibling)
             return (s16)i;
     }

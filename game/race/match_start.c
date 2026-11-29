@@ -41,6 +41,7 @@ void fe_car_gearbox_from_profile(s32 p);
 #define PLAYER_MODE_FROM 2         /* the PLAYERS screen sets the player mode of players 2 and up (boot_players.c player_modes) */
 #define STATE_RACE_LOAD 0x40000
 #define SESSION_SEED_MASK 0xFFFFFu /* the bits of the circuit session's seed (race_record_begin) */
+#define SESSION_RACE_BYTE 9        /* the session record's race of the circuit (NlProfSession.b9) */
 
 static s32 clamp(s32 v, s32 lo, s32 hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -85,6 +86,44 @@ static void race_options(s32 drones)
         options.stunt_time_limit_minutes = (s8)clamp(m->minutes, 1, 15);
 }
 
+/* the series' standings into the circuit's rows (gShadowTextureId: a car's row, the humans then the drones): each car's points so far, no
+ * result of a past race (those races were matches of their own), the places ranked by points (the earlier row first on a tie). The first race
+ * of a series keeps the rebuild's rows. */
+static void circuit_standings_apply(void)
+{
+    s32 rows = clamp(match_start.cars, ORIGINAL_RACE_CARS, RACE_SEATS);
+    s32 order[RACE_SEATS];
+    s32 i, j, k, any = 0;
+
+    for (i = 0; i < rows; i++)
+        any |= match_start.circuit_points[i];
+    if (circuit.race_index == 0 && any == 0)
+        return;
+    for (i = 0; i < rows; i++) {
+        gShadowTextureId_t *racer = &ARRAY_AT(gShadowTextureId, i);
+
+        racer->h2 = (u16)clamp(match_start.circuit_points[i], 0, 0xFFFF);
+        for (j = 0; j < circuit.race_index; j++) {
+            ARRAY_AT(racer->races, j) = 6;   /* no place recorded */
+            ARRAY_AT(racer->points, j) = 0;
+        }
+        for (k = i; k > 0 && gShadowTextureId[ARRAY_AT(order, k - 1)].h2 < racer->h2; k--)
+            ARRAY_AT(order, k) = ARRAY_AT(order, k - 1);
+        ARRAY_AT(order, k) = i;
+    }
+    for (i = 0; i < rows; i++)
+        gShadowTextureId[ARRAY_AT(order, i)].place = (u8)i;
+}
+
+s32 match_circuit_points(s32 car)
+{
+    s32 place = ARRAY_AT(game_car, clamp(car, 0, RACE_SEATS - 1)).place;
+
+    return place >= 0 && place < ORIGINAL_RACE_CARS ? ARRAY_AT(place_points, place) : 0;
+}
+
+s32 match_circuit_races(void) { return circuit_race_count; }
+
 /* the circuit's session record (race_record_begin, the CIRCUIT screen's new circuit) with the match's seed in place of the wall timer's, then
  * the session rebuild, which the car select's confirm runs again; the venue is the schedule's first race */
 static void circuit_commit(void)
@@ -95,7 +134,9 @@ static void circuit_commit(void)
     pp_race_record_begin(cir_circuit);
     block = pb_data(players[current_player].profile->slot);
     pb_put32(block->rec + 12, match_start.seed & SESSION_SEED_MASK);   /* the session's seed: the match's, not the wall timer's */
+    block->rec[SESSION_RACE_BYTE] = (u8)clamp(match_start.circuit_race, 0, 23);   /* the series' race (the rebuild clamps it to the circuit) */
     circuit_session_rebuild();
+    circuit_standings_apply();
     track_index = (s8)circuit_schedule[clamp(circuit.race_index, 0, 23)].track;
 }
 

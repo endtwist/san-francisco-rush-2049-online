@@ -15,12 +15,16 @@
  * stack slot; it returns the stretch without touching the nodes.
  *
  * ROM: 0x8009EBC0 (1176 bytes)
+ *
+ * NEW (the online version): the hidden flag follows this machine's camera, so inside a view pass with the isolation on each node's flag word
+ * goes back to the simulation's when the pass ends (view_pass_keep).
  */
 #include <math.h>
 #include "native/types.h"
 #include "native/table.h"
 #include "native/layout.h"
 #include "native/array_bounds.h"
+#include "native/view_pass.h"
 
 #define SCENERY_TRACKS 19                   /* the tracks that have a mask table */
 #define SCENERY_NODE_HIDDEN (1u << 31)     /* flag word of a node: not drawn by the scenery mask */
@@ -101,6 +105,7 @@ s32 trk_scenery_cull(s32 vp, const f32 *pos, s32 force_all)
 
         if (i != 0 && (i & 0x1F) == 0)
             bits = 1;
+        view_pass_keep(&node->flags, sizeof node->flags);   /* NEW (online): the camera's culling stays this machine's */
         if (first_row < 0)
             word = ARRAY_AT(scenery_mask_none, i >> 5);
         else

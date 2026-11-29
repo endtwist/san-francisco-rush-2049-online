@@ -6,6 +6,7 @@
 import type {
   HostTermView,
   MatchRequest,
+  RaceResults,
   Mode,
   Region,
   Room,
@@ -19,6 +20,7 @@ export type {
   HostTermSignal,
   HostTermView,
   MatchRequest,
+  RaceResults,
   Mode,
   Region,
   Room,
@@ -282,8 +284,15 @@ export class LobbyClient {
     return (await this.request<{ room: RoomView }>('POST', `/api/rooms/${enc(roomId)}/start`, {})).room;
   }
 
-  async finish(roomId: string): Promise<RoomView> {
-    return (await this.request<{ room: RoomView }>('POST', `/api/rooms/${enc(roomId)}/finish`, {})).room;
+  /** The host's end of the race; with the race's results (a circuit series keeps the standings and starts its next race). */
+  async finish(roomId: string, results?: RaceResults): Promise<RoomView> {
+    return (
+      await this.request<{ room: RoomView }>(
+        'POST',
+        `/api/rooms/${enc(roomId)}/finish`,
+        results ? { results } : {},
+      )
+    ).room;
   }
 
   async rematch(roomId: string): Promise<RoomView> {

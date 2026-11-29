@@ -93,9 +93,9 @@ s32 pp_hud_finish_panel_anim(Blit *blit)
 
     n = nplayers;
     for (i = 0; i < n; i++) {
-        if (total_laps == ARRAY_AT(cars, i).laps)
+        if (total_laps == ARRAY_AT(cars, race_view_car(i)).laps)   /* the view's car (race_seats.h view seat) */
             team = 1;
-        if (ARRAY_AT(game_car, ARRAY_AT(cars, i).slot).place_locked == 1)
+        if (ARRAY_AT(game_car, race_view_listed_car(i)).place_locked == 1)
             finished++;
     }
     pp_text_depth_set(0.0f);
@@ -139,9 +139,9 @@ s32 pp_hud_finish_panel_anim(Blit *blit)
         s32 x, y, mode, car;
         const u8 *name;
 
-        if (elimination_rule != 0 && total_laps != ARRAY_AT(cars, i).laps)
+        if (elimination_rule != 0 && total_laps != ARRAY_AT(cars, race_view_car(i)).laps)
             continue;
-        if (ARRAY_AT(game_car, ARRAY_AT(cars, i).slot).place_locked != 1)
+        if (ARRAY_AT(game_car, race_view_listed_car(i)).place_locked != 1)
             continue;
         anchor = &ARRAY_AT(wrong_way_anchor, n - 1);
         x = ARRAY_AT(anchor->x, i);
@@ -160,14 +160,14 @@ s32 pp_hud_finish_panel_anim(Blit *blit)
             pp_ui_box_text_pair_set(box, first, second);
         }
         mode = game_mode;
-        name = player_name(i);
-        car = (s32)((u32)ARRAY_AT(players, i).car >> 24);
+        name = player_name(race_view_player(i));   /* the view's player (race_seats.h view seat) */
+        car = (s32)((u32)ARRAY_AT(players, race_view_player(i)).car >> 24);
         if (mode == 4) {
-            const RdlArg args[] = { ARG_STR(name), ARG_INT(ARRAY_AT(stunt_scores, i).key), ARG_STR(strtab(0x208)), ARG_END };
+            const RdlArg args[] = { ARG_STR(name), ARG_INT(ARRAY_AT(stunt_scores, race_view_player(i)).key), ARG_STR(strtab(0x208)), ARG_END };
 
             pp_text_sprintf(line, &hud_text[TEXT_FMT_STUNT_SCORE], args);
         } else if (mode == 5) {
-            if (ARRAY_AT(lap_index, i) != 1) {
+            if (ARRAY_AT(lap_index, race_view_player(i)) != 1) {
                 const RdlArg args[] = { ARG_STR(name), ARG_STR(strtab(0x358)), ARG_END };
 
                 pp_text_sprintf(line, &hud_text[TEXT_FMT_TRIAL_NAME], args);
@@ -182,7 +182,7 @@ s32 pp_hud_finish_panel_anim(Blit *blit)
                 }
             }
         } else if (mode == 6) {
-            const RdlArg args[] = { ARG_STR(name), ARG_INT(ARRAY_AT(game_car, i).pl_kills), ARG_STR(strtab(0x208)), ARG_END };
+            const RdlArg args[] = { ARG_STR(name), ARG_INT(ARRAY_AT(game_car, race_view_car(i)).pl_kills), ARG_STR(strtab(0x208)), ARG_END };
 
             pp_text_sprintf(line, &hud_text[TEXT_FMT_BATTLE_COUNT], args);
         } else {

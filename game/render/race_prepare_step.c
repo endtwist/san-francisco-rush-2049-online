@@ -23,6 +23,7 @@
 #include "native/profile_types.h"
 #include "native/profile_view.h"
 #include "race/race_seats.h"
+void scene_view_nodes_reset(void);   /* render/scene_node_create.c: the view's nodes (render/scene_native.h) */
 
 SndCmdSlot * snd_cmd_alloc(void);
 void pp_init_state_begin(const ProfileOwner *owner);
@@ -177,6 +178,7 @@ s32 pp_race_prepare_step(s32 arg0, s32 arg1)
             xform_count = 0;
             prim_pool.count = 0;
             scene.root = -1;
+            scene_view_nodes_reset();
             viewport_fullscreen_set();
             scene_scale.view_scale = 1.0f;
             viewport_lights_layout = 0;
@@ -197,6 +199,9 @@ s32 pp_race_prepare_step(s32 arg0, s32 arg1)
         viewport_fullscreen_set();
         nplayers = (game_mode == 2) ? 1 : race_local_views(num_humans);   /* the views on this machine: remote humans have none (race_seats.h) */
         split_views_setup_2p_narrow((s32)nplayers);
+        if (race_view_seat() >= 0)   /* the view seat (race_seats.h): this machine watches its own player's car */
+            for (i = 0; i < nplayers; i++)
+                views[nb_idx(i, 4)].player = (s8)race_view_car(i);
     }
     if (no_hud != 0) {
         repeat[4].buttons &= 0x00FFFFFFu;

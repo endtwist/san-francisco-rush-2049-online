@@ -8,6 +8,7 @@
  * ROM: 0x800A5B3C (116 bytes)
  */
 #include "native/types.h"
+void scene_view_nodes_reset(void);   /* render/scene_node_create.c: the view's nodes (render/scene_native.h) */
 void viewport_fullscreen_set(void);
 
 void pp_scene_reset(void)
@@ -18,6 +19,7 @@ void pp_scene_reset(void)
     xform_count = 0;
     prim_pool.count = 0;
     scene.root = -1;
+    scene_view_nodes_reset();
     viewport_fullscreen_set();
     scene_scale.view_scale = 1.0f;
     viewport_lights_layout = 0;

@@ -16,6 +16,9 @@
  * received the bank's base: 0x100, the codebook of sample 0) names no byte of the bank: no device answers the read and the destination is
  * zero-filled.
  *
+ * NEW (the online version): the sample reads are the view's (what the listener hears decides which samples stream in), so the read's host
+ * allocation goes to the view zone (view_alloc_enter).
+ *
  * ROM: 0x8008ABE4 (144 bytes)
  */
 #include <string.h>
@@ -23,6 +26,7 @@
 #include "native/layout.h"
 #include "native/service_queues.h"
 #include "native/loaders/nl_samplebank.h"
+#include "native/view_pass.h"
 
 #define PI_MESSAGE_READ 0x0Bu   /* the request record's type for a cartridge read (libultra OS_MESG_TYPE_DMAREAD) */
 #define PI_PRIORITY_HIGH 1u      /* its priority (OS_MESG_PRI_HIGH) */
@@ -52,8 +56,12 @@ s32 pp_dma_list_next(void)
             memset(request->dst, 0, request->length);
         } else {
             u32 cart = nl_sample_bank.rom_base + source.offset;
+            int rc;
 
-            if (boot_res_pi_read_n64(cart, request->dst, request->length) != 0)
+            view_alloc_enter();   /* the read's bounce buffer: view side, the samples follow the listener (native/view_pass.h) */
+            rc = boot_res_pi_read_n64(cart, request->dst, request->length);
+            view_alloc_leave();
+            if (rc != 0)
                 gc_fatal("dma_list_next: cartridge range 0x%06X..0x%06X (%u bytes) is not served", cart, cart + request->length, request->length);
         }
         osSendMesg(pi_io_message.ret_queue, &pi_io_message, OS_MESG_NOBLOCK);

@@ -119,6 +119,33 @@ export interface MatchRequest {
   startTick: 0;
   inputDelay: number;
   compat: string;
+  /** Circuit: a series is one match per race. The race of the circuit (0: its first) and each seat's series points before it. */
+  circuitRace: number;
+  standings: number[];
+}
+
+/** A circuit series in a room: one match per race; the host's finish report adds each seat's points and starts the next race. */
+export interface CircuitSeries {
+  /** The seed of every race of the series: the circuit's schedule comes from it. */
+  seed: number;
+  /** The race being run, or after the last one, the number of races run. */
+  circuitRace: number;
+  /** The races of the circuit (the game reports it with the first finish; 0 until then). */
+  races: number;
+  /** Each seat's points so far. */
+  standings: number[];
+  /** Each finished race's points per seat. */
+  history: number[][];
+  over: boolean;
+}
+
+/** The host's finish report of a race (POST /finish body.results). */
+export interface RaceResults {
+  raceNo: number;
+  /** Circuit: the races of the circuit. */
+  circuitRaces?: number;
+  /** The finishing order: the seat, the time (-1: not finished), the score (circuit: the race's series points). */
+  places: { seat: number; timeMs: number; score: number }[];
 }
 
 export interface Room {
@@ -140,6 +167,8 @@ export interface Room {
   match: MatchRequest | null;
   /** The running match's host term (lib/protocol/host-term.ts): who owns its timeline now. Null in the lobby. */
   hostTerm?: HostTermState | null;
+  /** Circuit: the series being run, or the last one (until the next starts). */
+  series: CircuitSeries | null;
 }
 
 export interface RoomSummary {
@@ -409,6 +438,7 @@ export async function createRoom(ctx: Ctx, s: Session, body: Record<string, unkn
     settings,
     kicked: [],
     match: null,
+    series: null,
     members: [
       {
         playerId: s.playerId,
@@ -604,6 +634,7 @@ function buildMatch(ctx: Ctx, r: Room): MatchRequest {
     else seats.push({ seat, kind: ai ? 'ai' : 'empty' });
   }
   const hostSeat = memberOf(r, r.hostId).seat;
+  const series = st.mode === 'circuit' ? r.series : null;
   return {
     v: 1,
     matchId: matchId(),
@@ -617,7 +648,7 @@ function buildMatch(ctx: Ctx, r: Room): MatchRequest {
     teams: st.teams,
     points: st.points,
     minutes: st.minutes,
-    seed: seed32(),
+    seed: series ? series.seed : seed32(),
     seatCount: st.maxSeats,
     seats,
     hostSeat,
@@ -630,6 +661,8 @@ function buildMatch(ctx: Ctx, r: Room): MatchRequest {
     startTick: 0,
     inputDelay: 2,
     compat: r.compat,
+    circuitRace: series ? series.circuitRace : 0,
+    standings: series ? [...series.standings] : new Array<number>(st.maxSeats).fill(0),
   };
 }
 
@@ -640,6 +673,16 @@ function minHumans(r: Room): number {
 function begin(ctx: Ctx, r: Room) {
   if (r.members.length < minHumans(r))
     throw conflict('not_enough_players', `needs at least ${minHumans(r)} players`);
+  if (r.settings.mode !== 'circuit') r.series = null;
+  else if (!r.series || r.series.over)
+    r.series = {
+      seed: seed32(),
+      circuitRace: 0,
+      races: 0,
+      standings: new Array<number>(r.settings.maxSeats).fill(0),
+      history: [],
+      over: false,
+    };
   r.raceNo += 1;
   r.phase = 'racing';
   r.match = buildMatch(ctx, r);
@@ -663,12 +706,71 @@ export async function startRace(ctx: Ctx, s: Session, id: string): Promise<Room>
   return room!;
 }
 
-/** The race is over: back to the lobby (settings may change, ready flags reset). Host only. */
-export async function finishRace(ctx: Ctx, s: Session, id: string): Promise<Room> {
+/** The host's finish report, checked: the places of this race's seats */
+function raceResults(r: Room, body: Record<string, unknown>): RaceResults | null {
+  const res = body.results as RaceResults | undefined;
+  if (res === undefined || res === null) return null;
+  if (typeof res !== 'object' || !Array.isArray(res.places) || res.places.length > MAX_SEATS)
+    throw bad('bad_results', 'results.places required');
+  if (res.raceNo !== r.raceNo)
+    throw conflict('stale_results', `results of race ${res.raceNo}, race ${r.raceNo} is running`);
+  const seatCount = r.match ? r.match.seatCount : r.settings.maxSeats;
+  for (const p of res.places)
+    if (
+      !Number.isInteger(p?.seat) ||
+      p.seat < -1 ||
+      p.seat >= seatCount ||
+      !Number.isInteger(p.score) ||
+      p.score < 0 ||
+      p.score > 1000
+    )
+      throw bad('bad_results', 'a place needs a seat and a score');
+  if (
+    res.circuitRaces !== undefined &&
+    (!Number.isInteger(res.circuitRaces) || res.circuitRaces < 0 || res.circuitRaces > 24)
+  )
+    throw bad('bad_results', 'circuitRaces is 0-24');
+  return res;
+}
+
+/** A circuit race's points into the series; true when the series has another race */
+function seriesAdd(r: Room, res: RaceResults | null): boolean {
+  const series = r.series;
+  if (!series || series.over) return false;
+  if (!res) {
+    series.over = true; // the host ended the race without results: the series stops here
+    return false;
+  }
+  const points = new Array<number>(series.standings.length).fill(0);
+  for (const p of res.places) if (p.seat >= 0 && p.seat < points.length) points[p.seat] += p.score;
+  for (let s = 0; s < points.length; s++) series.standings[s] += points[s];
+  series.history.push(points);
+  if (res.circuitRaces) series.races = res.circuitRaces;
+  series.circuitRace += 1;
+  series.over = series.races > 0 ? series.circuitRace >= series.races : true;
+  return !series.over;
+}
+
+/**
+ * The race is over (host only; body.results: the host's finish report). Back to the lobby (settings may change, ready flags reset); a
+ * circuit series with races left goes straight on to its next race, with the standings so far.
+ */
+export async function finishRace(
+  ctx: Ctx,
+  s: Session,
+  id: string,
+  body: Record<string, unknown> = {},
+): Promise<Room> {
   await rateLimit(ctx, 'mutate', s.playerId);
   const { room } = await mutate(ctx, id, (r) => {
     requireHost(r, s.playerId);
     if (r.phase !== 'racing') throw conflict('not_racing', 'no race is running');
+    const res = raceResults(r, body);
+    if (r.match?.mode === 'circuit' && seriesAdd(r, res) && r.members.length >= minHumans(r)) {
+      begin(ctx, r);
+      return;
+    }
+    if (r.series && !r.series.over) r.series.over = true; // too few players left for the next race
     r.phase = 'lobby';
     r.match = null;
     r.hostTerm = null;

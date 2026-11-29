@@ -196,6 +196,15 @@ void gcb_set_view_scope(void (*enter)(void), void (*leave)(void));
  * gcb_pak_setup): a host that draws in the view zone throughout (the web host) puts the machine's allocations in the sim zone there. */
 void gcb_set_machine_scope(void (*enter)(void), void (*leave)(void));
 int  gcb_view_regions(GcbRegion *out, int max);
+/* Every region list returns its full count whatever max is, and writes at most max entries: (NULL, 0) only counts, so a host can size its
+ * array first (rollback_test checks this at every run, "REGIONS"). */
+/* The state of this machine's views (game/race/view_state.h): the cameras, the frame being drawn, the HUD's animations, the sound driver of
+ * the view's listener. It differs between peers that watch different seats (gcb_set_view_seat). A snapshot keeps it and a restore puts it
+ * back (it is this machine's own past), but the sim hash peers compare leaves it out. Returns the count (may exceed max); the list changes
+ * with the heap's records, so take it at every hash. */
+int  gcb_view_state_regions(GcbRegion *out, int max);
+int  gcb_view_sound_handle_regions(GcbRegion *out, int max);   /* of those, the sound handles the sim keeps (race/view_state.h) */
+int  gcb_view_voice_handle_regions(GcbRegion *out, int max);   /* of those, voice_play_3d's (-1 when no voice is free) */
 void gcb_view_counts(GcbViewCounts *out);
 
 /* ---- the online match: the game side of the protocol's timeline (gcb_match.c; plans/online.md "Rollback in the game", "Match start") ----
@@ -209,7 +218,7 @@ void gcb_view_counts(GcbViewCounts *out);
  *                          a re-simulation (no frame recorded, no audio mixed);
  *   gcb_match_rollback_to  the state after tick - 1 (ops.restore); the next advance is tick;
  *   gcb_match_state_hash   the hash kept after tick (a multiple of hash_interval that was simulated and not rolled back past);
- *   gcb_match_reset_to_start  back to the start (a re-sync by fast-forward follows).
+ *   gcb_match_reset_to_start  back to the start (a re-sync by fast-forward follows; the ticks simulated before run again with the view off).
  * The snapshots are the host's (ops): rb_snapshot.c natively, the linear memory in the web build.
  * A packed input is the protocol's PackedInput: buttons * 65536 + (x & 255) * 256 + (y & 255); the low 16 button bits are the N64
  * controller word (A 0x8000, B 0x4000, Z 0x2000, START 0x1000, D-pad 0x0800..0x0100, L 0x0020, R 0x0010, C 0x0008..0x0001).
@@ -254,19 +263,36 @@ typedef struct {
     int32_t battle_win, points, minutes;      /* battle: 0 points / 1 time, the points, the minutes; stunt: the minutes (0: default) */
     struct { int32_t car, paint, team; char name[16]; } seat_car[GCB_MATCH_SEATS];   /* human seat h (in seat order): car 0-12, paint
                                                                                       (-1: the car's own), battle team, name ("": the profile's) */
+    /* a circuit series, one match per race (game/race/match_start.h): the race of the circuit (0: its first) and each car's points so far
+     * (the humans in seat order, then the drones) */
+    int32_t circuit_race;
+    int32_t circuit_points[GCB_MATCH_SEATS];
 } GcbMatchConfig;
-int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1 */
+int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1; -1 (stderr says why) for a match the game cannot run: a mode on another mode's venue, more than 4 local views, more than 16 seats */
 long gcb_match_simulated_tick(void);
 int  gcb_match_advance(const GcbTickInputs *ti);          /* 0, or -1 when ti->tick is not simulated_tick + 1 */
 int  gcb_match_rollback_to(long tick);                    /* 0, or -1 when the state before tick was not kept */
 int  gcb_match_state_hash(long tick, uint64_t *out);      /* 1 when the hash after tick is held */
 int  gcb_match_reset_to_start(void);
+/* the seat this machine watches (OnlineMatch.your_seat; gcb_match_config_from_online sets it): its cameras, HUD, radar marker, listener and rumble follow that seat's car; the sim is
+ * the same on every peer whichever seat each one watches. Call before gcb_match_begin (a change during a match takes effect at the next race's
+ * start); -1: the game's own views (view v watches player v). Kept outside the game state (race_seats.h race_view_seat_set). */
+void gcb_set_view_seat(int seat);
+int  gcb_view_seat(void);
+/* a test driver for battle (HOST): the packed pad of a bot that drives car `car` to the nearest weapon pickup, then at the nearest other car,
+ * firing; reads the live state (gcb.c "the battle bot") */
+uint32_t gcb_battle_pilot(int car);
+/* the rumble the game asks for the watched seat's controller (0 off, 1..40 the level; 10 and above the motor on all the time): an online match
+ * has no Rumble Pak, so the host drives the controller's haptics from this, once per frame */
+int  gcb_view_rumble(void);
 int  gcb_match_over(void);                                /* 1 once every human seat's car finished */
 long gcb_match_start_field(void);                         /* the field of tick -1 */
 int  gcb_player_car_of(int port);                         /* the car of the local player on controller port `port` */
 /* the scores the game's results screen orders by (game/frontend/results_sort.c): battle kills, the car's team's kills, the stunt score */
 typedef struct { int32_t battle_kills, team_kills, stunt_score; } GcbCarScores;
 void gcb_car_scores(int car, GcbCarScores *out);
+int  gcb_circuit_points(int car);                         /* a circuit race's points for the car's place (the circuit's place points) */
+int  gcb_circuit_races(void);                             /* the races of the match's circuit */
 /* the online match from the ONLINE screens' request (gcb_online.h "the match"; gcb_online_match.c) */
 int  gcb_match_config_from_online(const OnlineMatch *match, GcbMatchConfig *out);
 int  gcb_match_results(const OnlineMatch *match, OnlineResults *out);

@@ -139,6 +139,10 @@ export interface OnlineMatch {
   input_delay: number;
   start_in_ms: number;
   seats: OnlineSeat[];
+  /** circuit: the race of the series (0: the first; one match per race) */
+  circuit_race: number;
+  /** circuit: each seat's series points before this race */
+  standings: number[];
 }
 
 export interface OnlineResultPlace {
@@ -154,6 +158,8 @@ export interface OnlineResults {
   race_no: number;
   count: number;
   places: OnlineResultPlace[];
+  /** circuit: the races of the series */
+  circuit_races: number;
 }
 
 export interface OnlineState {
@@ -276,6 +282,8 @@ export function emptyMatch(): OnlineMatch {
     input_delay: 0,
     start_in_ms: 0,
     seats: Array.from({ length: ONLINE_MAX_SEATS }, () => emptySeat()),
+    circuit_race: 0,
+    standings: new Array<number>(ONLINE_MAX_SEATS).fill(0),
   };
 }
 export function emptyResults(): OnlineResults {
@@ -290,6 +298,7 @@ export function emptyResults(): OnlineResults {
       time_ms: -1,
       score: 0,
     })),
+    circuit_races: 0,
   };
 }
 export function emptyState(): OnlineState {

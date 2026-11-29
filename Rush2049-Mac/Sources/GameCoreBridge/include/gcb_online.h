@@ -31,6 +31,7 @@ void gcb_online_match_install(void);
 int  gcb_online_match_pending(OnlineMatch *out);
 int  gcb_online_results_take(OnlineResults *out);
 void gcb_online_match_done(const OnlineResults *results);
+void gcb_online_handoff_regions(void (*add)(void *user, const void *p, size_t n), void *user);   /* its statics: view regions */
 
 #ifdef __cplusplus
 }

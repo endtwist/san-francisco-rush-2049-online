@@ -97,18 +97,25 @@ export class NativeGame implements SimGame {
     return h;
   }
 
+  /** The last frame this peer drew, as the renderer reads its memory (8 MB; tools/render rdl_dump --task 0, rhle_render). */
+  frame(path: string): void {
+    const r = this.call(`frame ${path}`);
+    if (r !== 'ok') throw new Error(`frame: ${r}`);
+  }
+
   /** A bot player's pad for the seat, read from this peer's own (possibly predicted) state. */
   pilot(seat: number): number {
     return Number(this.call(`pilot ${seat}`).split(' ')[1]);
   }
 
-  results(): { over: boolean; places: NativePlace[] } {
+  /** "results N over=0|1 races=R SEAT:KIND:TIME_MS:SCORE ..." (races: a circuit's races) */
+  results(): { over: boolean; circuitRaces: number; places: NativePlace[] } {
     const parts = this.call('results').split(' ');
-    const places = parts.slice(3).map((p) => {
+    const places = parts.slice(4).map((p) => {
       const [seat, kind, timeMs, score] = p.split(':').map(Number);
       return { seat, kind, timeMs, score };
     });
-    return { over: parts[2] === 'over=1', places };
+    return { over: parts[2] === 'over=1', circuitRaces: Number(parts[3].split('=')[1]), places };
   }
 
   stats(): NativeStats {
@@ -128,7 +135,10 @@ export class NativeGame implements SimGame {
     };
   }
 
+  /** Ends the process; a second call does nothing (a match closes its games, the suite's afterAll closes every game it made). */
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     try {
       this.call('quit');
     } catch {
@@ -138,4 +148,6 @@ export class NativeGame implements SimGame {
     closeSync(this.rfd);
     this.proc.kill();
   }
+
+  private closed = false;
 }

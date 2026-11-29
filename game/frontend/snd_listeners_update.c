@@ -22,7 +22,7 @@ void pp_snd_listeners_update(void)
     for (i = 0; i < race_local_humans(); i++) {   /* the listeners of the views on this machine (race_seats.h) */
         if (!snd_listener_is_none(ARRAY_AT(players, i).listener)) {
             ListenerNode *node = ARRAY_AT(players, i).listener;
-            u8 model = ARRAY_AT(players, i).car_slot;
+            u8 model = (u8)race_view_car(i);   /* view i's listener hears from the car the view watches (race_seats.h view seat) */
             pp_snd_listener_vectors_set((f32 (*)[3])&node->a_x, ARRAY_AT(cars, model).RWR, &c_identity[0].pos_x, &ARRAY_AT(views, i).orientation[6],
                                         &ARRAY_AT(views, i).orientation[3]);
         }

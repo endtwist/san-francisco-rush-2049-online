@@ -23,6 +23,7 @@
 #include "native/host.h"
 #include "native/level_obj.h"
 #include "race/race_seats.h"
+#include "native/view_pass.h"
 void scene_node_hide(s32 node, s32 mode, u32 views);
 s32 scene_node_create(s32 id, Xform *object, s16 parent, s32 flags);
 void scene_node_free(s16 index, s32 free_children, s32 free_siblings);
@@ -115,7 +116,9 @@ void pp_coin_object_update(EffectNode *node, s16 update)
                 alone = 0;
                 coin->mask = (u16)(coin->mask | (1 << (i & 31)));
             } else {
-                s32 bit = 1 << (game_car[array_idx(i, RACE_SEATS)].view_slot & 31);
+                /* NEW (online): hidden in the views of this machine that watch the player's car */
+                s32 bit = view_pass_isolation ? (s32)race_view_bits_of_car(players[array_idx(i, RACE_SEATS)].car_slot)
+                                              : 1 << (game_car[array_idx(i, RACE_SEATS)].view_slot & 31);
 
                 scene_node_hide((u32)entity->node, 1, (u32)bit);
                 scene_node_hide((u32)coin->handle, 1, (u32)bit);

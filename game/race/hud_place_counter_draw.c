@@ -67,7 +67,7 @@ s32 hud_place_counter_draw(void)
     step = pp_font_char_width(56);
     total_len = number_digits(track_state_block.nslots, total);
     for (p = 0; p < nplayers; p++) {
-        const CarData *car = &game_car[ARRAY_IDX(p, RACE_SEATS)];
+        const CarData *car = &game_car[ARRAY_IDX(race_view_car(p), RACE_SEATS)];   /* the view's car (race_seats.h view seat) */
         s32 col = ARRAY_IDX(p, 7);
 
         if (race_car_tracked((s16)p) == 0)
