@@ -31,7 +31,7 @@
  *   sessions; "mem" puts the same pak back; "blank" an unformatted Controller Pak, every byte 0). Lines: "PAKSET field=.. port=.. kind=..", "RUMBLE field=..
  *   port=.. on=..", at the end "PAK port=.. kind=.. reads=.. writes=.."; --pak-dump writes the image.
  * script lines (later lines win from their field on; '#' comments):
- *   FIELD BUTTONS_HEX [STICK_X STICK_Y] [HOLD] [PAD]   pad PAD (0..3, default 0 = pad 1) from FIELD on
+ *   FIELD BUTTONS_HEX [STICK_X STICK_Y] [HOLD] [PAD]   pad PAD (0..3, default 0 = pad 1; 4..15 a seat pad, --seats) from FIELD on
  *        (HOLD = number of fields the buttons stay down, then released;
  *         default: until the next line)
  * Session scripts (batch 13): a script whose first command line starts with a word is
@@ -46,12 +46,15 @@
  * state line whenever 0x801174B4 changes, and a summary
  * ("frames before first stub", swaps, tasks). Exit 0 unless the machine died. */
 #include "boot.h"
+#include "native/types.h"
+#include "race/race_seats.h"   /* --seats: the 16-seat check (NEW) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
 #include <unistd.h>
 #include <signal.h>
+#include <dlfcn.h>
 #include <math.h>
 #include "../sbs/sbs_runner.h"   /* --sbs-* side-by-side hooks; inert without the flags */
 #include "../../Rush2049-Mac/Sources/GameCoreBridge/gcb_unlock_all.h"   /* --unlock-all */
@@ -439,10 +442,29 @@ static void out(const char *fmt, ...)
 }
 
 
+/* the 16-seat check (--seats): one line with the race's cars, "SEATS name field=.. cars=.. humans=.. views=.. car=slot:kind:laps:place:locked:distance:clock ..."
+ * (kind 1 drone, 2 human), every 600 fields and at the end */
+static void seats_report(u32 field)
+{
+    char line[2048];
+    int n = snprintf(line, sizeof line, "SEATS %s field=%u mode=%d cars=%d humans=%d views=%d", g_name, field, (int)game_mode, (int)num_cars,
+                     (int)num_humans, (int)nplayers);
+    n += snprintf(line + n, sizeof line - n, " ai=%d:", (int)ai_count);
+    for (int i = 0; i < ai_count && i < RACE_SEATS; i++) n += snprintf(line + n, sizeof line - n, "%s%d", i ? "," : "", ai_list[i].car_index);
+    for (int i = 0; i < num_cars && i < RACE_SEATS && n < (int)sizeof line - 64; i++) {
+        const Car *car = &cars[i];
+        const CarData *rec = &game_car[car->slot];
+        n += snprintf(line + n, sizeof line - n, " %d:%d:%d:%d:%d:%.0f:%.0f", car->slot, cars[car->slot].kind, cars[car->slot].laps, rec->place,
+                      rec->place_locked, rec->distance, cars[car->slot].clock);
+    }
+    out("%s\n", line);
+}
+
 static int on_retrace(void *user, u32 field)
 {
     (void)user;
     g_field_now = field;
+    if (seat_match.cars > 0 && field % 600 == 0) seats_report(field);
     if (getenv("RUN_WATCH")) {
         static u32 wa[32]; static int wn = -1;
         if (wn < 0) { char *e = getenv("RUN_WATCH"); wn = 0; while (*e && wn < 32) { wa[wn++] = (u32)strtoul(e, &e, 16); if (*e == ',') e++; } }
@@ -562,6 +584,11 @@ static void on_pad(void *user, int ch, u16 *b, s8 *x, s8 *y, int *present)
 {
     (void)user;
     *present = 1;   /* four controllers, as in every emulator capture (bitpattern 0x0F) */
+    if (ch >= 4) {   /* a seat pad of the online version (boot.h): present when a script line drives it */
+        *present = 0;
+        for (int i = 0; i < g_nsteps; i++) if (g_steps[i].pad == ch) *present = 1;
+        if (!*present) return;
+    }
     if (sbs_on && sbs_pad(ch, b, x, y)) return;
     if (g_sess) {   /* mupen layout -> N64: the two button bytes swap; axes from bits 16-23 / 24-31 */
         u32 v = g_spad[ch & 3];
@@ -679,7 +706,7 @@ static void load_script(const char *p)
         int k = sscanf(line, "%u %x %d %d %u %d", &fl, &bt, &x, &y, &hold, &pad);
         if (k < 2) continue;
         if (g_nsteps >= 4096) break;
-        g_steps[g_nsteps++] = (Step){ fl, (u16)bt, (s8)x, (s8)y, k >= 5 ? hold : 0, k >= 6 ? (pad & 3) : 0 };
+        g_steps[g_nsteps++] = (Step){ fl, (u16)bt, (s8)x, (s8)y, k >= 5 ? hold : 0, k >= 6 ? (pad & 15) : 0 };   /* pads 0..3, and the seat pads 4..15 of the online version */
     }
     fclose(f);
 }
@@ -715,20 +742,17 @@ static const GcMemOps run_peek_ops = { rp_r8, rp_r16, rp_r32, rp_w8, rp_w16, rp_
  * the array's element 0 and the field: "OVERRUN field=.. array=NAME origin=0x.. index=.. line=..". The 16-seat check compares the set of a
  * session against the same session's set on the original's table sizes. */
 static FILE *g_overrun_log;
-static void overrun_note(u32 origin, u32 index, unsigned line)
+static void overrun_note(const void *first, u32 origin, u32 index, unsigned line)
 {
     enum { SEEN = 4096 };
     static struct { u32 origin, index, line; } seen[SEEN];
     static int nseen;
     const char *name = "?";
+    Dl_info info;
     for (int k = 0; k < nseen; k++)
         if (seen[k].origin == origin && seen[k].index == index && seen[k].line == line) return;
     if (nseen < SEEN) { seen[nseen].origin = origin; seen[nseen].index = index; seen[nseen].line = line; nseen++; }
-    for (unsigned r = 0; r < layout_nroots; r++) {
-        const LayoutRoot *root = &layout_roots[r];
-        u32 w = root->sid >= 0 ? layout_structs[root->sid].n64_size : root->width;
-        if (origin >= root->n64_base && origin < root->n64_base + (root->count ? (root->count - 1) * root->n64_stride + w : 0)) { name = root->name; break; }
-    }
+    if (dladdr(first, &info) && info.dli_sname) name = info.dli_sname;   /* the global that holds the array (a member array: its record's global) */
     fprintf(g_overrun_log, "OVERRUN field=%u array=%s origin=0x%08X index=%u line=%u\n", g_field_now, name, origin, index, line);
     fflush(g_overrun_log);
 }
@@ -758,6 +782,12 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--poke-at") && i + 3 < argc && g_npokes < 32) {
             g_pokes[g_npokes].field = (u32)strtoul(argv[++i], 0, 0); g_pokes[g_npokes].addr = (u32)strtoul(argv[++i], 0, 16);
             snprintf(g_pokes[g_npokes].hex, sizeof g_pokes[g_npokes].hex, "%s", argv[++i]); g_npokes++;
+        }
+        else if (!strcmp(argv[i], "--seats") && i + 1 < argc) {   /* the 16-seat check (NEW, race_seats.h): CARS[:HUMANS[:LOCAL]] of a host's match */
+            char *e = argv[++i];
+            seat_match.cars = (s32)strtol(e, &e, 0);
+            if (*e == ':') seat_match.humans = (s32)strtol(e + 1, &e, 0);
+            if (*e == ':') seat_match.local = (s32)strtol(e + 1, &e, 0);
         }
         else if (!strcmp(argv[i], "--online")) boot_online_set(1);   /* the ONLINE screens (NEW, references/front-end-screens.md) */
         else if (!strcmp(argv[i], "--unlock-all")) gcb_ua_on = 1;   /* "Unlock all" (NEW, references/unlocks-and-cheats.md) */
@@ -838,6 +868,7 @@ int main(int argc, char **argv)
     if (g_first_own_field == 0xFFFFFFFFu) g_frames_at_own = pp_ld_u32(0x80142AFCu);
     out("PLAYABLE %s first_own_stub_field=%d first_own_stub=0x%08X frames_before=%u\n", g_name,
         g_first_own_field == 0xFFFFFFFFu ? -1 : (int)g_first_own_field, g_first_own_addr, g_frames_at_own);
+    if (seat_match.cars > 0) seats_report(boot_os_field());
     out("SUMMARY %s fields=%u frames=%u first_stub_field=%s%d stubs=%d swaps=%u gfx=%u audio=%u ai=%u si=%u pi=%u res=%u inflates=%u threads=%d state=0x%08X game_mode=%d players=%d\n",
         g_name, boot_os_field(), pp_ld_u32(0x80142AFCu),
         g_first_stub_field == 0xFFFFFFFFu ? "none:" : "", g_first_stub_field == 0xFFFFFFFFu ? -1 : (int)g_first_stub_field,

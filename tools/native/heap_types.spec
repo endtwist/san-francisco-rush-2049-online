@@ -5476,3 +5476,22 @@ rootattr stunt_tricks | seats=16
 rootattr bomb_slots | seats=16
 rootattr team_kills | seats=16
 rootattr team_table | seats=16
+#   the race's car lists (7 and 8 in the original): the human list and the round-robin list
+rootattr local_player_list | seats=16
+rootattr rr_list | seats=16
+#   the results order (12 in the original, 6 used)
+rootattr results_order_slots | seats=16
+#   per car: the sound-ready flags (8 in the original) and the four skid marks of a car (24 = 6 x 4 in the original)
+rootattr sfx_ready | seats=16
+rootattr skid_marks | seats=64
+#   the results' tie flags per human (8 in the original)
+rootattr tied_with_winner | seats=16
+#   per car: the checkpoint crossing state (6 in the original) and the lap-time popups and splits (4 in the original, by car slot of a human)
+rootattr prev_pos | seats=16
+rootattr prev_dot | seats=16
+rootattr laptime_timer | seats=16
+rootattr split_time | seats=16
+rootattr split_last | seats=16
+# ---- pools that hold per-car records, grown for 16 cars (the original's records keep their N64 home; the rest are host-only)
+#   the transform pool (150 in the original)
+rootattr xform_pool | seats=400

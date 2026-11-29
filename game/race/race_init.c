@@ -17,6 +17,7 @@
 #include "native/types.h"
 #include "native/array_bounds.h"
 #include "render/car_native.h"   /* car_slot_table: the 21 scene-node slots of a car record */
+#include "race/race_seats.h"
 
 void pp_race_record_init(Car *car, CarData *rec);
 void car_slots_clear(s32 car);
@@ -105,7 +106,7 @@ static void init_slot(s32 i)
     rec->saved_render_state = 2;
     rec->view_slot = -1;
     rec->render_state = rec->saved_render_state;
-    grid = slot->kind == KIND_LOCAL ? 6 - i : i - num_humans + 1;
+    grid = slot->kind == KIND_LOCAL ? race_car_limit() - i : i - num_humans + 1;   /* the humans behind the drones: 6, or the match's cars (race_seats.h) */
     rec->distance = (f32)-grid;
     car->done_b = 1;
     car->done_a = 1;

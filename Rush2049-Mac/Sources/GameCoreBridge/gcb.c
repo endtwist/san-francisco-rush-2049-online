@@ -41,11 +41,20 @@ int gcb_init(void)
 /* ---- input ---------------------------------------------------------------- */
 /* the controller state the host hands to the game's pad read (the layout of OSContPad) */
 typedef struct { u16 button; s8 stick_x; s8 stick_y; u8 errnum; } InContPad;
-static InContPad g_pads[4];
+#define GCB_PAD_PORTS 16   /* the console's four controllers and the online version's seat pads 4..15 (boot.h) */
+static InContPad g_pads[GCB_PAD_PORTS];
+static uint8_t g_pad_present[GCB_PAD_PORTS];   /* seat pads 4..15: set once the host hands a state for the port */
 void gcb_set_pad(int port, uint16_t buttons, int8_t sx, int8_t sy)
 {
-    if (port < 0 || port > 3) return;
+    if (port < 0 || port >= GCB_PAD_PORTS) return;
     g_pads[port].button = buttons; g_pads[port].stick_x = sx; g_pads[port].stick_y = sy; g_pads[port].errnum = 0;
+    g_pad_present[port] = 1;
+}
+void gcb_clear_pad(int port)
+{
+    if (port < 4 || port >= GCB_PAD_PORTS) return;
+    memset(&g_pads[port], 0, sizeof g_pads[port]);
+    g_pad_present[port] = 0;
 }
 
 /* ---- frame ------------------------------------------------------------------ */
@@ -175,9 +184,9 @@ static int bh_retrace(void *u, u32 field)
 static void bh_pad(void *u, int ch, u16 *b, s8 *x, s8 *y, int *present)
 {
     (void)u;
-    *present = 1;
-    if (ch < 0 || ch > 3) return;
-    if (quickstart_pad(ch, b, x, y)) return;
+    if (ch < 0 || ch >= GCB_PAD_PORTS) { *present = 0; return; }
+    *present = ch < 4 ? 1 : g_pad_present[ch];   /* four controllers; a seat pad when the host set one */
+    if (ch < 4 && quickstart_pad(ch, b, x, y)) return;
     *b = g_pads[ch].button; *x = g_pads[ch].stick_x; *y = g_pads[ch].stick_y;
 }
 static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)

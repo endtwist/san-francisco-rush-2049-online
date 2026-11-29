@@ -13,6 +13,7 @@
  */
 #include "native/array_idx.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 EffectNode *effect_node_alloc(void);
 void mat3_rotate_y(f32 angle, f32 (*uv)[3]);
 s32 car_sfx_play_at(s32 sound, s32 slot, const f32 *position, u8 mode);
@@ -34,7 +35,7 @@ void pp_target_hit_turn_start(Target *t)
     v->callback = info->animation;
     v->link = t;
     v->value = 0.0333333f;
-    car = &game_car[array_idx(t->slot, 6)];
+    car = &game_car[array_idx(t->slot, RACE_SEATS)];
     dot = (car->vel[0] * t->uv[6] + car->vel[1] * t->uv[7]) + car->vel[2] * t->uv[8];
     if (dot > 0.0f)
         mat3_rotate_y(3.1415927f, (f32 (*)[3])t->uv);

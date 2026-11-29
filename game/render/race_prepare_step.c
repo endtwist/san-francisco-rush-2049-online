@@ -22,6 +22,7 @@
 #include "race/native_bound.h"
 #include "native/profile_types.h"
 #include "native/profile_view.h"
+#include "race/race_seats.h"
 
 SndCmdSlot * snd_cmd_alloc(void);
 void pp_init_state_begin(const ProfileOwner *owner);
@@ -72,10 +73,10 @@ static void order_push(s32 car)
     s16 n = hi16_get(rr_count);
     s16 a;
 
-    rr_list[nb_idx(n, 8)] = (s16)car;
+    rr_list[nb_idx(n, RACE_SEATS)] = (s16)car;
     a = ai_count;
     hi16_set(&rr_count, (s16)(n + 1));
-    ai_list[nb_idx(a, 8)].car_index = (s16)car;
+    ai_list[nb_idx(a, RACE_SEATS)].car_index = (s16)car;
     ai_count = (s16)(a + 1);
 }
 
@@ -122,11 +123,11 @@ s32 pp_race_prepare_step(s32 arg0, s32 arg1)
             hi16_set(&rr_count, first);
             local_player_count = first;
             for (i = 0; i < num_humans; i++) {
-                s32 slot = players[nb_idx(i, 4)].car_slot;
-                Car *car = &cars[nb_idx(slot, 6)];
+                s32 slot = players[nb_idx(i, RACE_SEATS)].car_slot;
+                Car *car = &cars[nb_idx(slot, RACE_SEATS)];
                 CarData *data = &ARRAY_AT(game_car, slot);
 
-                slots[nb_idx(slot, 14)].kind = (u8)(ARRAY_AT(slots, slot).kind - 6);
+                slots[nb_idx(slot, RACE_SEATS)].kind = (u8)(ARRAY_AT(slots, slot).kind - 6);
                 data->pl_excluded = 0;
                 data->place_locked = 0;
                 data->pl_input = NULL;
@@ -139,7 +140,7 @@ s32 pp_race_prepare_step(s32 arg0, s32 arg1)
                 order_push(i);
             }
             for (; i < num_cars; i++) {
-                Car *car = &cars[nb_idx(i, 6)];
+                Car *car = &cars[nb_idx(i, RACE_SEATS)];
                 CarData *data = &game_car[i];
 
                 data->pl_excluded = 0;
@@ -161,7 +162,7 @@ s32 pp_race_prepare_step(s32 arg0, s32 arg1)
             gRaceControlByte = 0;
             force_scale = force_scale_restart;
             for (i = 0; i < num_cars; i++)
-                race_car_reset(0, cars[nb_idx(i, 6)].slot);
+                race_car_reset(0, cars[nb_idx(i, RACE_SEATS)].slot);
             pp_race_hud_and_hint_update();
             LATCH = 0;
             return 1;
@@ -216,7 +217,7 @@ s32 pp_race_prepare_step(s32 arg0, s32 arg1)
     race_over_b = 0;
     laps_left = (s8)total_laps;
     race_init();
-    for (i = 0; i < 6; i++)
+    for (i = 0; i < race_car_slots(); i++)
         car_appearance_applied[i] = 0;
     view_float_tables_reset();
     race_over.flag = 0;
@@ -224,7 +225,7 @@ s32 pp_race_prepare_step(s32 arg0, s32 arg1)
     over2 = 0;
     force_scale = ARRAY_AT(force_scale_by_difficulty, ai_settings.difficulty) * force_scale_difficulty_unit;
     for (i = 0; i < num_cars; i++) {
-        s16 slot = cars[nb_idx(i, 6)].slot;
+        s16 slot = cars[nb_idx(i, RACE_SEATS)].slot;
         u8 kind = ARRAY_AT(slots, slot).kind;
 
         if (kind == 0 || kind == 6)
@@ -235,7 +236,7 @@ s32 pp_race_prepare_step(s32 arg0, s32 arg1)
     if (arg0 != 0)
         pp_race_hud_and_hint_update();
     for (i = 0; i < num_humans; i++) {
-        players[nb_idx(i, 4)].count = 0;
+        players[nb_idx(i, RACE_SEATS)].count = 0;
         game_car[i].pl_health = 800;
         game_car[i].pl_kills = 0;
         game_car[i].pl_refire_time = 0.0f;

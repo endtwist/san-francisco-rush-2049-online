@@ -14,6 +14,7 @@
  */
 #include "native/types.h"
 #include "native/array_idx.h"
+#include "race/race_seats.h"
 
 void car_place_on_path(s16 mode, Car *state, s32 callbackFlag);
 
@@ -23,7 +24,7 @@ void crash_wreck_timer(s32 index_w)
     CarData *rec;
     Car *car;
 
-    ARRAY_IDX(i, 6);
+    ARRAY_IDX(i, RACE_SEATS);
     rec = &game_car[i];
     car = &cars[i];
     if (rec->clear == 0) {

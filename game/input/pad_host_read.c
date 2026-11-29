@@ -11,6 +11,7 @@
 #include "native/array_idx.h"
 #include "native/types.h"
 #include "input/pad_host.h"
+#include "race/race_seats.h"
 
 #define PAD_BUTTON_BITS 19   /* entries of the controller mask table */
 
@@ -19,7 +20,7 @@ void pad_host_poll(const HostPad host[4])
     s32 pad;
 
     for (pad = 0; pad < 4; pad++) {
-        PadState *record = &pads[ARRAY_IDX(pad, 4)];
+        PadState *record = &pads[ARRAY_IDX(pad, RACE_SEATS)];
         u16 raw = host[pad].buttons;
         s8 x = host[pad].stick_x;
         s8 y = host[pad].stick_y;

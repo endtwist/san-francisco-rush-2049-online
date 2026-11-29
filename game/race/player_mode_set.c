@@ -10,6 +10,7 @@
  */
 #include "native/types.h"
 #include "race/native_bound.h"
+#include "race/race_seats.h"
 
 void pp_player_mode_set(s32 player, s32 value);
 
@@ -18,8 +19,8 @@ void pp_player_mode_set(s32 player, s32 value)
     s32 i;
     if (player == -1) {
         for (i = 0; i < 4; i++)
-            stick_dpad[nb_idx(i, 4)].enabled = (s8)value;
+            stick_dpad[nb_idx(i, RACE_SEATS)].enabled = (s8)value;
     } else if (player < 4) {
-        stick_dpad[nb_idx(player, 4)].enabled = (s8)value;
+        stick_dpad[nb_idx(player, RACE_SEATS)].enabled = (s8)value;
     }
 }

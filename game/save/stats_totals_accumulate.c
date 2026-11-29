@@ -14,6 +14,7 @@
 #include "native/types.h"
 #include "native/array_idx.h"
 #include "native/loaders/nl_core.h"
+#include "race/race_seats.h"
 
 void stats_totals_accumulate(const ProfileRef *handle)
 {
@@ -43,7 +44,7 @@ void stats_totals_accumulate(const ProfileRef *handle)
         rank_weights[i].flags = (u16)(rank_weights[i].flags | nl_be16(row + 92));
     }
     for (i = 0; i < 4; i++) {                                    /* b: 64-byte rows */
-        StuntStat *t = &stunt_stats[ARRAY_IDX(i, 4)];
+        StuntStat *t = &stunt_stats[ARRAY_IDX(i, RACE_SEATS)];
         row = &data->prog_b[64 * i];
         if (t->maximum < nl_be32(row + 4))
             t->maximum = nl_be32(row + 4);
@@ -57,7 +58,7 @@ void stats_totals_accumulate(const ProfileRef *handle)
         stunt_stats[i].flags = (u16)(stunt_stats[i].flags | nl_be16(row + 60));
     }
     for (i = 0; i < 8; i++) {                                    /* c: 12-byte rows */
-        BattleStat *t = &battle_stats[ARRAY_IDX(i, 8)];
+        BattleStat *t = &battle_stats[ARRAY_IDX(i, RACE_SEATS)];
         row = &data->prog_c[12 * i];
         t->count = (u16)(t->count + nl_be16(row + 4));
         t->wins = (u16)(t->wins + nl_be16(row + 6));

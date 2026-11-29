@@ -10,6 +10,7 @@
  */
 #include "native/types.h"
 #include "native/array_idx.h"
+#include "race/race_seats.h"
 
 void phys_phase_e(Car *car);
 
@@ -64,7 +65,7 @@ void phys_phase_e(Car *car)
     if (!(car->flags & 0x10) && gap[0] > 5.0f && gap[1] > 5.0f && gap[2] > 5.0f && gap[3] > 5.0f && game_mode != 6) {
         car->wing_deployed = car->wings_held ? 1 : 0;
         if (car->wing_deployed) {
-            const CarData *rec = &game_car[ARRAY_IDX(car->slot, 6)];
+            const CarData *rec = &game_car[ARRAY_IDX(car->slot, RACE_SEATS)];
             const PlayerRec *input = rec->pl_input;
 
             if (input != NULL) {

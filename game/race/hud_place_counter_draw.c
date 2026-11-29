@@ -11,6 +11,7 @@
 #include "native/array_idx.h"
 #include "native/types.h"
 #include "native/mutex_ids.h"
+#include "race/race_seats.h"
 s32 pp_text_font_set(s32 selection);
 void pp_text_depth_set(f32 value);
 s32 pp_font_char_width(u16 id);
@@ -49,7 +50,7 @@ s32 hud_place_counter_draw(void)
     text[1] = 47;
     text[2] = (u8)(track_state_block.nslots + 48);
     for (p = 0; p < nplayers; p++) {
-        const CarData *car = &game_car[ARRAY_IDX(p, 6)];
+        const CarData *car = &game_car[ARRAY_IDX(p, RACE_SEATS)];
         s32 col = ARRAY_IDX(p, 7);
 
         if (race_car_tracked((s16)p) == 0)

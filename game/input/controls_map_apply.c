@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include "native/types.h"
 #include "native/array_idx.h"
+#include "race/race_seats.h"
 
 void pp_profile_ctrl_config_set(ProfileRef *arg0, const u8 *controls);   /* save/profile_ctrl_config_set.c: the 11 control bytes */
 
@@ -31,11 +32,11 @@ void pp_controls_map_apply(s32 mode)
     s32 p;
     s32 i;
     for (p = 0; p < n; p++) {
-        PlayerRec *player = &players[ARRAY_IDX(p, 4)];
+        PlayerRec *player = &players[ARRAY_IDX(p, RACE_SEATS)];
         u32 port = player_port(player);
         const s8 *config = mode ? (const s8 *)default_controls : ctrl_config[ARRAY_IDX(port, 4)].values;
         u32 *bindings = &player->gas;
-        if (port != 5 && controls_changed[ARRAY_IDX(port, 8)] != 0) {
+        if (port != 5 && controls_changed[ARRAY_IDX(port, RACE_SEATS)] != 0) {
             controls_changed[port] = 0;
             if (player->profile != NULL)
                 pp_profile_ctrl_config_set((ProfileRef *)player->profile, (const u8 *)config);

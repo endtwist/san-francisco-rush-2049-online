@@ -14,6 +14,7 @@
 #include "native/types.h"
 #include "native/mutex_ids.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 
 
 void pp_input_init(void);
@@ -33,7 +34,7 @@ void pp_pad_process(void)
     if (init_done == 0)
         pp_input_init();
     mutex_take(MUTEX_INPUT);
-    for (pad = 0; pad < 4; pad++) {
+    for (pad = 0; pad < RACE_SEATS; pad++) {   /* the four ports and the online version's seat pads (race_seats.h) */
         PadState *state = &pads[pad];
         stickb_t *raw = &stickb[pad];
         PadCalib *calib = &pad_calib[pad];

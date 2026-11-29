@@ -9,6 +9,7 @@
  */
 #include "native/array_idx.h"
 #include "native/mutexes.h"
+#include "race/race_seats.h"
 
 
 void pad_init(void);
@@ -45,6 +46,6 @@ void pad_init(void)
     }
     pad_pak_unlock();
     for (i = 0; i < 4; i++) {
-        pads[ARRAY_IDX(i, 4)].connected = 0;
+        pads[ARRAY_IDX(i, RACE_SEATS)].connected = 0;
     }
 }

@@ -17,6 +17,7 @@
  */
 #include "native/types.h"
 #include "race/native_bound.h"
+#include "race/race_seats.h"
 
 f32 viGetTimeToDeadline(void);   /* boot/boot_vi.c: (deadline - tick) * seconds per tick */
 
@@ -35,7 +36,7 @@ void race_go_reset(void)
     lead_time = 0.0f;
     lead_flag = 0;
     for (i = 0; i < n; i++) {
-        f32 x = game_car[nb_idx(i, 6)].pos[0];
+        f32 x = game_car[nb_idx(i, RACE_SEATS)].pos[0];
         f32 y = game_car[i].pos[1];
         f32 z = game_car[i].pos[2];
         game_car[i].odo = 0.0f;

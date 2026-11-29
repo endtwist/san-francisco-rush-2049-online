@@ -32,9 +32,9 @@
 #include "pp_rt.h"
 
 void *overrun_at(const void *first, size_t elem_size, u32 index, unsigned line);
-/* a test program's note of every index past a native array (the runner's --overrun-log: which array, which index, the source line of the access);
+/* a test program's note of every index past a native array (the runner's --overrun-log: which array, which index, the source line of the access; overrun_row notes row 0);
  * NULL in the game */
-extern void (*overrun_note_hook)(u32 array_origin, u32 index, unsigned line);
+extern void (*overrun_note_hook)(const void *first, u32 array_origin, u32 index, unsigned line);
 /* row `index` of a table whose rows the model keeps as separate roots (row 0 and row 1 name the original's row stride): the element of row_size host
  * bytes the original's row address names */
 void *overrun_row(const void *row0, const void *row1, size_t row_size, u32 index, unsigned line);

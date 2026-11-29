@@ -17,6 +17,7 @@
  */
 #include "native/types.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 
 
 void car_controls(void);
@@ -175,12 +176,12 @@ void race_sim_step(void)
     col = (s16)(ai_sched_col + 1);
     ai_sched_col = col;
     row = ai_sched_row;
-    if (ARRAY_AT(ai_schedule, row * 3 + col) == -1) {
+    if (ai_schedule_entry(row, col) == -1) {   /* rows past the original's 7: race_seats.h */
         ai_sched_col = 0;
         ai_sched_row = track_state_block.sched_row;
         row = ai_sched_row;
     }
-    per_tick = ARRAY_AT(ai_schedule, row * 3 + ai_sched_col);
+    per_tick = ai_schedule_entry(row, ai_sched_col);
     if (per_tick > 0) {
         s16 k;
 

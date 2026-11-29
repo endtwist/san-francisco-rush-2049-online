@@ -674,6 +674,7 @@ PP_PROD_SRCS := \
   save/circuit_code_pack.c \
   frontend/results_menu_input.c \
   camera/race_slot_configs_assign.c \
+  race/race_seats.c \
   frontend/attract_demo_race.c \
   frontend/audio_options_slide_draw.c \
   frontend/game_results_exit.c \

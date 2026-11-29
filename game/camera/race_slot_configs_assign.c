@@ -1,5 +1,5 @@
 /*
- * race_slot_configs_assign — assigns the cars to the six race slots.
+ * race_slot_configs_assign — assigns the cars to the six race slots (up to 16 in a match the host sets up, race_seats.h).
  *
  * Works out the number of extra cars (extra_cars limited to 6 minus the player count, 0 in modes 4, 5 and 6) and stores the total in
  * track_state_block.nslots. For each of the six slot configs (slots[], a SlotStatus) it sets the car selection (start_place), flags (176 for filled
@@ -12,6 +12,7 @@
  */
 #include "native/array_idx.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 
 static s32 rand_next(void)
 {
@@ -31,9 +32,12 @@ void race_slot_configs_assign(void)
     s32 prior;
     u8 next = 0;
 
-    extra = extra_cars;      /* the extra-cars halfword (the two bytes after the seventh option record) */
-    if (6 - num_humans < extra)
-        extra = 6 - num_humans;
+    s32 limit = race_car_limit();   /* 6, or the cars of the host's match (race_seats.h) */
+    s32 configs = limit > ORIGINAL_RACE_CARS ? limit : ORIGINAL_RACE_CARS;
+
+    extra = seat_match.cars > 0 ? limit : extra_cars;      /* the extra-cars halfword (the two bytes after the seventh option record) */
+    if (limit - num_humans < extra)
+        extra = limit - num_humans;
     switch (game_mode) {
     case 4:
     case 5:
@@ -43,11 +47,11 @@ void race_slot_configs_assign(void)
     }
     track_state_block.nslots = (s16)(num_humans + extra);
 
-    for (slot = 0; slot < 6; slot++) {
-        SlotStatus *config = &slots[ARRAY_IDX(slot, 14)];
+    for (slot = 0; slot < configs; slot++) {
+        SlotStatus *config = &slots[ARRAY_IDX(slot, RACE_SEATS)];
 
         if (game_mode == 3 && slot < track_state_block.nslots && circuit.race_index > 0) {
-            config->start_place = gShadowTextureId[ARRAY_IDX(slot == 0 ? (s32)current_player : (slot == 1 ? current_player ^ 1 : slot), 6)].place;
+            config->start_place = gShadowTextureId[ARRAY_IDX(slot == 0 ? (s32)current_player : (slot == 1 ? current_player ^ 1 : slot), RACE_SEATS)].place;
             config->flags_6_ = 176;
             if (slot < num_humans)
                 config->kind = 6;

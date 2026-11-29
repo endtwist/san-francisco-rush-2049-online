@@ -11,6 +11,7 @@
  */
 #include "native/array_idx.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 EffectNode *effect_node_alloc(void);
 void LookInDir(const f32 *dir, f32 (*m)[3]);
 s32 car_sfx_play_at(s32 sound, s32 slot, const f32 *position, u8 mode);
@@ -32,7 +33,7 @@ void pp_target_knockdown_start(Target *t)
         node->callback = info->animation;
         node->link = t;
         node->value = target_knockdown_time;
-        car = &game_car[array_idx(t->slot, 6)];
+        car = &game_car[array_idx(t->slot, RACE_SEATS)];
         dir[0] = car->vel[0] * 0.125f;
         dir[1] = car->vel[1] * 0.125f;
         dir[2] = car->vel[2] * 0.125f;

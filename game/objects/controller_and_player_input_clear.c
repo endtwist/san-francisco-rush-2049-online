@@ -8,6 +8,7 @@
  */
 #include "native/array_idx.h"
 #include "native/types.h"
+#include "race/race_seats.h"
 void controller_input_state_clear(void);
 
 void controller_and_player_input_clear(void);
@@ -18,7 +19,7 @@ void controller_and_player_input_clear(void)
 
     controller_input_state_clear();
     for (i = 0; i < num_humans; i++) {
-        PlayerRec *p = &players[array_idx(i, 4)];
+        PlayerRec *p = &players[array_idx(i, RACE_SEATS)];
 
         p->cur = 0;
         p->edge = 0;

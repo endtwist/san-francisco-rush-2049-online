@@ -28,6 +28,7 @@
  *
  */
 #include "race.h"
+#include "race/race_seats.h"
 #include "native/types.h"
 #include "native/array_bounds.h"
 
@@ -37,7 +38,7 @@ RaceHooks race_hooks;
 void race_passed_checkpoint(Car *car, f32 t);
 void pp_race_record_init(Car *car, CarData *rec);
 
-#define CARS 6                  /* car records and slots of a race */
+#define CARS RACE_SEATS          /* car records and slots of a race: 6 in the original, the seats of the online version (race_seats.h) */
 #define KIND_LOCAL_HUMAN 6      /* SlotStatus.kind of a local player's slot */
 #define OWNER_INPUT 2           /* Car.kind of a car driven from an input struct */
 #define GAME_MODE_NO_RACE 1     /* game mode with no race logic */
