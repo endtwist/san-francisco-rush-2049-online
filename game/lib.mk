@@ -23,6 +23,8 @@ LIB_SRCS := \
   boot/viewport_setup.c \
   boot/boot_mode.c \
   boot/boot_online.c \
+  boot/online_demo.c \
+  boot/online_link.c \
   boot/boot_os.c \
   boot/boot_pak.c \
   boot/boot_pfs.c \

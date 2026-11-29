@@ -32,7 +32,7 @@ NATIVE_SRCS="$GC/native/platform.c $GC/native/hw.c"
 if [ -f "$GC/native/n64_ser.c" ] || [ -f "$GC/native/records.c" ]; then CF="$CF -DGC_NATIVE=1"; fi
 # a tree from before the switch (the diffcheck reference tree) has the car copy host (physics_host.c) and the ROM trig (physics/helpers.c: gc_rom_sinf / gc_rom_cosf), which the runner links
 if [ ! -f "$GC/native/n64_ser.c" ] && [ ! -f "$GC/native/records.c" ]; then for f in physics_host helpers; do [ -f "$GC/physics/$f.c" ] && NATIVE_SRCS="$NATIVE_SRCS $GC/physics/$f.c"; done; fi
-SRCS="$GC/boot/boot_os.c $GC/boot/boot_pak.c $GC/boot/boot_pfs.c $GC/boot/boot_pfs_rom.c $GC/boot/boot_res.c $GC/boot/boot_spine.c $GC/boot/boot_inflate.c $GC/boot/boot_sched.c $GC/boot/boot_libultra.c $GC/boot/boot_vi.c $GC/boot/boot_gfx.c $GC/boot/boot_frontend.c $GC/boot/boot_menu.c $GC/boot/boot_players.c $GC/boot/boot_mode.c $GC/boot/boot_adapters.c $GC/boot/boot_online.c $HERE/run.c"
+SRCS="$GC/boot/boot_os.c $GC/boot/boot_pak.c $GC/boot/boot_pfs.c $GC/boot/boot_pfs_rom.c $GC/boot/boot_res.c $GC/boot/boot_spine.c $GC/boot/boot_inflate.c $GC/boot/boot_sched.c $GC/boot/boot_libultra.c $GC/boot/boot_vi.c $GC/boot/boot_gfx.c $GC/boot/boot_frontend.c $GC/boot/boot_menu.c $GC/boot/boot_players.c $GC/boot/boot_mode.c $GC/boot/boot_adapters.c $GC/boot/boot_online.c $GC/boot/online_link.c $GC/boot/online_demo.c $HERE/run.c"
 # every header the sources include (cc -MM: run.c -> tools/sbs/sbs_runner.h -> sbs_common.h, boot.h, ...),
 # so editing any of them rebuilds run_bin (; batch 12), and every .c file they include (run.c -> kernel_image.c). The explicit list is the fallback.
 HDRS=$(cc $CF -MM $SRCS 2>/dev/null | tr ' \\' '\n\n' | grep -E '\.(h|c)$' | sort -u)

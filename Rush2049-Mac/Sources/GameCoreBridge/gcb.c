@@ -244,6 +244,10 @@ void gcb_set_exit_game_option(int on) { g_exit_game_opt = on != 0; }
 int  gcb_exit_game_requested(void) { return g_exit_game_req; }
 /* the ONLINE screens (NEW, opt-in; game/boot/boot_online.c, references/front-end-screens.md) */
 void gcb_set_online_option(int on) { boot_online_set(on); }
+/* the screens' host (gcb_online.h, game/boot/online_link.h) */
+void gcb_online_publish(const OnlineState *state) { online_link_publish(state); }
+int  gcb_online_take_action(OnlineAction *out) { return online_link_take_action(out); }
+void gcb_online_use_demo(void) { online_demo_install(); }
 
 /* RUSH_MEM=4: a console without the Expansion Pak (the RAM size the IPL3 reports, osMemSize, is 4 MB: the game's heap ends at 0x80400000, expansion_pak is
  * 0 and the game takes its smaller-memory paths), as the headless runner's --mem 4 / script line "# mem 4" (tools/playable/run.c). Default 8 MB. */
