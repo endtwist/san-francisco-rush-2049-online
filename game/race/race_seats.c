@@ -292,6 +292,27 @@ s32 race_view_listed_car(s32 view)
     return race_view_car(view);
 }
 
+s32 race_player_of_car(s32 car)
+{
+    s32 p;
+
+    for (p = 0; p < num_humans && p < RACE_SEATS; p++)
+        if (players[p].car_slot == car)
+            return p;
+    return -1;
+}
+
+u32 race_view_bits_of_car(s32 car)
+{
+    u32 bits = 0;
+    s32 v;
+
+    for (v = 0; v < nplayers && v < 4; v++)
+        if (race_view_car(v) == car)
+            bits |= 1u << v;
+    return bits;
+}
+
 static s8 seat_rumble_request[RACE_SEATS];
 
 void seat_rumble_request_set(s32 port, s32 level)

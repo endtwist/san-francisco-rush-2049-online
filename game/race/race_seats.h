@@ -119,6 +119,11 @@ s32 race_view_player(s32 view);
 s32 race_view_car(s32 view);
 /* the car of view v where the original takes the v-th car of the race's list (cars[v].slot): that one when the view seat is unset */
 s32 race_view_listed_car(s32 view);
+/* the player (0 .. num_humans - 1) whose car is `car`, -1 for none: the simulation's own index, the same on every peer (the original used a car's
+ * view slot, which a split screen gives player p, but an online machine gives only the car it watches) */
+s32 race_player_of_car(s32 car);
+/* the views of this machine that watch `car` (bit v: view v): the per-view hidden bits of a scene node (scene_node_hide) for that car */
+u32 race_view_bits_of_car(s32 car);
 void race_view_seat_region(const void **p, size_t *n);
 /* The rumble of every seat (NEW, online): the level the game asks of a player's Rumble Pak (update_model.c), kept for every controller port, the
  * seat pads past the four too, which have no accessory. An online match has no accessories (every peer alike), so the machine that watches a

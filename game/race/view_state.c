@@ -37,6 +37,9 @@ static const char *const view_roots[] = {
     "blits", "input_buffer", "ui_sprites",
     /* the HUD's text: its font, colour and cursor, and the palette the display list loaded last for it (frontend/ui_palette_set.c) */
     "text", "ui_palette_img",
+    /* the HUD's blits and the UI's drawing state: its boxes (the finish panel's), clip, fill, loaded image and draw mode */
+    "hud", "ui", "ui_boxes", "ui_clip_x0", "ui_clip_x1", "ui_clip_y0", "ui_clip_y1", "ui_draw_flags", "ui_fill_alpha", "ui_fill_rgb",
+    "ui_ia_color", "ui_loaded_image", "ui_loaded_tile", "ui_prim_depth", "ui_sprite_list", "ui_textlut_state", "ui_dl_index",
     /* the HUD's animations and icons */
     "battle_hud", "battle_lock", "battle_ovl_hud_marker_state", "health_color",   /* the weapon markers over each car (battle_hud3.c, drawn by a view pass) */
     "hud_coin_icon", "hud_icons", "hud_icon_angle", "battle_status_icon", "battle_team_coin", "battle_weapon_icon", "stunt_icon_ring",
@@ -137,6 +140,10 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
             add(user, &service_thread(sound_threads[i])->seq, sizeof service_thread(sound_threads[i])->seq);
         add(user, hw_dma_queue.msg, hw_dma_queue.msg != NULL ? (size_t)hw_dma_queue.msgCount * sizeof(OSMesg) : 0);
     }
+    /* the per-view hidden bits of the simulation's scene nodes (flags bits 8 to 11, scene_node_hide mode 1): set for the views of this machine
+     * (a car's parts in its own cockpit view, a collected coin in the collector's views), never read by the simulation; their byte */
+    for (i = 0; i < SCENE_VIEW_FIRST; i++)
+        add(user, (const u8 *)&models[i].flags + 1, 1);
     /* the view's scene nodes (the HUD's icons, render/scene_native.h) */
     add(user, &models[SCENE_VIEW_FIRST], sizeof models - SCENE_VIEW_FIRST * sizeof models[0]);
     add(user, &scene_view_node_count, sizeof scene_view_node_count);
