@@ -362,9 +362,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         localPad: (run) => (autopilot ? autopilotPad(run.autopilotStick()) : pad.read()),
         snapshotEvery: Number(settings.RUSH_SNAPSHOT_EVERY || 5),
         maxTicksPerStep: Number(settings.RUSH_MAX_TICKS_PER_FRAME || 24),
-        // the star has no links between peers: a peer that took the host for gone could not reach a new one, so the browser
-        // waits longer than the protocol's default before it does (a busy tab's frame can take a second)
-        config: { hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 3000) },
+        // the star has no links between peers: a peer that takes the host for gone cannot reach a new one, and two peers that
+        // each claimed the host split the match (the 4-page run: two canonical timelines from tick 76). Until the peers have
+        // links of their own, a peer does not migrate (60 s); a silent seat is the host's to take over (dropTimeoutMs).
+        config: { hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 60000) },
       });
       this.run.debugTick = Number(settings.RUSH_DEBUG_DIGEST_TICK ?? -1);
       const debugRun = this.run;
