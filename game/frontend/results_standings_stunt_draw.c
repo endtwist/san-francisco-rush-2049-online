@@ -64,8 +64,15 @@ void pp_results_standings_stunt_draw(void)
     slot_locked(11);
     for (r = 0; r < nrows; r++) {
         for (c = 0; c < ncols; c++) {
-            if (r == 0 && c == 0)
+            if (r == 0 && c == 0) {
+                const u8 *page = results_page_label(num_cars);   /* "5-8/16": the page shown (race_seats.h) */
+
+                if (page != NULL) {
+                    pp_text_color_set(1);
+                    pp_text_draw(100, 43, page);
+                }
                 continue;
+            }
             if (c == 0) {
                 s32 y = (s16)(r * 14 + 43), x = (s16)(c * 60 + 100);
                 s32 slot;
