@@ -98,3 +98,17 @@ void gc_audio_attach(void)
     gc_mixer_sample_bytes = sample_host_bytes;
     audio_set_sink(audio_sink, NULL);
 }
+
+/* The output side is per-machine view state (the mixer's voices, the ring and its counters, the scratch): a rollback snapshot leaves it
+ * out and a restore leaves it alone, so a rollback never replays or rewinds sound that already played. */
+void gc_audio_view_regions(void (*region)(void* user, const void* p, size_t n), void* user)
+{
+    region(user, &g_mix, sizeof g_mix);
+    region(user, g_ring, sizeof g_ring);
+    region(user, (const void*)&g_wr, sizeof g_wr);
+    region(user, (const void*)&g_rd, sizeof g_rd);
+    region(user, (const void*)&g_under, sizeof g_under);
+    region(user, (const void*)&g_drop, sizeof g_drop);
+    region(user, g_scratch, sizeof g_scratch);
+    gc_mixer_view_regions(region, user);
+}

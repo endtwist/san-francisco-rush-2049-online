@@ -34,6 +34,10 @@ int gc_audio_submit_task(const AudioBlock* blocks, u32 nblocks);
 /* Registers the mixer as the sink of audio_task_hand_off and as the reader of sample bytes (the state's address map). */
 void gc_audio_attach(void);
 
+/* Reports every static of the output side (mixer voices, ring, counters, scratch) to `region`: per-machine view state, which rollback
+ * snapshots leave out (Rush2049-Mac/Sources/GameCoreBridge gcb_view_regions). */
+void gc_audio_view_regions(void (*region)(void* user, const void* p, size_t n), void* user);
+
 /* Audio thread: copy up to `frames` interleaved float stereo frames into out;
  * the rest is zero-filled. Returns the frames that came from the ring. */
 int gc_audio_render(float* out, int frames);

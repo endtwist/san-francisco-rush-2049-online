@@ -620,6 +620,31 @@ void heap_read(const void *place, u8 *dst, u32 n)
     memcpy(dst, h->arena + pos, n);
 }
 
+void heap_read_view(const void *place, u8 *dst, u32 n)
+{
+    u32 pos;
+    Heap *h = place_checked(place, n, &pos, "heap_read_view: not bytes of a heap");
+    u8 *tmp = NULL;
+    u32 tmp_size = 0;
+    memcpy(dst, h->arena + pos, n);
+    for (unsigned i = 0; i < nrecords; i++) {   /* each active record over the range: its arena bytes as a flush would leave them */
+        HeapRecordEntry *r = &recs[i]->r;
+        if (!r->active || !overlaps(r, h, pos, n)) continue;
+        u32 rn = r->bytes ? r->bytes : 1;
+        u32 encoded = r->count > 1 ? r->count * r->stride : layout_structs[r->sid].n64_size;   /* what records_encode writes */
+        if (encoded > rn) rn = encoded;                                                       /* a flush writes all of it */
+        if (r->pos + rn > heap_end_pos(h)) rn = heap_end_pos(h) - r->pos;
+        u32 need = (encoded > rn ? encoded : rn) + 8;
+        if (tmp_size < need) { tmp_size = need; tmp = realloc(tmp, tmp_size); if (!tmp) pp_fault("heap_read_view: out of host memory", need); }
+        memset(tmp, 0, need);
+        memcpy(tmp, h->arena + r->pos, rn);
+        records_encode(r->sid, r->host, r->count, r->stride, h->origin + r->pos, tmp);
+        u32 lo = r->pos > pos ? r->pos : pos, hi = r->pos + rn < pos + n ? r->pos + rn : pos + n;
+        if (lo < hi) memcpy(dst + (lo - pos), tmp + (lo - r->pos), hi - lo);
+    }
+    free(tmp);
+}
+
 void heap_write(void *place, const u8 *src, u32 n)
 {
     u32 pos;

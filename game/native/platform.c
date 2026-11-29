@@ -858,18 +858,24 @@ int kernel_fiber_stacks(KernelStackRange *out, int max)
     int n = 0;
     for (int i = 0; i < g_host_pool_used; i++) {
         HostT *h = &g_host_pool[i];
-        if (!h->launched || !h->stack) continue;
+        if (!h->stack) continue;
         if (n < max) {
-            const unsigned char *low = (const unsigned char *)fiber_stack_low(&h->fiber);
-            if (!low || low < h->stack || low > h->stack + FIBER_STACK_BYTES) low = h->stack;
+            const unsigned char *high = h->stack + FIBER_STACK_BYTES, *low = high;
+            if (h->launched) {
+                low = (const unsigned char *)fiber_stack_low(&h->fiber);
+                if (!low || low < h->stack || low > high) low = h->stack;   /* unknown: all of it */
+            }
+            out[n].base = h->stack;
             out[n].low = low;
-            out[n].high = h->stack + FIBER_STACK_BYTES;
+            out[n].high = high;
         }
         n++;
     }
     return n;
 }
+void kernel_host_region(const void **p, size_t *n) { *p = &g_main_host; *n = sizeof g_main_host; }
 #else
+void kernel_host_region(const void **p, size_t *n) { *p = NULL; *n = 0; }
 void kernel_host_yield(void) {}
 int kernel_host_resume(void) { return -1; }
 int kernel_host_waiting(void) { return 0; }

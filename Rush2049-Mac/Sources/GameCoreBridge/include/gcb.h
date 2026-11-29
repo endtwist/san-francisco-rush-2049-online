@@ -148,6 +148,11 @@ typedef struct {
  * SELECT MODE, SELECT TRACK, car select) up to the race load of this venue (0-5 TRACK 1-6, 6-13 BATTLE 1-8, 14-17 STUNT 1-4, 18 OBSTACLE 1)
  * and car (0-12); after the last press the host pads are read. */
 void gcb_boot_quickstart(int venue, int car);
+/* the same with 1 or 2 players (battle is always 2; two players: PLAYERS = 2, pad 2 picks the same car and confirms first) */
+void gcb_boot_quickstart_players(int venue, int car, int players);
+int  gcb_boot_quickstart_end_field(void);   /* the field after the quick start's last press (-1 before the presses are built, field 400) */
+/* the match's random seed: written into the game's generator at the first pad read after the quick start (the same field on every peer) */
+void gcb_set_match_seed(uint32_t seed);
 int  gcb_boot_start(const char *resources_dir);
 int  gcb_booted(void);
 long gcb_boot_tick(void);
@@ -155,6 +160,18 @@ long gcb_boot_tick(void);
  * RUSH_FIXEDSTEP, RUSH_AUTOPILOT) grants a field only once the game has run the previous one, so frame N is field N */
 int gcb_boot_wait_field(long field, int ms);
 void gcb_boot_info(GcbBootInfo *out);
+
+/* ---- rollback (plans/online.md "Rollback in the game"; the view section of gcb.c) ----
+ * While re-simulating, no frame is recorded for the renderer and no audio task is mixed (the game's own display-list build and audio
+ * command lists still run). The view scope hooks run around every allocation of the view side (the program heap's view zone in the
+ * rollback builds). gcb_view_regions lists the statics of the view side, which snapshots leave out; returns the count (may exceed max). */
+typedef struct { const void *p; size_t n; } GcbRegion;
+typedef struct { long frames_recorded, frames_skipped, audio_mixed, audio_skipped; } GcbViewCounts;
+void gcb_set_resimulating(int on);
+int  gcb_resimulating(void);
+void gcb_set_view_scope(void (*enter)(void), void (*leave)(void));
+int  gcb_view_regions(GcbRegion *out, int max);
+void gcb_view_counts(GcbViewCounts *out);
 /* Optional extra, NOT original behaviour (off by default; ):
  * "Show EXIT GAME" enables the MAIN MENU's hidden row 9 (enable-table byte
  * 0x803B65E4+9 = 1 in every load of the front-end image) and reports the game's

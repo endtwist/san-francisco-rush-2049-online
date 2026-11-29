@@ -116,10 +116,14 @@ int kernel_halted(void);                    /* 1 once kernel_halt ran */
 void kernel_host_yield(void);
 int kernel_host_resume(void);
 int kernel_host_waiting(void);              /* 1 while a game thread waits in kernel_host_yield */
-/* the used part of every launched fiber's stack, [low, high): what a snapshot of the suspended machine holds besides the program's
- * data (fiber mode; the threaded build answers 0). Returns the count, which may exceed max. */
-typedef struct KernelStackRange { const void *low, *high; } KernelStackRange;
+/* every fiber stack, [base, high), and the part of it the suspended fiber still uses, [low, high) (low == high: the thread is not running
+ * and the whole stack is dead): what a snapshot of the suspended machine needs of the stacks (fiber mode; the threaded build answers 0).
+ * Returns the count, which may exceed max. */
+typedef struct KernelStackRange { const void *base, *low, *high; } KernelStackRange;
 int kernel_fiber_stacks(KernelStackRange *out, int max);
+/* the host's own context record (fiber mode: where the host's stack pointer is saved while the machine runs): host state, not machine
+ * state, so a snapshot leaves it out (the threaded build: an empty region) */
+void kernel_host_region(const void **p, size_t *n);
 int kernel_thread_count(void);                     /* the threads created so far */
 void kernel_dump(FILE *f);                  /* every thread: state, the queue it waits on */
 const char *kernel_thread_name(const OSThread *t); /* "T<id>(pri <priority>)", "boot" for NULL */

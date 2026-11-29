@@ -361,3 +361,12 @@ int gc_mixer_render_task(GcMixer* m, const AudioBlock* blocks, u32 nblocks, floa
         n += gc_mixer_render_block(m, &blocks[b], out + 2 * n, cap - n);
     return n;
 }
+
+/* the mixer's own statics (the resampler's table, built on first use, and the per-voice scratch): per-machine view state, which rollback
+ * snapshots leave out (audio_out.c gc_audio_view_regions) */
+void gc_mixer_view_regions(void (*region)(void* user, const void* p, size_t n), void* user)
+{
+    region(user, g_sinc, sizeof g_sinc);
+    region(user, &g_sinc_ready, sizeof g_sinc_ready);
+    region(user, &g_src, sizeof g_src);
+}

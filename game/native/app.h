@@ -59,6 +59,7 @@ void app_road_clear_caches(void);
 float app_race_time(void);
 int app_laps_to_win(void);
 void app_set_laps_to_win(int n);
+void app_set_random_seed(uint32_t state);   /* the game's generator (seed.state, game/math/rand.c): the online match seed */
 int app_num_checkpoints(void);
 void app_checkpoint(int i, float p[3]);
 int app_car_body(int slot);                      /* the car model of a player slot */
