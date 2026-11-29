@@ -6,6 +6,7 @@
 #include "core.h"
 #include "native/layout.h"
 #include "native/app.h"  /* the race and car state as plain values */
+#include "race/race_seats.h"   /* seat_match: the online version's 16 seats */
 #include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
 #include "render/rdl.h"
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
@@ -85,7 +86,7 @@ long gcb_ai_skipped(void) { return g_ai_skipped; }
 static void car_update_guard(s32 slot, void (*update)(s32 slot))
 {
     int i = (int)slot;
-    if (i < 0 || i >= 8) { update(slot); return; }
+    if (i < 0 || i >= RACE_SEATS) { update(slot); return; }
     if (!g_ai_enabled && app_car_kind(i) != 2) { g_ai_skipped++; return; }
     static u8 save[APP_CAR_STATE_MAX];
     app_car_state_save(i, save);
@@ -458,6 +459,14 @@ static uint32_t g_match_seed;
 void gcb_set_match_seed(uint32_t seed) { g_match_seed = seed; g_match_seed_set = 1; g_match_seed_applied = 0; }
 static int g_match_laps;   /* the match's laps (0: the game's own), written with the seed */
 void gcb_set_match_laps(int laps) { g_match_laps = laps; }
+/* the 16-seat match (race/race_seats.h seat_match): cars in the race, human seats (local or remote), views on this machine; set before
+ * the race loads (0: the original's rules) */
+void gcb_set_seat_match(int cars, int humans, int local)
+{
+    seat_match.cars = cars;
+    seat_match.humans = humans;
+    seat_match.local = local;
+}
 static int g_qs_on;
 typedef struct { u32 f0, f1; u16 b; int pad; } SaPress;
 #define SA_MAXP 512

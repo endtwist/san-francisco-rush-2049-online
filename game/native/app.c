@@ -10,7 +10,7 @@
 #include "native/app.h"
 #include "native/gfx3d.h"
 
-#define BRIDGE_MAX_CARS 8
+#define BRIDGE_MAX_CARS CAR_COUNT   /* every car of a race: 6 in the original, up to 16 in a 16-seat match */
 
 _Static_assert(sizeof(Car) + sizeof(CarData) <= APP_CAR_STATE_MAX, "APP_CAR_STATE_MAX holds a car and its race record");
 #define CP_COUNT ((s32)(sizeof checkpoints / sizeof checkpoints[0]))
@@ -31,7 +31,7 @@ int app_player_car(void)
 
 int app_player_car_of(int player)
 {
-    return player >= 0 && player < 4 ? players[player].car_slot : -1;
+    return player >= 0 && player < (int)(sizeof players / sizeof players[0]) ? players[player].car_slot : -1;
 }
 
 void app_car(int i, AppCar *o)

@@ -159,6 +159,9 @@ int  gcb_boot_quickstart_end_field(void);   /* the field after the quick start's
 /* the match's random seed: written into the game's generator at the first pad read after the quick start (the same field on every peer) */
 void gcb_set_match_seed(uint32_t seed);
 void gcb_set_match_laps(int laps);   /* the match's laps, written at the same field as the seed (0: the game's own setting) */
+/* the 16-seat match (lane seats16, game/race/race_seats.h): cars in the race, human seats (local or remote: a remote human's pad is port
+ * = its player index, 4..15 the seat pads), views on this machine; before the race loads (0, 0, 0: the original's rules) */
+void gcb_set_seat_match(int cars, int humans, int local);
 int  gcb_boot_start(const char *resources_dir);
 int  gcb_booted(void);
 long gcb_boot_tick(void);
@@ -218,6 +221,7 @@ typedef struct {
     int32_t start_after;                      /* fields after the quick start's last press before tick 0 (60) */
     int32_t hash_interval;                    /* 30 */
     int32_t laps;                             /* a race's laps (0: the game's own setting) */
+    int32_t cars, humans, local_views;        /* the 16-seat match (gcb_set_seat_match; all 0: the quick start's players only) */
     int32_t seat_port[GCB_MATCH_SEATS];       /* 1 + the controller port of seat s; 0: none (all 0: seat s plays on port s) */
 } GcbMatchConfig;
 int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1 */

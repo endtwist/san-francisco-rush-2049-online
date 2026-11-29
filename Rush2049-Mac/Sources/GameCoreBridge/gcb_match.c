@@ -47,6 +47,7 @@ int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, con
     if (g_host.config.hash_interval <= 0) g_host.config.hash_interval = 30;
     for (int port = 0; port < 4; port++) gcb_pak_set(port, 0, NULL);   /* no accessory: nothing of a local Controller Pak enters the match */
     if (gcb_resources_init(resources_dir) < 0) return -1;
+    if (config->cars > 0) gcb_set_seat_match(config->cars, config->humans, config->local_views);
     gcb_boot_quickstart_players(config->venue, config->car, config->players);
     gcb_set_match_seed(config->seed);
     gcb_set_match_laps(config->laps);
@@ -95,7 +96,7 @@ static void seat_pad(int seat, int port, uint32_t packed)
     if (g_seat_mode[seat] == SEAT_PARKED) { buttons = 0; x = 0; y = 0; }
     else if (g_seat_mode[seat] == SEAT_DRONE) {
         buttons = PAD_A;
-        x = gcb_autopilot_stick_car(app_player_car_of(port), DRONE_LOOKAHEAD);
+        x = gcb_autopilot_stick_car(gcb_player_car_of(port), DRONE_LOOKAHEAD);
         y = 0;
     }
     gcb_set_pad(port, buttons, x, y);
@@ -107,7 +108,7 @@ int gcb_match_advance(const GcbTickInputs *ti)
     for (int i = 0; i < ti->nevents && i < GCB_MATCH_SEATS; i++) apply_event(&ti->events[i]);
     for (int s = 0; s < ti->seat_count && s < GCB_MATCH_SEATS; s++) {
         int port = seat_port_of(s);
-        if (port >= 0 && port < 4) seat_pad(s, port, ti->inputs[s]);   /* controller ports 0..3 (16 seats: lane seats16's ports) */
+        if (port >= 0 && port < GCB_MATCH_SEATS) seat_pad(s, port, ti->inputs[s]);   /* ports 0..3 the controllers, 4..15 the seat pads */
     }
     int resim = ti->tick <= g_host.highest;
     gcb_set_resimulating(resim);
