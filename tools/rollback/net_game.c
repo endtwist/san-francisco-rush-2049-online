@@ -212,6 +212,9 @@ int main(int argc, char **argv)
     ProgramZoneInfo zone;
     program_heap_zone_info(PROGRAM_ZONE_SIM, &zone);
     fprintf(out, "ready start_field=%ld zone=%p image=%p\n", gcb_match_start_field(), (void *)zone.base, (void *)&G);
+    /* debugging: NET_GAME_PAGE_LOG=PREFIX writes each hashed tick's per-page hashes, its latest step, to PREFIX.<view seat>.<tick>
+     * (rb_snapshot.h machine_sim_page_hashes; tools compare two peers') */
+    const char *page_prefix = getenv("NET_GAME_PAGE_LOG");
     char line[4096];
     while (fgets(line, sizeof line, in)) {
         char cmd[16];
@@ -224,6 +227,17 @@ int main(int argc, char **argv)
             if (parse_step(rest, &ti) != 0) { fprintf(out, "error bad step\n"); continue; }
             double t0 = now_ms();
             if (gcb_match_advance(&ti) != 0) { fprintf(out, "error step %d after %ld\n", ti.tick, gcb_match_simulated_tick()); continue; }
+            if (page_prefix && ti.tick % hash_interval == 0) {   /* NET_GAME_PAGE_LOG=PREFIX: the latest step of each hashed tick */
+                char path[1100];
+                snprintf(path, sizeof path, "%s.%d.%d", page_prefix, view_seat, ti.tick);
+                FILE *f = fopen(path, "wb");
+                if (f) { machine_sim_page_hashes(f, ti.tick); fclose(f); }
+            }
+            if (page_prefix && getenv("NET_GAME_DUMP_TICK") && ti.tick == atoi(getenv("NET_GAME_DUMP_TICK"))) {
+                char path[1100];   /* NET_GAME_DUMP_TICK=T: the hashed bytes after the latest step of tick T, to PREFIX.<view seat>.dump */
+                snprintf(path, sizeof path, "%s.%d.dump", page_prefix, view_seat);
+                machine_sim_dump(path);
+            }
             double dt = now_ms() - t0;
             if (ti.tick <= G->highest) { G->resim_ms += dt; G->resimulated++; } else { G->tick_ms += dt; G->ticks++; G->highest = ti.tick; }
             fprintf(out, "ok %d\n", ti.tick);

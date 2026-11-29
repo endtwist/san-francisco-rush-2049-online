@@ -20,7 +20,7 @@ typedef struct Range { uint8_t *p; size_t n; } Range;
 #define MAX_RANGES 4096
 #define MAX_VIEW_REGIONS 256
 #define MAX_STACKS 64
-#define MAX_VIEW_STATE_REGIONS 1024
+#define MAX_VIEW_STATE_REGIONS 4096
 
 /* this module's record: outside the zones and the data sections (mmap), so a restore never rewrites it */
 typedef struct SnapshotLayout {
@@ -30,6 +30,7 @@ typedef struct SnapshotLayout {
     size_t statics_bytes, view_bytes;
     Range scratch[MAX_RANGES];              /* the zone pieces of a size count or a hash */
     Range hashed[MAX_RANGES];               /* the pieces a hash covers (hashed_ranges) */
+    uint64_t (*pages)[2];                   /* machine_sim_page_hashes' buffer (debugging), made on first use */
 } SnapshotLayout;
 static SnapshotLayout *layout;              /* set once by machine_snapshot_setup, constant afterwards */
 
@@ -342,4 +343,32 @@ int machine_sim_dump(const char *path)
     }
     fclose(f);
     return 0;
+}
+
+/* debugging: the hash of each 4 KB page of the bytes the sim hash covers, after `tick`, written to `f` as "tick, count, then count
+ * (page address, hash) pairs" (net_game NET_GAME_PAGE_LOG): two peers' files compared name the pages where they first differ */
+void machine_sim_page_hashes(FILE *f, long tick)
+{
+    if (!layout) machine_snapshot_setup();
+    int n = hashed_ranges();
+    if (!layout->pages) layout->pages = map_bytes((size_t)(1u << 16) * sizeof *layout->pages);   /* outside the statics the hash covers */
+    uint64_t (*pages)[2] = layout->pages;
+    uint64_t count = 0;
+    for (int i = 0; i < n; i++) {
+        const uint8_t *p = layout->hashed[i].p, *end = p + layout->hashed[i].n;
+        while (p < end && count < (1u << 16)) {
+            const uint8_t *page_end = (const uint8_t *)(((uintptr_t)p | 4095u) + 1);
+            if (page_end > end) page_end = end;
+            Hasher x = { { 0x9E3779B97F4A7C15ull, 0, 0, 0 }, 0 };
+            hash_bytes(&x, p, (size_t)(page_end - p));
+            uint64_t page = (uint64_t)((uintptr_t)p & ~(uintptr_t)4095u);
+            if (count > 0 && pages[count - 1][0] == page) pages[count - 1][1] = pages[count - 1][1] * 31u + x.h[0];
+            else { pages[count][0] = page; pages[count][1] = x.h[0]; count++; }
+            p = page_end;
+        }
+    }
+    int64_t head[2] = { tick, (int64_t)count };
+    fwrite(head, sizeof head, 1, f);
+    fwrite(pages, sizeof *pages, count, f);
+    fflush(f);
 }
