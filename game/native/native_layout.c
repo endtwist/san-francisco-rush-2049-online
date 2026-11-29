@@ -255,7 +255,7 @@ sfx_enable_t sfx_enable;
 s8 sfx_ready[16];
 s8 car_sound_skip_next[16];
 s32 track_song_table[19];
-f32 horn_last_time[4];
+f32 horn_last_time[16];
 u8 *song_name_strings[131];
 snd_manager_t snd_manager;
 u32 cur_song;
@@ -474,7 +474,7 @@ s8 pause_pad_present;
 s8 pause_menu_flip;
 u8 blit_color_shown[4];
 seed_t seed;
-f32 arena_last_placed[4];
+f32 arena_last_placed[16];
 const s16 *debug_spawn_list_addr[12];
 s16 debug_spawn_list_len[12];
 name_entry_charset_t name_entry_charset;
@@ -984,46 +984,46 @@ scenery_off_t scenery_off;
 PadStick pad_sticks[16];
 CarWheelLayer car_wheel_layers[16];
 ViewRecord *viewport_ptr;
-layers_t layers[4];
+layers_t layers[16];
 s8 cheat_resurrect_in_place;
 s16 map_max;
 track_bounds_t track_bounds;
 map_z_bounds_t map_z_bounds;
 stunt_rules_t stunt_rules;
-s32 bog_sound_handle[4];
+s32 bog_sound_handle[16];
 s8 cheat_tire_scaling;
 s16 map_min;
 s16 map_min_z;
 s32 stunt_toggle;
-s32 horn_handle[4];
+s32 horn_handle[16];
 u16 map_net;
 road_header_extra_t road_header_extra;
 RoutePtsBlock *route_pts;
 road_graph_t road_graph;
 GhostHeader *ghost_save_header;
-ImpactPoint impact_points[20];
+ImpactPoint impact_points[80];
 s16 *track_vertex_table;
 ProfileRef ghost_race_profile_refs[4];
 mirror_b_t mirror_b;
-s16 impact_scrape_state[4];
+s16 impact_scrape_state[16];
 u8 loaded_language;
 ProfileSlot ghost_race_profile_slots[4];
 s32 stunt_count_limit;
-s32 impact_snd_handle[4];
+s32 impact_snd_handle[16];
 s32 lang_res_slot;
 PakEntrySlot ghost_race_entry_slots[4];
 battle_rules_t battle_rules;
-impact_scrape_timers_t impact_scrape_timers[4];
+impact_scrape_timers_t impact_scrape_timers[16];
 s32 results_screen_mode;
 PakEntry ghost_race_entries[4];
 lang_t lang;
-f32 impact_hit_time[4];
+f32 impact_hit_time[16];
 input_buffer_t input_buffer[200];
 ui_sprites_t ui_sprites[200];
 NameEntrySource name_entry_source[4];
 GhostHandle ghost_race_header_cells[4];
 battle_kill_rules_t battle_kill_rules;
-f32 impact_kind_time[4];
+f32 impact_kind_time[16];
 results_records_t results_records;
 GhostHeader ghost_race_headers[4];
 s8 over2;
@@ -1481,8 +1481,8 @@ Particle particles[50];
 TrailPool trail_pool;
 TrailSeg trail_segs[150];
 battle_ovl_hud_marker_state_t battle_ovl_hud_marker_state[16];
-BattleLock battle_lock[4];
-BattleHud battle_hud[4];
+BattleLock battle_lock[16];
+BattleHud battle_hud[16];
 ScorchRing scorch_ring;
 PickTab pick_tab;
 s16 team_frame[5];
@@ -61922,7 +61922,7 @@ const LayoutRoot layout_roots[] = {
     { "sfx_ready", (void *)sfx_ready, 0x8010FFC4u, 8, 1, 1, -1, 0, 1, 16 },
     { "car_sound_skip_next", (void *)car_sound_skip_next, 0x8010FFCCu, 8, 1, 1, -1, 0, 1, 16 },
     { "track_song_table", (void *)track_song_table, 0x8010FFD4u, 19, 4, 4, -1, 4, 4 },
-    { "horn_last_time", (void *)horn_last_time, 0x80110020u, 4, 4, 4, -1, 8, 4 },
+    { "horn_last_time", (void *)horn_last_time, 0x80110020u, 4, 4, 4, -1, 8, 4, 16 },
     { "song_name_strings", (void *)song_name_strings, 0x80110030u, 131, 4, sizeof(void *), -1, 10, 4 },
     { "snd_manager", (void *)&snd_manager, 0x8011023Cu, 1, 73, sizeof(snd_manager_t), 64, 0, 0 },
     { "cur_song", (void *)&cur_song, 0x80110240u, 1, 4, 4, -1, 5, 4 },
@@ -62141,7 +62141,7 @@ const LayoutRoot layout_roots[] = {
     { "pause_menu_flip", (void *)&pause_menu_flip, 0x80117354u, 1, 1, 1, -1, 0, 1 },
     { "blit_color_shown", (void *)blit_color_shown, 0x80117358u, 4, 1, 1, -1, 1, 1 },
     { "seed", (void *)&seed, 0x8011735Cu, 1, 8, sizeof(seed_t), 160, 0, 0 },
-    { "arena_last_placed", (void *)arena_last_placed, 0x80117360u, 4, 4, 4, -1, 8, 4 },
+    { "arena_last_placed", (void *)arena_last_placed, 0x80117360u, 4, 4, 4, -1, 8, 4, 16 },
     { "debug_spawn_entries", (void *)debug_spawn_entries, 0x80117370u, 52, 2, 2, -1, 2, 2 },
     { "debug_spawn_list_addr", (void *)debug_spawn_list_addr, 0x801173D8u, 12, 4, sizeof(void *), -1, 10, 4 },
     { "debug_spawn_list_len", (void *)debug_spawn_list_len, 0x80117408u, 12, 2, 2, -1, 2, 2 },
@@ -62673,46 +62673,46 @@ const LayoutRoot layout_roots[] = {
     { "pad_sticks", (void *)pad_sticks, 0x80140620u, 4, 8, sizeof(PadStick), 591, 0, 0, 16 },
     { "car_wheel_layers", (void *)car_wheel_layers, 0x80140640u, 6, 20, sizeof(CarWheelLayer), 255, 0, 0, 16 },
     { "viewport_ptr", (void *)&viewport_ptr, 0x801406B8u, 1, 4, sizeof(void *), -1, 10, 4 },
-    { "layers", (void *)layers, 0x801406C0u, 4, 60, sizeof(layers_t), 256, 0, 0 },
+    { "layers", (void *)layers, 0x801406C0u, 4, 60, sizeof(layers_t), 256, 0, 0, 16 },
     { "cheat_resurrect_in_place", (void *)&cheat_resurrect_in_place, 0x801407B0u, 1, 1, 1, -1, 0, 1 },
     { "map_max", (void *)&map_max, 0x801407B4u, 1, 2, 2, -1, 2, 2 },
     { "track_bounds", (void *)&track_bounds, 0x801407B6u, 1, 34, sizeof(track_bounds_t), 257, 0, 0 },
     { "map_z_bounds", (void *)&map_z_bounds, 0x801407B8u, 1, 8076, sizeof(map_z_bounds_t), 258, 0, 0 },
     { "stunt_rules", (void *)&stunt_rules, 0x801407BCu, 1, 584, sizeof(stunt_rules_t), 263, 0, 0 },
-    { "bog_sound_handle", (void *)bog_sound_handle, 0x801407C0u, 4, 4, 4, -1, 4, 4 },
+    { "bog_sound_handle", (void *)bog_sound_handle, 0x801407C0u, 4, 4, 4, -1, 4, 4, 16 },
     { "cheat_tire_scaling", (void *)&cheat_tire_scaling, 0x801407D0u, 1, 1, 1, -1, 0, 1 },
     { "map_min", (void *)&map_min, 0x801407D4u, 1, 2, 2, -1, 2, 2 },
     { "map_min_z", (void *)&map_min_z, 0x801407D8u, 1, 2, 2, -1, 2, 2 },
     { "stunt_toggle", (void *)&stunt_toggle, 0x801407DCu, 1, 4, 4, -1, 4, 4 },
-    { "horn_handle", (void *)horn_handle, 0x801407E0u, 4, 4, 4, -1, 4, 4 },
+    { "horn_handle", (void *)horn_handle, 0x801407E0u, 4, 4, 4, -1, 4, 4, 16 },
     { "map_net", (void *)&map_net, 0x801407F0u, 1, 2, 2, -1, 3, 2 },
     { "road_header_extra", (void *)&road_header_extra, 0x801407F2u, 1, 10, sizeof(road_header_extra_t), 811, 0, 0 },
     { "route_pts", (void *)&route_pts, 0x801407F4u, 1, 4, sizeof(void *), -1, 10, 4 },
     { "road_graph", (void *)&road_graph, 0x801407F8u, 1, 8, sizeof(road_graph_t), 264, 0, 0 },
     { "ghost_save_header", (void *)&ghost_save_header, 0x80140800u, 1, 4, sizeof(void *), -1, 10, 4 },
-    { "impact_points", (void *)impact_points, 0x80140808u, 20, 24, sizeof(ImpactPoint), 549, 0, 0 },
+    { "impact_points", (void *)impact_points, 0x80140808u, 20, 24, sizeof(ImpactPoint), 549, 0, 0, 80 },
     { "track_vertex_table", (void *)&track_vertex_table, 0x801409E8u, 1, 4, sizeof(void *), -1, 10, 4 },
     { "ghost_race_profile_refs", (void *)ghost_race_profile_refs, 0x801409F0u, 4, 4, sizeof(ProfileRef), 581, 0, 0 },
     { "mirror_b", (void *)&mirror_b, 0x80140A04u, 1, 6, sizeof(mirror_b_t), 265, 0, 0 },
-    { "impact_scrape_state", (void *)impact_scrape_state, 0x80140A08u, 4, 2, 2, -1, 2, 2 },
+    { "impact_scrape_state", (void *)impact_scrape_state, 0x80140A08u, 4, 2, 2, -1, 2, 2, 16 },
     { "loaded_language", (void *)&loaded_language, 0x80140A10u, 1, 1, 1, -1, 1, 1 },
     { "ghost_race_profile_slots", (void *)ghost_race_profile_slots, 0x80140A18u, 4, 48, sizeof(ProfileSlot), 579, 0, 0 },
     { "stunt_count_limit", (void *)&stunt_count_limit, 0x80140AD8u, 1, 4, 4, -1, 4, 4 },
-    { "impact_snd_handle", (void *)impact_snd_handle, 0x80140AE0u, 4, 4, 4, -1, 4, 4 },
+    { "impact_snd_handle", (void *)impact_snd_handle, 0x80140AE0u, 4, 4, 4, -1, 4, 4, 16 },
     { "lang_res_slot", (void *)&lang_res_slot, 0x80140AF0u, 1, 4, 4, -1, 4, 4 },
     { "ghost_race_entry_slots", (void *)ghost_race_entry_slots, 0x80140AF8u, 4, 4, sizeof(PakEntrySlot), 575, 0, 0 },
     { "battle_rules", (void *)&battle_rules, 0x80140B08u, 1, 6652, sizeof(battle_rules_t), 267, 0, 0 },
-    { "impact_scrape_timers", (void *)impact_scrape_timers, 0x80140B10u, 4, 4, sizeof(impact_scrape_timers_t), 269, 0, 0 },
+    { "impact_scrape_timers", (void *)impact_scrape_timers, 0x80140B10u, 4, 4, sizeof(impact_scrape_timers_t), 269, 0, 0, 16 },
     { "results_screen_mode", (void *)&results_screen_mode, 0x80140B20u, 1, 4, 4, -1, 4, 4 },
     { "ghost_race_entries", (void *)ghost_race_entries, 0x80140B28u, 4, 44, sizeof(PakEntry), 574, 0, 0 },
     { "lang", (void *)&lang, 0x80140BDCu, 1, 8, sizeof(lang_t), 270, 0, 0 },
-    { "impact_hit_time", (void *)impact_hit_time, 0x80140BE0u, 4, 4, 4, -1, 8, 4 },
+    { "impact_hit_time", (void *)impact_hit_time, 0x80140BE0u, 4, 4, 4, -1, 8, 4, 16 },
     { "input_buffer", (void *)input_buffer, 0x80140BF0u, 200, 32, sizeof(input_buffer_t), 271, 0, 0 },
     { "ui_sprites", (void *)ui_sprites, 0x80140BF0u, 200, 32, sizeof(ui_sprites_t), 272, 0, 0 },
     { "name_entry_source", (void *)name_entry_source, 0x801424F0u, 4, 4, sizeof(NameEntrySource), 788, 0, 0 },
     { "ghost_race_header_cells", (void *)ghost_race_header_cells, 0x80142500u, 4, 4, sizeof(GhostHandle), 627, 0, 0 },
     { "battle_kill_rules", (void *)&battle_kill_rules, 0x80142510u, 1, 4, sizeof(battle_kill_rules_t), 268, 0, 0 },
-    { "impact_kind_time", (void *)impact_kind_time, 0x80142518u, 4, 4, 4, -1, 8, 4 },
+    { "impact_kind_time", (void *)impact_kind_time, 0x80142518u, 4, 4, 4, -1, 8, 4, 16 },
     { "results_records", (void *)&results_records, 0x80142528u, 1, 2, sizeof(results_records_t), 132, 0, 0 },
     { "ghost_race_headers", (void *)ghost_race_headers, 0x80142530u, 4, 88, sizeof(GhostHeader), 626, 0, 0 },
     { "over2", (void *)&over2, 0x80142690u, 1, 1, 1, -1, 0, 1 },
@@ -63773,8 +63773,8 @@ const LayoutRoot layout_roots[] = {
     { "trail_pool", (void *)&trail_pool, 0x80396B80u, 1, 24, sizeof(TrailPool), 770, 0, 0 },
     { "trail_segs", (void *)trail_segs, 0x80396B98u, 150, 28, sizeof(TrailSeg), 769, 0, 0 },
     { "battle_ovl_hud_marker_state", (void *)battle_ovl_hud_marker_state, 0x80399118u, 8, 1, sizeof(battle_ovl_hud_marker_state_t), 402, 0, 0, 16 },
-    { "battle_lock", (void *)battle_lock, 0x80399120u, 4, 268, sizeof(BattleLock), 678, 0, 0 },
-    { "battle_hud", (void *)battle_hud, 0x80399550u, 4, 328, sizeof(BattleHud), 679, 0, 0 },
+    { "battle_lock", (void *)battle_lock, 0x80399120u, 4, 268, sizeof(BattleLock), 678, 0, 0, 16 },
+    { "battle_hud", (void *)battle_hud, 0x80399550u, 4, 328, sizeof(BattleHud), 679, 0, 0, 16 },
     { "scorch_ring", (void *)&scorch_ring, 0x80399A70u, 1, 108, sizeof(ScorchRing), 682, 0, 0 },
     { "pick_tab", (void *)&pick_tab, 0x80399AE0u, 1, 20, sizeof(PickTab), 777, 0, 0 },
     { "team_frame", (void *)team_frame, 0x80399AF8u, 5, 2, 2, -1, 2, 2 },

@@ -32,7 +32,10 @@ void race_slot_configs_assign(void)
     s32 prior;
     u8 next = 0;
 
-    s32 limit = race_car_limit();   /* 6, or the cars of the host's match (race_seats.h) */
+    s32 limit;
+
+    race_seat_humans_apply();   /* the humans of the host's match, local and remote (race_seats.h) */
+    limit = race_car_limit();   /* 6, or the cars of the host's match */
     s32 configs = limit > ORIGINAL_RACE_CARS ? limit : ORIGINAL_RACE_CARS;
 
     extra = seat_match.cars > 0 ? limit : extra_cars;      /* the extra-cars halfword (the two bytes after the seventh option record) */

@@ -508,6 +508,10 @@ static void seat_pads_read(void)
         int bit;
 
         record->connected = (u8)(boot_os_seat_pad(port, &buttons, &x, &y) != 0);
+        if (pad_calib[port].x == 0) {   /* a seat pad connected from its first read: the stick range a disconnected pad starts with (pad_process) */
+            pad_calib[port].x = 70;
+            pad_calib[port].y = 70;
+        }
         if (record->connected == 0) {
             buttons = 0;
             x = 0;

@@ -195,7 +195,7 @@ s32 pp_race_prepare_step(s32 arg0, s32 arg1)
     if ((gstate & DEMO) == 0) {
         FIELD_OF_VIEW = 90.0f;
         viewport_fullscreen_set();
-        nplayers = (game_mode == 2) ? 1 : num_humans;
+        nplayers = (game_mode == 2) ? 1 : race_local_views(num_humans);   /* the views on this machine: remote humans have none (race_seats.h) */
         split_views_setup_2p_narrow((s32)nplayers);
     }
     if (no_hud != 0) {

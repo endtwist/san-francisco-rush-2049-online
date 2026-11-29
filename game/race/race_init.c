@@ -134,7 +134,7 @@ static void init_slot(s32 i)
     rec->place = (s8)slot->start_place;
     car->kind = (s8)(slot->kind < KIND_LOCAL ? OWNER_AI : OWNER_INPUT);
     if (car->kind == OWNER_INPUT) {
-        s32 pad = pad_kind(i);
+        s32 pad = pad_kind(race_seat_setup_player(i));   /* a remote human past the four: player 0's (race_seats.h) */
 
         rec->pl_input = &ARRAY_AT(players, i);
         if (pad == PAD_KIND_A) {
@@ -146,7 +146,7 @@ static void init_slot(s32 i)
         }
     }
     if (rec->pl_input != NULL) {
-        s32 row = car->slot + 1;
+        s32 row = race_seat_setup_player(car->slot) + 1;
 
         car->car_type = slot->model;
         car->transmission_type = (s8)rec->pl_input->active;

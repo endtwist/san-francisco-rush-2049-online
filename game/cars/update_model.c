@@ -17,6 +17,7 @@
  */
 #include "native/types.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 
 
 void pp_update_model(s32 index);
@@ -78,6 +79,8 @@ static void player_level_set(Car *car, CarData *rec, PlayerRec *pl)
         if (level < 0)
             level = 0;
     }
+    if (pl->port >= ORIGINAL_PORTS)   /* a seat pad (race_seats.h): a remote player's controller has no accessory here */
+        return;
     ARRAY_AT(paks, pl->port).request = (s8)level;
 }
 

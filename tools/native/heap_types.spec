@@ -5496,3 +5496,18 @@ rootattr split_last | seats=16
 #   the transform pool (150 in the original)
 rootattr xform_pool | seats=400
 rootattr crash_fx_alpha | seats=16
+#   battle, per player (4 in the original): the last placement time, the lock-on state, the HUD record of a player
+rootattr arena_last_placed | seats=16
+rootattr battle_lock | seats=16
+rootattr battle_hud | seats=16
+#   per human car (4 in the original; impact_points 5 a car): the impact, scrape, horn and bog sound state
+rootattr layers | seats=16
+rootattr impact_snd_handle | seats=16
+rootattr impact_scrape_timers | seats=16
+rootattr impact_scrape_state | seats=16
+rootattr impact_points | seats=80
+rootattr impact_kind_time | seats=16
+rootattr impact_hit_time | seats=16
+rootattr horn_handle | seats=16
+rootattr bog_sound_handle | seats=16
+rootattr horn_last_time | seats=16

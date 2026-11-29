@@ -36,6 +36,13 @@ s32 race_car_slots(void);
 /* the car of human slot `slot` is driven by the game's AI (seat_match.autopilot): its slot is a drone's (kind 0: the AI round-robin drives
  * it), at a human's start place, and it finishes as a human (race.c: the race ends when every human seat has finished) */
 int race_seat_autopilot(s32 slot);
+/* a match's human count (seat_match.humans) into the sim before the slots are assigned: num_humans = the match's humans, the player records of
+ * the remote humans (past the menu's players) copied from the last local one with their own port and car slot (a remote player's pad is
+ * its seat port, boot.h) */
+void race_seat_humans_apply(void);
+/* the setup row (pad kind, chosen parts: the original's tables hold the four local players) of player `player`: a remote human past the four
+ * takes player 0's until the room hands over its own */
+s32 race_seat_setup_player(s32 player);
 /* the views on this machine for h humans in the sim: seat_match.local when it is set (at most h), else h */
 s32 race_local_views(s32 humans);
 

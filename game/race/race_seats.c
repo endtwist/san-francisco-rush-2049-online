@@ -28,6 +28,26 @@ int race_seat_autopilot(s32 slot)
     return seat_match.autopilot > 0 && slot < num_humans && slot >= num_humans - seat_match.autopilot;
 }
 
+void race_seat_humans_apply(void)
+{
+    s32 humans = seat_match.humans < RACE_SEATS ? seat_match.humans : RACE_SEATS;
+    s32 p;
+
+    if (humans <= 0 || humans == num_humans)
+        return;
+    for (p = num_humans; p < humans; p++) {
+        players[p] = players[num_humans > 0 ? num_humans - 1 : 0];
+        players[p].port = (u8)p;
+        players[p].car_slot = (u8)p;
+    }
+    num_humans = (s16)humans;
+}
+
+s32 race_seat_setup_player(s32 player)
+{
+    return player < ORIGINAL_PORTS ? player : 0;
+}
+
 s32 race_local_views(s32 humans)
 {
     if (seat_match.local > 0 && seat_match.local < humans)

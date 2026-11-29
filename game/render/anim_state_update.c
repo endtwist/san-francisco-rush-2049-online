@@ -17,6 +17,7 @@
  */
 #include "native/types.h"
 #include "car_native.h"
+#include "race/race_seats.h"
 void scene_node_hide(s32 node, s32 mode, u32 views);
 void scene_node_pose_set(s16 node, const f32 *pos, const f32 *mat);
 s32 pp_visual_show_set(s32 flag, const s16 *object);
@@ -101,7 +102,7 @@ void pp_anim_state_update(CarSlot *v, s16 op)
     controller = car->view_slot;
     appearance = (s32)car->flags;
     if (m->kind == 2)
-        row = (s16)(m->slot + 1);
+        row = (s16)(race_seat_setup_player(m->slot) + 1);   /* a remote human past the four: player 0's row (race_seats.h) */
     else
         row = 0;
     config = ARRAY_AT(car_spec_table, m->car_type).spec;

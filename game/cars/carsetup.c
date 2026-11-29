@@ -14,6 +14,7 @@
  */
 #include "native/car_tire.h"
 #include "native/array_bounds.h"
+#include "race/race_seats.h"
 f32 car_mass_scale_calc(const Car *car);
 f32 tire_slip_factor_get(const Car *car);
 f32 antispin_gain_get(const Car *car);
@@ -51,7 +52,7 @@ void carsetup(Car *m)
     s32 i;
 
     if (m->kind == 2)
-        mode = m->slot + 1;
+        mode = race_seat_setup_player(m->slot) + 1;   /* a remote human past the four: player 0's row (race_seats.h) */
     else
         mode = 0;
     type = m->car_type;
