@@ -41,4 +41,8 @@ void machine_sim_sizes(MachineSimSizes *out);
 uint64_t machine_sim_hash(void);                   /* the live sim bytes without the fiber stacks */
 size_t machine_snapshot_diff(const MachineSnapshot *a, const MachineSnapshot *b, int max);   /* debugging: the differing bytes, the first runs on stderr */
 
+/* the bridge's snapshot callbacks (gcb_match_begin) over a ring of `depth` snapshots (the deepest rollback is depth - 1 ticks) */
+#include "gcb.h"
+void machine_snapshot_ring_ops(GcbSnapshotOps *ops, int depth);
+
 #endif

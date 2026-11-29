@@ -57,12 +57,20 @@ static void *payload_of(BlockHeader *b) { return (uint8_t *)b + HEADER_BYTES; }
 static BlockHeader *header_of(const void *p) { return (BlockHeader *)((uint8_t *)p - HEADER_BYTES); }
 static BlockHeader **next_link(BlockHeader *b) { return (BlockHeader **)payload_of(b); }
 
-static uint8_t *reserve(size_t bytes)
+/* PROGRAM_HEAP_FIXED_BASE (native tests): the zones at this address and the next, as in every other process of the same binary, so a
+ * raw memory hash compares across processes (with address randomisation off, tools/rollback/net_game.c) as it does across Wasm instances */
+static uint8_t *reserve(size_t bytes, int zone)
 {
 #if !defined(__EMSCRIPTEN__)
-    void *p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    void *want = NULL;
+#ifdef PROGRAM_HEAP_FIXED_BASE
+    want = (void *)(uintptr_t)(PROGRAM_HEAP_FIXED_BASE + (zone ? PROGRAM_SIM_ZONE_BYTES : 0));
+#endif
+    (void)zone;
+    void *p = mmap(want, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | (want ? MAP_FIXED : 0), -1, 0);
     return p == MAP_FAILED ? NULL : (uint8_t *)p;
 #else
+    (void)zone;
     void *p = sbrk((intptr_t)bytes);
     return p == (void *)-1 ? NULL : (uint8_t *)p;
 #endif
@@ -72,7 +80,7 @@ static void zones_init(void)
 {
     static const size_t sizes[PROGRAM_ZONES] = { PROGRAM_SIM_ZONE_BYTES, PROGRAM_VIEW_ZONE_BYTES };
     for (int z = 0; z < PROGRAM_ZONES; z++) {
-        uint8_t *base = reserve(sizes[z]);
+        uint8_t *base = reserve(sizes[z], z);
         if (!base) { fputs("program_heap: cannot reserve a zone\n", stderr); abort(); }
         ZoneRecord *r = (ZoneRecord *)base;
         memset(r, 0, sizeof *r);

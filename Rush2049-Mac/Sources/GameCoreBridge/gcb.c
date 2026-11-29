@@ -909,11 +909,12 @@ static int road_xz(int i, float *x, float *z)
     *x = (float)px; *z = (float)pz;
     return 1;
 }
-int8_t gcb_autopilot_stick(int ahead)
+int8_t gcb_autopilot_stick(int ahead) { return gcb_autopilot_stick_car(gcb_player_car(), ahead); }
+int8_t gcb_autopilot_stick_car(int car, int ahead)
 {
     int n = app_road_points();
-    if (n < 2) return 0;
-    GcbCar c; gcb_car(gcb_player_car(), &c);
+    if (n < 2 || car < 0) return 0;
+    GcbCar c; gcb_car(car, &c);
     int best = 0; float bd = 1e30f;
     for (int i = 0; i < n; i++) {
         float x, z;
@@ -949,6 +950,7 @@ int8_t gcb_autopilot_stick(int ahead)
  * The statics of the bridge's view side and of the audio output (gc_audio_view_regions): snapshots leave them out and restores keep them
  * (the view section above). */
 typedef struct { GcbRegion *out; int max, n; } RegionList;
+void gcb_match_host_region(const void **p, size_t *n);   /* gcb_match.c */
 static void region_add(void *user, const void *p, size_t n)
 {
     RegionList *l = (RegionList *)user;
@@ -968,5 +970,10 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_view_audio_skipped, sizeof g_view_audio_skipped);
     region_add(&l, &g_resimulating, sizeof g_resimulating);
     gc_audio_view_regions(region_add, &l);
+    {   /* the online match's host record (gcb_match.c) */
+        const void *p; size_t n;
+        gcb_match_host_region(&p, &n);
+        region_add(&l, p, n);
+    }
     return l.n;
 }

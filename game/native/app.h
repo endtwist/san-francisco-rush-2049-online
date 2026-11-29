@@ -38,6 +38,7 @@ void gfx_frame_bytes(uint32_t phys, uint8_t *dst, uint32_t n);
 void gfx_page_read(uint32_t phys, uint8_t *dst, uint32_t n);
 int app_num_cars(void);                          /* cars in the race, 0..8 */
 int app_player_car(void);                        /* car index of the first local player */
+int app_player_car_of(int player);               /* car index of local player `player` (0..3) */
 void app_car(int i, AppCar *o);
 /* the wreck chain of a car and its race record (the crash-test tools: crash byte, wreck state, respawn event, respawn counter, selector, clock) */
 typedef struct AppWreck {
