@@ -16,8 +16,12 @@
 
 #define RDL_MEM_PAGES (RDL_MEM_SIZE / RDL_MEM_PAGE)
 
+#define RDL_MEM_CHUNK_PAGES 64   /* pages are cut from chunks of this many: a frame's few hundred pages are a few allocations */
+
 struct RdlMemory {
     uint8_t   *page[RDL_MEM_PAGES];
+    uint8_t   *chunk[RDL_MEM_PAGES / RDL_MEM_CHUNK_PAGES + 1];
+    uint32_t   nchunks, chunk_used;   /* pages taken from the last chunk */
     RdlPageFill fill;
     void      *user;
     void      *owned_user;      /* freed with the store (image sources) */
@@ -59,7 +63,7 @@ RdlMemory *rdl_mem_from_image(const uint8_t *image, uint32_t size)
 void rdl_mem_free(RdlMemory *m)
 {
     if (!m) return;
-    for (uint32_t i = 0; i < RDL_MEM_PAGES; i++) free(m->page[i]);
+    for (uint32_t i = 0; i < m->nchunks; i++) free(m->chunk[i]);
     free(m->owned_user);
     free(m);
 }
@@ -81,8 +85,13 @@ static const uint8_t *page_of(RdlMemory *m, uint32_t phys)
     if (pn >= RDL_MEM_PAGES) return NULL;
     if (m->page[pn]) return m->page[pn];
     if (m->frozen || !m->fill) return NULL;
-    uint8_t *p = malloc(RDL_MEM_PAGE);
-    if (!p) return NULL;
+    if (!m->nchunks || m->chunk_used == RDL_MEM_CHUNK_PAGES) {
+        uint8_t *chunk = malloc((size_t)RDL_MEM_CHUNK_PAGES * RDL_MEM_PAGE);
+        if (!chunk) return NULL;
+        m->chunk[m->nchunks++] = chunk;
+        m->chunk_used = 0;
+    }
+    uint8_t *p = m->chunk[m->nchunks - 1] + (size_t)m->chunk_used++ * RDL_MEM_PAGE;
     m->fill(m->user, pn * RDL_MEM_PAGE, p);
     m->page[pn] = p;
     m->npages++;

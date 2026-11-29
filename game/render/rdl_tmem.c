@@ -279,34 +279,42 @@ static uint32_t coord(uint32_t s, uint32_t mask, int mir)
  * appearance). That input is the cache key, compared in full: a hit hands back the texels and texture key the decode would make. The
  * bytes keyed are a superset of the bytes sampled: the rows 0..max t of the tile from its TMEM address at its line pitch, each up to
  * its max s texel rounded to whole words (with the high half for 32-bit texels), and the palette entries. The texture's source address
- * and Rice CRC read the frame's memory, not TMEM, and are worked out on every use. Direct-mapped, one entry per slot. */
+ * and Rice CRC read the frame's memory, not TMEM, and are worked out on every use. Direct-mapped, one entry per slot. The entries
+ * (header, key, texels) are laid end to end in one arena allocated with the cache, and the cache starts over when the arena is full:
+ * long-lived entries never lie between the frames' short-lived allocations, so the heap does not fragment. */
 #define TEXCACHE_SLOTS 1024
+#define TEXCACHE_ARENA_BYTES ((size_t)8 << 20)
 #define TEXCACHE_KEY_MAX (64 + 4096 + 2048 + 512 + 2 * 512)
 typedef struct {
     uint64_t hash, tex_key;
     uint32_t len, errors;               /* key bytes; unsupported-format texels the decode reported (rdl_error) */
     uint16_t w, h;
-    uint8_t *rgba;
+    uint8_t *rgba;                      /* in the arena, after the key */
     uint8_t key[];
 } TexCacheEntry;
 struct RdlTexCache {
     pthread_mutex_t lock;
     TexCacheEntry *slot[TEXCACHE_SLOTS];
-    uint64_t hits, misses;
+    uint8_t *arena;
+    size_t used;
+    uint64_t hits, misses, resets;
 };
 
 RdlTexCache *rdl_tex_cache_new(void)
 {
     RdlTexCache *k = calloc(1, sizeof *k);
-    if (k) pthread_mutex_init(&k->lock, NULL);
+    if (!k) return NULL;
+    k->arena = malloc(TEXCACHE_ARENA_BYTES);
+    if (!k->arena) { free(k); return NULL; }
+    pthread_mutex_init(&k->lock, NULL);
     return k;
 }
 
 void rdl_tex_cache_free(RdlTexCache *k)
 {
     if (!k) return;
-    for (int i = 0; i < TEXCACHE_SLOTS; i++) if (k->slot[i]) { free(k->slot[i]->rgba); free(k->slot[i]); }
     pthread_mutex_destroy(&k->lock);
+    free(k->arena);
     free(k);
 }
 
@@ -314,6 +322,23 @@ void rdl_tex_cache_stats(const RdlTexCache *k, uint64_t *hits, uint64_t *misses)
 {
     *hits = k ? k->hits : 0;
     *misses = k ? k->misses : 0;
+}
+
+/* room for an entry of key_len key bytes and rgba_len texel bytes (under the lock): NULL when it would take more than a quarter of the
+ * arena; a full arena is emptied first */
+static TexCacheEntry *tex_cache_room(RdlTexCache *k, uint32_t key_len, size_t rgba_len)
+{
+    size_t need = (sizeof(TexCacheEntry) + key_len + rgba_len + 15) & ~(size_t)15;
+    if (need > TEXCACHE_ARENA_BYTES / 4) return NULL;
+    if (k->used + need > TEXCACHE_ARENA_BYTES) {
+        memset(k->slot, 0, sizeof k->slot);
+        k->used = 0;
+        k->resets++;
+    }
+    TexCacheEntry *e = (TexCacheEntry *)(k->arena + k->used);
+    k->used += need;
+    e->rgba = e->key + key_len;
+    return e;
 }
 
 /* the cache key of tile t's decode into key (TEXCACHE_KEY_MAX bytes); its length, 0 when not cacheable (more distinct loads than
@@ -528,21 +553,17 @@ int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
         uint32_t errors0 = f->stats.errors;
         if (tex_decode(c, t, tt, W, H, tw, th, mode_s, mode_t, &rgba, &key) != 0) return -1;
         if (clen) {
-            TexCacheEntry *e = malloc(sizeof *e + clen);
-            uint8_t *copy = e ? malloc((size_t)W * H * 4) : NULL;
-            if (copy) {
+            pthread_mutex_lock(&k->lock);
+            TexCacheEntry *e = tex_cache_room(k, clen, (size_t)W * H * 4);
+            if (e) {
                 memcpy(e->key, ckey, clen);
                 e->len = clen; e->hash = chash; e->tex_key = key; e->w = (uint16_t)W; e->h = (uint16_t)H;
                 e->errors = f->stats.errors - errors0;
-                memcpy(copy, rgba, (size_t)W * H * 4);
-                e->rgba = copy;
-                pthread_mutex_lock(&k->lock);
-                TexCacheEntry **slot = &k->slot[chash % TEXCACHE_SLOTS];
-                if (*slot) { free((*slot)->rgba); free(*slot); }
-                *slot = e;
+                memcpy(e->rgba, rgba, (size_t)W * H * 4);
+                k->slot[chash % TEXCACHE_SLOTS] = e;
                 k->misses++;
-                pthread_mutex_unlock(&k->lock);
-            } else free(e);
+            }
+            pthread_mutex_unlock(&k->lock);
         }
     }
     uint32_t line_b = (uint32_t)t->line * 8;
