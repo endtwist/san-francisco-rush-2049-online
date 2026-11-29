@@ -25,6 +25,10 @@ const out = args.out || '/tmp/online-e2e/run';
 const timeoutS = Number(args.timeout || 900);
 const delay = Number(args.delay ?? 40), jitter = Number(args.jitter ?? 30), loss = Number(args.loss ?? 0);
 const laps = Number(args.laps || 1);
+// --close-page I --close-at T: page I's tab closes once it reaches tick T; the host takes its seat over, and the race must still
+// finish on the other pages with equal hashes and results
+const closePage = args['close-page'] !== undefined ? Number(args['close-page']) : -1;
+const closeAt = Number(args['close-at'] || 1500);
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
@@ -232,8 +236,16 @@ try {
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', 120000)));
   say('every page is racing');
   report.beginMs = [];
+  if (closePage > 0 && closePage < pages.length) {
+    const victim = pages[closePage];
+    await waitFor(victim, `tick ${closeAt}`, (s) => s.last && s.last.ticks >= closeAt, 300000);
+    await victim.ctx.close();
+    victim.closed = true;
+    say(`page${closePage}: tab closed at tick ${closeAt}`);
+  }
+  const live = pages.filter((p) => !p.closed);
   // mid-race frames
-  await Promise.all(pages.map(async (p) => {
+  await Promise.all(live.map(async (p) => {
     await waitFor(p, 'tick 900', (s) => s.last && s.last.ticks >= 900, 300000);
     await capture(p, 'race');
   }));
@@ -260,7 +272,7 @@ try {
   // the end, then ONLINE RESULTS (a progress line every 30 s)
   const progress = setInterval(async () => {
     const lines = [];
-    for (const p of pages) {
+    for (const p of pages.filter((x) => !x.closed)) {
       const s = await state(p).catch(() => null);
       const m = s && s.last;
       lines.push(m ? `page${p.i} ${s.phase} tick ${m.ticks} canonical ${m.stats.canonicalTick} rollbacks ${m.rollbacks} frames ${m.frames} stalls ${m.stats.stalls} step ${Math.round(m.stats.stepMs)} ms (max ${Math.round(m.stats.stepMsMax)}, ${m.stats.ticksPerStepMax} ticks) draw ${Math.round(m.stats.drawMs)} ms, frames recorded ${m.stats.framesRecorded} skipped ${m.stats.framesSkipped}` : `page${p.i} ${s ? s.phase : 'gone'}`);
@@ -268,13 +280,13 @@ try {
     say(lines.join(' | '));
   }, 30000);
   try {
-    await Promise.all(pages.map((p) => waitFor(p, 'the results', (s) => s.phase === 'screens' && s.matches > 0, timeoutS * 1000)));
+    await Promise.all(live.map((p) => waitFor(p, 'the results', (s) => s.phase === 'screens' && s.matches > 0, timeoutS * 1000)));
   } finally {
     clearInterval(progress);
   }
-  await Promise.all(pages.map((p) => waitFor(p, 'ONLINE RESULTS', (s) => screenOf(s.where) === SC.RESULTS, 30000)));
+  await Promise.all(live.map((p) => waitFor(p, 'ONLINE RESULTS', (s) => screenOf(s.where) === SC.RESULTS, 30000)));
   await sleep(1500);
-  for (const p of pages) await capture(p, 'results');
+  for (const p of live) await capture(p, 'results');
   say('every page is on ONLINE RESULTS');
 } catch (e) {
   report.failures.push(String(e.message || e));
@@ -321,7 +333,7 @@ if (debugTick && pages.length > 1) {
 
 // ---- the verdict
 const logs = [];
-for (const p of pages) {
+for (const p of pages.filter((x) => !x.closed)) {
   const s = await state(p).catch(() => null);
   const mem = await p.page.evaluate(() => window.rushOnline && window.rushOnline.memory()).catch(() => null);
   const audio = await p.page.evaluate(() => window.rushAudio).catch(() => null);
@@ -335,7 +347,13 @@ try {
 } catch { /* no ps */ }
 
 const matches = logs.map((l) => l.match).filter(Boolean);
-if (matches.length !== N) report.failures.push(`${N - matches.length} page(s) have no match log`);
+const expectLogs = N - (closePage > 0 ? 1 : 0);
+if (matches.length !== expectLogs) report.failures.push(`${expectLogs - matches.length} page(s) have no match log`);
+report.closedPage = closePage > 0 ? { page: closePage, atTick: closeAt } : null;
+if (closePage > 0 && matches[0]?.results) {   // the closed page's seat: its car still in the results (the host's takeover drove it)
+  const r = matches[0].results;
+  report.closedSeatPlace = r.places.slice(0, r.count).findIndex((x) => x.seat === closePage);
+}
 const desyncs = matches.flatMap((m, i) => m.notices.filter((n) => n.includes('"desync"')).map((n) => `page${i}: ${n}`));
 if (desyncs.length) report.failures.push(`desync notices: ${desyncs.join('; ')}`);
 let compared = 0;
