@@ -66,6 +66,9 @@ int race_seat_autopilot(s32 slot)
 
 /* ---- mid-race takeover (race_seats.h) ---- */
 #define CAR_OWNER_INPUT 2    /* Car.kind of a human's car */
+#define GAME_MODE_STUNT_ARENA 4      /* game_mode values without drones */
+#define GAME_MODE_OBSTACLE_ARENA 5
+#define GAME_MODE_BATTLE_ARENA 6
 #define AI_PATHS 4
 #define GSTATE_RACE_RUNNING 0x00600000u   /* pre-GO and racing: the cars and the AI lists exist */
 
@@ -206,7 +209,9 @@ void race_seat_drones_update(void)
         if (!(change & car_bit(slot)))
             continue;
         if (seat_match.drone_request & car_bit(slot)) {
-            if (game_car[slot].pl_input != NULL && cars[slot].kind == CAR_OWNER_INPUT && cars[slot].in_game)
+            /* a race's or circuit's human car only: battle, stunt and obstacle arenas have no AI path for a drone (the host parks those seats) */
+            if (game_mode != GAME_MODE_STUNT_ARENA && game_mode != GAME_MODE_OBSTACLE_ARENA && game_mode != GAME_MODE_BATTLE_ARENA &&
+                game_car[slot].pl_input != NULL && cars[slot].kind == CAR_OWNER_INPUT && cars[slot].in_game)
                 drone_take(slot);
             else
                 seat_match.drone_request &= ~car_bit(slot);   /* not a human's car in the race: nothing to take over */
