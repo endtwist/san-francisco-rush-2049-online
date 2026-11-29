@@ -970,7 +970,18 @@ static int road_xz(int i, float *x, float *z)
 }
 int8_t gcb_autopilot_stick(int ahead) { return gcb_autopilot_stick_car(gcb_player_car(), ahead); }
 
+static int8_t autopilot_stick_car(int car, int ahead);
+/* A host query between fields reads the game's state as a view pass does (native/view_pass.h): online, a heap object with no record is read
+ * through the view's cache instead of getting a record, so what each peer asks (its own seat's pilot) never changes the simulation. */
 int8_t gcb_autopilot_stick_car(int car, int ahead)
+{
+    view_pass_enter();
+    int8_t stick = autopilot_stick_car(car, ahead);
+    view_pass_leave();
+    return stick;
+}
+
+static int8_t autopilot_stick_car(int car, int ahead)
 {
     int n = app_road_points();
     if (n < 2 || car < 0) return 0;

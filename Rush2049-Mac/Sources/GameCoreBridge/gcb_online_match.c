@@ -3,6 +3,7 @@
  * (gcb_match_results); the hand-over between the screens and the host is gcb_online_handoff.c. */
 #include "gcb.h"
 #include "gcb_online.h"
+#include "native/view_pass.h"   /* host queries read as a view pass does */
 
 #include <string.h>
 
@@ -105,7 +106,17 @@ static int row_before(const ResultRow *a, const ResultRow *b, int by_place)
     return a->key2 > b->key2;
 }
 
+static int match_results(const OnlineMatch *m, OnlineResults *out);
+/* a host query: read as a view pass reads (gcb_autopilot_stick_car), so asking for the results never changes the simulation */
 int gcb_match_results(const OnlineMatch *m, OnlineResults *out)
+{
+    view_pass_enter();
+    int n = match_results(m, out);
+    view_pass_leave();
+    return n;
+}
+
+static int match_results(const OnlineMatch *m, OnlineResults *out)
 {
     memset(out, 0, sizeof *out);
     int cars = gcb_num_cars(), n = 0;

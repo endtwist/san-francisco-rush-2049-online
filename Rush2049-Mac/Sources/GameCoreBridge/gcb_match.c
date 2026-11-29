@@ -310,7 +310,9 @@ uint32_t gcb_battle_pilot(int car)
     long now = gcb_match_simulated_tick() + 1;   /* 0: no decision yet */
     if (b->last_tick == now) return b->last_pad;
     b->last_tick = now;
+    view_pass_enter();   /* a host query: it reads the state as a view pass does, never making a record (gcb_autopilot_stick_car) */
     b->last_pad = battle_pilot_decide(b, car, me, nose, weapon);
+    view_pass_leave();
     return b->last_pad;
 }
 

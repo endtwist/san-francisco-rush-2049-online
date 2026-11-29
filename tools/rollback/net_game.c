@@ -82,7 +82,18 @@ static void reexec_without_aslr(char **argv)
 /* the 8 MB the renderer reads, page by page as the bridge's frame recording reads it (gfx_page_read: the frame blocks and vertex buffers
  * composed from the typed state); the first word is the byte-order mark rdl_dump looks for (the page source has no exception vector there) */
 #define FRAME_IMAGE_BYTES 0x800000u
+static int frame_image_write_in_view(const char *path);
+/* the frame's memory as the renderer reads it, to a file: a host query, so its buffers (the image, the record encodings gfx_page_read
+ * makes) are the view zone's; in the sim zone they would move the allocator's top and every later allocation with it */
 static int frame_image_write(const char *path)
+{
+    program_heap_view_enter();
+    int rc = frame_image_write_in_view(path);
+    program_heap_view_leave();
+    return rc;
+}
+
+static int frame_image_write_in_view(const char *path)
 {
     uint8_t *img = calloc(1, FRAME_IMAGE_BYTES);
     if (!img) return -1;
