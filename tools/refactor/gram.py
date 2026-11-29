@@ -462,8 +462,12 @@ def gate2(a, work, t0, base, head):
             shutil.rmtree(scan, ignore_errors=True)
             os.makedirs(os.path.join(scan, 'base')); os.makedirs(os.path.join(scan, 'head'))
         se = lambda side: {'GRAM_SCAN': scan, 'GRAM_SCAN_SIDE': side} if scan else None
-        ra, ea = run_session(bins[base], res, args, pa, ['--ram-hash', pa + '.h'], a.timeout, se('base'))
-        rb, eb = run_session(bins[head], res, args, pb, ['--ram-hash', pb + '.h'] + (['--native-image'] if a.native_head else []), a.timeout, se('head'))
+        head_image = ['--native-image'] if a.native_head else []
+        # --determinism: base and head are the same runner, and both runs must hash the same image. The base run used to get no
+        # --native-image: a native runner without it runs unattached and hashes nothing, so the gate compared 0 fields.
+        base_image = head_image if a.determinism else []
+        ra, ea = run_session(bins[base], res, args, pa, ['--ram-hash', pa + '.h'] + base_image, a.timeout, se('base'))
+        rb, eb = run_session(bins[head], res, args, pb, ['--ram-hash', pb + '.h'] + head_image, a.timeout, se('head'))
         scanrep = scan_report(kind, name, args, scan, pa) if scan else []
         ha, hb = read_hashes(pa + '.h'), read_hashes(pb + '.h')
         nat = ''
