@@ -14,8 +14,10 @@
  * is enabled and relabelled "ONLINE"; A on it runs the ROM's empty case
  * and the host then requests state 0x10000000 (the unused DEBUG state, which has no
  * handler); the dispatcher gets one extra branch that runs the online screens
- * for that state. Demo data only: rooms, seats and results are static tables, and there is
- * no networking yet. Host data lives in the page (unused in the front end): the
+ * for that state. What the screens show comes from a host through online_link.h (the room list, the room
+ * with its 16 seats, the match and the results) and what the player does goes back as actions; with no host
+ * the demo provider (online_demo.c) serves made-up rooms. NAME, ROOM NAME and the room code use the game's own
+ * high-score name entry; CHANGE CAR runs the game's own car select. The host's data is native statics here: the
  * UI descriptor, the pill records and the per-frame string pool.
  *
  * ROM: none (C helper)
@@ -28,6 +30,7 @@
 #include "native/array_bounds.h"
 #include "native/lang_table.h"
 #include "native/mutex_ids.h"
+#include "online_link.h"
 
 void view_frame_quads_free(void);
 void pp_view_records_reset_all(void);
@@ -236,40 +239,44 @@ static void obj_free_all(void)
     }
 }
 
-/* ---- demo data (made-up handles, no real names) ------------------------------ */
-typedef struct { const char *name; int mode, track, players, ping, status, region; } Room;   /* status 0 open 1 full 2 racing 3 private */
-enum { MD_RACE, MD_CIRCUIT, MD_BATTLE, MD_STUNT };
-static const char *const k_mode[] = { "RACE", "CIRCUIT", "BATTLE", "STUNT" };
-static const char *const k_region[] = { "US EAST", "US WEST", "EUROPE", "ASIA" };
-static const Room k_rooms[] = {
-    { "SKYLINE CLUB",  MD_RACE,    2,  9, 32, 0, 0 }, { "TURBO TINAS",  MD_CIRCUIT, 1, 16, 48, 1, 0 },
-    { "NIGHT RUN",     MD_RACE,    4, 12, 41, 2, 1 }, { "BATTLE BOX",   MD_BATTLE,  0,  6, 55, 0, 0 },
-    { "STUNT JAM",     MD_STUNT,   1,  3, 87, 0, 2 }, { "ROOKIES ONLY", MD_RACE,    0,  2, 29, 0, 0 },
-    { "MIDNIGHT 2049", MD_RACE,    5, 14, 63, 2, 1 }, { "DRIFT KINGS",  MD_CIRCUIT, 2,  7, 120, 0, 3 },
-    { "FOG RACERS",    MD_RACE,    3,  5, 38, 0, 0 }, { "WINGS UP",     MD_STUNT,   0,  8, 95, 0, 2 },
-    { "OVERDRIVE",     MD_RACE,    1, 16, 44, 1, 1 }, { "LAST LAP",     MD_BATTLE,  3, 10, 140, 2, 3 },
-    { "FRIENDS ONLY",  MD_RACE,    0,  4, 35, 3, 0 },   /* private: not listed, joined by its code */
-};
-#define ROOM_PRIVATE 12
-#define NROOMS ((int)(sizeof k_rooms / sizeof k_rooms[0]))
-static const char *const k_handles[] = { "SKYLINE", "RACER", "TURBO TINA", "NITRO NED", "ZIPPY", "APEX",
-    "VORTEX", "BLAZE", "ROSA", "DUSTY", "QUICKSAND", "MAVERICK", "PIXEL", "JETSTREAM", "COMET", "GRIDLOCK" };
-static const char *const k_names[] = { "RACER", "SKYLINE", "TURBO TINA", "NITRO NED", "APEX" };   /* NAME choices */
-static const char *const k_roomnames[] = { "RACER ROOM", "FRIDAY NIGHT", "SPEED DEMONS", "OPEN TRACK" };
+/* ---- the host's data (online_link.h) ------------------------------------------------------------------------------
+ * Every frame the screens copy the state the host published; what they show comes from it, and what the player does
+ * goes back as actions. With no host installed when the screens open, the demo provider (online_demo.c) serves them. */
+static OnlineState g_state;
+static u32 g_state_serial;
+void (*boot_online_match_start)(const OnlineMatch *match);   /* the match start of the game (NULL: wait for the host's results) */
+
+static void post(OnlineAction *a) { online_link_post(a); }
+static void post_kind(int kind, int value, int value2)
+{
+    OnlineAction a;
+    memset(&a, 0, sizeof a);
+    a.kind = kind;
+    a.value = value;
+    a.value2 = value2;
+    post(&a);
+}
 
 /* ---- screen state ---------------------------------------------------------- */
-enum { SC_ONLINE, SC_CREATE, SC_BROWSE, SC_LOBBY, SC_RESULTS };
-static int g_sc = SC_ONLINE, g_built = -1, g_snap, g_lobby_from;
+enum { SC_ONLINE, SC_CREATE, SC_BROWSE, SC_LOBBY, SC_RESULTS, SC_COUNT };
+static int g_sc = SC_ONLINE, g_built = -1, g_snap;
 static Blit *g_elem;                       /* the text layer: the blit whose draw callback is online_draw */
-static int g_sel[5];                       /* selected row per screen */
-static int g_name;                         /* NAME choice */
-/* create-room settings */
-static int g_rname, g_priv, g_maxp = 16, g_mode, g_track = 2, g_laps = 3, g_aifill = 1, g_ailevel, g_catchup = 1;
+static int g_sel[SC_COUNT];                /* selected row per screen */
+/* CREATE ROOM: the settings being edited; g_edit_room: the screen edits the room the player hosts (SAVE SETTINGS) */
+static OnlineSettings g_cs;
+static char g_cname[ONLINE_ROOM_NAME] = "RACER ROOM";
+static int g_cpriv, g_edit_room;
 /* browse */
 static int g_bsel, g_btop, g_fmode = -1, g_fregion = -1, g_bfocus, g_bfsel;
-/* lobby */
-static int g_room = -1, g_ready, g_car = 2;
-static f32 g_count;                        /* seconds since READY (demo start countdown); g_room -1: the room the player created */
+/* waiting for the host to put the player in a room (after create / join / join by code / quick match) */
+static int g_wait_room, g_wait_from;
+static int g_lobby_from = SC_ONLINE;
+/* lobby: the host's seat pick (kick / hand over host); the match countdown */
+static int g_pick, g_pick_seat;
+static char g_match_seen[ONLINE_ID_LEN];
+static u32 g_match_field;                  /* VI field the screens first saw the current match */
+static int g_match_started;
+static s32 g_results_seen;
 
 typedef struct { int kind; char label[24]; char value[24]; } Row;   /* kind 0 action, 1 label + value */
 static Row g_rows[MAXROWS];
@@ -279,19 +286,146 @@ static char g_titlebuf[32];
 
 static const char *track_name(int mode, int t, char *buf, size_t n)
 {
-    if (mode == MD_CIRCUIT) { const u8 *s = gstr(304u + (u32)(t & 3)); gcopy(buf, n, s); return buf; }   /* BEGINNER .. EXTREME */
-    if (mode == MD_BATTLE) snprintf(buf, n, "ARENA %d", t + 1);
-    else if (mode == MD_STUNT) snprintf(buf, n, "STUNT %d", t + 1);
+    if (mode == ONLINE_MODE_CIRCUIT) { const u8 *s = gstr(304u + (u32)(t & 3)); gcopy(buf, n, s); return buf; }   /* BEGINNER .. EXTREME */
+    if (mode == ONLINE_MODE_BATTLE) snprintf(buf, n, "ARENA %d", t + 1);
+    else if (mode == ONLINE_MODE_STUNT) snprintf(buf, n, "STUNT %d", t + 1);
     else snprintf(buf, n, "TRACK %d", t + 1);
     return buf;
 }
-static int track_count(int mode) { return mode == MD_RACE ? 6 : mode == MD_CIRCUIT ? 4 : mode == MD_BATTLE ? 8 : 4; }
-static int room_mode(void) { return g_room < 0 ? g_mode : k_rooms[g_room].mode; }
-static int room_track(void) { return g_room < 0 ? g_track : k_rooms[g_room].track; }
-static const char *room_name(void) { return g_room < 0 ? k_roomnames[g_rname] : k_rooms[g_room].name; }
-static int room_aifill(void) { int m = room_mode(); return (m == MD_RACE || m == MD_CIRCUIT) && (g_room < 0 ? g_aifill : 1); }
-static int room_max(void) { return g_room < 0 ? g_maxp : 16; }
-static int room_humans(void) { return g_room < 0 ? 1 : (k_rooms[g_room].players > 9 ? 9 : k_rooms[g_room].players); }
+static int mode_has_ai(int mode) { return mode == ONLINE_MODE_RACE || mode == ONLINE_MODE_CIRCUIT; }
+static const OnlineRoomState *room(void) { return &g_state.room; }
+static int you_host(void) { return g_state.room.in_room && g_state.room.you_are_host; }
+static const OnlineSeat *your_seat(void)
+{
+    int s = g_state.room.your_seat;
+    return g_state.room.in_room && s >= 0 && s < ONLINE_MAX_SEATS ? &g_state.room.seats[s] : NULL;
+}
+static int you_ready(void) { const OnlineSeat *y = your_seat(); return y != NULL && y->ready; }
+
+/* ---- the game's own name entry (frontend/GetHighScoreName.c, fe10_ptend.c hs_entry_draw) --------------------------
+ * NAME, ROOM NAME and the room code are typed on the high-score letter grid: the game's input routine moves the cursor
+ * and edits the name, its draw routine draws the grid. The screens keep the commit themselves (START, or A on END), so
+ * the name never goes into the game's name table; the entry buffers and the deadline are saved and put back. */
+void pp_GetHighScoreName(s32 player);
+void unl_recompute(void);                       /* modes/unl_recompute.c */
+void hs_entry_draw(s32 p);
+u8 pp_FilterBadChars(u8 *name);
+f32 viGetTimeToDeadline(void);
+void bv_deadline_set(f32 secs);
+enum { ENTRY_NONE, ENTRY_NAME, ENTRY_ROOM_NAME, ENTRY_CODE };
+#define ENTRY_CODE_LEN 6
+static int g_entry;
+static struct { HighName name; name_entry_t cell; s16 cursor; f32 deadline; } g_entry_saved;
+
+static void entry_open(int purpose, const char *initial)
+{
+    g_entry_saved.name = ARRAY_AT(entry_names, 0);
+    g_entry_saved.cell = ARRAY_AT(name_entry, 0);
+    g_entry_saved.cursor = ARRAY_AT(name_cursor, 0);
+    g_entry_saved.deadline = viGetTimeToDeadline();
+    bv_deadline_set(3600.0f);                  /* the game's entry ends itself at the deadline */
+    memset(ARRAY_AT(entry_names, 0).chars, 0, sizeof ARRAY_AT(entry_names, 0).chars);
+    size_t n = strlen(initial);
+    if (n > 12) n = 12;
+    memcpy(ARRAY_AT(entry_names, 0).chars, initial, n);
+    ARRAY_AT(name_cursor, 0) = (s16)n;
+    ARRAY_AT(name_entry, 0).cell = 0;
+    g_entry = purpose;
+}
+static void entry_close(void)
+{
+    ARRAY_AT(entry_names, 0) = g_entry_saved.name;
+    ARRAY_AT(name_entry, 0) = g_entry_saved.cell;
+    ARRAY_AT(name_cursor, 0) = g_entry_saved.cursor;
+    bv_deadline_set(g_entry_saved.deadline);
+    g_entry = ENTRY_NONE;
+}
+static void enter_lobby_when_seated(int from) { g_wait_room = 1; g_wait_from = from; }
+static void entry_commit(void)
+{
+    char text[16];
+    u8 filtered[16];
+    int n = 0;
+    memcpy(filtered, ARRAY_AT(entry_names, 0).chars, 13);
+    filtered[13] = 0;
+    pp_FilterBadChars(filtered);               /* the game's own name filter */
+    for (int i = 0; filtered[i] && i < 12; i++) text[n++] = (char)filtered[i];
+    while (n > 0 && text[n - 1] == ' ') n--;
+    text[n] = 0;
+    int purpose = g_entry;
+    entry_close();
+    if (n == 0) return;
+    OnlineAction a;
+    memset(&a, 0, sizeof a);
+    switch (purpose) {
+    case ENTRY_NAME:
+        a.kind = ONLINE_ACT_SET_NAME;
+        snprintf(a.text, sizeof a.text, "%s", text);
+        post(&a);
+        break;
+    case ENTRY_ROOM_NAME:
+        snprintf(g_cname, sizeof g_cname, "%s", text);
+        break;
+    case ENTRY_CODE:
+        a.kind = ONLINE_ACT_JOIN_CODE;
+        snprintf(a.text, sizeof a.text, "%s", text);
+        post(&a);
+        enter_lobby_when_seated(g_sc);
+        break;
+    }
+}
+/* one frame of the entry: the player's controller words (players[0]: START 1, A 2, B 4) */
+static void entry_input(void)
+{
+    const PlayerRec *pad = &ARRAY_AT(players, 0);
+    s16 cell = ARRAY_AT(name_entry, 0).cell, cursor = ARRAY_AT(name_cursor, 0);
+    if ((pad->edge & 1) || ((pad->edge & 2) && cell == -1)) { snd_ok(pad->edge); entry_commit(); return; }
+    if ((pad->edge & 4) && cursor == 0) { snd_ok(pad->edge); entry_close(); return; }
+    pp_GetHighScoreName(0);
+    if (g_entry == ENTRY_CODE && ARRAY_AT(name_cursor, 0) >= ENTRY_CODE_LEN) ARRAY_AT(name_entry, 0).cell = -1;   /* END, as at 12 */
+}
+
+static void screen_free(void);
+/* ---- the game's own car select (frontend/fe10_car.c, state 0x100) for CHANGE CAR ----------------------------------
+ * The screens hand the frame to the car-select state and take it back when that screen leaves: on confirm (it asks
+ * for the race, 0x40000) the chosen car and colour go to the room, on B (it asks for SELECT TRACK, 0x80) nothing
+ * changes. Either way the next state becomes the online screens again. The mode the car select reads is the room's. */
+static int g_car_select;
+static s32 g_car_saved_mode;
+static ProfileRef *g_car_saved_profile;
+static void car_change_open(void)
+{
+    screen_free();
+    g_car_saved_mode = game_mode;
+    /* the car select reads player 1's profile; the PLAYERS screen, which the online path skips, gives a player without a
+     * Controller Pak profile the port's default one (boot_players.c default_profile) */
+    g_car_saved_profile = ARRAY_AT(players, 0).profile;
+    if (g_car_saved_profile == NULL) ARRAY_AT(players, 0).profile = &ARRAY_AT(default_car, 0);
+    unl_recompute();                           /* the car list's unlocks from that profile, as the PLAYERS screen does */
+    game_mode = room()->settings.mode == ONLINE_MODE_BATTLE ? 6 : 0;   /* SELECT MODE rows: 0 single race, 6 battle */
+    g_car_select = 1;
+    pp_set_next_game_state(0x100);
+}
+/* the dispatcher's post hook, while the car select runs */
+static void car_select_watch(void)
+{
+    u32 next = (u32)gstate_next;
+    if (gstate != 0x100u || next == 0x100u) return;
+    if (next == 0x40000u) {                    /* confirmed */
+        s32 car = ARRAY_AT(car_choice, 0);
+        s32 colour = car_colour.current[array_index(car, 13, __LINE__)];
+        post_kind(ONLINE_ACT_CHANGE_CAR, car, colour);
+        fprintf(stderr, "[online] car select: car %d colour %d (field %u)\n", car, colour, boot_os_field());
+    }
+    game_mode = g_car_saved_mode;
+    ARRAY_AT(players, 0).profile = g_car_saved_profile;
+    unl_recompute();
+    g_car_select = 0;
+    if (next == 0x40000u || next == 0x80u) {   /* confirm or back: return to the online screens */
+        g_built = -1;
+        pp_set_next_game_state(0x10000000);
+    }
+}
 
 /* rows of the current screen (values recomputed every frame) */
 static void add_row(int kind, const char *label, const char *value, int on)
@@ -305,7 +439,10 @@ static void add_row(int kind, const char *label, const char *value, int on)
     g_nrows++;
 }
 static void gval(char *b, size_t n, u32 i) { gcopy(b, n, gstr(i)); }
-enum { CR_NAME, CR_VIS, CR_MAX, CR_MODE, CR_TRACK, CR_LAPS, CR_AIFILL, CR_AILEVEL, CR_CATCHUP, CR_CREATE };
+static const char *on_off(int on, char *b, size_t n) { gval(b, n, on ? 148 : 147); return b; }   /* ON / OFF */
+enum { CR_NAME, CR_VIS, CR_MAX, CR_MODE, CR_TRACK, CR_LAPS, CR_TEAMS, CR_POINTS, CR_MINUTES, CR_AIFILL, CR_AILEVEL, CR_CATCHUP, CR_CREATE };
+enum { LB_READY, LB_CAR, LB_LEAVE };
+enum { RS_NEXT, RS_CAR, RS_LEAVE };
 static void build_rows(void)
 {
     char v[32], t[32];
@@ -317,35 +454,38 @@ static void build_rows(void)
         add_row(0, "CREATE ROOM", 0, 1);
         add_row(0, "JOIN BY CODE", 0, 1);
         add_row(0, "QUICK MATCH", 0, 1);
-        add_row(1, "NAME", k_names[g_name], 1);
+        add_row(1, "NAME", g_state.player_name, 1);
         break;
     case SC_CREATE: {
-        int race = g_mode == MD_RACE || g_mode == MD_CIRCUIT;
-        g_title = "CREATE ROOM";
-        add_row(1, "ROOM NAME", k_roomnames[g_rname], 1);
-        add_row(1, "VISIBILITY", g_priv ? "PRIVATE" : "PUBLIC", 1);
-        snprintf(v, sizeof v, "%d", g_maxp); add_row(1, "MAX PLAYERS", v, 1);
-        add_row(1, "MODE", k_mode[g_mode], 1);
-        gval(t, sizeof t, 13); add_row(1, t, track_name(g_mode, g_track, v, sizeof v), 1);          /* TRACK */
-        snprintf(v, sizeof v, "%d", g_laps); gval(t, sizeof t, 15); add_row(1, t, v, g_mode == MD_RACE);   /* LAPS */
-        gval(v, sizeof v, g_aifill ? 148 : 147); add_row(1, "AI FILL", v, race);                   /* ON / OFF */
-        gval(v, sizeof v, 371u + (u32)g_ailevel); add_row(1, "AI LEVEL", v, race && g_aifill);     /* NORMAL .. EXTREME */
-        gval(v, sizeof v, g_catchup ? 148 : 147); add_row(1, "CATCH UP", v, 1);
-        add_row(0, "CREATE ROOM", 0, 1);
+        int m = g_cs.mode;
+        g_title = g_edit_room ? "ROOM SETTINGS" : "CREATE ROOM";
+        add_row(1, "ROOM NAME", g_cname, 1);
+        add_row(1, "VISIBILITY", g_cpriv ? "PRIVATE" : "PUBLIC", 1);
+        snprintf(v, sizeof v, "%d", g_cs.max_seats); add_row(1, "MAX PLAYERS", v, 1);
+        add_row(1, "MODE", online_mode_name(m), 1);
+        gval(t, sizeof t, 13); add_row(1, t, track_name(m, g_cs.track, v, sizeof v), 1);              /* TRACK */
+        snprintf(v, sizeof v, "%d", g_cs.laps); gval(t, sizeof t, 15); add_row(1, t, v, m == ONLINE_MODE_RACE);   /* LAPS */
+        add_row(1, "TEAMS", on_off(g_cs.teams, v, sizeof v), m == ONLINE_MODE_BATTLE);
+        snprintf(v, sizeof v, "%d", g_cs.points); add_row(1, "POINTS", v, m == ONLINE_MODE_BATTLE);
+        snprintf(v, sizeof v, "%d", g_cs.minutes); add_row(1, "MINUTES", v, m == ONLINE_MODE_BATTLE || m == ONLINE_MODE_STUNT);
+        add_row(1, "AI FILL", on_off(g_cs.ai_fill, v, sizeof v), mode_has_ai(m));
+        gval(v, sizeof v, 371u + (u32)g_cs.ai_level); add_row(1, "AI LEVEL", v, mode_has_ai(m) && g_cs.ai_fill);   /* NORMAL .. EXTREME */
+        add_row(1, "CATCH UP", on_off(g_cs.catch_up, v, sizeof v), 1);
+        add_row(0, g_edit_room ? "SAVE SETTINGS" : "CREATE ROOM", 0, 1);
         break; }
     case SC_BROWSE:
         g_title = "BROWSE ROOMS";
         break;
     case SC_LOBBY:
-        snprintf(g_titlebuf, sizeof g_titlebuf, "%s", room_name());
+        snprintf(g_titlebuf, sizeof g_titlebuf, "%s", room()->name);
         g_title = g_titlebuf;
         g_hrow = 1;
-        add_row(0, g_ready ? "NOT READY" : "READY", 0, 1);
+        if (you_host()) add_row(0, "START RACE", 0, 1);
+        else add_row(0, you_ready() ? "NOT READY" : "READY", 0, 1);
         add_row(0, "CHANGE CAR", 0, 1);
         add_row(0, "LEAVE ROOM", 0, 1);
         break;
     case SC_RESULTS:
-        g_title = "RACE RESULTS";
         gval(g_titlebuf, sizeof g_titlebuf, 301); g_title = g_titlebuf;                            /* RACE RESULTS */
         g_hrow = 1;
         gval(t, sizeof t, 300); add_row(0, t, 0, 1);                                               /* NEXT RACE */
@@ -404,6 +544,7 @@ static void go(int sc)
 {
     screen_free();
     g_sc = sc;
+    g_pick = 0;
 }
 
 /* ---- per-frame pill update (the OPTIONS screen's behaviour) ----------- */
@@ -445,10 +586,16 @@ static u32 edge_alpha(f32 y)
 }
 static f32 g_rowy[MAXROWS], g_rowx[MAXROWS];
 static u32 g_rowa[MAXROWS];
+static void hide_rows(void)
+{
+    for (int i = 0; i < g_nrows; i++) { obj_show(R_ROW + i, 0); obj_show(R_VAL + i, 0); g_rowa[i] = 0; }
+    obj_show(R_CURSOR, 0);
+}
 static void update_pills(void)
 {
     int sel = g_sel[g_sc];
     f32 dt = tick_dt;
+    if (g_entry != ENTRY_NONE) { hide_rows(); return; }       /* the name entry covers the rows */
     /* cursor spin (OPTIONS record 28: += 2 pi dt, rotZ, rotX pi / 2, scale 0.4) */
     {
         OnlineRec *r = REC(R_CURSOR);
@@ -459,7 +606,7 @@ static void update_pills(void)
     }
     if (g_hrow) {                                              /* lobby / results: compact rows under the table */
         for (int i = 0; i < g_nrows; i++) {
-            ease_flip(R_ROW + i, i == sel);
+            ease_flip(R_ROW + i, i == sel && !g_pick);
             g_rowx[i] = 0.0f; g_rowy[i] = -71.0f - 32.0f * (f32)i; g_rowa[i] = 255;
             row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, 0.78f, REC(R_ROW + i)->angle, 255);
         }
@@ -468,7 +615,7 @@ static void update_pills(void)
         f32 ny = g_snap ? ty : follow(&g_spd[1], cy, ty, 180.0f, 540.0f, 0);
         /* inside the left end of the compact pill (300 x 0.78 wide at depth 300), at the cursor's depth 225 */
         obj_pos(R_CURSOR, (g_rowx[sel] - 150.0f * 0.78f + 52.0f) * 0.75f, ny, 225.0f);
-        obj_show(R_CURSOR, 1);
+        obj_show(R_CURSOR, !g_pick);
         return;
     }
     if (g_sc == SC_BROWSE) { obj_show(R_CURSOR, 0); return; }
@@ -547,66 +694,158 @@ static int wrap(int v, int d, int lo, int hi) { v += d; if (v > hi) v = lo; if (
 static void create_change(int row, int d)
 {
     switch (row) {
-    case CR_NAME: g_rname = wrap(g_rname, d, 0, 3); break;
-    case CR_VIS: g_priv ^= 1; break;
-    case CR_MAX: g_maxp = wrap(g_maxp, d, 2, 16); break;
-    case CR_MODE: g_mode = wrap(g_mode, d, 0, 3); if (g_track >= track_count(g_mode)) g_track = 0; break;
-    case CR_TRACK: g_track = wrap(g_track, d, 0, track_count(g_mode) - 1); break;
-    case CR_LAPS: g_laps = wrap(g_laps, d, 1, 8); break;
-    case CR_AIFILL: g_aifill ^= 1; break;
-    case CR_AILEVEL: g_ailevel = wrap(g_ailevel, d, 0, 2); break;
-    case CR_CATCHUP: g_catchup ^= 1; break;
+    case CR_NAME: entry_open(ENTRY_ROOM_NAME, g_cname); break;
+    case CR_VIS: g_cpriv ^= 1; break;
+    case CR_MAX: g_cs.max_seats = wrap(g_cs.max_seats, d, 2, ONLINE_MAX_SEATS); break;
+    case CR_MODE:
+        g_cs.mode = wrap(g_cs.mode, d, 0, ONLINE_MODE_COUNT - 1);
+        if (g_cs.track >= online_track_count(g_cs.mode)) g_cs.track = 0;
+        break;
+    case CR_TRACK: g_cs.track = wrap(g_cs.track, d, 0, online_track_count(g_cs.mode) - 1); break;
+    case CR_LAPS: g_cs.laps = wrap(g_cs.laps, d, 1, 8); break;
+    case CR_TEAMS: g_cs.teams ^= 1; break;
+    case CR_POINTS: g_cs.points = wrap(g_cs.points, d, 1, 50); break;
+    case CR_MINUTES: g_cs.minutes = wrap(g_cs.minutes, d, 1, 15); break;
+    case CR_AIFILL: g_cs.ai_fill ^= 1; break;
+    case CR_AILEVEL: g_cs.ai_level = wrap(g_cs.ai_level, d, 0, 2); break;
+    case CR_CATCHUP: g_cs.catch_up ^= 1; break;
     }
 }
-static int room_visible(int i)
+static void create_open(int edit_room)
 {
-    return k_rooms[i].status != 3 && (g_fmode < 0 || k_rooms[i].mode == g_fmode) && (g_fregion < 0 || k_rooms[i].region == g_fregion);
+    g_edit_room = edit_room;
+    if (edit_room) {
+        g_cs = room()->settings;
+        snprintf(g_cname, sizeof g_cname, "%s", room()->name);
+        g_cpriv = room()->is_private;
+    } else {
+        online_settings_default(&g_cs);
+    }
+    g_sel[SC_CREATE] = 0;
+    go(SC_CREATE);
 }
-static int browse_list(int *out)
+static void create_submit(void)
 {
-    int n = 0;
-    for (int i = 0; i < NROOMS; i++) if (room_visible(i)) out[n++] = i;
-    return n;
+    OnlineAction a;
+    memset(&a, 0, sizeof a);
+    a.kind = g_edit_room ? ONLINE_ACT_SETTINGS : ONLINE_ACT_CREATE;
+    a.settings = g_cs;
+    a.is_private = g_cpriv;
+    a.region = ONLINE_REGION_US_EAST;
+    snprintf(a.text, sizeof a.text, "%s", g_cname);
+    post(&a);
+    if (g_edit_room) go(SC_LOBBY);
+    else enter_lobby_when_seated(SC_CREATE);
 }
-static void enter_lobby(int room, int from)
+static void browse_refresh(void)
 {
-    g_room = room; g_ready = 0; g_count = 0; g_lobby_from = from; g_sel[SC_LOBBY] = 0;
-    go(SC_LOBBY);
+    OnlineAction a;
+    memset(&a, 0, sizeof a);
+    a.kind = ONLINE_ACT_BROWSE;
+    a.filter_mode = g_fmode;
+    a.filter_region = g_fregion;
+    post(&a);
+    g_bsel = g_btop = 0;
+}
+static void browse_open(void)
+{
+    g_bfocus = 0;
+    browse_refresh();
+    go(SC_BROWSE);
+}
+static void quick_match(void)
+{
+    OnlineAction a;
+    memset(&a, 0, sizeof a);
+    a.kind = ONLINE_ACT_QUICK;
+    a.filter_mode = a.filter_region = -1;
+    post(&a);
+    enter_lobby_when_seated(SC_ONLINE);
+}
+static void join_room(const OnlineRoomSummary *r)
+{
+    OnlineAction a;
+    memset(&a, 0, sizeof a);
+    a.kind = ONLINE_ACT_JOIN;
+    snprintf(a.room_id, sizeof a.room_id, "%s", r->id);
+    post(&a);
+    enter_lobby_when_seated(SC_BROWSE);
+}
+static void leave_room(int to)
+{
+    post_kind(ONLINE_ACT_LEAVE, 0, 0);
+    go(to);
+}
+/* the host's seat pick: the human seats other than the player's */
+static int pick_step(int from, int dir)
+{
+    for (int k = 1; k <= ONLINE_MAX_SEATS; k++) {
+        int s = (from + dir * k + 2 * ONLINE_MAX_SEATS) % ONLINE_MAX_SEATS;
+        if (room()->seats[s].kind == ONLINE_SEAT_HUMAN && !room()->seats[s].is_you) return s;
+    }
+    return -1;
+}
+static void pick_input(u32 b, u32 rp)
+{
+    if (b & (B_B | B_Z)) { snd_ok(b); g_pick = 0; return; }
+    if (rp & (B_UP | B_LEFT)) { snd_move(rp); g_pick_seat = pick_step(g_pick_seat, -1); }
+    else if (rp & (B_DOWN | B_RIGHT)) { snd_move(rp); g_pick_seat = pick_step(g_pick_seat, 1); }
+    if (g_pick_seat < 0) { g_pick = 0; return; }
+    if (b & B_A) { snd_ok(b); post_kind(ONLINE_ACT_KICK, g_pick_seat, 0); g_pick = 0; }
+    else if (b & B_R) { snd_ok(b); post_kind(ONLINE_ACT_HAND_HOST, g_pick_seat, 0); g_pick = 0; }
 }
 
 static void input(void)
 {
     u32 b = any_edge, rp = any_repeat | (b & (B_UP | B_DOWN | B_LEFT | B_RIGHT));
     int sel = g_sel[g_sc];
+    if (g_entry != ENTRY_NONE) { entry_input(); return; }
+    if (g_wait_room) {                          /* a join is in flight: B gives up on it */
+        if (b & B_B) { snd_ok(b); g_wait_room = 0; }
+        return;
+    }
     if (g_sc == SC_BROWSE) {
-        int list[NROOMS], n = browse_list(list);
+        int n = g_state.room_count;
         if (b & B_B) { snd_ok(b); if (g_bfocus) g_bfocus = 0; else go(SC_ONLINE); return; }
         if (b & B_R) { snd_move(b); g_bfocus ^= 1; return; }
-        if (b & B_L) { snd_ok(b); enter_lobby(ROOM_PRIVATE, SC_BROWSE); return; }      /* JOIN BY CODE (demo private room) */
-        if (b & B_Z) { snd_ok(b); g_bsel = 0; g_btop = 0; return; }                    /* REFRESH (demo) */
+        if (b & B_L) { snd_ok(b); entry_open(ENTRY_CODE, ""); return; }              /* JOIN BY CODE */
+        if (b & B_Z) { snd_ok(b); browse_refresh(); return; }                        /* REFRESH */
         if (g_bfocus) {
             if (rp & (B_UP | B_DOWN)) { snd_move(rp); g_bfsel ^= 1; }
             else if (rp & (B_LEFT | B_RIGHT)) {
                 int d = (rp & B_LEFT) ? -1 : 1;
                 snd_side(rp);
-                if (g_bfsel == 0) g_fmode = wrap(g_fmode, d, -1, 3); else g_fregion = wrap(g_fregion, d, -1, 3);
-                g_bsel = 0; g_btop = 0;
+                if (g_bfsel == 0) g_fmode = wrap(g_fmode, d, -1, ONLINE_MODE_COUNT - 1);
+                else g_fregion = wrap(g_fregion, d, -1, ONLINE_REGION_COUNT - 1);
+                browse_refresh();
             } else if (b & (B_A | B_START)) { snd_ok(b); g_bfocus = 0; }
             return;
         }
         if (n == 0) return;
-        if (b & (B_A | B_START)) { snd_ok(b); enter_lobby(list[g_bsel], SC_BROWSE); return; }
+        if (g_bsel >= n) g_bsel = n - 1;
+        if (b & (B_A | B_START)) { snd_ok(b); join_room(&g_state.rooms[g_bsel]); return; }
         if (rp & B_UP) { snd_move(rp); g_bsel = (g_bsel + n - 1) % n; }
         else if (rp & B_DOWN) { snd_move(rp); g_bsel = (g_bsel + 1) % n; }
         if (g_bsel < g_btop) g_btop = g_bsel;
         if (g_bsel >= g_btop + 8) g_btop = g_bsel - 7;
         return;
     }
+    if (g_sc == SC_LOBBY && g_pick) { pick_input(b, rp); return; }
+    if (g_sc == SC_LOBBY && you_host()) {      /* the host's controls */
+        if (b & B_R) { snd_ok(b); create_open(1); return; }                          /* ROOM SETTINGS */
+        if (b & B_Z) {                                                                 /* PLAYERS: kick / hand over host */
+            int s = pick_step(room()->your_seat, 1);
+            snd_ok(b);
+            if (s >= 0) { g_pick = 1; g_pick_seat = s; }
+            return;
+        }
+    }
     if (b & B_B) {
         snd_ok(b);
         if (g_sc == SC_ONLINE) { screen_free(); g_sc = SC_ONLINE; pp_set_next_game_state(0x10); }
-        else if (g_sc == SC_LOBBY) go(g_lobby_from);
-        else if (g_sc == SC_RESULTS) { g_ready = 0; go(SC_LOBBY); }
+        else if (g_sc == SC_LOBBY) leave_room(g_lobby_from == SC_CREATE ? SC_ONLINE : g_lobby_from);
+        else if (g_sc == SC_RESULTS) go(SC_LOBBY);
+        else if (g_sc == SC_CREATE && g_edit_room) go(SC_LOBBY);
         else go(SC_ONLINE);
         return;
     }
@@ -615,8 +854,7 @@ static void input(void)
     if (!g_hrow && (rp & (B_LEFT | B_RIGHT)) && g_rows[sel].kind == 1) {
         int d = (rp & B_LEFT) ? -1 : 1;
         snd_side(rp);
-        if (g_sc == SC_CREATE) create_change(sel, d);
-        else if (g_sc == SC_ONLINE) g_name = wrap(g_name, d, 0, 4);
+        if (g_sc == SC_CREATE && sel != CR_NAME) create_change(sel, d);
         build_rows();
         return;
     }
@@ -624,26 +862,61 @@ static void input(void)
     snd_ok(b);
     switch (g_sc) {
     case SC_ONLINE:
-        if (sel == 0) { g_bsel = g_btop = 0; go(SC_BROWSE); }
-        else if (sel == 1) go(SC_CREATE);
-        else if (sel == 2) enter_lobby(ROOM_PRIVATE, SC_ONLINE); /* JOIN BY CODE: demo private room */
-        else if (sel == 3) enter_lobby(0, SC_ONLINE);            /* QUICK MATCH: the first open room */
-        else if (sel == 4) g_name = wrap(g_name, 1, 0, 4);
+        if (sel == 0) browse_open();
+        else if (sel == 1) create_open(0);
+        else if (sel == 2) entry_open(ENTRY_CODE, "");
+        else if (sel == 3) quick_match();
+        else if (sel == 4) entry_open(ENTRY_NAME, g_state.player_name);
         break;
     case SC_CREATE:
-        if (sel == CR_CREATE) enter_lobby(-1, SC_CREATE);
+        if (sel == CR_CREATE) create_submit();
         else { create_change(sel, 1); build_rows(); }
         break;
     case SC_LOBBY:
-        if (sel == 0) { g_ready ^= 1; g_count = 0; build_rows(); }
-        else if (sel == 1) g_car = wrap(g_car, 1, 0, 11);
-        else if (sel == 2) go(g_lobby_from == SC_CREATE ? SC_ONLINE : g_lobby_from);
+        if (sel == LB_READY) {
+            if (you_host()) post_kind(ONLINE_ACT_START, 0, 0);
+            else post_kind(ONLINE_ACT_READY, !you_ready(), 0);
+        }
+        else if (sel == LB_CAR) car_change_open();
+        else if (sel == LB_LEAVE) leave_room(g_lobby_from == SC_CREATE ? SC_ONLINE : g_lobby_from);
         break;
     case SC_RESULTS:
-        if (sel == 0) { g_ready = 0; go(SC_LOBBY); }
-        else if (sel == 1) g_car = wrap(g_car, 1, 0, 11);
-        else if (sel == 2) go(SC_ONLINE);
+        if (sel == RS_NEXT) { post_kind(ONLINE_ACT_REMATCH, 0, 0); go(SC_LOBBY); }
+        else if (sel == RS_CAR) car_change_open();
+        else if (sel == RS_LEAVE) leave_room(SC_ONLINE);
         break;
+    }
+}
+
+/* what the host's state asks of the screens: into the lobby once seated, out of it when the room is gone, the match
+ * countdown and its start, the results of a finished race */
+static void follow_host(void)
+{
+    const OnlineRoomState *r = room();
+    if (g_wait_room) {
+        if (r->in_room) { g_wait_room = 0; g_lobby_from = g_wait_from; g_sel[SC_LOBBY] = 0; go(SC_LOBBY); }
+        else if (!g_state.busy && g_state.status[0]) g_wait_room = 0;   /* refused: the status line says why */
+        return;
+    }
+    if ((g_sc == SC_LOBBY || g_sc == SC_RESULTS) && !r->in_room) { go(SC_ONLINE); return; }
+    if (g_state.match.valid && strcmp(g_state.match.match_id, g_match_seen) != 0) {
+        snprintf(g_match_seen, sizeof g_match_seen, "%s", g_state.match.match_id);
+        g_match_field = boot_os_field();
+        g_match_started = 0;
+        fprintf(stderr, "[online] match %s seat %d of %d (field %u)\n", g_state.match.match_id, g_state.match.your_seat,
+                g_state.match.seat_count, g_match_field);
+    }
+    if (!g_state.match.valid) g_match_seen[0] = 0;
+    if (g_state.match.valid && !g_match_started) {
+        s32 elapsed_ms = (s32)((boot_os_field() - g_match_field) * 1000u / 60u);
+        if (elapsed_ms >= g_state.match.start_in_ms) {
+            g_match_started = 1;
+            if (boot_online_match_start != NULL) boot_online_match_start(&g_state.match);
+        }
+    }
+    if (g_state.results.valid && g_state.results.race_no != g_results_seen) {
+        g_results_seen = g_state.results.race_no;
+        if (g_sc == SC_LOBBY) { g_sel[SC_RESULTS] = 0; go(SC_RESULTS); }
     }
 }
 
@@ -651,14 +924,17 @@ static void input(void)
 static void online_frame(void)
 {
     if (gstate_latch != 1) gstate_latch = 1;
+    if ((u32)gstate_next != 0x10000000u) return;   /* leaving (the main menu, the car select): the screen is already freed */
+    if (online_link_read(&g_state, g_state_serial)) g_state_serial = g_state.serial;
     if (g_built != g_sc) screen_build();
     input();
     if (g_built != g_sc) {                     /* left the online screens, or changed screen */
         if ((u32)gstate_next != 0x10000000u) return;
         screen_build();
     }
+    follow_host();
+    if (g_built != g_sc) screen_build();
     build_rows();
-    if (g_sc == SC_LOBBY && g_ready && (g_count += tick_dt) >= 3.0f) { g_ready = 0; g_count = 0; g_sel[SC_RESULTS] = 0; go(SC_RESULTS); screen_build(); }
     update_fixed();
     update_pills();
     g_snap = 0;
@@ -676,6 +952,7 @@ static void draw_title(void)
 }
 static void draw_rows(void)
 {
+    if (g_entry != ENTRY_NONE) return;
     font(11);
     for (int i = 0; i < g_nrows; i++) {
         OnlineRec *r = REC(R_ROW + i);
@@ -705,16 +982,16 @@ static void line_f(u32 f, s32 y, const char *s, u32 col)
     text_c(160, y, hstr(s));
 }
 static void line_s(s32 y, const char *s, u32 col) { line_f(12, y, s, col); }
-static void line_c(s32 y, const char *s, u32 col)
+static void line_c(s32 y, const char *s, u32 col) { line_f(11, y, s, col); }
+static const char *room_status_name(const OnlineRoomSummary *r)
 {
-    font(11);
-    colour(col);
-    text_c(160, y, hstr(s));
+    if (r->phase == ONLINE_PHASE_RACING) return "RACING";
+    return r->players >= r->max_seats ? "FULL" : "OPEN";
 }
 static void draw_browse(void)
 {
-    int list[NROOMS], n = browse_list(list);
-    char b[48], t[24];
+    int n = g_state.room_count;
+    char b[64], t[24];
     /* filters */
     const s32 fy = 44;
     for (int k = 0; k < 2; k++) {
@@ -729,7 +1006,7 @@ static void draw_browse(void)
         s32 x = k == 0 ? 20 : 164;
         colour(lit ? 0x16 : 1);
         text_at(x + 6, fy + 7, hstr(k == 0 ? "MODE" : "REGION"));
-        const char *v = k == 0 ? (g_fmode < 0 ? "ALL" : k_mode[g_fmode]) : (g_fregion < 0 ? "ALL" : k_region[g_fregion]);
+        const char *v = k == 0 ? (g_fmode < 0 ? "ALL" : online_mode_name(g_fmode)) : (g_fregion < 0 ? "ALL" : online_region_name(g_fregion));
         text_r(x + 130, fy + 7, hstr(v));
     }
     /* table: header + 8 rows (results-screen cells: 14 high, colour 0,0,0,C0; selection tinted) */
@@ -751,92 +1028,117 @@ static void draw_browse(void)
     for (int r = 1; r <= 8; r++) {
         int idx = g_btop + r - 1;
         if (idx >= n) break;
-        const Room *rm = &k_rooms[list[idx]];
+        const OnlineRoomSummary *rm = &g_state.rooms[idx];
         int lit = idx == g_bsel && !g_bfocus;
         s32 y = ty + r * rh + 6;
         colour(lit ? 0x16 : 1);
         text_at(cx[0] + 3, y, hstr(rm->name));
-        text_at(cx[1] + 3, y, hstr(k_mode[rm->mode]));
+        text_at(cx[1] + 3, y, hstr(online_mode_name(rm->mode)));
         text_at(cx[2] + 3, y, hstr(track_name(rm->mode, rm->track, t, sizeof t)));
-        snprintf(b, sizeof b, "%d/16", rm->players); text_at(cx[3] + 3, y, hstr(b));
-        snprintf(b, sizeof b, "%d", rm->ping); text_r(cx[4] + cw[4] - 3, y, hstr(b));
-        colour(lit ? C_LIT : rm->status == 0 ? C_GREEN : rm->status == 1 ? C_RED : C_YELLOW);
-        text_at(cx[5] + 3, y, hstr(rm->status == 0 ? "OPEN" : rm->status == 1 ? "FULL" : "RACING"));
+        snprintf(b, sizeof b, "%d/%d", rm->players, rm->max_seats); text_at(cx[3] + 3, y, hstr(b));
+        if (rm->ping_ms >= 0) snprintf(b, sizeof b, "%d", rm->ping_ms); else snprintf(b, sizeof b, "-");
+        text_r(cx[4] + cw[4] - 3, y, hstr(b));
+        const char *st = room_status_name(rm);
+        colour(lit ? C_LIT : st[0] == 'O' ? C_GREEN : st[0] == 'F' ? C_RED : C_YELLOW);
+        text_at(cx[5] + 3, y, hstr(st));
     }
-    if (n == 0) line_s(ty + 30, "NO ROOMS FOUND", 3);
-    snprintf(b, sizeof b, "%d ROOMS  -  %s", n, k_region[0]);
-    line_s(ty + 9 * rh + 6, b, 3);
+    if (n == 0) line_s(ty + 30, g_state.busy ? "LOOKING FOR ROOMS" : "NO ROOMS FOUND", 3);
+    if (g_state.status[0]) snprintf(b, sizeof b, "%s", g_state.status);
+    else snprintf(b, sizeof b, "%d ROOMS  -  %s", n, g_state.region_name);
+    line_s(ty + 9 * rh + 6, b, g_state.status[0] ? C_RED : 3);
     line_s(208, "A JOIN   B BACK   Z REFRESH   R FILTERS   L JOIN BY CODE", 1);
 }
 static void draw_lobby(void)
 {
-    char b[64], t[24], v[16];
-    int mode = room_mode(), ai = room_aifill(), humans = room_humans(), maxp = room_max();
+    char b[96], t[24], v[16];
+    const OnlineRoomState *r = room();
+    const OnlineSettings *st = &r->settings;
+    int mode = st->mode;
     /* info line */
     {
-        char lp[16] = "";
-        if (mode == MD_RACE) snprintf(lp, sizeof lp, " - %d LAPS", g_room < 0 ? g_laps : 3);
-        snprintf(b, sizeof b, "%s - %s%s - AI FILL %s - %s", k_mode[mode], track_name(mode, room_track(), t, sizeof t), lp,
-                 ai ? "ON" : "OFF", (g_room < 0 && g_priv) || g_room == ROOM_PRIVATE ? "PRIVATE - CODE K7Q2" : "PUBLIC");
+        char extra[48] = "";
+        if (mode == ONLINE_MODE_RACE) snprintf(extra, sizeof extra, " - %d LAPS", st->laps);
+        else if (mode == ONLINE_MODE_BATTLE) snprintf(extra, sizeof extra, "%s - %d PTS - %d MIN", st->teams ? " - TEAMS" : "", st->points, st->minutes);
+        else if (mode == ONLINE_MODE_STUNT) snprintf(extra, sizeof extra, " - %d MIN", st->minutes);
+        char vis[24];
+        if (r->is_private) snprintf(vis, sizeof vis, "PRIVATE - CODE %s", r->code); else snprintf(vis, sizeof vis, "PUBLIC");
+        if (mode_has_ai(mode)) snprintf(b, sizeof b, "%s - %s%s - AI FILL %s - %s", online_mode_name(mode), track_name(mode, st->track, t, sizeof t),
+                                        extra, st->ai_fill ? "ON" : "OFF", vis);
+        else snprintf(b, sizeof b, "%s - %s%s - %s", online_mode_name(mode), track_name(mode, st->track, t, sizeof t), extra, vis);
         depth(0.0f);
         line_s(40, b, 1);
     }
     /* 16 seats, two columns of 8 (results-screen cells) */
     const s32 ty = 47, rh = 10;
-    for (int s = 0; s < 16; s++) {
+    for (int s = 0; s < ONLINE_MAX_SEATS; s++) {
+        const OnlineSeat *seat = &r->seats[s];
         int col = s / 8, row = s % 8;
         s32 x = col == 0 ? 6 : 162;
-        int you = g_room < 0 ? s == 0 : s == 1;
-        int used = s < humans, open = s < maxp;
-        cell(x, ty + row * rh, 152, rh - 1, 0, you ? 0x40 : 0, used ? 0x80 : 0x30, open ? 0xC0 : 0x60);
+        int picked = g_pick && s == g_pick_seat;
+        int used = seat->kind == ONLINE_SEAT_HUMAN, open = seat->kind != ONLINE_SEAT_CLOSED;
+        cell(x, ty + row * rh, 152, rh - 1, picked ? 0x80 : 0, seat->is_you || picked ? 0x40 : 0, used ? 0x80 : 0x30, open ? 0xC0 : 0x60);
     }
     depth(0.0f);
     font(12);
-    for (int s = 0; s < 16; s++) {
+    for (int s = 0; s < ONLINE_MAX_SEATS; s++) {
+        const OnlineSeat *seat = &r->seats[s];
         int col = s / 8, row = s % 8;
         s32 x = col == 0 ? 6 : 162, y = ty + row * rh + 5;
-        int you = g_room < 0 ? s == 0 : s == 1;
-        int used = s < humans, open = s < maxp;
         snprintf(v, sizeof v, "%d", s + 1);
         colour(3); text_r(x + 13, y, hstr(v));
-        if (!open) { text_at(x + 18, y, hstr("CLOSED")); continue; }
-        if (used) {
-            const char *h = you ? k_names[g_name] : k_handles[s == 1 ? 1 : s];
-            colour(you ? C_YELLOW : C_WHITE);
-            text_at(x + 18, y, hstr(h));
-            snprintf(v, sizeof v, "CAR %d", you ? g_car + 1 : (s * 5 + 3) % 12 + 1);
+        switch (seat->kind) {
+        case ONLINE_SEAT_CLOSED: text_at(x + 18, y, hstr("CLOSED")); break;
+        case ONLINE_SEAT_OPEN: text_at(x + 18, y, hstr("OPEN")); break;
+        case ONLINE_SEAT_AI:
+            text_at(x + 18, y, hstr("AI DRIVER"));
+            snprintf(v, sizeof v, "CAR %d", seat->car + 1); text_at(x + 78, y, hstr(v));
+            break;
+        case ONLINE_SEAT_HUMAN:
+            colour(seat->is_you ? C_YELLOW : C_WHITE);
+            text_at(x + 18, y, hstr(seat->name));
+            snprintf(v, sizeof v, "CAR %d", seat->car + 1);
             colour(1); text_at(x + 78, y, hstr(v));
-            if (s == 0) { colour(C_YELLOW); text_r(x + 149, y, hstr("HOST")); continue; }
-            int rd = you ? g_ready : s % 3 != 2;
-            colour(rd ? C_GREEN : C_GREY); text_r(x + 149, y, hstr(rd ? "READY" : "WAIT"));
-        } else if (ai) {
-            colour(3); text_at(x + 18, y, hstr("AI DRIVER"));
-            snprintf(v, sizeof v, "CAR %d", (s * 7) % 12 + 1); text_at(x + 78, y, hstr(v));
-        } else {
-            colour(3); text_at(x + 18, y, hstr("OPEN"));
+            if (seat->is_host) { colour(C_YELLOW); text_r(x + 149, y, hstr("HOST")); break; }
+            if (r->phase == ONLINE_PHASE_RACING) { colour(C_GREEN); text_r(x + 149, y, hstr("RACING")); break; }   /* the lobby clears ready at START */
+            colour(seat->ready ? C_GREEN : C_GREY); text_r(x + 149, y, hstr(seat->ready ? "READY" : "WAIT"));
+            break;
         }
     }
-    if (g_ready) {
-        snprintf(b, sizeof b, "ALL READY - STARTING IN %d", 3 - (int)g_count);
+    int humans = 0, ready = 0;
+    for (int s = 0; s < ONLINE_MAX_SEATS; s++)
+        if (r->seats[s].kind == ONLINE_SEAT_HUMAN && !r->seats[s].is_host) { humans++; ready += r->seats[s].ready != 0; }
+    if (g_state.match.valid && !g_match_started) {
+        s32 left_ms = g_state.match.start_in_ms - (s32)((boot_os_field() - g_match_field) * 1000u / 60u);
+        snprintf(b, sizeof b, "ALL READY - STARTING IN %d", left_ms > 0 ? (left_ms + 999) / 1000 : 0);
         line_s(133, b, C_GREEN);
+    } else if (g_state.match.valid) {
+        line_s(133, "RACE IN PROGRESS", C_GREEN);
+    } else if (g_pick) {
+        line_s(133, "A KICK   R HAND OVER HOST   B BACK", C_YELLOW);
+    } else if (g_state.status[0]) {
+        line_s(133, g_state.status, C_RED);
+    } else if (you_host()) {
+        snprintf(b, sizeof b, "%d OF %d READY  -  R ROOM SETTINGS   Z PLAYERS", ready, humans);
+        line_s(133, b, 3);
     } else {
-        snprintf(b, sizeof b, "%d OF %d PLAYERS - PRESS READY WHEN YOU ARE SET", humans, maxp);
+        snprintf(b, sizeof b, "%d OF %d PLAYERS - PRESS READY WHEN YOU ARE SET", r->humans, st->max_seats);
         line_s(133, b, 3);
     }
 }
 static void draw_results(void)
 {
     char b[48], t[24];
-    static const int order[16] = { 2, 0, 1, 5, 3, 7, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15 };
+    const OnlineResults *res = &g_state.results;
     const s32 ty = 40, rh = 10;
     const u8 *place = lang_table_string(lang_text.strs, 0x58), *time = lang_table_string(lang_text.strs, 0x340);
+    int your_place = -1;
     for (int c = 0; c < 2; c++) {
         s32 x = c == 0 ? 6 : 162;
         cell(x, ty, 152, rh - 1, 0, 0, 0x60, 0xC0);
         for (int r = 0; r < 8; r++) {
-            int p = c * 8 + r, who = order[p];
-            int you = who == 1;
-            cell(x, ty + (r + 1) * rh, 152, rh - 1, 0, you ? 0x40 : 0, who < 9 ? 0x80 : 0x30, 0xC0);
+            int p = c * 8 + r;
+            int used = p < res->count, you = used && room()->seats[res->places[p].seat].is_you;
+            cell(x, ty + (r + 1) * rh, 152, rh - 1, 0, you ? 0x40 : 0, used && res->places[p].kind == ONLINE_SEAT_HUMAN ? 0x80 : 0x30, 0xC0);
         }
     }
     depth(0.0f);
@@ -848,30 +1150,62 @@ static void draw_results(void)
         text_at(x + 40, ty + 5, hstr("DRIVER"));
         text_r(x + 149, ty + 5, time);
         for (int r = 0; r < 8; r++) {
-            int p = c * 8 + r, who = order[p];
+            int p = c * 8 + r;
+            if (p >= res->count) break;
             s32 y = ty + (r + 1) * rh + 5;
-            int you = who == 1;
+            int human = res->places[p].kind == ONLINE_SEAT_HUMAN, you = room()->seats[res->places[p].seat].is_you;
+            if (you) your_place = p;
             /* 1ST .. 6TH are the game's strings (350..355) */
             if (p < 6) gcopy(t, sizeof t, gstr(350u + (u32)p)); else snprintf(t, sizeof t, "%dTH", p + 1);
             colour(you ? C_YELLOW : C_WHITE); text_at(x + 6, y, hstr(t));
-            if (who < 9) snprintf(t, sizeof t, "%s", you ? k_names[g_name] : k_handles[who]);
-            else snprintf(t, sizeof t, "AI DRIVER");
-            colour(you ? C_YELLOW : who < 9 ? C_WHITE : C_GREY); text_at(x + 40, y, hstr(t));
-            f32 tm = 151.372f + (f32)p * 1.917f + (f32)(p * p) * 0.113f;
-            int m = (int)(tm / 60.0f), sec = (int)tm % 60, ms = (int)(tm * 1000.0f) % 1000;
-            snprintf(b, sizeof b, "%d:%02d.%03d", m, sec, ms);
+            colour(you ? C_YELLOW : human ? C_WHITE : C_GREY); text_at(x + 40, y, hstr(res->places[p].name));
+            s32 ms = res->places[p].time_ms;
+            if (ms < 0) snprintf(b, sizeof b, "DNF");
+            else snprintf(b, sizeof b, "%d:%02d.%03d", ms / 60000, (ms / 1000) % 60, ms % 1000);
             text_r(x + 149, y, hstr(b));
         }
     }
-    snprintf(b, sizeof b, "%s - %s - YOU FINISHED 3RD", k_mode[room_mode()], track_name(room_mode(), room_track(), t, sizeof t));
+    int mode = room()->settings.mode;
+    if (your_place >= 0) {
+        if (your_place < 6) gcopy(t, sizeof t, gstr(350u + (u32)your_place)); else snprintf(t, sizeof t, "%dTH", your_place + 1);
+        char tn[24];
+        snprintf(b, sizeof b, "%s - %s - YOU FINISHED %s", online_mode_name(mode), track_name(mode, room()->settings.track, tn, sizeof tn), t);
+    } else snprintf(b, sizeof b, "%s - %s", online_mode_name(mode), track_name(mode, room()->settings.track, t, sizeof t));
     line_s(ty + 9 * rh + 3, b, 3);
+}
+static const char *connection_name(void)
+{
+    switch (g_state.connection) {
+    case ONLINE_LINK_CONNECTED: return "CONNECTED";
+    case ONLINE_LINK_CONNECTING: return "CONNECTING";
+    case ONLINE_LINK_ERROR: return "LOBBY UNREACHABLE";
+    default: return "OFFLINE";
+    }
 }
 static void draw_hint(void)
 {
     char b[64];
-    snprintf(b, sizeof b, "%s - %s - CONNECTED", k_names[g_name], k_region[0]);
     depth(0.0f);
+    if (g_state.status[0]) { line_c(208, g_state.status, C_RED); return; }
+    snprintf(b, sizeof b, "%s - %s - %s", g_state.player_name, g_state.region_name, connection_name());
     line_c(208, b, 3);
+}
+static void draw_entry(void)
+{
+    static const char *const what[] = { "", "NAME", "ROOM NAME", "ROOM CODE" };
+    s16 saved_nplayers = nplayers;
+    cell(70, 60, 180, 120, 0, 0, 0x60, 0xC0);
+    depth(0.0f);
+    line_c(52, what[g_entry], C_YELLOW);
+    nplayers = 1;                               /* the entry's box is the one-player results layout's */
+    hs_entry_draw(0);
+    nplayers = saved_nplayers;
+    line_s(190, "A LETTER   B DELETE   START DONE", 1);
+}
+static void draw_wait(void)
+{
+    depth(0.0f);
+    if (g_wait_room) line_s(190, g_state.status[0] ? g_state.status : "JOINING ROOM", g_state.status[0] ? C_RED : C_GREEN);
 }
 /* the draw function of the text layer's blit (the callback 0x807E0F00 of layout_callbacks: this screen is not in the original) */
 s32 online_draw(Blit *elem)
@@ -886,7 +1220,9 @@ s32 online_draw(Blit *elem)
     else if (g_sc == SC_LOBBY) draw_lobby();
     else if (g_sc == SC_RESULTS) draw_results();
     draw_rows();
-    if (g_sc == SC_ONLINE) draw_hint();
+    if (g_sc == SC_ONLINE && !g_wait_room) draw_hint();
+    if (g_entry != ENTRY_NONE) draw_entry();
+    else draw_wait();
     justify_v = 3;
     justify = 0;
     fade(-1.0f);
@@ -910,6 +1246,7 @@ static int g_init;
 static void host_init(void)                 /* once the machine is powered on */
 {
     for (int i = 0; i < NREC; i++) g_rec[i].handle = -1;
+    if (!online_link_has_host()) online_demo_install();   /* no host: the demo provider */
     g_init = 1;
 }
 /* the front-end dispatcher's pre hook (game/input/fe_screen_dispatch.c): the online screens' frame, or the main menu's row 5 */
@@ -928,9 +1265,11 @@ static int online_frame_pre(int *menu)
     return 0;
 }
 /* the post hook: A on row 5: the ROM's case is empty, the menu tore itself down
- * ( = 0) and stays in state 0x10: go to the online screens */
+ * ( = 0) and stays in state 0x10: go to the online screens. While CHANGE CAR runs the game's car select, its exit
+ * comes back here. */
 static void online_frame_post(int menu)
 {
+    if (g_car_select) { car_select_watch(); return; }
     if (menu && menu_ready == 0 && menu_sel == 5u &&
         gstate == 0x10u && (u32)gstate_next == 0x10u) {
         g_sc = SC_ONLINE; g_built = -1; g_sel[SC_ONLINE] = 0;

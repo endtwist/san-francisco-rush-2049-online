@@ -19,7 +19,8 @@ enum AppSettings {
 
     /// "Online" (NEW, NOT original behaviour; references/front-end-screens.md): the MAIN MENU's hidden row 5 becomes
     /// ONLINE and opens the online screens (ONLINE / BROWSE ROOMS / CREATE ROOM / ROOM LOBBY /
-    /// RACE RESULTS), drawn by the game's own menu code; demo data only, no networking yet.
+    /// RACE RESULTS), drawn by the game's own menu code. Their data comes from the demo provider, or from a local lobby
+    /// with RUSH_ONLINE_LOBBY=http://127.0.0.1:8787 (the native development bridge, gcb_online.h).
     /// Boot path only. RUSH_ONLINE=1, or the user default Online.
     static var online: Bool { flag(env: "RUSH_ONLINE", key: "Online") }
 

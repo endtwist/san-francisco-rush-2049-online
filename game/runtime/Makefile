@@ -150,7 +150,7 @@ GCLIB := $(GCB)/lib/libgamecore.a
 # the production link of the stand-alone programs (regcheck, prodcheck, stubscan, shimcheck): what tools/playable/run links with the library:
 # the boot spine (hand-written, libgamecore.a), the host core without the reference kernel (os_shim.c), and the platform kernel
 # (platform.c, hw.c: also in the library; the object named on the command line wins)
-BOOT_NAMES := boot_os boot_pak boot_pfs boot_pfs_rom boot_res boot_spine boot_inflate boot_sched boot_libultra boot_vi boot_gfx boot_frontend boot_menu boot_players boot_mode boot_adapters boot_online
+BOOT_NAMES := boot_os boot_pak boot_pfs boot_pfs_rom boot_res boot_spine boot_inflate boot_sched boot_libultra boot_vi boot_gfx boot_frontend boot_menu boot_players boot_mode boot_adapters boot_online online_link online_demo
 PROD_LINK_DEPS := $(patsubst $(GC)/%.c,$(BUILD)/host/%.o,$(addprefix $(GC)/boot/,$(addsuffix .c,$(BOOT_NAMES))) $(GC)/core/core.c $(GC)/core/test/rdram_mirror.c $(GC)/core/pi_map.c $(GC)/native/platform.c $(GC)/native/hw.c)
 $(BUILD)/host/boot/%.o: HOST_CFLAGS += -std=gnu11 -fwrapv -fno-strict-aliasing -I$(GC)/boot
 # rdl_hud.c was compiled as part of the render adapter unit (HAND_CFLAGS); it keeps those semantics as a source of its own

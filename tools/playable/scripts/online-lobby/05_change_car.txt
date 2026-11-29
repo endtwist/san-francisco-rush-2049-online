@@ -1,0 +1,21 @@
+# ONLINE screens on a local lobby: join SKYLINE CLUB, CHANGE CAR runs the game's own car select; right twice, A confirms:
+# back in the room lobby with the new car on the player's seat.
+# shot 900 car_select
+# shot 1080 car_changed_in_select
+# shot 1300 lobby_new_car
+300 1000 0 0 6
+360 1000 0 0 6
+420 0400 0 0 6
+440 0400 0 0 6
+460 0400 0 0 6
+480 0400 0 0 6
+500 0400 0 0 6
+540 8000 0 0 6
+600 8000 0 0 6
+660 8000 0 0 6
+760 0400 0 0 6
+800 8000 0 0 6
+1000 0100 0 0 6
+1040 0100 0 0 6
+1070 0100 0 0 6
+1120 8000 0 0 6

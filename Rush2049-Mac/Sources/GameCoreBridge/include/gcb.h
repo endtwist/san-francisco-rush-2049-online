@@ -4,6 +4,7 @@
 #define GCB_H
 #include <stdint.h>
 #include <stddef.h>
+#include "gcb_online.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -230,8 +231,8 @@ void gcb_set_exit_game_option(int on);
 int  gcb_exit_game_requested(void);
 /* NEW, NOT original behaviour (off by default; references/front-end-screens.md): the ONLINE screens. MAIN
  * MENU row 5 becomes ONLINE and leads to the online screens (state 0x10000000),
- * built on the game's own menu machinery, driven by demo data (no networking yet).
- * Set before gcb_boot_start (boot path only). */
+ * built on the game's own menu machinery. Their data comes from the host in gcb_online.h (the demo provider unless
+ * another is installed). Set before gcb_boot_start (boot path only). */
 void gcb_set_online_option(int on);
 /* NEW, NOT original behaviour (off by default; references/unlocks-and-cheats.md): "Unlock all". Every track (TRACK 1-6), stunt
  * arena (STUNT 1-4), OBSTACLE, battle arena (BATTLE 1-8), car, circuit and car part is available, as with
