@@ -141,7 +141,8 @@ esbuild). The app is built with `MODULARIZE` (`createRush`), and the page runs t
 
 Page settings: `RUSH_ONLINE_NAME` (the session's first name), `RUSH_ICE=none` (host candidates only), `RUSH_NET_DELAY_MS`,
 `RUSH_NET_JITTER_MS`, `RUSH_NET_LOSS` (a conditioned link, `LinkConditioner`: real rollbacks on localhost),
-`RUSH_ONLINE_AUTOPILOT=1` (gas and the drone pilot's steering as the local pad), `RUSH_SNAPSHOT_EVERY` (default 5).
+`RUSH_ONLINE_AUTOPILOT=1` (gas and the drone pilot's steering as the local pad), `RUSH_SNAPSHOT_EVERY=N` (keep every Nth tick
+instead of the canonical frontier), `RUSH_MAX_TICKS_PER_FRAME` (default 8), `RUSH_MAX_TICKS_WITH_FRAME` (default 4).
 
 **Rollback safety.** A snapshot leaves out every static of the host: SDL, the renderer, the game session, the page glue, the C
 library, zlib. `web/tools/host_statics.py` lists them from the link map (`rush2049.map` -> `rush2049.host_statics.json`: every data
@@ -150,9 +151,20 @@ chunk that is not the game library's or one of the bridge's game objects, and al
 once without rollbacks and once rolled back 8 ticks every 7 ticks, must draw the same pixels after every tick, pull the same audio
 stream and keep the same state hashes.
 
-**Costs that shaped it.** Snapshots keep every 5th tick, four of them (20 ticks back); a rollback between kept ticks goes back to
-the newest kept one and runs the canonical ticks between again. Of the ticks of one host frame, only the last two record a frame for
-the renderer (`gcb_set_frame_recording`).
+**Costs that shaped it.** A client runs at the rollback window, 10 ticks past the newest canonical tick, and re-simulates about 10
+ticks at every canonical batch; a snapshot save compares the whole state (about 1.7 ms), and a tick that builds a frame costs several
+ms. So:
+- **Snapshots keep the canonical frontier** (`OnlineMatchRun.keepTick`): the newest canonical tick a step simulates, since every
+  rollback is to a tick after it, and one tick in 12 between those (a long run of right predictions, a catch-up); 24 of them. A
+  rollback goes back to the newest kept tick before its tick and runs the canonical ticks between again.
+- **A rollback is spread over frames.** A host frame simulates at most 8 ticks (`NetMatch` `maxTicksPerStep`), re-simulated ones
+  included; a step that reaches the session's target, and so builds the frame shown, at most 4 (`maxTicksWithFrame`); one that needs
+  more stops two ticks short, and the next frame builds the frame. A step stopped short records no frame: the frame on screen stays.
+  Both are per 60 Hz frame: at a lower frame rate they grow with the mean frame interval, up to 3 times.
+- Of the ticks of one host frame, only the last two record a frame for the renderer (`gcb_set_frame_recording`).
+
+The page log's `cost` (`all`, and `heavy`: the frames over 16.7 ms) says where the frames' work went: ticks, hash ticks, frame
+recording ticks, saves, restores; and `ticksPerFrame`.
 
 **The frame.** The web build has one thread, so it builds each frame where the game starts its gfx task, in one pass over the live
 state (`gcb_hle_set_build_on_record`; the native hosts record the pages there, then probe and build on another thread). Decoded
@@ -190,5 +202,5 @@ starts at 128 MB of linear memory instead of 525 MB.
 | Asyncify | Asyncify's own scan instruments about 2,260 functions of the app (every function from which an indirect call can reach a fiber switch). A sound narrower scan (indirect calls only to the table's functions of the same Wasm type) still keeps 2,183 of 3,652, and the frame time did not change, so the build keeps Asyncify's scan |
 | browser module | rush2049.wasm 4.9 MB (1.5 MB gzip) at -O3, rush2049.js 0.5 MB, rush2049.data 21.8 MB (the resources); match module 3.6 MB |
 | frame time, single-player race (`web/test/frame_time.mjs`, ANGLE on Metal, M3 Max) | per display frame (60 Hz): mean 3.6 ms, p50 5.0-5.1, p95 6.8-7.1, p99 8.7-9.0, headless and headed (was mean 41.9, p95 59: the one-pass build, the texture cache, the page index, the -O3 link) |
-| frame work with rollback (`web/test/online_e2e.mjs --gl metal`: every page on this one Mac, 40 + 0..30 ms link) | step + draw per display frame, p50 / p95 / p99: 2 pages host 7.3 / 16.3 / 19.8 ms, client 1.3 / 24.3 / 28.3; 4 pages host 8.3 / 17.8 / 21.3, clients p95 24.5-24.8. A client's heavy frames re-simulate up to 10 ticks after a stall and catch up up to 16 ticks in one step; its CPU profile has the snapshot page compare (`wasm-game-timeline.ts`, the whole state at every kept tick) as the largest item |
+| frame work with rollback (`web/test/online_e2e.mjs --gl metal`: every page on this one Mac, 40 + 0..30 ms link) | step + draw per display frame, p50 / p95 / p99: 2 pages host 6.75 / 14.25 / 18 ms, client 7 / 14.5 / 18.25; 4 pages host 7.25 / 13.25 / 17.25, clients 8.5-8.75 / 14 / 17.75-18 (before the frontier snapshots and the spread rollbacks: 2 pages host 7.25 / 15.75 / 19.75, client 1.5 / 23 / 27). Client rollback depths (2 pages): 10 in 44%, 7-9 in 38% (before: 10 in 78%). The frames over 16.7 ms (1-2%) are the frame's build alone (about 15 ms in its ticks) |
 | SwiftShader | the e2e tests' software GL: a page draws no frame for about 11 s after the match's tick 0 (the GPU process, not the page's step or draw: `report.startTimeline` of `web/test/online_e2e.mjs`). On ANGLE/Metal (`--gl metal`) there is no such gap |
