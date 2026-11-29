@@ -112,6 +112,8 @@ typedef struct {
     int32_t input_delay;
     int32_t start_in_ms;      /* time left until tick 0 when the host published it (0: now) */
     OnlineSeat seats[ONLINE_MAX_SEATS];
+    int32_t circuit_race;     /* circuit: the race of the series (0: the first; one match per race) */
+    int32_t standings[ONLINE_MAX_SEATS];   /* circuit: each seat's series points before this race */
 } OnlineMatch;
 
 /* the results of the last race, in finishing order */
@@ -124,8 +126,9 @@ typedef struct {
         int32_t kind;         /* OnlineSeatKind of the seat */
         char    name[ONLINE_PLAYER_NAME];
         int32_t time_ms;      /* -1: did not finish */
-        int32_t score;        /* battle / stunt */
+        int32_t score;        /* battle / stunt: the score; circuit: the race's series points */
     } places[ONLINE_MAX_SEATS];
+    int32_t circuit_races;    /* circuit: the races of the series */
 } OnlineResults;
 
 /* everything the screens show */

@@ -161,7 +161,7 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
           case 'start':
             return json(room(await startRace(ctx, s, a)));
           case 'finish':
-            return json(room(await finishRace(ctx, s, a)));
+            return json(room(await finishRace(ctx, s, a, await body())));
           case 'rematch':
             return json(room(await voteRematch(ctx, s, a)));
           case 'heartbeat':

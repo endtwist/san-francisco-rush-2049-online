@@ -402,6 +402,11 @@ static void read_match(OnlineLobbyClient *c, const JsonDoc *d, int m)
     out->seat_count = (int)json_num(d, m, "seatCount", 0);
     out->host_seat = (int)json_num(d, m, "hostSeat", 0);
     out->input_delay = (int)json_num(d, m, "inputDelay", 2);
+    out->circuit_race = (int)json_num(d, m, "circuitRace", 0);
+    int standings = json_get(d, m, "standings");   /* a circuit series: each seat's points so far */
+    int k = 0;
+    for (int p = standings >= 0 && d->nodes[standings].type == J_ARRAY ? d->nodes[standings].child : -1; p >= 0 && k < ONLINE_MAX_SEATS; p = d->nodes[p].next, k++)
+        out->standings[k] = d->nodes[p].type == J_NUMBER ? (int)d->nodes[p].num : 0;
     double left = json_num(d, m, "startAt", 0) - (lobby_client_now_ms() + c->server_offset_ms);
     out->start_in_ms = left > 0 ? (int32_t)left : 0;
     out->your_seat = -1;
@@ -578,6 +583,31 @@ static const char *seat_player(const OnlineLobbyClient *c, int seat)
     return c->state.room.seats[seat].player_id;
 }
 
+/* the finish report: "results": { raceNo, circuitRaces, places: [ { seat, timeMs, score } ] } (the finishing order) */
+static void results_body(JsonOut *o, const OnlineResults *r)
+{
+    out_key(o, "results");
+    JsonOut inner;
+    out_open(&inner);
+    out_int(&inner, "raceNo", r->race_no);
+    out_int(&inner, "circuitRaces", r->circuit_races);
+    out_key(&inner, "places");
+    out_raw(&inner, "[");
+    for (int k = 0; k < r->count && k < ONLINE_MAX_SEATS; k++) {
+        JsonOut place;
+        out_open(&place);
+        out_int(&place, "seat", r->places[k].seat);
+        out_int(&place, "timeMs", r->places[k].time_ms);
+        out_int(&place, "score", r->places[k].score);
+        out_close(&place);
+        if (k) out_raw(&inner, ",");
+        out_raw(&inner, place.buf);
+    }
+    out_raw(&inner, "]");
+    out_close(&inner);
+    out_raw(o, inner.buf);
+}
+
 void lobby_client_handle(OnlineLobbyClient *c, const OnlineAction *a)
 {
     char path[160];
@@ -683,6 +713,7 @@ void lobby_client_handle(OnlineLobbyClient *c, const OnlineAction *a)
         room_call(c, "POST", path, body.buf);
         break;
     case ONLINE_ACT_MATCH_DONE:
+        if (c->state.results.valid) results_body(&body, &c->state.results);   /* the lobby keeps a circuit series' standings */
         out_close(&body);
         if (c->state.room.you_are_host) {
             snprintf(path, sizeof path, "/api/rooms/%s/finish", room);

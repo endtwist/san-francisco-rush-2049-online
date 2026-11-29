@@ -48,6 +48,11 @@ typedef struct MatchStart {
     s32 minutes;      /* battle / stunt time limit (0: default) */
     u32 seed;         /* the game's generator (seed.state) */
     MatchSeat seat[RACE_SEATS];
+    /* a circuit series: one match per race. circuit_race is the race of the schedule (circuit.race_index, 0: the first; the schedule comes
+     * from the seed, the same for every race of the series), circuit_points the series' points so far of each car (the humans in seat order,
+     * then the drones), which rank the standings (the next race's grid) */
+    s32 circuit_race;
+    s32 circuit_points[RACE_SEATS];
 } MatchStart;
 
 extern MatchStart match_start;
@@ -63,5 +68,9 @@ void match_race_load_apply(void);   /* race_state_update, state 0x40000, before 
 
 /* the title screen's first frame: 1 when the match start was made (the race load is requested) */
 int match_start_take(void);
+
+/* a circuit race's points for car `car`: its place's (place_points, the six places the circuit scores; a place after them scores nothing) */
+s32 match_circuit_points(s32 car);
+s32 match_circuit_races(void);   /* the races of the circuit (circuit_race_count) */
 
 #endif

@@ -13,7 +13,8 @@
  *   humans: lane seats16's tables);
  *   battle: OnlineMatch.teams 0: every player on a team of his own (players 0..3); 1: two teams, the seats alternating; the win rule
  *   is points when points is set, else minutes;
- *   circuit: OnlineMatch.track is the circuit (0-3), its first race;
+ *   circuit: OnlineMatch.track is the circuit (0-3); a series is one match per race: OnlineMatch.circuit_race is the race, standings each
+ *   seat's points so far (the car of a seat: the humans in seat order, then the AI seats in seat order: the drones);
  *   every peer has one view (local_views 1), on its own seat: OnlineMatch.your_seat becomes this machine's view seat (gcb_set_view_seat), which
  *   the simulation never reads (game/race/view_state.h).
  * The room's settings offer no mirror or backward track, so those stay off. */
@@ -22,6 +23,14 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
     memset(out, 0, sizeof *out);
     if (!m || !m->valid) return -1;
     int humans = 0, ai = 0;
+    for (int s = 0; s < ONLINE_MAX_SEATS && s < m->seat_count; s++)
+        if (m->seats[s].kind == ONLINE_SEAT_HUMAN) humans++;
+    for (int s = 0, h = 0; s < ONLINE_MAX_SEATS && s < m->seat_count; s++) {   /* the series' points of each seat's car */
+        int row = m->seats[s].kind == ONLINE_SEAT_HUMAN ? h++ : m->seats[s].kind == ONLINE_SEAT_AI ? humans + ai++ : -1;
+        if (row >= 0 && row < GCB_MATCH_SEATS) out->circuit_points[row] = m->standings[s];
+    }
+    humans = 0;
+    ai = 0;
     for (int s = 0; s < ONLINE_MAX_SEATS && s < m->seat_count; s++) {
         const OnlineSeat *seat = &m->seats[s];
         if (seat->kind == ONLINE_SEAT_AI) { ai++; continue; }
@@ -57,6 +66,7 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
         if (m->track < 0 || m->track > 3) return -1;
         out->mode = GCB_MODE_CIRCUIT;
         out->circuit = m->track;
+        out->circuit_race = m->circuit_race;
         out->cars = humans + ai > GCB_MATCH_SEATS ? GCB_MATCH_SEATS : humans + ai;
         break;
     case ONLINE_MODE_BATTLE:
@@ -84,8 +94,8 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
 }
 
 /* one result row per car in the order of the mode's results screen (game/frontend/results_sort.c): a race or circuit by race place (times in
- * ms, -1: not finished); battle by kills, then the team's kills (score: the kills); stunt by stunt score (score: the points). In battle and
- * stunt every car is a human's. */
+ * ms, -1: not finished; a drone's row has its AI seat); battle by kills, then the team's kills (score: the kills); stunt by stunt score (score:
+ * the points). A circuit race's score is the series points of its place (gcb_circuit_points). In battle and stunt every car is a human's. */
 typedef struct { int car, seat, key, key2; } ResultRow;
 
 static int row_before(const ResultRow *a, const ResultRow *b, int by_place)
@@ -101,7 +111,7 @@ int gcb_match_results(const OnlineMatch *m, OnlineResults *out)
     int cars = gcb_num_cars(), n = 0;
     int mode = m ? m->mode : ONLINE_MODE_RACE;
     int by_place = mode == ONLINE_MODE_RACE || mode == ONLINE_MODE_CIRCUIT;
-    int seat_of_car[ONLINE_MAX_SEATS];
+    int seat_of_car[ONLINE_MAX_SEATS], human[ONLINE_MAX_SEATS] = { 0 };
     ResultRow row[ONLINE_MAX_SEATS];
     for (int i = 0; i < ONLINE_MAX_SEATS; i++) seat_of_car[i] = -1;
     /* the human seats in seat order are the players 0, 1, ... (gcb_match_config_from_online) */
@@ -110,12 +120,19 @@ int gcb_match_results(const OnlineMatch *m, OnlineResults *out)
         int c = gcb_player_car_of(player++);
         if (c >= 0 && c < cars && c < ONLINE_MAX_SEATS) seat_of_car[c] = s;
     }
+    if (by_place)   /* the drones: the other cars in order are the AI seats in seat order */
+        for (int s = 0, c = 0; m && s < m->seat_count && s < ONLINE_MAX_SEATS; s++) {
+            if (m->seats[s].kind != ONLINE_SEAT_AI) continue;
+            while (c < cars && c < ONLINE_MAX_SEATS && seat_of_car[c] >= 0) c++;
+            if (c < cars && c < ONLINE_MAX_SEATS) seat_of_car[c++] = s;
+        }
     for (int i = 0; i < cars && i < ONLINE_MAX_SEATS; i++) {
         GcbCar car;
         GcbCarScores sc;
         gcb_car(i, &car);
         gcb_car_scores(i, &sc);
         if (!by_place && seat_of_car[i] < 0) continue;   /* battle and stunt: the humans' cars */
+        human[i] = seat_of_car[i] >= 0 && m->seats[seat_of_car[i]].kind == ONLINE_SEAT_HUMAN;
         ResultRow r = { i, seat_of_car[i], by_place ? car.place : mode == ONLINE_MODE_BATTLE ? sc.battle_kills : sc.stunt_score,
                         mode == ONLINE_MODE_BATTLE ? sc.team_kills : 0 };
         int k = n++;
@@ -127,13 +144,14 @@ int gcb_match_results(const OnlineMatch *m, OnlineResults *out)
         gcb_car(row[k].car, &car);
         int s = row[k].seat;
         out->places[k].seat = s;
-        out->places[k].kind = s >= 0 ? ONLINE_SEAT_HUMAN : ONLINE_SEAT_AI;
-        if (s >= 0) memcpy(out->places[k].name, m->seats[s].name, sizeof out->places[k].name);
+        out->places[k].kind = human[row[k].car] ? ONLINE_SEAT_HUMAN : ONLINE_SEAT_AI;
+        if (human[row[k].car]) memcpy(out->places[k].name, m->seats[s].name, sizeof out->places[k].name);
         else memcpy(out->places[k].name, "DRONE", 6);
         out->places[k].time_ms = by_place && car.finished ? (int32_t)(car.finishTime * 1000.0f + 0.5f) : -1;
-        out->places[k].score = by_place ? 0 : row[k].key;
+        out->places[k].score = mode == ONLINE_MODE_CIRCUIT ? gcb_circuit_points(row[k].car) : by_place ? 0 : row[k].key;
     }
     out->count = n;
+    out->circuit_races = mode == ONLINE_MODE_CIRCUIT ? gcb_circuit_races() : 0;
     out->race_no = m ? m->race_no : 0;
     out->valid = 1;
     return n;

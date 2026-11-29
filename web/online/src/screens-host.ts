@@ -12,6 +12,7 @@ import {
   NETWORK_ERROR,
   type LobbyClient,
   type MatchRequest,
+  type RaceResults,
   type Mode,
   type Region,
   type RoomSettings,
@@ -34,6 +35,7 @@ import {
   emptyState,
   type OnlineAction,
   type OnlineMatch,
+  type OnlineResults,
   type OnlineRoomState,
   type OnlineRoomSummary,
   type OnlineSeat,
@@ -194,6 +196,8 @@ export function matchFromBackend(m: MatchRequest, me: string | null, serverNow: 
   out.host_seat = m.hostSeat;
   out.input_delay = m.inputDelay;
   out.start_in_ms = Math.max(0, Math.round(m.startAt - serverNow));
+  out.circuit_race = m.circuitRace ?? 0;
+  (m.standings ?? []).slice(0, ONLINE_MAX_SEATS).forEach((p, k) => (out.standings[k] = p));
   for (const s of m.seats) {
     if (s.seat < 0 || s.seat >= ONLINE_MAX_SEATS) continue;
     out.seats[s.seat] = {
@@ -209,6 +213,16 @@ export function matchFromBackend(m: MatchRequest, me: string | null, serverNow: 
     if (out.seats[s.seat].is_you) out.your_seat = s.seat;
   }
   return out;
+}
+
+/** the game's results of the race (OnlineResults) as the host's finish report; undefined when the game left none */
+export function resultsReport(r: OnlineResults): RaceResults | undefined {
+  if (!r.valid) return undefined;
+  return {
+    raceNo: r.race_no,
+    circuitRaces: r.circuit_races,
+    places: r.places.slice(0, r.count).map((p) => ({ seat: p.seat, timeMs: p.time_ms, score: p.score })),
+  };
 }
 
 export class LobbyScreensHost {
@@ -374,7 +388,7 @@ export class LobbyScreensHost {
         case OnlineActionKind.MATCH_DONE:
           this.finishedMatchId = this.matchRequest?.matchId ?? null;
           if (roomId && this.roomView?.hostId === this.client.playerId && this.roomView.phase === 'racing')
-            this.setRoom(await this.client.finish(roomId));
+            this.setRoom(await this.client.finish(roomId, resultsReport(this.state.results)));
           this.setMatch(null);
           break;
         default:

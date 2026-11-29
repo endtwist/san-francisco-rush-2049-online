@@ -4,6 +4,7 @@
  *   net_game RESOURCES IN_FIFO OUT_FIFO [--mode race|circuit|battle|stunt] [--track T] [--laps L] [--seed S] [--race-no N]
  *            [--teams 0|1] [--points P] [--minutes M] [--seats KIND:CAR:NAME[:COLOUR],...] [--start-after N] [--hash-interval K]
  *            [--view-seat S]   (the seat this peer watches: OnlineMatch.your_seat, gcb_set_view_seat)
+ *            [--circuit-race R] [--standings P0,P1,..]   (a circuit series' race and each seat's points so far: OnlineMatch.circuit_race, standings)
  *
  * The match request (the lobby's, as the ONLINE screens' OnlineMatch) becomes the match start through gcb_match_config_from_online:
  * power-on, no Controller Pak, the direct start (game/race/match_start.h: every seat's car, the mode's rules), the host's seed and laps;
@@ -16,8 +17,9 @@
  *   reset                gcb_match_reset_to_start -> "ok"
  *   stats                -> "stats ticks=.. resimulated=.. restores=.. tick_ms=.. resim_tick_ms=.. restore_ms=.. over=.."
  *   pilot SEAT           a bot player's pad for the seat, read from this peer's state: A held, the drone pilot's stick -> "pilot PACKED"
- *   results              gcb_match_results -> "results N over=0|1 SEAT:KIND:TIME_MS:SCORE ..." in the mode's results order
- *                        (seat -1: a drone; time -1: not finished or not a race; score: battle kills, stunt points)
+ *   results              gcb_match_results -> "results N over=0|1 races=R SEAT:KIND:TIME_MS:SCORE ..." in the mode's results order
+ *                        (a drone's seat is its AI seat; time -1: not finished or not a race; score: battle kills, stunt points, a circuit
+ *                        race's series points; R: a circuit's races)
  *   dump FILE            the bytes the hash covers, to FILE (debugging: two processes' dumps compared) -> "ok"
  *   frame FILE           the last frame's memory as the renderer reads it (8 MB; tools/render rdl_dump --task 0, rhle_render) -> "ok"
  *   quit
@@ -167,6 +169,15 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--start-after")) start_after = atoi(v);
         else if (!strcmp(a, "--hash-interval")) hash_interval = atoi(v);
         else if (!strcmp(a, "--view-seat")) view_seat = atoi(v);
+        else if (!strcmp(a, "--circuit-race")) match.circuit_race = atoi(v);
+        else if (!strcmp(a, "--standings")) {
+            const char *c = v;
+            for (int k = 0; k < ONLINE_MAX_SEATS && *c; k++) {
+                match.standings[k] = atoi(c);
+                while (*c && *c != ',') c++;
+                if (*c == ',') c++;
+            }
+        }
         else { fprintf(stderr, "net_game: unknown option %s\n", a); return 2; }
     }
     match.your_seat = view_seat;   /* the seat this peer watches (gcb_match_config_from_online: gcb_set_view_seat) */
@@ -233,7 +244,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(cmd, "results")) {   /* "results N over=.. SEAT:KIND:TIME_MS:SCORE ..." */
             OnlineResults r;
             int n = gcb_match_results(&match, &r);
-            fprintf(out, "results %d over=%d", n, gcb_match_over());
+            fprintf(out, "results %d over=%d races=%d", n, gcb_match_over(), r.circuit_races);
             for (int i = 0; i < n; i++) fprintf(out, " %d:%d:%d:%d", r.places[i].seat, r.places[i].kind, r.places[i].time_ms, r.places[i].score);
             fprintf(out, "\n");
         } else if (!strcmp(cmd, "dump")) {   /* "dump FILE": the hashed bytes (machine_sim_dump), for comparing two processes */

@@ -249,6 +249,10 @@ typedef struct {
     int32_t battle_win, points, minutes;      /* battle: 0 points / 1 time, the points, the minutes; stunt: the minutes (0: default) */
     struct { int32_t car, paint, team; char name[16]; } seat_car[GCB_MATCH_SEATS];   /* human seat h (in seat order): car 0-12, paint
                                                                                       (-1: the car's own), battle team, name ("": the profile's) */
+    /* a circuit series, one match per race (game/race/match_start.h): the race of the circuit (0: its first) and each car's points so far
+     * (the humans in seat order, then the drones) */
+    int32_t circuit_race;
+    int32_t circuit_points[GCB_MATCH_SEATS];
 } GcbMatchConfig;
 int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1 */
 long gcb_match_simulated_tick(void);
@@ -273,6 +277,8 @@ int  gcb_player_car_of(int port);                         /* the car of the loca
 /* the scores the game's results screen orders by (game/frontend/results_sort.c): battle kills, the car's team's kills, the stunt score */
 typedef struct { int32_t battle_kills, team_kills, stunt_score; } GcbCarScores;
 void gcb_car_scores(int car, GcbCarScores *out);
+int  gcb_circuit_points(int car);                         /* a circuit race's points for the car's place (the circuit's place points) */
+int  gcb_circuit_races(void);                             /* the races of the match's circuit */
 /* the online match from the ONLINE screens' request (gcb_online.h "the match"; gcb_online_match.c) */
 int  gcb_match_config_from_online(const OnlineMatch *match, GcbMatchConfig *out);
 int  gcb_match_results(const OnlineMatch *match, OnlineResults *out);

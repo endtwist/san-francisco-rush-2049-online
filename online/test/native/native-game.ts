@@ -108,13 +108,14 @@ export class NativeGame implements SimGame {
     return Number(this.call(`pilot ${seat}`).split(' ')[1]);
   }
 
-  results(): { over: boolean; places: NativePlace[] } {
+  /** "results N over=0|1 races=R SEAT:KIND:TIME_MS:SCORE ..." (races: a circuit's races) */
+  results(): { over: boolean; circuitRaces: number; places: NativePlace[] } {
     const parts = this.call('results').split(' ');
-    const places = parts.slice(3).map((p) => {
+    const places = parts.slice(4).map((p) => {
       const [seat, kind, timeMs, score] = p.split(':').map(Number);
       return { seat, kind, timeMs, score };
     });
-    return { over: parts[2] === 'over=1', places };
+    return { over: parts[2] === 'over=1', circuitRaces: Number(parts[3].split('=')[1]), places };
   }
 
   stats(): NativeStats {

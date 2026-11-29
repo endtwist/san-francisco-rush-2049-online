@@ -83,6 +83,8 @@ static void direct_start_set(const GcbMatchConfig *c)
     match_start.points = c->points;
     match_start.minutes = c->minutes;
     match_start.seed = c->seed;
+    match_start.circuit_race = c->circuit_race;
+    for (int s = 0; s < GCB_MATCH_SEATS && s < RACE_SEATS; s++) match_start.circuit_points[s] = c->circuit_points[s];
     for (int s = 0; s < GCB_MATCH_SEATS && s < RACE_SEATS; s++) {
         match_start.seat[s].car = c->seat_car[s].car;
         match_start.seat[s].paint = c->seat_car[s].paint;
@@ -240,6 +242,9 @@ int gcb_match_reset_to_start(void)
     for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
     return 0;
 }
+
+int gcb_circuit_points(int car) { return match_circuit_points(car); }
+int gcb_circuit_races(void) { return match_circuit_races(); }
 
 int gcb_match_over(void)
 {
