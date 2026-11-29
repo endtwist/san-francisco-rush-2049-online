@@ -59,7 +59,7 @@ void race_slot_configs_assign(void)
                 config->kind = 0;
         } else if (slot < num_humans) {
             config->start_place = (u8)extra++;
-            config->kind = 6;
+            config->kind = race_seat_autopilot(slot) ? 0 : 6;   /* a human seat the AI drives is a drone car (race_seats.h) */
             config->flags_6_ = 176;
         } else if (slot < track_state_block.nslots) {
             if (game_mode == 3) {

@@ -23,6 +23,7 @@ typedef struct SeatMatch {
     s32 cars;
     s32 humans;
     s32 local;
+    s32 autopilot;   /* the last `autopilot` humans' cars are driven by the game's AI (a seat taken over: a dropped player, the runner's check) */
 } SeatMatch;
 
 extern SeatMatch seat_match;
@@ -32,6 +33,9 @@ s32 race_car_limit(void);
 /* the car slots a race's per-car loops cover: the original's 6, or every seat when the match races more cars (the seats past 6 have no N64
  * home, so a faithful race's memory is unchanged) */
 s32 race_car_slots(void);
+/* the car of human slot `slot` is driven by the game's AI (seat_match.autopilot): its slot is a drone's (kind 0: the AI round-robin drives
+ * it), at a human's start place, and it finishes as a human (race.c: the race ends when every human seat has finished) */
+int race_seat_autopilot(s32 slot);
 /* the views on this machine for h humans in the sim: seat_match.local when it is set (at most h), else h */
 s32 race_local_views(s32 humans);
 
@@ -45,7 +49,7 @@ int grid_row_is_race_seat(s32 row);        /* a race grid row of a seat past 6 *
 const struct grid_ofs_t *grid_row(s32 row);
 
 /* The AI round-robin (sim_step.c): row = the AI car count, entry k = the AI cars updated in the k-th tick of a cycle, -1 ends the row. The
- * original's ai_schedule has rows 0 .. 6 (at most 3 a tick: 3, 2+2, 3+2, 3+3); rows of 7 .. 15 AI cars, in a match of more than six
+ * original's ai_schedule has rows 0 .. 6 (at most 3 a tick: 3, 2+2, 3+2, 3+3); rows of 7 .. 16 AI cars, in a match of more than six
  * cars, are new content following that rule (the original's table has more rows; a race of six cars reads them as before). */
 s16 ai_schedule_entry(s32 row, s32 col);
 

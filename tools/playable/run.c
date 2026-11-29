@@ -789,6 +789,7 @@ int main(int argc, char **argv)
             if (*e == ':') seat_match.humans = (s32)strtol(e + 1, &e, 0);
             if (*e == ':') seat_match.local = (s32)strtol(e + 1, &e, 0);
         }
+        else if (!strcmp(argv[i], "--autopilot") && i + 1 < argc) seat_match.autopilot = (s32)strtol(argv[++i], 0, 0);   /* the last N humans' cars: the game's AI */
         else if (!strcmp(argv[i], "--online")) boot_online_set(1);   /* the ONLINE screens (NEW, references/front-end-screens.md) */
         else if (!strcmp(argv[i], "--unlock-all")) gcb_ua_on = 1;   /* "Unlock all" (NEW, references/unlocks-and-cheats.md) */
         else if (!strcmp(argv[i], "--dump-first") && i + 2 < argc) { g_dump_state = (u32)strtoul(argv[++i], 0, 16); g_dump_first = argv[++i]; }

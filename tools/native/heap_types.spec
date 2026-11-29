@@ -5495,3 +5495,4 @@ rootattr split_last | seats=16
 # ---- pools that hold per-car records, grown for 16 cars (the original's records keep their N64 home; the rest are host-only)
 #   the transform pool (150 in the original)
 rootattr xform_pool | seats=400
+rootattr crash_fx_alpha | seats=16

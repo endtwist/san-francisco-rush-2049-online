@@ -23,6 +23,11 @@ s32 race_car_slots(void)
     return race_car_limit() > ORIGINAL_RACE_CARS ? RACE_SEATS : ORIGINAL_RACE_CARS;
 }
 
+int race_seat_autopilot(s32 slot)
+{
+    return seat_match.autopilot > 0 && slot < num_humans && slot >= num_humans - seat_match.autopilot;
+}
+
 s32 race_local_views(s32 humans)
 {
     if (seat_match.local > 0 && seat_match.local < humans)
@@ -105,26 +110,28 @@ const grid_ofs_t *grid_row(s32 row)
     return &ARRAY_AT(grid_ofs, row);   /* past every row: what the original's address names (overrun.h) */
 }
 
-/* NEW content (not in the original): the AI round-robin rows of 7 .. 15 AI cars. The original's rows 0 .. 6 spread the count over the fewest ticks
+/* NEW content (not in the original): the AI round-robin rows of 7 .. 16 AI cars. The original's rows 0 .. 6 spread the count over the fewest ticks
  * with at most 3 a tick, the larger shares first (4: 2 2, 5: 3 2, 6: 3 3); these do the same. */
 #define AI_ROWS_ORIGINAL 7
-#define AI_ROW_COLUMNS 6
-static const s16 ai_schedule_seats[RACE_SEATS - AI_ROWS_ORIGINAL][AI_ROW_COLUMNS] = {
-    { 3, 2, 2, -1, -1, -1 },   /*  7 */
-    { 3, 3, 2, -1, -1, -1 },   /*  8 */
-    { 3, 3, 3, -1, -1, -1 },   /*  9 */
-    { 3, 3, 2, 2, -1, -1 },    /* 10 */
-    { 3, 3, 3, 2, -1, -1 },    /* 11 */
-    { 3, 3, 3, 3, -1, -1 },    /* 12 */
-    { 3, 3, 3, 2, 2, -1 },     /* 13 */
-    { 3, 3, 3, 3, 2, -1 },     /* 14 */
-    { 3, 3, 3, 3, 3, -1 },     /* 15 */
+#define AI_ROW_COLUMNS 7
+#define AI_ROWS_SEATS (RACE_SEATS + 1 - AI_ROWS_ORIGINAL)   /* rows 7 .. 16: every car of a 16-car match may be an AI car */
+static const s16 ai_schedule_seats[AI_ROWS_SEATS][AI_ROW_COLUMNS] = {
+    { 3, 2, 2, -1, -1, -1, -1 },   /*  7 */
+    { 3, 3, 2, -1, -1, -1, -1 },   /*  8 */
+    { 3, 3, 3, -1, -1, -1, -1 },   /*  9 */
+    { 3, 3, 2, 2, -1, -1, -1 },    /* 10 */
+    { 3, 3, 3, 2, -1, -1, -1 },    /* 11 */
+    { 3, 3, 3, 3, -1, -1, -1 },    /* 12 */
+    { 3, 3, 3, 2, 2, -1, -1 },     /* 13 */
+    { 3, 3, 3, 3, 2, -1, -1 },     /* 14 */
+    { 3, 3, 3, 3, 3, -1, -1 },     /* 15 */
+    { 3, 3, 3, 3, 2, 2, -1 },      /* 16 */
 };
 
 s16 ai_schedule_entry(s32 row, s32 col)
 {
     /* a race of the original's six cars reads the original's table, rows 7 .. 11 included (a battle's row is one of them) */
-    if (race_car_limit() > ORIGINAL_RACE_CARS && row >= AI_ROWS_ORIGINAL && row < RACE_SEATS && (u32)col < AI_ROW_COLUMNS)
+    if (race_car_limit() > ORIGINAL_RACE_CARS && row >= AI_ROWS_ORIGINAL && row < AI_ROWS_ORIGINAL + AI_ROWS_SEATS && (u32)col < AI_ROW_COLUMNS)
         return ai_schedule_seats[row - AI_ROWS_ORIGINAL][col];
     return ARRAY_AT(ai_schedule, row * 3 + col);
 }

@@ -252,7 +252,7 @@ MacroCommand cmd;
 audio_stream_slots_t audio_stream_slots[2];
 CarSndDef car_snd_defs[9];
 sfx_enable_t sfx_enable;
-s8 sfx_ready[8];
+s8 sfx_ready[16];
 s8 car_sound_skip_next[16];
 s32 track_song_table[19];
 f32 horn_last_time[4];
@@ -944,7 +944,7 @@ s8 controls_changed[16];
 f32 path_follow_covered[4];
 f32 snd_pool_param_a;
 CarPartSlot car_part_slots[52];
-u8 crash_fx_alpha[6];
+u8 crash_fx_alpha[16];
 ProfileBlock profile_bodies[4];
 ctrl_config_t ctrl_config[4];
 f32 snd_pool_param_b;
@@ -61919,7 +61919,7 @@ const LayoutRoot layout_roots[] = {
     { "inflate_window", (void *)inflate_window, 0x80084A50u, 2, 4096, sizeof(InflateWindow), 824, 0, 0 },
     { "car_snd_defs", (void *)car_snd_defs, 0x8010FD80u, 9, 64, sizeof(CarSndDef), 658, 0, 0 },
     { "sfx_enable", (void *)&sfx_enable, 0x8010FFC0u, 1, 5, sizeof(sfx_enable_t), 63, 0, 0 },
-    { "sfx_ready", (void *)sfx_ready, 0x8010FFC4u, 8, 1, 1, -1, 0, 1 },
+    { "sfx_ready", (void *)sfx_ready, 0x8010FFC4u, 8, 1, 1, -1, 0, 1, 16 },
     { "car_sound_skip_next", (void *)car_sound_skip_next, 0x8010FFCCu, 8, 1, 1, -1, 0, 1, 16 },
     { "track_song_table", (void *)track_song_table, 0x8010FFD4u, 19, 4, 4, -1, 4, 4 },
     { "horn_last_time", (void *)horn_last_time, 0x80110020u, 4, 4, 4, -1, 8, 4 },
@@ -62633,7 +62633,7 @@ const LayoutRoot layout_roots[] = {
     { "path_follow_covered", (void *)path_follow_covered, 0x80139308u, 4, 4, 4, -1, 8, 4 },
     { "snd_pool_param_a", (void *)&snd_pool_param_a, 0x80139318u, 1, 4, 4, -1, 8, 4 },
     { "car_part_slots", (void *)car_part_slots, 0x80139320u, 52, 64, sizeof(CarPartSlot), 536, 0, 0 },
-    { "crash_fx_alpha", (void *)crash_fx_alpha, 0x8013A020u, 6, 1, 1, -1, 1, 1 },
+    { "crash_fx_alpha", (void *)crash_fx_alpha, 0x8013A020u, 6, 1, 1, -1, 1, 1, 16 },
     { "profile_bodies", (void *)profile_bodies, 0x8013A028u, 4, 2064, sizeof(ProfileBlock), 578, 0, 0 },
     { "ctrl_config", (void *)ctrl_config, 0x8013C068u, 4, 10, sizeof(ctrl_config_t), 242, 0, 0 },
     { "snd_pool_param_b", (void *)&snd_pool_param_b, 0x8013C090u, 1, 4, 4, -1, 8, 4 },

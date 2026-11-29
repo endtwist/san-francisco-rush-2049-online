@@ -85,7 +85,7 @@ void race_sim_step(void)
     race_clock = (f32)ticks * tick_length;
 
     /* speed magnitude */
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < race_car_slots(); i++) {
         Car *car;
         f32 x;
         f32 y;

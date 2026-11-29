@@ -190,7 +190,7 @@ void race_finish_place(s32 slot, f32 t)
         ARRAY_AT(list, k) = s;
         cc = &ARRAY_AT(cars, s);                    /* car indexed by slot */
         ARRAY_AT(times, k) = r->fintime;
-        if (cc->kind == OWNER_INPUT) {
+        if (cc->kind == OWNER_INPUT || race_seat_autopilot(s)) {   /* a human seat the AI drives finishes as a human (race_seats.h) */
             if (game_mode != GAME_MODE_REPLAY || cc == &cars[0])
                 fincount++;
         }
@@ -203,7 +203,7 @@ void race_finish_place(s32 slot, f32 t)
         }
     }
 
-    if (ARRAY_AT(cars, slot).kind == OWNER_INPUT) {
+    if (ARRAY_AT(cars, slot).kind == OWNER_INPUT || race_seat_autopilot(slot)) {
         if (fincount == num_humans ||
             (game_mode == GAME_MODE_REPLAY && fincount == 1)) {
             if (race_over_b == 0) {
