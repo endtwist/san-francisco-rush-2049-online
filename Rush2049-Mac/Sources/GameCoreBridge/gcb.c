@@ -52,6 +52,7 @@ void gcb_set_pad(int port, uint16_t buttons, int8_t sx, int8_t sy)
 /* ---- frame ------------------------------------------------------------------ */
 int gcb_num_cars(void) { return app_num_cars(); }
 int gcb_player_car(void) { return app_player_car(); }
+int gcb_player_car_of(int port) { return app_player_car_of(port); }
 
 /* HOST fault guard (dev safety net, not game logic: it must never fire on states the original reaches). A function that dereferences a bad
  * address calls pp_fault(); in the validation build that is a test failure, in the app it would abort the process. The guard sits at the car
@@ -446,6 +447,8 @@ static QuickStart g_qs;
 static int g_match_seed_set, g_match_seed_applied;
 static uint32_t g_match_seed;
 void gcb_set_match_seed(uint32_t seed) { g_match_seed = seed; g_match_seed_set = 1; g_match_seed_applied = 0; }
+static int g_match_laps;   /* the match's laps (0: the game's own), written with the seed */
+void gcb_set_match_laps(int laps) { g_match_laps = laps; }
 static int g_qs_on;
 typedef struct { u32 f0, f1; u16 b; int pad; } SaPress;
 #define SA_MAXP 512
@@ -540,6 +543,7 @@ static int quickstart_pad(int ch, u16 *b, s8 *x, s8 *y)
         if (g_match_seed_set && !g_match_seed_applied) {   /* the first pad read after the last press: every peer is at the same field */
             g_match_seed_applied = 1;
             app_set_random_seed(g_match_seed);
+            if (g_match_laps > 0) app_set_laps_to_win(g_match_laps);
         }
         return 0;
     }

@@ -49,6 +49,7 @@ int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, con
     if (gcb_resources_init(resources_dir) < 0) return -1;
     gcb_boot_quickstart_players(config->venue, config->car, config->players);
     gcb_set_match_seed(config->seed);
+    gcb_set_match_laps(config->laps);
     if (gcb_boot_start(resources_dir) != 0) return -1;
     while (gcb_boot_quickstart_end_field() < 0 || boot_field() < gcb_boot_quickstart_end_field() + g_host.config.start_after) {
         gcb_boot_tick();
@@ -78,25 +79,36 @@ static void apply_event(const GcbTimelineEvent *e)
     }
 }
 
-static void seat_pad(int seat, uint32_t packed)
+/* the controller port of seat s (GcbMatchConfig.seat_port; all 0: seat s on port s); -1: the seat has none */
+static int seat_port_of(int seat)
+{
+    int any = 0;
+    for (int s = 0; s < GCB_MATCH_SEATS; s++) any |= g_host.config.seat_port[s] != 0;
+    if (!any) return seat;
+    return g_host.config.seat_port[seat] - 1;
+}
+
+static void seat_pad(int seat, int port, uint32_t packed)
 {
     uint16_t buttons = (uint16_t)((packed >> 16) & 0xFFFFu);
     int8_t x = (int8_t)((packed >> 8) & 0xFFu), y = (int8_t)(packed & 0xFFu);
     if (g_seat_mode[seat] == SEAT_PARKED) { buttons = 0; x = 0; y = 0; }
     else if (g_seat_mode[seat] == SEAT_DRONE) {
         buttons = PAD_A;
-        x = gcb_autopilot_stick_car(app_player_car_of(seat), DRONE_LOOKAHEAD);
+        x = gcb_autopilot_stick_car(app_player_car_of(port), DRONE_LOOKAHEAD);
         y = 0;
     }
-    gcb_set_pad(seat, buttons, x, y);
+    gcb_set_pad(port, buttons, x, y);
 }
 
 int gcb_match_advance(const GcbTickInputs *ti)
 {
     if (!g_host.active || !ti || ti->tick != g_simulated + 1) return -1;
     for (int i = 0; i < ti->nevents && i < GCB_MATCH_SEATS; i++) apply_event(&ti->events[i]);
-    int seats = ti->seat_count < 4 ? ti->seat_count : 4;   /* controller ports 0..3 (16 seats: lane seats16's ports) */
-    for (int s = 0; s < seats; s++) seat_pad(s, ti->inputs[s]);
+    for (int s = 0; s < ti->seat_count && s < GCB_MATCH_SEATS; s++) {
+        int port = seat_port_of(s);
+        if (port >= 0 && port < 4) seat_pad(s, port, ti->inputs[s]);   /* controller ports 0..3 (16 seats: lane seats16's ports) */
+    }
     int resim = ti->tick <= g_host.highest;
     gcb_set_resimulating(resim);
     gcb_boot_tick();

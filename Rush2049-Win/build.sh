@@ -89,7 +89,9 @@ rm -f "$BD"/obj/*.o   # no stale objects of removed sources
 # the bridge is compiled in place from the Mac app's sources; at most $J compiles at a time
 fail=0
 waitall() { for p in $(jobs -p); do wait "$p" || fail=1; done; }
-$CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/gcb.c" -o "$BD/obj/gcb.o" &
+for f in gcb gcb_match gcb_online_match gcb_online_handoff; do   # the bridge, its online match calls and the screens' hand-over
+  $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/$f.c" -o "$BD/obj/$f.o" &
+done
 for f in src/*.c; do
   [ "$(jobs -p | wc -l)" -ge "$J" ] && waitall
   $CC $CFLAGS_APP -c "$f" -o "$BD/obj/$(basename "${f%.c}").o" &

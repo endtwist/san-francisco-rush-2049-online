@@ -12,18 +12,31 @@ import {
   type SeatKind,
 } from '../../lib/protocol/index.js';
 import { FakeGame, fakePad } from './fake-game.js';
+import type { TickInputs } from '../../lib/protocol/index.js';
+
+/** What a peer's game does for the protocol (FakeGame here; the native game in test/native). */
+export interface SimGame {
+  /** The last simulated tick, -1 before tick 0. */
+  readonly tick: number;
+  step(ti: TickInputs): void;
+  /** Restore the state before tick t (after t-1). */
+  restore(t: number): void;
+  /** Re-sync: back to the match start. */
+  reset(): void;
+  hashAfter(t: number): bigint;
+}
 import { SimNet, mulberry32 } from './network.js';
 
-export interface SimPeer {
+export interface SimPeer<G extends SimGame = FakeGame> {
   seat: number;
   session: NetSession;
-  game: FakeGame;
+  game: G;
   skew: number;
   alive: boolean;
   notices: Notice[];
 }
 
-export interface SimOptions {
+export interface SimOptions<G extends SimGame = FakeGame> {
   seats: number;
   seed: number;
   aiTakeover?: boolean;
@@ -34,17 +47,22 @@ export interface SimOptions {
   net?: ConstructorParameters<typeof SimNet>[2];
   /** Use this match (e.g. built from a lobby server match request) instead of an all-human one. */
   match?: MatchInfo;
+  /** The game of each peer (default: a FakeGame). */
+  makeGame?: (seat: number) => G;
+  /** The local pad a peer samples at a tick (default: fakePad). */
+  pad?: (peer: SimPeer<G>, tick: number) => number;
 }
 
-export class MatchSim {
+export class MatchSim<G extends SimGame = FakeGame> {
   readonly net: SimNet;
-  readonly peers: SimPeer[] = [];
+  readonly peers: SimPeer<G>[] = [];
   readonly match: MatchInfo;
   now = 0;
   private frameMs: number;
+  private pad: (peer: SimPeer<G>, tick: number) => number;
   private hooks: { at: number; fn: () => void; done: boolean }[] = [];
 
-  constructor(opts: SimOptions) {
+  constructor(opts: SimOptions<G>) {
     const kinds: SeatKind[] =
       opts.match?.seatKinds ?? opts.seatKinds ?? Array.from({ length: opts.seats }, () => 'human');
     this.match = opts.match ?? {
@@ -58,6 +76,7 @@ export class MatchSim {
     };
     this.net = new SimNet(opts.seats, opts.seed, opts.net);
     this.frameMs = opts.frameMs ?? 4;
+    this.pad = opts.pad ?? ((p, t) => fakePad(p.seat, t));
     const rng = mulberry32(opts.seed ^ 0x5eed);
     for (let s = 0; s < opts.seats; s++) {
       if (kinds[s] !== 'human') continue;
@@ -67,7 +86,7 @@ export class MatchSim {
         skew,
         alive: true,
         notices: [],
-        game: new FakeGame(),
+        game: opts.makeGame ? opts.makeGame(s) : (new FakeGame() as unknown as G),
         session: new NetSession({ match: this.match, seat: s, now: skew, config: opts.config }),
       };
     }
@@ -83,7 +102,7 @@ export class MatchSim {
     return this.match.startMs + t * (1000 / 60);
   }
 
-  livePeers(): SimPeer[] {
+  livePeers(): SimPeer<G>[] {
     return this.peers.filter((p) => p && p.alive);
   }
 
@@ -103,11 +122,11 @@ export class MatchSim {
     }
   }
 
-  private frame(p: SimPeer) {
+  private frame(p: SimPeer<G>) {
     const s = p.session;
     const local = this.now + p.skew;
     const tickNow = s.currentTick(local);
-    s.setLocalInput(fakePad(p.seat, tickNow), local);
+    s.setLocalInput(this.pad(p, tickNow), local);
     const rb = s.takeRollback();
     if (rb !== null && rb <= p.game.tick) p.game.restore(rb);
     const target = s.targetTick(local);

@@ -11,6 +11,7 @@
  */
 #include "native/fiber.h"
 
+#include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -151,6 +152,17 @@ void fiber_create(Fiber *f, void *stack, size_t size, void (*entry)(void *), voi
     frame[FRAME_R12] = (uint64_t)(uintptr_t)entry;
     frame[FRAME_R13] = (uint64_t)(uintptr_t)arg;
     frame[FRAME_RET] = (uint64_t)(uintptr_t)fiber_start;
+#endif
+    /* the ABI's stack alignment (code compiled for it addresses its frame with that assumption):
+     * arm64: sp % 16 == 0 everywhere, so the frame (176 bytes) leaves sp = top, 16-aligned, when fiber_start runs;
+     * x86-64: rsp % 16 == 8 at a function's entry (after the call's push): fiber_start runs at rsp = top - 16 and its call enters
+     * the entry at top - 24 */
+    assert(top % 16 == 0);
+    assert(top - (uintptr_t)stack <= size && top > (uintptr_t)stack + FRAME_BYTES + 64);
+#if defined(__aarch64__)
+    assert(((uintptr_t)frame + FRAME_BYTES) % 16 == 0);
+#else
+    assert(((uintptr_t)&frame[FRAME_RET] + 8) % 16 == 0);
 #endif
     nf->sp = frame;
 }
