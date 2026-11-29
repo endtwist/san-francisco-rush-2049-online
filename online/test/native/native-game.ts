@@ -135,7 +135,10 @@ export class NativeGame implements SimGame {
     };
   }
 
+  /** Ends the process; a second call does nothing (a match closes its games, the suite's afterAll closes every game it made). */
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     try {
       this.call('quit');
     } catch {
@@ -145,4 +148,6 @@ export class NativeGame implements SimGame {
     closeSync(this.rfd);
     this.proc.kill();
   }
+
+  private closed = false;
 }
