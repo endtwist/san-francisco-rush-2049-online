@@ -72,10 +72,10 @@ static void heap_headers(u8 *dst, u32 phys, u32 n)
     for (unsigned i = 0; (h = heap_nth(i)) != NULL; i++) {
         u32 hlo = PHYS(h->origin), hn = heap_end_pos(h), hb = layout_structs[SID_Heap].n64_size < sizeof tmp ? layout_structs[SID_Heap].n64_size : (u32)sizeof tmp;
         if (hlo >= phys + n || hlo + hn <= phys) continue;
-        if (hb <= hn) { heap_read(heap_place((Heap *)h, 0), tmp, hb); overlay_bytes(dst, phys, n, tmp, hlo, hb); }
+        if (hb <= hn) { heap_read_view(heap_place((Heap *)h, 0), tmp, hb); overlay_bytes(dst, phys, n, tmp, hlo, hb); }
         for (const Block *b = h->first; b != NULL; b = b->next) {
             if (hlo + b->pos >= phys + n || hlo + b->pos + HEAP_HEADER_BYTES <= phys || b->pos + HEAP_HEADER_BYTES > hn) continue;
-            heap_read(heap_place((Heap *)h, b->pos), tmp, HEAP_HEADER_BYTES);
+            heap_read_view(heap_place((Heap *)h, b->pos), tmp, HEAP_HEADER_BYTES);
             overlay_bytes(dst, phys, n, tmp, hlo + b->pos, HEAP_HEADER_BYTES);
         }
     }
@@ -95,7 +95,7 @@ void gfx_page_read(u32 phys, u8 *dst, u32 n)
     for (unsigned i = 0; (h = heap_nth(i)) != NULL; i++) {
         u32 hlo = PHYS(h->origin), hn = heap_end_pos(h);
         u32 lo = phys > hlo ? phys : hlo, hi = phys + n < hlo + hn ? phys + n : hlo + hn;
-        if (lo < hi) heap_read(heap_place((Heap *)h, lo - hlo), dst + (lo - phys), hi - lo);
+        if (lo < hi) heap_read_view(heap_place((Heap *)h, lo - hlo), dst + (lo - phys), hi - lo);
     }
     /* the roots */
     for (unsigned i = 0; i < layout_nroots; i++) {
@@ -126,7 +126,7 @@ void gfx_page_read(u32 phys, u8 *dst, u32 n)
         if (rlo >= phys + n || rlo + rn <= phys) continue;
         if (tmp_size < rn + 8) { tmp_size = rn + 8; tmp = realloc(tmp, tmp_size); }
         memset(tmp, 0, rn);
-        heap_read(heap_place(r->heap, r->pos), tmp, rn);
+        heap_read_view(heap_place(r->heap, r->pos), tmp, rn);
         overlay_bytes(dst, phys, n, tmp, rlo, rn);
     }
     /* the plain byte runs of the loaders and the thunks */

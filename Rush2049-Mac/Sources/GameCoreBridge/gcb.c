@@ -6,6 +6,7 @@
 #include "core.h"
 #include "native/layout.h"
 #include "native/app.h"  /* the race and car state as plain values */
+#include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
 #include "render/rdl.h"
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
 #include "audio/audio_thread.h"
@@ -97,7 +98,13 @@ static void car_update_guard(s32 slot, void (*update)(s32 slot))
 /* ---- audio ---------------------------------------------
  * game/audio: high-level MusyX mixer + SPSC ring. The producer side is the scheduler's RSP start of an audio task (osSpTaskStartGo of type 2,
  * game/native/hw.c), which hands the task's command list to the mixer sink gc_audio_attach installs (the ring AudioOutput.swift reads). */
-void gcb_audio_init(double rate, int interp) { gc_audio_init(rate, interp); gc_audio_attach(); }
+static void gcb_audio_sink(const AudioTask *task, void *user);
+void gcb_audio_init(double rate, int interp)
+{
+    gc_audio_init(rate, interp);
+    gc_audio_attach();
+    audio_set_sink(gcb_audio_sink, NULL);   /* the mixer, behind the bridge's view gate (rollback, below) */
+}
 int  gcb_audio_render(float *out, int frames) { return gc_audio_render(out, frames); }
 void gcb_audio_set_gain(float g) { gc_audio_set_gain(g); }
 int  gcb_audio_buffered(void) { return gc_audio_buffered(); }
@@ -137,6 +144,39 @@ int gcb_resources_init(const char *dir)
     return n;
 }
 
+/* ---- rollback: the view side of the bridge -------------------------------------------------------------
+ * HOST. What the bridge does for the screen and the speakers is per-machine view state, never simulation state: the frame recording at
+ * each gfx task's RSP start (hle_boot_record and its frame store), the probe and the build, and the mixer that turns each audio task into
+ * samples. With rollback (plans/online.md "Rollback in the game") the machine re-simulates fields it already ran, so:
+ *   - while re-simulating (gcb_set_resimulating) no frame is recorded and no audio task is mixed: nothing is drawn twice and no sound
+ *     plays twice. The game's own display-list build and audio command lists still run: they are game state;
+ *   - every allocation of a view pass goes through the view scope hooks (gcb_set_view_scope: the program heap's view zone in the
+ *     rollback builds, game/native/program_heap.h), so the simulation's heap layout never depends on whether this machine drew;
+ *   - the bridge's view statics and the audio output's (gcb_view_regions) are left out of snapshots and hashes, and a restore keeps them. */
+static int g_resimulating;
+static long g_view_frames_recorded, g_view_frames_skipped, g_view_audio_mixed, g_view_audio_skipped;
+static void (*g_view_scope_enter)(void);
+static void (*g_view_scope_leave)(void);
+static void view_scope_enter(void) { if (g_view_scope_enter) g_view_scope_enter(); }
+static void view_scope_leave(void) { if (g_view_scope_leave) g_view_scope_leave(); }
+void gcb_set_view_scope(void (*enter)(void), void (*leave)(void)) { g_view_scope_enter = enter; g_view_scope_leave = leave; }
+void gcb_set_resimulating(int on) { g_resimulating = on != 0; }
+int gcb_resimulating(void) { return g_resimulating; }
+void gcb_view_counts(GcbViewCounts *out)
+{
+    out->frames_recorded = g_view_frames_recorded; out->frames_skipped = g_view_frames_skipped;
+    out->audio_mixed = g_view_audio_mixed; out->audio_skipped = g_view_audio_skipped;
+}
+static void gcb_audio_sink(const AudioTask *task, void *user)
+{
+    (void)user;
+    if (g_resimulating) { g_view_audio_skipped++; return; }
+    g_view_audio_mixed++;
+    view_scope_enter();
+    gc_audio_submit_task(task->commands, task->blocks);
+    view_scope_leave();
+}
+
 /* ---- threaded boot path (references/boot-and-threads.md) ----------------------------
  * The game boots from its own decompiled spine (game/boot boot_run: IPL3 copy of data/boot.bin, boot thread, scheduler, game_loop ...) on a
  * host thread. The host provides only hardware (boot.h hooks):
@@ -147,6 +187,7 @@ int gcb_resources_init(const char *dir)
  *            task (type 1) is the frame the HLE renderer shows: the pages it reads are recorded at that moment (the display list is
  *            complete when the scheduler starts the task) and interpreted off-thread. */
 #include "boot/boot.h"
+
 #include <pthread.h>
 static int g_boot;
 static pthread_mutex_t g_bm = PTHREAD_MUTEX_INITIALIZER;
@@ -156,14 +197,26 @@ static int g_boot_stop, g_boot_rc = 1, g_boot_alive;
 static u32 g_boot_field_now;
 typedef struct HleSnap HleSnap;
 static HleSnap *g_boot_snap;   /* the newest frame the boot thread recorded (under g_bm) */
+static long g_hle_records;      /* the frames recorded (the RUSH_HLE_DEBUG log; view state) */
 static void hle_boot_record(uint32_t task);
 static uint32_t g_boot_task;
 static long g_boot_gfx;
 static char g_boot_dir[1024];
 static int quickstart_pad(int ch, u16 *b, s8 *x, s8 *y);
+#ifndef PLATFORM_FIBERS
+#define PLATFORM_FIBERS 0
+#endif
+/* The boot thread waits for the field's grant. Threaded: on the condition variable gcb_boot_tick signals. Fiber mode (PLATFORM_FIBERS=1,
+ * game/native/fiber.h): the machine runs on the host's own thread, inside gcb_boot_start and gcb_boot_tick; the wait hands the processor
+ * back to the host (kernel_host_yield), and the next grant resumes it (kernel_host_resume). */
 static int bh_retrace(void *u, u32 field)
 {
     (void)u;
+#if PLATFORM_FIBERS
+    g_boot_field_now = field;
+    while (!g_boot_stop && (long)field >= g_boot_granted) kernel_host_yield();
+    return g_boot_stop;
+#endif
     pthread_mutex_lock(&g_bm);
     g_boot_field_now = field;
     pthread_cond_broadcast(&g_bc);   /* gcb_boot_wait_field waits for the field */
@@ -184,19 +237,31 @@ static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
 {
     (void)u;
     if (type != 1) return;
+    if (g_resimulating) { g_view_frames_skipped++; return; }   /* a re-simulated field is never drawn (rollback, above) */
+    g_view_frames_recorded++;
     uint32_t task = gfx_rsp_task_word(sc_task);   /* the OSTask of the frame's record as the RSP addresses it: the renderer reads the task there */
+    view_scope_enter();
     pthread_mutex_lock(&g_bm);
     hle_boot_record(task);   /* on this thread: the state is the boot thread's */
     g_boot_task = task; g_boot_gfx++;
     pthread_mutex_unlock(&g_bm);
+    view_scope_leave();
 }
 static void *boot_thread(void *arg)
 {
     (void)arg;
-    BootConfig cfg; memset(&cfg, 0, sizeof cfg);
+#if PLATFORM_FIBERS
+    static BootConfig cfg;   /* the machine keeps reading the hooks after boot_run returned to the host */
+#else
+    BootConfig cfg;
+#endif
+    memset(&cfg, 0, sizeof cfg);
     cfg.resources = g_boot_dir;
     cfg.hooks.retrace = bh_retrace; cfg.hooks.pad = bh_pad; cfg.hooks.sp_task = bh_sp;
     g_boot_rc = boot_run(&cfg);
+#if PLATFORM_FIBERS
+    return NULL;   /* fiber mode: the machine is suspended at its first field wait, not done */
+#endif
     pthread_mutex_lock(&g_bm); g_boot_alive = 0; pthread_mutex_unlock(&g_bm);
     fprintf(stderr, "[gcb boot] boot_run returned %d\n", g_boot_rc);
     return NULL;
@@ -270,6 +335,12 @@ int gcb_boot_start(const char *resources)
     race_load_spin_hook = boot_os_spin;
     snprintf(g_boot_dir, sizeof g_boot_dir, "%s", resources);
     g_boot = 1; g_boot_alive = 1;
+#if PLATFORM_FIBERS
+    boot_thread(NULL);   /* boot_run returns at the first field wait (or when the machine halts or cannot boot) */
+    if (g_boot_rc != 0) { g_boot_alive = 0; return -1; }
+    g_boot_alive = !kernel_halted();
+    return 0;
+#endif
     pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 16u << 20);
     pthread_t t;
     if (pthread_create(&t, &at, boot_thread, NULL) != 0) { g_boot = 0; g_boot_alive = 0; return -1; }
@@ -313,6 +384,13 @@ int gcb_pak_setup(const char *dir)
 }
 long gcb_boot_tick(void)
 {
+#if PLATFORM_FIBERS
+    long granted = ++g_boot_granted;
+    if (g_boot_alive && kernel_host_waiting()) {   /* the machine runs to its next field wait on this thread */
+        if (kernel_host_resume() != 0) g_boot_alive = 0;
+    }
+    return granted;
+#endif
     pthread_mutex_lock(&g_bm);
     long f = ++g_boot_granted;
     pthread_cond_broadcast(&g_bc);
@@ -321,6 +399,10 @@ long gcb_boot_tick(void)
 }
 int gcb_boot_wait_field(long field, int ms)
 {
+#if PLATFORM_FIBERS
+    (void)ms;   /* gcb_boot_tick already ran the machine to the field */
+    return (long)g_boot_field_now >= field;
+#endif
     struct timespec dl;
     clock_gettime(CLOCK_REALTIME, &dl);
     dl.tv_sec += ms / 1000; dl.tv_nsec += (long)(ms % 1000) * 1000000L;
@@ -357,8 +439,13 @@ void gcb_boot_info(GcbBootInfo *o)
  *   own car order (fresh profile 2 3 0 1 4 5; with ALL CARS 2 3 0 1 7 4 5 6 8 9 10 11 12) A (battle: pad 2 first).
  * After the last press the host pads take over: the race that the load starts is played on the boot path. */
 enum { QS_RACE = 0, QS_STUNT = 1, QS_BATTLE = 2, QS_OBSTACLE = 3 };
-typedef struct { int path, venue, car; } QuickStart;
+typedef struct { int path, venue, car, players; } QuickStart;
 static QuickStart g_qs;
+/* the match's random seed (plans/online.md "Match start": the host's MatchRequest.seed): written into the game's generator (seed.state)
+ * at the first pad read after the quick start's last press, the same field on every peer */
+static int g_match_seed_set, g_match_seed_applied;
+static uint32_t g_match_seed;
+void gcb_set_match_seed(uint32_t seed) { g_match_seed = seed; g_match_seed_set = 1; g_match_seed_applied = 0; }
 static int g_qs_on;
 typedef struct { u32 f0, f1; u16 b; int pad; } SaPress;
 #define SA_MAXP 512
@@ -419,9 +506,10 @@ static void sa_build(void)
     }
     if (f < 420) f = 420;
     /* PLAYERS row: D-right = 2 players, 20 fields before the A (after the D-ups when CHEATS ran) */
-    if (path == QS_BATTLE) { u32 g = f - 20; sa_add(&g, 0x0100, 6, 0, 0); }
+    int two = g_qs.players == 2;   /* battle always; a race when gcb_boot_quickstart_players asked for two */
+    if (two) { u32 g = f - 20; sa_add(&g, 0x0100, 6, 0, 0); }
     sa_add(&f, 0x8000, 6, 60, 0);                              /* A -> players screen */
-    if (path == QS_BATTLE) { u32 g = f; sa_add(&g, 0x8000, 6, 0, 1); }
+    if (two) { u32 g = f; sa_add(&g, 0x8000, 6, 0, 1); }
     sa_add(&f, 0x8000, 6, 60, 0);                              /* A -> SELECT MODE */
     int downs = path == QS_STUNT ? 4 : path == QS_BATTLE ? 3 : path == QS_OBSTACLE ? 5 : 0;
     int first = path == QS_STUNT ? 14 : path == QS_BATTLE ? 6 : path == QS_OBSTACLE ? 18 : 0;
@@ -430,14 +518,14 @@ static void sa_build(void)
     for (int i = 0; i < v - first; i++) sa_add(&f, 0x0100, 6, 30, 0);   /* D-right x venue offset */
     f += 30;
     sa_add(&f, 0x8000, 6, 100, 0);                             /* A -> car select */
-    for (int k = (path == QS_BATTLE ? 1 : 0); k >= 0; k--) {
+    for (int k = (two ? 1 : 0); k >= 0; k--) {
         int c = g_qs.car < 0 ? 2 : g_qs.car > 12 ? 12 : g_qs.car;
         int mv = locked_c ? cma[c] : cm[c];
         if (mv < 0) mv = 0;
         for (int i = 0; i < mv; i++) sa_add(&f, 0x0100, 6, 40, k);
     }
     f += 20;
-    if (path == QS_BATTLE) sa_add(&f, 0x8000, 6, 20, 1);       /* player 2 confirms first (pad 2) */
+    if (two) sa_add(&f, 0x8000, 6, 20, 1);                     /* player 2 confirms first (pad 2) */
     sa_add(&f, 0x8000, 6, 60, 0);                              /* A: the race */
     g_sa_last = f;
 }
@@ -448,7 +536,13 @@ static int quickstart_pad(int ch, u16 *b, s8 *x, s8 *y)
     u32 f = boot_os_field();
     /* build once the main menu's overlay (the CHEAT code records) is resident: field 400 */
     if (g_sa_np < 0 && f >= 400) sa_build();
-    if (g_sa_np >= 0 && f >= g_sa_last) return 0;
+    if (g_sa_np >= 0 && f >= g_sa_last) {
+        if (g_match_seed_set && !g_match_seed_applied) {   /* the first pad read after the last press: every peer is at the same field */
+            g_match_seed_applied = 1;
+            app_set_random_seed(g_match_seed);
+        }
+        return 0;
+    }
     *b = 0; *x = 0; *y = 0;
     if (g_sa_np < 0) {   /* before field 400: only the two STARTs */
         if ((f >= 300 && f < 306) || (f >= 360 && f < 366)) *b = ch == 0 ? 0x1000 : 0;
@@ -465,9 +559,19 @@ void gcb_boot_quickstart(int venue, int car)
     g_qs.venue = venue;
     g_qs.car = car;
     g_qs.path = (venue >= 14 && venue <= 17) ? QS_STUNT : (venue >= 6 && venue <= 13) ? QS_BATTLE : venue == 18 ? QS_OBSTACLE : QS_RACE;
+    g_qs.players = g_qs.path == QS_BATTLE ? 2 : 1;
     g_sa_np = -1;
     g_qs_on = 1;
 }
+/* The same with the number of players (1 or 2; battle is always 2): two players go through PLAYERS = 2, and pad 2 picks the same car
+ * and confirms first, as the battle path. The online match start (plans/online.md "Match start") uses it for 2-seat races. */
+void gcb_boot_quickstart_players(int venue, int car, int players)
+{
+    gcb_boot_quickstart(venue, car);
+    if (g_qs.path != QS_BATTLE) g_qs.players = players == 2 ? 2 : 1;
+}
+int gcb_boot_quickstart_end_field(void) { return g_sa_np >= 0 ? (int)g_sa_last : -1; }
+
 /* shipped-port audit (tools/gate/standalone_app.sh --list-ports FILE): the app dispatches nothing by ROM address (the library has no call
  * registry), so the table has its header and no rows. Returns the rows (0) or -1. */
 int gcb_list_ports(const char *path)
@@ -544,9 +648,9 @@ static HleSnap *hle_record(RdlMemory *mem, uint32_t task)
     memset(&fr, 0, sizeof fr);
     int rc = rdl_run_frame(&p, &fr);
     {   /* debug: RUSH_HLE_DEBUG=1 logs each recorded gfx task */
-        static int dbg = -1; static long nrec;
+        static int dbg = -1;
         if (dbg < 0) dbg = getenv("RUSH_HLE_DEBUG") != NULL;
-        nrec++;
+        long nrec = ++g_hle_records;
         if (dbg && (nrec < 4 || nrec % 25 == 0))
             fprintf(stderr, "[hle] state %x rec %ld task %08x dl %08x ds %u rc %d cmds %u draws %u verts %u tris %u unk %u err %u '%s' fb %ux%u\n",
                     app_game_state(), nrec, task, dl, ds, rc, fr.stats.cmds, fr.ndraws, fr.nverts, fr.stats.tris_in, fr.stats.unknown_ops,
@@ -575,7 +679,7 @@ static void hle_boot_record(uint32_t task)
 
 /* Fast probe (no texture decode): which task, how many draws, and a content hash of geometry + draw state (FNV-1a). Source 3: the frame the
  * boot thread's scheduler started; 0 draws and no task before the first one. */
-int gcb_hle_probe(uint64_t *hash, uint32_t *task_out, int *source)
+static int gcb_hle_probe_unscoped(uint64_t *hash, uint32_t *task_out, int *source)
 {
     pthread_mutex_lock(&g_bm);   /* the boot thread records new frames into g_boot_snap */
     uint32_t task = g_boot_task;
@@ -604,6 +708,13 @@ int gcb_hle_probe(uint64_t *hash, uint32_t *task_out, int *source)
     pthread_mutex_unlock(&g_bm);
     return n;
 }
+int gcb_hle_probe(uint64_t *hash, uint32_t *task_out, int *source)
+{
+    view_scope_enter();
+    int r = gcb_hle_probe_unscoped(hash, task_out, source);
+    view_scope_leave();
+    return r;
+}
 
 /* The frame for an off-thread build (free with gcb_hle_build or gcb_hle_snapshot_free): the pages the frame reads, recorded at the RSP
  * start. NULL: no frame. */
@@ -628,7 +739,7 @@ int gcb_hle_build(void *snap, uint32_t task, uint8_t **out, size_t *len)
 }
 /* Same, and (blend != NULL) the frame's interpolation copy (rdl_blend_keep:
  * vertices + transform provenance; references/display-lists-and-textures.md) for gcb_hle_blend_*. */
-int gcb_hle_build_ex(void *snap, uint32_t task, uint8_t **out, size_t *len, void **blend)
+static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, size_t *len, void **blend)
 {
     HleSnap *s = (HleSnap *)snap;
     if (blend) *blend = NULL;
@@ -660,6 +771,13 @@ int gcb_hle_build_ex(void *snap, uint32_t task, uint8_t **out, size_t *len, void
     hle_snap_release(s);
     return n;
 }
+int gcb_hle_build_ex(void *snap, uint32_t task, uint8_t **out, size_t *len, void **blend)
+{
+    view_scope_enter();
+    int r = gcb_hle_build_ex_unscoped(snap, task, out, len, blend);
+    view_scope_leave();
+    return r;
+}
 void gcb_hle_free(void *p) { free(p); }
 
 /* ---- draw-time HLE interpolation (references/display-lists-and-textures.md/061 P6) -----------
@@ -674,11 +792,17 @@ static void blend_stats_out(const RdlBlendStats *s, GcbBlendStats *o)
 }
 void gcb_hle_blend_free(void *b) { rdl_blend_free((RdlBlendFrame *)b); }
 uint32_t gcb_hle_blend_nverts(void *b) { return rdl_blend_nverts((const RdlBlendFrame *)b); }
-void gcb_hle_blend_match(void *prev, void *cur, GcbBlendStats *st)
+static void gcb_hle_blend_match_unscoped(void *prev, void *cur, GcbBlendStats *st)
 {
     RdlBlendStats s;
     rdl_blend_match((const RdlBlendFrame *)prev, (RdlBlendFrame *)cur, NULL, &s);
     blend_stats_out(&s, st);
+}
+void gcb_hle_blend_match(void *prev, void *cur, GcbBlendStats *st)
+{
+    view_scope_enter();
+    gcb_hle_blend_match_unscoped(prev, cur, st);
+    view_scope_leave();
 }
 void gcb_hle_blend_check(void *prev, void *cur, const uint8_t *packed_cur_verts, GcbBlendCheck *o)
 {
@@ -687,7 +811,7 @@ void gcb_hle_blend_check(void *prev, void *cur, const uint8_t *packed_cur_verts,
     o->t1_bytes = c.t1_bytes; o->t1_diff = c.t1_diff; o->t0_pairs = c.t0_pairs; o->t0_verts = c.t0_verts;
     o->t0_diff = c.t0_diff; o->mid_verts = c.mid_verts; o->mid_nonfinite = c.mid_nonfinite;
 }
-int gcb_hle_blend_verts(void *prev, void *cur, float t, uint8_t *out, size_t cap, GcbBlendStats *st)
+static int gcb_hle_blend_verts_unscoped(void *prev, void *cur, float t, uint8_t *out, size_t cap, GcbBlendStats *st)
 {
     const RdlBlendFrame *b = (const RdlBlendFrame *)cur;
     if (!b || cap < (size_t)rdl_blend_nverts(b) * 40u) return -1;
@@ -695,6 +819,13 @@ int gcb_hle_blend_verts(void *prev, void *cur, float t, uint8_t *out, size_t cap
     rdl_blend_verts((const RdlBlendFrame *)prev, b, t, out, &s);
     blend_stats_out(&s, st);
     return (int)rdl_blend_nverts(b);
+}
+int gcb_hle_blend_verts(void *prev, void *cur, float t, uint8_t *out, size_t cap, GcbBlendStats *st)
+{
+    view_scope_enter();
+    int r = gcb_hle_blend_verts_unscoped(prev, cur, t, out, cap, st);
+    view_scope_leave();
+    return r;
 }
 
 /* Host view: output aspect of the MTKView drawable. 4/3
@@ -782,11 +913,12 @@ static int road_xz(int i, float *x, float *z)
     *x = (float)px; *z = (float)pz;
     return 1;
 }
-int8_t gcb_autopilot_stick(int ahead)
+int8_t gcb_autopilot_stick(int ahead) { return gcb_autopilot_stick_car(gcb_player_car(), ahead); }
+int8_t gcb_autopilot_stick_car(int car, int ahead)
 {
     int n = app_road_points();
-    if (n < 2) return 0;
-    GcbCar c; gcb_car(gcb_player_car(), &c);
+    if (n < 2 || car < 0) return 0;
+    GcbCar c; gcb_car(car, &c);
     int best = 0; float bd = 1e30f;
     for (int i = 0; i < n; i++) {
         float x, z;
@@ -816,4 +948,36 @@ int8_t gcb_autopilot_stick(int ahead)
     float k = a * 2.5f; if (k > 1) k = 1;
     float s = (side > 0 ? 1.0f : -1.0f) * k * 80.0f;   /* sign checked on a full Track 1 lap */
     return (int8_t)s;
+}
+
+/* ---- rollback: the view regions ----------------------------------------------------------------------
+ * The statics of the bridge's view side and of the audio output (gc_audio_view_regions): snapshots leave them out and restores keep them
+ * (the view section above). */
+typedef struct { GcbRegion *out; int max, n; } RegionList;
+void gcb_match_host_region(const void **p, size_t *n);   /* gcb_match.c */
+static void region_add(void *user, const void *p, size_t n)
+{
+    RegionList *l = (RegionList *)user;
+    if (l->n < l->max) { l->out[l->n].p = p; l->out[l->n].n = n; }
+    l->n++;
+}
+int gcb_view_regions(GcbRegion *out, int max)
+{
+    RegionList l = { out, max, 0 };
+    region_add(&l, &g_boot_snap, sizeof g_boot_snap);
+    region_add(&l, &g_boot_task, sizeof g_boot_task);
+    region_add(&l, &g_boot_gfx, sizeof g_boot_gfx);
+    region_add(&l, &g_hle_records, sizeof g_hle_records);
+    region_add(&l, &g_view_frames_recorded, sizeof g_view_frames_recorded);
+    region_add(&l, &g_view_frames_skipped, sizeof g_view_frames_skipped);
+    region_add(&l, &g_view_audio_mixed, sizeof g_view_audio_mixed);
+    region_add(&l, &g_view_audio_skipped, sizeof g_view_audio_skipped);
+    region_add(&l, &g_resimulating, sizeof g_resimulating);
+    gc_audio_view_regions(region_add, &l);
+    {   /* the online match's host record (gcb_match.c) */
+        const void *p; size_t n;
+        gcb_match_host_region(&p, &n);
+        region_add(&l, p, n);
+    }
+    return l.n;
 }

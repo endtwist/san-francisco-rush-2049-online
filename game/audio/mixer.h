@@ -65,6 +65,9 @@ int gc_mixer_render_block(GcMixer* m, const AudioBlock* blk, float* out, int cap
 /* Render a whole audio task: `nblocks` blocks from `blocks`. Returns frames written. */
 int gc_mixer_render_task(GcMixer* m, const AudioBlock* blocks, u32 nblocks, float* out, int cap);
 
+/* reports the mixer's statics (resampler table, scratch) to `region`: view state, left out of rollback snapshots */
+void gc_mixer_view_regions(void (*region)(void* user, const void* p, size_t n), void* user);
+
 #ifdef __cplusplus
 }
 #endif

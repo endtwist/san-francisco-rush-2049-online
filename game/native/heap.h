@@ -89,6 +89,9 @@ void heap_arena_clear(u32 at, u32 n);                                 /* [at, at
  * first); n bytes written (the records over them written in first, then read again from the bytes) */
 u8 *heap_arena_place(const void *p);
 void heap_read(const void *place, u8 *dst, u32 n);
+/* the bytes heap_read gives, without writing the active records back into the arena: a view pass (the renderer's page source) reads the
+ * state and never changes it, so the simulation's bytes never depend on whether this machine drew a frame (plans/online.md sim and view) */
+void heap_read_view(const void *place, u8 *dst, u32 n);
 void heap_write(void *place, const u8 *src, u32 n);
 
 /* Typed allocation: the payload as host memory the caller indexes directly (no address). */

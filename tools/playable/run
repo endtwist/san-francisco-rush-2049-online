@@ -20,11 +20,18 @@ make -s -C "$GC_PROD" lib GC_BUILD_DIR="$GCB" >/dev/null
 GCB_SRC="$ROOT/Rush2049-Mac/Sources/GameCoreBridge"
 CF="-O2 -g -std=gnu11 -fwrapv -ffp-contract=off -fno-strict-aliasing -Wall -Wno-unused-function $GC_RT_IFLAGS -I$GC/core -I$GC/boot -I$GC -I$GCB_SRC/include"
 [ -n "$PP_CALLREC" ] && CF="$CF -DPP_CALLREC=1"   # the recorder build: core.c (compiled here) reports the gc_* accesses too
+[ "${PLATFORM_FIBERS:-0}" = 1 ] && CF="$CF -DPLATFORM_FIBERS=1"
 # the native state (game/native) is part of the production library since the switch: the runner links it from libgamecore_ported.a.
 # GC_NATIVE turns on the G-ram adapter of run.c (--native-image)
 # the kernel and the devices (game/native/platform.c, hw.c) are linked here, not in the library: a program that links the host core's
 # os_shim.c (the oracle tests) has its own queues and threads
 NATIVE_SRCS="$GC/native/platform.c $GC/native/hw.c"
+# PLATFORM_FIBERS=1: the kernel's fiber mode (game/native/fiber.h): every game thread is a fiber on the runner's own thread; the binary is
+# run_bin_fibers next to run_bin
+RUN_BIN_NAME=run_bin
+if [ "${PLATFORM_FIBERS:-0}" = 1 ]; then
+  NATIVE_SRCS="$NATIVE_SRCS $GC/native/fiber_native.c"; RUN_BIN_NAME=run_bin_fibers
+fi
 # the reports of the runner read the image by N64 address (runtime/pp_mem.h): their slow path and the harness shadow stacks are runtime/pp_shadow.c
 [ -f "$GC/runtime/pp_shadow.c" ] && NATIVE_SRCS="$NATIVE_SRCS $GC/runtime/pp_shadow.c"
 # the live memory view (G-ram, --native-image: tools/native/harness/n64_live_view.c), which the production library does not hold
@@ -39,18 +46,18 @@ SRCS="$GC/boot/boot_os.c $GC/boot/boot_pak.c $GC/boot/boot_pfs.c $GC/boot/boot_p
 # so editing any of them rebuilds run_bin (; batch 12), and every .c file they include (run.c -> kernel_image.c). The explicit list is the fallback.
 HDRS=$(cc $CF -MM $SRCS 2>/dev/null | tr ' \\' '\n\n' | grep -E '\.(h|c)$' | sort -u)
 [ -n "$HDRS" ] || HDRS="$GC/boot/boot.h $ROOT/tools/sbs/sbs_runner.h $ROOT/tools/sbs/sbs_common.h"
-NEED=0; [ -x "$OUT/run_bin" ] || NEED=1
-for s in $SRCS $HDRS $NATIVE_SRCS "$GCB/ported/libgamecore_ported.a"; do [ "$s" -nt "$OUT/run_bin" ] && NEED=1; done
+NEED=0; [ -x "$OUT/$RUN_BIN_NAME" ] || NEED=1
+for s in $SRCS $HDRS $NATIVE_SRCS "$GCB/ported/libgamecore_ported.a"; do [ "$s" -nt "$OUT/$RUN_BIN_NAME" ] && NEED=1; done
 # the production link: the game library without the call registry. The recording builds (PP_TRACE / PP_CALLREC: the access and call
 # recorders live with the registry, runtime/pp_registry.c) link the registry library in front of it.
 REGLIB=""; { [ -n "$PP_TRACE" ] || [ -n "$PP_CALLREC" ]; } && REGLIB="$GCB/ported/libgamecore_registry.a"
 if [ $NEED = 1 ]; then
-  cc $CF -o "$OUT/run_bin" $SRCS $REGLIB "$GCB/ported/libgamecore_ported.a" "$GC/core/core.c" "$GC/core/test/rdram_mirror.c" \
+  cc $CF -o "$OUT/$RUN_BIN_NAME" $SRCS $REGLIB "$GCB/ported/libgamecore_ported.a" "$GC/core/core.c" "$GC/core/test/rdram_mirror.c" \
      "$GC/physics/pa_flag_reset.c" "$GC/physics/pa_input_smooth.c" "$GC/physics/pa_pre_sub.c" \
      $NATIVE_SRCS -lz -lm -lpthread
 fi
 RES="${RUSH_RESOURCES:-$GCB/resources}"
-BIN="$OUT/run_bin"
+BIN="$OUT/$RUN_BIN_NAME"
 # --build-only: build (as above) and print the runner's path (G-ram, tools/refactor/gram.py)
 case " $* " in *" --build-only "*) echo "$BIN"; exit 0;; esac
 case " $* " in *" --discover "*)

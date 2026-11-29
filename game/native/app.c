@@ -29,6 +29,11 @@ int app_player_car(void)
     return players[0].car_slot;
 }
 
+int app_player_car_of(int player)
+{
+    return player >= 0 && player < 4 ? players[player].car_slot : -1;
+}
+
 void app_car(int i, AppCar *o)
 {
     const Car *car;
@@ -111,6 +116,7 @@ float app_race_time(void) { return race_clock; }
 int app_laps_to_win(void) { return total_laps; }
 
 void app_set_laps_to_win(int n) { total_laps = (s16)n; }
+void app_set_random_seed(uint32_t state) { seed.state = (s32)state; }
 
 int app_num_checkpoints(void) { return cp_hdr.count; }
 

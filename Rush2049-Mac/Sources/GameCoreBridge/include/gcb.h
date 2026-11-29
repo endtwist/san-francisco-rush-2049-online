@@ -79,6 +79,7 @@ uint32_t gcb_race_panel(void);
  * Used only for unattended runs (RUSH_AUTOPILOT) — it produces pad input,
  * the car is still driven by the ROM physics. */
 int8_t gcb_autopilot_stick(int ahead);
+int8_t gcb_autopilot_stick_car(int car, int ahead);   /* the same for car `car` (the online match's drone pilot) */
 
 /* ---- audio: game/audio high-level mixer bridge. The audio tasks the booted game starts on the RSP go to the mixer (gcb_boot_*). */
 /* The single resources folder: serve cartridge (PI) reads from
@@ -149,6 +150,11 @@ typedef struct {
  * SELECT MODE, SELECT TRACK, car select) up to the race load of this venue (0-5 TRACK 1-6, 6-13 BATTLE 1-8, 14-17 STUNT 1-4, 18 OBSTACLE 1)
  * and car (0-12); after the last press the host pads are read. */
 void gcb_boot_quickstart(int venue, int car);
+/* the same with 1 or 2 players (battle is always 2; two players: PLAYERS = 2, pad 2 picks the same car and confirms first) */
+void gcb_boot_quickstart_players(int venue, int car, int players);
+int  gcb_boot_quickstart_end_field(void);   /* the field after the quick start's last press (-1 before the presses are built, field 400) */
+/* the match's random seed: written into the game's generator at the first pad read after the quick start (the same field on every peer) */
+void gcb_set_match_seed(uint32_t seed);
 int  gcb_boot_start(const char *resources_dir);
 int  gcb_booted(void);
 long gcb_boot_tick(void);
@@ -156,6 +162,66 @@ long gcb_boot_tick(void);
  * RUSH_FIXEDSTEP, RUSH_AUTOPILOT) grants a field only once the game has run the previous one, so frame N is field N */
 int gcb_boot_wait_field(long field, int ms);
 void gcb_boot_info(GcbBootInfo *out);
+
+/* ---- rollback (plans/online.md "Rollback in the game"; the view section of gcb.c) ----
+ * While re-simulating, no frame is recorded for the renderer and no audio task is mixed (the game's own display-list build and audio
+ * command lists still run). The view scope hooks run around every allocation of the view side (the program heap's view zone in the
+ * rollback builds). gcb_view_regions lists the statics of the view side, which snapshots leave out; returns the count (may exceed max). */
+typedef struct { const void *p; size_t n; } GcbRegion;
+typedef struct { long frames_recorded, frames_skipped, audio_mixed, audio_skipped; } GcbViewCounts;
+void gcb_set_resimulating(int on);
+int  gcb_resimulating(void);
+void gcb_set_view_scope(void (*enter)(void), void (*leave)(void));
+int  gcb_view_regions(GcbRegion *out, int max);
+void gcb_view_counts(GcbViewCounts *out);
+
+/* ---- the online match: the game side of the protocol's timeline (gcb_match.c; plans/online.md "Rollback in the game", "Match start") ----
+ * One tick of online/lib/protocol is one VI field. The web host (web/online NetMatch) and the native tests call:
+ *   gcb_match_begin        the canonical start: no Controller Pak, the quick start of the venue for the seats, the host's seed; afterwards
+ *                          the machine waits before tick 0 (simulated tick -1) and the start is saved (ops.save(-1));
+ *   gcb_match_advance      one tick: its timeline events first (they apply at the start of the tick), then the seats' pads, the field,
+ *                          ops.save(tick), and every hash_interval ticks ops.hash(); a tick at or below the highest one ever simulated is
+ *                          a re-simulation (no frame recorded, no audio mixed);
+ *   gcb_match_rollback_to  the state after tick - 1 (ops.restore); the next advance is tick;
+ *   gcb_match_state_hash   the hash kept after tick (a multiple of hash_interval that was simulated and not rolled back past);
+ *   gcb_match_reset_to_start  back to the start (a re-sync by fast-forward follows).
+ * The snapshots are the host's (ops): rb_snapshot.c natively, the linear memory in the web build.
+ * A packed input is the protocol's PackedInput: buttons * 65536 + (x & 255) * 256 + (y & 255); the low 16 button bits are the N64
+ * controller word (A 0x8000, B 0x4000, Z 0x2000, START 0x1000, D-pad 0x0800..0x0100, L 0x0020, R 0x0010, C 0x0008..0x0001).
+ * Seat s plays on controller port s.
+ * Events: AI_TAKEOVER (1) the bridge's drone pilot drives the seat (gas held, gcb_autopilot_stick_car steering) until HUMAN_RETURN (2);
+ * PARK (3) the seat's pad is neutral until HUMAN_RETURN; HOST_CHANGE (4) changes nothing in the game. */
+#define GCB_MATCH_SEATS 16
+enum { GCB_EV_AI_TAKEOVER = 1, GCB_EV_HUMAN_RETURN = 2, GCB_EV_PARK = 3, GCB_EV_HOST_CHANGE = 4 };
+typedef struct { int32_t type, seat; } GcbTimelineEvent;
+typedef struct {
+    int32_t tick;
+    int32_t canonical;                        /* 1: every input is the host's final one */
+    int32_t seat_count;
+    uint32_t inputs[GCB_MATCH_SEATS];         /* PackedInput per seat */
+    int32_t nevents;
+    GcbTimelineEvent events[GCB_MATCH_SEATS];
+} GcbTickInputs;
+typedef struct {
+    void *user;
+    void (*save)(void *user, long tick);      /* keep the state after `tick` (-1: the start) */
+    int  (*restore)(void *user, long tick);   /* back to the state after `tick`; 0 when it was kept */
+    uint64_t (*hash)(void *user);             /* the sim hash of the live state */
+} GcbSnapshotOps;
+typedef struct {
+    int32_t venue, car, players;              /* gcb_boot_quickstart_players */
+    uint32_t seed;                            /* MatchRequest.seed */
+    int32_t start_after;                      /* fields after the quick start's last press before tick 0 (60) */
+    int32_t hash_interval;                    /* 30 */
+} GcbMatchConfig;
+int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1 */
+long gcb_match_simulated_tick(void);
+int  gcb_match_advance(const GcbTickInputs *ti);          /* 0, or -1 when ti->tick is not simulated_tick + 1 */
+int  gcb_match_rollback_to(long tick);                    /* 0, or -1 when the state before tick was not kept */
+int  gcb_match_state_hash(long tick, uint64_t *out);      /* 1 when the hash after tick is held */
+int  gcb_match_reset_to_start(void);
+int  gcb_match_over(void);                                /* 1 once every human seat's car finished */
+long gcb_match_start_field(void);                         /* the field of tick -1 */
 /* Optional extra, NOT original behaviour (off by default; ):
  * "Show EXIT GAME" enables the MAIN MENU's hidden row 9 (enable-table byte
  * 0x803B65E4+9 = 1 in every load of the front-end image) and reports the game's

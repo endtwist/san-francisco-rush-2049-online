@@ -38,6 +38,7 @@ void gfx_frame_bytes(uint32_t phys, uint8_t *dst, uint32_t n);
 void gfx_page_read(uint32_t phys, uint8_t *dst, uint32_t n);
 int app_num_cars(void);                          /* cars in the race, 0..8 */
 int app_player_car(void);                        /* car index of the first local player */
+int app_player_car_of(int player);               /* car index of local player `player` (0..3) */
 void app_car(int i, AppCar *o);
 /* the wreck chain of a car and its race record (the crash-test tools: crash byte, wreck state, respawn event, respawn counter, selector, clock) */
 typedef struct AppWreck {
@@ -59,6 +60,7 @@ void app_road_clear_caches(void);
 float app_race_time(void);
 int app_laps_to_win(void);
 void app_set_laps_to_win(int n);
+void app_set_random_seed(uint32_t state);   /* the game's generator (seed.state, game/math/rand.c): the online match seed */
 int app_num_checkpoints(void);
 void app_checkpoint(int i, float p[3]);
 int app_car_body(int slot);                      /* the car model of a player slot */

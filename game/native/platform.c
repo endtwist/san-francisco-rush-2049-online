@@ -28,7 +28,23 @@
 #include "native/platform.h"
 #include "native/kernel_view.h"
 
+/* Fiber mode (PLATFORM_FIBERS=1, game/native/fiber.h): every game thread is a fiber on the one host thread that calls kernel_run, and
+ * a hand-off is a fiber switch where the threaded build signals a condition variable. The scheduling rules, and so the order of the
+ * hand-offs, are the same code in both modes. Fiber mode uses no pthreads (the lock is a no-op: only one context ever runs), and it
+ * adds the host boundary kernel_host_yield / kernel_host_resume: the host gets the processor back in the middle of a game thread (the
+ * retrace hook) and hands it back later, so a host can step the machine field by field and snapshot it in between. */
+#ifndef PLATFORM_FIBERS
+#define PLATFORM_FIBERS 0
+#endif
+
+#if PLATFORM_FIBERS
+#ifdef _WIN32
+#error "PLATFORM_FIBERS: fiber_native.c has no Windows x64 context switch"
+#endif
+#include "native/fiber.h"
+#else
 #include <pthread.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #if defined(__x86_64__) || defined(__i386__)
@@ -38,6 +54,15 @@
 #include <string.h>
 
 /* ======================================================================== scheduler */
+#if PLATFORM_FIBERS
+#define FIBER_STACK_BYTES (1024u * 1024u)       /* a game thread's stack (fiber.h: at least FIBER_STACK_MIN) */
+_Static_assert(FIBER_STACK_BYTES >= FIBER_STACK_MIN, "game-thread fiber stacks below the fiber.h minimum");
+typedef struct HostT {
+    Fiber fiber;
+    unsigned char *stack;                       /* [stack, stack + FIBER_STACK_BYTES), made on the first launch and kept */
+    int launched;
+} HostT;
+#else
 typedef struct HostT {
     pthread_t th;
     pthread_cond_t cv;
@@ -46,12 +71,26 @@ typedef struct HostT {
     unsigned long long stack_lo, stack_hi;   /* the thread's host stack [lo, hi), recorded by thread_main (on_host_stack) */
 #endif
 } HostT;
+#endif
 #ifdef _WIN32
 static void stack_record(HostT *h);
 #endif
 
 #define MAX_THREADS 64
+#if PLATFORM_FIBERS
+#define kernel_lock() ((void)0)
+#define kernel_unlock() ((void)0)
+/* the scheduler's records live in this pool, not on the host heap, so a snapshot of the program's static data holds them */
+static HostT g_host_pool[MAX_THREADS];
+static int g_host_pool_used;
+static OSThread *g_host_yielder;                /* the thread that gave the processor to the host (kernel_host_yield) */
+static const char *g_host_stack_mark;           /* an address on the host's stack, taken in kernel_run (kernel_on_stack) */
+#else
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+#define kernel_lock() pthread_mutex_lock(&g_mu)
+#define kernel_unlock() pthread_mutex_unlock(&g_mu)
+static pthread_cond_t g_done_cv = PTHREAD_COND_INITIALIZER;
+#endif
 static OSThread *g_all[MAX_THREADS];
 static int g_nall;
 static OSThread *g_cur;
@@ -59,24 +98,29 @@ static OSThread g_main;
 static HostT g_main_host;
 static uint64_t g_seq;
 static int g_inited;
-static pthread_cond_t g_done_cv = PTHREAD_COND_INITIALIZER;
 static int g_halted;
 static int32_t g_slots;
 static KernelHooks g_hooks;
 
 void kernel_set_hooks(const KernelHooks *h)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     if (h) g_hooks = *h; else memset(&g_hooks, 0, sizeof g_hooks);
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
 }
 
 static HostT *host_of(OSThread *t)
 {
     if (!t->host) {
+#if PLATFORM_FIBERS
+        if (g_host_pool_used >= MAX_THREADS) { fprintf(stderr, "platform: more than %d thread records\n", MAX_THREADS); abort(); }
+        HostT *h = &g_host_pool[g_host_pool_used++];
+        memset(h, 0, sizeof *h);
+#else
         HostT *h = (HostT *)calloc(1, sizeof *h);
         if (!h) abort();
         pthread_cond_init(&h->cv, NULL);
+#endif
         t->host = h;
     }
     return (HostT *)t->host;
@@ -106,7 +150,11 @@ static void ensure_init(void)       /* called with g_mu held */
     g_main.priority = 0;
     g_main.seq = ++g_seq;
     g_main_host.launched = 1;
+#if PLATFORM_FIBERS
+    fiber_main_init(&g_main_host.fiber, NULL, 0);   /* the host's own context (the Emscripten backend keeps its own buffer) */
+#else
     pthread_cond_init(&g_main_host.cv, NULL);
+#endif
     g_main.host = &g_main_host;
     reg(&g_main);
     g_cur = &g_main;
@@ -161,9 +209,15 @@ static int q_has(OSThread *head, OSThread *t)
     return 0;
 }
 
+#if PLATFORM_FIBERS
+static void thread_main(void *p);
+#else
 static void *thread_main(void *p);
+#endif
 
-static void dispatch(OSThread *n)   /* make n the running thread; g_mu held */
+/* make n the running thread; g_mu held. Threaded: n's host thread is started or signalled. Fibers: n's fiber is made on its first
+ * launch, and the caller switches to it (hand_over). */
+static void dispatch(OSThread *n)
 {
     HostT *h = host_of(n);
     g_cur = n;
@@ -171,12 +225,29 @@ static void dispatch(OSThread *n)   /* make n the running thread; g_mu held */
     if (!h->launched) {
         h->launched = 1;
         n->flags &= (uint16_t)~OS_FLAG_EXITED;
+#if PLATFORM_FIBERS
+        if (!h->stack && !(h->stack = (unsigned char *)malloc(FIBER_STACK_BYTES))) { perror("platform: fiber stack"); abort(); }
+        fiber_create(&h->fiber, h->stack, FIBER_STACK_BYTES, thread_main, n);
+#else
         if (pthread_create(&h->th, NULL, thread_main, n) != 0) { perror("pthread_create"); abort(); }
         pthread_detach(h->th);
-    } else {
+#endif
+    }
+#if !PLATFORM_FIBERS
+    else {
         pthread_cond_signal(&h->cv);
     }
+#endif
 }
+
+#if PLATFORM_FIBERS
+/* the processor goes from the context `me` runs in to n, which dispatch made the running thread; returns when it is back at me
+ * (never, when me exited) */
+static void hand_over(OSThread *me, OSThread *n)
+{
+    fiber_switch(&host_of(me)->fiber, &host_of(n)->fiber);
+}
+#endif
 
 /* every thread parked on a queue forever: wake the best one with -1 (the os_shim answer) */
 static OSThread *deadlock_break(void)
@@ -209,9 +280,13 @@ static void resched(OSThread *me, int exited)
     if (me->state == OS_STATE_RUNNING) { me->state = OS_STATE_RUNNABLE; me->seq = ++g_seq; }
     if (g_hooks.thread_save && !exited) g_hooks.thread_save(me);
     dispatch(n);
+#if PLATFORM_FIBERS
+    hand_over(me, n);                   /* an exited thread's fiber is never switched to again: this does not return then */
+#else
     if (exited) return;
     HostT *mh = host_of(me);
     while (g_cur != me) pthread_cond_wait(&mh->cv, &g_mu);
+#endif
     if (g_hooks.thread_load) g_hooks.thread_load(me);
 }
 
@@ -250,41 +325,54 @@ void fpu_set_fcsr(uint32_t fcsr)
 #endif
 }
 
+/* the body of every game thread: threaded, the host thread waits for the baton first; with fibers the fiber starts when it gets it.
+ * A fiber's body never returns (fiber.h): it ends in the switch away of resched(t, 1). */
+#if PLATFORM_FIBERS
+static void thread_main(void *p)
+#else
 static void *thread_main(void *p)
+#endif
 {
     OSThread *t = (OSThread *)p;
     HostT *h = host_of(t);
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
 #ifdef _WIN32
     stack_record(h);
 #endif
+#if !PLATFORM_FIBERS
     while (g_cur != t) pthread_cond_wait(&h->cv, &g_mu);
+#endif
     if (g_hooks.thread_start) g_hooks.thread_start(t);
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     fpu_set_fcsr(FCSR_THREAD_START);        /* the FCSR osCreateThread gives every thread (platform.h) */
     t->entry(t->arg);
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     t->state = OS_STATE_STOPPED;
     t->flags |= OS_FLAG_EXITED;
     h->launched = 0;
     resched(t, 1);
-    pthread_mutex_unlock(&g_mu);
+#if PLATFORM_FIBERS
+    fprintf(stderr, "platform: an exited thread's fiber was resumed\n");
+    abort();
+#else
+    kernel_unlock();
     return NULL;
+#endif
 }
 
 OSThread *kernel_thread_current(void)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     OSThread *t = g_cur;
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     return t;
 }
 
 void osCreateThread(OSThread *t, int32_t id, void (*entry)(void *), void *arg, void *stack_top, int32_t pri)
 {
     (void)stack_top;                    /* the host thread has its own stack: no emulated frame */
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     void *host = t->host;                           /* the scheduler's record survives a re-create */
     int32_t slot = host ? t->slot : g_slots++;      /* so does the slot: the order the threads were first created in */
@@ -297,7 +385,7 @@ void osCreateThread(OSThread *t, int32_t id, void (*entry)(void *), void *arg, v
     t->arg = arg;
     t->state = OS_STATE_STOPPED;
     reg(t);
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
 }
 
 /* The switch points of the kernel (osRecvMesg, osSendMesg, osJamMesg, osStartThread, osSetThreadPri, osStopThread, osDestroyThread, osYieldThread): the
@@ -309,7 +397,7 @@ OSMesgQueue *switch_queue;
 
 void osStartThread(OSThread *t)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     if (t->state == OS_STATE_STOPPED) {
         if (t->queue) {
@@ -320,27 +408,27 @@ void osStartThread(OSThread *t)
             preempt_check();
         }
     }
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     SWITCH_POINT(SWITCH_START_THREAD);
 }
 
 void osStopThread(OSThread *t)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     OSThread *me = g_cur;
     if (!t) t = me;
-    if (t->state == OS_STATE_STOPPED) { pthread_mutex_unlock(&g_mu); SWITCH_POINT(SWITCH_STOP_THREAD); return; }
+    if (t->state == OS_STATE_STOPPED) { kernel_unlock(); SWITCH_POINT(SWITCH_STOP_THREAD); return; }
     int was_running = t == me;
     t->state = OS_STATE_STOPPED;
     if (was_running) resched(me, 0);                /* returns when started again */
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     SWITCH_POINT(SWITCH_STOP_THREAD);
 }
 
 void osDestroyThread(OSThread *t)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     OSThread *me = g_cur;
     if (!t) t = me;
@@ -351,23 +439,28 @@ void osDestroyThread(OSThread *t)
         host_of(t)->launched = 0;
         unreg(t);
         resched(t, 1);
-        pthread_mutex_unlock(&g_mu);
+#if PLATFORM_FIBERS
+        fprintf(stderr, "platform: a destroyed thread's fiber was resumed\n");
+        abort();
+#else
+        kernel_unlock();
         if (t != &g_main) pthread_exit(NULL);
         return;
+#endif
     }
     unreg(t);
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     SWITCH_POINT(SWITCH_DESTROY_THREAD);
 }
 
 void osYieldThread(void)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     OSThread *me = g_cur;
     me->seq = ++g_seq;                              /* behind its equals */
     resched(me, 0);
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     SWITCH_POINT(SWITCH_YIELD_THREAD);
 }
 
@@ -385,11 +478,11 @@ int32_t osGetThreadPri(OSThread *t)
 
 void osSetThreadPri(OSThread *t, int32_t pri)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     OSThread *me = g_cur;
     if (!t) t = me;
-    if (t->priority == pri) { pthread_mutex_unlock(&g_mu); SWITCH_POINT(SWITCH_SET_THREAD_PRI); return; }
+    if (t->priority == pri) { kernel_unlock(); SWITCH_POINT(SWITCH_SET_THREAD_PRI); return; }
     t->priority = pri;
     if (t->queue) {                                 /* a wait queue is ordered by priority: re-insert */
         OSMesgQueue *mq = t->queue;
@@ -398,7 +491,7 @@ void osSetThreadPri(OSThread *t, int32_t pri)
         q_push(list, t);
     }
     preempt_check();
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     SWITCH_POINT(SWITCH_SET_THREAD_PRI);            /* a switch point on every path, as the unchanged priority's */
 }
 
@@ -468,7 +561,7 @@ static void put_message(OSMesgQueue *mq, OSMesg msg, int jam)
 static int32_t send_common(OSMesgQueue *mq, OSMesg msg, int32_t flag, int jam)
 {
     int32_t rc = 0;
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     for (;;) {
         if (mq->validCount < mq->msgCount) {
@@ -487,7 +580,7 @@ static int32_t send_common(OSMesgQueue *mq, OSMesg msg, int32_t flag, int jam)
         rc = -1;
         break;
     }
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     return rc;
 }
 
@@ -503,7 +596,7 @@ int32_t osRecvMesg(OSMesgQueue *mq, OSMesg *msg, int32_t flag)
     int32_t rc = 0;
     int waits = flag == OS_MESG_BLOCK && mq->validCount == 0;
     if (waits) { switch_queue = mq; SWITCH_POINT(SWITCH_RECV_MESG); switch_queue = NULL; }
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     for (;;) {
         if (mq->validCount != 0) {
@@ -526,7 +619,7 @@ int32_t osRecvMesg(OSMesgQueue *mq, OSMesg *msg, int32_t flag)
         rc = -1;
         break;
     }
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     if (!waits) SWITCH_POINT(SWITCH_RECV_MESG);
     return rc;
 }
@@ -561,18 +654,18 @@ static void post_event_locked(OSEvent e)
 void kernel_post_event(OSEvent e)
 {
     if (e >= OS_NUM_EVENTS) { fprintf(stderr, "platform: kernel_post_event: bad event %u\n", e); abort(); }
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     post_event_locked(e);
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
 }
 
 void kernel_preempt(void)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     preempt_check();
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
 }
 
 /* ---- the clock: COUNT is a 64-bit value here, the VI field counter drives it */
@@ -626,12 +719,12 @@ void video_retrace(void)
     kernel_post_event(OS_EVENT_VI);
     if (s_vi_mq && ++s_vi_phase >= s_vi_every) {
         s_vi_phase = 0;
-        pthread_mutex_lock(&g_mu);
+        kernel_lock();
         if (s_vi_mq->validCount < s_vi_mq->msgCount) {
             put_message(s_vi_mq, s_vi_msg, 0);
             wake_one(&s_vi_mq->mtqueue);
         }
-        pthread_mutex_unlock(&g_mu);
+        kernel_unlock();
     }
 }
 
@@ -709,9 +802,9 @@ uint32_t hw_ai_events(void) { return s_ai_events; }
 
 static void post_event_quiet(OSEvent e)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     post_event_locked(e);
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
 }
 
 /* the VI retrace: the field counter and COUNT, the VI event, then the host's retrace hook (nonzero stops the machine) */
@@ -728,11 +821,67 @@ static uint64_t next_retrace_count(void) { return s_count_origin + (uint64_t)(s_
 /* parks the calling thread, which keeps the processor for good, and wakes the host thread waiting in kernel_run */
 void kernel_halt(void)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     g_halted = 1;
+#if PLATFORM_FIBERS
+    fiber_switch(&host_of(g_cur)->fiber, &g_main_host.fiber);   /* back to the host in kernel_run / kernel_host_resume, for good */
+    fprintf(stderr, "platform: a halted machine was resumed\n");
+    abort();
+#else
     pthread_cond_broadcast(&g_done_cv);
     for (;;) pthread_cond_wait(&host_of(g_cur)->cv, &g_mu);
+#endif
 }
+
+#if PLATFORM_FIBERS
+void kernel_host_yield(void)
+{
+    OSThread *me = g_cur;
+    g_host_yielder = me;
+    fiber_switch(&host_of(me)->fiber, &g_main_host.fiber);
+}
+
+int kernel_host_resume(void)
+{
+    OSThread *t = g_host_yielder;
+    if (g_halted) return 1;
+    if (!t) return -1;
+    g_host_yielder = NULL;
+    fiber_switch(&g_main_host.fiber, &host_of(t)->fiber);
+    return g_halted ? 1 : 0;
+}
+
+int kernel_host_waiting(void) { return g_host_yielder != NULL; }
+
+int kernel_fiber_stacks(KernelStackRange *out, int max)
+{
+    int n = 0;
+    for (int i = 0; i < g_host_pool_used; i++) {
+        HostT *h = &g_host_pool[i];
+        if (!h->stack) continue;
+        if (n < max) {
+            const unsigned char *high = h->stack + FIBER_STACK_BYTES, *low = high;
+            if (h->launched) {
+                low = (const unsigned char *)fiber_stack_low(&h->fiber);
+                if (!low || low < h->stack || low > high) low = h->stack;   /* unknown: all of it */
+            }
+            out[n].base = h->stack;
+            out[n].low = low;
+            out[n].high = high;
+        }
+        n++;
+    }
+    return n;
+}
+void kernel_host_region(const void **p, size_t *n) { *p = &g_main_host; *n = sizeof g_main_host; }
+#else
+void kernel_host_region(const void **p, size_t *n) { *p = NULL; *n = 0; }
+void kernel_host_yield(void) {}
+int kernel_host_resume(void) { return -1; }
+int kernel_host_waiting(void) { return 0; }
+int kernel_fiber_stacks(KernelStackRange *out, int max) { (void)out; (void)max; return 0; }
+#endif
+int kernel_halted(void) { return g_halted; }
 
 /* Delivers the next hardware event; called with the processor by the idle thread or a spinning thread. Afterwards a woken
  * higher-priority thread runs. */
@@ -796,30 +945,36 @@ void hw_idle(void)
  * runnable thread gets the processor. */
 int kernel_run(void)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     g_main.state = OS_STATE_STOPPED;
     OSThread *n = pick();
-    if (!n) { g_main.state = OS_STATE_RUNNING; pthread_mutex_unlock(&g_mu); return -1; }
+    if (!n) { g_main.state = OS_STATE_RUNNING; kernel_unlock(); return -1; }
     dispatch(n);
+#if PLATFORM_FIBERS
+    char mark;
+    g_host_stack_mark = &mark;
+    hand_over(&g_main, n);              /* back here at kernel_halt or at the first kernel_host_yield */
+#else
     while (!g_halted) pthread_cond_wait(&g_done_cv, &g_mu);
-    pthread_mutex_unlock(&g_mu);
+#endif
+    kernel_unlock();
     return 0;
 }
 
 int kernel_thread_count(void)
 {
     int n = 0;
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     for (int i = 0; i < g_nall; i++) if (g_all[i]->slot >= 0) n++;
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     return n;
 }
 
 void kernel_dump(FILE *f)
 {
     static const char *sn[] = { "?", "stopped", "runnable", "?", "running", "?", "?", "?", "waiting" };
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     for (int i = 0; i < g_nall; i++) {
         OSThread *t = g_all[i];
         if (t->slot < 0) continue;
@@ -828,7 +983,7 @@ void kernel_dump(FILE *f)
             fprintf(f, " on queue %p (%s)", (void *)t->queue, q_has(t->queue->fullqueue, t) ? "send, full" : "recv, empty");
         fprintf(f, "\n");
     }
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
 }
 
 const char *kernel_thread_name(const OSThread *t)
@@ -845,11 +1000,11 @@ const char *kernel_thread_name(const OSThread *t)
 int kernel_threads(OSThread **out, int max)
 {
     int n = 0;
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     for (int32_t slot = 0; slot < g_slots; slot++)
         for (int i = 0; i < g_nall; i++)
             if (g_all[i]->slot == slot && n < max) out[n++] = g_all[i];
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     return n;
 }
 
@@ -890,6 +1045,17 @@ static int on_own_stack(const void *p)
     GetCurrentThreadStackLimits(&lo, &hi);
     return (uintptr_t)p >= lo && (uintptr_t)p < hi;
 }
+#elif PLATFORM_FIBERS
+static int on_host_stack(const HostT *h, const void *p)
+{
+    return h->stack && (const unsigned char *)p >= h->stack && (const unsigned char *)p < h->stack + FIBER_STACK_BYTES;
+}
+/* the host's own stack has no recorded bounds in fiber mode: the 8 MB below the mark kernel_run took (a test-tool view, kernel_view.h) */
+static int on_own_stack(const void *p)
+{
+    if (g_cur && g_cur != &g_main && g_cur->host && on_host_stack((const HostT *)g_cur->host, p)) return 1;
+    return g_host_stack_mark && (const char *)p <= g_host_stack_mark + 4096 && (const char *)p > g_host_stack_mark - (8 << 20);
+}
 #else
 static int on_thread_stack(pthread_t th, const void *p)
 {
@@ -910,30 +1076,30 @@ static int on_own_stack(const void *p)
 int kernel_on_stack(const void *p)
 {
     int hit = 0;
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     for (int i = 0; i < g_nall && !hit; i++) {
         HostT *h = (HostT *)g_all[i]->host;
         if (g_all[i] == &g_main) continue;
         if (h && h->launched && on_host_stack(h, p)) hit = 1;
     }
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     return hit || on_own_stack(p);
 }
 
 void kernel_records_only(int on)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     g_records_only = on;
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
 }
 
 void kernel_running_id(int32_t id)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     if (g_records_only) g_main.id = id;
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
 }
 
 /* a thread record waits on mq (records-only mode): what a thread parked in osRecvMesg on mq looks like */
@@ -942,31 +1108,31 @@ void kernel_running_id(int32_t id)
  * (the entry runs before any thread of the game). */
 void kernel_thread_zero(OSThread *t)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     if (t->queue) { q_remove(&t->queue->mtqueue, t); q_remove(&t->queue->fullqueue, t); }
     unreg(t);
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     memset(t, 0, sizeof *t);
 }
 void service_queue_zero(struct OSMesgQueue *mq)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     for (int i = 0; i < g_nqueues; i++)
         if (g_queues[i] == mq) { memmove(&g_queues[i], &g_queues[i + 1], (size_t)(g_nqueues - i - 1) * sizeof g_queues[0]); g_nqueues--; break; }
     for (OSThread *t = mq->mtqueue; t; t = t->next) t->queue = NULL;
     for (OSThread *t = mq->fullqueue; t; t = t->next) t->queue = NULL;
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
     memset(mq, 0, sizeof *mq);
 }
 
 void kernel_park_record(OSThread *t, OSMesgQueue *mq)
 {
-    pthread_mutex_lock(&g_mu);
+    kernel_lock();
     ensure_init();
     reg(t);
     if (t->queue) { q_remove(&t->queue->mtqueue, t); q_remove(&t->queue->fullqueue, t); }
     t->state = OS_STATE_WAITING;
     t->queue = mq;
     q_push(&mq->mtqueue, t);
-    pthread_mutex_unlock(&g_mu);
+    kernel_unlock();
 }
