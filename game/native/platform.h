@@ -105,8 +105,21 @@ typedef struct KernelHooks {
 } KernelHooks;
 void kernel_set_hooks(const KernelHooks *h);
 void kernel_preempt(void);                  /* the running thread yields to a runnable thread of higher priority, if any */
-int kernel_run(void);                       /* the host thread leaves the scheduling and waits until kernel_halt; -1: no thread to run */
+int kernel_run(void);                       /* the host thread leaves the scheduling and waits until kernel_halt (fiber mode: or the first
+                                               kernel_host_yield); -1: no thread to run */
 void kernel_halt(void) __attribute__((noreturn));   /* the calling thread keeps the processor for good; kernel_run returns */
+int kernel_halted(void);                    /* 1 once kernel_halt ran */
+/* The host boundary of fiber mode (platform.c built with PLATFORM_FIBERS=1; game/native/fiber.h). kernel_host_yield, called by a game
+ * thread (the host's retrace hook), hands the processor to the host: kernel_run, or the kernel_host_resume that resumed the machine,
+ * returns. kernel_host_resume, called by the host, hands it back to the thread that yielded and returns when the machine yields
+ * again (0) or halts (1); -1: nothing yielded. The threaded build has no boundary: yield does nothing, resume answers -1. */
+void kernel_host_yield(void);
+int kernel_host_resume(void);
+int kernel_host_waiting(void);              /* 1 while a game thread waits in kernel_host_yield */
+/* the used part of every launched fiber's stack, [low, high): what a snapshot of the suspended machine holds besides the program's
+ * data (fiber mode; the threaded build answers 0). Returns the count, which may exceed max. */
+typedef struct KernelStackRange { const void *low, *high; } KernelStackRange;
+int kernel_fiber_stacks(KernelStackRange *out, int max);
 int kernel_thread_count(void);                     /* the threads created so far */
 void kernel_dump(FILE *f);                  /* every thread: state, the queue it waits on */
 const char *kernel_thread_name(const OSThread *t); /* "T<id>(pri <priority>)", "boot" for NULL */
