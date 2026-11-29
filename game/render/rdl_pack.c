@@ -62,8 +62,9 @@ int rdl_pack_frame(const RdlFrame *f, uint8_t **out, size_t *len)
     size_t o_o = o_t + (size_t)f->ntextures * TEX, o_c = o_o + (size_t)f->nobjects * OBJ;
     size_t o_p = o_c + (size_t)f->ncalls * CALL, total = o_p + pix;
     if (total > 0xFFFFFFFFu) return -1;
-    uint8_t *b = calloc(1, total);
+    uint8_t *b = malloc(total);
     if (!b) return -1;
+    memset(b, 0, o_p);   /* the records' unwritten bytes read 0; the pixels below fill [o_p, total) whole */
     memcpy(b, "RDLF", 4);
     w32(b + 4, 1); w32(b + 8, HDR);
     w16(b + 12, f->fb_w); w16(b + 14, f->fb_h);
