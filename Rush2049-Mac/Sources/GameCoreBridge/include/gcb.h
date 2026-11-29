@@ -256,7 +256,7 @@ typedef struct {
     int32_t circuit_race;
     int32_t circuit_points[GCB_MATCH_SEATS];
 } GcbMatchConfig;
-int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1 */
+int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1; -1 (stderr says why) for a match the game cannot run: a mode on another mode's venue, more than 4 local views, more than 16 seats */
 long gcb_match_simulated_tick(void);
 int  gcb_match_advance(const GcbTickInputs *ti);          /* 0, or -1 when ti->tick is not simulated_tick + 1 */
 int  gcb_match_rollback_to(long tick);                    /* 0, or -1 when the state before tick was not kept */

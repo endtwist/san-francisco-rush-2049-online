@@ -9,6 +9,7 @@
 #include "native/view_pass.h"  /* every peer's view passes read the heap without changing it */
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -94,9 +95,31 @@ static void direct_start_set(const GcbMatchConfig *c)
     match_start.valid = 1;
 }
 
+/* why the game cannot run the config (NULL: it can): a mode on a venue of another mode, too many views or seats. A lobby bug may send such
+ * a match; the game would hang (a battle's pickup respawn on a race track finds no slot) or fault (sixteen split-screen views). */
+static const char *match_config_problem(const GcbMatchConfig *c)
+{
+    int humans = c->direct ? c->humans : c->players;
+    int views = c->local_views > 0 ? c->local_views : humans;
+    if (humans < 1 || humans > GCB_MATCH_SEATS) return "the humans are 1 to 16";
+    if (c->cars > GCB_MATCH_SEATS || (c->cars > 0 && c->cars < humans)) return "the cars are the humans' and the drones', at most 16";
+    if (views < 1 || views > 4) return "a machine shows 1 to 4 views (local_views)";
+    switch (c->mode) {
+    case GCB_MODE_RACE: if (c->venue < 0 || c->venue > 5) return "a race is on a race track (venue 0-5)"; break;
+    case GCB_MODE_CIRCUIT: if (c->direct && (c->circuit < 0 || c->circuit > 3)) return "a circuit is circuit 0-3"; break;
+    case GCB_MODE_BATTLE: if (c->venue < 6 || c->venue > 13) return "a battle is in a battle arena (venue 6-13)"; break;
+    case GCB_MODE_STUNT: if (c->venue < 14 || c->venue > 17) return "a stunt is in a stunt arena (venue 14-17)"; break;
+    case GCB_MODE_OBSTACLE: if (c->venue != 18) return "the obstacle course is venue 18"; break;
+    default: return "no such mode";
+    }
+    return NULL;
+}
+
 int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops)
 {
     if (g_host.active || !config || !ops || !ops->save || !ops->restore || !ops->hash) return -1;
+    const char *problem = match_config_problem(config);
+    if (problem) { fprintf(stderr, "gcb_match_begin: the game cannot run this match: %s\n", problem); return -1; }
     int view_seat = g_host.view_seat_set ? g_host.view_seat : -1;
     memset(&g_host, 0, sizeof g_host);
     g_host.view_seat = view_seat;

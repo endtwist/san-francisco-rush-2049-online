@@ -88,6 +88,7 @@ typedef struct Options {
     long dump_from;
     const char *view_state_out;                   /* --view-state-out DIR: the view state (gcb_view_state_regions) before every reference field */
     const char *view_state_in;                    /* --view-state-in DIR: that state, from another run, put in before every reference field */
+    int venue_given;                              /* --venue was given (else --mode picks its first venue) */
     int scramble_handles;                         /* --scramble-handles random | unvoiced (sound_handles_scramble) */
     int trace_seat;                               /* --trace-seat S: the seat's car every 60 reference fields (TRACE lines) */
     int direct;                                   /* --direct: the direct start (game/race/match_start.h) instead of the menu presses */
@@ -367,7 +368,7 @@ static int parse(int argc, char **argv, Options *o)
         if (!strcmp(a, "--diagnose")) { o->diagnose = 1; continue; }
         if (!strcmp(a, "--direct")) { o->direct = 1; continue; }
         if (!v) return -1;
-        if (!strcmp(a, "--venue")) o->venue = atoi(v);
+        if (!strcmp(a, "--venue")) { o->venue = atoi(v); o->venue_given = 1; }
         else if (!strcmp(a, "--car")) o->car = atoi(v);
         else if (!strcmp(a, "--players")) o->players = atoi(v);
         else if (!strcmp(a, "--seed")) o->seed = (uint32_t)strtoul(v, NULL, 0);
@@ -405,6 +406,8 @@ static int parse(int argc, char **argv, Options *o)
         else return -1;
         i++;
     }
+    if (!o->venue_given && o->mode >= 0)   /* --mode alone: the mode's first venue (a battle or stunt on a race track is no match the game runs) */
+        o->venue = o->mode == GCB_MODE_BATTLE ? 6 : o->mode == GCB_MODE_STUNT ? 14 : o->mode == GCB_MODE_OBSTACLE ? 18 : 0;
     if (o->venue >= 6 && o->venue <= 13 && !o->direct) o->players = 2;   /* the quick start's battle path is two players */
     if (o->humans > 0) o->players = o->humans;              /* a seat match: every human seat has a pad (ports 0..15) */
     if (o->scramble_handles < 0) return -1;
