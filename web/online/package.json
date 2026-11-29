@@ -1,0 +1,21 @@
+{
+  "name": "rush2049-web-online",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Rush 2049 web host: the online module (lobby client, WebRTC star, TURN, NetSession wiring, the ONLINE screens' host side)",
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "tsc --noEmit && vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}

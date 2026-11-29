@@ -1,0 +1,295 @@
+/**
+ * StarTransport: the match's data channels in the star topology (plans/online.md). The room host's browser
+ * opens one RTCPeerConnection per other human seat and offers; every other peer answers the host and talks
+ * only to it. Each connection carries one data channel "rush", unordered with maxRetransmits 0: the protocol
+ * library does its own redundancy and retransmission, so a late datagram is worth nothing.
+ *
+ * Offers, answers and ICE candidates go through the lobby's signal mailboxes (SignalChannel). Candidates that
+ * arrive before the remote description are queued. The RTCPeerConnection is made by an injected factory, so
+ * tests (and Node) can supply their own.
+ */
+import type { IceServer, SignalMessage } from './lobby-client.js';
+import type { SignalChannel } from './signalling.js';
+
+export const CHANNEL_LABEL = 'rush';
+export const CHANNEL_INIT = { ordered: false, maxRetransmits: 0 } as const;
+
+/** The subset of RTCDataChannel the transport uses. */
+export interface DataChannelLike {
+  readonly readyState: string;
+  binaryType: string;
+  send(data: Uint8Array): void;
+  close(): void;
+  onopen: (() => void) | null;
+  onclose: (() => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+}
+
+export interface IceCandidateLike {
+  toJSON(): RTCIceCandidateInit;
+}
+
+/** The subset of RTCPeerConnection the transport uses. */
+export interface PeerConnectionLike {
+  readonly connectionState: string;
+  createDataChannel(label: string, init: { ordered: boolean; maxRetransmits: number }): DataChannelLike;
+  createOffer(): Promise<RTCSessionDescriptionInit>;
+  createAnswer(): Promise<RTCSessionDescriptionInit>;
+  setLocalDescription(d: RTCSessionDescriptionInit): Promise<void>;
+  setRemoteDescription(d: RTCSessionDescriptionInit): Promise<void>;
+  addIceCandidate(c: RTCIceCandidateInit): Promise<void>;
+  onicecandidate: ((ev: { candidate: IceCandidateLike | null }) => void) | null;
+  ondatachannel: ((ev: { channel: DataChannelLike }) => void) | null;
+  onconnectionstatechange: (() => void) | null;
+  close(): void;
+}
+
+export type PeerConnectionFactory = (config: { iceServers: IceServer[] }) => PeerConnectionLike;
+
+export const browserPeerConnection: PeerConnectionFactory = (config) =>
+  new globalThis.RTCPeerConnection(config) as unknown as PeerConnectionLike;
+
+export type LinkState = 'new' | 'connecting' | 'open' | 'closed';
+
+export interface SeatPlayer {
+  seat: number;
+  playerId: string;
+}
+
+export interface StarTransportOptions {
+  signal: SignalChannel;
+  selfSeat: number;
+  hostSeat: number;
+  /** Every human seat of the match, this one included. */
+  players: SeatPlayer[];
+  iceServers: IceServer[];
+  peerConnection?: PeerConnectionFactory;
+  onMessage: (seat: number, bytes: Uint8Array) => void;
+  onLinkState?: (seat: number, state: LinkState) => void;
+}
+
+interface Link {
+  seat: number;
+  playerId: string;
+  pc: PeerConnectionLike;
+  channel: DataChannelLike | null;
+  state: LinkState;
+  remoteSet: boolean;
+  /** Remote candidates waiting for the remote description. */
+  pendingIce: RTCIceCandidateInit[];
+  /** Local candidates waiting until the offer or answer has been posted (they must not overtake it). */
+  outgoingIce: { kind: 'ice' | 'ice-done'; data: string }[] | null;
+}
+
+export class StarTransport {
+  private readonly links = new Map<number, Link>();
+  private readonly seatOfPlayer = new Map<string, number>();
+  private readonly factory: PeerConnectionFactory;
+  private closed = false;
+  /** Signals are handled one at a time, in arrival order (an ICE candidate must not overtake its offer). */
+  private signalQueue: Promise<void> = Promise.resolve();
+  private readonly earlyIce = new Map<number, RTCIceCandidateInit[]>();
+  /** Signalling or WebRTC errors seen (they do not stop the other links). */
+  readonly errors: string[] = [];
+
+  constructor(private readonly opts: StarTransportOptions) {
+    this.factory = opts.peerConnection ?? browserPeerConnection;
+    for (const p of opts.players) this.seatOfPlayer.set(p.playerId, p.seat);
+  }
+
+  get isHost(): boolean {
+    return this.opts.selfSeat === this.opts.hostSeat;
+  }
+
+  /** The seats this peer has a link to: every other human for the host, the host for a peer. */
+  remoteSeats(): number[] {
+    const { players, selfSeat, hostSeat } = this.opts;
+    if (this.isHost) return players.map((p) => p.seat).filter((s) => s !== selfSeat);
+    return [hostSeat];
+  }
+
+  async start(): Promise<void> {
+    this.opts.signal.start((m) => {
+      this.signalQueue = this.signalQueue.then(() => this.onSignal(m));
+    });
+    if (!this.isHost) return; // peers wait for the host's offer
+    await Promise.all(this.remoteSeats().map((seat) => this.offerTo(seat)));
+  }
+
+  send(seat: number, bytes: Uint8Array): boolean {
+    const l = this.links.get(seat);
+    if (!l?.channel || l.state !== 'open') return false;
+    try {
+      l.channel.send(bytes);
+      return true;
+    } catch (e) {
+      this.errors.push(`send to ${seat}: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
+  linkState(seat: number): LinkState {
+    return this.links.get(seat)?.state ?? 'new';
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await Promise.all(
+      [...this.links.values()].map((l) =>
+        this.opts.signal.send(l.playerId, 'bye', '').catch(() => undefined),
+      ),
+    );
+    for (const l of this.links.values()) {
+      l.channel?.close();
+      l.pc.close();
+      this.setState(l, 'closed');
+    }
+    await this.opts.signal.stop();
+  }
+
+  // ------------------------------------------------------------------ internals
+
+  private playerOf(seat: number): string {
+    const p = this.opts.players.find((x) => x.seat === seat);
+    if (!p) throw new Error(`seat ${seat} is not a human seat of this match`);
+    return p.playerId;
+  }
+
+  private newLink(seat: number): Link {
+    const pc = this.factory({ iceServers: this.opts.iceServers });
+    const early = this.earlyIce.get(seat) ?? [];
+    this.earlyIce.delete(seat);
+    const link: Link = {
+      seat,
+      playerId: this.playerOf(seat),
+      pc,
+      channel: null,
+      state: 'connecting',
+      remoteSet: false,
+      pendingIce: early,
+      outgoingIce: [],
+    };
+    pc.onicecandidate = (ev) => {
+      const msg = {
+        kind: ev.candidate ? ('ice' as const) : ('ice-done' as const),
+        data: ev.candidate ? JSON.stringify(ev.candidate.toJSON()) : '',
+      };
+      if (link.outgoingIce) link.outgoingIce.push(msg);
+      else this.sendIce(link, msg);
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.setState(link, 'closed');
+    };
+    pc.ondatachannel = (ev) => this.attach(link, ev.channel);
+    this.links.set(seat, link);
+    this.opts.onLinkState?.(seat, 'connecting');
+    return link;
+  }
+
+  private sendIce(link: Link, msg: { kind: 'ice' | 'ice-done'; data: string }) {
+    this.opts.signal
+      .send(link.playerId, msg.kind, msg.data)
+      .catch((e: Error) => this.errors.push(`${msg.kind}: ${e.message}`));
+  }
+
+  /** The offer or answer is posted: the candidates gathered meanwhile follow it. */
+  private descriptionSent(link: Link) {
+    const queued = link.outgoingIce ?? [];
+    link.outgoingIce = null;
+    for (const m of queued) this.sendIce(link, m);
+  }
+
+  private attach(link: Link, channel: DataChannelLike) {
+    link.channel = channel;
+    channel.binaryType = 'arraybuffer';
+    channel.onopen = () => this.setState(link, 'open');
+    channel.onclose = () => this.setState(link, 'closed');
+    channel.onmessage = (ev) => {
+      const bytes = toBytes(ev.data);
+      if (bytes) this.opts.onMessage(link.seat, bytes);
+    };
+    if (channel.readyState === 'open') this.setState(link, 'open');
+  }
+
+  private setState(link: Link, state: LinkState) {
+    if (link.state === state) return;
+    link.state = state;
+    this.opts.onLinkState?.(link.seat, state);
+  }
+
+  private async offerTo(seat: number) {
+    const link = this.newLink(seat);
+    this.attach(link, link.pc.createDataChannel(CHANNEL_LABEL, CHANNEL_INIT));
+    const offer = await link.pc.createOffer();
+    await link.pc.setLocalDescription(offer);
+    await this.opts.signal.send(link.playerId, 'offer', JSON.stringify(offer));
+    this.descriptionSent(link);
+  }
+
+  private async onSignal(m: SignalMessage) {
+    if (this.closed) return;
+    const seat = this.seatOfPlayer.get(m.from);
+    if (seat === undefined) return; // not a human of this match
+    try {
+      switch (m.kind) {
+        case 'offer': {
+          if (this.isHost || seat !== this.opts.hostSeat) return; // only the host offers
+          this.links.get(seat)?.pc.close();
+          const link = this.newLink(seat);
+          await link.pc.setRemoteDescription(JSON.parse(m.data) as RTCSessionDescriptionInit);
+          await this.remoteReady(link);
+          const answer = await link.pc.createAnswer();
+          await link.pc.setLocalDescription(answer);
+          await this.opts.signal.send(link.playerId, 'answer', JSON.stringify(answer));
+          this.descriptionSent(link);
+          break;
+        }
+        case 'answer': {
+          const link = this.links.get(seat);
+          if (!link || !this.isHost) return;
+          await link.pc.setRemoteDescription(JSON.parse(m.data) as RTCSessionDescriptionInit);
+          await this.remoteReady(link);
+          break;
+        }
+        case 'ice': {
+          const link = this.links.get(seat);
+          const c = JSON.parse(m.data) as RTCIceCandidateInit;
+          if (!link) {
+            // before the offer that makes the link (a peer only links on the host's offer)
+            this.earlyIce.set(seat, [...(this.earlyIce.get(seat) ?? []), c]);
+            return;
+          }
+          if (link.remoteSet) await link.pc.addIceCandidate(c);
+          else link.pendingIce.push(c);
+          break;
+        }
+        case 'bye': {
+          const link = this.links.get(seat);
+          if (!link) return;
+          link.channel?.close();
+          link.pc.close();
+          this.setState(link, 'closed');
+          break;
+        }
+        default:
+          break; // ice-done, restart: nothing to do yet
+      }
+    } catch (e) {
+      this.errors.push(`${m.kind} from seat ${seat}: ${(e as Error).message}`);
+    }
+  }
+
+  private async remoteReady(link: Link) {
+    link.remoteSet = true;
+    const queued = link.pendingIce.splice(0);
+    for (const c of queued) await link.pc.addIceCandidate(c);
+  }
+}
+
+function toBytes(data: unknown): Uint8Array | null {
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return null;
+}
