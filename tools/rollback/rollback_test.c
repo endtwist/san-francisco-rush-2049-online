@@ -24,6 +24,7 @@
  *   --view-seat  the seat this machine watches (gcb_set_view_seat): two runs on different seats must hash alike (run them without ASLR)
  *   --view-state-out DIR / --view-state-in DIR   the view state before every reference field, written / put in from another run
  *                (view_state_swap: the simulation never reads it)
+ * Every run first checks the region lists' contract: gcb_view_regions(NULL, 0) and the others return the count a full call writes ("REGIONS").
  *   --scramble-handles random|unvoiced   the sound handles the sim keeps set to random words, or voice_play_3d's to -1, before every
  *                reference field (sound_handles_scramble)
  *   --dump-dir   with --dump-from F: the hashed bytes after reference fields F .. F+3 to DIR/FIELD.bin (rb_snapshot.h machine_sim_dump; two
@@ -473,6 +474,29 @@ static void sound_handles_scramble(const Options *o, long field)
     }
 }
 
+/* The region lists' contract (a host sizes its arrays from it): a call with no array, (NULL, 0), returns the count a full call writes. */
+static int region_count_check(const char *name, int (*list)(GcbRegion *, int))
+{
+    int counted = list(NULL, 0);
+    int written = list(T->view_state_regions, 4096);
+    if (counted != written || written > 4096) {
+        fprintf(stderr, "rollback_test: %s(NULL, 0) gives %d, a full call writes %d\n", name, counted, written);
+        return -1;
+    }
+    return written;
+}
+
+static int region_counts_check(void)
+{
+    int view = region_count_check("gcb_view_regions", gcb_view_regions);
+    int state = region_count_check("gcb_view_state_regions", gcb_view_state_regions);
+    int handles = region_count_check("gcb_view_sound_handle_regions", gcb_view_sound_handle_regions);
+    int voices = region_count_check("gcb_view_voice_handle_regions", gcb_view_voice_handle_regions);
+    if (view < 0 || state < 0 || handles < 0 || voices < 0) return -1;
+    printf("REGIONS view=%d view_state=%d sound_handles=%d voice_handles=%d (a NULL call counts each)\n", view, state, handles, voices);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     reexec_without_aslr(argv);
@@ -519,6 +543,7 @@ int main(int argc, char **argv)
     machine_snapshot_ring_ops(&T->ring, RING);
     GcbSnapshotOps ops = { T->ring.user, timed_save, timed_restore, ops_hash };
     if (gcb_match_begin(o->resources, &config, &ops) != 0) { fprintf(stderr, "rollback_test: the match start failed\n"); return 1; }
+    if (region_counts_check() != 0) return 1;
     T->start = gcb_match_start_field();
     float audio_sink[2 * 4096];
     T->start_hash = sim_hash();

@@ -186,6 +186,8 @@ void gcb_set_resimulating(int on);
 int  gcb_resimulating(void);
 void gcb_set_view_scope(void (*enter)(void), void (*leave)(void));
 int  gcb_view_regions(GcbRegion *out, int max);
+/* Every region list returns its full count whatever max is, and writes at most max entries: (NULL, 0) only counts, so a host can size its
+ * array first (rollback_test checks this at every run, "REGIONS"). */
 /* The state of this machine's views (game/race/view_state.h): the cameras, the frame being drawn, the HUD's animations, the sound driver of
  * the view's listener. It differs between peers that watch different seats (gcb_set_view_seat). A snapshot keeps it and a restore puts it
  * back (it is this machine's own past), but the sim hash peers compare leaves it out. Returns the count (may exceed max); the list changes
