@@ -132,8 +132,9 @@ int main(int argc, char **argv)
     reexec_without_aslr(argv);
     G = mmap(NULL, sizeof *G, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (G == MAP_FAILED) return 2;
-    /* the lobby's match request, as the ONLINE screens hand it to the match start (OnlineMatch, game/boot/online_link.h) */
-    static OnlineMatch match;
+    /* the lobby's match request, as the ONLINE screens hand it to the match start (OnlineMatch, game/boot/online_link.h). On this function's
+     * stack, not in the program's statics: the sim hash covers those, and your_seat is this peer's own */
+    OnlineMatch match;
     memset(&match, 0, sizeof match);
     match.valid = 1;
     match.mode = ONLINE_MODE_RACE;

@@ -38,7 +38,7 @@ static const char *const view_roots[] = {
     /* the HUD's text: its font, colour and cursor, and the palette the display list loaded last for it (frontend/ui_palette_set.c) */
     "text", "ui_palette_img",
     /* the HUD's animations and icons */
-    "battle_hud", "battle_lock", "battle_ovl_hud_marker_state",   /* the weapon markers over each car (battle_hud3.c, drawn by a view pass) */
+    "battle_hud", "battle_lock", "battle_ovl_hud_marker_state", "health_color",   /* the weapon markers over each car (battle_hud3.c, drawn by a view pass) */
     "hud_coin_icon", "hud_icons", "hud_icon_angle", "battle_status_icon", "battle_team_coin", "battle_weapon_icon", "stunt_icon_ring",
     "wrong_way", "wrong_way_active", "rumble_box", "stunt_bonus_timer", "clock_seconds_left", "hint_next_time", "laptime_color",
     /* the sound driver: what the listener of the view hears */
