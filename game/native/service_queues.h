@@ -47,7 +47,10 @@ typedef enum ServiceThreadId {
 
 OSMesgQueue *service_queue(ServiceQueueId id);
 void service_queues_bss_clear(void);   /* a reset's .bss clear: the queues and threads of the table the boot .bss holds to zero */
-void service_queue_create(ServiceQueueId id);               /* osCreateMesgQueue on the queue's own slot buffer */
+void service_queue_create(ServiceQueueId id);
+/* NEW (online, race/view_state.h): the bytes of a queue's record and of its slot buffer */
+void service_queue_region(ServiceQueueId id, const void **p, size_t *n);
+void service_queue_slots_region(ServiceQueueId id, const void **p, size_t *n);               /* osCreateMesgQueue on the queue's own slot buffer */
 OSThread *service_thread(ServiceThreadId id);
 
 /* the records the queues carry */

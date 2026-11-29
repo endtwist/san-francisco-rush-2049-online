@@ -79,6 +79,7 @@ static void player_level_set(Car *car, CarData *rec, PlayerRec *pl)
         if (level < 0)
             level = 0;
     }
+    seat_rumble_request_set(pl->port, level);   /* every seat's request, for the machine that watches it (race_seats.h view seat) */
     if (pl->port >= ORIGINAL_PORTS)   /* a seat pad (race_seats.h): a remote player's controller has no accessory here */
         return;
     ARRAY_AT(paks, pl->port).request = (s8)level;
@@ -87,6 +88,7 @@ static void player_level_set(Car *car, CarData *rec, PlayerRec *pl)
 /* the rumble request of a player's controller goes off; a seat pad (a remote player's, race_seats.h) has no accessory here */
 static void rumble_request_clear(const PlayerRec *pl)
 {
+    seat_rumble_request_set(pl->port, 0);
     if (pl->port < ORIGINAL_PORTS)
         ARRAY_AT(paks, pl->port).request = 0;
 }

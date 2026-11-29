@@ -30,6 +30,13 @@ void audio_task_submit(void);
 #define HW_TASK_MAX_BLOCKS 16
 static AudioBlock task_blocks[HW_TASK_MAX_BLOCKS];
 
+/* NEW (online, race/view_state.h): the blocks of the view's sound */
+void hw_task_blocks_region(const void **p, size_t *n)
+{
+    *p = task_blocks;
+    *n = sizeof task_blocks;
+}
+
 void hw_task_submit(const AudioBlock *commands, u16 count)
 {
     if (count != 0) {

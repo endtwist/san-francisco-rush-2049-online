@@ -43,7 +43,12 @@ int app_player_car_of(int player);
  * team_table), a stunt car's score (stunt_scores[].key) */
 int app_car_battle_kills(int car);
 int app_car_team_kills(int car);
-int app_car_stunt_score(int car);               /* car index of player `player` (0..15: the seats of a 16-seat match) */
+int app_car_stunt_score(int car);
+/* the battle bot's view of a car (gcb_battle_pilot): in the game, its position, its nose (the matrix's third row) and the weapon it holds (8: none) */
+int app_car_battle_view(int car, float pos[3], float nose[3], int *weapon);
+/* weapon pickup i of the level objects (kinds 350..360) when it is on show: its position; 0 otherwise or past the last (app_level_objects) */
+int app_battle_pickup(int i, float pos[3]);
+int app_level_objects(void);               /* car index of player `player` (0..15: the seats of a 16-seat match) */
 void app_car(int i, AppCar *o);
 /* the wreck chain of a car and its race record (the crash-test tools: crash byte, wreck state, respawn event, respawn counter, selector, clock) */
 typedef struct AppWreck {

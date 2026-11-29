@@ -14,7 +14,8 @@
  *   battle: OnlineMatch.teams 0: every player on a team of his own (players 0..3); 1: two teams, the seats alternating; the win rule
  *   is points when points is set, else minutes;
  *   circuit: OnlineMatch.track is the circuit (0-3), its first race;
- *   every peer has one view, player 0's (local_views 1): a peer's own camera is the sim/view split's (plans/online.md), not the match's.
+ *   every peer has one view (local_views 1), on its own seat: OnlineMatch.your_seat becomes this machine's view seat (gcb_set_view_seat), which
+ *   the simulation never reads (game/race/view_state.h).
  * The room's settings offer no mirror or backward track, so those stay off. */
 int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
 {
@@ -33,6 +34,7 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
         humans++;
     }
     if (humans < 1) return -1;
+    gcb_set_view_seat(m->your_seat);   /* this machine watches its own seat (-1: not seated, the game's own view) */
     out->direct = 1;
     out->car = out->seat_car[0].car;
     out->humans = humans;

@@ -256,6 +256,66 @@ s32 race_local_views(s32 humans)
     return humans;
 }
 
+static s32 view_seat_player = -1;   /* a view region: race_view_seat_region */
+
+void race_view_seat_set(s32 player)
+{
+    view_seat_player = player >= 0 && player < RACE_SEATS ? player : -1;
+}
+
+s32 race_view_seat(void)
+{
+    return view_seat_player;
+}
+
+s32 race_view_player(s32 view)
+{
+    s32 player;
+
+    if (view_seat_player < 0)
+        return view;
+    player = view_seat_player + view;
+    return player < num_humans ? player : view;
+}
+
+s32 race_view_car(s32 view)
+{
+    if (view_seat_player < 0)
+        return view;
+    return players[ARRAY_IDX(race_view_player(view), RACE_SEATS)].car_slot;
+}
+
+s32 race_view_listed_car(s32 view)
+{
+    if (view_seat_player < 0)
+        return cars[ARRAY_IDX(view, RACE_SEATS)].slot;
+    return race_view_car(view);
+}
+
+static s8 seat_rumble_request[RACE_SEATS];
+
+void seat_rumble_request_set(s32 port, s32 level)
+{
+    if (port >= 0 && port < RACE_SEATS)
+        seat_rumble_request[port] = (s8)level;
+}
+
+s32 race_view_rumble(void)
+{
+    s32 port;
+
+    if (view_seat_player < 0)
+        return 0;
+    port = players[ARRAY_IDX(race_view_player(0), RACE_SEATS)].port;
+    return port < RACE_SEATS ? seat_rumble_request[port] : 0;
+}
+
+void race_view_seat_region(const void **p, size_t *n)
+{
+    *p = &view_seat_player;
+    *n = sizeof view_seat_player;
+}
+
 s32 race_local_humans(void)
 {
     s32 humans = seat_match.humans < RACE_SEATS ? seat_match.humans : RACE_SEATS;

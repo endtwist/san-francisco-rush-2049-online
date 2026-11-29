@@ -9,6 +9,7 @@
 #include "native/types.h"
 #include "native/array_bounds.h"
 #include "frontend/text_native.h"
+#include "race/race_seats.h"
 void pp_UpdateBlit(Blit *spr);
 s32 pp_font_char_width(u16 id);
 
@@ -34,7 +35,7 @@ s32 pp_hud_speed_bg_anim(Blit *obj)
     if (cur != 0) { obj->anim_func = NULL; return 1; }
     if (speedo_on == 0) hide = 1;
     else {
-        s32 pl = ARRAY_AT(cars, idx).slot;
+        s32 pl = race_view_listed_car(idx);   /* the view's car (race_seats.h view seat) */
         hide = ARRAY_AT(game_car, pl).place_locked == 1;
     }
     if (hide != cur) { obj->hide = (s8)hide; APPLY(obj); cur = obj->hide; }

@@ -24,6 +24,7 @@
 #include "native/types.h"
 #include "native/array_bounds.h"
 #include "race/race_seats.h"
+#include "native/view_pass.h"
 
 void CheckCameraView(void);
 void init_view3(CarData *gc);
@@ -176,9 +177,10 @@ void CheckCameraView(void)
     if (game_mode == 2 && (p1_cur_words[1] & 2u) && (pad_edge_latched[1] & 4u))
         viewed_car_cycle();
 
+    view_pass_enter();   /* the cameras of this machine's views (native/view_pass.h) */
     for (v = 0; v < nplayers; v++) {
         View *view = &ARRAY_AT(views, v);
-        PlayerRec *in = &ARRAY_AT(players, v);
+        PlayerRec *in = &ARRAY_AT(players, race_view_player(v));   /* the camera buttons of the view's player (race_seats.h view seat) */
         u32 c = (u8)view->player;
         CarData *rec = &ARRAY_AT(game_car, c);
         Car *car = &ARRAY_AT(cars, c);
@@ -196,6 +198,7 @@ void CheckCameraView(void)
         setcamview_for(rec);
         wheel_contacts(car, s);
     }
+    view_pass_leave();
 
     blink_resurrecting_cars();
     for (i = 0; i < race_car_slots(); i++) {

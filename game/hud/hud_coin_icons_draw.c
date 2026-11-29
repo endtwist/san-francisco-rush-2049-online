@@ -19,6 +19,7 @@
 #include "native/array_idx.h"
 #include "native/profile_view.h"
 #include "render/rdl_text.h"
+#include "race/race_seats.h"
 void pp_text_draw(s16 x, s16 y, const u8 *object);
 void pp_text_color_set(s32 mode);
 void scene_node_show(s32 node, s32 mode, u32 views);
@@ -96,7 +97,7 @@ s32 pp_hud_coin_icons_draw(s32 arg0)
                 xy[0] = (s16)(u16)slot->x;
                 xy[1] = (s16)(u16)((u32)step_y(nplayers) * (u32)k + (u32)slot->y);
                 view_screen_point_unproject(p, xy, view, 2.0f, &icon->xf.pos_x);
-                if (options.coin_display != 0 && ARRAY_AT(game_car, p).place_locked != 1) {
+                if (options.coin_display != 0 && ARRAY_AT(game_car, race_view_car(p)).place_locked != 1) {
                     s32 x, y;
 
                     scene_node_show((u32)(s32)icon->handle, 0, ARRAY_AT(player_view_mask, p));
@@ -104,7 +105,7 @@ s32 pp_hud_coin_icons_draw(s32 arg0)
                     x = (s16)((nplayers == 1 ? 12 : 8) + slot->x);
                     y = (s16)((u32)step_y(nplayers) * (u32)k + (u32)slot->y);
                     ProfileView profile;
-                    const RdlArg count_args[] = { { 'i', { .i = (s32)player_coin_count(p, k + 1, coin_owner(&profile, p)) } }, { 0, { .i = 0 } } };
+                    const RdlArg count_args[] = { { 'i', { .i = (s32)player_coin_count(race_view_player(p), k + 1, coin_owner(&profile, race_view_player(p))) } }, { 0, { .i = 0 } } };
 
                     pp_text_sprintf(text, &hud_text[TEXT_FMT_COIN_COUNT], count_args);
                     pp_text_color_set(0);

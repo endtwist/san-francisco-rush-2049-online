@@ -83,17 +83,17 @@ s32 pp_AnimateTraffic(Blit *blt)
         return pp_Hidden(blt, 1);
     }
     slot = (s16)(blt->anim_id & 15);
-    if (pp_Hidden(blt, !scene_misc_state.radar_on || ARRAY_AT(game_car, view).place_locked == 1))
+    if (pp_Hidden(blt, !scene_misc_state.radar_on || ARRAY_AT(game_car, race_view_car(view)).place_locked == 1))
         return 1;
     if (!slot_in_game(slot)) {
         blt->anim_func = NULL;
         return pp_Hidden(blt, 1);
     }
-    if (pp_Hidden(blt, slot != view && !race_car_tracked(slot)))
+    if (pp_Hidden(blt, slot != race_view_car(view) && !race_car_tracked(slot)))
         return 1;
     m = &ARRAY_AT(cars, slot);
     gc = &ARRAY_AT(game_car, slot);
-    view_car = &ARRAY_AT(game_car, view);
+    view_car = &ARRAY_AT(game_car, race_view_car(view));   /* the view's car is the radar's centre (race_seats.h view seat) */
     rel[0] = gc->pos[0] - view_car->pos[0];
     rel[1] = gc->pos[1] - view_car->pos[1];
     rel[2] = gc->pos[2] - view_car->pos[2];

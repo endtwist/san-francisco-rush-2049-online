@@ -2,6 +2,11 @@
  * heap.c -- the native heap (heap.h): heap arenas, block headers by position, records over payloads, and the mirror of game/memory/heap_*.c.
  */
 #include "native/heap.h"
+#include "native/view_pass.h"
+#include <stdio.h>
+
+static void view_pass_sim_alloc_begin(s32 sid, u32 pos);
+static void view_pass_sim_alloc_end(void);
 #include <stdlib.h>
 #include <string.h>
 
@@ -197,9 +202,13 @@ static void views_deactivate(Heap *h, u32 pos, u32 len, const Rec *keep)
  * registered here. The active records over its bytes go dormant first. */
 static Rec *record_entry(Heap *h, u32 pos, s32 sid, u32 count, u32 stride, u32 bytes, void *imported)
 {
-    void *host = imported != NULL ? imported : calloc(count ? count : 1, native_size_of(sid));
-    Rec *e = calloc(1, sizeof *e);
+    int in_view = view_pass_active();
+    void *host;
+    Rec *e;
 
+    if (in_view) view_pass_sim_alloc_begin(sid, pos);   /* a record a view pass makes (an allocation it draws with) is the simulation's */
+    host = imported != NULL ? imported : calloc(count ? count : 1, native_size_of(sid));
+    e = calloc(1, sizeof *e);
     if (host == NULL || e == NULL) pp_fault("heap: out of host memory for a record", pos);
     if (imported == NULL) views_deactivate(h, pos, bytes ? bytes : 1, NULL);
     if (nrecords == records_cap) {
@@ -225,6 +234,7 @@ static Rec *record_entry(Heap *h, u32 pos, s32 sid, u32 count, u32 stride, u32 b
     by_host[host_hash(host)] = e;
     if (imported == NULL) rec_register(e);
     else e->registered = 1;   /* the importer registered it */
+    if (in_view) view_pass_sim_alloc_end();
     return e;
 }
 
@@ -351,6 +361,8 @@ int n64_heap_stale_origin(const void *p, u32 *word)
     return 0;
 }
 
+static HeapRecordEntry *view_cache_holding(const void *p, u32 *n64_off);
+
 /* the record list entry whose host records hold p (a view, active or dormant), and the original's offset of the member p names in it */
 static HeapRecordEntry *record_holding(const void *p, u32 *n64_off)
 {
@@ -369,7 +381,7 @@ static HeapRecordEntry *record_holding(const void *p, u32 *n64_off)
         *n64_off = record_member_off(r, p);
         return r;
     }
-    return NULL;
+    return view_cache_holding(p, n64_off);
 }
 
 /* write the active records that overlap [pos, pos + len) of heap h back into the arena (a move or a byte read sees what they hold) */
@@ -676,10 +688,9 @@ void heap_read(const void *place, u8 *dst, u32 n)
     memcpy(dst, h->arena + pos, n);
 }
 
-void heap_read_view(const void *place, u8 *dst, u32 n)
+/* bytes [pos, pos + n) of h as a flush of the active records would leave them, without the flush */
+static void arena_bytes_flushed(Heap *h, u32 pos, u8 *dst, u32 n)
 {
-    u32 pos;
-    Heap *h = place_checked(place, n, &pos, "heap_read_view: not bytes of a heap");
     u8 *tmp = NULL;
     u32 tmp_size = 0;
     memcpy(dst, h->arena + pos, n);
@@ -699,6 +710,13 @@ void heap_read_view(const void *place, u8 *dst, u32 n)
         if (lo < hi) memcpy(dst + (lo - pos), tmp + (lo - r->pos), hi - lo);
     }
     free(tmp);
+}
+
+void heap_read_view(const void *place, u8 *dst, u32 n)
+{
+    u32 pos;
+    Heap *h = place_checked(place, n, &pos, "heap_read_view: not bytes of a heap");
+    arena_bytes_flushed(h, pos, dst, n);
 }
 
 void heap_write(void *place, const u8 *src, u32 n)
@@ -801,6 +819,160 @@ static void *active_view_at(Heap *h, u32 pos, s32 sid)
     return NULL;
 }
 
+/* ---- the view passes' record cache (view_pass.h) ----
+ * One entry per (heap, position, type) a view pass read without an active record: its host bytes from a pool of the view's, decoded again from
+ * the arena (as a flush of the active records would leave it) at every read, so it shows what the simulation holds now. Nothing here is the
+ * simulation's: the entries, the pool and the index are view regions. A full pool starts over (the pointers a view pass got earlier end). */
+int view_pass_isolation;
+static int view_pass_depth;
+
+#define VIEW_CACHE_POOL_BYTES (1u << 20)
+#define VIEW_CACHE_ENTRIES 16384u
+#define VIEW_CACHE_HASH 4096u
+typedef struct ViewCacheEntry {
+    HeapRecordEntry r;            /* heap, pos, sid, bytes, stride, host (count 1, never active or registered) */
+    u8 decoded[64];               /* the first bytes the last decode left in the host (VIEW_PASS_CHECK: a write through the copy) */
+    int next;                     /* chain of the position index, -1 ends it */
+} ViewCacheEntry;
+typedef struct ViewCache {
+    ViewCacheEntry entry[VIEW_CACHE_ENTRIES];
+    unsigned count;
+    int head[VIEW_CACHE_HASH];
+    u32 pool_used;
+    _Alignas(16) u8 pool[VIEW_CACHE_POOL_BYTES];
+    unsigned read_this_pass[256]; /* the entries read in the current pass (VIEW_PASS_CHECK) */
+    unsigned nread;
+    int check;                    /* VIEW_PASS_CHECK=1 */
+} ViewCache;
+static ViewCache *view_cache;
+
+static void view_cache_reset(void)
+{
+    view_cache->count = 0;
+    view_cache->pool_used = 0;
+    view_cache->nread = 0;
+    for (unsigned i = 0; i < VIEW_CACHE_HASH; i++) view_cache->head[i] = -1;
+}
+
+static void view_cache_ready(void)
+{
+    static ViewCache cache;
+    if (view_cache != NULL) return;
+    view_cache = &cache;
+    view_cache->check = getenv("VIEW_PASS_CHECK") != NULL;
+    view_cache_reset();
+}
+
+void heap_view_cache_regions(void (*add)(void *user, const void *p, size_t n), void *user)
+{
+    view_cache_ready();
+    add(user, view_cache, sizeof *view_cache);
+    add(user, &view_cache, sizeof view_cache);
+    add(user, &view_pass_depth, sizeof view_pass_depth);
+}
+
+void (*view_pass_alloc_enter)(void);
+void (*view_pass_alloc_leave)(void);
+
+void view_pass_enter(void)
+{
+    if (view_pass_depth++ == 0 && view_pass_isolation && view_pass_alloc_enter != NULL) view_pass_alloc_enter();
+}
+
+static void view_cache_check_writes(void)
+{
+    for (unsigned i = 0; i < view_cache->nread; i++) {
+        const ViewCacheEntry *e = &view_cache->entry[view_cache->read_this_pass[i]];
+        u32 n = native_size_of(e->r.sid) < sizeof e->decoded ? native_size_of(e->r.sid) : (u32)sizeof e->decoded;
+        if (memcmp(e->r.host, e->decoded, n) != 0)
+            fprintf(stderr, "view_pass: a view pass wrote its copy of a %s at heap position 0x%x (the write does not reach the simulation)\n",
+                    layout_structs[e->r.sid].name, e->r.pos);
+    }
+    view_cache->nread = 0;
+}
+
+void view_pass_leave(void)
+{
+    if (view_pass_depth > 0 && --view_pass_depth == 0) {
+        if (view_cache != NULL && view_cache->check) view_cache_check_writes();
+        if (view_pass_isolation && view_pass_alloc_leave != NULL) view_pass_alloc_leave();
+    }
+}
+
+int view_pass_active(void) { return view_pass_isolation && view_pass_depth > 0; }
+
+/* the host memory of a record a view pass makes comes from the simulation's side (the record list and its records are the simulation's) */
+static void view_pass_sim_alloc_begin(s32 sid, u32 pos)
+{
+    if (view_cache != NULL && view_cache->check)
+        fprintf(stderr, "view_pass: a view pass made a %s record at heap position 0x%x\n", layout_structs[sid].name, pos);
+    if (view_pass_alloc_leave != NULL) view_pass_alloc_leave();
+}
+
+static void view_pass_sim_alloc_end(void)
+{
+    if (view_pass_alloc_enter != NULL) view_pass_alloc_enter();
+}
+
+static unsigned view_cache_hash(const Heap *h, u32 pos, s32 sid) { return (pos_hash(h, pos) ^ (unsigned)sid * 97u) & (VIEW_CACHE_HASH - 1); }
+
+static void *view_cache_at(Heap *h, u32 pos, s32 sid, u32 stride, u32 bytes)
+{
+    u32 size = native_size_of(sid);
+    u32 need = (size + 15u) & ~15u;
+    unsigned k = view_cache_hash(h, pos, sid);
+    ViewCacheEntry *e = NULL;
+    u8 small[256];
+    u8 *img;
+    u32 n = stride > bytes ? stride : bytes;
+
+    view_cache_ready();
+    for (int i = view_cache->head[k]; i >= 0; i = view_cache->entry[i].next)
+        if (view_cache->entry[i].r.heap == h && view_cache->entry[i].r.pos == pos && view_cache->entry[i].r.sid == sid) { e = &view_cache->entry[i]; break; }
+    if (e == NULL) {
+        if (view_cache->count == VIEW_CACHE_ENTRIES || view_cache->pool_used + need > VIEW_CACHE_POOL_BYTES) view_cache_reset();
+        e = &view_cache->entry[view_cache->count];
+        memset(e, 0, sizeof *e);
+        e->r.heap = h;
+        e->r.pos = pos;
+        e->r.sid = sid;
+        e->r.count = 1;
+        e->r.stride = stride;
+        e->r.bytes = bytes;
+        e->r.host = view_cache->pool + view_cache->pool_used;
+        view_cache->pool_used += need;
+        e->next = view_cache->head[k];
+        view_cache->head[k] = (int)view_cache->count++;
+    }
+    if (pos + n > heap_end_pos(h)) n = heap_end_pos(h) - pos;
+    img = n + 8 <= sizeof small ? small : calloc(n + 8, 1);
+    if (img == NULL) pp_fault("heap: out of host memory for a view read", n);
+    memset(img, 0, n + 8);
+    arena_bytes_flushed(h, pos, img, n);
+    memset(e->r.host, 0, size);
+    records_decode(sid, img, e->r.host, 1, stride, h->origin + pos);
+    if (img != small) free(img);
+    if (view_cache->check) {
+        memcpy(e->decoded, e->r.host, size < sizeof e->decoded ? size : sizeof e->decoded);
+        if (view_cache->nread < sizeof view_cache->read_this_pass / sizeof view_cache->read_this_pass[0])
+            view_cache->read_this_pass[view_cache->nread++] = (unsigned)(e - view_cache->entry);
+    }
+    return e->r.host;
+}
+
+/* a host pointer into one of the view cache's copies: its entry and the original's offset of the member p names */
+static HeapRecordEntry *view_cache_holding(const void *p, u32 *n64_off)
+{
+    if (view_cache == NULL || (const u8 *)p < view_cache->pool || (const u8 *)p >= view_cache->pool + view_cache->pool_used) return NULL;
+    for (unsigned i = 0; i < view_cache->count; i++) {
+        HeapRecordEntry *r = &view_cache->entry[i].r;
+        if ((const u8 *)p < (const u8 *)r->host || (const u8 *)p >= (const u8 *)r->host + native_size_of(r->sid)) continue;
+        *n64_off = record_member_off(r, p);
+        return r;
+    }
+    return NULL;
+}
+
 /* the view of type sid at pos of h, `bytes` of the original's bytes (0: the record type's size): the active one, else a dormant one read again
  * from the arena, else a new one read from the arena (zero: a new zeroed record instead, what the game makes in a block it laid out) */
 static void *view_at(Heap *h, u32 pos, s32 sid, u32 bytes, int zero)
@@ -813,6 +985,7 @@ static void *view_at(Heap *h, u32 pos, s32 sid, u32 bytes, int zero)
     if (bytes == 0) bytes = stride;
     if (pos + bytes > heap_end_pos(h)) bytes = heap_end_pos(h) - pos;   /* a record at the end of the arena holds the bytes there are */
     if (!zero && (host = active_view_at(h, pos, sid)) != NULL) return host;
+    if (!zero && view_pass_active()) return view_cache_at(h, pos, sid, stride, bytes);   /* a view pass: the view's own copy (view_pass.h) */
     for (e = by_pos[pos_hash(h, pos)]; e != NULL; e = e->pos_next)
         if (e->r.heap == h && e->r.pos == pos && e->r.sid == sid && e->r.count <= 1) break;
     if (e == NULL) {

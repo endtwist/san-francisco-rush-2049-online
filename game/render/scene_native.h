@@ -14,7 +14,28 @@
 
 #define SCENE_NODE(i) ARRAY_AT(models, i)
 #define SCENE_NODE_COUNT (scene_node_count)
-#define SCENE_NODE_HIDDEN (1u << 31)   /* flags bit: the node is hidden in every view (the per-view bits are 8 to 11, mask << 8) */
+#define SCENE_NODE_HIDDEN (1u << 31)
+
+/* The view's nodes (NEW, the online version; native/view_pass.h). A view pass of an online match (view_pass_isolation) makes and frees the
+ * nodes of the HUD's icons as its own view needs them; from the pool the simulation uses, that would move the nodes the simulation makes next,
+ * peer by peer. Its nodes come from the top of the pool instead, [SCENE_VIEW_FIRST, SCENE_VIEW_FIRST + scene_view_node_count), and its root-level
+ * nodes hang on their own chain (scene_view_root), which the drawing walks after the root chain. The simulation's nodes stay below
+ * SCENE_VIEW_FIRST. With the isolation off (every local game) the count stays 0 and the pool is the original's. */
+#define SCENE_VIEW_FIRST 560
+extern s32 scene_view_node_count;
+extern s16 scene_view_root;
+void scene_view_nodes_reset(void);
+/* a search of the nodes in use: the simulation's [0, count), then the view's (none in a local game: the original's search) */
+static inline int scene_search_in(s32 i)
+{
+    return i < SCENE_NODE_COUNT || (i >= SCENE_VIEW_FIRST && i < SCENE_VIEW_FIRST + scene_view_node_count);
+}
+static inline s32 scene_search_next(s32 i)
+{
+    i++;
+    return i >= SCENE_NODE_COUNT && i < SCENE_VIEW_FIRST && scene_view_node_count > 0 ? SCENE_VIEW_FIRST : i;
+}
+#define SCENE_NODE_SEARCH(i) for (i = scene_search_in(0) ? 0 : scene_search_next(-1); scene_search_in(i); i = scene_search_next(i))   /* flags bit: the node is hidden in every view (the per-view bits are 8 to 11, mask << 8) */
 
 /* The object record behind a node's object pointer (`obj`) is a transform, the Xform of native/types.h: a 3x3 matrix (m, 9 floats) and the position
  * (pos_x, pos_y, pos_z). Its owner differs (the transform pool, an effect object, a car part, a row of a menu list), and the pointer is typed with

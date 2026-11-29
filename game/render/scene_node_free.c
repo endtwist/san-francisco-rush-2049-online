@@ -39,6 +39,8 @@ void scene_node_free(s16 index, s32 free_children, s32 free_siblings)
         SCENE_NODE(link).child = node->sibling;
     } else if (index == scene.root) {
         scene.root = node->sibling;
+    } else if (index == scene_view_root) {   /* the head of the view's root chain (scene_native.h) */
+        scene_view_root = node->sibling;
     } else {
         link = scene_node_find_prev(index);
         if (link >= 0)
@@ -47,7 +49,11 @@ void scene_node_free(s16 index, s32 free_children, s32 free_siblings)
     node->id = 0xFFFF;
     node->child = -1;
     node->sibling = -1;
-    if (index + 1 == SCENE_NODE_COUNT) {
+    if (index >= SCENE_VIEW_FIRST && index + 1 == SCENE_VIEW_FIRST + scene_view_node_count) {   /* the view's part shrinks the same way */
+        do {
+            scene_view_node_count--;
+        } while (scene_view_node_count > 0 && SCENE_NODE(SCENE_VIEW_FIRST + scene_view_node_count - 1).id == 0xFFFF);
+    } else if (index + 1 == SCENE_NODE_COUNT) {
         /* the freed node was the last in use: the count shrinks past the free records below it */
         do {
             SCENE_NODE_COUNT--;

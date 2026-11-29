@@ -11,13 +11,14 @@
 #include "native/types.h"
 #include "native/array_bounds.h"
 #include "hud/blit_native.h"
+#include "race/race_seats.h"
 
 s32 pp_hud_crossbones_anim(Blit *blit)
 {
     u32 player = blit->anim_id;
     const SpeedoSlot *anchor;
 
-    if (elimination_rule == 0 || player >= (u32)nplayers || ARRAY_AT(game_car, ARRAY_AT(cars, player).slot).place_locked == 1) {
+    if (elimination_rule == 0 || player >= (u32)nplayers || ARRAY_AT(game_car, race_view_listed_car((s32)player)).place_locked == 1) {
         if (blit->hide != 1) {
             blit->hide = 1;
             pp_UpdateBlit(blit);

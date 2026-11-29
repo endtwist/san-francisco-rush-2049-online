@@ -186,6 +186,11 @@ void gcb_set_resimulating(int on);
 int  gcb_resimulating(void);
 void gcb_set_view_scope(void (*enter)(void), void (*leave)(void));
 int  gcb_view_regions(GcbRegion *out, int max);
+/* The state of this machine's views (game/race/view_state.h): the cameras, the frame being drawn, the HUD's animations, the sound driver of
+ * the view's listener. It differs between peers that watch different seats (gcb_set_view_seat). A snapshot keeps it and a restore puts it
+ * back (it is this machine's own past), but the sim hash peers compare leaves it out. Returns the count (may exceed max); the list changes
+ * with the heap's records, so take it at every hash. */
+int  gcb_view_state_regions(GcbRegion *out, int max);
 void gcb_view_counts(GcbViewCounts *out);
 
 /* ---- the online match: the game side of the protocol's timeline (gcb_match.c; plans/online.md "Rollback in the game", "Match start") ----
@@ -251,6 +256,17 @@ int  gcb_match_advance(const GcbTickInputs *ti);          /* 0, or -1 when ti->t
 int  gcb_match_rollback_to(long tick);                    /* 0, or -1 when the state before tick was not kept */
 int  gcb_match_state_hash(long tick, uint64_t *out);      /* 1 when the hash after tick is held */
 int  gcb_match_reset_to_start(void);
+/* the seat this machine watches (OnlineMatch.your_seat; gcb_match_config_from_online sets it): its cameras, HUD, radar marker, listener and rumble follow that seat's car; the sim is
+ * the same on every peer whichever seat each one watches. Call before gcb_match_begin (a change during a match takes effect at the next race's
+ * start); -1: the game's own views (view v watches player v). Kept outside the game state (race_seats.h race_view_seat_set). */
+void gcb_set_view_seat(int seat);
+int  gcb_view_seat(void);
+/* a test driver for battle (HOST): the packed pad of a bot that drives car `car` to the nearest weapon pickup, then at the nearest other car,
+ * firing; reads the live state (gcb.c "the battle bot") */
+uint32_t gcb_battle_pilot(int car);
+/* the rumble the game asks for the watched seat's controller (0 off, 1..40 the level; 10 and above the motor on all the time): an online match
+ * has no Rumble Pak, so the host drives the controller's haptics from this, once per frame */
+int  gcb_view_rumble(void);
 int  gcb_match_over(void);                                /* 1 once every human seat's car finished */
 long gcb_match_start_field(void);                         /* the field of tick -1 */
 int  gcb_player_car_of(int port);                         /* the car of the local player on controller port `port` */

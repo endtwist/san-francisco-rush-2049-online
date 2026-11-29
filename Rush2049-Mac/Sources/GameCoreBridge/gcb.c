@@ -7,6 +7,8 @@
 #include "native/layout.h"
 #include "native/app.h"  /* the race and car state as plain values */
 #include "race/race_seats.h"   /* the host's match and seat table */
+#include "native/view_pass.h"     /* the view passes' record cache: a view region */
+#include "race/view_state.h"       /* the state of this machine's views: left out of the sim hash */
 #include "race/match_start.h"   /* match_race_load: the match seed at the race load */
 #include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
 #include "render/rdl.h"
@@ -120,12 +122,13 @@ long gcb_ai_skipped(void) { return g_ai_skipped; }
 /* The car update of race_sim_step (game/race, the car index of a local player or the slot of an AI car), wrapped by the HOST: the fault
  * guard above plus the dev switch "AI off" (H key / RUSH_AI=0): when off, updates of cars whose kind is not 2 (human) are skipped. The
  * original has no such switch; with AI on (default) every call runs `update` unchanged. */
+static u8 car_update_save[APP_CAR_STATE_MAX];   /* the car's state before its update (a view region: a scratch copy, of the view's camera too) */
 static void car_update_guard(s32 slot, void (*update)(s32 slot))
 {
     int i = (int)slot;
     if (i < 0 || i >= RACE_SEATS) { update(slot); return; }
     if (!g_ai_enabled && app_car_kind(i) != 2) { g_ai_skipped++; return; }
-    static u8 save[APP_CAR_STATE_MAX];
+    u8 *save = car_update_save;
     app_car_state_save(i, save);
     jmp_buf jb, *prev = pp_fault_jmp;
     if (setjmp(jb)) {
@@ -207,7 +210,13 @@ static void (*g_view_scope_enter)(void);
 static void (*g_view_scope_leave)(void);
 static void view_scope_enter(void) { if (g_view_scope_enter) g_view_scope_enter(); }
 static void view_scope_leave(void) { if (g_view_scope_leave) g_view_scope_leave(); }
-void gcb_set_view_scope(void (*enter)(void), void (*leave)(void)) { g_view_scope_enter = enter; g_view_scope_leave = leave; }
+void gcb_set_view_scope(void (*enter)(void), void (*leave)(void))
+{
+    g_view_scope_enter = enter;
+    g_view_scope_leave = leave;
+    view_pass_alloc_enter = enter;   /* the game's own view passes allocate there too (native/view_pass.h) */
+    view_pass_alloc_leave = leave;
+}
 void gcb_set_resimulating(int on) { g_resimulating = on != 0; }
 int gcb_resimulating(void) { return g_resimulating; }
 void gcb_view_counts(GcbViewCounts *out)
@@ -957,6 +966,7 @@ static int road_xz(int i, float *x, float *z)
     return 1;
 }
 int8_t gcb_autopilot_stick(int ahead) { return gcb_autopilot_stick_car(gcb_player_car(), ahead); }
+
 int8_t gcb_autopilot_stick_car(int car, int ahead)
 {
     int n = app_road_points();
@@ -1004,6 +1014,13 @@ static void region_add(void *user, const void *p, size_t n)
     if (l->n < l->max) { l->out[l->n].p = p; l->out[l->n].n = n; }
     l->n++;
 }
+int gcb_view_state_regions(GcbRegion *out, int max)
+{
+    RegionList l = { out, max, 0 };
+    view_state_regions(region_add, &l);
+    return l.n;
+}
+
 int gcb_view_regions(GcbRegion *out, int max)
 {
     RegionList l = { out, max, 0 };
@@ -1016,7 +1033,14 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_view_audio_mixed, sizeof g_view_audio_mixed);
     region_add(&l, &g_view_audio_skipped, sizeof g_view_audio_skipped);
     region_add(&l, &g_resimulating, sizeof g_resimulating);
+    region_add(&l, car_update_save, sizeof car_update_save);
     gc_audio_view_regions(region_add, &l);
+    heap_view_cache_regions(region_add, &l);   /* the view passes' record cache (native/view_pass.h) */
+    {   /* the view seat: this machine's choice of the player it watches (race_seats.h race_view_seat_set) */
+        const void *p; size_t n;
+        race_view_seat_region(&p, &n);
+        region_add(&l, p, n);
+    }
     {   /* the online match's host record (gcb_match.c) */
         const void *p; size_t n;
         gcb_match_host_region(&p, &n);

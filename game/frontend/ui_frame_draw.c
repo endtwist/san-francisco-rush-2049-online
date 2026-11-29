@@ -19,6 +19,13 @@
 
 GfxCmd *scene_emit_first;   /* the span of the main display list the scenes of this frame wrote (scene_emit.h) */
 GfxCmd *scene_emit_last;
+
+/* NEW (online, race/view_state.h): the display list cursor after the latest view's scene */
+void scene_emit_last_region(const void **p, size_t *n)
+{
+    *p = &scene_emit_last;
+    *n = sizeof scene_emit_last;
+}
 s32 scene_emit_views;
 void render_view(s32 view, const View *eye);
 void pp_ui_prim_depth_set(u16 depth);

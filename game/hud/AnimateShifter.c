@@ -11,6 +11,7 @@
 #include "native/array_bounds.h"
 #include "native/lang_table.h"
 #include "frontend/text_native.h"
+#include "race/race_seats.h"
 
 s32 pp_AnimateShifter(Blit *blit)
 {
@@ -26,7 +27,7 @@ s32 pp_AnimateShifter(Blit *blit)
     pp_text_font_set_locked(n == 1 ? 0xA : n == 2 ? 0xB : 0xC);
     np = nplayers;
     for (i = 0; i < np; i++) {
-        const Car *car = &ARRAY_AT(cars, i);
+        const Car *car = &ARRAY_AT(cars, race_view_car(i));   /* the view's car (race_seats.h view seat) */
         s32 gear = car->mainin_gear;
         const HudShifterSlot *at;
         s32 x;

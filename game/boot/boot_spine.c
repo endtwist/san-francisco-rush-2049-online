@@ -46,6 +46,7 @@
 #include "native/mutex_ids.h"
 #include "native/data_section.h"
 #include "race/race_seats.h"
+#include "native/view_pass.h"
 
 void pp_res_models_mirror_apply(s32 index);
 void pp_pak_insert_poll(void);
@@ -438,8 +439,10 @@ s32 bsp_game_loop(void)
         if (walk_disable != 0) {
             UpdateActiveObjects();
             PhysicsObjectList_Update();
+            view_pass_enter();   /* the view records and the frame's drawing: what this machine shows (native/view_pass.h) */
             pp_view_records_update();
             ui_frame_draw(0);
+            view_pass_leave();
             return 1;   /* the ROM returns 1 here without the frame-counter increment */
         }
     }
@@ -452,8 +455,10 @@ s32 bsp_game_loop(void)
         pp_controller_missing_ticker();
         UpdateActiveObjects();
         PhysicsObjectList_Update();
+        view_pass_enter();
         pp_view_records_update();
         ui_frame_draw(0);
+        view_pass_leave();
         result = 1;
     }
     game_frames = game_frames + 1;

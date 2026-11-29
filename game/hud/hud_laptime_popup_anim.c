@@ -11,6 +11,7 @@
 #include "native/types.h"
 #include "native/array_bounds.h"
 #include "frontend/text_native.h"
+#include "race/race_seats.h"
 s32 pp_font_char_width(u16 id);
 
 s32 pp_hud_laptime_popup_anim(Blit *blit)
@@ -46,7 +47,7 @@ s32 pp_hud_laptime_popup_anim(Blit *blit)
             ARRAY_AT(laptime_timer, i) = ARRAY_AT(laptime_timer, i) - tick_dt;
         }
         t = ARRAY_AT(laptime_timer, i);
-        if (t <= 0.0f || ARRAY_AT(game_car, i).place_locked == 1) {
+        if (t <= 0.0f || ARRAY_AT(game_car, race_view_car(i)).place_locked == 1) {
             ARRAY_AT(laptime_timer, i) = 0.0f;
             continue;
         }

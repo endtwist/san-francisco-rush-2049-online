@@ -115,3 +115,10 @@ void pp_gfx_frame_begin(void)
 FrameDl frame_dl[2];
 /* the entry's .bss clear on a reset (boot/boot_spine.c bsp_entry): the two frame blocks (the original's 0x800586D0 / 0x8006A090) to zero */
 void frame_dl_bss_clear(void) { memset(frame_dl, 0, sizeof frame_dl); }
+
+/* NEW (online, race/view_state.h): the frames' display lists */
+void frame_display_lists_region(const void **p, size_t *n)
+{
+    *p = frame_dl;
+    *n = sizeof frame_dl;
+}

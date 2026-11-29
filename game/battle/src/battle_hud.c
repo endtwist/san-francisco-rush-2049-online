@@ -40,7 +40,7 @@ s32 battle_ammo_hud(void)
     pp_text_mode_set(1, 1);
     n = nplayers;
     for (i = 0; i < n; i = (s16)(i + 1)) {
-        CarData *pl = BATTLE_PLAYER(i);
+        CarData *pl = BATTLE_PLAYER(race_view_car(i));   /* the view's car (race_seats.h view seat) */
         s32 ammo;
         s32 x;
         s32 y;
@@ -147,7 +147,7 @@ s32 battle_scoreboard_hud(void)
         s32 x = ARRAY_AT(ARRAY_AT(battle_score_pos, nplayers - 1).x, i);
         s32 y = ARRAY_AT(ARRAY_AT(battle_score_pos, nplayers - 1).y, i);
 
-        format_number(buf, BATTLE_PLAYER(i)->pl_kills);
+        format_number(buf, BATTLE_PLAYER(race_view_car(i))->pl_kills);   /* the view's car (race_seats.h view seat) */
         draw_shadowed(x, y, buf);
     }
     for (e = 0; e != 4; e++) {
