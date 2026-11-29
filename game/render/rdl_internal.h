@@ -66,8 +66,12 @@ typedef struct {
 
 typedef struct RdlObjIndex RdlObjIndex;
 
+/* the page the interpreter read last (rdl_r8/16/32): most reads land on the page of the read before */
+typedef struct { uint32_t page_no_plus1; const uint8_t *page; } RdlPageCursor;
+
 typedef struct RdlCtx {
     RdlMemory *mem;
+    RdlPageCursor cursor;   /* reads only: the readers take a const RdlCtx and update it (rdl_interp.c page_at) */
     RdlFrame *f;
     int decode, no_culldl, touch;   /* touch: a TMEM load takes the pages of its source (RdlParams.touch_sources) */
     uint32_t seg[16];
@@ -120,6 +124,7 @@ typedef struct RdlCtx {
 } RdlCtx;
 
 uint8_t  rdl_r8 (const RdlCtx *c, uint32_t a);   /* game memory through c->mem, big-endian */
+void     rdl_read(const RdlCtx *c, uint32_t a, uint8_t *dst, uint32_t n);   /* n bytes (n <= RDL_MEM_PAGE) */
 uint16_t rdl_r16(const RdlCtx *c, uint32_t a);
 uint32_t rdl_r32(const RdlCtx *c, uint32_t a);
 uint32_t rdl_seg(const RdlCtx *c, uint32_t a);

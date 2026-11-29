@@ -89,6 +89,11 @@ static const uint8_t *page_of(RdlMemory *m, uint32_t phys)
     return p;
 }
 
+const uint8_t *rdl_mem_page(RdlMemory *m, uint32_t addr)
+{
+    return page_of(m, addr & 0x00FFFFFFu);
+}
+
 void rdl_mem_touch(RdlMemory *m, uint32_t addr, uint32_t len)
 {
     uint32_t a = addr & 0x00FFFFFFu;

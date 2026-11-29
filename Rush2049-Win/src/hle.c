@@ -73,6 +73,11 @@ struct HleView {
     uint32_t latchedTask;
     uint64_t latchedHash;
     int latchedSource;
+    /* the web build: the bridge builds each frame at its RSP start (gcb_hle_set_build_on_record); the latch takes the built frame */
+    int buildOnRecord;
+    uint8_t *latchedBlob;
+    size_t latchedLen;
+    void *latchedBlend;
 
     /* draw-time interpolation (references/display-lists-and-textures.md/061 P6) */
     Built prevB, curB;
@@ -192,8 +197,11 @@ HleView *hle_create(void)
     h->lastProbe = -1000;
     h->lastFactor = 1;
 #ifdef __EMSCRIPTEN__
-    /* the web build has one thread: every frame is built where it is latched (hle_latch, then hle_update), as in fixed-step runs */
+    /* the web build has one thread: every frame is built where the game starts its gfx task, in one pass (no recording pass, probe and
+     * later build of the recorded pages); hle_latch takes the newest built frame and hle_update installs it, as in fixed-step runs */
     h->syncBuild = 1;
+    h->buildOnRecord = 1;
+    gcb_hle_set_build_on_record(1);
     return h;
 #endif
     h->mx = SDL_CreateMutex();
@@ -222,6 +230,7 @@ void hle_destroy(HleView *h)
     }
     if (h->job_snap) gcb_hle_snapshot_free(h->job_snap);   /* a snapshot that was never handed to a build */
     if (h->hasLatched && h->latchedSnap) gcb_hle_snapshot_free(h->latchedSnap);
+    if (h->hasLatched && h->latchedBlob) { gcb_hle_free(h->latchedBlob); if (h->latchedBlend) gcb_hle_blend_free(h->latchedBlend); }
     if (h->res_ready) {
         hle_frame_release(h->res_frame);
         if (h->res_blend) gcb_hle_blend_free(h->res_blend);
@@ -288,15 +297,39 @@ static void install(HleView *h, HleFrame *f, void *bh, long tick, int src, long 
     } else if (bh) gcb_hle_blend_free(bh);
 }
 
+static void latch_built(HleView *h)
+{
+    uint8_t *blob = NULL;
+    size_t len = 0;
+    void *bh = NULL;
+    uint32_t task = h->task;
+    int draws = gcb_hle_take_built(&blob, &len, &bh, &task);
+    if (!blob) return;   /* no gfx task started since the last latch: the frame shown stays */
+    if (draws <= 0) { gcb_hle_free(blob); if (bh) gcb_hle_blend_free(bh); return; }
+    h->draws = draws;
+    h->task = task;
+    h->source = 3;
+    h->latchedBlob = blob;
+    h->latchedLen = len;
+    h->latchedBlend = bh;
+    h->latchedTask = task;
+    h->latchedSource = 3;
+    h->hasLatched = 1;
+}
+
 void hle_latch(HleView *h)
 {
     if (!h) return;
     h->syncBuild = 1;
     if (h->hasLatched) {
         if (h->latchedSnap) gcb_hle_snapshot_free(h->latchedSnap);
+        if (h->latchedBlob) { gcb_hle_free(h->latchedBlob); if (h->latchedBlend) gcb_hle_blend_free(h->latchedBlend); }
         h->hasLatched = 0;
         h->latchedSnap = NULL;
+        h->latchedBlob = NULL;
+        h->latchedBlend = NULL;
     }
+    if (h->buildOnRecord) { latch_built(h); return; }
     uint64_t hv = 0;
     uint32_t task = h->task;
     int src = h->source;
@@ -316,6 +349,15 @@ static void build_latched(HleView *h)
 {
     if (!h->hasLatched) return;
     h->hasLatched = 0;
+    if (h->latchedBlob) {   /* built at the gfx task's start (buildOnRecord) */
+        HleFrame *f = hle_frame_parse(h->latchedBlob, h->latchedLen);   /* takes the blob */
+        void *bh = h->latchedBlend;
+        h->latchedBlob = NULL;
+        h->latchedBlend = NULL;
+        h->buildMs = 0;
+        install(h, f, bh, 0, h->latchedSource, 0);
+        return;
+    }
     void *snap = h->latchedSnap;
     h->latchedSnap = NULL;
     double t0 = now_s();

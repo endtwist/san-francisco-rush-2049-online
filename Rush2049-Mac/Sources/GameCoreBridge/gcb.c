@@ -742,8 +742,45 @@ static void hle_snap_release(HleSnap *s)
     free(s);
 }
 
+static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, size_t *len, void **blend);
+
+/* build at the RSP start (gcb_hle_set_build_on_record): the newest built frame, until gcb_hle_take_built takes it (view state) */
+static int g_build_on_record;
+static struct { uint8_t *blob; size_t len; void *blend; uint32_t task; int draws; } g_built;
+void gcb_hle_set_build_on_record(int on) { g_build_on_record = on != 0; }
+int gcb_hle_take_built(uint8_t **out, size_t *len, void **blend, uint32_t *task)
+{
+    pthread_mutex_lock(&g_bm);
+    int draws = g_built.blob ? g_built.draws : 0;
+    if (g_built.blob) {
+        *out = g_built.blob; *len = g_built.len; *blend = g_built.blend;
+        if (task) *task = g_built.task;
+    }
+    memset(&g_built, 0, sizeof g_built);
+    pthread_mutex_unlock(&g_bm);
+    return draws;
+}
+/* the frame of `task` built now from the live state: the build pass reads its pages as it goes (no recording pass, no frozen store) */
+static void hle_boot_build(uint32_t task)
+{
+    HleSnap *s = (HleSnap *)calloc(1, sizeof *s);
+    RdlMemory *mem = s ? rdl_mem_new(fill_live, NULL) : NULL;
+    if (!mem) { free(s); return; }
+    s->mem = mem; s->task = task; s->refs = 1;
+    s->clip_x = rdl_host_clip_x_scale();
+    s->objmap = (RdlObjMapEntry *)malloc(GCB_OBJMAP_MAX * sizeof *s->objmap);
+    s->nobjmap = s->objmap ? rdl_live_track_objmap(s->objmap, GCB_OBJMAP_MAX) : 0;
+    ++g_hle_records;
+    uint8_t *blob = NULL; size_t len = 0; void *blend = NULL;
+    int draws = gcb_hle_build_ex_unscoped(s, task, &blob, &len, &blend);   /* releases s */
+    if (!blob) return;
+    if (g_built.blob) { free(g_built.blob); if (g_built.blend) rdl_blend_free((RdlBlendFrame *)g_built.blend); }
+    g_built.blob = blob; g_built.len = len; g_built.blend = blend; g_built.task = task; g_built.draws = draws;
+}
+
 static void hle_boot_record(uint32_t task)
 {
+    if (g_build_on_record) { hle_boot_build(task); return; }
     HleSnap *s = hle_record(rdl_mem_new(fill_live, NULL), task);
     HleSnap *old = g_boot_snap;
     g_boot_snap = s;
@@ -1038,6 +1075,8 @@ int gcb_view_regions(GcbRegion *out, int max)
 {
     RegionList l = { out, max, 0 };
     region_add(&l, &g_boot_snap, sizeof g_boot_snap);
+    region_add(&l, &g_built, sizeof g_built);
+    region_add(&l, &g_build_on_record, sizeof g_build_on_record);
     region_add(&l, &g_boot_task, sizeof g_boot_task);
     region_add(&l, &g_boot_gfx, sizeof g_boot_gfx);
     region_add(&l, &g_hle_records, sizeof g_hle_records);

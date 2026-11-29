@@ -25,9 +25,50 @@
 
 static inline uint32_t phys(uint32_t a) { return a & 0x00FFFFFFu; }
 
-uint8_t rdl_r8(const RdlCtx *c, uint32_t a) { return rdl_mem_r8(c->mem, phys(a)); }
-uint16_t rdl_r16(const RdlCtx *c, uint32_t a) { return rdl_mem_r16(c->mem, phys(a)); }
-uint32_t rdl_r32(const RdlCtx *c, uint32_t a) { return rdl_mem_r32(c->mem, phys(a)); }
+/* the page of physical address `a` through the context's cursor (NULL: reads as 0). Every RdlCtx is a writable object (a local or calloc),
+ * so the readers' const context may update its cursor. */
+static inline const uint8_t *page_at(const RdlCtx *c, uint32_t a)
+{
+    RdlPageCursor *k = (RdlPageCursor *)&c->cursor;
+    uint32_t pn = a / RDL_MEM_PAGE;
+    if (k->page_no_plus1 != pn + 1) {
+        k->page = rdl_mem_page(c->mem, a);
+        k->page_no_plus1 = k->page ? pn + 1 : 0;
+    }
+    return k->page;
+}
+
+uint8_t rdl_r8(const RdlCtx *c, uint32_t a)
+{
+    a = phys(a);
+    const uint8_t *p = page_at(c, a);
+    return p ? p[a % RDL_MEM_PAGE] : 0;
+}
+uint16_t rdl_r16(const RdlCtx *c, uint32_t a)
+{
+    a = phys(a);
+    const uint8_t *p = page_at(c, a);
+    if (p && a % RDL_MEM_PAGE <= RDL_MEM_PAGE - 2) { p += a % RDL_MEM_PAGE; return (uint16_t)((p[0] << 8) | p[1]); }
+    return rdl_mem_r16(c->mem, a);
+}
+uint32_t rdl_r32(const RdlCtx *c, uint32_t a)
+{
+    a = phys(a);
+    const uint8_t *p = page_at(c, a);
+    if (p && a % RDL_MEM_PAGE <= RDL_MEM_PAGE - 4) {
+        p += a % RDL_MEM_PAGE;
+        return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+    }
+    return rdl_mem_r32(c->mem, a);
+}
+/* n bytes from a; the bytes of a page that reads as 0 are 0 */
+void rdl_read(const RdlCtx *c, uint32_t a, uint8_t *dst, uint32_t n)
+{
+    a = phys(a);
+    const uint8_t *p = page_at(c, a);
+    if (p && a % RDL_MEM_PAGE <= RDL_MEM_PAGE - n) { memcpy(dst, p + a % RDL_MEM_PAGE, n); return; }
+    for (uint32_t k = 0; k < n; k++) dst[k] = rdl_r8(c, a + k);
+}
 
 void rdl_error(RdlCtx *c, const char *fmt, uint32_t a, uint32_t b)
 {

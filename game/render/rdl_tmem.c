@@ -38,7 +38,7 @@ static inline void mark(RdlCtx *c, uint32_t byte) { c->tmem_word_load[(byte & 0x
 static void tmem_put_word(RdlCtx *c, uint32_t dst, uint32_t src, int swap)
 {
     uint8_t b[8];
-    for (int k = 0; k < 8; k++) b[k] = rdl_r8(c, src + k);
+    rdl_read(c, src, b, 8);
     for (int k = 0; k < 8; k++) c->tmem[(dst + (swap ? k ^ 4 : k)) & 0xFFF] = b[k];
     mark(c, dst);
 }
@@ -237,6 +237,7 @@ static void sha_update(Sha256 *c, const void *data, size_t len)
 {
     const uint8_t *p = data;
     c->len += len;
+    while (c->n == 0 && len >= 64) { sha_block(c, p); p += 64; len -= 64; }   /* whole blocks straight from the data */
     while (len) {
         size_t k = 64 - c->n < len ? 64 - c->n : len;
         memcpy(c->buf + c->n, p, k); c->n += k; p += k; len -= k;
@@ -374,12 +375,16 @@ int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
     uint8_t hdr[9] = { t->fmt, t->siz, (uint8_t)(W >> 8), (uint8_t)W, (uint8_t)(H >> 8), (uint8_t)H,
                        mode_s, mode_t, (uint8_t)(use_tlut ? tt : 0) };
     sha_update(&h, hdr, 9);
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t v = vals[i];
-        uint8_t kb[4] = { (uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v };
-        if (bits <= 8) sha_update(&h, kb + 3, 1);
-        else if (bits == 16) sha_update(&h, kb + 2, 2);
-        else sha_update(&h, kb, 4);
+    {   /* the texel values, big-endian, 1 / 2 / 4 bytes each: hashed as one run (the vals array is reused for the bytes) */
+        uint32_t vb = bits <= 8 ? 1u : bits == 16 ? 2u : 4u;
+        uint8_t *kb = (uint8_t *)vals;   /* byte i*vb ends at or before value i's own bytes: written in order, no value is read after it is overwritten */
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t v = vals[i];
+            if (vb == 1) kb[i] = (uint8_t)v;
+            else if (vb == 2) { kb[2 * i] = (uint8_t)(v >> 8); kb[2 * i + 1] = (uint8_t)v; }
+            else { kb[4 * i] = (uint8_t)(v >> 24); kb[4 * i + 1] = (uint8_t)(v >> 16); kb[4 * i + 2] = (uint8_t)(v >> 8); kb[4 * i + 3] = (uint8_t)v; }
+        }
+        sha_update(&h, kb, (size_t)n * vb);
     }
     if (use_tlut) {
         uint8_t nb[2] = { (uint8_t)(pn >> 8), (uint8_t)pn };

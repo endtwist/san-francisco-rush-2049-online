@@ -220,6 +220,7 @@ void     rdl_mem_free(RdlMemory *m);
 void     rdl_mem_freeze(RdlMemory *m);
 uint32_t rdl_mem_pages(const RdlMemory *m);
 void     rdl_mem_touch(RdlMemory *m, uint32_t addr, uint32_t len);    /* take every page of [addr, addr + len) */
+const uint8_t *rdl_mem_page(RdlMemory *m, uint32_t addr);         /* the RDL_MEM_PAGE bytes of addr's page (taken now if new), NULL: reads as 0 */
 uint8_t  rdl_mem_r8 (RdlMemory *m, uint32_t addr);
 uint16_t rdl_mem_r16(RdlMemory *m, uint32_t addr);
 uint32_t rdl_mem_r32(RdlMemory *m, uint32_t addr);

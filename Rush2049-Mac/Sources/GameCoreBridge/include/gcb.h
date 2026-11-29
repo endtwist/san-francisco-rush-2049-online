@@ -113,6 +113,12 @@ long     gcb_audio_tasks(void);                     /* audio OSTasks submitted *
  * off the main thread. */
 int   gcb_hle_probe(uint64_t *hash, uint32_t *task, int *source);
 void *gcb_hle_snapshot(void);              /* the pages the frame reads, recorded at the RSP start (NULL: no frame); released by a build or gcb_hle_snapshot_free */
+/* Build at the RSP start (a host on one thread, the web build): each gfx task is built where it starts (texture decode included), in one
+ * pass over the live state, instead of being recorded there and probed and built later. The probe and the snapshot then have no frame;
+ * gcb_hle_take_built hands over the newest built frame: its draws (0: no frame newer than the last one taken), the packed blob (free
+ * with gcb_hle_free) and its interpolation copy (gcb_hle_blend_free). */
+void gcb_hle_set_build_on_record(int on);
+int   gcb_hle_take_built(uint8_t **out, size_t *len, void **blend, uint32_t *task);
 void  gcb_hle_snapshot_free(void *snap);
 int   gcb_hle_build(void *snap, uint32_t task, uint8_t **packed, size_t *len);
 void  gcb_hle_free(void *p);
