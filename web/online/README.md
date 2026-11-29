@@ -37,3 +37,15 @@ npm run typecheck
 - `GameTimeline` (`net-match.ts`) is the smallest boundary the protocol needs. Lane "rollback" defines the real one between the web host and the Wasm game.
 - `ScreensPort` has an in-memory implementation only (`MemoryScreensPort`). The Wasm one writes `encodeState()` into linear memory for `online_link_publish` and reads posted actions with `decodeAction()`.
 - `ping_ms` of the room list is -1 (unknown); results are not filled (they come from the race, not the lobby).
+
+## The game behind NetMatch in the web build (`src/wasm-game-timeline.ts`)
+
+`WasmGameTimeline` implements `GameTimeline` over the game's online match calls (gcb.h "the online match",
+gcb_match.c) through the Wasm exports; `LinearMemorySnapshots` is the snapshot store those calls use (save /
+restore / hash of the linear memory ranges the web glue reports, the sim zone last, its growth zeroed on restore).
+`MatchModuleExports` is the export list the web build has to provide (lane wasm):
+`memory`, `_malloc`, `_free`, `_gcb_web_match_begin`, `_gcb_web_snapshot_ranges` (both small C glue of the web host),
+`_gcb_match_advance`, `_gcb_match_rollback_to`, `_gcb_match_state_hash`, `_gcb_match_reset_to_start`,
+`_gcb_match_simulated_tick`, `_gcb_match_over`; and the module imports `env.rush_snapshot_save(tick)`,
+`env.rush_snapshot_restore(tick)` and `env.rush_snapshot_hash(outPtr)`. Tested against a mock module with the same
+semantics (`test/mock-match-module.ts`), including three NetMatch peers with rollbacks.
