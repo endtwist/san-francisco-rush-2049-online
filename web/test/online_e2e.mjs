@@ -54,7 +54,8 @@ const CREATE_ROW = { LAPS: 5, CREATE: 12 };
 
 const browser = await chromium.launch({
   headless: true,
-  args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--enable-precise-memory-info',
+  // --gl metal: the GPU (ANGLE on Metal) instead of SwiftShader
+  args: ['--autoplay-policy=no-user-gesture-required', ...(args.gl === 'metal' ? ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']), '--enable-precise-memory-info',
          '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
 });
 
@@ -305,6 +306,22 @@ try {
 
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', 120000)));
   say('every page is racing');
+  // the race start's timeline: every 500 ms for 40 s, each page's simulated and canonical tick, frames drawn and step / draw time
+  // (report.startTimeline; the longest wait for a new canonical tick in it is printed)
+  const startTimeline = [];
+  report.startTimeline = startTimeline;
+  const t0Timeline = Date.now();
+  const timelineSampler = setInterval(async () => {
+    if (Date.now() - t0Timeline > 40000) { clearInterval(timelineSampler); return; }
+    const row = { ms: Date.now() - t0Timeline, pages: [] };
+    for (const p of pages.filter((x) => !x.closed)) {
+      const st = await state(p).catch(() => null);
+      const m = st && st.last;
+      row.pages.push(m ? { tick: m.ticks, canonical: m.stats.canonicalTick, frames: m.frames, stepMs: Math.round(m.stats.stepMs),
+                           drawMs: Math.round(m.stats.drawMs), stalls: m.stats.stalls } : null);
+    }
+    startTimeline.push(row);
+  }, 500);
   report.beginMs = [];
   if (closePage >= 0 && closePage < pages.length) {
     const victim = pages[closePage];
@@ -360,11 +377,23 @@ try {
       lines.push(m ? `page${p.i} ${s.phase} tick ${m.ticks} canonical ${m.stats.canonicalTick} rollbacks ${m.rollbacks} frames ${m.frames} stalls ${m.stats.stalls} step ${Math.round(m.stats.stepMs)} ms (max ${Math.round(m.stats.stepMsMax)}, ${m.stats.ticksPerStepMax} ticks) draw ${Math.round(m.stats.drawMs)} ms, frames recorded ${m.stats.framesRecorded} skipped ${m.stats.framesSkipped}` : `page${p.i} ${s ? s.phase : 'gone'}`);
     }
     say(lines.join(' | '));
+    // every instance's heap zones through the race (report.zoneSamples): MB of each zone's top above its base, live and peak bytes
+    const zoneRow = { s: Math.round((Date.now() - t0Timeline) / 1000), pages: [] };
+    for (const p of pages.filter((x) => !x.closed)) {
+      const m = await p.page.evaluate(() => window.rushOnline.memory()).catch(() => null);
+      const MB = (x) => Math.round(x / 1048576 * 10) / 10;
+      const zones = {};
+      for (const [k, v] of Object.entries(m?.zones ?? {})) zones[k] = { top: MB(v[1] - v[0]), live: MB(v[3]), peak: MB(v[4]) };
+      zoneRow.pages.push(zones);
+    }
+    (report.zoneSamples ||= []).push(zoneRow);
+    say('zones (MB top/live/peak): ' + zoneRow.pages.map((z, i) => `page${i} ` + Object.entries(z).map(([k, v]) => `${k} ${v.top}/${v.live}/${v.peak}`).join(' ')).join(' | '));
     try {   // the renderers' resident memory through the race (the peak is in the report)
       const ps = execFileSync('ps', ['-axo', 'rss=,command=']).toString().split('\n').filter((l) => /--type=renderer/.test(l) && l.includes(process.env.PLAYWRIGHT_BROWSERS_PATH));
       const rss = ps.map((l) => Math.round(Number(l.trim().split(/\s+/)[0]) / 1024)).filter((x) => x > 50).sort((x, y) => y - x);
       (report.rssSamplesMB ||= []).push(rss);
       report.peakRendererRssMB = Math.max(report.peakRendererRssMB || 0, ...rss);
+      say(`renderer RSS MB: ${rss.join(' ')}`);
     } catch { /* no ps */ }
   }, 30000);
   try {

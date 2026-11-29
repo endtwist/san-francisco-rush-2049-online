@@ -152,10 +152,27 @@ static void count_alloc(ZoneRecord *r, size_t bytes)
     if (r->live_bytes > r->peak_bytes) r->peak_bytes = r->live_bytes;
 }
 
+/* an exhausted zone: what it held when an allocation of `need` bytes found no room (stderr), so a crash report tells a leak (live bytes
+ * near the zone's size) from fragmentation (free bytes below the top, in blocks too small for the request) */
+static void report_exhausted(const ZoneRecord *r, size_t need)
+{
+    size_t below_top = (size_t)(r->top - r->base), free_large = 0, largest = 0, free_small = 0;
+    unsigned nlarge = 0;
+    for (const BlockHeader *b = r->large_free; b; b = *(BlockHeader *const *)((const uint8_t *)b + HEADER_BYTES)) {
+        free_large += b->size; nlarge++;
+        if (b->size > largest) largest = b->size;
+    }
+    for (unsigned c = 0; c < SMALL_CLASSES; c++)
+        for (const BlockHeader *b = r->small_free[c]; b; b = *(BlockHeader *const *)((const uint8_t *)b + HEADER_BYTES)) free_small += b->size;
+    fprintf(stderr, "program_heap: zone %u exhausted: request %zu bytes; zone %zu, top at %zu, live %llu (peak %llu); free below the top: "
+            "%zu in %u large blocks (largest %zu), %zu in small blocks\n", r->zone, need, (size_t)(r->limit - r->base), below_top,
+            (unsigned long long)r->live_bytes, (unsigned long long)r->peak_bytes, free_large, nlarge, largest, free_small);
+}
+
 static BlockHeader *from_top(ZoneRecord *r, size_t need)
 {
     if ((size_t)(r->limit - r->top) < need || !zone_grow(r, r->top + need)) {
-        fputs("program_heap: zone exhausted\n", stderr);
+        report_exhausted(r, need);
         abort();
     }
     BlockHeader *b = (BlockHeader *)r->top;
