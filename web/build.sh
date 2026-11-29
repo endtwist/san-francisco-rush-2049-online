@@ -1,0 +1,137 @@
+#!/bin/bash
+# web/build.sh -- the WebAssembly builds of the game (Emscripten). Twin of Rush2049-Win/build.sh.
+#
+#   web/build.sh app        the browser module: game code + bridge (gcb.c) + web host (web/src) -> web/build/rush2049.{js,wasm}
+#   web/build.sh runner     the headless runner (tools/playable/run.c) for Node -> web/build/run_bin.js (+ .wasm)
+#   web/build.sh all        both (default)
+#   web/build.sh clean ...  drop web/build and the game intermediates first
+#
+# The game code is compiled in place by game/'s own Makefiles, as for the Mac and Windows apps, with the same semantic flags
+# (-O2 -fwrapv -ffp-contract=off -fno-strict-aliasing: the Makefiles' own) and:
+#   -sMEMORY64          the game's native structs are laid out for a 64-bit host (native_layout.c asserts every offset, LP64): the
+#                       code is compiled for wasm64, and the link lowers it to wasm32 (-sMEMORY64=2), which every browser runs;
+#   -DPLATFORM_FIBERS=1 the game's threads are fibers (game/native/fiber.h, fiber_emscripten.c on Asyncify): one Wasm instance on one
+#                       thread, no SharedArrayBuffer; the whole machine is the Wasm memory (what rollback snapshots);
+#   -sUSE_ZLIB=1        Emscripten's zlib port (the Mac links the system zlib, Windows builds it from source).
+# Toolchain: emsdk with the version pinned below, installed under $EMSDK (default /tmp/online-tools/emsdk; web/README.md).
+#   GC_BUILD_DIR  game intermediates (default web/.gcbuild-<tree>)    JOBS  parallel compiles (default 4)
+set -euo pipefail
+cd "$(dirname "$0")"
+WEB="$(pwd)"
+ROOT="$(cd .. && pwd)"
+. "$ROOT/tools/refactor/tree.sh"
+EMSDK_VERSION=7.0.0
+EMSDK="${EMSDK:-/tmp/online-tools/emsdk}"
+[ -f "$EMSDK/emsdk_env.sh" ] || { echo "error: no emsdk at $EMSDK (web/README.md: install emsdk $EMSDK_VERSION)"; exit 1; }
+# shellcheck disable=SC1091
+. "$EMSDK/emsdk_env.sh" >/dev/null 2>&1
+v=$(emcc --version | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+[ "$v" = "$EMSDK_VERSION" ] || { echo "error: emcc $v, this build is pinned to $EMSDK_VERSION ($EMSDK/emsdk install $EMSDK_VERSION && activate)"; exit 1; }
+J=${JOBS:-4}
+
+what=all
+for a in "$@"; do
+  case "$a" in
+    clean) rm -rf "$WEB/build" "${GC_BUILD_DIR:-$WEB/$(gc_tree_default .gcbuild)}" "$WEB/$(gc_tree_default .gamecore)";;
+    app|runner|all) what=$a;;
+    *) echo "usage: web/build.sh [clean] [app|runner|all]"; exit 2;;
+  esac
+done
+
+export GC_BUILD_DIR="${GC_BUILD_DIR:-$WEB/$(gc_tree_default .gcbuild)}"
+gc_tree_claim "$GC_BUILD_DIR"
+OUT="$WEB/build"; mkdir -p "$OUT"
+# the compile flags every game object gets on top of its Makefile's own (game/Makefile CFLAGS, game/runtime/Makefile PP_CFLAGS)
+TARGET="-sMEMORY64 -sUSE_ZLIB=1 -DPLATFORM_FIBERS=1"
+# clang 23 makes -Wincompatible-pointer-types an error by default (Rush2049-Win/scripts/build_gamecore.sh keeps it a warning too)
+export CC="emcc $TARGET -Wno-error=incompatible-pointer-types" AR=emar NM=emnm
+# the link: wasm64 lowered to wasm32, Asyncify for the fibers, a growable memory
+LINK_COMMON="-sMEMORY64=2 -sUSE_ZLIB=1 -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=65536 -sSTACK_SIZE=8MB -sINITIAL_MEMORY=64MB -sALLOW_MEMORY_GROWTH=1"
+LINK_COMMON="$LINK_COMMON -sMAXIMUM_MEMORY=1GB -sMALLOC=none"
+# the allocator is the game's program heap (game/native/program_heap.c: malloc itself), not Emscripten's dlmalloc: deterministic
+# addresses, the sim zone (the game) below the view zone (renderer, mixer), so a rollback snapshot is linear memory up to the sim
+# zone's top. Zones sized for a 1 GB memory (the native defaults reserve 768 + 256 MB of address space).
+PROGRAM_HEAP="$GC/native/program_heap.c"
+PROGRAM_HEAP_FLAGS="-DPROGRAM_HEAP_OVERRIDE=1 -DPROGRAM_SIM_ZONE_BYTES=((size_t)320<<20) -DPROGRAM_VIEW_ZONE_BYTES=((size_t)160<<20)"
+# no host object below 64 KB of the linear memory: the game tells a small index from a pointer by that (game/native/index_union.h
+# INDEX_WORDS), as on a 64-bit host where every object lies above 4 GB; the data, the stack and the heap all start above it
+LINK_COMMON="$LINK_COMMON -sGLOBAL_BASE=65536"
+# ASYNCIFY_ADVISE=1 (the environment): list the functions Asyncify instruments (web/README.md: the Asyncify cost)
+[ "${ASYNCIFY_ADVISE:-0}" = 1 ] && LINK_COMMON="$LINK_COMMON -sASYNCIFY_ADVISE=1"
+
+echo "[web] emcc $v, game tree $GC_TREE_NAME, intermediates $GC_BUILD_DIR"
+
+build_runner() {
+  echo "[web] runner: game library (game/runtime/Makefile)"
+  make -s -C "$GC_PROD" lib GC_BUILD_DIR="$GC_BUILD_DIR" CC="$CC" AR="$AR" -j"$J" >/dev/null 2>"$OUT/make_runner.log" \
+    || { cat "$OUT/make_runner.log"; exit 1; }
+  # the sources and flags of tools/playable/run (the native runner), plus the fiber backend
+  local CF="-O2 -g -std=gnu11 -fwrapv -ffp-contract=off -fno-strict-aliasing -Wall -Wno-unused-function $GC_RT_IFLAGS -I$GC/core -I$GC/boot -I$GC -DGC_NATIVE=1"
+  local S="$GC/boot"
+  local SRCS="$S/boot_os.c $S/boot_pak.c $S/boot_pfs.c $S/boot_pfs_rom.c $S/boot_res.c $S/boot_spine.c $S/boot_inflate.c $S/boot_sched.c $S/boot_libultra.c $S/boot_vi.c $S/boot_gfx.c $S/boot_frontend.c $S/boot_menu.c $S/boot_players.c $S/boot_mode.c $S/boot_adapters.c $S/boot_online.c $ROOT/tools/playable/run.c"
+  $CC -O2 -std=gnu11 -I$GC $PROGRAM_HEAP_FLAGS -c "$PROGRAM_HEAP" -o "$OUT/program_heap_runner.o"
+  local NATIVE_SRCS="$OUT/program_heap_runner.o $GC/native/platform.c $GC/native/hw.c $GC/native/fiber_emscripten.c $GC/runtime/pp_shadow.c $ROOT/tools/native/harness/n64_live_view.c $ROOT/tools/native/harness/n64_ser.c"
+  echo "[web] runner: link -> build/run_bin.js"
+  # Node runs it on the host file system (NODERAWFS): the same arguments and files as the native run_bin
+  # shellcheck disable=SC2086
+  # (wasm-ld resolves archives in command-line order, unlike ld64: every object goes before the library)
+  $CC $CF -o "$OUT/run_bin.js" $SRCS "$GC/core/core.c" "$GC/core/test/rdram_mirror.c" \
+     "$GC/physics/pa_flag_reset.c" "$GC/physics/pa_input_smooth.c" "$GC/physics/pa_pre_sub.c" $NATIVE_SRCS "$GC_BUILD_DIR/ported/libgamecore_ported.a" \
+     $LINK_COMMON -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sENVIRONMENT=node 2>"$OUT/link_runner.log" || { cat "$OUT/link_runner.log"; exit 1; }
+  ls -l "$OUT/run_bin.wasm" | awk '{print "[web] runner: run_bin.wasm " $5 " bytes"}'
+}
+
+build_app() {
+  echo "[web] app: game code (game/Makefile + game/runtime/Makefile, merged as the Mac and Windows apps do)"
+  GAMECORE_OUT="$WEB/$(gc_tree_default .gamecore)" JOBS=$J bash "$ROOT/Rush2049-Win/scripts/build_gamecore.sh"
+  local GCLIB="$WEB/$(gc_tree_default .gamecore)/libgamecore_app.a"
+  local MAC="$ROOT/Rush2049-Mac/Sources" WIN="$ROOT/Rush2049-Win/src"
+  local OBJ="$GC_BUILD_DIR/web-app"; rm -rf "$OBJ"; mkdir -p "$OBJ"
+  # the bridge with the Mac GameCoreBridge target's flags (Rush2049-Win/build.sh CFLAGS_GCB); the host with the Windows app's
+  local CFLAGS_GCB="-O2 -std=gnu11 -ffp-contract=off -fwrapv -fno-strict-aliasing -w -I$GC -I$GC/core -I$GC_RT -I$MAC/GameCoreBridge/include"
+  local CFLAGS_APP="-O2 -std=gnu11 -Wall -Wno-unused-function -sUSE_SDL=2 -I$MAC/GameCoreBridge/include -I$WIN -I$GC"
+  echo "[web] app: bridge + host"
+  $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/gcb.c" -o "$OBJ/gcb.o"
+  $CC -O2 -std=gnu11 -I$GC $PROGRAM_HEAP_FLAGS -c "$PROGRAM_HEAP" -o "$OBJ/program_heap.o"
+  # the Windows host's renderer and game session, compiled in place (as Windows compiles gcb.c from the Mac tree); web/src: the rest
+  local f
+  for f in "$WIN"/gl.c "$WIN"/hle.c "$WIN"/hle_frame.c "$WIN"/hle_render.c "$WIN"/hle_shaders.c "$WIN"/hle_tex.c "$WIN"/overlay.c "$WIN"/util.c "$WIN"/game.c \
+           "$GC"/native/fiber_emscripten.c "$WEB"/src/*.c; do
+    $CC $CFLAGS_APP -c "$f" -o "$OBJ/$(basename "${f%.c}").o"
+  done
+  # zlib: the game has its own deflate with the names of zlib's internal trees.c functions (game/inflate: _tr_init, _tr_tally, ...); a
+  # static libz.a defines them too, so zlib is built from the Emscripten port's source with those internal names renamed, as
+  # Rush2049-Win/build.sh does (no public zlib.h function changes)
+  local ZSRC="$EMSDK/upstream/emscripten/cache/ports/zlib/zlib-1.3.2" ZB="$GC_BUILD_DIR/zlib"
+  if [ ! -f "$ZB/libz.a" ]; then
+    echo "[web] app: zlib (renamed internals) -> $ZB/libz.a"
+    mkdir -p "$ZB/obj"
+    local ZRENAME="" sym
+    for sym in _tr_init _tr_tally _tr_flush_block _tr_flush_bits _tr_align _tr_stored_block; do ZRENAME="$ZRENAME -D$sym=zlib$sym"; done
+    for f in adler32 compress crc32 deflate gzclose gzlib gzread gzwrite infback inffast inflate inftrees trees uncompr zutil; do
+      # shellcheck disable=SC2086
+      emcc -sMEMORY64 -O2 $ZRENAME -I"$ZSRC" -c "$ZSRC/$f.c" -o "$ZB/obj/$f.o"
+    done
+    emar rcs "$ZB/libz.a" "$ZB"/obj/*.o
+  fi
+  echo "[web] app: resources bundle (Rush2049-Mac/Resources: data, textures, ui) -> build/rush2049.data"
+  local RES="$ROOT/Rush2049-Mac/Resources"
+  python3 "$EMSDK/upstream/emscripten/tools/file_packager.py" "$OUT/rush2049.data" --use-preload-cache --no-node \
+    --preload "$RES/data@/res/data" --preload "$RES/textures@/res/textures" --preload "$RES/ui@/res/ui" \
+    --js-output="$OUT/rush2049.data.js" >/dev/null
+  echo "[web] app: link -> build/rush2049.{js,wasm}"
+  local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
+  # shellcheck disable=SC2086
+  $CC -o "$OUT/rush2049.js" "$OBJ"/*.o "$GCLIB" "$ZB/libz.a" ${LINK_COMMON/-sUSE_ZLIB=1/} -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -lidbfs.js -sFORCE_FILESYSTEM=1 \
+     -sENVIRONMENT=web -sEXPORTED_FUNCTIONS="$EXPORTS" -sEXPORTED_RUNTIME_METHODS=FS,ENV,UTF8ToString,HEAPF32 \
+     2>"$OUT/link_app.log" || { cat "$OUT/link_app.log"; exit 1; }
+  cp "$WEB/shell/index.html" "$WEB/shell/shell.js" "$WEB/shell/audio-worklet.js" "$OUT/"
+  ls -l "$OUT/rush2049.wasm" | awk '{print "[web] app: rush2049.wasm " $5 " bytes"}'
+  echo "[web] app: serve with web/serve.py, then open http://localhost:8049/"
+}
+
+case "$what" in
+  runner) build_runner;;
+  app) build_app;;
+  all) build_runner; build_app;;
+esac

@@ -594,6 +594,17 @@ static void on_sp(void *user, const struct OSScTask *task, u32 type)
  * jams its pre-NMI message into every client queue, and frame_event_dispatch's type 4 runs snd_pre_nmi and apply_display_mode, blanks the video, stops
  * the rumble and parks the game thread for good, as the game does in the half second before the console's NMI restarts the CPU. That restart ends
  * the session: a 3 s wall-clock alarm prints RESET-END and exits (the parked thread never hands the processor back). */
+/* the wall-clock alarms (--timeout, the reset session's end). The Wasm runner (web/build.sh runner) has none: the game runs
+ * synchronously inside main, so a JavaScript timer could never fire before the run ends, and a pending one keeps Node alive after
+ * _exit. */
+static void run_alarm(unsigned seconds)
+{
+#ifdef __EMSCRIPTEN__
+    (void)seconds;
+#else
+    alarm(seconds);
+#endif
+}
 static void on_reset_alarm(int sig)
 {
     static const char m[] = "RESET-END\n";
@@ -604,7 +615,7 @@ static void on_reset_alarm(int sig)
 static void sess_reset(void)
 {
     signal(SIGALRM, on_reset_alarm);
-    alarm(3);
+    run_alarm(3);
     kernel_post_event(OS_EVENT_PRENMI);
 }
 static void tap_put32(u8 *p, u32 v) { p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
@@ -779,7 +790,7 @@ int main(int argc, char **argv)
     signal(SIGALRM, on_timeout);
     if (!g_timeout_set) { const char *e = getenv("PLAYABLE_TIMEOUT"); g_timeout = e ? (unsigned)strtoul(e, 0, 0) : 600u; }
     if (g_rep) g_rep_fd = fileno(g_rep);
-    if (g_timeout) alarm(g_timeout);   /* 0: no limit */
+    if (g_timeout) run_alarm(g_timeout);   /* 0: no limit */
     {   /* the gfx-task busy-waits of ported code outside game_loop (race load
          * 0x800A5BB8, SELECT TRACK leave 0x8038B940) hand hardware time on
          * through the boot kernel, as gcb.c does for the app */

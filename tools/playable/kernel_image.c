@@ -189,8 +189,20 @@ static u32 kptr(const void *p)
     if (!a) k_unplaced++;
     return a;
 }
-/* a message: a value below 2^32 is a number the sender cast (a kind, a token), anything else a pointer */
+/* a message: a value below 2^32 is a number the sender cast (a kind, a token), anything else a pointer. In Wasm every pointer is
+ * below 2^32: there a number is a value below the first address of the program's data (the global base web/build.sh links with, 64 KB,
+ * game/native/index_union.h INDEX_WORDS) or at or above the end of the linear memory (the N64 addresses the game sends, 0x80000000 and
+ * up, lie there), anything else a pointer. */
+#ifdef __EMSCRIPTEN__
+#include <emscripten/heap.h>
+static u32 kmsg(OSMesg m)
+{
+    uintptr_t v = (uintptr_t)m;
+    return v < 0x10000u || v >= emscripten_get_heap_size() ? (u32)v : kptr(m);
+}
+#else
 static u32 kmsg(OSMesg m) { return (uintptr_t)m <= 0xFFFFFFFFu ? (u32)(uintptr_t)m : kptr(m); }
+#endif
 
 static int k_code_word(const void *p, u32 *word);
 static void kernel_image_write(u8 *img)

@@ -27,6 +27,7 @@
 typedef enum { PROGRAM_ZONE_SIM = 0, PROGRAM_ZONE_VIEW = 1, PROGRAM_ZONES = 2 } ProgramZone;
 
 void *program_heap_alloc(ProgramZone zone, size_t size);
+void *program_heap_aligned(ProgramZone zone, size_t align, size_t size);   /* align: a power of two; free / realloc take the pointer */
 void program_heap_free(void *p);
 void *program_heap_realloc(void *p, size_t size);
 int program_heap_owns(const void *p);           /* 1: p lies in one of the zones */
@@ -34,6 +35,10 @@ int program_heap_owns(const void *p);           /* 1: p lies in one of the zones
 /* view passes nest; while the depth is above zero, malloc allocates in the view zone */
 void program_heap_view_enter(void);
 void program_heap_view_leave(void);
+/* a run of the machine from inside a view pass (the web host is a view pass from start to end and runs the game from there,
+ * gcb_set_machine_scope): its allocations go to the sim zone. suspend returns the depth that resume puts back. */
+int program_heap_view_suspend(void);
+void program_heap_view_resume(int depth);
 
 typedef struct ProgramZoneInfo {
     uint8_t *base;              /* the zone's first byte (its allocator record lies there) */

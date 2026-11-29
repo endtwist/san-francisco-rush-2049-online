@@ -16,7 +16,8 @@
 #if !defined(__EMSCRIPTEN__)
 #include <sys/mman.h>
 #else
-#include <unistd.h>
+#include <emscripten/heap.h>
+extern unsigned char __heap_base;               /* wasm-ld: the first byte above the data and the stack */
 #endif
 
 #ifndef PROGRAM_SIM_ZONE_BYTES
@@ -33,6 +34,7 @@
 #define MIN_SPLIT_BLOCK 64u                             /* a large block is split only when the rest is at least this big */
 #define BLOCK_CHECK 0x52424C4Bu                         /* "RBLK" */
 #define ZONE_CHECK 0x525A4F4Eu                          /* "RZON" */
+#define ALIGNED_CHECK 0x52414C47u                       /* "RALG": the marker before an aligned pointer (program_heap_aligned) */
 
 typedef struct BlockHeader {
     uint64_t size;
@@ -63,8 +65,14 @@ static uint8_t *reserve(size_t bytes)
     void *p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     return p == MAP_FAILED ? NULL : (uint8_t *)p;
 #else
-    void *p = sbrk((intptr_t)bytes);
-    return p == (void *)-1 ? NULL : (uint8_t *)p;
+    /* the linear memory above the program's data and stack (__heap_base), grown as zones are reserved: with -sMALLOC=none nothing else
+     * allocates there, so the sim zone always starts at the same address, and the view zone lies above it */
+    static uintptr_t next;
+    if (!next) next = ((uintptr_t)&__heap_base + 15u) & ~(uintptr_t)15u;
+    uintptr_t base = next, end = base + bytes;
+    if (end > emscripten_get_heap_size() && !emscripten_resize_heap(end)) return NULL;
+    next = end;
+    return (uint8_t *)base;
 #endif
 }
 
@@ -246,9 +254,33 @@ static void foreign_free(void *p)
 }
 #endif
 
+/* an aligned pointer (program_heap_aligned) to the payload of the block it lies in; any other pointer is itself */
+static void *unaligned_of(void *p)
+{
+    BlockHeader *m = header_of(p);
+    return zone_of(p) && m->check == ALIGNED_CHECK ? (uint8_t *)p - m->size : p;
+}
+
+/* a block whose payload holds `size` bytes at a multiple of `align` (a power of two): an alignment above the blocks' 16 bytes is cut
+ * from a larger block, with a marker header (ALIGNED_CHECK, the offset back to the payload) right before the aligned pointer */
+void *program_heap_aligned(ProgramZone zone, size_t align, size_t size)
+{
+    if (align <= BLOCK_ALIGN) return program_heap_alloc(zone, size);
+    if (size > (size_t)-1 - align - HEADER_BYTES) return NULL;
+    uint8_t *raw = program_heap_alloc(zone, size + align + HEADER_BYTES);
+    if (!raw) return NULL;
+    uint8_t *q = (uint8_t *)(((uintptr_t)raw + HEADER_BYTES + align - 1) & ~(uintptr_t)(align - 1));
+    BlockHeader *m = header_of(q);
+    m->size = (uint64_t)(q - raw);
+    m->zone = header_of(raw)->zone;
+    m->check = ALIGNED_CHECK;
+    return q;
+}
+
 void program_heap_free(void *p)
 {
     if (!p) return;
+    p = unaligned_of(p);
     ZoneRecord *r = zone_of(p);
     if (!r) {
 #if defined(__APPLE__) && PROGRAM_HEAP_OVERRIDE
@@ -277,6 +309,12 @@ void program_heap_free(void *p)
 void *program_heap_realloc(void *p, size_t size)
 {
     if (!p) return program_heap_alloc(view_depth ? PROGRAM_ZONE_VIEW : PROGRAM_ZONE_SIM, size);
+    if (unaligned_of(p) != p) {                         /* an aligned block moves to a plain one */
+        void *q = program_heap_alloc((ProgramZone)header_of(unaligned_of(p))->zone, size);
+        if (q) memcpy(q, p, size);                      /* a realloc of an aligned block only grows it (the old size is not kept) */
+        program_heap_free(p);
+        return q;
+    }
     ZoneRecord *r = zone_of(p);
     if (!r) {
 #if defined(__APPLE__) && PROGRAM_HEAP_OVERRIDE
@@ -306,6 +344,8 @@ void *program_heap_realloc(void *p, size_t size)
 
 void program_heap_view_enter(void) { view_depth++; }
 void program_heap_view_leave(void) { if (view_depth > 0) view_depth--; }
+int program_heap_view_suspend(void) { int depth = view_depth; view_depth = 0; return depth; }
+void program_heap_view_resume(int depth) { view_depth = depth; }
 
 void program_heap_zone_info(ProgramZone zone, ProgramZoneInfo *out)
 {
@@ -330,4 +370,30 @@ void *calloc(size_t count, size_t size)
     if (p) memset(p, 0, count * size);
     return p;
 }
+#if defined(__EMSCRIPTEN__)
+/* Emscripten linked with -sMALLOC=none (web/build.sh): the rest of the allocator interface its C library and JavaScript runtime use */
+static ProgramZone current_zone(void) { return view_depth ? PROGRAM_ZONE_VIEW : PROGRAM_ZONE_SIM; }
+void *memalign(size_t align, size_t size) { return program_heap_aligned(current_zone(), align, size); }
+void *aligned_alloc(size_t align, size_t size) { return memalign(align, size); }
+int posix_memalign(void **out, size_t align, size_t size)
+{
+    void *p = memalign(align, size);
+    if (!p) return 12;   /* ENOMEM */
+    *out = p;
+    return 0;
+}
+void *emscripten_builtin_malloc(size_t size) { return malloc(size); }
+void *emscripten_builtin_memalign(size_t align, size_t size) { return memalign(align, size); }
+void *emscripten_builtin_calloc(size_t count, size_t size) { return calloc(count, size); }
+void emscripten_builtin_free(void *p) { free(p); }
+void *__libc_malloc(size_t size) { return malloc(size); }
+void *__libc_calloc(size_t count, size_t size) { return calloc(count, size); }
+void __libc_free(void *p) { free(p); }
+size_t malloc_usable_size(void *p)
+{
+    if (!p) return 0;
+    BlockHeader *b = header_of(unaligned_of(p));
+    return (size_t)b->size - HEADER_BYTES - (size_t)((uint8_t *)p - (uint8_t *)unaligned_of(p));
+}
+#endif
 #endif

@@ -11,7 +11,8 @@
 #                                                      pp_rt.c; no call registry: libgamecore_registry.a is test
 #                                                      infrastructure and is not linked into the app)
 #
-# Output: Rush2049-Win/.gamecore-game/libgamecore_app.a (Rush2049-Win/build.sh links it).
+# Output: Rush2049-Win/.gamecore-game/libgamecore_app.a (Rush2049-Win/build.sh links it), or $GAMECORE_OUT/libgamecore_app.a
+# (web/build.sh builds the same archive with emcc).
 # Intermediates: $GC_BUILD_DIR (default Rush2049-Win/.gcbuild-game).
 # Tree: $GC_TREE (tools/refactor/tree.sh): game (default) or a path to a scratch copy; another tree builds
 # into .gcbuild-<tree> and .gamecore-<tree>/ (Rush2049-Win/build.sh links from the same place).
@@ -30,7 +31,7 @@ mkdir -p "$APP/$(gc_tree_default .gcbuild)"
 export GC_BUILD_DIR="${GC_BUILD_DIR:-$(winpath "$APP/$(gc_tree_default .gcbuild)")}"
 gc_tree_claim "$GC_BUILD_DIR"
 B="$GC_BUILD_DIR"
-OUT="$APP/$(gc_tree_default .gamecore)"
+OUT="${GAMECORE_OUT:-$APP/$(gc_tree_default .gamecore)}"   # GAMECORE_OUT: another output folder (web/build.sh)
 mkdir -p "$OUT" "$B/app"
 J=${JOBS:-8}
 CC="${CC:-x86_64-w64-mingw32-clang}"

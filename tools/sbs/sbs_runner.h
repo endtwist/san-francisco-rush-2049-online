@@ -40,7 +40,9 @@
 #include <sys/mman.h>
 #include <signal.h>
 #include <dlfcn.h>
+#ifndef __EMSCRIPTEN__
 #include <execinfo.h>
+#endif
 #include <unistd.h>
 #include "../../game/core/test/rdram_mirror.h"   /* the memory image of the test and export tools (gc_r* / gc_w*, dumps, fixtures) */
 #if __has_include("runtime/pp_mem.h")
@@ -385,7 +387,11 @@ static void sbs_fault(int sig, siginfo_t *si, void *ctx)
     if (hit) {
         if (dladdr((void *)pc, &di)) base = (uintptr_t)di.dli_fbase;
         if (getenv("SBS_WATCH_BT")) {   /* host backtrace (offsets; tools/sbs/attribute.py resolves them) */
+#ifdef __EMSCRIPTEN__
+            void *bt[24]; int nb = 0;   /* Wasm has no host backtrace */
+#else
             void *bt[24]; int nb = backtrace(bt, 24);
+#endif
             fprintf(sbs_watch_f, "B");
             for (int i = 2; i < nb; i++) fprintf(sbs_watch_f, " %lx", (unsigned long)((uintptr_t)bt[i] - base));
             fprintf(sbs_watch_f, "\n");
