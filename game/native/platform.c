@@ -308,9 +308,17 @@ static void preempt_check(void)
 
 /* ROM: 0x800049F0 __setfpcsr (fpu_set_fcsr): see platform.h. The host mode is per host thread, as the FCSR is per OSThread (libultra saves it
  * in the thread context). */
+/* FPU_KEEP_DENORMALS=1 (a measurement build, web/README.md "Determinism"): the host keeps denormals whatever FS says, as a Wasm
+ * host must; comparing its whole-state hashes with the normal build's shows whether a session ever meets a denormal. */
+#ifndef FPU_KEEP_DENORMALS
+#define FPU_KEEP_DENORMALS 0
+#endif
 void fpu_set_fcsr(uint32_t fcsr)
 {
     int fs = (fcsr >> 24) & 1;
+#if FPU_KEEP_DENORMALS
+    fs = 0;
+#endif
 #if defined(__aarch64__)
     uint64_t fpcr;
     __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));

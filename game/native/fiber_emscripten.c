@@ -5,8 +5,8 @@
  * stacks (the shadow stack Emscripten keeps in linear memory) and the Asyncify buffers lie in linear memory, so a suspended machine
  * is entirely in the Wasm memory: a copy of it is a snapshot (fiber_stack_low answers NULL for that reason).
  *
- * fiber_create splits the stack it is handed: the lower FIBER_ASYNCIFY_SHARE of it is the fiber's Asyncify buffer, the rest its C
- * stack. fiber_main_init without a buffer takes one from a small static pool (the host's own context and, in a host that adopts
+ * fiber_create splits the stack it is handed, cut to 16-byte bounds: the lower half is the fiber's Asyncify buffer, the upper half its
+ * C stack. fiber_main_init without a buffer takes one from a small static pool (the host's own context and, in a host that adopts
  * another context, that one).
  *
  * Asyncify: the module must be linked with -sASYNCIFY (web/build.sh). A switch is synchronous: emscripten's fiber trampoline runs the
@@ -25,6 +25,7 @@ _Static_assert(sizeof(emscripten_fiber_t) <= FIBER_RECORD_SIZE, "emscripten_fibe
 #define FIBER_ASYNCIFY_DIVISOR 2u                 /* the Asyncify buffer is 1/2 of a fiber's stack */
 #define MAIN_CONTEXT_BUFFER_BYTES (256u * 1024u)  /* the Asyncify buffer of an adopted context */
 #define MAIN_CONTEXT_SLOTS 4
+#define STACK_ALIGN 16u                            /* the shadow stack pointer's alignment (the wasm ABI) */
 
 static emscripten_fiber_t *record_of(Fiber *f) { return (emscripten_fiber_t *)(void *)f->record; }
 
@@ -51,9 +52,15 @@ void fiber_main_init(Fiber *f, void *buffer, size_t size)
 void fiber_create(Fiber *f, void *stack, size_t size, void (*entry)(void *), void *arg)
 {
     if (size < FIBER_STACK_MIN) { fprintf(stderr, "fiber_emscripten: a stack of %zu bytes is below FIBER_STACK_MIN\n", size); abort(); }
-    unsigned char *base = (unsigned char *)stack;
-    size_t asyncify_bytes = (size / FIBER_ASYNCIFY_DIVISOR) & ~(size_t)15;
-    emscripten_fiber_init(record_of(f), entry, arg, base + asyncify_bytes, size - asyncify_bytes, base, asyncify_bytes);
+    /* both halves start and end on 16 bytes: the compiler assumes the shadow stack pointer is 16-byte aligned (it addresses a
+     * local array's element as (frame + offset) | 12, for one), and the stack pointer of a fiber starts at the end of its C stack.
+     * An 8-aligned stack from malloc made those stores land 8 bytes off: a silent miscompile of correct C. */
+    uintptr_t low = ((uintptr_t)stack + STACK_ALIGN - 1) & ~(uintptr_t)(STACK_ALIGN - 1);
+    uintptr_t high = ((uintptr_t)stack + size) & ~(uintptr_t)(STACK_ALIGN - 1);
+    size_t usable = (size_t)(high - low);
+    size_t asyncify_bytes = (usable / FIBER_ASYNCIFY_DIVISOR) & ~(size_t)(STACK_ALIGN - 1);
+    unsigned char *base = (unsigned char *)low;
+    emscripten_fiber_init(record_of(f), entry, arg, base + asyncify_bytes, usable - asyncify_bytes, base, asyncify_bytes);
 }
 
 void fiber_switch(Fiber *from, Fiber *to)
