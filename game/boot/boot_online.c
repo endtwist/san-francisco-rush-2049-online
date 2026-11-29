@@ -307,6 +307,7 @@ static int you_ready(void) { const OnlineSeat *y = your_seat(); return y != NULL
  * and edits the name, its draw routine draws the grid. The screens keep the commit themselves (START, or A on END), so
  * the name never goes into the game's name table; the entry buffers and the deadline are saved and put back. */
 void pp_GetHighScoreName(s32 player);
+void unl_recompute(void);                       /* modes/unl_recompute.c */
 void hs_entry_draw(s32 p);
 u8 pp_FilterBadChars(u8 *name);
 f32 viGetTimeToDeadline(void);
@@ -391,10 +392,16 @@ static void screen_free(void);
  * changes. Either way the next state becomes the online screens again. The mode the car select reads is the room's. */
 static int g_car_select;
 static s32 g_car_saved_mode;
+static ProfileRef *g_car_saved_profile;
 static void car_change_open(void)
 {
     screen_free();
     g_car_saved_mode = game_mode;
+    /* the car select reads player 1's profile; the PLAYERS screen, which the online path skips, gives a player without a
+     * Controller Pak profile the port's default one (boot_players.c default_profile) */
+    g_car_saved_profile = ARRAY_AT(players, 0).profile;
+    if (g_car_saved_profile == NULL) ARRAY_AT(players, 0).profile = &ARRAY_AT(default_car, 0);
+    unl_recompute();                           /* the car list's unlocks from that profile, as the PLAYERS screen does */
     game_mode = room()->settings.mode == ONLINE_MODE_BATTLE ? 6 : 0;   /* SELECT MODE rows: 0 single race, 6 battle */
     g_car_select = 1;
     pp_set_next_game_state(0x100);
@@ -408,8 +415,11 @@ static void car_select_watch(void)
         s32 car = ARRAY_AT(car_choice, 0);
         s32 colour = car_colour.current[array_index(car, 13, __LINE__)];
         post_kind(ONLINE_ACT_CHANGE_CAR, car, colour);
+        fprintf(stderr, "[online] car select: car %d colour %d (field %u)\n", car, colour, boot_os_field());
     }
     game_mode = g_car_saved_mode;
+    ARRAY_AT(players, 0).profile = g_car_saved_profile;
+    unl_recompute();
     g_car_select = 0;
     if (next == 0x40000u || next == 0x80u) {   /* confirm or back: return to the online screens */
         g_built = -1;
@@ -1040,13 +1050,13 @@ static void draw_browse(void)
 }
 static void draw_lobby(void)
 {
-    char b[64], t[24], v[16];
+    char b[96], t[24], v[16];
     const OnlineRoomState *r = room();
     const OnlineSettings *st = &r->settings;
     int mode = st->mode;
     /* info line */
     {
-        char extra[24] = "";
+        char extra[48] = "";
         if (mode == ONLINE_MODE_RACE) snprintf(extra, sizeof extra, " - %d LAPS", st->laps);
         else if (mode == ONLINE_MODE_BATTLE) snprintf(extra, sizeof extra, "%s - %d PTS - %d MIN", st->teams ? " - TEAMS" : "", st->points, st->minutes);
         else if (mode == ONLINE_MODE_STUNT) snprintf(extra, sizeof extra, " - %d MIN", st->minutes);
@@ -1089,6 +1099,7 @@ static void draw_lobby(void)
             snprintf(v, sizeof v, "CAR %d", seat->car + 1);
             colour(1); text_at(x + 78, y, hstr(v));
             if (seat->is_host) { colour(C_YELLOW); text_r(x + 149, y, hstr("HOST")); break; }
+            if (r->phase == ONLINE_PHASE_RACING) { colour(C_GREEN); text_r(x + 149, y, hstr("RACING")); break; }   /* the lobby clears ready at START */
             colour(seat->ready ? C_GREEN : C_GREY); text_r(x + 149, y, hstr(seat->ready ? "READY" : "WAIT"));
             break;
         }
