@@ -179,6 +179,29 @@ describe('LinearMemorySnapshots', () => {
     expect(m.image()).toEqual(at60);
   });
 
+  it('candidates rebased again and again stay one piece per page', () => {
+    const m = fakeModule();
+    const snaps = new LinearMemorySnapshots(m.exports, 4, 1);
+    snaps.save(-1);
+    // the same 50 pages change at every hash tick; five verdicts are always pending
+    const tick = (t: number) => {
+      for (let p = 0; p < 50; p++) m.bytes()[MB + p * SNAPSHOT_PAGE] = t & 255;
+      snaps.captureCandidate(t);
+    };
+    for (let t = 30; t <= 150; t += 30) tick(t);
+    for (let t = 180; t <= 3000; t += 30) {
+      tick(t);
+      expect(snaps.promoteAgreed(t - 150)).toBe(true);
+    }
+    // 6 candidates of at most 50 pages each (their own, or the agreed state's old bytes)
+    expect(snaps.candidateBytes).toBeLessThanOrEqual(6 * 50 * SNAPSHOT_PAGE);
+    const at3000 = m.image();
+    for (let t = 2880; t <= 3000; t += 30) expect(snaps.promoteAgreed(t)).toBe(true);
+    m.bytes()[MB] = 99;
+    expect(snaps.withAgreedRestore(() => snaps.restore(3000))).toBe(1);
+    expect(m.image()).toEqual(at3000);
+  });
+
   it('a desync diff names the bytes that differed', () => {
     const m = fakeModule();
     const snaps = new LinearMemorySnapshots(m.exports, 4, 1);

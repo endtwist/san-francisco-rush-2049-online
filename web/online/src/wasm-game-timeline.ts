@@ -480,6 +480,13 @@ export class LinearMemorySnapshots {
   captureMs = 0;
   promoteMs = 0;
 
+  /** The bytes the candidates (and the suspect) hold. */
+  get candidateBytes(): number {
+    let n = this.suspect ? this.suspect.pieces.bytes : 0;
+    for (const c of this.candidates.values()) n += c.pieces.bytes;
+    return n;
+  }
+
   /** The newest agreed tick (-1: the start, the agreed state until a hash tick is agreed), or null before the start was saved. */
   get agreedTick(): number | null {
     return this.agreed ? this.agreed.tick : this.start ? -1 : null;
@@ -536,11 +543,21 @@ export class LinearMemorySnapshots {
     const base = this.agreedImage();
     // the newer candidates (and the suspect) hold their pages against the old agreed image: where this candidate changes it, they
     // now need the old bytes, ahead of their own pages (a later piece wins)
+    // (one piece per address and length: d's own pieces where it has them, the old agreed bytes for the rest of c's; pieces of the
+    // same page cut differently by moved range ends are both kept, the old bytes first)
+    const pieceKey = (a: number, len: number) => a + len * 2 ** 32;
     const rebase = (d: Candidate) => {
+      const own = new Set<number>();
+      for (let k = 0; k < d.pieces.count; k++) own.add(pieceKey(d.pieces.pieces[3 * k], d.pieces.pieces[3 * k + 1]));
       const list = this.spare.pop() ?? new PieceList();
       list.clear();
-      for (let k = 0; k < c.pieces.count; k++)
-        list.add(base.image.bytes, c.pieces.pieces[3 * k], c.pieces.pieces[3 * k + 1]);
+      const added = new Set<number>();
+      for (let k = 0; k < c.pieces.count; k++) {
+        const a = c.pieces.pieces[3 * k], len = c.pieces.pieces[3 * k + 1], key = pieceKey(a, len);
+        if (own.has(key) || added.has(key)) continue;
+        added.add(key);
+        list.add(base.image.bytes, a, len);
+      }
       for (let k = 0; k < d.pieces.count; k++) {
         const off = d.pieces.pieces[3 * k + 2];
         list.addFrom(d.pieces.buf, off, d.pieces.pieces[3 * k], d.pieces.pieces[3 * k + 1]);
