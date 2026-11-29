@@ -13,6 +13,7 @@
  * ROM: 0x800B15B4
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/layout.h"
 #include "native/array_bounds.h"
 #include "native/loaders/nl_objs.h"
@@ -33,6 +34,7 @@ void pp_car_model_build(s16 index, s16 palette, s32 mode)
     ModelRec *model;
     u32 flags;
     s32 variant;
+    s32 paint;
     s32 car;
     s32 k;
     offset = num_humans == 1 || mode == 0 ? 0 : 5;
@@ -63,7 +65,13 @@ void pp_car_model_build(s16 index, s16 palette, s32 mode)
     if (expansion_pak || track_index >= 6) {
         car = index % 13;
         variant = ARRAY_AT(slots, car).kind == 6 ? car + 1 : 0;
-        pp_scene_node_tex_set((s16)slot->details[0], (NlTexture *)ARRAY_AT(texdef_ref, 3 + ARRAY_AT(car_tex_index, variant * 13 + car)).def, -1);
+        if (variant != 0 && race_seat_setup(car) != NULL)   /* a remote seat's own paint (race_seats.h) */
+            paint = race_seat_setup(car)->paint;
+        else if (car >= ORIGINAL_PORTS && race_car_limit() > ORIGINAL_RACE_CARS)
+            paint = ARRAY_AT(car_tex_index, car);   /* a human past the four local rows without a setup: the car's default row */
+        else
+            paint = ARRAY_AT(car_tex_index, variant * 13 + car);
+        pp_scene_node_tex_set((s16)slot->details[0], (NlTexture *)ARRAY_AT(texdef_ref, 3 + paint).def, -1);
     } else {
         pp_scene_node_tex_set((s16)slot->details[0], (NlTexture *)ARRAY_AT(texdef_ref, 16).def, -1);
     }
