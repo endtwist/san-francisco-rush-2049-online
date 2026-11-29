@@ -5511,3 +5511,7 @@ rootattr impact_hit_time | seats=16
 rootattr horn_handle | seats=16
 rootattr bog_sound_handle | seats=16
 rootattr horn_last_time | seats=16
+#   battle (race_seats.h): the line of sight of every car from the 4 local views (4 x 4 in the original: los[4 * car + view]) and the score matrix
+#   (4 x 4; a larger match indexes it 16 x 16, battle_score_cell)
+rootattr los | seats=64
+rootattr score_grid | seats=256

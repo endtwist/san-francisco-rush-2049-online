@@ -29,6 +29,7 @@
  */
 #include <stddef.h>
 #include "battle.h"
+#include "race/race_seats.h"
 #include "native/pool.h"
 
 #define HOST_POOL(p) ((HostPool *)&(p))
@@ -209,6 +210,15 @@ void battle_hit_event(s32 a0, s32 a1, s32 a2)
             BATTLE_PLAYER(a)->pl_kills = 0;
             return;
         }
+    }
+    if (race_car_limit() > ORIGINAL_RACE_CARS) {
+        /* a larger match (race_seats.h): the hit scores now, in the sim (the original scores it when its marker lands, battle_hud); the marker
+         * flies only between two players with a view on this machine (its points are view anchors) */
+        if (c > 0)
+            battle_score_add(a, b, c);
+        BATTLE_PLAYER(a)->pl_kills = (s8)(BATTLE_PLAYER(a)->pl_kills + c);
+        if (a >= race_local_humans() || b >= race_local_humans())
+            return;
     }
     idx = hit_event_next;
     hit_event_next = (s8)(idx + 1);

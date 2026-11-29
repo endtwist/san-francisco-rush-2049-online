@@ -45,8 +45,8 @@ void race_seat_humans_apply(void);
 s32 race_seat_setup_player(s32 player);
 /* the views on this machine for h humans in the sim: seat_match.local when it is set (at most h), else h */
 s32 race_local_views(s32 humans);
-/* the humans of the race whose players are on this machine (profiles, unlocks, results panels): race_local_views(num_humans), every human in
- * the original. The local players are the first ones (players 0 .. local - 1). */
+/* the humans of the race whose players are on this machine (profiles, unlocks, results panels): once the match's humans are in the sim,
+ * race_local_views(num_humans); else (the original, the menus before a match) every human. The local players are the first ones. */
 s32 race_local_humans(void);
 
 /* Start grid rows (car->camera, the row of grid_ofs respawn.c's first placement adds to the place on the path). The original's 12 rows are the race
@@ -71,5 +71,14 @@ s32 ai_schedule_multi_human_rows(void);
  * rows of cars 6 .. 15, host-only seats (registered in the seat word space, layout.h seat_run_add, on first use) */
 struct CarSlot *car_slots_seat_row(s32 car);
 struct CarParticle *car_particles_seat_row(s32 car);
+
+/* The battle's score matrix (score_grid, s8 [scorer][victim]): 4 x 4 in the original, 16 x 16 in a larger match (the table holds 256, the
+ * original's 16 keep their N64 home). The cell of scorer a and victim b. */
+s8 *battle_score_cell(s32 a, s32 b);
+/* the side of the score matrix: 4, or 16 in a larger match */
+s32 battle_score_side(void);
+/* The line of sight of the battle markers (los: los[4 * car + view], car any human seat, view a local view; 4 x 4 in the original, 16 x 4 in the
+ * table of 64) */
+#define LOS_VIEWS 4
 
 #endif

@@ -37,7 +37,7 @@
  * Session scripts (batch 13): a script whose first command line starts with a word is
  * run as a tools/coverage/sessions-style session, one step per VI field from the field of the first gfx
  * task on (the emulator's first frame callback, references/input-and-controls.md), frame-exact:
- *   wait N | press P HEX [HOLD GAP] | hold P HEX | release [P] | waitstate MASK [TIMEOUT] |
+ *   wait N | press P HEX [HOLD GAP] | hold P HEX (P 4..15: a seat pad, --seats) | release [P] | waitstate MASK [TIMEOUT] |
  *   waitw ADDR MASK VAL [TIMEOUT] | auto P SIGN [AHEAD] | phase NAME | quit | @include FILE
  * HEX is the mupen64plus pad word (low byte R L D U START Z B A, then C / triggers, X axis bits 16-23, Y
  * 24-31), as in the emulator sessions, so a coverage session runs unchanged; shot / dump / pak are ignored.
@@ -225,7 +225,8 @@ static void out(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* ---- session scripts: the emulator session language of tools/coverage/emu/m64cov.c ---- */
 static char *g_sl[8192]; static int g_nsl, g_spc, g_sess, g_squit;
-static u32 g_spad[4];                     /* mupen layout */
+static u32 g_spad[RACE_SEATS];            /* mupen layout; 4..15: the seat pads of the online version (--seats) */
+static u8 g_spad_seat[RACE_SEATS];        /* a session drove this seat pad (`hold P HEX`, P 4..15): it is present */
 static int g_wait_kind; static u32 g_wait_left, g_gap_after, g_wait_addr, g_wait_mask, g_wait_val, g_wait_to;
 static int g_press_port, g_release_after, g_sauto[4], g_sahead[4];
 static int g_wait_timeouts;
@@ -389,7 +390,7 @@ static void sess_step(u32 field)
         char cmd[32] = "", a[256] = "", b[64] = "", c[64] = "", d[64] = "";
         if (sscanf(l, "%31s %255s %63s %63s %63s", cmd, a, b, c, d) < 1 || cmd[0] == '#') continue;
         if (!strcmp(cmd, "wait")) { g_wait_left = (u32)strtoul(a, 0, 0); if (g_wait_left) { g_wait_kind = 1; return; } }
-        else if (!strcmp(cmd, "hold")) g_spad[atoi(a) & 3] = (u32)strtoul(b, 0, 16);
+        else if (!strcmp(cmd, "hold")) { int p = atoi(a) & 15; g_spad[p] = (u32)strtoul(b, 0, 16); g_spad_seat[p] = 1; }
         else if (!strcmp(cmd, "release")) { if (a[0]) g_spad[atoi(a) & 3] = 0; else g_spad[0] = g_spad[1] = g_spad[2] = g_spad[3] = 0; }
         else if (!strcmp(cmd, "press")) {
             g_press_port = atoi(a) & 3; g_spad[g_press_port] = (u32)strtoul(b, 0, 16);
@@ -587,11 +588,12 @@ static void on_pad(void *user, int ch, u16 *b, s8 *x, s8 *y, int *present)
     if (ch >= 4) {   /* a seat pad of the online version (boot.h): present when a script line drives it */
         *present = 0;
         for (int i = 0; i < g_nsteps; i++) if (g_steps[i].pad == ch) *present = 1;
+        if (g_sess && g_spad_seat[ch & 15]) *present = 1;
         if (!*present) return;
     }
     if (sbs_on && sbs_pad(ch, b, x, y)) return;
     if (g_sess) {   /* mupen layout -> N64: the two button bytes swap; axes from bits 16-23 / 24-31 */
-        u32 v = g_spad[ch & 3];
+        u32 v = g_spad[ch & 15];
         *b = (u16)(((v & 0xFF) << 8) | ((v >> 8) & 0xFF)); *x = (s8)(v >> 16); *y = (s8)(v >> 24);
         return;
     }

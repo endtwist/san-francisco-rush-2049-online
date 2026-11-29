@@ -6,6 +6,7 @@
 #include "native/layout.h"
 #include "render/car_native.h"
 #include "native/array_bounds.h"
+#include "native/array_idx.h"
 
 SeatMatch seat_match;
 
@@ -57,7 +58,13 @@ s32 race_local_views(s32 humans)
 
 s32 race_local_humans(void)
 {
-    return race_local_views(num_humans);
+    s32 humans = seat_match.humans < RACE_SEATS ? seat_match.humans : RACE_SEATS;
+
+    /* the match's humans are in the sim (race_seat_humans_apply): the local ones are its local views; before that (the menus) every human
+     * is a local player */
+    if (humans > 0 && num_humans == humans)
+        return race_local_views(num_humans);
+    return num_humans;
 }
 
 #define CAR_PARTICLES 4   /* the records of a car's explosion pool (car_particles_<k>) */
@@ -164,4 +171,15 @@ s16 ai_schedule_entry(s32 row, s32 col)
     if (race_car_limit() > ORIGINAL_RACE_CARS && row >= AI_ROWS_ORIGINAL && row < AI_ROWS_ORIGINAL + AI_ROWS_SEATS && (u32)col < AI_ROW_COLUMNS)
         return ai_schedule_seats[row - AI_ROWS_ORIGINAL][col];
     return ARRAY_AT(ai_schedule, row * 3 + col);
+}
+
+
+s32 battle_score_side(void)
+{
+    return race_car_limit() > ORIGINAL_RACE_CARS ? RACE_SEATS : ORIGINAL_PORTS;
+}
+
+s8 *battle_score_cell(s32 a, s32 b)
+{
+    return &ARRAY_AT(score_grid, a * battle_score_side() + b);
 }

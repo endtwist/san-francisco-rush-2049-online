@@ -1,0 +1,108 @@
+# fields 30000
+# battle (16-seat check, --seats 16:16:1): 2P BATTLE on BATTLE 1 (coverage/_battle2p_go.inc); the match's 16 humans are the two menu players and
+# 14 remote seats (pads 2..15, seat pads past 4), which hold A and turn at different rates. Players 0 and 1 are on the runner's battle autopilot
+# (`hunt P 1`: armed, steer at the nearest other active player and fire), armed every 1000 fields by a poke of the homing weapon (4) with 30 rounds
+# (weapon +0x384, ammo +0x385 of game_car 0x80152818 + 0x3B8 * player), until one team reaches the kill limit and the battle goes to its results.
+@include ../coverage/_battle2p_go.inc
+phase battle
+hold 2 00000080
+hold 3 00140080
+hold 4 00280080
+hold 5 00D80080
+hold 6 00EC0080
+hold 7 00000080
+hold 8 00140080
+hold 9 00280080
+hold 10 00D80080
+hold 11 00EC0080
+hold 12 00000080
+hold 13 00140080
+hold 14 00280080
+hold 15 00D80080
+wait 200
+hunt 0 1
+hunt 1 1
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000
+poke 80152B9C 041E
+poke 80152F54 041E
+wait 1000

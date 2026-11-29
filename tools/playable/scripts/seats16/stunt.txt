@@ -1,0 +1,52 @@
+# fields 21000
+# stunt (16-seat check, --seats 16:16:1): stunt.txt, and the 15 remote seats (pads 1..15, seat pads past 4) hold A from field 1000 with different
+# steering; every pad lets go at 9000 (the stunt ends when its time is out and every car has come to rest), and the game goes to its results
+# (0x00800000).
+# stunt: boot -> start-up screen -> title; START (300) -> state 4; START (360) -> main menu (0x10, rows
+# PLAYERS / RECORDS / OPTIONS / AUDIO / VIDEO / WEB SITE / CHEATS / DEBUG / PATH EDITOR / EXIT GAME, read
+# from the ported menu text 0x803ADDA8); A (420) on PLAYERS -> players screen (0x20); A (480) -> SELECT MODE
+# (0x40, items SINGLE RACE / PRACTICE / GHOST RACE / CIRCUIT / STUNT / OBSTACLE / BATTLE); 4 x D-pad down
+# and A -> SELECT TRACK (0x80); A -> car select (0x100); A -> race load (0x40000).
+300 1000 0 0 6
+360 1000 0 0 6
+420 8000 0 0 6
+480 8000 0 0 6
+540 0400 0 0 6
+560 0400 0 0 6
+580 0400 0 0 6
+600 0400 0 0 6
+620 8000 0 0 6
+680 8000 0 0 6
+740 8000 0 0 6
+800 8000 0 0 6
+1000 8000 -20 0 0 1
+1000 8000 0 0 0 2
+1000 8000 20 0 0 3
+1000 8000 40 0 0 4
+1000 8000 -40 0 0 5
+1000 8000 -20 0 0 6
+1000 8000 0 0 0 7
+1000 8000 20 0 0 8
+1000 8000 40 0 0 9
+1000 8000 -40 0 0 10
+1000 8000 -20 0 0 11
+1000 8000 0 0 0 12
+1000 8000 20 0 0 13
+1000 8000 40 0 0 14
+1000 8000 -40 0 0 15
+9000 0000 0 0 0 0
+9000 0000 0 0 0 1
+9000 0000 0 0 0 2
+9000 0000 0 0 0 3
+9000 0000 0 0 0 4
+9000 0000 0 0 0 5
+9000 0000 0 0 0 6
+9000 0000 0 0 0 7
+9000 0000 0 0 0 8
+9000 0000 0 0 0 9
+9000 0000 0 0 0 10
+9000 0000 0 0 0 11
+9000 0000 0 0 0 12
+9000 0000 0 0 0 13
+9000 0000 0 0 0 14
+9000 0000 0 0 0 15

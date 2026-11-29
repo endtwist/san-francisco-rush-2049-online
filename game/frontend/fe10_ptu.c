@@ -135,7 +135,7 @@ void pp_results_kills_table_draw(void)
                 pp_text_color_set(1);
                 pp_text_sprintf(number, fmt_kills_count, args);
             } else {
-                RdlArg args[] = { RDL_I(ARRAY_AT(score_grid, 4 * c + r - 6)), RDL_END };
+                RdlArg args[] = { RDL_I(*battle_score_cell(c - 1, r - 2)), RDL_END };
 
                 text = number;
                 pp_text_color_set(c + 1 == r ? 4 : 1);

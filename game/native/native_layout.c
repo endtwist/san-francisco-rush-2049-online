@@ -1128,7 +1128,7 @@ Blit blits[200];
 u32 snd_manager_request_sequenced;
 screen_t screen;
 results_boxes_t results_boxes[4];
-s8 score_grid[16];
+s8 score_grid[256];
 GfxCmd *gfx2p;
 cont_status_t cont_status[4];
 blit_pool_t blit_pool[200];
@@ -1426,7 +1426,7 @@ ui_sprite_list_t ui_sprite_list;
 s32 first_missing_pad;
 prim_pool_t prim_pool;
 scene_scale_t scene_scale;
-u8 los[16];
+u8 los[64];
 s16 debug_spawn_list_cursor[12];
 s8 title_notice_layout_flag;
 Mtx4F look_mtx;
@@ -62817,7 +62817,7 @@ const LayoutRoot layout_roots[] = {
     { "snd_manager_request_sequenced", (void *)&snd_manager_request_sequenced, 0x80149410u, 1, 4, 4, -1, 5, 4 },
     { "screen", (void *)&screen, 0x80149414u, 1, 8, sizeof(screen_t), 304, 0, 0 },
     { "results_boxes", (void *)results_boxes, 0x80149418u, 4, 4, sizeof(results_boxes_t), 305, 0, 0 },
-    { "score_grid", (void *)score_grid, 0x80149428u, 16, 1, 1, -1, 0, 1 },
+    { "score_grid", (void *)score_grid, 0x80149428u, 16, 1, 1, -1, 0, 1, 256 },
     { "gfx2p", (void *)&gfx2p, 0x80149438u, 1, 4, sizeof(void *), -1, 10, 4 },
     { "cont_status", (void *)cont_status, 0x80149440u, 4, 4, sizeof(cont_status_t), 306, 0, 0 },
     { "blit_pool", (void *)blit_pool, 0x80149450u, 200, 4, sizeof(blit_pool_t), 307, 0, 0 },
@@ -63115,7 +63115,7 @@ const LayoutRoot layout_roots[] = {
     { "first_missing_pad", (void *)&first_missing_pad, 0x801613B0u, 1, 4, 4, -1, 4, 4 },
     { "prim_pool", (void *)&prim_pool, 0x801613B4u, 1, 4, sizeof(prim_pool_t), 385, 0, 0 },
     { "scene_scale", (void *)&scene_scale, 0x801613B8u, 1, 4, sizeof(scene_scale_t), 383, 0, 0 },
-    { "los", (void *)los, 0x801613C0u, 16, 1, 1, -1, 1, 1 },
+    { "los", (void *)los, 0x801613C0u, 16, 1, 1, -1, 1, 1, 64 },
     { "debug_spawn_list_cursor", (void *)debug_spawn_list_cursor, 0x801613D0u, 12, 2, 2, -1, 2, 2 },
     { "title_notice_layout_flag", (void *)&title_notice_layout_flag, 0x801613E8u, 1, 1, 1, -1, 0, 1 },
     { "look_mtx", (void *)&look_mtx, 0x801613F0u, 1, 64, sizeof(Mtx4F), 550, 0, 0 },

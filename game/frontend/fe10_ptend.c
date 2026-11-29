@@ -16,6 +16,7 @@
  * the three keys at the end of hs_entry_draw.
  */
 #include "native/host.h"
+#include "race/race_seats.h"
 #include "native/array_bounds.h"
 #include "native/lang_table.h"
 #include "render/rdl_text.h"
@@ -404,7 +405,7 @@ void results_standings_battle_draw(void)
                         s32 v = ARRAY_AT(finish_order, r - 1).player;
 
                         for (k = 0; k < num_humans; k++) {
-                            s32 e = ARRAY_AT(score_grid, v + 4 * k);
+                            s32 e = *battle_score_cell(k, v);
 
                             n += e < 0 ? -e : e;
                         }
