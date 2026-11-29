@@ -170,6 +170,9 @@ typedef struct { long frames_recorded, frames_skipped, audio_mixed, audio_skippe
 void gcb_set_resimulating(int on);
 int  gcb_resimulating(void);
 void gcb_set_view_scope(void (*enter)(void), void (*leave)(void));
+/* The machine scope hooks run around every call that runs the game (gcb_boot_start, gcb_boot_tick, gcb_resources_init,
+ * gcb_pak_setup): a host that draws in the view zone throughout (the web host) puts the machine's allocations in the sim zone there. */
+void gcb_set_machine_scope(void (*enter)(void), void (*leave)(void));
 int  gcb_view_regions(GcbRegion *out, int max);
 void gcb_view_counts(GcbViewCounts *out);
 /* Optional extra, NOT original behaviour (off by default; ):

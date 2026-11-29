@@ -1,8 +1,26 @@
-/* Rush2049-Win/src/gl.c — GL 3.3 loader + small helpers (host code). */
+/* Rush2049-Win/src/gl.c — GL 3.3 loader + small helpers (host code); the web build (WebGL 2) compiles it too. */
 #define RUSH_GL_IMPL
 #include "gl.h"
 #include <stdio.h>
 
+const char *gl_shader_prelude = "#version 330 core\n";
+
+#ifdef __EMSCRIPTEN__
+/* WebGL 2: the entry points are linked, nothing to load */
+#define rgl_glCreateShader glCreateShader
+#define rgl_glShaderSource glShaderSource
+#define rgl_glCompileShader glCompileShader
+#define rgl_glGetShaderiv glGetShaderiv
+#define rgl_glGetShaderInfoLog glGetShaderInfoLog
+#define rgl_glDeleteShader glDeleteShader
+#define rgl_glCreateProgram glCreateProgram
+#define rgl_glAttachShader glAttachShader
+#define rgl_glLinkProgram glLinkProgram
+#define rgl_glGetProgramiv glGetProgramiv
+#define rgl_glGetProgramInfoLog glGetProgramInfoLog
+#define rgl_glDeleteProgram glDeleteProgram
+int gl_load(void) { return 0; }
+#else
 #define RUSH_GL_DEF(type, name) type rgl_##name;
 RUSH_GL_FUNCS(RUSH_GL_DEF)
 #undef RUSH_GL_DEF
@@ -17,11 +35,13 @@ int gl_load(void)
 #undef RUSH_GL_LOAD
     return missing ? -1 : 0;
 }
+#endif
 
 static GLuint compile(const char *what, GLenum type, const char *src)
 {
     GLuint s = rgl_glCreateShader(type);
-    rgl_glShaderSource(s, 1, &src, NULL);
+    const char *parts[2] = { gl_shader_prelude, src };
+    rgl_glShaderSource(s, 2, parts, NULL);
     rgl_glCompileShader(s);
     GLint ok = 0;
     rgl_glGetShaderiv(s, GL_COMPILE_STATUS, &ok);

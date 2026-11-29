@@ -8,7 +8,17 @@
 #define RUSH_GL_H
 
 #include <SDL.h>
+#ifdef __EMSCRIPTEN__
+/* the web build (web/build.sh): WebGL 2 = OpenGL ES 3.0, linked directly (no loader). GL_DEPTH_CLAMP is EXT_depth_clamp's
+ * DEPTH_CLAMP_EXT where the browser has it; without it the shaders clamp the depth themselves (gl_shader_prelude). */
+#include <GLES3/gl3.h>
+#ifndef GL_DEPTH_CLAMP
+#define GL_DEPTH_CLAMP 0x864F
+#endif
+#define glClearDepth glClearDepthf
+#else
 #include <SDL_opengl.h>
+#endif
 
 #define RUSH_GL_FUNCS(X) \
     X(PFNGLCREATESHADERPROC, glCreateShader) \
@@ -70,11 +80,13 @@
     X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer) \
     X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)
 
+#ifndef __EMSCRIPTEN__
 #define RUSH_GL_DECL(type, name) extern type rgl_##name;
 RUSH_GL_FUNCS(RUSH_GL_DECL)
 #undef RUSH_GL_DECL
+#endif
 
-#ifndef RUSH_GL_IMPL
+#if !defined(RUSH_GL_IMPL) && !defined(__EMSCRIPTEN__)
 #define glCreateShader rgl_glCreateShader
 #define glShaderSource rgl_glShaderSource
 #define glCompileShader rgl_glCompileShader
@@ -138,7 +150,11 @@ RUSH_GL_FUNCS(RUSH_GL_DECL)
 /* Load every entry point above; 0 ok, -1 (and a message on stderr) if any is missing. */
 int gl_load(void);
 
-/* Compile + link a vertex/fragment program (GLSL 330 core sources); 0 on error
+/* The lines every shader starts with (the sources have no #version line): GLSL 330 core by default; the web host sets
+ * "#version 300 es" with precision qualifiers, plus RUSH_DEPTH_CLAMP_IN_SHADER when the browser lacks EXT_depth_clamp. */
+extern const char *gl_shader_prelude;
+
+/* Compile + link a vertex/fragment program (gl_shader_prelude + the sources); 0 on error
  * (log on stderr). `what` names it in the log. */
 GLuint gl_program(const char *what, const char *vs, const char *fs);
 

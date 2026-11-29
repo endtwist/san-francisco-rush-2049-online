@@ -1,4 +1,4 @@
-/* Rush2049-Win/src/hle_shaders.c — GLSL 330 core port of
+/* Rush2049-Win/src/hle_shaders.c — GLSL 330 core (and, with the web host's prelude, GLSL ES 3.00) port of
  * Rush2049-Mac/Sources/RenderHLE/RHLEShaders.swift (prelude + draw-list
  * vertex shader + uber combiner).
  *
@@ -14,7 +14,9 @@
  *    z' = (z+w)/2 for that convention. GL's NDC z is -1..1, so the vertex
  *    shader writes gl_Position.z = 2 z' - w: with the default glDepthRange
  *    (0, 1) the window depth is then z'/w, the value Metal produces.
- *  - setDepthClipMode(.clamp) -> GL_DEPTH_CLAMP (no near/far clipping).
+ *  - setDepthClipMode(.clamp) -> GL_DEPTH_CLAMP (no near/far clipping). WebGL 2 without EXT_depth_clamp
+ *    (RUSH_DEPTH_CLAMP_IN_SHADER): clip z = 0, so nothing is clipped at near / far, and the fragment depth is
+ *    computed as z'/w from a perspective-correct z' and gl_FragCoord.w (FRAG_Z); out_depth clamps it to 0..1.
  *  - [[depth(any)]] -> gl_FragDepth (window depth 0..1, as Metal's
  *    in.pos.z / misc.y prim depth). in.pos.z -> gl_FragCoord.z.
  *  - setDepthBias(-4, slopeScale: -1) for decals: a fragment that writes
@@ -30,7 +32,9 @@
 #include "hle_internal.h"
 
 static const char *hle_vs_src =
-"#version 330 core\n"
+"#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"      /* no GL_DEPTH_CLAMP (WebGL 2 without EXT_depth_clamp): clip z = 0, the depth goes as v_zprime */
+"out float v_zprime;\n"
+"#endif\n"
 "layout(location = 0) in vec4 a_pos;\n"     /* RDLF: f32 pos[4] (framebuffer clip, y up, z' = (z+w)/2) */
 "layout(location = 1) in vec2 a_st;\n"      /* f32 st[2] */
 "layout(location = 2) in vec4 a_rgba;\n"    /* u8 rgba[4], normalized */
@@ -41,14 +45,24 @@ static const char *hle_vs_src =
 "void main() {\n"
 "    vec4 p = a_pos;\n"
 "    p.x *= u_xform.x;\n"
+"#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
+"    v_zprime = p.z;\n"                    /* window depth z'/w = v_zprime * gl_FragCoord.w (FRAG_Z); no near / far clipping */
+"    p.z = 0.0;\n"
+"#else\n"
 "    p.z = 2.0 * p.z - p.w;\n"              /* Metal 0..w clip z -> GL -w..w (window depth stays z'/w) */
+"#endif\n"
 "    gl_Position = p;\n"
 "    v_st = a_st;\n"
 "    v_shade = a_rgba;\n"
 "}\n";
 
 static const char *hle_fs_src =
-"#version 330 core\n"
+"#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
+"in float v_zprime;\n"
+"#define FRAG_Z (v_zprime * gl_FragCoord.w)\n"   /* perspective-correct z' times the interpolated 1/w: z'/w, linear in screen space */
+"#else\n"
+"#define FRAG_Z gl_FragCoord.z\n"
+"#endif\n"
 "layout(std140) uniform DrawU {\n"
 "    ivec4 c0; ivec4 c1;     // colour combiner a,b,c,d (cycle 0 / cycle 1)\n"
 "    ivec4 a0; ivec4 a1;     // alpha combiner\n"
@@ -236,9 +250,9 @@ static const char *hle_fs_src =
 "// Uber combiner: any key, selectors from uniforms.\n"
 "void main() {\n"
 "    g_dsx = dFdx(v_st); g_dsy = dFdy(v_st);\n"
-"    g_zslope = max(abs(dFdx(gl_FragCoord.z)), abs(dFdy(gl_FragCoord.z)));\n"
+"    g_zslope = max(abs(dFdx(FRAG_Z)), abs(dFdy(FRAG_Z)));\n"
 "    int cyc = u.mode.x;\n"
-"    if (cyc == 3) { o_color = u.fill; out_depth(gl_FragCoord.z); return; }\n"
+"    if (cyc == 3) { o_color = u.fill; out_depth(FRAG_Z); return; }\n"
 "    vec4 t0, t1; float lodfrac;\n"
 "    rhle_texels(v_st, t0, t1, lodfrac, true, true);\n"
 "    vec4 shade = v_shade;\n"
@@ -249,7 +263,7 @@ static const char *hle_fs_src =
 "        cmb = combine(u.c0, u.a0, vec4(0.0), t0, t1, shade, lodfrac);\n"
 "        if (cyc == 1) cmb = combine(u.c1, u.a1, cmb, t0, t1, shade, lodfrac);\n"
 "    }\n"
-"    rhle_finish(cmb, shade, gl_FragCoord.z);\n"
+"    rhle_finish(cmb, shade, FRAG_Z);\n"
 "}\n";
 
 GLuint hle_shaders_program(void)

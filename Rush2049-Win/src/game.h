@@ -17,4 +17,16 @@ int  game_wants_quit(void);
 long game_field(void);
 void game_shutdown(void);
 
+/* The game controller the host reads (game.c maps it to the N64 pad): buttons by role (bit HOST_PAD_*), sticks up / right
+ * positive, triggers 0..1. host_gamepad_read: 0 when no controller is connected. Windows: SDL's first game controller (game.c);
+ * web: the Gamepad API's first "standard"-mapping pad (web/src/web_main.c). */
+enum { HOST_PAD_A, HOST_PAD_B, HOST_PAD_X, HOST_PAD_Y, HOST_PAD_LEFT_SHOULDER, HOST_PAD_RIGHT_SHOULDER, HOST_PAD_START,
+       HOST_PAD_DPAD_UP, HOST_PAD_DPAD_DOWN, HOST_PAD_DPAD_LEFT, HOST_PAD_DPAD_RIGHT, HOST_PAD_BUTTONS };
+typedef struct { unsigned buttons; float left_x, left_y, right_x, right_y, left_trigger, right_trigger; } HostGamepad;
+int  host_gamepad_read(HostGamepad *o);
+void host_gamepad_rumble(int on);   /* the Rumble Pak's motor on the controller, renewed every 0.4 s while on */
+#ifdef __EMSCRIPTEN__
+#define WEB_PAK_DIR "/pak"           /* the web host's Controller Pak folder (IndexedDB, IDBFS) */
+#endif
+
 #endif

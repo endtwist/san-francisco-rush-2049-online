@@ -11,7 +11,8 @@
  * (gcb_boot_quickstart) up to the race load of that venue, then the host pads
  * play it. Timing: one VI field per 1/60 s of wall time (fixed step 1
  * field/frame with RUSH_FIXEDSTEP=1, RUSH_SHOT or RUSH_AUTOPILOT, for
- * reproducible runs). */
+ * reproducible runs). The web host (web/) compiles this file too: its game controller is the browser's Gamepad API
+ * (host_gamepad_read in web/src/web_main.c) and its Controller Pak folder is IndexedDB-backed (WEB_PAK_DIR). */
 #include "game.h"
 #include "gcb.h"
 #include "gl.h"
@@ -103,6 +104,8 @@ enum { N64_A = 0x8000, N64_B = 0x4000, N64_Z = 0x2000, N64_START = 0x1000, N64_D
 
 typedef struct { uint16_t buttons; int8_t sx, sy; } PadState;
 static float g_steer_ramp;
+
+#ifndef __EMSCRIPTEN__
 static SDL_GameController *g_pad;
 
 static SDL_GameController *controller(void)
@@ -117,19 +120,45 @@ static SDL_GameController *controller(void)
     return g_pad;
 }
 
+/* the first game controller (SDL), as a HostGamepad; 0 when none is connected */
+int host_gamepad_read(HostGamepad *o)
+{
+    SDL_GameController *g = controller();
+    if (!g) return 0;
+    static const SDL_GameControllerButton map[HOST_PAD_BUTTONS] = {
+        SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y,
+        SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, SDL_CONTROLLER_BUTTON_START,
+        SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT };
+    o->buttons = 0;
+    for (int i = 0; i < HOST_PAD_BUTTONS; i++) if (SDL_GameControllerGetButton(g, map[i])) o->buttons |= 1u << i;
+    o->left_trigger = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.0f;
+    o->right_trigger = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 32767.0f;
+    /* SDL stick y is down-positive: negate so up = + (as GCController) */
+    o->left_x = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
+    o->left_y = -SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTY) / 32767.0f;
+    o->right_x = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_RIGHTX) / 32767.0f;
+    o->right_y = -SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_RIGHTY) / 32767.0f;
+    return 1;
+}
+
+/* the first game controller's rumble (SDL rumble has a duration: renewed while the motor runs) */
+void host_gamepad_rumble(int on)
+{
+    SDL_GameController *g = controller();
+    if (g) SDL_GameControllerRumble(g, on ? 0xC000 : 0, on ? 0xC000 : 0, on ? 1000 : 0);
+}
+#endif
+
 /* The Rumble Pak's motor (gcb_rumble: the game's own osMotorStart / osMotorStop, references/controller-pak-and-saves.md) on the
- * first game controller's rumble; renewed while it runs (SDL rumble has a duration). No controller
- * or no rumble support: nothing happens. */
+ * first game controller's rumble; renewed while it runs. No controller or no rumble support: nothing happens. */
 static void rumble_update(void)
 {
     static int on = 0;
-    static Uint32 last;
+    static double last;
     int want = gcb_rumble(0) != 0;
-    SDL_GameController *g = controller();
-    if (!g) { on = 0; return; }
-    Uint32 now = SDL_GetTicks();
-    if (want != on || (want && now - last > 400)) {
-        SDL_GameControllerRumble(g, want ? 0xC000 : 0, want ? 0xC000 : 0, want ? 1000 : 0);
+    double now = now_s();
+    if (want != on || (want && now - last > 0.4)) {
+        host_gamepad_rumble(want);
         on = want;
         last = now;
     }
@@ -187,32 +216,27 @@ static PadState pad_poll(const Uint8 *k, int racing)
     /* game controller: A / B = A / B, right / left trigger = A (gas) / B (brake),
      * L1 / R1 = L / R, Y = Z, Start = START, D-pad = D-pad, left stick = analog
      * stick, right stick = C buttons, X = C-Left (reverse) */
-    SDL_GameController *g = controller();
-    if (g) {
-        float rt = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 32767.0f;
-        float lt = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.0f;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_A) || rt > 0.3f) p.buttons |= N64_A;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_B) || lt > 0.3f) p.buttons |= N64_B;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) p.buttons |= N64_L;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) p.buttons |= N64_R;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_X)) p.buttons |= N64_CL;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_Y)) p.buttons |= N64_Z;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_START)) p.buttons |= N64_START;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_DPAD_UP)) p.buttons |= N64_DU;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) p.buttons |= N64_DD;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) p.buttons |= N64_DL;
-        if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) p.buttons |= N64_DR;
-        /* SDL stick y is down-positive: negate so up = + (as GCController) */
-        float rx = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_RIGHTX) / 32767.0f;
-        float ry = -SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_RIGHTY) / 32767.0f;
-        if (ry > 0.5f) p.buttons |= N64_CU;
-        if (ry < -0.5f) p.buttons |= N64_CD;
-        if (rx < -0.5f) p.buttons |= N64_CL;
-        if (rx > 0.5f) p.buttons |= N64_CR;
-        float ax = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
-        float ay = -SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTY) / 32767.0f;
-        if (fabsf(ax) > fabsf(sx / 80)) sx = ax * 80;     /* N64 stick range ~ +-80 */
-        if (fabsf(ay) > fabsf(sy / 80)) sy = ay * 80;
+    HostGamepad g;
+    if (host_gamepad_read(&g)) {
+#define HELD(b) ((g.buttons >> HOST_PAD_##b) & 1u)
+        if (HELD(A) || g.right_trigger > 0.3f) p.buttons |= N64_A;
+        if (HELD(B) || g.left_trigger > 0.3f) p.buttons |= N64_B;
+        if (HELD(LEFT_SHOULDER)) p.buttons |= N64_L;
+        if (HELD(RIGHT_SHOULDER)) p.buttons |= N64_R;
+        if (HELD(X)) p.buttons |= N64_CL;
+        if (HELD(Y)) p.buttons |= N64_Z;
+        if (HELD(START)) p.buttons |= N64_START;
+        if (HELD(DPAD_UP)) p.buttons |= N64_DU;
+        if (HELD(DPAD_DOWN)) p.buttons |= N64_DD;
+        if (HELD(DPAD_LEFT)) p.buttons |= N64_DL;
+        if (HELD(DPAD_RIGHT)) p.buttons |= N64_DR;
+#undef HELD
+        if (g.right_y > 0.5f) p.buttons |= N64_CU;
+        if (g.right_y < -0.5f) p.buttons |= N64_CD;
+        if (g.right_x < -0.5f) p.buttons |= N64_CL;
+        if (g.right_x > 0.5f) p.buttons |= N64_CR;
+        if (fabsf(g.left_x) > fabsf(sx / 80)) sx = g.left_x * 80;     /* N64 stick range ~ +-80 */
+        if (fabsf(g.left_y) > fabsf(sy / 80)) sy = g.left_y * 80;
     }
     float rx = roundf(sx), ry = roundf(sy);
     p.sx = (int8_t)(rx > 127 ? 127 : rx < -127 ? -127 : rx);
@@ -315,10 +339,14 @@ static void start_boot(void)
     if (G.quickStart && !getenv("RUSH_PAK")) {
         fprintf(stderr, "[pak] quick start: no accessories (set RUSH_PAK for a pak)\n");
     } else {
+#ifdef __EMSCRIPTEN__
+        gcb_pak_setup(WEB_PAK_DIR);   /* the web host's IndexedDB-backed folder (web/src/web_main.c) */
+#else
         char *pref = SDL_GetPrefPath("Rush2049", "Rush2049");
         if (pref) { size_t n = strlen(pref); if (n && (pref[n - 1] == '\\' || pref[n - 1] == '/')) pref[n - 1] = 0; }
         gcb_pak_setup(pref);
         if (pref) SDL_free(pref);
+#endif
     }
     int rc = gcb_boot_start(res_dir());
     fprintf(stderr, "[boot] gcb_boot_start(%s) = %d; script steps %d\n", res_dir(), rc, G.nscript);
@@ -476,5 +504,7 @@ void game_shutdown(void)
 {
     if (G.hle) hle_destroy(G.hle);
     G.hle = NULL;
+#ifndef __EMSCRIPTEN__
     if (g_pad) SDL_GameControllerClose(g_pad);
+#endif
 }

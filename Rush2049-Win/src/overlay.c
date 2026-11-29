@@ -97,12 +97,10 @@ static GLuint g_prog, g_vao, g_vbo, g_white, g_cur_tex;
 static GLint g_u_screen;
 
 static const char *VS2D =
-    "#version 330 core\n"
     "layout(location=0) in vec2 p; layout(location=1) in vec2 uv; layout(location=2) in vec4 c;\n"
     "uniform vec2 screen; out vec2 vuv; out vec4 vc;\n"
     "void main(){ vuv=uv; vc=c; gl_Position=vec4(p.x/screen.x*2.0-1.0, 1.0-p.y/screen.y*2.0, 0.0, 1.0); }\n";
 static const char *FS2D =
-    "#version 330 core\n"
     "in vec2 vuv; in vec4 vc; uniform sampler2D tex; out vec4 o;\n"
     "void main(){ o = texture(tex, vuv) * vc; }\n";
 

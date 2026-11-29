@@ -1,0 +1,246 @@
+/* web/src/web_main.c — the web host's entry: the twin of Rush2049-Win/src/main.c for a browser tab.
+ *
+ * The page (web/shell.js) owns the loop: every requestAnimationFrame it calls web_frame, which polls SDL's keyboard events, runs
+ * the game session (Rush2049-Win/src/game.c: one VI field per 1/60 s of wall time, the game's own boot or the RUSH_VENUE quick
+ * start) and draws the game's frame with the HLE renderer (Rush2049-Win/src/hle*.c) on WebGL 2. The game itself runs on fibers
+ * inside that call (game/native/fiber_emscripten.c): one Wasm instance, one thread.
+ *
+ * What the page hands in: the Gamepad API's first "standard" pad (web_set_gamepad), the audio rate once an AudioContext exists
+ * (web_audio_start); what it reads: the mixer's samples (web_audio_pull), the Controller Pak's write count (web_pak_writes: it
+ * then saves the IndexedDB folder), the field (web_field) and the rumble motor (host_gamepad_rumble calls the page).
+ *
+ * The settings are the other hosts' environment variables, which the page takes from the URL query (?RUSH_VENUE=track1):
+ *   RUSH_SHOT="120:a.png,600:b.png"  captures at display frames 120 / 600 into /shots/<name> (the page saves them)
+ *   RUSH_FIXEDSTEP=1                 one field per display frame (reproducible captures; RUSH_SHOT sets it too, game.c)
+ * Every exported function that runs the game returns void: a call that switches fibers hands JavaScript no return value. */
+#include <SDL.h>
+#include <emscripten.h>
+#include <emscripten/html5.h>
+#include "gl.h"
+#include "gcb.h"
+#include "game.h"
+#include "util.h"
+#include "native/program_heap.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ------------------------------------------------------------------ gamepad (the page reads the Gamepad API) */
+static HostGamepad g_gamepad;
+static int g_gamepad_connected;
+
+/* the first "standard"-mapping gamepad, in HostGamepad's terms (web/shell.js maps the standard button indices) */
+EMSCRIPTEN_KEEPALIVE void web_set_gamepad(int connected, unsigned buttons, float left_x, float left_y, float right_x, float right_y,
+                                          float left_trigger, float right_trigger)
+{
+    g_gamepad_connected = connected != 0;
+    g_gamepad.buttons = buttons;
+    g_gamepad.left_x = left_x; g_gamepad.left_y = left_y;
+    g_gamepad.right_x = right_x; g_gamepad.right_y = right_y;
+    g_gamepad.left_trigger = left_trigger; g_gamepad.right_trigger = right_trigger;
+}
+
+int host_gamepad_read(HostGamepad *o)
+{
+    if (!g_gamepad_connected) return 0;
+    *o = g_gamepad;
+    return 1;
+}
+
+void host_gamepad_rumble(int on)
+{
+    EM_ASM({ if (Module.webRumble) Module.webRumble($0); }, on);
+}
+
+static int g_audio_rate;   /* the AudioContext rate once the page started audio, else 0 */
+
+/* ------------------------------------------------------------------ audio (the page's AudioWorklet pulls gcb_audio_render) */
+EMSCRIPTEN_KEEPALIVE void web_audio_start(int rate)
+{
+    gcb_audio_init((double)rate, 1);   /* GC_MIX_INTERP_SINC, as the Windows host */
+    g_audio_rate = rate;
+    const char *g = getenv("RUSH_AUDIO_GAIN");
+    if (g) gcb_audio_set_gain((float)atof(g));
+    fprintf(stderr, "[audio] running at %d Hz (gamecore mixer -> AudioWorklet)\n", rate);
+}
+
+const char *audio_status(void)   /* the debug overlay's audio label (Rush2049-Win/src/audio.h) */
+{
+    static char s[128];
+    if (!g_audio_rate) return "audio off (the page starts it on the first key, click or gamepad)";
+    snprintf(s, sizeof s, "audio %dk tasks %ld buf %d underruns %u", g_audio_rate / 1000, gcb_audio_tasks(), gcb_audio_buffered(), gcb_audio_underruns());
+    return s;
+}
+
+/* the page's pull of the mixer ring: up to WEB_AUDIO_FRAMES stereo frames into one buffer it reads at web_audio_buffer_address.
+ * (The exports take and return 32-bit values only: the module is wasm64 lowered to wasm32, where a pointer or a long crosses into
+ * JavaScript as a BigInt.) */
+#define WEB_AUDIO_FRAMES 2048
+static float g_audio_out[2 * WEB_AUDIO_FRAMES];
+EMSCRIPTEN_KEEPALIVE unsigned web_audio_buffer_address(void) { return (unsigned)(uintptr_t)g_audio_out; }
+EMSCRIPTEN_KEEPALIVE int web_audio_buffered(void) { return gcb_audio_buffered(); }
+EMSCRIPTEN_KEEPALIVE int web_audio_pull(int frames)
+{
+    if (frames > WEB_AUDIO_FRAMES) frames = WEB_AUDIO_FRAMES;
+    if (frames <= 0) return 0;
+    gcb_audio_render(g_audio_out, frames);   /* zero-fills on underrun */
+    return frames;
+}
+
+/* ------------------------------------------------------------------ state the page reads */
+EMSCRIPTEN_KEEPALIVE int web_field(void) { return (int)game_field(); }
+
+void boot_pak_counts(int port, unsigned long *reads, unsigned long *writes);   /* game/boot/boot_pak.c: the accessory's reads and writes */
+
+EMSCRIPTEN_KEEPALIVE unsigned web_pak_writes(void)
+{
+    unsigned total = 0;
+    for (int port = 0; port < 4; port++) {
+        unsigned long reads = 0, writes = 0;
+        boot_pak_counts(port, &reads, &writes);
+        total += (unsigned)writes;
+    }
+    return total;
+}
+
+/* ------------------------------------------------------------------ screenshots (RUSH_SHOT) */
+typedef struct { int frame; char path[512]; } Shot;
+static Shot g_shots[32];
+static int g_nshots;
+
+static void parse_shots(void)
+{
+    const char *s = getenv("RUSH_SHOT");
+    if (!s) return;
+    char *dup = strdup(s), *save = NULL;
+    for (char *p = strtok_r(dup, ",", &save); p && g_nshots < 32; p = strtok_r(NULL, ",", &save)) {
+        char *colon = strchr(p, ':');
+        if (!colon) continue;
+        *colon = 0;
+        g_shots[g_nshots].frame = atoi(p);
+        const char *name = strrchr(colon + 1, '/');
+        snprintf(g_shots[g_nshots].path, sizeof g_shots[0].path, "/shots/%s", name ? name + 1 : colon + 1);
+        g_nshots++;
+    }
+    free(dup);
+}
+
+static void capture(const char *path, int w, int h, int frame, long field)
+{
+    unsigned char *px = (unsigned char *)malloc((size_t)w * h * 4), *flip = (unsigned char *)malloc((size_t)w * h * 4);
+    if (!px || !flip) { free(px); free(flip); return; }
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    for (int y = 0; y < h; y++) memcpy(flip + (size_t)y * w * 4, px + (size_t)(h - 1 - y) * w * 4, (size_t)w * 4);
+    for (size_t i = 3; i < (size_t)w * h * 4; i += 4) flip[i] = 255;
+    if (png_write(path, w, h, flip) == 0) {
+        fprintf(stderr, "[shot] %s frame %d game field %ld\n", path, frame, field);
+        EM_ASM({ if (Module.webShot) Module.webShot(UTF8ToString($0), $1, $2); }, path, frame, (int)field);
+    } else {
+        fprintf(stderr, "[shot] FAILED %s\n", path);
+    }
+    free(px); free(flip);
+}
+
+/* ------------------------------------------------------------------ the heap's zones (game/native/program_heap.h)
+ * The host is a view pass from start to end: SDL, the renderer, the page's buffers and the mixer allocate in the view zone. Only the
+ * game's own run (the bridge's machine scope: boot, fields, the cartridge map, the accessories) allocates in the sim zone, so the sim
+ * zone's layout is the same on every peer, whatever the browser, the window size or the drawing did. */
+#define MACHINE_SCOPE_DEPTH 8
+static int g_machine_scope_saved[MACHINE_SCOPE_DEPTH], g_machine_scope_depth;
+static void machine_scope_enter(void)
+{
+    int depth = program_heap_view_suspend();
+    if (g_machine_scope_depth < MACHINE_SCOPE_DEPTH) g_machine_scope_saved[g_machine_scope_depth] = depth;
+    g_machine_scope_depth++;
+}
+static void machine_scope_leave(void)
+{
+    if (g_machine_scope_depth == 0) return;
+    g_machine_scope_depth--;
+    program_heap_view_resume(g_machine_scope_depth < MACHINE_SCOPE_DEPTH ? g_machine_scope_saved[g_machine_scope_depth] : 1);
+}
+
+/* ------------------------------------------------------------------ window, loop */
+static SDL_Window *g_window;
+static Uint8 g_held[SDL_NUM_SCANCODES];
+static int g_frames;
+
+/* WebGL 2 has no GL_DEPTH_CLAMP; EXT_depth_clamp adds it where the browser has it, else the shaders clamp the depth
+ * (Rush2049-Win/src/hle_shaders.c RUSH_DEPTH_CLAMP_IN_SHADER) */
+static void shader_prelude_choose(void)
+{
+    EMSCRIPTEN_WEBGL_CONTEXT_HANDLE ctx = emscripten_webgl_get_current_context();
+    int depth_clamp = ctx && emscripten_webgl_enable_extension(ctx, "EXT_depth_clamp");
+    gl_shader_prelude = depth_clamp ? "#version 300 es\nprecision highp float;\nprecision highp int;\n"
+                                    : "#version 300 es\nprecision highp float;\nprecision highp int;\n#define RUSH_DEPTH_CLAMP_IN_SHADER 1\n";
+    fprintf(stderr, "[gl] EXT_depth_clamp %s\n", depth_clamp ? "on" : "missing: the depth is clamped in the shaders");
+    EM_ASM({ Module.webDepthClamp = $0; }, depth_clamp);
+}
+
+EMSCRIPTEN_KEEPALIVE void web_frame(void)
+{
+    Uint8 pressed[SDL_NUM_SCANCODES];
+    memset(pressed, 0, sizeof pressed);
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        switch (e.type) {
+        case SDL_KEYDOWN:
+            if (e.key.keysym.scancode < SDL_NUM_SCANCODES) {
+                if (!e.key.repeat) pressed[e.key.keysym.scancode] = 1;
+                g_held[e.key.keysym.scancode] = 1;
+            }
+            break;
+        case SDL_KEYUP:
+            if (e.key.keysym.scancode < SDL_NUM_SCANCODES) g_held[e.key.keysym.scancode] = 0;
+            break;
+        case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) memset(g_held, 0, sizeof g_held);
+            break;
+        default: break;
+        }
+    }
+    game_update(g_held, pressed);
+    int W, H;
+    SDL_GL_GetDrawableSize(g_window, &W, &H);
+    game_render(W, H, 1.0f / 60.0f);
+    g_frames++;
+    for (int i = 0; i < g_nshots; i++)
+        if (g_shots[i].frame == g_frames) {
+            capture(g_shots[i].path, W, H, g_frames, game_field());
+            g_shots[i] = g_shots[--g_nshots];
+            break;
+        }
+    SDL_GL_SwapWindow(g_window);
+}
+
+int main(void)
+{
+    setvbuf(stderr, NULL, _IONBF, 0);
+    gcb_set_view_scope(program_heap_view_enter, program_heap_view_leave);
+    gcb_set_machine_scope(machine_scope_enter, machine_scope_leave);
+    program_heap_view_enter();   /* the host's own allocations: the view zone, for good */
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
+        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+    int ww = 640, wh = 480;
+    EM_ASM({ var c = Module.canvas; HEAP32[$0 >> 2] = c.width; HEAP32[$1 >> 2] = c.height; }, &ww, &wh);
+    g_window = SDL_CreateWindow("San Francisco Rush 2049", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, ww, wh, SDL_WINDOW_OPENGL);
+    if (!g_window) { fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError()); return 1; }
+    SDL_GLContext ctx = SDL_GL_CreateContext(g_window);
+    if (!ctx) { fprintf(stderr, "WebGL 2 context failed: %s\n", SDL_GetError()); return 1; }
+    fprintf(stderr, "[gl] %s / %s / %s\n", (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
+    shader_prelude_choose();
+    fprintf(stderr, "[resources] %s\n", res_dir());
+    parse_shots();
+    game_init();   /* the game's own power-on boot (or the RUSH_VENUE quick start) runs to its first field wait */
+    EM_ASM({ if (Module.webReady) Module.webReady(); });
+    return 0;
+}

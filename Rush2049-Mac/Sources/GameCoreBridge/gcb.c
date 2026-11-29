@@ -122,7 +122,15 @@ static int g_res_mapped;           /* cartridge ranges served from <resources>/d
  * from its files: boot.bin (cartridge 0x1000..0x101000) and every resource
  * the MANIFEST lists with method "raw" (bytes as stored on the cartridge, at
  * the ROM offset the game's own table gives). No ROM image is opened. */
-int gcb_resources_init(const char *dir)
+/* the machine scope: around every bridge call that runs the game (the boot, a field, the cartridge map, the accessories). A host that
+ * is a view pass itself (the web host) routes the machine's own allocations to the sim zone there (program_heap_view_suspend). */
+static void (*g_machine_scope_enter)(void);
+static void (*g_machine_scope_leave)(void);
+static void machine_scope_enter(void) { if (g_machine_scope_enter) g_machine_scope_enter(); }
+static void machine_scope_leave(void) { if (g_machine_scope_leave) g_machine_scope_leave(); }
+void gcb_set_machine_scope(void (*enter)(void), void (*leave)(void)) { g_machine_scope_enter = enter; g_machine_scope_leave = leave; }
+
+static int resources_init(const char *dir)
 {
     char p[1024], line[512];
     snprintf(p, sizeof p, "%s/data/MANIFEST.txt", dir);
@@ -141,6 +149,13 @@ int gcb_resources_init(const char *dir)
     }
     fclose(f);
     g_res_mapped = n;
+    return n;
+}
+int gcb_resources_init(const char *dir)
+{
+    machine_scope_enter();
+    int n = resources_init(dir);
+    machine_scope_leave();
     return n;
 }
 
@@ -332,7 +347,9 @@ int gcb_boot_start(const char *resources)
     snprintf(g_boot_dir, sizeof g_boot_dir, "%s", resources);
     g_boot = 1; g_boot_alive = 1;
 #if PLATFORM_FIBERS
+    machine_scope_enter();
     boot_thread(NULL);   /* boot_run returns at the first field wait (or when the machine halts or cannot boot) */
+    machine_scope_leave();
     if (g_boot_rc != 0) { g_boot_alive = 0; return -1; }
     g_boot_alive = !kernel_halted();
     return 0;
@@ -349,7 +366,7 @@ int gcb_booted(void) { return g_boot; }
 int gcb_pak_set(int port, int kind, const char *path) { return boot_pak_insert(port, kind, path); }
 int gcb_pak_kind(int port) { return boot_pak_kind(port); }
 int gcb_rumble(int port) { return boot_pak_motor(port); }
-int gcb_pak_setup(const char *dir)
+static int pak_setup(const char *dir)
 {
     const char *spec = getenv("RUSH_PAK");
     if (!spec || !*spec) spec = "1:mem";
@@ -378,12 +395,21 @@ int gcb_pak_setup(const char *dir)
     }
     return n;
 }
+int gcb_pak_setup(const char *dir)
+{
+    machine_scope_enter();
+    int n = pak_setup(dir);
+    machine_scope_leave();
+    return n;
+}
 long gcb_boot_tick(void)
 {
 #if PLATFORM_FIBERS
     long granted = ++g_boot_granted;
     if (g_boot_alive && kernel_host_waiting()) {   /* the machine runs to its next field wait on this thread */
+        machine_scope_enter();
         if (kernel_host_resume() != 0) g_boot_alive = 0;
+        machine_scope_leave();
     }
     return granted;
 #endif

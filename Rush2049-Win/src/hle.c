@@ -191,6 +191,11 @@ HleView *hle_create(void)
     h->trace1 = e && strcmp(e, "1") == 0;
     h->lastProbe = -1000;
     h->lastFactor = 1;
+#ifdef __EMSCRIPTEN__
+    /* the web build has one thread: every frame is built where it is latched (hle_latch, then hle_update), as in fixed-step runs */
+    h->syncBuild = 1;
+    return h;
+#endif
     h->mx = SDL_CreateMutex();
     h->cv = SDL_CreateCond();
     h->thread = (h->mx && h->cv) ? SDL_CreateThread(worker_main, "rush.hle", h) : NULL;
@@ -208,19 +213,21 @@ HleView *hle_create(void)
 void hle_destroy(HleView *h)
 {
     if (!h) return;
-    SDL_LockMutex(h->mx);
-    h->quit = 1;
-    SDL_CondSignal(h->cv);
-    SDL_UnlockMutex(h->mx);
-    SDL_WaitThread(h->thread, NULL);   /* a running build finishes first */
+    if (h->thread) {
+        SDL_LockMutex(h->mx);
+        h->quit = 1;
+        SDL_CondSignal(h->cv);
+        SDL_UnlockMutex(h->mx);
+        SDL_WaitThread(h->thread, NULL);   /* a running build finishes first */
+    }
     if (h->job_snap) gcb_hle_snapshot_free(h->job_snap);   /* a snapshot that was never handed to a build */
     if (h->hasLatched && h->latchedSnap) gcb_hle_snapshot_free(h->latchedSnap);
     if (h->res_ready) {
         hle_frame_release(h->res_frame);
         if (h->res_blend) gcb_hle_blend_free(h->res_blend);
     }
-    SDL_DestroyCond(h->cv);
-    SDL_DestroyMutex(h->mx);
+    if (h->cv) SDL_DestroyCond(h->cv);
+    if (h->mx) SDL_DestroyMutex(h->mx);
     if (h->hasPrev) built_free(&h->prevB);
     if (h->hasCur) built_free(&h->curB);
     hle_frame_release(h->frame);
@@ -234,6 +241,7 @@ static void install(HleView *h, HleFrame *f, void *bh, long tick, int src, long 
 /* Swift: the DispatchQueue.main.async block after a background build. */
 static void take_result(HleView *h)
 {
+    if (!h->thread) return;   /* no worker (the web build): nothing is built off the caller's thread */
     SDL_LockMutex(h->mx);
     if (!h->res_ready) { SDL_UnlockMutex(h->mx); return; }
     HleFrame *f = h->res_frame;
