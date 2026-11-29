@@ -61,6 +61,8 @@ typedef struct {
     uint8_t ok;          /* 1 decoded                                          */
     uint32_t uses;       /* draws referencing it                               */
     uint8_t *rgba;       /* w*h*4                                              */
+    uint8_t rgba_shared; /* rgba lies in the texture cache (RdlParams.tex_cache), which keeps it
+                            until the frame is freed: not the frame's to free   */
 } RdlTexture;
 
 typedef struct {
@@ -204,6 +206,7 @@ typedef struct {
     float     (*vmodel)[3];   /* per vertex (parallel to verts): model-space x,y,z */
     int32_t    *vxf;          /* per vertex: xforms index, -1 = screen space (rects) */
     uint32_t    cap_vaux;
+    struct RdlTexCache *tex_cache_hold; /* the cache whose texels the frame's textures share (released by rdl_frame_free) */
 } RdlFrame;
 
 /* ---- the memory a frame is read from (rdl_mem.c) ---------------------
@@ -263,6 +266,8 @@ typedef struct RdlTexCache RdlTexCache;
 RdlTexCache *rdl_tex_cache_new(void);
 void rdl_tex_cache_free(RdlTexCache *k);
 void rdl_tex_cache_stats(const RdlTexCache *k, uint64_t *hits, uint64_t *misses);
+void rdl_tex_cache_hold(RdlTexCache *k);      /* a frame shares the cache's texels until rdl_tex_cache_release */
+void rdl_tex_cache_release(RdlTexCache *k);
 
 /* Interpret one frame display list. Returns 0 on success (frame->stats.errors
  * may still be non-zero for recoverable problems); <0 on fatal error. */

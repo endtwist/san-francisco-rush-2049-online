@@ -281,7 +281,9 @@ static uint32_t coord(uint32_t s, uint32_t mask, int mir)
  * its max s texel rounded to whole words (with the high half for 32-bit texels), and the palette entries. The texture's source address
  * and Rice CRC read the frame's memory, not TMEM, and are worked out on every use. Direct-mapped, one entry per slot. The entries
  * (header, key, texels) are laid end to end in one arena allocated with the cache, and the cache starts over when the arena is full:
- * long-lived entries never lie between the frames' short-lived allocations, so the heap does not fragment. */
+ * long-lived entries never lie between the frames' short-lived allocations, so the heap does not fragment. A hit hands the frame the
+ * entry's texels themselves (RdlTexture.rgba_shared): a frame holds the cache from its pass to rdl_frame_free, and the arena starts
+ * over only when no frame holds it (a full arena takes no new entries until then). */
 #define TEXCACHE_SLOTS 1024
 #define TEXCACHE_ARENA_BYTES ((size_t)8 << 20)
 #define TEXCACHE_KEY_MAX (64 + 4096 + 2048 + 512 + 2 * 512)
@@ -297,6 +299,7 @@ struct RdlTexCache {
     TexCacheEntry *slot[TEXCACHE_SLOTS];
     uint8_t *arena;
     size_t used;
+    int holds, full;                    /* frames sharing texels; the arena ran out of room */
     uint64_t hits, misses, resets;
 };
 
@@ -324,17 +327,33 @@ void rdl_tex_cache_stats(const RdlTexCache *k, uint64_t *hits, uint64_t *misses)
     *misses = k ? k->misses : 0;
 }
 
+void rdl_tex_cache_hold(RdlTexCache *k)
+{
+    pthread_mutex_lock(&k->lock);
+    if (k->full && k->holds == 0) {   /* no frame shares the texels: the arena starts over */
+        memset(k->slot, 0, sizeof k->slot);
+        k->used = 0;
+        k->full = 0;
+        k->resets++;
+    }
+    k->holds++;
+    pthread_mutex_unlock(&k->lock);
+}
+
+void rdl_tex_cache_release(RdlTexCache *k)
+{
+    pthread_mutex_lock(&k->lock);
+    k->holds--;
+    pthread_mutex_unlock(&k->lock);
+}
+
 /* room for an entry of key_len key bytes and rgba_len texel bytes (under the lock): NULL when it would take more than a quarter of the
- * arena; a full arena is emptied first */
+ * arena, or when the arena is full (it starts over at the next rdl_tex_cache_hold that no frame shares) */
 static TexCacheEntry *tex_cache_room(RdlTexCache *k, uint32_t key_len, size_t rgba_len)
 {
     size_t need = (sizeof(TexCacheEntry) + key_len + rgba_len + 15) & ~(size_t)15;
     if (need > TEXCACHE_ARENA_BYTES / 4) return NULL;
-    if (k->used + need > TEXCACHE_ARENA_BYTES) {
-        memset(k->slot, 0, sizeof k->slot);
-        k->used = 0;
-        k->resets++;
-    }
+    if (k->used + need > TEXCACHE_ARENA_BYTES) { k->full = 1; return NULL; }
     TexCacheEntry *e = (TexCacheEntry *)(k->arena + k->used);
     k->used += need;
     e->rgba = e->key + key_len;
@@ -538,14 +557,11 @@ int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
         pthread_mutex_lock(&k->lock);
         TexCacheEntry *e = k->slot[chash % TEXCACHE_SLOTS];
         if (e && e->hash == chash && e->len == clen && !memcmp(e->key, ckey, clen)) {
-            rgba = malloc((size_t)W * H * 4);
-            if (rgba) {
-                memcpy(rgba, e->rgba, (size_t)W * H * 4);
-                key = e->tex_key;
-                replay_errors(c, t, e->errors);
-                hit = 1;
-                k->hits++;
-            }
+            rgba = e->rgba;   /* shared: the frame holds the cache (rdl_run_frame) */
+            key = e->tex_key;
+            replay_errors(c, t, e->errors);
+            hit = 1;
+            k->hits++;
         }
         pthread_mutex_unlock(&k->lock);
     }
@@ -573,13 +589,13 @@ int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
     for (uint32_t i = 0; i < f->ntextures; i++)
         if (f->textures[i].key == key) { idx = (int32_t)i; break; }
     if (idx >= 0) {
-        free(rgba);
+        if (!hit) free(rgba);
         f->textures[idx].uses++;
     } else {
         if (f->ntextures >= f->cap_textures) {
             uint32_t nc = f->cap_textures ? f->cap_textures * 2 : 64;
             RdlTexture *nt = realloc(f->textures, nc * sizeof *nt);
-            if (!nt) { free(rgba); return -1; }
+            if (!nt) { if (!hit) free(rgba); return -1; }
             f->textures = nt; f->cap_textures = nc;
         }
         RdlTexture *x = &f->textures[f->ntextures];
@@ -587,7 +603,7 @@ int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
         x->key = key; x->w = (uint16_t)W; x->h = (uint16_t)H;
         x->fmt = t->fmt; x->siz = t->siz; x->tlut_type = (uint8_t)(use_tlut ? tt : 0);
         x->mode_s = mode_s; x->mode_t = mode_t;
-        x->rgba = rgba; x->ok = 1; x->uses = 1;
+        x->rgba = rgba; x->rgba_shared = (uint8_t)hit; x->ok = 1; x->uses = 1;
         const RdlLoad *ld = covering_load(c, (t->tmem * 8u) & 0xFFF, 0);
         if (ld) {
             uint32_t off = t->tmem * 8u - ld->tmem_lo;

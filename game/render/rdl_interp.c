@@ -583,6 +583,7 @@ int rdl_run_frame(const RdlParams *p, RdlFrame *f)
     c->mem = p->mem; c->f = f;
     c->decode = p->decode_textures;
     c->tex_cache = p->tex_cache;
+    if (c->tex_cache && c->decode) { rdl_tex_cache_hold(c->tex_cache); f->tex_cache_hold = c->tex_cache; }
     c->touch = p->touch_sources;
     c->no_culldl = p->no_culldl;
     c->clip_x = p->clip_x_scale > 1.0f ? p->clip_x_scale : 1.0f;
@@ -883,7 +884,8 @@ int rdl_run_frame(const RdlParams *p, RdlFrame *f)
 void rdl_frame_free(RdlFrame *f)
 {
     if (!f) return;
-    for (uint32_t i = 0; i < f->ntextures; i++) free(f->textures[i].rgba);
+    for (uint32_t i = 0; i < f->ntextures; i++) if (!f->textures[i].rgba_shared) free(f->textures[i].rgba);
+    if (f->tex_cache_hold) rdl_tex_cache_release(f->tex_cache_hold);
     free(f->verts); free(f->draws); free(f->textures); free(f->objects); free(f->obj_calls); free(f->calls);
     free(f->xforms); free(f->vmodel); free(f->vxf);
     memset(f, 0, sizeof *f);
