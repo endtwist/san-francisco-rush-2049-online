@@ -1028,6 +1028,13 @@ int gcb_view_sound_handle_regions(GcbRegion *out, int max)
     return l.n;
 }
 
+int gcb_view_voice_handle_regions(GcbRegion *out, int max)
+{
+    RegionList l = { out, max, 0 };
+    view_voice_handle_regions(region_add, &l);
+    return l.n;
+}
+
 int gcb_view_regions(GcbRegion *out, int max)
 {
     RegionList l = { out, max, 0 };

@@ -21,5 +21,8 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
 /* of those, the sound handles the simulation keeps (the sound driver's node tags, voice handles): the riskiest exclusion, a handle the game might
  * test; rollback_test --scramble-handles puts other values in them before every field to show that no simulation decision reads one */
 void view_sound_handle_regions(void (*add)(void *user, const void *p, size_t n), void *user);
+/* of those, the handles voice_play_3d gives (-1 when every voice entity is taken, which the sound side decides: a reachable value that differs
+ * between peers); rollback_test --scramble-handles unvoiced puts -1 in them */
+void view_voice_handle_regions(void (*add)(void *user, const void *p, size_t n), void *user);
 
 #endif

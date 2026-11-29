@@ -24,7 +24,8 @@
  *   --view-seat  the seat this machine watches (gcb_set_view_seat): two runs on different seats must hash alike (run them without ASLR)
  *   --view-state-out DIR / --view-state-in DIR   the view state before every reference field, written / put in from another run
  *                (view_state_swap: the simulation never reads it)
- *   --scramble-handles random   the sound handles the sim keeps set to random words before every reference field (sound_handles_scramble)
+ *   --scramble-handles random|unvoiced   the sound handles the sim keeps set to random words, or voice_play_3d's to -1, before every
+ *                reference field (sound_handles_scramble)
  *   --dump-dir   with --dump-from F: the hashed bytes after reference fields F .. F+3 to DIR/FIELD.bin (rb_snapshot.h machine_sim_dump; two
  *                runs' dumps compared)
  *   --diagnose   runs the first field twice from the start snapshot (the second time with the view off when RB_DIAG_RESIM is set) and prints
@@ -87,7 +88,7 @@ typedef struct Options {
     long dump_from;
     const char *view_state_out;                   /* --view-state-out DIR: the view state (gcb_view_state_regions) before every reference field */
     const char *view_state_in;                    /* --view-state-in DIR: that state, from another run, put in before every reference field */
-    int scramble_handles;                         /* --scramble-handles random: the sound handles the sim keeps set so before every reference field */
+    int scramble_handles;                         /* --scramble-handles random | unvoiced (sound_handles_scramble) */
     int trace_seat;                               /* --trace-seat S: the seat's car every 60 reference fields (TRACE lines) */
     int direct;                                   /* --direct: the direct start (game/race/match_start.h) instead of the menu presses */
     int mode;                                     /* --mode race|circuit|battle|stunt|obstacle (default: from the venue) */
@@ -388,7 +389,7 @@ static int parse(int argc, char **argv, Options *o)
         else if (!strcmp(a, "--dump-from")) o->dump_from = atol(v);
         else if (!strcmp(a, "--view-state-out")) o->view_state_out = v;
         else if (!strcmp(a, "--view-state-in")) o->view_state_in = v;
-        else if (!strcmp(a, "--scramble-handles")) o->scramble_handles = !strcmp(v, "random") ? 2 : -1;
+        else if (!strcmp(a, "--scramble-handles")) o->scramble_handles = !strcmp(v, "random") ? 2 : !strcmp(v, "unvoiced") ? 3 : -1;
         else if (!strcmp(a, "--mode")) {
             o->mode = !strcmp(v, "circuit") ? GCB_MODE_CIRCUIT : !strcmp(v, "battle") ? GCB_MODE_BATTLE : !strcmp(v, "stunt") ? GCB_MODE_STUNT
                     : !strcmp(v, "obstacle") ? GCB_MODE_OBSTACLE : !strcmp(v, "race") ? GCB_MODE_RACE : -2;
@@ -450,19 +451,21 @@ static void view_state_swap(const Options *o, long field)
 
 /* The stronger check for the sound handles the sim keeps (gcb_view_sound_handle_regions): before every reference field they are set to random
  * words (--scramble-handles random; a generator of this run, outside the sim): handles of no sound, as a peer whose sounds ended or never
- * started would hold. (0 is no legal handle: it names the unused node 0, whose voice is NULL. -1 in every field starts every sound again in
- * every field until the node pool runs out. Neither is a state a peer can be in; the other seat's handles are the swap check's.) The run's sim hashes must equal a plain
+ * started would hold. --scramble-handles unvoiced: the handles voice_play_3d gives (gcb_view_voice_handle_regions) set to -1, the value it
+ * returns when every voice entity is taken, which the sound side decides. (0 is no handle any call returns: a tag is the serial, at least 1,
+ * over the node index (audio/snd_node_alloc.c); only the never used node 0 still has tag 0. snd_play and snd_start_cmd never return -1. The
+ * other seat's handles are the swap check's.) The run's sim hashes must equal a plain
  * run's on the same seat: a simulation decision that read a handle would make them differ. */
 static void sound_handles_scramble(const Options *o, long field)
 {
     GcbRegion *regions = T->view_state_regions;
-    int n = gcb_view_sound_handle_regions(regions, 4096);
+    int n = o->scramble_handles == 3 ? gcb_view_voice_handle_regions(regions, 4096) : gcb_view_sound_handle_regions(regions, 4096);
     if (n > 4096) { fprintf(stderr, "rollback_test: %d handle regions\n", n); exit(1); }
     for (int i = 0; i < n; i++) {
         uint8_t *p = (uint8_t *)regions[i].p;
         for (size_t k = 0; k < regions[i].n; k++) {
             T->scramble_state = T->scramble_state * 6364136223846793005ull + 1442695040888963407ull + (uint64_t)field;
-            p[k] = (uint8_t)(T->scramble_state >> 56);
+            p[k] = o->scramble_handles == 3 ? 0xFF : (uint8_t)(T->scramble_state >> 56);
         }
     }
 }

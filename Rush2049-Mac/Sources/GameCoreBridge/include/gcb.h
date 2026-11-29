@@ -192,6 +192,7 @@ int  gcb_view_regions(GcbRegion *out, int max);
  * with the heap's records, so take it at every hash. */
 int  gcb_view_state_regions(GcbRegion *out, int max);
 int  gcb_view_sound_handle_regions(GcbRegion *out, int max);   /* of those, the sound handles the sim keeps (race/view_state.h) */
+int  gcb_view_voice_handle_regions(GcbRegion *out, int max);   /* of those, voice_play_3d's (-1 when no voice is free) */
 void gcb_view_counts(GcbViewCounts *out);
 
 /* ---- the online match: the game side of the protocol's timeline (gcb_match.c; plans/online.md "Rollback in the game", "Match start") ----

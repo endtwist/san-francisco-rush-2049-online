@@ -183,3 +183,16 @@ void view_sound_handle_regions(void (*add)(void *user, const void *p, size_t n),
     for (i = 0; i < sizeof level_objects / sizeof level_objects[0]; i++)
         add(user, &level_objects[i].handle, sizeof level_objects[i].handle);
 }
+
+void view_voice_handle_regions(void (*add)(void *user, const void *p, size_t n), void *user)
+{
+    unsigned i;
+
+    for (i = 0; i < sizeof car_sound_sets / sizeof car_sound_sets[0]; i++)
+        add(user, &car_sound_sets[i].extra_handle, sizeof car_sound_sets[i].extra_handle);
+    for (i = 0; i < sizeof car_wheel_layers / sizeof car_wheel_layers[0] && i < RACE_SEATS; i++)
+        if (cars[i].kind != 2)   /* a drone's wheel voice (audio/car_sound_update.c: voice_play_3d); a player's is snd_play's */
+            add(user, &car_wheel_layers[i].handle, sizeof car_wheel_layers[i].handle);
+    for (i = 0; i < sizeof level_objects / sizeof level_objects[0]; i++)
+        add(user, &level_objects[i].handle, sizeof level_objects[i].handle);
+}
