@@ -172,6 +172,7 @@ async function playMatch(
   // the same results everywhere; the host reports the end with them at once (the checks below take longer than the lobby's presence TTL;
   // sent again once when the kept-alive socket is gone, as the heartbeats are)
   const results = peers.map((p) => p.game.results());
+  console.log(`NATIVE-RESULTS race=${match.raceNo} over=${overAt >= 0} ${JSON.stringify(results[0])}`);
   expect(results[1]).toEqual(results[0]);
   const report = {
     results: {

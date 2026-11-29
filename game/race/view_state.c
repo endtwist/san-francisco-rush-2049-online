@@ -43,6 +43,9 @@ static const char *const view_roots[] = {
     /* the HUD's animations and icons */
     "battle_hud", "battle_lock", "battle_ovl_hud_marker_state", "health_color",   /* the weapon markers over each car (battle_hud3.c, drawn by a view pass) */
     "hud_coin_icon", "hud_icons", "hud_icon_angle", "battle_status_icon", "battle_team_coin", "battle_weapon_icon", "stunt_icon_ring",
+    "laptime_timer",
+    /* the pulsing text colour: the HUD starts it at its first pulsing text, as the table's one per-frame callback (frontend/text_color_set.c) */
+    "text_pulse", "text_pulse_phase", "text_pulse_started", "frame_callbacks", "frame_callbacks_1_9",   /* the lap-time popup's timers: a split sets one, the popup of the view that shows it runs it down (hud/hud_laptime_popup_anim.c) */
     "wrong_way", "wrong_way_active", "rumble_box", "stunt_bonus_timer", "clock_seconds_left", "hint_next_time", "laptime_color",
     /* the sound driver: what the listener of the view hears */
     "midi_ctrl_channels", "midi_last_note", "synth_voice_table", "synth", "synth_channels", "synth_global_variables", "synth_porta_flags",
@@ -148,7 +151,8 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
     add(user, &models[SCENE_VIEW_FIRST], sizeof models - SCENE_VIEW_FIRST * sizeof models[0]);
     add(user, &scene_view_node_count, sizeof scene_view_node_count);
     add(user, &scene_view_root, sizeof scene_view_root);
-    add(user, &track_state_block.wrong_way_time, sizeof track_state_block.wrong_way_time);   /* the HUD's wrong-way timers, one per view */
+    add(user, &track_state_block.wrong_way_time, sizeof track_state_block.wrong_way_time);
+    add(user, &track_state_block.frame_callback_0, sizeof track_state_block.frame_callback_0);   /* the per-frame callback table's first slot */   /* the HUD's wrong-way timers, one per view */
     for (i = 0; i < sizeof level_objects / sizeof level_objects[0]; i++)   /* an object's sound handle (objects/anim_object_sound_*.c) */
         add(user, &level_objects[i].handle, sizeof level_objects[i].handle);
     for (i = 0; i < RACE_SEATS; i++) {   /* a car's camera: the view that shows it and the camera's mode */
