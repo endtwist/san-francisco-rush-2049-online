@@ -127,10 +127,10 @@ describe('StarTransport over the lobby signalling', () => {
     const gone = transports[0] as unknown as { opts: { signal: SignalChannel } };
     await gone.opts.signal.stop();
     const report = (i: number) =>
-      clients[i].reportHostLost(room.id, { matchId: match.matchId, term: 0, hostSeat: 0, humans: [0, 1, 2, 3, 4] });
+      clients[i].reportHostLost(room.id, { matchId: match.matchId, term: 0, hostSeat: 0, humans: [0, 1, 2, 3, 4], next: 10 * i });
     expect(await report(3)).toMatchObject({ term: 0, hostSeat: 0 });
     expect(await report(2)).toMatchObject({ term: 0, hostSeat: 0 });
-    expect(await report(1)).toMatchObject({ term: 1, hostSeat: 1 });
+    expect(await report(1)).toMatchObject({ term: 1, hostSeat: 1, resumeAt: 30 });
 
     await until(() => terms.length === 4);
     expect(terms.map((t) => t.at).sort()).toEqual([1, 2, 3, 4]);

@@ -14,6 +14,7 @@
 import {
   initialHostTerm,
   reportHostLost as takeHostLostReport,
+  resumePoint,
   type HostTermState,
 } from '../protocol/host-term.js';
 import { buildMigrationOrder, nextSeatAfter } from '../protocol/migration.js';
@@ -683,21 +684,25 @@ export interface HostTermView {
   matchId: string;
   term: number;
   hostSeat: number;
+  /** The term's timeline resumes after the old host's ticks up to here (lib/protocol/host-term.ts HostTermSignal). */
+  resumeAt: number;
 }
 
 /** The running match's host term as the peers see it, or null in the lobby. */
 export function hostTermView(r: Room): HostTermView | null {
   if (r.phase !== 'racing' || !r.match) return null;
   const t = r.hostTerm ?? initialHostTerm(r.match.hostSeat);
-  return { matchId: r.match.matchId, term: t.term, hostSeat: t.hostSeat };
+  return { matchId: r.match.matchId, term: t.term, hostSeat: t.hostSeat, resumeAt: resumePoint(t) };
 }
 
 /**
  * A peer has not heard from its match's host for hostTimeoutMs (POST /api/rooms/:id/host-lost {matchId, term,
- * hostSeat, humans}). When a majority of the other human seats have said so (lib/protocol/host-term.ts) the term moves:
+ * hostSeat, humans, next}). When a majority of the other human seats have said so (lib/protocol/host-term.ts) the term moves:
  * the timeline goes to the first reporter after the old host in the migration order, the room's host with it, and every
- * member's signal mailbox gets the new term ('host'), so the peers re-signal to the new host. The answer is the term
- * as it stands, which is also how a peer on an old term learns the current one.
+ * member's signal mailbox gets the new term ('host'), so the peers re-signal to the new host. The term carries resumeAt,
+ * the newest canonical tick any reporter holds: a later report against the old host that holds more raises it, and the
+ * members get the term again with it. The answer is the term as it stands, which is also how a peer on an old term
+ * learns the current one.
  */
 export async function reportHostLost(
   ctx: Ctx,
@@ -707,8 +712,10 @@ export async function reportHostLost(
 ): Promise<HostTermView> {
   await rateLimit(ctx, 'mutate', s.playerId);
   const { matchId: mid, term, hostSeat, humans } = body;
+  const next = body.next ?? 0;
   if (typeof mid !== 'string' || !Number.isInteger(term) || !Number.isInteger(hostSeat))
     throw bad('bad_report', 'matchId, term and hostSeat are required');
+  if (!Number.isInteger(next) || (next as number) < 0) throw bad('bad_report', 'next must be a tick count');
   if (!Array.isArray(humans) || humans.length > MAX_SEATS || !humans.every((x) => Number.isInteger(x)))
     throw bad('bad_report', 'humans must be a list of seats');
   let moved: HostTermState | null = null;
@@ -721,17 +728,23 @@ export async function reportHostLost(
       throw forbidden('not_in_match', 'you have no seat in this match');
     const res = takeHostLostReport(
       r.hostTerm,
-      { seat, term: term as number, hostSeat: hostSeat as number, humans: humans as number[] },
+      {
+        seat,
+        term: term as number,
+        hostSeat: hostSeat as number,
+        humans: humans as number[],
+        next: next as number,
+      },
       r.match.migrationOrder,
       ctx.now(),
     );
     r.hostTerm = res.state;
+    if (res.changed || res.resumeRaised) moved = res.state;
     if (res.changed) {
-      moved = res.state;
-      const next = r.match.seats.find((x) => x.seat === res.state.hostSeat)?.playerId;
-      if (next && r.members.some((m) => m.playerId === next)) r.hostId = next;
+      const newHost = r.match.seats.find((x) => x.seat === res.state.hostSeat)?.playerId;
+      if (newHost && r.members.some((m) => m.playerId === newHost)) r.hostId = newHost;
     }
-    return { matchId: mid, term: r.hostTerm.term, hostSeat: r.hostTerm.hostSeat };
+    return hostTermView(r)!;
   });
   const changed = moved as HostTermState | null;
   if (room && changed) {
@@ -746,6 +759,7 @@ export async function reportHostLost(
         term: changed.term,
         hostSeat: changed.hostSeat,
         from: last.from,
+        resumeAt: last.resumeAt,
       }),
     );
   }

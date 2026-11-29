@@ -251,7 +251,7 @@ export class LobbyClient {
   /** The match's host has been silent (lib/protocol/host-term.ts): the answer is the host term as it stands. */
   reportHostLost(
     roomId: string,
-    report: { matchId: string; term: number; hostSeat: number; humans: number[] },
+    report: { matchId: string; term: number; hostSeat: number; humans: number[]; next: number },
   ): Promise<HostTermView> {
     return this.request('POST', `/api/rooms/${enc(roomId)}/host-lost`, report);
   }

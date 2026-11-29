@@ -201,6 +201,45 @@ describe('star with the lobby as the host arbiter (the browser setup)', () => {
     expect(seen.size).toBeGreaterThan(10);
   });
 
+  it.each([2049, 5, 808])(
+    'seed %i: the survivor holding the most ticks links to the new host after the gather budget; no canonical tick changes',
+    (seed) => {
+      // seats 2 and 3 re-link 3 s late (the gather budget is 1.5 s); seat 1 misses the host's last ticks before it dies
+      const sim = new MatchSim({
+        seats: 16,
+        seed,
+        seatKinds: kinds,
+        lobby: { lateRelink: { 2: 3000, 3: 3000 } },
+        config: { gatherTimeoutMs: 1500 },
+      });
+      const atKill = new Map<number, number>();
+      sim.at(sim.tickTime(400) - 300, () => sim.partition(1, true));
+      sim.at(sim.tickTime(400), () => {
+        sim.partition(1, false);
+        sim.kill(0);
+        for (const p of sim.livePeers()) atKill.set(p.seat, p.session.log.next);
+      });
+      sim.run(sim.tickTime(1500) + 600);
+      const { live, common, digests } = agreeOnTimeline(sim);
+      expect(live.length).toBe(3);
+      expect(digests.size).toBe(1);
+      const newHost = sim.lobby!.term.hostSeat;
+      // the case this covers: a survivor held more of the old host's timeline than the new host did
+      expect(Math.max(...atKill.values())).toBeGreaterThan(atKill.get(newHost)!);
+      for (const p of live) {
+        // every tick a peer held as canonical when the host died is in the final timeline unchanged
+        const held = atKill.get(p.seat)! - 1;
+        expect(hex64(p.session.log.digest(held)), `seat ${p.seat}`).toBe(
+          hex64(live[0].session.log.digest(held)),
+        );
+        expect(p.session.stats.truncatedTicks, `seat ${p.seat}`).toBe(0);
+      }
+      expect(sim.lobby!.term.history[0].resumeAt).toBeGreaterThanOrEqual(Math.max(...atKill.values()));
+      expect(desyncs(sim)).toEqual([]);
+      checkReplay(sim, common);
+    },
+  );
+
   it('a host that freezes for less than the host timeout keeps the term', () => {
     const sim = star(17);
     sim.at(sim.tickTime(400), () => sim.freeze(0, 400));

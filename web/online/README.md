@@ -72,17 +72,21 @@ The star has no links between peers, so the peers cannot agree among themselves 
 each claimed it and the match split into two timelines). The session runs with `hostArbiter: 'lobby'`
 (`online/lib/protocol/session.ts`, `host-term.ts`):
 
-- a peer that hears nothing from the host for `hostTimeoutMs` (2.5 s in the page, `RUSH_HOST_TIMEOUT_MS`) posts
+- a peer that hears nothing from the host for `hostTimeoutMs` (1.2 s in the page, `RUSH_HOST_TIMEOUT_MS`) posts
   `/api/rooms/:id/host-lost` (notice `host-silent`, repeated while the host stays silent);
 - the lobby moves the term when a majority of the other human seats have reported the same host and term within 3 s. The new
   host is the first reporter after the old host in the match's migration order. The term is the protocol's epoch. Only the
   lobby moves it, so two hosts can never share a term;
 - every member's signal mailbox gets the lobby's `host` message ahead of the new host's offers, and the star re-forms around the
   new host (`StarTransport.setHost`);
-- the new host gathers HELLOs (or INPUTs) for up to `gatherTimeoutMs` (6 s), fetches any canonical ticks a peer holds beyond its
-  own (SYNC_REQ), and resumes the timeline from the newest canonical tick any of them holds. Every tick before that came from the
-  old host, so nobody rolls back a canonical tick. The first tick of the new term carries HOST_CHANGE, plus AI_TAKEOVER for the old
-  host's seat when it did not answer;
+- every report carries the reporter's canonical log length. The term carries `resumeAt`, the longest any reporter holds; a
+  report against the old host that arrives after the change and holds more raises it, and the lobby sends the term again;
+- the new host gathers HELLOs (or INPUTs) for up to `gatherTimeoutMs` (1.5 s). It fetches any canonical ticks a peer holds beyond
+  its own (SYNC_REQ), and it waits for every tick below `resumeAt`, however late the peer holding them re-links (up to 4 x the
+  budget, for a reporter that died meanwhile). Only then does it resume, so no tick the old host made canonical is replaced.
+  `truncatedTicks` in the session's stats counts the canonical ticks a peer ever dropped. The protocol sims check that it stays 0
+  when the survivor with the most ticks re-links after the budget. The first tick of the new term carries HOST_CHANGE, plus
+  AI_TAKEOVER for the old host's seat when it did not answer;
 - a host whose own tab was frozen for longer than `hostTimeoutMs` finalises nothing until the lobby confirms its term (notice
   `host-check`, `GET /api/rooms/:id/match`). If the term has moved, it becomes a peer of the new host, drops the ticks the new host
   does not share, and gets its car back through HUMAN_RETURN.

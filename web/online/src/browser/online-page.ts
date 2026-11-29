@@ -355,7 +355,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         iceServers: ice,
         matchId: request.matchId,
         // the lobby moved the host term: the star has moved already; the session follows
-        onHostTerm: (t) => this.hostTerm(t.hostSeat, t.term, 'lobby signal'),
+        onHostTerm: (t) => this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'lobby signal'),
         onMessage: (from, bytes) => (conditioner ? conditioner.deliver(from, bytes) : deliver(from, bytes)),
         onLinkState: (s, state, reason) => {
           this.log.linkStates[String(s)] = state;
@@ -391,7 +391,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         config: {
           hostArbiter: 'lobby',
           hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 1200),
-          gatherTimeoutMs: Number(settings.RUSH_GATHER_TIMEOUT_MS || 6000),
+          gatherTimeoutMs: Number(settings.RUSH_GATHER_TIMEOUT_MS || 1500),   // late peers catch up after (the new host's ticks win)
           relinkGraceMs: 10000,
         },
       });
@@ -445,7 +445,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           const text = JSON.stringify(n, (_k, v) => (typeof v === 'bigint' ? v.toString(16) : v));
           this.log.notices.push(text);
           if (n.type === 'desync') console.error('[online] DESYNC ' + text);
-          if (n.type === 'host-silent') this.reportHostSilent(n.seat, n.epoch, n.humans);
+          if (n.type === 'host-silent') this.reportHostSilent(n.seat, n.epoch, n.humans, n.next);
           if (n.type === 'host-check') this.checkHostTerm();
           if (n.type === 'host-change') console.log(`[online] host: seat ${n.seat}, term ${n.epoch}, from tick ${n.tick}`);
         }
@@ -501,12 +501,12 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     private lobbyAsk: Promise<void> | null = null;
 
     /** The host has been silent: tell the lobby (one report at a time; the session repeats them while it stays silent). */
-    private reportHostSilent(hostSeat: number, term: number, humans: number[]) {
+    private reportHostSilent(hostSeat: number, term: number, humans: number[], next: number) {
       if (this.lobbyAsk) return;
       console.log(`[online] host seat ${hostSeat} silent (term ${term}): reporting it`);
       this.lobbyAsk = client
-        .reportHostLost(this.request.roomId, { matchId: this.request.matchId, term, hostSeat, humans })
-        .then((t) => this.hostTerm(t.hostSeat, t.term, 'report answer'))
+        .reportHostLost(this.request.roomId, { matchId: this.request.matchId, term, hostSeat, humans, next })
+        .then((t) => this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'report answer'))
         .catch((e: Error) => console.warn(`[online] host-lost report: ${e.message}`))
         .finally(() => (this.lobbyAsk = null));
     }
@@ -520,17 +520,17 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           const t = r.hostTerm;
           if (!t || t.matchId !== this.request.matchId || !this.run) return;
           this.transport?.setHost(t.hostSeat);
-          this.run.net.session.confirmHost(t.hostSeat, t.term, Date.now());
+          this.run.net.session.confirmHost(t.hostSeat, t.term, Date.now(), t.resumeAt);
           this.noteHost(t.hostSeat, t.term, 'host check');
         })
         .catch((e: Error) => console.warn(`[online] host check: ${e.message}`));
     }
 
     /** The lobby's host term (from its answer or its signal): the star around its host, the session on it. */
-    private hostTerm(hostSeat: number, term: number, how: string) {
+    private hostTerm(hostSeat: number, term: number, resumeAt: number, how: string) {
       if (!this.run) return;
       this.transport?.setHost(hostSeat);
-      this.run.net.session.lobbyHost(hostSeat, term, Date.now());
+      this.run.net.session.lobbyHost(hostSeat, term, Date.now(), resumeAt);
       this.noteHost(hostSeat, term, how);
     }
 

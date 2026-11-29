@@ -61,7 +61,7 @@ export type Notice =
   | { type: 'verdict'; tick: number; tally: Tally }
   | { type: 'desync'; tick: number; minority: number[]; self: boolean }
   /** hostArbiter 'lobby': the host has been silent for hostTimeoutMs; report it (repeated while it stays silent). */
-  | { type: 'host-silent'; seat: number; epoch: number; humans: number[] }
+  | { type: 'host-silent'; seat: number; epoch: number; humans: number[]; next: number }
   /** hostArbiter 'lobby': this host was frozen for longer than hostTimeoutMs; ask the lobby whether it still is (confirmHost). */
   | { type: 'host-check'; seat: number; epoch: number };
 
@@ -77,6 +77,8 @@ interface Link {
 
 interface Gather {
   startMs: number;
+  /** 'lobby': the timeline resumes only once the log holds every tick below this (the lobby's resumeAt). */
+  mustReach: number;
   prevEpoch: number;
   hellos: Map<number, number>;
   lastClaimMs: number;
@@ -92,6 +94,8 @@ export interface SessionStats {
   verdicts: number;
   desyncsSelf: number;
   stalls: number;
+  /** Canonical ticks this peer dropped because a new host did not share them (0 when no canonical tick was ever replaced). */
+  truncatedTicks: number;
 }
 
 /** Below this silence the host waits for a seat's input; above it the seat's ticks finalise at the deadline. */
@@ -151,6 +155,7 @@ export class NetSession {
     verdicts: 0,
     desyncsSelf: 0,
     stalls: 0,
+    truncatedTicks: 0,
   };
 
   constructor(opts: { match: MatchInfo; seat: number; now: number; config?: Partial<ProtocolConfig> }) {
@@ -278,13 +283,19 @@ export class NetSession {
    * hostArbiter 'lobby': the lobby's host term (lib/protocol/host-term.ts), from its answer to a report or from its
    * signal to every member. `seat` owns the timeline from term `epoch` on. A term this session already has or has passed
    * changes nothing. When `seat` is this one, it gathers the other peers' state and resumes the timeline from the
-   * newest canonical tick any of them holds; otherwise it follows the new host.
+   * newest canonical tick any of them holds, and never before `resumeAt` (the newest any reporter told the lobby it
+   * holds; the same term again with a higher resumeAt raises it while gathering); otherwise it follows the new host.
    */
-  lobbyHost(seat: number, epoch: number, now: number): void {
+  lobbyHost(seat: number, epoch: number, now: number, resumeAt = 0): void {
+    if (epoch === this.epoch && seat === this.seat && this.gather) {
+      this.gather.mustReach = Math.max(this.gather.mustReach, resumeAt);
+      return;
+    }
     if (epoch < this.epoch || (epoch === this.epoch && seat === this.hostSeat)) return;
     if (seat === this.seat) {
       if (this.role !== 'peer') this.demote();
       this.startGathering(now, epoch);
+      if (this.gather) this.gather.mustReach = resumeAt;
       return;
     }
     this.acceptHost(seat, epoch, now);
@@ -293,9 +304,9 @@ export class NetSession {
   }
 
   /** hostArbiter 'lobby': the lobby's answer to a 'host-check'. */
-  confirmHost(seat: number, epoch: number, now: number): void {
+  confirmHost(seat: number, epoch: number, now: number, resumeAt = 0): void {
     if (epoch > this.epoch || seat !== this.hostSeat) {
-      this.lobbyHost(seat, epoch, now);
+      this.lobbyHost(seat, epoch, now, resumeAt);
       return;
     }
     if (this.hostCheckSince !== null) this.resumeAfterCheck(now);
@@ -463,7 +474,13 @@ export class NetSession {
         if (now >= this.graceUntil && now - this.lastSilentNoticeMs >= this.cfg.hostTimeoutMs) {
           this.lastSilentNoticeMs = now;
           const humans = this.humanSeats(this.log.kindsAfter(this.log.last));
-          this.notices.push({ type: 'host-silent', seat: this.hostSeat, epoch: this.epoch, humans });
+          this.notices.push({
+            type: 'host-silent',
+            seat: this.hostSeat,
+            epoch: this.epoch,
+            humans,
+            next: this.log.next,
+          });
         }
       } else {
         this.migrate(now);
@@ -572,13 +589,17 @@ export class NetSession {
         maxNext = n;
         maxSeat = s;
       }
-    if (maxNext > this.log.next && now - g.startMs < 3 * this.cfg.gatherTimeoutMs) {
+    // a peer holds more of the old host's timeline: fetch it. Below the lobby's resume point the gather waits for it however
+    // long it takes (up to a hard cap: a reporter that died meanwhile); above it, as long as the gather budget allows
+    const below = this.log.next < g.mustReach && now - g.startMs < 4 * this.cfg.gatherTimeoutMs;
+    if (maxNext > this.log.next && (below || now - g.startMs < 3 * this.cfg.gatherTimeoutMs)) {
       if (now - g.lastSyncReqMs >= this.cfg.retransmitMs) {
         g.lastSyncReqMs = now;
         this.send(maxSeat, { t: MSG_SYNC_REQ, epoch: this.epoch, from: this.log.next, to: maxNext - 1 });
       }
       return;
     }
+    if (below) return; // the reporter that holds those ticks has not answered yet
     this.becomeHost(now);
   }
 
@@ -638,6 +659,7 @@ export class NetSession {
     this.failedHosts.add(this.hostSeat);
     this.gather = {
       startMs: now,
+      mustReach: 0,
       prevEpoch: this.epoch,
       hellos: new Map([[this.seat, this.log.next]]),
       lastClaimMs: -Infinity,
@@ -712,8 +734,10 @@ export class NetSession {
     const last = this.log.last;
     if (base <= last && (this.log.epochAt(last) ?? epoch) < epoch) {
       // We hold ticks from a timeline this host does not share (we were on the other side of a split).
+      const before = this.log.next;
       const cut = this.log.truncateOlder(base, epoch);
       if (cut >= 0) {
+        this.stats.truncatedTicks += before - cut;
         if (cut <= this.predictor.simTick) this.setRollback(cut);
         // the hashes of the dropped ticks were of a timeline that is gone: report them again once re-simulated
         for (const t of [...this.myHashes.keys()]) if (t >= cut) this.myHashes.delete(t);

@@ -23,6 +23,11 @@ export interface HostTermSignal {
   hostSeat: number;
   /** The seat that lost the host role. */
   from: number;
+  /**
+   * The newest canonical tick + 1 any reporter holds (their log.next): the new host takes the timeline up to there from the
+   * peers before it finalises a tick of its own, so no tick the old host made canonical is ever replaced.
+   */
+  resumeAt: number;
 }
 
 /** A report counts for this long; peers repeat theirs every hostTimeoutMs while the host stays silent. */
@@ -32,10 +37,10 @@ export interface HostTermState {
   /** The protocol's host epoch: 0 at the match start, +1 at every host change. */
   term: number;
   hostSeat: number;
-  /** Reports against the current host at the current term (seat, lobby time). */
-  reports: { seat: number; at: number }[];
-  /** Every host change so far: the term it started and the seat it went to. */
-  history: { term: number; hostSeat: number; from: number }[];
+  /** Reports against the current host at the current term (seat, lobby time, the reporter's log.next). */
+  reports: { seat: number; at: number; next: number }[];
+  /** Every host change so far: the term it started, the seat it went to, and where its timeline resumes. */
+  history: { term: number; hostSeat: number; from: number; resumeAt: number }[];
 }
 
 export interface HostLostReport {
@@ -46,10 +51,18 @@ export interface HostLostReport {
   hostSeat: number;
   /** The seats that are human at the reporter's last canonical tick. */
   humans: readonly number[];
+  /** The reporter's last canonical tick + 1. */
+  next: number;
 }
 
 export function initialHostTerm(hostSeat: number): HostTermState {
   return { term: 0, hostSeat, reports: [], history: [] };
+}
+
+/** Where the current term's timeline resumes (0 at the match start). */
+export function resumePoint(state: HostTermState): number {
+  const last = state.history[state.history.length - 1];
+  return last && last.term === state.term ? last.resumeAt : 0;
 }
 
 /** The reports' quorum: a majority of the human seats other than the host. */
@@ -83,26 +96,43 @@ export function reportHostLost(
   report: HostLostReport,
   migrationOrder: readonly number[],
   now: number,
-): { state: HostTermState; changed: boolean } {
+): { state: HostTermState; changed: boolean; resumeRaised: boolean } {
+  const last = state.history[state.history.length - 1];
+  if (
+    last &&
+    report.term === last.term - 1 &&
+    report.hostSeat === last.from &&
+    report.term === state.term - 1
+  ) {
+    // a report against the host just replaced, from a peer that holds more of its timeline than the reporters did: the new
+    // host must take that too before it resumes (the caller signals the raised resume point)
+    if (report.next > last.resumeAt) {
+      const history = [...state.history.slice(0, -1), { ...last, resumeAt: report.next }];
+      return { state: { ...state, history }, changed: false, resumeRaised: true };
+    }
+    return { state, changed: false, resumeRaised: false };
+  }
   if (report.term !== state.term || report.hostSeat !== state.hostSeat || report.seat === state.hostSeat)
-    return { state, changed: false };
+    return { state, changed: false, resumeRaised: false };
   const reports = state.reports.filter((r) => r.seat !== report.seat && now - r.at < REPORT_TTL_MS);
-  reports.push({ seat: report.seat, at: now });
+  reports.push({ seat: report.seat, at: now, next: report.next });
   const humans = new Set(report.humans);
   humans.add(report.seat);
   const reporters = new Set(reports.map((r) => r.seat).filter((s) => humans.has(s)));
   if (reporters.size < reportQuorum([...humans], state.hostSeat))
-    return { state: { ...state, reports }, changed: false };
+    return { state: { ...state, reports }, changed: false, resumeRaised: false };
   const next = successorAmong(migrationOrder, state.hostSeat, reporters);
-  if (next === null) return { state: { ...state, reports }, changed: false };
+  if (next === null) return { state: { ...state, reports }, changed: false, resumeRaised: false };
   const term = state.term + 1;
+  const resumeAt = Math.max(...reports.map((r) => r.next));
   return {
     state: {
       term,
       hostSeat: next,
       reports: [],
-      history: [...state.history, { term, hostSeat: next, from: state.hostSeat }],
+      history: [...state.history, { term, hostSeat: next, from: state.hostSeat, resumeAt }],
     },
     changed: true,
+    resumeRaised: false,
   };
 }

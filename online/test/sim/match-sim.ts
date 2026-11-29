@@ -8,6 +8,7 @@ import {
   buildMigrationOrder,
   initialHostTerm,
   reportHostLost,
+  resumePoint,
   type HostTermState,
   type MatchInfo,
   type Notice,
@@ -59,7 +60,7 @@ export interface SimOptions<G extends SimGame = FakeGame> {
    * (lib/protocol/host-term.ts). The lobby answers reports and checks after `lobbyMs`; after a host change the star's
    * links to the new host come up `relinkMs` after the lobby's signal.
    */
-  lobby?: { lobbyMs?: number; relinkMs?: number };
+  lobby?: { lobbyMs?: number; relinkMs?: number; lateRelink?: Record<number, number> };
 }
 
 /** The lobby of a simulated star match: the host term, and when the star's links go to its host. */
@@ -69,6 +70,10 @@ export interface SimLobby {
   starHost: number | null;
   lobbyMs: number;
   relinkMs: number;
+  /** Extra time a seat's link to a new host takes to come up (a slow re-signal). */
+  lateRelink: Record<number, number>;
+  /** When each seat's link to the star's host is up (sim time). */
+  linkUpAt: Map<number, number>;
   reports: number;
 }
 
@@ -104,11 +109,16 @@ export class MatchSim<G extends SimGame = FakeGame> {
         starHost: this.match.hostSeat,
         lobbyMs: opts.lobby.lobbyMs ?? 60,
         relinkMs: opts.lobby.relinkMs ?? 1500,
+        lateRelink: opts.lobby.lateRelink ?? {},
+        linkUpAt: new Map(),
         reports: 0,
       };
       this.lobby = lobby;
-      this.net.linkAllowed = (from, to) =>
-        lobby.starHost !== null && (from === lobby.starHost || to === lobby.starHost);
+      this.net.linkAllowed = (from, to, now) => {
+        const h = lobby.starHost;
+        if (h === null || (from !== h && to !== h)) return false;
+        return now >= (lobby.linkUpAt.get(from === h ? to : from) ?? 0);
+      };
       opts = { ...opts, config: { hostArbiter: 'lobby', gatherTimeoutMs: 4000, ...opts.config } };
     }
     this.frameMs = opts.frameMs ?? 4;
@@ -197,18 +207,20 @@ export class MatchSim<G extends SimGame = FakeGame> {
         lobby.reports++;
         const r = reportHostLost(
           lobby.term,
-          { seat: p.seat, term: n.epoch, hostSeat: n.seat, humans: n.humans },
+          { seat: p.seat, term: n.epoch, hostSeat: n.seat, humans: n.humans, next: n.next },
           this.match.migrationOrder,
           this.now,
         );
         lobby.term = r.state;
         if (r.changed) this.hostChanged();
+        else if (r.resumeRaised) this.signalTerm();
       }
       const { term, hostSeat } = lobby.term;
+      const resumeAt = resumePoint(lobby.term);
       this.at(this.now + lobby.lobbyMs, () => {
         if (!p.alive) return;
-        if (n.type === 'host-check') p.session.confirmHost(hostSeat, term, this.now + p.skew);
-        else p.session.lobbyHost(hostSeat, term, this.now + p.skew);
+        if (n.type === 'host-check') p.session.confirmHost(hostSeat, term, this.now + p.skew, resumeAt);
+        else p.session.lobbyHost(hostSeat, term, this.now + p.skew, resumeAt);
       });
     });
   }
@@ -218,12 +230,22 @@ export class MatchSim<G extends SimGame = FakeGame> {
     const lobby = this.lobby!;
     const { term, hostSeat } = lobby.term;
     lobby.starHost = null;
-    this.at(this.now + lobby.lobbyMs, () => {
-      for (const q of this.livePeers())
-        if (!this.frozenUntil.has(q.seat)) q.session.lobbyHost(hostSeat, term, this.now + q.skew);
-    });
+    this.signalTerm();
+    for (const q of this.livePeers())
+      lobby.linkUpAt.set(q.seat, this.now + lobby.relinkMs + (lobby.lateRelink[q.seat] ?? 0));
     this.at(this.now + lobby.relinkMs, () => {
       if (lobby.term.term === term) lobby.starHost = hostSeat;
+    });
+  }
+
+  /** The lobby's 'host' message to every member (the term, its host and its resume point), lobbyMs later. */
+  private signalTerm() {
+    const lobby = this.lobby!;
+    const { term, hostSeat } = lobby.term;
+    const resumeAt = resumePoint(lobby.term);
+    this.at(this.now + lobby.lobbyMs, () => {
+      for (const q of this.livePeers())
+        if (!this.frozenUntil.has(q.seat)) q.session.lobbyHost(hostSeat, term, this.now + q.skew, resumeAt);
     });
   }
 
@@ -235,7 +257,8 @@ export class MatchSim<G extends SimGame = FakeGame> {
     if (this.lobby) {
       this.at(this.now + ms + 1, () => {
         const q = this.peers[seat];
-        if (q.alive) q.session.lobbyHost(this.lobby!.term.hostSeat, this.lobby!.term.term, this.now + q.skew);
+        const t = this.lobby!.term;
+        if (q.alive) q.session.lobbyHost(t.hostSeat, t.term, this.now + q.skew, resumePoint(t));
       });
     }
   }

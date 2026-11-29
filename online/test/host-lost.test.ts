@@ -41,20 +41,21 @@ describe('host lost during a race', () => {
       matchId,
       term: 0,
       hostSeat: 0,
+      resumeAt: 0,
     });
 
     const report = (p: Player, term = 0, hostSeat = 0) =>
-      p.ok('POST', `/api/rooms/${id}/host-lost`, { matchId, term, hostSeat, humans });
+      p.ok('POST', `/api/rooms/${id}/host-lost`, { matchId, term, hostSeat, humans, next: 100 });
     // 4 others: the quorum is 3. Seats 4 and 2 report first: not yet
-    expect(await report(rest[3])).toEqual({ matchId, term: 0, hostSeat: 0 });
-    expect(await report(rest[1])).toEqual({ matchId, term: 0, hostSeat: 0 });
+    expect(await report(rest[3])).toEqual({ matchId, term: 0, hostSeat: 0, resumeAt: 0 });
+    expect(await report(rest[1])).toEqual({ matchId, term: 0, hostSeat: 0, resumeAt: 0 });
     // the host cannot vote itself out, and a report on another term counts for nothing
-    expect(await report(host)).toEqual({ matchId, term: 0, hostSeat: 0 });
-    expect(await report(rest[2], 3)).toEqual({ matchId, term: 0, hostSeat: 0 });
+    expect(await report(host)).toEqual({ matchId, term: 0, hostSeat: 0, resumeAt: 0 });
+    expect(await report(rest[2], 3)).toEqual({ matchId, term: 0, hostSeat: 0, resumeAt: 0 });
     // seat 3 makes it three: the first reporter after seat 0 in the order (seat 1 never reported) is seat 2
-    expect(await report(rest[2])).toEqual({ matchId, term: 1, hostSeat: 2 });
+    expect(await report(rest[2])).toEqual({ matchId, term: 1, hostSeat: 2, resumeAt: 100 });
     // a late report against the old host learns the new term
-    expect(await report(rest[0])).toEqual({ matchId, term: 1, hostSeat: 2 });
+    expect(await report(rest[0])).toEqual({ matchId, term: 1, hostSeat: 2, resumeAt: 100 });
 
     const { room: after } = await host.ok('GET', `/api/rooms/${id}`);
     expect(after.hostId).toBe(rest[1].playerId);
@@ -63,7 +64,7 @@ describe('host lost during a race', () => {
       const hostMsgs = messages.filter((m: any) => m.kind === 'host');
       expect(hostMsgs).toHaveLength(1);
       expect(hostMsgs[0].from).toBe('lobby');
-      expect(JSON.parse(hostMsgs[0].data)).toEqual({ matchId, term: 1, hostSeat: 2, from: 0 });
+      expect(JSON.parse(hostMsgs[0].data)).toEqual({ matchId, term: 1, hostSeat: 2, from: 0, resumeAt: 100 });
     }
     // a member cannot send the lobby's own kind
     const forged = await rest[0].call('POST', '/api/signal', {
