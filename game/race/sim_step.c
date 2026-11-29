@@ -77,6 +77,7 @@ void race_sim_step(void)
         return;
     if (running == 0)
         return;
+    race_seat_drones_update();   /* the host's mid-race takeovers and returns (race_seats.h), before anything of this step reads the cars */
 
     /* clock */
     ticks = framecount + 1;
@@ -116,6 +117,9 @@ void race_sim_step(void)
         const PlayerRec *player = &ARRAY_AT(players, p);
         Car *car = &ARRAY_AT(cars, player->car_slot);
         s32 again = 0;
+
+        if (race_seat_drone_driven(player->car_slot))
+            continue;   /* the AI drives this seat's car now: the round robin below steps it (race_seats.h) */
 
         for (;;) {
             s32 mode = game_mode;

@@ -3,14 +3,13 @@
  * pilot's) and when the host's snapshots are taken. Every game rule still runs in the game. */
 #include "gcb.h"
 #include "native/app.h"
+#include "race/race_seats.h"   /* race_seat_drone_request: the game's own drone AI takes a seat's car */
 
 #include <stdlib.h>
 #include <string.h>
 
 enum { SEAT_HUMAN = 0, SEAT_DRONE = 1, SEAT_PARKED = 2 };
 #define HASHES_KEPT 64
-#define DRONE_LOOKAHEAD 12            /* road points ahead the drone pilot steers at (the RUSH_AUTOPILOT value) */
-#define PAD_A 0x8000u
 
 /* simulation state: what the timeline's events did, restored with every snapshot */
 static uint8_t g_seat_mode[GCB_MATCH_SEATS];
@@ -69,17 +68,6 @@ int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, con
 long gcb_match_simulated_tick(void) { return g_simulated; }
 long gcb_match_start_field(void) { return g_host.start_field; }
 
-static void apply_event(const GcbTimelineEvent *e)
-{
-    if (e->seat < 0 || e->seat >= GCB_MATCH_SEATS) return;
-    switch (e->type) {
-    case GCB_EV_AI_TAKEOVER: g_seat_mode[e->seat] = SEAT_DRONE; break;
-    case GCB_EV_PARK: g_seat_mode[e->seat] = SEAT_PARKED; break;
-    case GCB_EV_HUMAN_RETURN: g_seat_mode[e->seat] = SEAT_HUMAN; break;
-    default: break;   /* GCB_EV_HOST_CHANGE: who sends the timeline, nothing in the game */
-    }
-}
-
 /* the controller port of seat s (GcbMatchConfig.seat_port; all 0: seat s on port s); -1: the seat has none */
 static int seat_port_of(int seat)
 {
@@ -89,16 +77,32 @@ static int seat_port_of(int seat)
     return g_host.config.seat_port[seat] - 1;
 }
 
+/* the drone AI exists in races only (references/ai-drivers.md: battle and stunt have no AI cars): there a taken-over seat parks */
+static int mode_has_drones(void) { return g_host.config.mode == GCB_MODE_RACE || g_host.config.mode == GCB_MODE_CIRCUIT; }
+
+static void seat_mode_set(int seat, int mode)
+{
+    int port = seat_port_of(seat);
+    g_seat_mode[seat] = (uint8_t)mode;
+    if (port >= 0) race_seat_drone_request(gcb_player_car_of(port), mode == SEAT_DRONE);   /* the game makes the change at its next sim step */
+}
+
+static void apply_event(const GcbTimelineEvent *e)
+{
+    if (e->seat < 0 || e->seat >= GCB_MATCH_SEATS) return;
+    switch (e->type) {
+    case GCB_EV_AI_TAKEOVER: seat_mode_set(e->seat, mode_has_drones() ? SEAT_DRONE : SEAT_PARKED); break;
+    case GCB_EV_PARK: seat_mode_set(e->seat, SEAT_PARKED); break;
+    case GCB_EV_HUMAN_RETURN: seat_mode_set(e->seat, SEAT_HUMAN); break;
+    default: break;   /* GCB_EV_HOST_CHANGE: who sends the timeline, nothing in the game */
+    }
+}
+
 static void seat_pad(int seat, int port, uint32_t packed)
 {
     uint16_t buttons = (uint16_t)((packed >> 16) & 0xFFFFu);
     int8_t x = (int8_t)((packed >> 8) & 0xFFu), y = (int8_t)(packed & 0xFFu);
-    if (g_seat_mode[seat] == SEAT_PARKED) { buttons = 0; x = 0; y = 0; }
-    else if (g_seat_mode[seat] == SEAT_DRONE) {
-        buttons = PAD_A;
-        x = gcb_autopilot_stick_car(gcb_player_car_of(port), DRONE_LOOKAHEAD);
-        y = 0;
-    }
+    if (g_seat_mode[seat] != SEAT_HUMAN) { buttons = 0; x = 0; y = 0; }   /* parked, or the game's drone AI drives the car */
     gcb_set_pad(port, buttons, x, y);
 }
 

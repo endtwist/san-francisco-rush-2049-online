@@ -24,6 +24,8 @@ typedef struct SeatMatch {
     s32 humans;
     s32 local;
     s32 autopilot;   /* the last `autopilot` humans' cars are driven by the game's AI (a seat taken over: a dropped player, the runner's check) */
+    u32 drone_request;   /* the human cars (bit = car slot) the host wants driven by the game's AI from the next sim step (race_seat_drone_request) */
+    u32 drone_cars;      /* the human cars the game's AI drives now (race_seat_drones_update) */
 } SeatMatch;
 
 extern SeatMatch seat_match;
@@ -36,6 +38,17 @@ s32 race_car_slots(void);
 /* the car of human slot `slot` is driven by the game's AI (seat_match.autopilot): its slot is a drone's (kind 0: the AI round-robin drives
  * it), at a human's start place, and it finishes as a human (race.c: the race ends when every human seat has finished) */
 int race_seat_autopilot(s32 slot);
+/* Mid-race takeover (NEW, plans/online.md "Drops, reconnects and late joins"): the host asks for the car of a human seat to be driven by the game's
+ * own drone AI (on = 1, a dropped player) or given back (on = 0, the player returned). The change is made by the game at the start of its next
+ * sim step (race_seat_drones_update, race_sim_step), so it lands at the same point of the frame on every peer, and the state it changes is
+ * game state (it rolls back with the rest). A taken-over car stays a human seat's car (Car.kind 2, its slot kind 6, its player record and
+ * pl_input: the sounds, views and HUD of a human's car go on as before) and is driven as a drone: s7CA set (the drone flag the path search, the
+ * catch-up and the physics read), in rr_list and ai_list with one more AI car in the schedule row (the round robin steps it), its navigation
+ * record put on the path at the point nearest to the car, and update_model runs ai_drive for it (race_seat_drone_driven). It finishes as a
+ * human (race_seat_autopilot). The return reverses each of those, and the car keeps its place on the road. */
+void race_seat_drone_request(s32 car, int on);
+void race_seat_drones_update(void);
+int race_seat_drone_driven(s32 car);   /* the car is a human seat's car the AI drives now (the sim step skips it in the players' loop) */
 /* a match's human count (seat_match.humans) into the sim before the slots are assigned: num_humans = the match's humans, the player records of
  * the remote humans (past the menu's players) copied from the last local one with their own port and car slot (a remote player's pad is
  * its seat port, boot.h) */

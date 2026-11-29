@@ -135,7 +135,7 @@ void pp_update_model(s32 index)
             ARRAY_AT(paks, pl->port).request = 0;
         race_car_snapshot(i, f32_bits(car->clock));
     } else if (car->selected != 0) {
-        if (pl != NULL) {
+        if (pl != NULL && !race_seat_drone_driven(i)) {   /* a human seat the AI drives now runs the drone's step (race_seats.h) */
             sym(car);
             if ((gstate & 4194304) && (game_mode != 2 || net_slot_free(car->slot)))
                 player_level_set(car, rec, pl);

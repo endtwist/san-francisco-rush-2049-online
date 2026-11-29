@@ -27,17 +27,20 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
     switch (m->mode) {
     case ONLINE_MODE_RACE:
         if (m->track < 0 || m->track > 5 || humans > 2) return -1;   /* more than two humans: the 16-seat match start (lane seats16) */
+        out->mode = GCB_MODE_RACE;
         out->venue = m->track;
         out->players = humans;
         break;
     case ONLINE_MODE_BATTLE:
         if (m->track < 0 || m->track > 7 || humans != 2) return -1;
+        out->mode = GCB_MODE_BATTLE;
         out->venue = 6 + m->track;
         out->players = 2;
         out->laps = 0;
         break;
     case ONLINE_MODE_STUNT:
         if (m->track < 0 || m->track > 3 || humans != 1) return -1;
+        out->mode = GCB_MODE_STUNT;
         out->venue = 14 + m->track;
         out->players = 1;
         out->laps = 0;

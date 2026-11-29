@@ -196,8 +196,10 @@ void gcb_view_counts(GcbViewCounts *out);
  * A packed input is the protocol's PackedInput: buttons * 65536 + (x & 255) * 256 + (y & 255); the low 16 button bits are the N64
  * controller word (A 0x8000, B 0x4000, Z 0x2000, START 0x1000, D-pad 0x0800..0x0100, L 0x0020, R 0x0010, C 0x0008..0x0001).
  * Seat s plays on controller port s.
- * Events: AI_TAKEOVER (1) the bridge's drone pilot drives the seat (gas held, gcb_autopilot_stick_car steering) until HUMAN_RETURN (2);
- * PARK (3) the seat's pad is neutral until HUMAN_RETURN; HOST_CHANGE (4) changes nothing in the game. */
+ * Events: AI_TAKEOVER (1) in a race or circuit the game's own drone AI drives the seat's car (race_seat_drone_request, game/race/race_seats.h:
+ * ai_list, the schedule row, the path search; made by the game at its next sim step, and rolled back with the state) until HUMAN_RETURN (2);
+ * in battle, stunt and obstacle, which have no AI, it parks the seat. PARK (3) the seat's pad is neutral until HUMAN_RETURN (a seat the AI
+ * drove is given back first). HOST_CHANGE (4) changes nothing in the game. */
 #define GCB_MATCH_SEATS 16
 enum { GCB_EV_AI_TAKEOVER = 1, GCB_EV_HUMAN_RETURN = 2, GCB_EV_PARK = 3, GCB_EV_HOST_CHANGE = 4 };
 typedef struct { int32_t type, seat; } GcbTimelineEvent;
@@ -215,7 +217,9 @@ typedef struct {
     int  (*restore)(void *user, long tick);   /* back to the state after `tick`; 0 when it was kept */
     uint64_t (*hash)(void *user);             /* the sim hash of the live state */
 } GcbSnapshotOps;
+enum { GCB_MODE_RACE = 0, GCB_MODE_CIRCUIT = 1, GCB_MODE_BATTLE = 2, GCB_MODE_STUNT = 3, GCB_MODE_OBSTACLE = 4 };
 typedef struct {
+    int32_t mode;                             /* GCB_MODE_*: a taken-over seat is the game's drone in a race or circuit, parked elsewhere */
     int32_t venue, car, players;              /* gcb_boot_quickstart_players */
     uint32_t seed;                            /* MatchRequest.seed */
     int32_t start_after;                      /* fields after the quick start's last press before tick 0 (60) */

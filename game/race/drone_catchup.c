@@ -269,6 +269,7 @@ void race_drone_catchup(void)
     }
     for (i = 0; i < n; i++) {
         index = CAR(i).slot;
-        if (CAR(index).s7CA) steer(f, index, n, nhum);
+        if (CAR(index).s7CA && !race_seat_drone_driven(index))   /* a human seat's car the AI drives (race_seats.h) gets no catch-up */
+            steer(f, index, n, nhum);
     }
 }
