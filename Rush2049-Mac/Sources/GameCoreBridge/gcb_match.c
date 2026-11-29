@@ -4,6 +4,7 @@
 #include "gcb.h"
 #include "native/app.h"
 #include "race/race_seats.h"   /* race_seat_drone_request: the game's own drone AI takes a seat's car */
+#include "race/match_start.h"  /* the direct start */
 
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +37,48 @@ static long boot_field(void)
     return (long)info.field;
 }
 
+#define STATE_RACE_FIRST_FRAME 0x00200000u   /* the game states of a race that has begun: its first frame, racing */
+#define STATE_RACING 0x00400000u
+#define STATE_RACE_OVER 0x02800000u          /* the states after a race (references/race-rules.md) */
+
+static int game_mode_of(int mode)
+{
+    switch (mode) {
+    case GCB_MODE_CIRCUIT: return MATCH_GAME_CIRCUIT;
+    case GCB_MODE_BATTLE: return MATCH_GAME_BATTLE;
+    case GCB_MODE_STUNT: return MATCH_GAME_STUNT;
+    case GCB_MODE_OBSTACLE: return MATCH_GAME_OBSTACLE;
+    default: return MATCH_GAME_RACE;
+    }
+}
+
+/* the game's match start (match_start.h) from the config, before the boot */
+static void direct_start_set(const GcbMatchConfig *c)
+{
+    memset(&match_start, 0, sizeof match_start);
+    match_start.game_mode = game_mode_of(c->mode);
+    match_start.venue = c->venue;
+    match_start.circuit = c->circuit;
+    match_start.humans = c->humans > 0 ? c->humans : (c->players > 0 ? c->players : 1);
+    match_start.cars = c->cars > 0 ? c->cars : match_start.humans;
+    match_start.local_views = c->local_views;
+    match_start.laps = c->laps;
+    match_start.ai_level = c->ai_level;
+    match_start.catch_up = c->catch_up;
+    match_start.backward = c->backward;
+    match_start.mirror = c->mirror;
+    match_start.battle_win = c->battle_win;
+    match_start.points = c->points;
+    match_start.minutes = c->minutes;
+    match_start.seed = c->seed;
+    for (int s = 0; s < GCB_MATCH_SEATS && s < RACE_SEATS; s++) {
+        match_start.seat[s].car = c->seat_car[s].car;
+        match_start.seat[s].paint = c->seat_car[s].paint;
+        match_start.seat[s].team = c->seat_car[s].team;
+    }
+    match_start.valid = 1;
+}
+
 int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops)
 {
     if (g_host.active || !config || !ops || !ops->save || !ops->restore || !ops->hash) return -1;
@@ -46,14 +89,20 @@ int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, con
     if (g_host.config.hash_interval <= 0) g_host.config.hash_interval = 30;
     for (int port = 0; port < 4; port++) gcb_pak_set(port, 0, NULL);   /* no accessory: nothing of a local Controller Pak enters the match */
     if (gcb_resources_init(resources_dir) < 0) return -1;
-    if (config->cars > 0) gcb_set_seat_match(config->cars, config->humans, config->local_views);
-    gcb_boot_quickstart_players(config->venue, config->car, config->players);
-    gcb_set_match_seed(config->seed);
-    gcb_set_match_laps(config->laps);
+    if (config->direct) {
+        direct_start_set(config);
+    } else {
+        if (config->cars > 0) gcb_set_seat_match(config->cars, config->humans, config->local_views);
+        gcb_boot_quickstart_players(config->venue, config->car, config->players);
+        gcb_set_match_seed(config->seed);
+        gcb_set_match_laps(config->laps);
+    }
     if (gcb_boot_start(resources_dir) != 0) return -1;
-    while (gcb_boot_quickstart_end_field() < 0 || boot_field() < gcb_boot_quickstart_end_field() + g_host.config.start_after) {
+    long race_field = -1;   /* tick 0 is start_after fields after the race's first frame, in both starts */
+    while (race_field < 0 || boot_field() < race_field + g_host.config.start_after) {
         gcb_boot_tick();
-        if (boot_field() > 6000) return -1;   /* the quick start never reached its race */
+        if (race_field < 0 && (gcb_game_state() == STATE_RACE_FIRST_FRAME || gcb_game_state() == STATE_RACING)) race_field = boot_field();
+        if (boot_field() > 6000) return -1;   /* the race never began */
     }
     memset(g_seat_mode, SEAT_HUMAN, sizeof g_seat_mode);
     g_simulated = -1;
@@ -165,5 +214,6 @@ int gcb_match_over(void)
         humans++;
         done += c.finished != 0;
     }
-    return humans > 0 && done == humans;
+    if (humans > 0 && done == humans) return 1;
+    return (gcb_game_state() & STATE_RACE_OVER) != 0;   /* a battle's or stunt's end (points, time) leaves the racing state */
 }

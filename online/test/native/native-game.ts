@@ -22,6 +22,7 @@ export interface NativePlace {
   seat: number;
   kind: number;
   timeMs: number;
+  score: number;
 }
 
 export class NativeGame implements SimGame {
@@ -104,8 +105,8 @@ export class NativeGame implements SimGame {
   results(): { over: boolean; places: NativePlace[] } {
     const parts = this.call('results').split(' ');
     const places = parts.slice(3).map((p) => {
-      const [seat, kind, timeMs] = p.split(':').map(Number);
-      return { seat, kind, timeMs };
+      const [seat, kind, timeMs, score] = p.split(':').map(Number);
+      return { seat, kind, timeMs, score };
     });
     return { over: parts[2] === 'over=1', places };
   }

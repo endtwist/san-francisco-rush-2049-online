@@ -1,11 +1,11 @@
 /* tools/rollback/net_game.c — one peer's game for the protocol tests (online/test/native-rollback.test.ts): the native game, driven
  * tick by tick over two FIFOs by a NetSession in Node, with the calls the web host makes on the Wasm module.
  *
- *   net_game RESOURCES IN_FIFO OUT_FIFO [--mode race|battle|stunt] [--track T] [--laps L] [--seed S] [--race-no N]
- *            [--seats KIND:CAR:NAME,...] [--start-after N] [--hash-interval K]
+ *   net_game RESOURCES IN_FIFO OUT_FIFO [--mode race|circuit|battle|stunt] [--track T] [--laps L] [--seed S] [--race-no N]
+ *            [--teams 0|1] [--points P] [--minutes M] [--seats KIND:CAR:NAME[:COLOUR],...] [--start-after N] [--hash-interval K]
  *
  * The match request (the lobby's, as the ONLINE screens' OnlineMatch) becomes the match start through gcb_match_config_from_online:
- * power-on, no Controller Pak, the quick start for the venue and the human seats, the host's seed and laps;
+ * power-on, no Controller Pak, the direct start (game/race/match_start.h: every seat's car, the mode's rules), the host's seed and laps;
  * tick 0 of the protocol is the first field after it. Everything goes through the bridge's match calls (gcb.h "the online match"),
  * with a ring of machine snapshots (rb_snapshot.h) as its snapshots. Once started it writes "ready start_field=N"; then commands, one line
  * each, every one answered with one line:
@@ -15,7 +15,8 @@
  *   reset                gcb_match_reset_to_start -> "ok"
  *   stats                -> "stats ticks=.. resimulated=.. restores=.. tick_ms=.. resim_tick_ms=.. restore_ms=.. over=.."
  *   pilot SEAT           a bot player's pad for the seat, read from this peer's state: A held, the drone pilot's stick -> "pilot PACKED"
- *   results              gcb_match_results -> "results N over=0|1 SEAT:KIND:TIME_MS ..." (seat -1: a drone; time -1: not finished)
+ *   results              gcb_match_results -> "results N over=0|1 SEAT:KIND:TIME_MS:SCORE ..." in the mode's results order
+ *                        (seat -1: a drone; time -1: not finished or not a race; score: battle kills, stunt points)
  *   dump FILE            the bytes the hash covers, to FILE (debugging: two processes' dumps compared) -> "ok"
  *   quit
  * A step of a tick that was simulated before (after a restore) is a re-simulation: the view is off. The hash is
@@ -125,15 +126,19 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--laps")) match.laps = atoi(v);
         else if (!strcmp(a, "--seed")) match.seed = (uint32_t)strtoul(v, NULL, 0);
         else if (!strcmp(a, "--race-no")) match.race_no = atoi(v);
-        else if (!strcmp(a, "--seats")) {   /* KIND:CAR:NAME per seat, comma separated; KIND human | ai | open */
+        else if (!strcmp(a, "--teams")) match.teams = atoi(v);
+        else if (!strcmp(a, "--points")) match.points = atoi(v);
+        else if (!strcmp(a, "--minutes")) match.minutes = atoi(v);
+        else if (!strcmp(a, "--seats")) {   /* KIND:CAR:NAME[:COLOUR] per seat, comma separated; KIND human | ai | open */
             char buf[1024];
             snprintf(buf, sizeof buf, "%s", v);
             char *save = NULL;
             for (char *tok = strtok_r(buf, ",", &save); tok && match.seat_count < ONLINE_MAX_SEATS; tok = strtok_r(NULL, ",", &save)) {
                 OnlineSeat *seat = &match.seats[match.seat_count++];
                 char kind[16] = "", name[ONLINE_PLAYER_NAME] = "";
-                int car = 0;
-                sscanf(tok, "%15[^:]:%d:%15s", kind, &car, name);
+                int car = 0, colour = -1;
+                sscanf(tok, "%15[^:]:%d:%15[^:]:%d", kind, &car, name, &colour);
+                seat->colour = colour;
                 seat->kind = !strcmp(kind, "human") ? ONLINE_SEAT_HUMAN : !strcmp(kind, "ai") ? ONLINE_SEAT_AI : ONLINE_SEAT_OPEN;
                 seat->car = car;
                 memcpy(seat->name, name, sizeof seat->name);
@@ -144,7 +149,7 @@ int main(int argc, char **argv)
         else { fprintf(stderr, "net_game: unknown option %s\n", a); return 2; }
     }
     GcbMatchConfig config;
-    if (gcb_match_config_from_online(&match, &config) != 0) { fprintf(stderr, "net_game: the quick start cannot build this match\n"); return 2; }
+    if (gcb_match_config_from_online(&match, &config) != 0) { fprintf(stderr, "net_game: the match start cannot build this match\n"); return 2; }
     config.start_after = start_after;
     config.hash_interval = hash_interval;
     gcb_set_view_scope(program_heap_view_enter, program_heap_view_leave);
@@ -199,11 +204,11 @@ int main(int argc, char **argv)
             int port = t >= 0 && t < GCB_MATCH_SEATS && config.seat_port[t] ? config.seat_port[t] - 1 : (int)t;
             int8_t stick = gcb_autopilot_stick_car(gcb_player_car_of(port), 12);
             fprintf(out, "pilot %lu\n", (unsigned long)(0x8000ul * 65536ul + ((unsigned long)(uint8_t)stick << 8)));
-        } else if (!strcmp(cmd, "results")) {   /* "results N SEAT:KIND:TIME_MS ..." in finishing order */
+        } else if (!strcmp(cmd, "results")) {   /* "results N over=.. SEAT:KIND:TIME_MS:SCORE ..." */
             OnlineResults r;
             int n = gcb_match_results(&match, &r);
             fprintf(out, "results %d over=%d", n, gcb_match_over());
-            for (int i = 0; i < n; i++) fprintf(out, " %d:%d:%d", r.places[i].seat, r.places[i].kind, r.places[i].time_ms);
+            for (int i = 0; i < n; i++) fprintf(out, " %d:%d:%d:%d", r.places[i].seat, r.places[i].kind, r.places[i].time_ms, r.places[i].score);
             fprintf(out, "\n");
         } else if (!strcmp(cmd, "dump")) {   /* "dump FILE": the hashed bytes (machine_sim_dump), for comparing two processes */
             char path[1024];

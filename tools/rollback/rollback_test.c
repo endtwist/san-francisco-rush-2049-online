@@ -28,6 +28,7 @@
 #include "gcb.h"
 #include "native/program_heap.h"
 #include "rb_snapshot.h"
+#include "rb_state.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -49,6 +50,7 @@ typedef struct Options {
     uint32_t seed;
     int start_after, fields, delay, force_every, force_depth, view;
     const char *hash_out;
+    const char *state_out;                        /* --state-out FILE: the race state by name (rb_state.c) at tick -1 and every 60 reference ticks */
     int diagnose;                                 /* --diagnose: one field twice from the start snapshot, the differing bytes on stderr */
     int cars, humans;                             /* --cars / --humans: a 16-seat match (gcb_set_seat_match; one local view, the rest remote) */
     char local_seats[64];                         /* --local-seats S,S..: peers that have every other seat remote */
@@ -57,6 +59,9 @@ typedef struct Options {
     long event_tick[MAX_EVENTS];
     int force_around_events;                      /* --force-around-events D: a rollback from D ticks after each event to D ticks before it */
     int trace_seat;                               /* --trace-seat S: the seat's car every 60 reference fields (TRACE lines) */
+    int direct;                                   /* --direct: the direct start (game/race/match_start.h) instead of the menu presses */
+    int mode;                                     /* --mode race|circuit|battle|stunt|obstacle (default: from the venue) */
+    int circuit, laps, battle_win, points, minutes, mirror, backward;
 } Options;
 
 /* the test's own state lives outside the zones and the data sections: a restore never touches it */
@@ -319,7 +324,7 @@ static int parse_events(const char *v, Options *o)
 static int parse(int argc, char **argv, Options *o)
 {
     memset(o, 0, sizeof *o);
-    o->venue = 0; o->car = 2; o->players = 1; o->seed = 2049; o->start_after = 60; o->fields = 600; o->delay = 6; o->trace_seat = -1;
+    o->venue = 0; o->car = 2; o->players = 1; o->seed = 2049; o->start_after = 60; o->fields = 600; o->delay = 6; o->trace_seat = -1; o->mode = -1;
     if (argc < 2) return -1;
     o->resources = argv[1];
     for (int i = 2; i < argc; i++) {
@@ -327,6 +332,7 @@ static int parse(int argc, char **argv, Options *o)
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--view")) { o->view = 1; continue; }
         if (!strcmp(a, "--diagnose")) { o->diagnose = 1; continue; }
+        if (!strcmp(a, "--direct")) { o->direct = 1; continue; }
         if (!v) return -1;
         if (!strcmp(a, "--venue")) o->venue = atoi(v);
         else if (!strcmp(a, "--car")) o->car = atoi(v);
@@ -338,16 +344,29 @@ static int parse(int argc, char **argv, Options *o)
         else if (!strcmp(a, "--force-every")) o->force_every = atoi(v);
         else if (!strcmp(a, "--force-depth")) o->force_depth = atoi(v);
         else if (!strcmp(a, "--hash-out")) o->hash_out = v;
+        else if (!strcmp(a, "--state-out")) o->state_out = v;
         else if (!strcmp(a, "--cars")) o->cars = atoi(v);
         else if (!strcmp(a, "--humans")) o->humans = atoi(v);
         else if (!strcmp(a, "--local-seats")) snprintf(o->local_seats, sizeof o->local_seats, "%s", v);
         else if (!strcmp(a, "--events")) { if (parse_events(v, o) != 0) return -1; }
         else if (!strcmp(a, "--force-around-events")) o->force_around_events = atoi(v);
         else if (!strcmp(a, "--trace-seat")) o->trace_seat = atoi(v);
+        else if (!strcmp(a, "--mode")) {
+            o->mode = !strcmp(v, "circuit") ? GCB_MODE_CIRCUIT : !strcmp(v, "battle") ? GCB_MODE_BATTLE : !strcmp(v, "stunt") ? GCB_MODE_STUNT
+                    : !strcmp(v, "obstacle") ? GCB_MODE_OBSTACLE : !strcmp(v, "race") ? GCB_MODE_RACE : -2;
+            if (o->mode == -2) return -1;
+        }
+        else if (!strcmp(a, "--circuit")) o->circuit = atoi(v);
+        else if (!strcmp(a, "--laps")) o->laps = atoi(v);
+        else if (!strcmp(a, "--battle-win")) o->battle_win = atoi(v);
+        else if (!strcmp(a, "--points")) o->points = atoi(v);
+        else if (!strcmp(a, "--minutes")) o->minutes = atoi(v);
+        else if (!strcmp(a, "--mirror")) o->mirror = atoi(v);
+        else if (!strcmp(a, "--backward")) o->backward = atoi(v);
         else return -1;
         i++;
     }
-    if (o->venue >= 6 && o->venue <= 13) o->players = 2;   /* battle is always two players (the quick start's battle path) */
+    if (o->venue >= 6 && o->venue <= 13 && !o->direct) o->players = 2;   /* the quick start's battle path is two players */
     if (o->humans > 0) o->players = o->humans;              /* a seat match: every human seat has a pad (ports 0..15) */
     if (o->players < 1 || o->players > MAX_SEATS || o->fields < 1 || o->fields >= MAX_FIELDS - 1 || o->delay < 0 || o->delay >= RING - 1) return -1;
     if (o->force_depth >= RING - 1) return -1;
@@ -374,7 +393,7 @@ int main(int argc, char **argv)
     gcb_pak_setup(NULL);
     GcbMatchConfig config;
     memset(&config, 0, sizeof config);
-    config.mode = o->venue >= 6 && o->venue <= 13 ? GCB_MODE_BATTLE : o->venue >= 14 && o->venue <= 17 ? GCB_MODE_STUNT
+    config.mode = o->mode >= 0 ? o->mode : o->venue >= 6 && o->venue <= 13 ? GCB_MODE_BATTLE : o->venue >= 14 && o->venue <= 17 ? GCB_MODE_STUNT
                 : o->venue == 18 ? GCB_MODE_OBSTACLE : GCB_MODE_RACE;
     config.venue = o->venue;
     config.car = o->car;
@@ -383,6 +402,17 @@ int main(int argc, char **argv)
     config.start_after = o->start_after;
     config.hash_interval = 30;
     if (o->cars > 0) { config.cars = o->cars; config.humans = o->humans; config.local_views = 1; }   /* one view here; the other humans remote */
+    if (o->direct) {
+        config.direct = 1;
+        config.humans = o->players;
+        if (config.cars == 0) config.cars = config.mode == GCB_MODE_RACE || config.mode == GCB_MODE_CIRCUIT ? (o->players > 6 ? o->players : 6) : o->players;
+        config.circuit = o->circuit;
+        config.laps = o->laps;
+        config.ai_level = config.catch_up = -1;
+        config.battle_win = o->battle_win; config.points = o->points; config.minutes = o->minutes;
+        config.mirror = o->mirror; config.backward = o->backward;
+        for (int h = 0; h < MAX_SEATS; h++) { config.seat_car[h].car = o->car; config.seat_car[h].paint = -1; config.seat_car[h].team = h % 4; }
+    }
     machine_snapshot_ring_ops(&T->ring, RING);
     GcbSnapshotOps ops = { T->ring.user, timed_save, timed_restore, ops_hash };
     if (gcb_match_begin(o->resources, &config, &ops) != 0) { fprintf(stderr, "rollback_test: the match start failed\n"); return 1; }
@@ -414,6 +444,8 @@ int main(int argc, char **argv)
     /* the reference: every input and event on time */
     T->ref_hash[0] = T->start_hash;
     FILE *hout = o->hash_out ? fopen(o->hash_out, "w") : NULL;
+    FILE *sout = o->state_out ? fopen(o->state_out, "w") : NULL;
+    if (sout) race_state_write(sout, -1, 1);
     for (long i = 1; i <= o->fields; i++) {
         Pad pads[MAX_SEATS];
         for (int s = 0; s < o->players; s++) pads[s] = input_for(s, T->start + i);
@@ -425,8 +457,10 @@ int main(int argc, char **argv)
         if (hout) fprintf(hout, "%ld %016llx\n", T->start + i, (unsigned long long)T->ref_hash[i]);
         if (o->view) gcb_audio_render(audio_sink, 800);   /* the speakers' pull, as the app's audio thread */
         if (o->trace_seat >= 0 && i % 60 == 0) trace_seat(i);
+        if (sout && i % 60 == 0) race_state_write(sout, i - 1, 0);
     }
     if (hout) fclose(hout);
+    if (sout) fclose(sout);
     GcbViewCounts vc;
     gcb_view_counts(&vc);
     int humans = 0, cars = gcb_num_cars();

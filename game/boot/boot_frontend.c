@@ -33,6 +33,7 @@
 #include "native/array_bounds.h"
 #include "render/rdl_text.h"
 #include "boot.h"
+#include "race/match_start.h"
 
 void fe_menu_enter(void);
 void fe_menu_update(void);
@@ -205,6 +206,10 @@ void fe_pak_check_screen(void)
     if (title_music == NULL) {
         title_choice = 0;
         prompt_mode10_opened = 0;
+    }
+    if (match_start_take()) {   /* NEW: an online match's direct start requests its race (race/match_start.h) */
+        ghost_entry_pages = (u8)pp_pak_bytes_to_pages(0x810);   /* what leaving the title sets */
+        return;
     }
     if (ghost_refs_a.first != NULL) {
         title_leave();

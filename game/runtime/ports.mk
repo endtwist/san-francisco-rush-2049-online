@@ -675,6 +675,7 @@ PP_PROD_SRCS := \
   frontend/results_menu_input.c \
   camera/race_slot_configs_assign.c \
   race/race_seats.c \
+  race/match_start.c \
   frontend/attract_demo_race.c \
   frontend/audio_options_slide_draw.c \
   frontend/game_results_exit.c \

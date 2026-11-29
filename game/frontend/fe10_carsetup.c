@@ -125,6 +125,82 @@ static u32 req(u32 id)
     return (u32)bsp_resource_request(id, 0, 0, 0, NULL);
 }
 
+/* the parts of every car (rows 2 .. 14 of the car-select tables, 13 entries per player at 13 + 13p + car) from player p's profile, each part
+ * stepped down to an unlocked one (and written back to the profile); the start of fe_car_setup's per-player set-up. The online match start
+ * (game/boot/boot_match.c) calls it for its local players. */
+void fe_car_parts_from_profile(s32 p)
+{
+    PlayerRec *rec = &ARRAY_AT(players, p);
+    s8 *trans = &car_trans.current[CARS * p];
+    s8 *engine = &car_engine.current[CARS * p];
+    s8 *tire = &car_tire.current[CARS * p];
+    s8 *frame = &car_frame.current[CARS * p];
+    s8 *param = &car_param_idx.v[OPTION_CURRENT + CARS * p];
+    s8 *model_row = &car_tex_index[OPTION_MODEL_ROW + OPTION_CURRENT + CARS * p];
+    s8 *tune = &car_tune_idx[OPTION_CURRENT + CARS * p];
+    s8 *variant = &car_variant_idx[OPTION_CURRENT + CARS * p];
+    s8 *part8 = &car_tex_index[OPTION_CURRENT + CARS * p];
+    s8 *sound_row = &car_tex_index[OPTION_SOUND_ROW + OPTION_CURRENT + CARS * p];
+    f32 *wheel_front = &wheel_scale_front[OPTION_CURRENT + CARS * p];
+    f32 *wheel_rear = &wheel_scale_rear[OPTION_CURRENT + CARS * p];
+    s32 c;
+
+    for (c = 0; c < CARS; c++) {
+        trans[c] = (s8)profile_option(rec, c, 0);
+        engine[c] = (s8)profile_option(rec, c, 1);
+        unlock_fix(pp_unl_engine_unlocked, p, &engine[c]);
+        pp_profile_car_part_set(profile_ref(rec), (u8)(c & 0xFF), 1, engine[c]);
+        tire[c] = (s8)profile_option(rec, c, 2);
+        unlock_fix(pp_unl_tire_unlocked, p, &tire[c]);
+        pp_profile_car_part_set(profile_ref(rec), (u8)(c & 0xFF), 2, tire[c]);
+        frame[c] = (s8)profile_option(rec, c, 3);
+        unlock_fix(pp_unl_frame_unlocked, p, &frame[c]);
+        pp_profile_car_part_set(profile_ref(rec), (u8)(c & 0xFF), 3, frame[c]);
+        param[c] = (s8)profile_option(rec, c, 4);
+        if (game_mode != 4 && param[c] >= 2)
+            param[c] = 1;
+        model_row[c] = (s8)profile_option(rec, c, 5);
+        tune[c] = (s8)profile_option(rec, c, 6);
+        variant[c] = (s8)profile_option(rec, c, 7);
+        part8[c] = (s8)profile_option(rec, c, 8);
+        sound_row[c] = (s8)profile_option(rec, c, 9);
+        wheel_front[c] = (f32)(s32)profile_option(rec, c, 10) / 100.0f + 0.75f;
+        wheel_rear[c] = (f32)(s32)profile_option(rec, c, 11) / 100.0f + 0.75f;
+        if (cheat_tire_scaling == 0) {
+            wheel_front[c] = wheel_scale_front[c];
+            wheel_rear[c] = wheel_scale_rear[c];
+        }
+    }
+}
+
+/* player p's gearbox (PlayerRec.active, the byte the native names call the colour: race_init reads it as the transmission) from the profile,
+ * stepped down to an unlocked one (6 in battle), into every car's row of car_colour */
+void fe_car_gearbox_from_profile(s32 p)
+{
+    PlayerRec *rec = &ARRAY_AT(players, p);
+    s32 c;
+
+    if (game_mode == 6) {
+        rec->active = 6;
+    } else {
+        u32 colour = profile_colour(rec);
+
+        rec->active = (u8)colour;
+        if (pp_unl_trans_unlocked(p, (s32)(colour & 0xFFu)) == 0) {
+            for (;;) {
+                u32 t = (u32)rec->active - 2u;
+
+                rec->active = (u8)t;
+                /* (a value & 0xFF is never negative: the ROM's +2 fix-up arm is dead code) */
+                if (pp_unl_trans_unlocked(p, (s32)(t & 0xFFu)) != 0)
+                    break;
+            }
+        }
+    }
+    for (c = 0; c < CARS; c++)
+        car_colour.current[CARS * p + c] = (s8)rec->active;
+}
+
 void fe_car_setup(void)
 {
     s32 n;
@@ -219,21 +295,8 @@ void fe_car_setup(void)
         do {
             PlayerRec *rec = &ARRAY_AT(players, p);
             NameBoard *board = &ARRAY_AT(car_name_boards, p);
-            s8 *trans = &car_trans.current[CARS * p];
-            s8 *engine = &car_engine.current[CARS * p];
-            s8 *tire = &car_tire.current[CARS * p];
-            s8 *frame = &car_frame.current[CARS * p];
-            s8 *param = &car_param_idx.v[OPTION_CURRENT + CARS * p];
-            s8 *model_row = &car_tex_index[OPTION_MODEL_ROW + OPTION_CURRENT + CARS * p];
-            s8 *tune = &car_tune_idx[OPTION_CURRENT + CARS * p];
-            s8 *variant = &car_variant_idx[OPTION_CURRENT + CARS * p];
-            s8 *part8 = &car_tex_index[OPTION_CURRENT + CARS * p];
-            s8 *sound_row = &car_tex_index[OPTION_SOUND_ROW + OPTION_CURRENT + CARS * p];
-            f32 *wheel_front = &wheel_scale_front[OPTION_CURRENT + CARS * p];
-            f32 *wheel_rear = &wheel_scale_rear[OPTION_CURRENT + CARS * p];
             s32 handle;
             f32 heading;
-            s32 c;
 
             mat3_copy(identity_matrix, board->board[0].m);
             mat3_copy(identity_matrix, board->board[1].m);
@@ -263,32 +326,7 @@ void fe_car_setup(void)
             board->board[1].pos_x = 0.0f;
             fe_car_rows_setup(p);
             heading = car_select_entry_heading;
-            for (c = 0; c < CARS; c++) {
-                trans[c] = (s8)profile_option(rec, c, 0);
-                engine[c] = (s8)profile_option(rec, c, 1);
-                unlock_fix(pp_unl_engine_unlocked, p, &engine[c]);
-                pp_profile_car_part_set(profile_ref(rec), (u8)(c & 0xFF), 1, engine[c]);
-                tire[c] = (s8)profile_option(rec, c, 2);
-                unlock_fix(pp_unl_tire_unlocked, p, &tire[c]);
-                pp_profile_car_part_set(profile_ref(rec), (u8)(c & 0xFF), 2, tire[c]);
-                frame[c] = (s8)profile_option(rec, c, 3);
-                unlock_fix(pp_unl_frame_unlocked, p, &frame[c]);
-                pp_profile_car_part_set(profile_ref(rec), (u8)(c & 0xFF), 3, frame[c]);
-                param[c] = (s8)profile_option(rec, c, 4);
-                if (game_mode != 4 && param[c] >= 2)
-                    param[c] = 1;
-                model_row[c] = (s8)profile_option(rec, c, 5);
-                tune[c] = (s8)profile_option(rec, c, 6);
-                variant[c] = (s8)profile_option(rec, c, 7);
-                part8[c] = (s8)profile_option(rec, c, 8);
-                sound_row[c] = (s8)profile_option(rec, c, 9);
-                wheel_front[c] = (f32)(s32)profile_option(rec, c, 10) / 100.0f + 0.75f;
-                wheel_rear[c] = (f32)(s32)profile_option(rec, c, 11) / 100.0f + 0.75f;
-                if (cheat_tire_scaling == 0) {
-                    wheel_front[c] = wheel_scale_front[c];
-                    wheel_rear[c] = wheel_scale_rear[c];
-                }
-            }
+            fe_car_parts_from_profile(p);
             /* the player's car: stepped down (0 -> 12) until it is unlocked */
             ARRAY_AT(car_choice, p) = (s8)profile_car(rec);
             if (pp_unl_car_unlocked(p, (s32)ARRAY_AT(car_choice, p)) == 0) {
@@ -350,25 +388,7 @@ void fe_car_setup(void)
                     } while (k < count);
                 }
             }
-            if (game_mode == 6) {
-                rec->active = 6;
-            } else {
-                u32 colour = profile_colour(rec);
-
-                rec->active = (u8)colour;
-                if (pp_unl_trans_unlocked(p, (s32)(colour & 0xFFu)) == 0) {
-                    for (;;) {
-                        u32 t = (u32)rec->active - 2u;
-
-                        rec->active = (u8)t;
-                        /* (a value & 0xFF is never negative: the ROM's +2 fix-up arm is dead code) */
-                        if (pp_unl_trans_unlocked(p, (s32)(t & 0xFFu)) != 0)
-                            break;
-                    }
-                }
-            }
-            for (c = 0; c < CARS; c++)
-                car_colour.current[CARS * p + c] = (s8)rec->active;
+            fe_car_gearbox_from_profile(p);
             p++;
         } while (p < num_humans);
     }

@@ -184,7 +184,9 @@ void gcb_view_counts(GcbViewCounts *out);
 
 /* ---- the online match: the game side of the protocol's timeline (gcb_match.c; plans/online.md "Rollback in the game", "Match start") ----
  * One tick of online/lib/protocol is one VI field. The web host (web/online NetMatch) and the native tests call:
- *   gcb_match_begin        the canonical start: no Controller Pak, the quick start of the venue for the seats, the host's seed; afterwards
+ *   gcb_match_begin        the canonical start: no Controller Pak, then the direct start (config.direct: the race state set at the title's
+ *                          first frame, game/race/match_start.h) or the quick start's menu presses for the venue, and the host's seed;
+ *                          tick 0 is start_after fields after the race's first frame (state 0x200000); afterwards
  *                          the machine waits before tick 0 (simulated tick -1) and the start is saved (ops.save(-1));
  *   gcb_match_advance      one tick: its timeline events first (they apply at the start of the tick), then the seats' pads, the field,
  *                          ops.save(tick), and every hash_interval ticks ops.hash(); a tick at or below the highest one ever simulated is
@@ -222,11 +224,19 @@ typedef struct {
     int32_t mode;                             /* GCB_MODE_*: a taken-over seat is the game's drone in a race or circuit, parked elsewhere */
     int32_t venue, car, players;              /* gcb_boot_quickstart_players */
     uint32_t seed;                            /* MatchRequest.seed */
-    int32_t start_after;                      /* fields after the quick start's last press before tick 0 (60) */
+    int32_t start_after;                      /* fields after the race's first frame before tick 0 (60) */
     int32_t hash_interval;                    /* 30 */
     int32_t laps;                             /* a race's laps (0: the game's own setting) */
     int32_t cars, humans, local_views;        /* the 16-seat match (gcb_set_seat_match; all 0: the quick start's players only) */
     int32_t seat_port[GCB_MATCH_SEATS];       /* 1 + the controller port of seat s; 0: none (all 0: seat s plays on port s) */
+    /* the direct start (direct = 1; game/race/match_start.h): no menu presses, the race state the menus leave, made at the title's first frame.
+     * venue as above (a circuit's: its schedule's), cars, humans, local_views, laps, seed, and: */
+    int32_t direct;
+    int32_t circuit;                          /* CIRCUIT 0-3 */
+    int32_t ai_level, catch_up;               /* -1: the game's default option */
+    int32_t backward, mirror;                 /* the track's alternate direction, mirrored */
+    int32_t battle_win, points, minutes;      /* battle: 0 points / 1 time, the points, the minutes; stunt: the minutes (0: default) */
+    struct { int32_t car, paint, team; } seat_car[GCB_MATCH_SEATS];   /* human seat h (in seat order): car 0-12, paint (-1: the car's own), battle team */
 } GcbMatchConfig;
 int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1 */
 long gcb_match_simulated_tick(void);
@@ -237,6 +247,9 @@ int  gcb_match_reset_to_start(void);
 int  gcb_match_over(void);                                /* 1 once every human seat's car finished */
 long gcb_match_start_field(void);                         /* the field of tick -1 */
 int  gcb_player_car_of(int port);                         /* the car of the local player on controller port `port` */
+/* the scores the game's results screen orders by (game/frontend/results_sort.c): battle kills, the car's team's kills, the stunt score */
+typedef struct { int32_t battle_kills, team_kills, stunt_score; } GcbCarScores;
+void gcb_car_scores(int car, GcbCarScores *out);
 /* the online match from the ONLINE screens' request (gcb_online.h "the match"; gcb_online_match.c) */
 int  gcb_match_config_from_online(const OnlineMatch *match, GcbMatchConfig *out);
 int  gcb_match_results(const OnlineMatch *match, OnlineResults *out);

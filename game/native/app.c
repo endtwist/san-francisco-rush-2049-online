@@ -34,6 +34,15 @@ int app_player_car_of(int player)
     return player >= 0 && player < (int)(sizeof players / sizeof players[0]) ? players[player].car_slot : -1;
 }
 
+static int car_in_range(int car) { return car >= 0 && car < (int)(sizeof game_car / sizeof game_car[0]); }
+int app_car_battle_kills(int car) { return car_in_range(car) ? game_car[car].pl_kills : 0; }
+int app_car_team_kills(int car)
+{
+    int team = car_in_range(car) && car < (int)(sizeof team_table / sizeof team_table[0]) ? team_table[car] : -1;
+    return team >= 0 && team < (int)(sizeof team_kills / sizeof team_kills[0]) ? team_kills[team].kills : 0;
+}
+int app_car_stunt_score(int car) { return car_in_range(car) ? stunt_scores[car].key : 0; }
+
 void app_car(int i, AppCar *o)
 {
     const Car *car;
