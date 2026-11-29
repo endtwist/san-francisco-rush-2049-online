@@ -54,6 +54,9 @@ static const char *const view_roots[] = {
 #define SOUND_DRIVER_FIRST 0x80038000u
 #define SOUND_DRIVER_END 0x80056300u
 
+#define SAMPLE_CACHE_LINE_BYTES 1536   /* audio/musyx/hw_sample_cache_init.c */
+#define CODEBOOK_NODE_BYTES 256        /* audio/musyx/hw_codebook_cache_init.c */
+
 /* the heap record types of the sound driver */
 static const s32 view_record_sids[] = { SID_AudioVoiceBlock, SID_AudioBlock, SID_VoiceReq, SID_SndNode, SID_ListenerNode, SID_SndPriorityNode,
                                         SID_SampleCacheLine, SID_VoiceSlot, SID_CodebookNode, SID_PiRequest };
@@ -127,6 +130,10 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
         if (k == sizeof view_record_sids / sizeof view_record_sids[0])
             continue;
         add(user, r->host, (size_t)(r->count ? r->count : 1) * layout_structs[r->sid].native_size);
+        if (r->sid == SID_SampleCacheLine && sample_cache_buffers != NULL)   /* the samples the cache read in, a line's bytes each */
+            add(user, sample_cache_buffers, (size_t)r->count * SAMPLE_CACHE_LINE_BYTES);
+        if (r->sid == SID_CodebookNode && codebook_buffers != NULL)
+            add(user, codebook_buffers, (size_t)r->count * CODEBOOK_NODE_BYTES);
         add(user, r->heap->arena + r->pos, r->bytes ? r->bytes : r->stride);
     }
 }

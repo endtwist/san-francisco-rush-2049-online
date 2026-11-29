@@ -22,6 +22,8 @@
  *   --view       the renderer feed and the mixer run as in the app (frames recorded, audio mixed) in the reference and in "now" fields
  *   --hash-out   writes "field hash" per reference field
  *   --view-seat  the seat this machine watches (gcb_set_view_seat): two runs on different seats must hash alike (run them without ASLR)
+ *   --view-state-out DIR / --view-state-in DIR   the view state before every reference field, written / put in from another run
+ *                (view_state_swap: the simulation never reads it)
  *   --dump-dir   with --dump-from F: the hashed bytes after reference fields F .. F+3 to DIR/FIELD.bin (rb_snapshot.h machine_sim_dump; two
  *                runs' dumps compared)
  *   --diagnose   runs the first field twice from the start snapshot (the second time with the view off when RB_DIAG_RESIM is set) and prints
@@ -81,6 +83,8 @@ typedef struct Options {
     int view_seat;                                /* --view-seat S: the seat this machine watches (gcb_set_view_seat) */
     const char *dump_dir;                         /* --dump-dir DIR --dump-from F: the hashed bytes after reference fields F .. F+3, DIR/FIELD.bin */
     long dump_from;
+    const char *view_state_out;                   /* --view-state-out DIR: the view state (gcb_view_state_regions) before every reference field */
+    const char *view_state_in;                    /* --view-state-in DIR: that state, from another run, put in before every reference field */
     int trace_seat;                               /* --trace-seat S: the seat's car every 60 reference fields (TRACE lines) */
     int direct;                                   /* --direct: the direct start (game/race/match_start.h) instead of the menu presses */
     int mode;                                     /* --mode race|circuit|battle|stunt|obstacle (default: from the venue) */
@@ -100,6 +104,7 @@ typedef struct TestState {
     double save_ms_total, save_ms_max, restore_ms_total, restore_ms_max, hash_ms_total, tick_ms_total, resim_ms_total;
     long saves, restores, hashes, ticks, resim_fields;
     long ticks_highest;                           /* the highest tick a peer run simulated (a step at or below it is a re-simulation) */
+    GcbRegion view_state_regions[4096];   /* view_state_swap's list: here, outside the statics the hash covers */
 } TestState;
 static TestState *T;
 
@@ -377,6 +382,8 @@ static int parse(int argc, char **argv, Options *o)
         else if (!strcmp(a, "--view-seat")) o->view_seat = atoi(v);
         else if (!strcmp(a, "--dump-dir")) o->dump_dir = v;
         else if (!strcmp(a, "--dump-from")) o->dump_from = atol(v);
+        else if (!strcmp(a, "--view-state-out")) o->view_state_out = v;
+        else if (!strcmp(a, "--view-state-in")) o->view_state_in = v;
         else if (!strcmp(a, "--mode")) {
             o->mode = !strcmp(v, "circuit") ? GCB_MODE_CIRCUIT : !strcmp(v, "battle") ? GCB_MODE_BATTLE : !strcmp(v, "stunt") ? GCB_MODE_STUNT
                     : !strcmp(v, "obstacle") ? GCB_MODE_OBSTACLE : !strcmp(v, "race") ? GCB_MODE_RACE : -2;
@@ -397,6 +404,27 @@ static int parse(int argc, char **argv, Options *o)
     if (o->players < 1 || o->players > MAX_SEATS || o->fields < 1 || o->fields >= MAX_FIELDS - 1 || o->delay < 0 || o->delay >= RING - 1) return -1;
     if (o->force_depth >= RING - 1) return -1;
     return 0;
+}
+
+/* The check that the simulation never reads the view state: a run on one view seat writes its view state before every field
+ * (--view-state-out), and a run on another seat puts that in before every field (--view-state-in) in place of its own. The second run's sim
+ * hashes must equal those of a plain run on its own seat: a byte the simulation read would make them differ. */
+static void view_state_swap(const Options *o, long field)
+{
+    GcbRegion *regions = T->view_state_regions;
+    int n = gcb_view_state_regions(regions, 4096);
+    if (n > 4096) { fprintf(stderr, "rollback_test: %d view state regions\n", n); exit(1); }
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%ld.view", o->view_state_out ? o->view_state_out : o->view_state_in, field);
+    FILE *f = fopen(path, o->view_state_out ? "wb" : "rb");
+    if (!f) { fprintf(stderr, "rollback_test: cannot open %s\n", path); exit(1); }
+    for (int i = 0; i < n; i++) {
+        uint64_t len = regions[i].n;
+        if (o->view_state_out) { fwrite(&len, sizeof len, 1, f); fwrite(regions[i].p, 1, regions[i].n, f); continue; }
+        if (fread(&len, sizeof len, 1, f) != 1 || len != regions[i].n) { fprintf(stderr, "rollback_test: %s: region %d differs\n", path, i); exit(1); }
+        if (fread((void *)regions[i].p, 1, regions[i].n, f) != regions[i].n) { fprintf(stderr, "rollback_test: %s short\n", path); exit(1); }
+    }
+    fclose(f);
 }
 
 int main(int argc, char **argv)
@@ -478,6 +506,11 @@ int main(int argc, char **argv)
     for (long i = 1; i <= o->fields; i++) {
         Pad pads[MAX_SEATS];
         for (int s = 0; s < o->players; s++) pads[s] = input_for(s, T->start + i);
+        if (o->view_state_out || o->view_state_in) {   /* the file's buffers in the view zone: the sim zone holds only the game's */
+            program_heap_view_enter();
+            view_state_swap(o, T->start + i);
+            program_heap_view_leave();
+        }
         double t0 = now_ms();
         if (match_field(T->start + i, pads, 1) != 0) { fprintf(stderr, "rollback_test: the reference stopped at field %ld\n", T->start + i); return 1; }
         T->tick_ms_total += now_ms() - t0;
