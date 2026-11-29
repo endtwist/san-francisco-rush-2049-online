@@ -14,7 +14,7 @@
 import { NetSession, type Notice } from '../../../online/lib/protocol/session.js';
 import { matchInfoFromRequest, type MatchRequestLike } from '../../../online/lib/protocol/match.js';
 import type { TickInputs } from '../../../online/lib/protocol/timeline.js';
-import type { PackedInput, ProtocolConfig } from '../../../online/lib/protocol/types.js';
+import { TICK_MS, type PackedInput, type ProtocolConfig } from '../../../online/lib/protocol/types.js';
 
 /**
  * PROVISIONAL game boundary (lane "rollback" defines the real one).
@@ -61,13 +61,22 @@ export interface NetMatchOptions {
    */
   maxTicksPerStep?: number;
   /**
-   * A step that reaches the session's target (the step whose last ticks the page shows, and so builds a frame for) simulates at
+   * Both are per 60 Hz host frame (MAX_STEP_SCALE). A step that reaches the session's target (the step whose last ticks the page shows, and so builds a frame for) simulates at
    * most this many ticks (default: no limit). One that needs more stops two ticks short of the target, and the next step
    * simulates those last two (and the ticks the clock added) with the frame: the re-simulation of a rollback and the frame's
    * build fall in different host frames.
    */
   maxTicksWithFrame?: number;
 }
+
+/**
+ * maxTicksPerStep and maxTicksWithFrame are per 60 Hz host frame: at a lower frame rate (a slow GPU, software GL) they grow with the
+ * host frame's mean interval, up to this many times, so the game still keeps up with the clock. The mean, not the last interval: one
+ * long frame must not make the next step longer.
+ */
+const MAX_STEP_SCALE = 3;
+/** The weight of the newest interval in that mean (about the last 30 frames). */
+const FRAME_INTERVAL_WEIGHT = 1 / 32;
 
 export interface StepResult {
   /** Ticks simulated in this step (re-simulated ones included). */
@@ -84,8 +93,13 @@ export class NetMatch {
   resyncs = 0;
   private readonly maxTicksPerStep: number;
   private readonly maxTicksWithFrame: number;
+  /** The host frames' mean interval (ms) and the time of the last step. */
+  private frameIntervalMs = TICK_MS;
+  private lastStepAt: number | null = null;
   /** The last tick the current (or last) step simulates to. */
   stepEnd = -1;
+  /** The ticks this step may simulate (maxTicksPerStep at this frame rate). */
+  stepTicksAllowed = Infinity;
   /** Whether that is the session's target (not stopped short by maxTicksPerStep or maxTicksWithFrame). */
   stepReachesTarget = true;
   /** Due hashes the game did not hold at the time (asked again at the next step). */
@@ -121,10 +135,15 @@ export class NetMatch {
     const rollback = s.takeRollback();
     if (rollback !== null && rollback <= this.game.simulatedTick) this.game.rollbackTo(rollback);
     let simulated = 0;
+    if (this.lastStepAt !== null)
+      this.frameIntervalMs += (Math.min(now - this.lastStepAt, 1000) - this.frameIntervalMs) * FRAME_INTERVAL_WEIGHT;
+    this.lastStepAt = now;
+    const scale = Math.min(Math.max(this.frameIntervalMs / TICK_MS, 1), MAX_STEP_SCALE);
     const from = this.game.simulatedTick;
     const sessionTarget = s.targetTick(now);
-    let target = Math.min(sessionTarget, from + this.maxTicksPerStep);
-    if (target === sessionTarget && target - from > this.maxTicksWithFrame) target = sessionTarget - 2;
+    this.stepTicksAllowed = Math.round(this.maxTicksPerStep * scale);
+    let target = Math.min(sessionTarget, from + this.stepTicksAllowed);
+    if (target === sessionTarget && target - from > Math.round(this.maxTicksWithFrame * scale)) target = sessionTarget - 2;
     this.stepEnd = Math.max(from, target);
     this.stepReachesTarget = target === sessionTarget;
     for (let t = from + 1; t <= target; t++) {

@@ -42,6 +42,8 @@ class SparseTimelineGame extends TimelineGame {
 function runPeers(opts: {
   game: (seat: number) => TimelineGame;
   maxTicksPerStep?: number;
+  frameMs?: number;
+  frames?: number;
   delayMs?: number;
 }) {
   const seats = [0, 1, 2];
@@ -79,8 +81,8 @@ function runPeers(opts: {
   );
   let rollbacks = 0;
   let maxSimulated = 0;
-  for (let frame = 0; frame < 900; frame++) {
-    now += 1000 / 60;
+  for (let frame = 0; frame < (opts.frames ?? 900); frame++) {
+    now += opts.frameMs ?? 1000 / 60;
     for (let i = 0; i < wire.length;) {
       const p = wire[i];
       if (p.at <= now) {
@@ -137,5 +139,18 @@ describe('NetMatch', () => {
     const truth = replay(hostLog, last);
     for (const g of games) if (g.simulatedTick >= last) expect(g.stateHash(last)).toBe(truth);
     for (const m of matches) expect(m.session.stats.desyncsSelf).toBe(0);
+  });
+
+  it('at 20 host frames a second the ticks per step grow with the frame interval (up to 3 times), so the game keeps up', () => {
+    const { matches, games, maxSimulated } = runPeers({
+      game: (s) => new TimelineGame(s),
+      maxTicksPerStep: 2,
+      frameMs: 50,
+      frames: 300,
+    });
+    expect(maxSimulated).toBeGreaterThan(2);
+    expect(maxSimulated).toBeLessThanOrEqual(6);
+    for (const [i, g] of games.entries())
+      expect(g.simulatedTick).toBeGreaterThan(matches[i].session.currentTick(300 * 50) - 20);
   });
 });

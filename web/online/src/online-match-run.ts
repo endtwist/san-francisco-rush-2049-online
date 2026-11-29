@@ -283,7 +283,7 @@ export class OnlineMatchRun {
   recordFramesFor(tick: number): boolean {
     if (this.showFrom === null) {
       const end = this.net.stepEnd;
-      const show = end >= this.shownTick && (this.net.stepReachesTarget || end - this.shownTick >= (this.opts.maxTicksPerStep ?? Infinity));
+      const show = end >= this.shownTick && (this.net.stepReachesTarget || end - this.shownTick >= this.net.stepTicksAllowed);
       this.showFrom = show ? end - 1 : Infinity;
       if (show) this.shownTick = end;
     }
