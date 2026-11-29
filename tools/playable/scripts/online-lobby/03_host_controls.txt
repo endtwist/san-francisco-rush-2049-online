@@ -1,0 +1,34 @@
+# ONLINE screens on a local lobby: CREATE ROOM, MODE BATTLE (the TEAMS / POINTS / MINUTES rows), TEAMS ON, POINTS 7,
+# CREATE ROOM: the player hosts; two bots join and ready; Z PLAYERS (the seat pick), R hands host over to the picked seat.
+# shot 840 create_battle
+# shot 1000 create_teams_points
+# shot 1450 host_lobby
+# shot 1620 host_pick
+# shot 1820 handed_over
+300 1000 0 0 6
+360 1000 0 0 6
+420 0400 0 0 6
+440 0400 0 0 6
+460 0400 0 0 6
+480 0400 0 0 6
+500 0400 0 0 6
+540 8000 0 0 6
+600 0400 0 0 6
+640 8000 0 0 6
+700 0400 0 0 6
+720 0400 0 0 6
+740 0400 0 0 6
+760 0100 0 0 6
+780 0100 0 0 6
+860 0400 0 0 6
+880 0400 0 0 6
+900 0100 0 0 6
+920 0400 0 0 6
+940 0100 0 0 6
+960 0100 0 0 6
+1020 0400 0 0 6
+1040 0400 0 0 6
+1060 0400 0 0 6
+1100 8000 0 0 6
+1560 2000 0 0 6
+1680 0010 0 0 6
