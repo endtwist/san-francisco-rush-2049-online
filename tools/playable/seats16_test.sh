@@ -23,6 +23,7 @@ CASES=(
     "race_16_1     race.txt               16:1:1   1  17000 0x02000000 930"
     "race_16_4     race.txt               16:4:1   4  17000 0x02000000 930"
     "race_16_16    race.txt               16:16:1  16 20000 0x02000000 930"
+    "circuit_16_1  seats16/circuit.txt    16:1:1   1  20000 0x02000000 1000"
     "circuit_16_16 seats16/circuit.txt    16:16:1  16 20000 0x02000000 1000"
     "battle_16_16  seats16/battle_hunt.txt 16:16:1 0  16000 0x00800000 3000"
     "stunt_16_16   seats16/stunt.txt      16:16:1  0  21000 0x00800000 1500"
