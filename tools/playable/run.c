@@ -445,6 +445,26 @@ static void out(const char *fmt, ...)
 
 /* the 16-seat check (--seats): one line with the race's cars, "SEATS name field=.. cars=.. humans=.. views=.. car=slot:kind:laps:place:locked:distance:clock:x:z ..."
  * (kind 1 drone, 2 human), every 600 fields and at the end */
+/* --seat-setups: each remote seat (past the local views) hands over its own choices, as the host's seat table would: car body seat % 13, the
+ * first option of each part, paint seat % 4, the original's wheels, gearbox automatic, the name "SEAT n" */
+static int g_seat_setups;
+static void seat_setups_apply(void)
+{
+    int first = seat_match.local > 0 ? seat_match.local : 1;
+
+    for (int seat = first; seat < RACE_SEATS; seat++) {
+        SeatSetup *setup = &seat_setup[seat];
+
+        memset(setup, 0, sizeof *setup);
+        setup->model = (s8)(seat % 13);
+        setup->paint = (s8)(seat % 4);
+        setup->wheel_front = 1.0f;
+        setup->wheel_rear = 1.0f;
+        snprintf((char *)setup->name, sizeof setup->name, "SEAT %d", seat + 1);
+        setup->set = 1;
+    }
+}
+
 static void seats_report(u32 field)
 {
     char line[4096];
@@ -792,6 +812,7 @@ int main(int argc, char **argv)
             if (*e == ':') seat_match.local = (s32)strtol(e + 1, &e, 0);
         }
         else if (!strcmp(argv[i], "--autopilot") && i + 1 < argc) seat_match.autopilot = (s32)strtol(argv[++i], 0, 0);   /* the last N humans' cars: the game's AI */
+        else if (!strcmp(argv[i], "--seat-setups")) g_seat_setups = 1;   /* the remote seats' own cars and names (race_seats.h SeatSetup) */
         else if (!strcmp(argv[i], "--online")) boot_online_set(1);   /* the ONLINE screens (NEW, references/front-end-screens.md) */
         else if (!strcmp(argv[i], "--unlock-all")) gcb_ua_on = 1;   /* "Unlock all" (NEW, references/unlocks-and-cheats.md) */
         else if (!strcmp(argv[i], "--dump-first") && i + 2 < argc) { g_dump_state = (u32)strtoul(argv[++i], 0, 16); g_dump_first = argv[++i]; }
@@ -832,6 +853,7 @@ int main(int argc, char **argv)
         }
         boot_pak_motor_hook = on_motor;
     }
+    if (g_seat_setups) seat_setups_apply();
     if (report) g_rep = fopen(report, "w");
     cfg.hooks.retrace = on_retrace;
     cfg.hooks.pad = on_pad;

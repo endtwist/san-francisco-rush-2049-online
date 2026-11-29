@@ -6,6 +6,7 @@
 #include "core.h"
 #include "native/layout.h"
 #include "native/app.h"  /* the race and car state as plain values */
+#include "race/race_seats.h"   /* the host's match and seat table */
 #include "render/rdl.h"
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
 #include "audio/audio_thread.h"
@@ -55,6 +56,36 @@ void gcb_clear_pad(int port)
     if (port < 4 || port >= GCB_PAD_PORTS) return;
     memset(&g_pads[port], 0, sizeof g_pads[port]);
     g_pad_present[port] = 0;
+}
+
+/* ---- the host's match and seat table (race/race_seats.h) ---------------------- */
+void gcb_set_seat_match(int cars, int humans, int local_views, int autopilot)
+{
+    seat_match.cars = cars;
+    seat_match.humans = humans;
+    seat_match.local = local_views;
+    seat_match.autopilot = autopilot;
+}
+void gcb_set_seat_setup(int seat, int model, int transmission, const int8_t parts[6], float wheel_front, float wheel_rear, const char *name)
+{
+    SeatSetup *setup;
+
+    if (seat < 0 || seat >= RACE_SEATS) return;
+    setup = &seat_setup[seat];
+    setup->model = (s8)model;
+    setup->transmission = (s8)transmission;
+    setup->tune = parts[0]; setup->engine = parts[1]; setup->tires = parts[2];
+    setup->frame = parts[3]; setup->paint = parts[4]; setup->wing = parts[5];
+    setup->wheel_front = wheel_front;
+    setup->wheel_rear = wheel_rear;
+    memset(setup->name, 0, sizeof setup->name);
+    if (name != NULL) strncpy((char *)setup->name, name, sizeof setup->name - 1);
+    setup->set = 1;
+}
+void gcb_clear_seat_setup(int seat)
+{
+    if (seat < 0 || seat >= RACE_SEATS) return;
+    memset(&seat_setup[seat], 0, sizeof seat_setup[seat]);
 }
 
 /* ---- frame ------------------------------------------------------------------ */

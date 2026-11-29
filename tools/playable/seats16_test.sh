@@ -6,7 +6,8 @@
 # stunt scripts drive the remote seats' pads, the arena modes have no AI driver) for FIELDS fields. A case
 # passes when the run has no fault and the game state reaches RESULT_STATE (the results screen of the mode). The per-case log and the SEATS lines
 # (every car's laps, place and position) are in OUTDIR; with SEATS16_FRAMES=1 a frame of the start and of the results is rendered there too
-# (rdl_dump + rhle_render, development renders, never committed).
+# (rdl_dump + rhle_render, development renders, never committed). Every case runs with --seat-setups: the remote seats hand over their own
+# car, paint and name (race_seats.h SeatSetup) as the host's seat table does.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -33,7 +34,7 @@ for c in "${CASES[@]}"; do
     read -r name script seats auto fields result shot <<< "$c"
     if [ $# -gt 0 ]; then case " $* " in *" $name "*) ;; *) continue ;; esac; fi
     log="$OUT/$name.log"
-    ap=(); [ "$auto" != 0 ] && ap=(--autopilot "$auto")
+    ap=(--seat-setups); [ "$auto" != 0 ] && ap+=(--autopilot "$auto")
     (cd "$ROOT" && timeout 900 "$BIN" --resources "$RES" --other tools/playable/other_lanes.txt --script "tools/playable/scripts/$script" \
         --fields "$fields" --name "$name" --seats "$seats" ${ap[@]+"${ap[@]}"} > "$log" 2>&1)
     rc=$?

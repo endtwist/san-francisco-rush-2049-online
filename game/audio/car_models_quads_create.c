@@ -80,7 +80,7 @@ void car_models_quads_create(void)
         if (num_humans < 2 || ARRAY_AT(slots, i).kind != 6)
             continue;
         {
-            const SlotQuadColor *row = &ARRAY_AT(slot_quad_colors, game_mode == 6 ? (s32)ARRAY_AT(team_table, i) : (s32)i);
+            const SlotQuadColor *row = race_seat_marker_colour(game_mode == 6 ? (s32)ARRAY_AT(team_table, i) : (s32)i);   /* past four: race_seats.h */
             u8 colour_bytes[4];
 
             colour_bytes[0] = row->r;

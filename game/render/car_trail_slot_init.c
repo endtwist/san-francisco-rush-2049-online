@@ -10,6 +10,7 @@
  * ROM: 0x800B0A88 (448 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "car_native.h"
 
 s32 scene_node_create_owned(s32 id, s16 layer, s16 parent, s32 flags, s16 row, s16 col, s32 dynamic);
@@ -41,7 +42,7 @@ void pp_car_trail_slot_init(s16 slot, s16 idx)
     pos[0] = 0.0f;
     pos[2] = 0.0f;
     pos[1] = ARRAY_AT(car_trail_offset, type).offset_y;
-    tex = ARRAY_AT(car_param_idx.v, 13 + slot * 13 + type) * 4 + idx;
+    tex = race_seat_wing(slot, type) * 4 + idx;   /* the slot's wing row; a remote seat's own (race_seats.h) */
     entry->handle = (s16)scene_node_create_owned((s32)ARRAY_AT(texframes, 218 + tex + TRAIL_TEX_FIRST).res_id, 15, ARRAY_AT(car_part_slots, slot).model_nodes[0], 0, (s32)slot, -1, 1);
     scene_node_pose_set(entry->handle, pos, NULL);
     scene_node_hide(entry->handle, 1, 15);

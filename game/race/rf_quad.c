@@ -93,7 +93,7 @@ static void car_quad(const CarSlot *task)
 
         if (mode == BATTLE)
             team = ARRAY_AT(team_table, team);
-        row = &ARRAY_AT(slot_quad_colors, team);
+        row = race_seat_marker_colour(team);   /* players past four: new colours (race_seats.h) */
         colour = colour_byte_set(colour, 0, row->r);
         colour = colour_byte_set(colour, 1, row->g);
         colour = colour_byte_set(colour, 2, row->b);

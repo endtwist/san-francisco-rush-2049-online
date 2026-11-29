@@ -13,6 +13,7 @@
  * 6 the kills table, the others draw nothing). The stunt table is a function of fe10_ptend.
  */
 #include "fe10_pt_text.h"
+#include "race/race_seats.h"
 
 /* the stunt-mode table of fe10_ptend.c (results_stunts_table_draw) */
 void results_stunts_table_draw(void);
@@ -52,7 +53,7 @@ static void cell_colour(u8 c[4], s32 tint, s32 team)
 /* the name a player's handle holds */
 static const u8 *player_name(s32 player)
 {
-    return ARRAY_AT(players, player).profile->slot->name;
+    return race_seat_name(player);   /* a remote seat: the name the host handed over (race_seats.h) */
 }
 
 void pp_results_standings_race_draw(void)
@@ -61,7 +62,8 @@ void pp_results_standings_race_draw(void)
     u8 name[NAME_LEN];
     u8 number[NUM_LEN];
     const u8 *text = NULL;
-    s32 rows = num_humans + 1;
+    s32 first = results_page_first(num_humans);   /* a page of four in a larger match (race_seats.h) */
+    s32 rows = results_page_count(num_humans) + 1;
     s32 cols;
     s32 r;
     s32 c;
@@ -85,7 +87,7 @@ void pp_results_standings_race_draw(void)
                 continue;
             x = 0xA0 - cols * CELL_W / 2;
             y = r * 14 + 0x24;
-            cell_colour(colour, c > 0 && r > 0, c > 0 && r > 0 ? ARRAY_AT(finish_order, r - 1).player : 0);
+            cell_colour(colour, c > 0 && r > 0, c > 0 && r > 0 ? ARRAY_AT(finish_order, first + r - 1).player : 0);
             pp_results_cell_box_draw(x + c * CELL_W, CELL_W, colour, y, 0xE);
         }
     pp_text_depth_set(0.0f);
@@ -94,18 +96,26 @@ void pp_results_standings_race_draw(void)
     font_locked(0xB);
     for (r = 0; r < rows; r++) {
         for (c = 0; c < cols; c++) {
-            if (r == 0 && c == 0)
+            if (r == 0 && c == 0) {
+                const u8 *page = results_page_label(num_humans);   /* "5-8/16": the page shown (race_seats.h) */
+
+                if (page != NULL) {
+                    font_locked(0xB);
+                    pp_text_color_set(1);
+                    pp_text_draw((s16)(0xA0 - cols * CELL_W / 2 + 0x1E), 0x2B, page);
+                }
                 continue;
+            }
             if (c == 0) {
                 s32 y = (s16)(r * 14 + 0x2B);
                 s32 x = 0xA0 - cols * CELL_W / 2;
                 s32 player;
 
                 font_locked(0xB);
-                player = ARRAY_AT(finish_order, r - 1).player;
+                player = ARRAY_AT(finish_order, first + r - 1).player;
                 if (player < num_humans) {
-                    pp_text_color_set((s32)ARRAY_AT(player_text_colors, player));
-                    text = player_name(ARRAY_AT(finish_order, r - 1).player);
+                    pp_text_color_set(race_seat_text_colour(player));
+                    text = player_name(ARRAY_AT(finish_order, first + r - 1).player);
                 } else {
                     text = fmt_results_drone;      /* the name of a computer player */
                     pp_text_color_set(4);
@@ -124,7 +134,7 @@ void pp_results_standings_race_draw(void)
                 else if (c == 3)
                     text = lang_string(0x58);
             } else if (c == 1) {
-                s32 p = ARRAY_AT(finish_order, r - 1).player;
+                s32 p = ARRAY_AT(finish_order, first + r - 1).player;
 
                 if (total_laps == ARRAY_AT(lap_index, p)) {
                     text = number;
@@ -137,7 +147,7 @@ void pp_results_standings_race_draw(void)
                     text = lang_string(0x35C);
                 }
             } else if (c == 2) {
-                s32 p = ARRAY_AT(finish_order, r - 1).player;
+                s32 p = ARRAY_AT(finish_order, first + r - 1).player;
 
                 if (ARRAY_AT(lap_index, p) != 0) {
                     text = number;
@@ -150,7 +160,7 @@ void pp_results_standings_race_draw(void)
                     text = lang_string(0x35C);
                 }
             } else if (c == 3) {
-                s32 p = ARRAY_AT(finish_order, r - 1).player;
+                s32 p = ARRAY_AT(finish_order, first + r - 1).player;
                 s32 car = ARRAY_AT(cars, p).slot;
                 s32 place = ARRAY_AT(game_car, car).place;
 
@@ -199,7 +209,8 @@ static void lap_table(void)
     u8 number[NUM_LEN];
     const u8 *text = NULL;
     s32 rows = total_laps + 3;
-    s32 cols = num_humans + 1;
+    s32 first = results_page_first(num_humans);   /* a page of four players in a larger match (race_seats.h) */
+    s32 cols = results_page_count(num_humans) + 1;
     s32 row;
     s32 col;
 
@@ -229,7 +240,7 @@ static void lap_table(void)
                 }
                 y = y + 8;
             }
-            lap_colour(colour, col, row);
+            lap_colour(colour, col > 0 ? first + col : 0, row);
             pp_results_cell_box_draw(left + x, CELL_W, colour, y, 0x10);
         }
     pp_text_depth_set(0.0f);
@@ -250,8 +261,8 @@ static void lap_table(void)
                     s32 left = 0xA0 - cols * CELL_W / 2;
 
                     font_locked(0xB);
-                    pp_text_color_set((s32)ARRAY_AT(player_text_colors, col - 1));
-                    text = player_name(col - 1);
+                    pp_text_color_set(race_seat_text_colour(first + col - 1));
+                    text = player_name(first + col - 1);
                     pp_text_ellipsize_to_width(name, text, 0x3C);
                     pp_text_draw((s16)(left + col * CELL_W + 0x1E), (s16)(y + 8), name);
                     continue;
@@ -272,7 +283,7 @@ static void lap_table(void)
                         pp_text_sprintf(number, lang_string(0x334), args);
                     }
                 } else {
-                    u32 car = player_first_byte(col - 1);
+                    u32 car = player_first_byte(first + col - 1);
                     f32 t = 0.0f;
                     const u8 *fmt = NULL;
                     int ok;
@@ -286,13 +297,13 @@ static void lap_table(void)
                     } else if (row == 2) {
                         ok = ARRAY_AT(lap_index, car) != 0;
                         if (ok) {
-                            t = ARRAY_AT(best_lap, col - 1);
+                            t = ARRAY_AT(best_lap, first + col - 1);
                             fmt = fmt_lap_table_best;
                         }
                     } else {
                         ok = row - 3 < ARRAY_AT(lap_index, car);
                         if (ok) {
-                            t = ARRAY_AT(ARRAY_AT(lap_times, col - 1).t, row - 3);
+                            t = ARRAY_AT(ARRAY_AT(lap_times, first + col - 1).t, row - 3);
                             fmt = fmt_lap_table_lap;
                         }
                     }

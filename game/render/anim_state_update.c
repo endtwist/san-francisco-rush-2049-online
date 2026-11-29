@@ -166,7 +166,9 @@ void pp_anim_state_update(CarSlot *v, s16 op)
         pp_scene_node_tex_set(v->handle, (NlTexture *)ARRAY_AT(texdef_ref, index).def, -1);
     }
     euler_to_matrix(mat, euler);
-    if (tire >= 2)
+    if (m->kind == 2 && race_seat_setup(m->slot) != NULL)   /* a remote seat's own wheels (race_seats.h) */
+        scale = tire >= 2 ? race_seat_setup(m->slot)->wheel_rear : race_seat_setup(m->slot)->wheel_front;
+    else if (tire >= 2)
         scale = ARRAY_AT(wheel_scale_rear, row * 13 + m->car_type);
     else
         scale = ARRAY_AT(wheel_scale_front, row * 13 + m->car_type);

@@ -34,6 +34,15 @@ int  gcb_init(void);
  * field; a seat port is connected from its first gcb_set_pad until gcb_clear_pad) */
 void gcb_set_pad(int port, uint16_t buttons, int8_t sx, int8_t sy);
 void gcb_clear_pad(int port);
+/* The host's match (the online version's 16 seats, race/race_seats.h), set before the race loads: cars in the race, the humans of them (local
+ * and remote), the humans with a view on this machine (the first ones), the last N humans driven by the game's AI (a dropped player).
+ * 0 everywhere: the original's rules. */
+void gcb_set_seat_match(int cars, int humans, int local_views, int autopilot);
+/* A remote seat's own choices (race_seats.h SeatSetup), from the host's seat table: car body 0..12, gearbox (bit 0 manual), the parts it
+ * picked for that car (parts[0..5]: tune, engine, tires, frame, paint, wing: the per-car values of car_trans .. car_param_idx), the wheel scales
+ * and the name (up to 12 characters). gcb_clear_seat_setup: the seat takes the local setup rows again. */
+void gcb_set_seat_setup(int seat, int model, int transmission, const int8_t parts[6], float wheel_front, float wheel_rear, const char *name);
+void gcb_clear_seat_setup(int seat);
 
 /* HOST dev switch "AI off": car updates of cars that are not human are skipped while it is off (default on). */
 void gcb_set_ai_enabled(int on);

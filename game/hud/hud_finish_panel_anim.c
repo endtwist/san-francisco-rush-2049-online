@@ -15,6 +15,7 @@
  * ROM: 0x80105EA8 (2508 bytes)
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/host.h"
 #include "native/array_bounds.h"
 #include "native/lang_table.h"
@@ -62,7 +63,7 @@ static const u8 *strtab(u32 off) { return lang_table_string(lang_text.strs, off)
 /* the name inside the note object a player's handle names */
 static const u8 *player_name(s32 player)
 {
-    return ARRAY_AT(players, player).profile->slot->name;
+    return race_seat_name(player);   /* a remote seat: the name the host handed over (race_seats.h) */
 }
 
 /* the m:ss.mmm arguments of a finish time */

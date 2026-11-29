@@ -2,13 +2,45 @@
  * race_seats.c -- the match's seat counts (NEW, not original behaviour; race_seats.h).
  */
 #include "race/race_seats.h"
+#include <stdio.h>
 #include "native/types.h"
+#include "native/profile_types.h"
 #include "native/layout.h"
 #include "render/car_native.h"
 #include "native/array_bounds.h"
 #include "native/array_idx.h"
 
 SeatMatch seat_match;
+SeatSetup seat_setup[RACE_SEATS];
+
+const SeatSetup *race_seat_setup(s32 player)
+{
+    if ((u32)player < RACE_SEATS && seat_setup[player].set)
+        return &seat_setup[player];
+    return NULL;
+}
+
+const u8 *race_seat_name(s32 player)
+{
+    const SeatSetup *setup = race_seat_setup(player);
+
+    if (setup != NULL)
+        return setup->name;
+    return ARRAY_AT(players, player).profile->slot->name;
+}
+
+#define CAR_BODIES 13   /* one byte per car body in each per-player part row */
+
+s32 race_seat_wing(s32 slot, s32 type)
+{
+    const SeatSetup *setup = race_seat_setup(slot);
+
+    if (setup != NULL)
+        return setup->wing;
+    if (slot >= ORIGINAL_RACE_CARS)
+        return ARRAY_AT(car_param_idx.v, type);   /* a seat past six without a setup: the default row */
+    return ARRAY_AT(car_param_idx.v, CAR_BODIES + slot * CAR_BODIES + type);
+}
 
 #define SEAT_ROWS (RACE_SEATS - ORIGINAL_RACE_CARS)   /* the seats past the original's six cars */
 
@@ -34,14 +66,22 @@ void race_seat_humans_apply(void)
     s32 humans = seat_match.humans < RACE_SEATS ? seat_match.humans : RACE_SEATS;
     s32 p;
 
-    if (humans <= 0 || humans == num_humans)
-        return;
-    for (p = num_humans; p < humans; p++) {
-        players[p] = players[num_humans > 0 ? num_humans - 1 : 0];
-        players[p].port = (u8)p;
-        players[p].car_slot = (u8)p;
+    if (humans > 0 && humans != num_humans) {
+        for (p = num_humans; p < humans; p++) {
+            players[p] = players[num_humans > 0 ? num_humans - 1 : 0];
+            players[p].port = (u8)p;
+            players[p].car_slot = (u8)p;
+        }
+        num_humans = (s16)humans;
     }
-    num_humans = (s16)humans;
+    for (p = 0; p < num_humans; p++) {   /* the remote seats' own car and gearbox (race_seats.h SeatSetup) */
+        const SeatSetup *setup = race_seat_setup(p);
+
+        if (setup == NULL)
+            continue;
+        ARRAY_AT(slots, p).model = (u8)setup->model;
+        players[p].active = (s8)setup->transmission;
+    }
 }
 
 s32 race_seat_setup_player(s32 player)
@@ -182,4 +222,82 @@ s32 battle_score_side(void)
 s8 *battle_score_cell(s32 a, s32 b)
 {
     return &ARRAY_AT(score_grid, a * battle_score_side() + b);
+}
+
+/* NEW content (not in the original): the car marker colours of players 4 .. 15, after the original's red, blue, yellow and green of players
+ * 0 .. 3: twelve more hues, the alpha of the original's rows. */
+static const SlotQuadColor marker_colours_seats[RACE_SEATS - ORIGINAL_PORTS] = {
+    { 0xFF, 0x80, 0x00, 0xFF }, { 0xA0, 0x00, 0xFF, 0xFF }, { 0x00, 0xE0, 0xE0, 0xFF }, { 0xFF, 0x40, 0xC0, 0xFF },
+    { 0xFF, 0xFF, 0xFF, 0xFF }, { 0x80, 0xFF, 0x00, 0xFF }, { 0x80, 0x40, 0x00, 0xFF }, { 0x40, 0x80, 0xFF, 0xFF },
+    { 0xC0, 0xC0, 0x60, 0xFF }, { 0xFF, 0xA0, 0xA0, 0xFF }, { 0x00, 0x80, 0x60, 0xFF }, { 0x80, 0x80, 0x80, 0xFF },
+};
+
+const SlotQuadColor *race_seat_marker_colour(s32 player)
+{
+    if (player >= ORIGINAL_PORTS && player < RACE_SEATS)
+        return &marker_colours_seats[player - ORIGINAL_PORTS];
+    return &ARRAY_AT(slot_quad_colors, player);
+}
+
+s32 race_seat_text_colour(s32 player)
+{
+    if (player >= ORIGINAL_PORTS && player < RACE_SEATS)
+        return (s32)ARRAY_AT(player_text_colors, player % ORIGINAL_PORTS);
+    return (s32)ARRAY_AT(player_text_colors, player);
+}
+
+static int results_paged(s32 count)
+{
+    return race_car_limit() > ORIGINAL_RACE_CARS && count > RESULTS_PAGE_PLAYERS;
+}
+
+s32 results_page_first(s32 count)
+{
+    s32 pages;
+
+    if (!results_paged(count))
+        return 0;
+    pages = (count + RESULTS_PAGE_PLAYERS - 1) / RESULTS_PAGE_PLAYERS;
+    return (s32)((game_frames / RESULTS_PAGE_FRAMES) % (u32)pages) * RESULTS_PAGE_PLAYERS;
+}
+
+s32 results_page_count(s32 count)
+{
+    s32 first = results_page_first(count);
+
+    if (!results_paged(count))
+        return count;
+    return count - first < RESULTS_PAGE_PLAYERS ? count - first : RESULTS_PAGE_PLAYERS;
+}
+
+const u8 *results_page_label(s32 count)
+{
+    static char label[16];
+    s32 first = results_page_first(count);
+
+    if (!results_paged(count))
+        return NULL;
+    snprintf(label, sizeof label, "%d-%d/%d", (int)first + 1, (int)(first + results_page_count(count)), (int)count);
+    return (const u8 *)label;
+}
+
+s32 results_grid_first(s32 count, s32 axis)
+{
+    s32 pages;
+    s32 pair;
+
+    if (!results_paged(count))
+        return 0;
+    pages = (count + RESULTS_PAGE_PLAYERS - 1) / RESULTS_PAGE_PLAYERS;
+    pair = (s32)((game_frames / RESULTS_PAGE_FRAMES) % (u32)(pages * pages));
+    return (axis == 0 ? pair % pages : pair / pages) * RESULTS_PAGE_PLAYERS;
+}
+
+s32 results_grid_count(s32 count, s32 axis)
+{
+    s32 first = results_grid_first(count, axis);
+
+    if (!results_paged(count))
+        return count;
+    return count - first < RESULTS_PAGE_PLAYERS ? count - first : RESULTS_PAGE_PLAYERS;
 }

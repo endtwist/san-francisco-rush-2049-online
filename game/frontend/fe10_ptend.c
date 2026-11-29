@@ -216,7 +216,8 @@ void results_stunts_table_draw(void)
     u8 col[4];
     u8 name_buf[0x20];
     u8 num[STUNT_NUM_LEN];
-    s32 cols = num_humans + 1;
+    s32 first = results_page_first(num_humans);   /* a page of four players in a larger match (race_seats.h) */
+    s32 cols = results_page_count(num_humans) + 1;
     s32 r;
     s32 c;
 
@@ -246,7 +247,7 @@ void results_stunts_table_draw(void)
             }
             box_colour_set(col);
             if (c > 0 && r > 0)
-                box_colour_tint(col, c - 1);
+                box_colour_tint(col, first + c - 1);
             pp_results_cell_box_draw(x + xo, 0x3C, col, ys, 0xE);
         }
     }
@@ -263,6 +264,12 @@ void results_stunts_table_draw(void)
                 const u8 *cell;
 
                 if (r == 0 && c == 0) {
+                    const u8 *page = results_page_label(num_humans);   /* "5-8/16": the page shown (race_seats.h) */
+
+                    if (page != NULL) {
+                        pp_text_color_set(1);
+                        text_at(0xA0 - cols * 60 / 2 + 0x1E, 0x1A, page);
+                    }
                     c++;
                     continue;
                 }
@@ -273,8 +280,8 @@ void results_stunts_table_draw(void)
                 if (r == 0) {
                     s32 x = 0xA0 - cols * 60 / 2;
 
-                    pp_text_color_set((s32)ARRAY_AT(player_text_colors, c - 1));
-                    cell = ARRAY_AT(players, c - 1).profile->slot->name;
+                    pp_text_color_set(race_seat_text_colour(first + c - 1));
+                    cell = race_seat_name(first + c - 1);
                     pp_text_ellipsize_to_width(name_buf, cell, 0x3C);
                     text_at(x + c * 60 + 0x1E, ys + 7, name_buf);
                 } else {
@@ -294,19 +301,19 @@ void results_stunts_table_draw(void)
                             pp_text_sprintf(num, menu_str(0x4A, (u32)(r - 3)), none);
                         }
                     } else if (r == 1) {
-                        RdlArg args[] = { RDL_I(ARRAY_AT(stunt_scores, c - 1).key), RDL_END };
+                        RdlArg args[] = { RDL_I(ARRAY_AT(stunt_scores, first + c - 1).key), RDL_END };
 
                         cell = num;
                         pp_text_color_set(1);
                         pp_text_sprintf(num, FMT_STUNT_KEY, args);
                     } else if (r == 2) {
-                        RdlArg args[] = { RDL_I(ARRAY_AT(stunt_scores, c - 1).best), RDL_END };
+                        RdlArg args[] = { RDL_I(ARRAY_AT(stunt_scores, first + c - 1).best), RDL_END };
 
                         cell = num;
                         pp_text_color_set(1);
                         pp_text_sprintf(num, FMT_STUNT_BEST, args);
                     } else {
-                        RdlArg args[] = { RDL_I((s32)ARRAY_AT(ARRAY_AT(stunt_scores, c - 1).hist, r - 3)), RDL_END };
+                        RdlArg args[] = { RDL_I((s32)ARRAY_AT(ARRAY_AT(stunt_scores, first + c - 1).hist, r - 3)), RDL_END };
 
                         cell = num;
                         pp_text_color_set(1);
@@ -334,7 +341,8 @@ void results_standings_battle_draw(void)
     u8 col[4];
     u8 name_buf[0x20];
     u8 num[BATTLE_NUM_LEN];
-    s32 rows = num_cars + 1;
+    s32 first = results_page_first(num_cars);   /* a page of four in a larger match (race_seats.h) */
+    s32 rows = results_page_count(num_cars) + 1;
     const u8 *cell = NULL;
     s32 r;
     s32 c;
@@ -348,7 +356,7 @@ void results_standings_battle_draw(void)
                     continue;
                 box_colour_set(col);
                 if (c > 0 && r > 0)
-                    box_colour_tint(col, ARRAY_AT(team_table, ARRAY_AT(finish_order, r - 1).player));
+                    box_colour_tint(col, ARRAY_AT(team_table, ARRAY_AT(finish_order, first + r - 1).player));
                 pp_results_cell_box_draw(c * 60 + 0x46, 0x3C, col, r * 14 + 0x24, 0xE);
             }
     }
@@ -364,17 +372,24 @@ void results_standings_battle_draw(void)
     }
     for (r = 0; r != rows; r++)
         for (c = 0; c != BATTLE_COLS; c++) {
-            if (r == 0 && c == 0)
+            if (r == 0 && c == 0) {
+                const u8 *page = results_page_label(num_cars);   /* "5-8/16": the page shown (race_seats.h) */
+
+                if (page != NULL) {
+                    pp_text_color_set(1);
+                    text_at(0x64, 0x2B, page);
+                }
                 continue;
+            }
             if (c == 0) {
                 s32 y = (s16)(r * 14 + 0x2B);
                 s32 v;
 
                 font_lock_set(0xB);
-                v = ARRAY_AT(finish_order, r - 1).player;
+                v = ARRAY_AT(finish_order, first + r - 1).player;
                 if (v < num_humans) {
-                    pp_text_color_set((s32)ARRAY_AT(player_text_colors, ARRAY_AT(team_table, v)));
-                    cell = ARRAY_AT(players, v).profile->slot->name;
+                    pp_text_color_set(race_seat_text_colour(ARRAY_AT(team_table, v)));
+                    cell = race_seat_name(v);
                 } else {
                     cell = blank_name;
                     pp_text_color_set(4);
@@ -396,13 +411,13 @@ void results_standings_battle_draw(void)
 
                 cell = num;
                 if (c == 1) {
-                    s32 v = ARRAY_AT(finish_order, r - 1).player;
+                    s32 v = ARRAY_AT(finish_order, first + r - 1).player;
 
                     n = game_car[ARRAY_AT(players, v).car_slot].pl_kills;
                 } else if (c == 2) {
                     if (num_humans > 0) {
                         s32 k;
-                        s32 v = ARRAY_AT(finish_order, r - 1).player;
+                        s32 v = ARRAY_AT(finish_order, first + r - 1).player;
 
                         for (k = 0; k < num_humans; k++) {
                             s32 e = *battle_score_cell(k, v);

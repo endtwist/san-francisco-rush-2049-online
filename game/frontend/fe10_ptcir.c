@@ -25,6 +25,7 @@
  * (their own ports), the scene functions the texture entry and the transform as pointers.
  */
 #include "native/types.h"
+#include "race/race_seats.h"
 #include "native/array_bounds.h"
 #include "native/lang_table.h"
 #include "render/rdl_text.h"
@@ -420,7 +421,7 @@ void fe_cir_layout(void)
             s32 w;
             u32 other_player;
 
-            pp_text_strcpy(text, ARRAY_AT(players, player).profile->slot->name);
+            pp_text_strcpy(text, race_seat_name(player));
             w = pp_text_width(text, -1);
             if (!(w < widest))
                 widest = w;

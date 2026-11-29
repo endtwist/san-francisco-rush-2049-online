@@ -203,7 +203,7 @@ s32 battle_scoreboard_hud(void)
                     pp_font_size_set(11);
                     pp_text_color_set(0);
                     pp_text_draw_wrapped((s16)(x + 1), (s16)(y + 1), 0x90, 0x6E, -1, 0, buf);
-                    pp_text_color_set((s32)ARRAY_AT(player_text_colors, ARRAY_AT(team_table, ev->score_player)));
+                    pp_text_color_set(race_seat_text_colour(ARRAY_AT(team_table, ev->score_player)));
                     pp_text_draw_wrapped((s16)x, (s16)y, 0x90, 0x6E, -1, 0, buf);
                 }
             }

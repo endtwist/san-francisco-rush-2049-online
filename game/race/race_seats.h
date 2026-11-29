@@ -40,6 +40,54 @@ int race_seat_autopilot(s32 slot);
  * the remote humans (past the menu's players) copied from the last local one with their own port and car slot (a remote player's pad is
  * its seat port, boot.h) */
 void race_seat_humans_apply(void);
+/* A remote seat's own choices, which the host hands over with the match (gcb_set_seat_setup, the runner's --seat-setup): its car, gearbox and
+ * the parts it picked for that car (the values the original keeps per local player in the 13-per-car rows of car_trans / car_engine / car_tire /
+ * car_frame / car_tex_index / car_param_idx / wheel_scale_front / _rear), and its name. Unset: the seat takes the setup row of
+ * race_seat_setup_player (player 0's past the four) and its profile's name. */
+#define SEAT_NAME_LEN 13
+typedef struct SeatSetup {
+    s8 set;            /* the host handed this seat's choices over */
+    s8 model;          /* car body 0 .. 12 */
+    s8 transmission;   /* PlayerRec.active: bit 0 manual */
+    s8 tune;           /* car_trans row value: Car.tune_type */
+    s8 engine;         /* car_engine: Car.category */
+    s8 tires;          /* car_tire: Car.traction_type */
+    s8 frame;          /* car_frame: Car.mass_type */
+    s8 paint;          /* car_tex_index: Car.body_type */
+    s8 wing;           /* car_param_idx: the wing parameter row */
+    f32 wheel_front;   /* wheel_scale_front */
+    f32 wheel_rear;    /* wheel_scale_rear */
+    u8 name[SEAT_NAME_LEN];
+} SeatSetup;
+extern SeatSetup seat_setup[RACE_SEATS];
+/* the host's setup of player `player` when it handed one over, else NULL */
+const SeatSetup *race_seat_setup(s32 player);
+/* the name of player `player`: the host's seat setup's, else the profile's */
+const u8 *race_seat_name(s32 player);
+/* the wing parameter row value of car slot `slot` with body `type`: the seat setup's, else the original's per-slot row (13 + slot * 13; a seat
+ * past six without a setup: the default row) */
+s32 race_seat_wing(s32 slot, s32 type);
+
+/* The colours of a player (or a battle team) past the original's four. The car marker colour (slot_quad_colors: 4 in the original; players 4 .. 15
+ * get new colours, labelled in race_seats.c) and the text colour of a player's name (player_text_colors names one of the four player colours of
+ * the text palette; a player past four takes player % 4's). Players 0 .. 3: the original's tables. */
+const struct SlotQuadColor *race_seat_marker_colour(s32 player);
+s32 race_seat_text_colour(s32 player);
+
+/* The results tables (race standings, lap times, stunt and battle standings, kills) keep the original's size, four players: a larger match with
+ * more humans shows them a page of four at a time, the next page every RESULTS_PAGE_FRAMES game frames (NEW). results_page_first: the first
+ * player (finish order position or player column) of the page shown; results_page_count: how many of `count` it shows. With four or fewer,
+ * or in the original: 0 and count. results_page_label: "1-4/16" for the table's corner cell (NULL when there is one page). */
+#define RESULTS_PAGE_PLAYERS 4
+#define RESULTS_PAGE_FRAMES 90
+s32 results_page_first(s32 count);
+s32 results_page_count(s32 count);
+const u8 *results_page_label(s32 count);
+/* the kills table (scorers in columns, victims in rows): every pair of pages in turn, the first player of the page of `axis` (0 the columns,
+ * 1 the rows); the count of a page is results_page_count's rule for that first player */
+s32 results_grid_first(s32 count, s32 axis);
+s32 results_grid_count(s32 count, s32 axis);
+
 /* the setup row (pad kind, chosen parts: the original's tables hold the four local players) of player `player`: a remote human past the four
  * takes player 0's until the room hands over its own */
 s32 race_seat_setup_player(s32 player);
