@@ -838,18 +838,22 @@ export class NetSession {
     if (now - l.lastHeardMs > 3 * this.cfg.dropTimeoutMs) return; // long gone; a HELLO brings it back
     const last = this.log.last;
     const per = this.cfg.canonPerPacket;
-    if (last > l.sentUpTo) {
-      const from = Math.max(l.next, l.sentUpTo + 1 - this.cfg.canonRedundancy, 0);
-      const end = Math.min(last, from + 4 * per - 1);
-      this.sendRange(s, from, end, MSG_CANON, 4);
-      l.sentUpTo = end;
-    } else if (
-      l.next <= last &&
+    // the peer's ack has not moved for retransmitMs although it lacks ticks already sent: send again from its ack. This runs
+    // whether or not this update also has fresh ticks (a busy host finalises new ticks at every frame, and a gap behind them
+    // would otherwise never be sent again)
+    if (
+      l.next <= Math.min(last, l.sentUpTo) &&
       now - l.lastAckMs > this.cfg.retransmitMs &&
       now - l.lastRetxMs > this.cfg.retransmitMs
     ) {
       this.sendRange(s, l.next, Math.min(last, l.next + 2 * per - 1), MSG_CANON, 2);
       l.lastRetxMs = now;
+    }
+    if (last > l.sentUpTo) {
+      const from = Math.max(l.next, l.sentUpTo + 1 - this.cfg.canonRedundancy, 0);
+      const end = Math.min(last, from + 4 * per - 1);
+      this.sendRange(s, from, end, MSG_CANON, 4);
+      l.sentUpTo = end;
     }
   }
 

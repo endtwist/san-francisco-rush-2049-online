@@ -240,13 +240,26 @@ describe('star with the lobby as the host arbiter (the browser setup)', () => {
     },
   );
 
+  it('a peer that lost a stretch of ticks gets them again from a host whose every frame has fresh ticks', () => {
+    // a busy tab: frames of 50 ms, so every host update finalises new ticks; seat 2 misses 1 s of them (no takeover)
+    const sim = new MatchSim({ seats: 16, seed: 31, seatKinds: kinds, lobby: {}, frameMs: 50 });
+    sim.at(sim.tickTime(300), () => sim.partition(2, true));
+    sim.at(sim.tickTime(300) + 1000, () => sim.partition(2, false));
+    sim.run(sim.tickTime(900));
+    const { live, digests, common } = agreeOnTimeline(sim);
+    expect(live.length).toBe(4);
+    expect(digests.size).toBe(1);
+    expect(common).toBeGreaterThan(900 - 60);
+  });
+
   it('a host that freezes for less than the host timeout keeps the term', () => {
     const sim = star(17);
     sim.at(sim.tickTime(400), () => sim.freeze(0, 400));
     sim.run(sim.tickTime(900));
-    const { live, digests } = agreeOnTimeline(sim);
+    const { live, digests, common } = agreeOnTimeline(sim);
     expect(live.length).toBe(4);
     expect(digests.size).toBe(1);
+    expect(common).toBeGreaterThan(900 - 60);
     expect(sim.lobby!.term.term).toBe(0);
     expect(sim.lobby!.reports).toBe(0);
     expect(sim.peers[0].session.role).toBe('host');
@@ -257,9 +270,10 @@ describe('star with the lobby as the host arbiter (the browser setup)', () => {
     sim.at(sim.tickTime(300), () => sim.partition(2, true));
     sim.at(sim.tickTime(300) + 4000, () => sim.partition(2, false));
     sim.run(sim.tickTime(1000));
-    const { live, digests } = agreeOnTimeline(sim);
+    const { live, digests, common } = agreeOnTimeline(sim);
     expect(live.length).toBe(4);
     expect(digests.size).toBe(1);
+    expect(common).toBeGreaterThan(1000 - 60); // seat 2 caught up on everything it missed
     expect(sim.lobby!.reports).toBeGreaterThan(0); // seat 2 did report
     expect(sim.lobby!.term.term).toBe(0);
     for (const p of live) expect(p.session.hostSeat).toBe(0);
