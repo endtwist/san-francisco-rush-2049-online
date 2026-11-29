@@ -123,46 +123,191 @@ const FNV_OFFSET = 0xcbf29ce484222325n;
 const FNV_PRIME = 0x100000001b3n;
 const MASK64 = (1n << 64n) - 1n;
 
-interface Snapshot {
+/** Snapshot granularity: states are compared and kept in pieces of at most one 4 KB page of the linear memory's address space. */
+export const SNAPSHOT_PAGE = 4096;
+
+/**
+ * The page compare, in Wasm: `differs(a, b, n)` is 1 when the n bytes at a in the game's memory ("live") differ from the n
+ * bytes at b in an image memory ("base": the anchor or the start), 16 bytes at a time (SIMD, two memories). Assembled from:
+ *
+ *   (module (import "env" "live" (memory $live 1)) (import "env" "base" (memory $base 1))
+ *     (func (export "differs") (param $a i32) (param $b i32) (param $n i32) (result i32)
+ *       ;; while n >= 16: if any_true(xor(v128.load $live a, v128.load $base b)) return 1; a, b += 16; n -= 16
+ *       ;; then byte by byte: if load8_u $live a != load8_u $base b return 1
+ *       (i32.const 0)))
+ *
+ * (wasm-as --enable-multimemory --enable-simd). A JS compare of the ~35 MB state costs about 20 times a copy of it; this costs
+ * about as much as the copy. Where the engine has no multi-memory or SIMD, the JS compare stands in (sameBytes).
+ */
+const PAGE_DIFF_WASM =
+  'AGFzbQEAAAABCAFgA39/fwF/AhkCA2VudgRsaXZlAgABA2VudgRiYXNlAgABAwIBAAcLAQdkaWZmZXJzAAAKdwF1AAJAA0AgAkEQSQ0BIAD9AAQAIAH9AEQBAP1R/VMEQEEBDwsgAEEQaiEAIAFBEGohASACQRBrIQIMAAsACwJAA0AgAkUNASAALQAAIAEtQAEARwRAQQEPCyAAQQFqIQAgAUEBaiEBIAJBAWshAgwACwALQQAL';
+let pageDiffModule: WebAssembly.Module | null | undefined;
+function pageDiffFor(live: WebAssembly.Memory, base: WebAssembly.Memory): ((a: number, b: number, n: number) => number) | null {
+  if (pageDiffModule === undefined) {
+    try {
+      const bin = atob(PAGE_DIFF_WASM);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      pageDiffModule = new WebAssembly.Module(bytes);
+    } catch {
+      pageDiffModule = null;
+    }
+  }
+  if (!pageDiffModule) return null;
+  try {
+    const inst = new WebAssembly.Instance(pageDiffModule, { env: { live, base } });
+    return inst.exports.differs as (a: number, b: number, n: number) => number;
+  } catch {
+    return null;
+  }
+}
+
+/** The start state (tick -1): every range in full, in a memory of its own (the page compare reads it). Each range's bytes sit at
+ * an offset congruent to its address mod 8. */
+
+/** A memory that mirrors the game's address space (a byte of state at its own address): only the pages written are resident. */
+class MirrorMemory {
+  readonly memory = new WebAssembly.Memory({ initial: 1 });
+  bytes = new Uint8Array(this.memory.buffer);
+  /** The page compare against the game's memory, or null (JS compare). */
+  readonly differs: ((a: number, b: number, n: number) => number) | null;
+
+  constructor(private readonly live: WebAssembly.Memory | null) {
+    this.differs = live ? pageDiffFor(live, this.memory) : null;
+  }
+
+  /** Room for addresses below `top`. */
+  reach(top: number): void {
+    const need = Math.ceil(top / 65536) - this.memory.buffer.byteLength / 65536;
+    if (need > 0) {
+      this.memory.grow(need);
+      this.bytes = new Uint8Array(this.memory.buffer);
+    }
+  }
+
+  /** Whether len bytes at address a differ between the game's memory and this one. */
+  differ(mem: Uint8Array, a: number, len: number): boolean {
+    if (this.differs) return this.differs(a, a, len) !== 0;
+    const m = this.bytes;
+    for (let i = a, e = a + len; i < e; i++) if (mem[i] !== m[i]) return true;
+    return false;
+  }
+}
+
+/** Pieces of memory (address, length, offset of their bytes in buf), back to back in a reusable buffer. */
+class PieceList {
+  pieces = new Int32Array(3 * 64);
+  buf = new Uint8Array(16 * SNAPSHOT_PAGE);
+  count = 0;
+  bytes = 0;
+
+  clear(): void {
+    this.count = 0;
+    this.bytes = 0;
+  }
+
+  add(src: Uint8Array, a: number, len: number): void {
+    if (3 * (this.count + 1) > this.pieces.length) {
+      const grown = new Int32Array(this.pieces.length * 2);
+      grown.set(this.pieces);
+      this.pieces = grown;
+    }
+    if (this.bytes + len > this.buf.length) {
+      const grown = new Uint8Array(Math.max(this.buf.length * 2, this.bytes + len));
+      grown.set(this.buf.subarray(0, this.bytes));
+      this.buf = grown;
+    }
+    const p = 3 * this.count++;
+    this.pieces[p] = a;
+    this.pieces[p + 1] = len;
+    this.pieces[p + 2] = this.bytes;
+    this.buf.set(src.subarray(a, a + len), this.bytes);
+    this.bytes += len;
+  }
+
+  /** Write every piece back at its address (newest piece last: an address in two pieces gets the later one). */
+  writeTo(dst: Uint8Array): void {
+    for (let k = 0; k < this.count; k++) {
+      const a = this.pieces[3 * k], len = this.pieces[3 * k + 1], off = this.pieces[3 * k + 2];
+      dst.set(this.buf.subarray(off, off + len), a);
+    }
+  }
+
+  get allocated(): number {
+    return this.buf.length + this.pieces.byteLength;
+  }
+}
+
+/** A kept tick after the start. `undo` turns the anchor from the next newer kept tick's state back into this one's. */
+interface KeptTick {
   tick: number;
-  /** [start, end) of every range, in order; their bytes back to back in buf. */
+  /** The ranges at the save (the last one, the sim zone, ends at its top then). */
   ranges: [number, number][];
-  /** Reused from save to save (it grows when a state needs more): no garbage at every save. */
-  buf: Uint8Array;
-  bytes: number;
+  undo: PieceList;
+}
+
+/** Each [start, end) range in pieces cut at the page boundaries of the address space. */
+function forEachPiece(ranges: [number, number][], fn: (a: number, len: number) => void): void {
+  for (const [s, e] of ranges)
+    for (let a = s; a < e; ) {
+      const end = Math.min(e, (Math.floor(a / SNAPSHOT_PAGE) + 1) * SNAPSHOT_PAGE);
+      fn(a, end - a);
+      a = end;
+    }
 }
 
 /**
- * Snapshots of the module's linear memory, kept in a ring by tick. The ranges are re-read at every save (the sim
- * zone's top moves).
+ * Snapshots of the module's linear memory, as an undo log. Two images mirror the game's address space in memories of their own:
+ * the start (tick -1), and the anchor, the state of the newest kept tick. Each older kept tick holds only the anchor's bytes that
+ * the next save overwrote: the pages that changed between the two (a few dozen of the ~8,500 pages of a race's state, against the
+ * full ~35 MB copy per kept tick a plain ring costs). The ranges are re-read at every save (the sim zone's top moves).
+ *
+ * - A save compares every page of the ranges with the anchor (Wasm SIMD over the two memories: about the cost of one copy), keeps
+ *   the anchor's old bytes of the pages that differ as the previous kept tick's undo, and copies the new bytes into the anchor.
+ * - A restore undoes the anchor back to that tick, drops the newer kept ticks (the re-simulation keeps them again), writes the
+ *   anchor over the tick's ranges, and zeroes what the sim zone had grown past the restored top.
+ * - The start is written only where it is not zero (a fresh memory reads zero), and a restore of the start writes it back the same
+ *   way the anchor is written.
  */
 export class LinearMemorySnapshots {
-  private readonly ring: (Snapshot | undefined)[];
-  private start: Snapshot | undefined;
+  private kept: KeptTick[] = [];
+  private start: { ranges: [number, number][]; image: MirrorMemory } | undefined;
+  private anchor: MirrorMemory | undefined;
+  private spare: PieceList[] = [];
   saves = 0;
   restores = 0;
   /** Time spent in save() and restore() (ms), for the cost per call. */
   saveMs = 0;
   restoreMs = 0;
+  /** Pages the last save found changed. */
+  lastSavePieces = 0;
 
   /**
    * `saveEvery`: keep the state of every Nth tick only (and the start). A rollback to a tick whose previous state was
    * not kept goes back to the newest kept tick before it and simulates the ticks between again
-   * (WasmGameTimeline.rollbackTo). Copying tens of MB at every tick costs more than re-simulating a few ticks.
+   * (WasmGameTimeline.rollbackTo). `ringSize`: how many kept ticks after the start (LinearMemorySnapshots.ringFor).
    */
   constructor(
     private exports: Pick<MatchModuleExports, 'memory' | '_malloc' | '_free' | '_gcb_web_snapshot_ranges'>,
-    ringSize = 64,
+    private readonly ringSize = 64,
     readonly saveEvery = 1,
   ) {
     if ('_gcb_match_advance' in exports) this.exports = checkedMatchExports(exports as MatchModuleExports);
-    this.ring = new Array<Snapshot | undefined>(ringSize);
+  }
+
+  /**
+   * The kept ticks a match needs: a rollback goes back at most `rollbackWindow` ticks past the last canonical one (the protocol
+   * stalls rather than predict further), plus up to saveEvery - 1 ticks to the kept tick before it; `margin` more kept ticks
+   * cover a rollback a little deeper (a host change). Anything deeper goes back to the start and simulates forward.
+   */
+  static ringFor(rollbackWindow: number, saveEvery: number, margin = 1): number {
+    return Math.ceil((rollbackWindow + 1) / saveEvery) + 1 + margin;
   }
 
   /** The newest kept tick at or before `tick` (-1: the start), or null when none is kept. */
   keptAtOrBefore(tick: number): number | null {
     let best: number | null = null;
-    for (const snap of this.ring) if (snap && snap.tick <= tick && (best === null || snap.tick > best)) best = snap.tick;
+    for (const k of this.kept) if (k.tick <= tick && (best === null || k.tick > best)) best = k.tick;
     if (best === null && this.start && tick >= -1) best = -1;
     return best;
   }
@@ -182,54 +327,112 @@ export class LinearMemorySnapshots {
     }
   }
 
-  private slotOf(tick: number): number {
-    return Math.floor(tick / this.saveEvery) % this.ring.length;
+  private liveMemory(): WebAssembly.Memory | null {
+    return this.exports.memory instanceof WebAssembly.Memory ? this.exports.memory : null;
   }
 
   save(tick: number): void {
     if (tick >= 0 && tick % this.saveEvery !== 0) return;
     const t0 = performance.now();
-    const mem = new Uint8Array(this.exports.memory.buffer);
-    const ranges = this.ranges();
-    const total = ranges.reduce((a, [s, e]) => a + e - s, 0);
-    const old = tick < 0 ? this.start : this.ring[this.slotOf(tick)];
-    const buf = old && old.buf.length >= total ? old.buf : new Uint8Array(Math.ceil(total * 1.125));
-    let at = 0;
-    for (const [s, e] of ranges) {
-      buf.set(mem.subarray(s, e), at);
-      at += e - s;
-    }
-    const snap: Snapshot = { tick, ranges, buf, bytes: total };
-    if (tick < 0) this.start = snap;
-    else this.ring[this.slotOf(tick)] = snap;
+    if (tick < 0) this.saveStart();
+    else this.saveKept(tick);
     this.saves++;
     this.saveMs += performance.now() - t0;
   }
 
+  private saveStart() {
+    const mem = new Uint8Array(this.exports.memory.buffer);
+    const ranges = this.ranges();
+    const image = new MirrorMemory(this.liveMemory());
+    image.reach(top(ranges));
+    forEachPiece(ranges, (a, len) => {
+      if (image.differ(mem, a, len)) image.bytes.set(mem.subarray(a, a + len), a); // only what is not zero
+    });
+    this.start = { ranges, image };
+    for (const k of this.kept) this.spare.push(k.undo);
+    this.kept = [];
+  }
+
+  private saveKept(tick: number) {
+    const mem = new Uint8Array(this.exports.memory.buffer);
+    const ranges = this.ranges();
+    if (!this.anchor) this.anchor = new MirrorMemory(this.liveMemory());
+    const anchor = this.anchor;
+    anchor.reach(top(ranges));
+    const newest = this.kept[this.kept.length - 1];
+    // a save that does not follow the newest kept tick (no restore between): the kept ticks no longer chain to it
+    if (newest && newest.tick >= tick) this.dropFrom(0);
+    const prev = this.kept[this.kept.length - 1];
+    const undo = prev ? prev.undo : null;
+    undo?.clear();
+    let changed = 0;
+    forEachPiece(ranges, (a, len) => {
+      if (!anchor.differ(mem, a, len)) return;
+      undo?.add(anchor.bytes, a, len);
+      anchor.bytes.set(mem.subarray(a, a + len), a);
+      changed++;
+    });
+    this.kept.push({ tick, ranges, undo: this.spare.pop() ?? new PieceList() });
+    this.kept[this.kept.length - 1].undo.clear();
+    while (this.kept.length > this.ringSize) this.spare.push(this.kept.shift()!.undo);
+    this.lastSavePieces = changed;
+  }
+
+  /** Forget the kept ticks from index i on (their undo buffers are reused). */
+  private dropFrom(i: number) {
+    for (const k of this.kept.splice(i)) this.spare.push(k.undo);
+  }
+
   /** 1 when the state after `tick` was kept and is back, else 0. */
   restore(tick: number): number {
-    const snap = tick < 0 ? this.start : this.ring[this.slotOf(tick)];
-    if (!snap || snap.tick !== tick) return 0;
+    const i = tick < 0 ? -1 : this.kept.findIndex((k) => k.tick === tick);
+    if (!this.start || (tick >= 0 && i < 0)) return 0;
     const t0 = performance.now();
     const current = this.ranges();
     const mem = new Uint8Array(this.exports.memory.buffer);
-    let at = 0;
-    for (const [s, e] of snap.ranges) {
-      mem.set(snap.buf.subarray(at, at + e - s), s);
-      at += e - s;
+    let ranges: [number, number][];
+    let image: Uint8Array;
+    if (tick < 0) {
+      ranges = this.start.ranges;
+      image = this.start.image.bytes;
+      this.dropFrom(0); // the next save compares with the anchor as it is and keeps no undo
+    } else {
+      // the anchor back to that tick: the undo of every newer kept tick, newest first
+      const anchor = this.anchor!;
+      for (let k = this.kept.length - 2; k >= i; k--) this.kept[k].undo.writeTo(anchor.bytes);
+      this.dropFrom(i + 1);
+      this.kept[i].undo.clear();
+      ranges = this.kept[i].ranges;
+      image = anchor.bytes;
     }
-    const zone = snap.ranges[snap.ranges.length - 1];
-    const liveTop = current.length ? current[current.length - 1][1] : 0;
-    const keptTop = zone ? zone[1] : liveTop;
+    for (const [s, e] of ranges) mem.set(image.subarray(s, e), s);
+    const keptTop = top(ranges);
+    const liveTop = top(current);
     if (liveTop > keptTop) mem.fill(0, keptTop, liveTop);
     this.restores++;
     this.restoreMs += performance.now() - t0;
     return 1;
   }
 
-  /** The bytes the kept snapshots hold. */
+  /** The bytes the snapshots hold: the start's and the anchor's resident pages (written ones), and the undo buffers. */
   get keptBytes(): number {
-    return [this.start, ...this.ring].reduce((a, s) => a + (s ? s.buf.length : 0), 0);
+    return this.imageBytes + this.kept.reduce((a, k) => a + k.undo.allocated, 0) + this.spare.reduce((a, u) => a + u.allocated, 0);
+  }
+
+  /** Bytes of state the start and the anchor hold (what their ranges cover; untouched pages of their memories are not resident). */
+  get imageBytes(): number {
+    const covered = (r: [number, number][] | undefined) => (r ? r.reduce((a, [s, e]) => a + e - s, 0) : 0);
+    return covered(this.start?.ranges) + (this.anchor ? covered(this.kept[this.kept.length - 1]?.ranges ?? this.start?.ranges) : 0);
+  }
+
+  /** The bytes of the undo log (the pages the kept ticks hold). */
+  get deltaBytes(): number {
+    return this.kept.reduce((a, k) => a + k.undo.bytes, 0);
+  }
+
+  /** Whether the page compare runs in Wasm (SIMD over two memories) rather than in JS. */
+  get wasmCompare(): boolean {
+    return !!(this.anchor ?? this.start?.image)?.differs;
   }
 
   /** FNV-1a 64 over the live ranges. */
@@ -251,6 +454,10 @@ export class LinearMemorySnapshots {
       },
     };
   }
+}
+
+function top(ranges: [number, number][]): number {
+  return ranges.length ? ranges[ranges.length - 1][1] : 0;
 }
 
 export interface WasmMatchConfig {

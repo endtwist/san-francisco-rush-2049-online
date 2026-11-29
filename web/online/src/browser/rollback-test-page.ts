@@ -94,7 +94,8 @@ export async function startRollbackTest(app: App): Promise<void> {
       m._web_snapshot_exclude(p, j.ranges.length);
       m._web_free(p);
     }
-    const snapshots = new LinearMemorySnapshots(m, 4, Number(s.RUSH_SNAPSHOT_EVERY || 5));
+    const every = Number(s.RUSH_SNAPSHOT_EVERY || 5);
+    const snapshots = new LinearMemorySnapshots(m, LinearMemorySnapshots.ringFor(10, every), every);
     m.rushSnapshotImports = snapshots.imports();
     const timeline = new WasmGameTimeline(m, () => 0);
     timeline.snapshots = snapshots;

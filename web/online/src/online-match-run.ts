@@ -13,7 +13,7 @@
  * results: web/src/web_match.c, web/src/match_exports.js).
  */
 import type { TickInputs } from '../../../online/lib/protocol/timeline.js';
-import type { PackedInput, ProtocolConfig } from '../../../online/lib/protocol/types.js';
+import { DEFAULT_CONFIG, type PackedInput, type ProtocolConfig } from '../../../online/lib/protocol/types.js';
 import type { MatchRequest } from './lobby-client.js';
 import { NetMatch, type DatagramSender, type GameTimeline, type StepResult } from './net-match.js';
 import type { OnlineResults } from './online-types.js';
@@ -61,7 +61,7 @@ export interface OnlineMatchRunOptions {
   config?: Partial<ProtocolConfig>;
   /** At most this many ticks per host frame (NetMatch maxTicksPerStep). */
   maxTicksPerStep?: number;
-  /** Keep the state of every Nth tick (LinearMemorySnapshots saveEvery; default 5; four kept: 20 ticks back). */
+  /** Keep the state of every Nth tick (LinearMemorySnapshots saveEvery; default 5; the ring: LinearMemorySnapshots.ringFor). */
   snapshotEvery?: number;
 }
 
@@ -133,7 +133,9 @@ export class OnlineMatchRun {
       .map((s) => s.seat)
       .sort((a, b) => a - b)
       .indexOf(opts.seat);
-    this.snapshots = new LinearMemorySnapshots(this.m, 4, opts.snapshotEvery ?? 5);
+    const every = opts.snapshotEvery ?? 5;
+    const window = opts.config?.rollbackWindow ?? DEFAULT_CONFIG.rollbackWindow;
+    this.snapshots = new LinearMemorySnapshots(this.m, LinearMemorySnapshots.ringFor(window, every), every);
     this.m.rushSnapshotImports = this.snapshots.imports();
     this.timeline = new WasmGameTimeline(this.m, () => opts.localPad(this));
     this.timeline.snapshots = this.snapshots;

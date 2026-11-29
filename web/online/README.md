@@ -28,6 +28,7 @@ npm run typecheck
 - `lobby-client`, `turn`: every endpoint against a local lobby (the `online/` dev server on its in-memory store), and the three ICE sources.
 - `star-transport`: a host and 4 peers over a fake in-memory `RTCPeerConnection` whose SDP and ICE go through the real `/api/signal`; datagrams flow both ways.
   A second run: the host goes silent, three peers report it (`/api/rooms/:id/host-lost`), and the star re-forms around the new host from the lobby's `host` message.
+- `snapshots`: `LinearMemorySnapshots` over a plain memory with misaligned ranges and a growing sim zone: the start and the newest kept tick as images, older kept ticks as the pages the next save changed (an undo log), every restore exact.
 - `net-match`: three `NetMatch` peers over a 40 ms in-memory link with the protocol tests' fake game; every canonical tick and the state hash agree.
 - `state-layout`: compiles a C program against `online_link.h` and compares every offset and size (skipped only when there is no `cc`).
 - `screens-host`: battle settings (teams, points, minutes), join by code, change car, settings, kick, hand over host, start, match done, quick match, errors.
@@ -48,7 +49,15 @@ restore / hash of the linear memory ranges the web glue reports, the sim zone la
 `memory`, `_malloc`, `_free`, `_gcb_web_match_begin`, `_gcb_web_snapshot_ranges` (both small C glue of the web host),
 `_gcb_match_advance`, `_gcb_match_rollback_to`, `_gcb_match_state_hash`, `_gcb_match_reset_to_start`,
 `_gcb_match_simulated_tick`, `_gcb_match_over`; and the module imports `env.rush_snapshot_save(tick)`,
-`env.rush_snapshot_restore(tick)` and `env.rush_snapshot_hash(outPtr)`. Tested against a mock module with the same
+`env.rush_snapshot_restore(tick)` and `env.rush_snapshot_hash(outPtr)`.
+
+The snapshots are an undo log (measured in the 4-page browser race: 70-75 MB kept instead of 173-211 MB for a start plus
+four full copies; a save costs 2.1 ms, a restore 1.1 ms). The start and the newest kept tick are images in memories that mirror
+the game's address space (only the pages written are resident; the start's zero pages are never written). An older kept tick holds
+only the anchor's bytes that the next save overwrote, about 0.4 MB. A save compares every 4 KB page of the ranges with the anchor
+in a 183-byte Wasm helper (SIMD over two memories). A compare in JS costs about 20 times a copy of the state; this one costs
+about as much as the copy. The ring is sized from the protocol: `ringFor(rollbackWindow 10, saveEvery 5)` = 5 kept ticks.
+A rollback deeper than that goes back to the start. Tested against a mock module with the same
 semantics (`test/mock-match-module.ts`), including three NetMatch peers with rollbacks.
 
 The module is built with `-sMEMORY64=2`: wasm32 underneath, but its pointer, `size_t` and `long` parameters are i64,
