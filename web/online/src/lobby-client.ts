@@ -4,6 +4,7 @@
  * HTTP status, the backend's error code and the whole error body (the TURN 503 puts STUN servers in it).
  */
 import type {
+  HostTermView,
   MatchRequest,
   Mode,
   Region,
@@ -11,10 +12,12 @@ import type {
   RoomSettings,
   RoomSummary,
 } from '../../../online/lib/server/rooms.js';
-import type { SignalKind, SignalMessage } from '../../../online/lib/server/signal.js';
+import type { HostTermSignal, SignalKind, SignalMessage } from '../../../online/lib/server/signal.js';
 import type { IceServer } from '../../../online/lib/server/turn.js';
 
 export type {
+  HostTermSignal,
+  HostTermView,
   MatchRequest,
   Mode,
   Region,
@@ -239,8 +242,18 @@ export class LobbyClient {
     return (await this.request<{ room: RoomView }>('GET', `/api/rooms/${enc(roomId)}${qs}`)).room;
   }
 
-  getMatch(roomId: string): Promise<{ phase: Room['phase']; raceNo: number; match: MatchRequest | null }> {
+  getMatch(
+    roomId: string,
+  ): Promise<{ phase: Room['phase']; raceNo: number; match: MatchRequest | null; hostTerm: HostTermView | null }> {
     return this.request('GET', `/api/rooms/${enc(roomId)}/match`);
+  }
+
+  /** The match's host has been silent (lib/protocol/host-term.ts): the answer is the host term as it stands. */
+  reportHostLost(
+    roomId: string,
+    report: { matchId: string; term: number; hostSeat: number; humans: number[] },
+  ): Promise<HostTermView> {
+    return this.request('POST', `/api/rooms/${enc(roomId)}/host-lost`, report);
   }
 
   async ready(roomId: string, opts: ReadyOptions): Promise<RoomView> {

@@ -26,9 +26,15 @@ const timeoutS = Number(args.timeout || 900);
 const delay = Number(args.delay ?? 40), jitter = Number(args.jitter ?? 30), loss = Number(args.loss ?? 0);
 const laps = Number(args.laps || 1);
 // --close-page I --close-at T: page I's tab closes once it reaches tick T; the host takes its seat over, and the race must still
-// finish on the other pages with equal hashes and results
+// finish on the other pages with equal hashes and results. Page 0 is the host: closing it moves the host term (the lobby's
+// host-lost arbiter) to another page, which then takes page 0's seat over.
 const closePage = args['close-page'] !== undefined ? Number(args['close-page']) : -1;
 const closeAt = Number(args['close-at'] || 1500);
+// --stall-page I --stall-at T --stall-ms MS: page I's main thread is held for MS ms once it reaches tick T (a frozen tab), then it
+// runs on; every page must still finish with equal hashes and results
+const stallPage = args['stall-page'] !== undefined ? Number(args['stall-page']) : -1;
+const stallAt = Number(args['stall-at'] || 1500);
+const stallMs = Number(args['stall-ms'] || 3000);
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
@@ -48,7 +54,7 @@ const CREATE_ROW = { LAPS: 5, CREATE: 12 };
 
 const browser = await chromium.launch({
   headless: true,
-  args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
+  args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--enable-precise-memory-info',
          '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
 });
 
@@ -192,6 +198,27 @@ async function rename(p) {
 }
 
 const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, ok: false, failures: [] };
+
+/** Mid-race memory of every live page: the renderer processes' resident sizes, and each page's JS heap (CDP) and Wasm memories. */
+async function memoryProbe(live) {
+  const perPage = await Promise.all(live.map(async (p) => {
+    const cdp = await p.ctx.newCDPSession(p.page);
+    const heap = await cdp.send('Runtime.getHeapUsage').catch(() => null);
+    await cdp.detach().catch(() => {});
+    const m = await p.page.evaluate(() => window.rushOnline.memory()).catch(() => null);
+    const st = (await state(p).catch(() => null))?.last?.stats ?? {};
+    const MB = (x) => (x === undefined || x === null ? null : Math.round(x / 1048576));
+    return { page: p.i, jsHeapUsedMB: MB(heap?.usedSize), jsHeapTotalMB: MB(heap?.totalSize), jsHeapPreciseMB: MB(m?.jsHeapBytes),
+             screensWasmMB: MB(m?.screensWasmBytes), matchWasmMB: MB(m?.matchWasmBytes), snapshotKeptMB: MB(st.snapshotBytesKept),
+             snapshotSaves: st.snapshotSaves, snapshotSaveMs: st.snapshotSaveMs, snapshotRestores: st.snapshotRestores, snapshotRestoreMs: st.snapshotRestoreMs };
+  }));
+  let rendererRssMB = [];
+  try {
+    const ps = execFileSync('ps', ['-axo', 'pid=,rss=,command=']).toString().split('\n').filter((l) => /--type=renderer/.test(l) && /chrom/i.test(l));
+    rendererRssMB = ps.map((l) => Math.round(Number(l.trim().split(/\s+/)[1]) / 1024)).filter((x) => x > 50);
+  } catch { /* no ps */ }
+  return { rendererRssMB, perPage };
+}
 try {
   await Promise.all(pages.map((p) => toOnline(p)));
   say('every page is on the ONLINE screen');
@@ -236,12 +263,20 @@ try {
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', 120000)));
   say('every page is racing');
   report.beginMs = [];
-  if (closePage > 0 && closePage < pages.length) {
+  if (closePage >= 0 && closePage < pages.length) {
     const victim = pages[closePage];
-    await waitFor(victim, `tick ${closeAt}`, (s) => s.last && s.last.ticks >= closeAt, 300000);
+    const at = await waitFor(victim, `tick ${closeAt}`, (s) => s.last && s.last.ticks >= closeAt, 300000);
+    victim.seat = at.last.seat;
     await victim.ctx.close();
     victim.closed = true;
-    say(`page${closePage}: tab closed at tick ${closeAt}`);
+    say(`page${closePage}: tab closed at tick ${at.last.ticks} (seat ${victim.seat}${at.last.hostSeat === victim.seat ? ', the host' : ''})`);
+  }
+  if (stallPage >= 0 && stallPage < pages.length) {
+    const victim = pages[stallPage];
+    const at = await waitFor(victim, `tick ${stallAt}`, (s) => s.last && s.last.ticks >= stallAt, 300000);
+    say(`page${stallPage}: main thread held for ${stallMs} ms at tick ${at.last.ticks} (seat ${at.last.seat}${at.last.hostSeat === at.last.seat ? ', the host' : ''})`);
+    await victim.page.evaluate((ms) => { const end = Date.now() + ms; while (Date.now() < end); }, stallMs);
+    say(`page${stallPage}: running again`);
   }
   const live = pages.filter((p) => !p.closed);
   // mid-race frames
@@ -250,6 +285,8 @@ try {
     await capture(p, 'race');
   }));
   say('mid-race frames captured');
+  report.midRaceMemory = await memoryProbe(live);
+  say(`mid-race memory: ${JSON.stringify(report.midRaceMemory)}`);
   if (args.profile) {   // --profile 1: 8 s of each page's CPU profile, the functions with the most self time
     await Promise.all(pages.map(async (p) => {
       const cdp = await p.ctx.newCDPSession(p.page);
@@ -347,13 +384,30 @@ try {
 } catch { /* no ps */ }
 
 const matches = logs.map((l) => l.match).filter(Boolean);
-const expectLogs = N - (closePage > 0 ? 1 : 0);
+const closed = pages.find((p) => p.closed);
+const expectLogs = N - (closed ? 1 : 0);
 if (matches.length !== expectLogs) report.failures.push(`${expectLogs - matches.length} page(s) have no match log`);
-report.closedPage = closePage > 0 ? { page: closePage, atTick: closeAt } : null;
-if (closePage > 0 && matches[0]?.results) {   // the closed page's seat: its car still in the results (the host's takeover drove it)
+report.closedPage = closed ? { page: closed.i, seat: closed.seat, atTick: closeAt } : null;
+report.stalledPage = stallPage >= 0 ? { page: stallPage, atTick: stallAt, ms: stallMs } : null;
+if (closed && matches[0]?.results) {   // the closed page's seat: its car still in the results (a drone drove it from the takeover)
   const r = matches[0].results;
-  report.closedSeatPlace = r.places.slice(0, r.count).findIndex((x) => x.seat === closePage);
+  const places = r.places.slice(0, r.count);
+  report.closedSeatPlace = places.findIndex((x) => x.seat === closed.seat);
+  if (report.closedSeatPlace < 0 || !(places[report.closedSeatPlace].time_ms > 0))
+    report.failures.push(`the closed page's seat ${closed.seat} did not finish`);
+  const takeover = (matches[0].events || []).find((e) => e.type === 1 && e.seat === closed.seat);
+  report.closedSeatTakeoverTick = takeover ? takeover.tick : null;
+  if (!takeover) report.failures.push(`no drone took the closed page's seat ${closed.seat} over`);
 }
+// the host term at the end: every live page on the same term and host
+report.hostTerms = matches.map((m) => ({ term: m.term, hostSeat: m.hostSeat, changes: m.hostChanges }));
+if (new Set(matches.map((m) => `${m.term}/${m.hostSeat}`)).size > 1)
+  report.failures.push(`the pages ended on different host terms: ${matches.map((m) => `${m.term}/${m.hostSeat}`).join(', ')}`);
+if (closed && closed.seat === 0 && matches.some((m) => m.term < 1 || m.hostSeat === 0)) report.failures.push('the host closed, but the host term did not move');
+const lastCommon = Math.min(...matches.map((m) => m.overTick ?? -1));
+const events = matches.map((m) => JSON.stringify((m.events || []).filter((e) => e.tick <= lastCommon)));
+if (new Set(events).size > 1) report.failures.push('the pages hold different timeline events');
+report.events = matches[0]?.events ?? [];
 const desyncs = matches.flatMap((m, i) => m.notices.filter((n) => n.includes('"desync"')).map((n) => `page${i}: ${n}`));
 if (desyncs.length) report.failures.push(`desync notices: ${desyncs.join('; ')}`);
 let compared = 0;

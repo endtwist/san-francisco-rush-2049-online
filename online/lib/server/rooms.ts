@@ -11,6 +11,11 @@
  *   pl:{player}          JSON {roomId, code, pub}      the player's current room
  * Writes to a room are optimistic: read, change, compare-and-set, retry on a concurrent change.
  */
+import {
+  initialHostTerm,
+  reportHostLost as takeHostLostReport,
+  type HostTermState,
+} from '../protocol/host-term.js';
 import { buildMigrationOrder, nextSeatAfter } from '../protocol/migration.js';
 import type { SeatKind } from '../protocol/types.js';
 import type { Ctx } from './context.js';
@@ -19,6 +24,7 @@ import { CODE_RE, ROOM_ID_RE, matchId, roomCode, roomId, seed32 } from './ids.js
 import { ROOM_NAME_MAX, cleanName } from './names.js';
 import { rateLimit } from './ratelimit.js';
 import type { Session } from './sessions.js';
+import { pushLobbySignal } from './signal.js';
 import type { StoreOp } from './store.js';
 
 // ------------------------------------------------------------------ model
@@ -131,6 +137,8 @@ export interface Room {
   members: Member[];
   kicked: string[];
   match: MatchRequest | null;
+  /** The running match's host term (lib/protocol/host-term.ts): who owns its timeline now. Null in the lobby. */
+  hostTerm?: HostTermState | null;
 }
 
 export interface RoomSummary {
@@ -634,6 +642,7 @@ function begin(ctx: Ctx, r: Room) {
   r.raceNo += 1;
   r.phase = 'racing';
   r.match = buildMatch(ctx, r);
+  r.hostTerm = initialHostTerm(r.match.hostSeat);
   for (const m of r.members) {
     m.ready = false;
     m.rematch = false;
@@ -661,12 +670,86 @@ export async function finishRace(ctx: Ctx, s: Session, id: string): Promise<Room
     if (r.phase !== 'racing') throw conflict('not_racing', 'no race is running');
     r.phase = 'lobby';
     r.match = null;
+    r.hostTerm = null;
     for (const m of r.members) {
       m.ready = false;
       m.rematch = false;
     }
   });
   return room!;
+}
+
+export interface HostTermView {
+  matchId: string;
+  term: number;
+  hostSeat: number;
+}
+
+/** The running match's host term as the peers see it, or null in the lobby. */
+export function hostTermView(r: Room): HostTermView | null {
+  if (r.phase !== 'racing' || !r.match) return null;
+  const t = r.hostTerm ?? initialHostTerm(r.match.hostSeat);
+  return { matchId: r.match.matchId, term: t.term, hostSeat: t.hostSeat };
+}
+
+/**
+ * A peer has not heard from its match's host for hostTimeoutMs (POST /api/rooms/:id/host-lost {matchId, term,
+ * hostSeat, humans}). When a majority of the other human seats have said so (lib/protocol/host-term.ts) the term moves:
+ * the timeline goes to the first reporter after the old host in the migration order, the room's host with it, and every
+ * member's signal mailbox gets the new term ('host'), so the peers re-signal to the new host. The answer is the term
+ * as it stands, which is also how a peer on an old term learns the current one.
+ */
+export async function reportHostLost(
+  ctx: Ctx,
+  s: Session,
+  id: string,
+  body: Record<string, unknown>,
+): Promise<HostTermView> {
+  await rateLimit(ctx, 'mutate', s.playerId);
+  const { matchId: mid, term, hostSeat, humans } = body;
+  if (typeof mid !== 'string' || !Number.isInteger(term) || !Number.isInteger(hostSeat))
+    throw bad('bad_report', 'matchId, term and hostSeat are required');
+  if (!Array.isArray(humans) || humans.length > MAX_SEATS || !humans.every((x) => Number.isInteger(x)))
+    throw bad('bad_report', 'humans must be a list of seats');
+  let moved: HostTermState | null = null;
+  const { room, value } = await mutate(ctx, id, (r) => {
+    const me = memberOf(r, s.playerId);
+    if (r.phase !== 'racing' || !r.match || r.match.matchId !== mid || !r.hostTerm)
+      throw conflict('not_racing', 'that match is not running');
+    const seat = r.match.seats.find((x) => x.playerId === s.playerId && x.kind === 'human')?.seat;
+    if (seat === undefined || seat !== me.seat)
+      throw forbidden('not_in_match', 'you have no seat in this match');
+    const res = takeHostLostReport(
+      r.hostTerm,
+      { seat, term: term as number, hostSeat: hostSeat as number, humans: humans as number[] },
+      r.match.migrationOrder,
+      ctx.now(),
+    );
+    r.hostTerm = res.state;
+    if (res.changed) {
+      moved = res.state;
+      const next = r.match.seats.find((x) => x.seat === res.state.hostSeat)?.playerId;
+      if (next && r.members.some((m) => m.playerId === next)) r.hostId = next;
+    }
+    return { matchId: mid, term: r.hostTerm.term, hostSeat: r.hostTerm.hostSeat };
+  });
+  const changed = moved as HostTermState | null;
+  if (room && changed) {
+    const last = changed.history[changed.history.length - 1];
+    await pushLobbySignal(
+      ctx,
+      id,
+      room.members.map((m) => m.playerId),
+      'host',
+      JSON.stringify({
+        matchId: value.matchId,
+        term: changed.term,
+        hostSeat: changed.hostSeat,
+        from: last.from,
+      }),
+    );
+  }
+  return value;
 }
 
 /**

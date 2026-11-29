@@ -7,8 +7,13 @@
  * Offers, answers and ICE candidates go through the lobby's signal mailboxes (SignalChannel). Candidates that
  * arrive before the remote description are queued. The RTCPeerConnection is made by an injected factory, so
  * tests (and Node) can supply their own.
+ *
+ * Host migration: the lobby's 'host' message (a new host term, lib/protocol/host-term.ts) arrives in the same mailbox,
+ * ahead of the new host's offers. The star then moves to the new host (setHost): every link closes, the new host offers
+ * to every other human seat, the others answer it. An offer from a seat that is not (yet) the host waits for that.
  */
-import type { IceServer, SignalMessage } from './lobby-client.js';
+import type { HostTermSignal, IceServer, SignalMessage } from './lobby-client.js';
+import { LOBBY_SENDER } from '../../../online/lib/protocol/host-term.js';
 import type { SignalChannel } from './signalling.js';
 
 export const CHANNEL_LABEL = 'rush';
@@ -67,6 +72,10 @@ export interface StarTransportOptions {
   onMessage: (seat: number, bytes: Uint8Array) => void;
   /** A link's state changed; `reason` says why a link closed. */
   onLinkState?: (seat: number, state: LinkState, reason?: string) => void;
+  /** The match these links are for: the lobby's host terms of other matches are ignored. */
+  matchId?: string;
+  /** The lobby moved the host term (the star has already moved to the new host). */
+  onHostTerm?: (term: HostTermSignal) => void;
 }
 
 interface Link {
@@ -90,23 +99,57 @@ export class StarTransport {
   /** Signals are handled one at a time, in arrival order (an ICE candidate must not overtake its offer). */
   private signalQueue: Promise<void> = Promise.resolve();
   private readonly earlyIce = new Map<number, RTCIceCandidateInit[]>();
+  /** Offers from a seat that is not the host: kept (the newest per seat) until the lobby's term makes it the host. */
+  private readonly offersWaiting = new Map<number, SignalMessage>();
+  private hostSeat: number;
   /** Signalling or WebRTC errors seen (they do not stop the other links). */
   readonly errors: string[] = [];
 
   constructor(private readonly opts: StarTransportOptions) {
     this.factory = opts.peerConnection ?? browserPeerConnection;
+    this.hostSeat = opts.hostSeat;
     for (const p of opts.players) this.seatOfPlayer.set(p.playerId, p.seat);
   }
 
   get isHost(): boolean {
-    return this.opts.selfSeat === this.opts.hostSeat;
+    return this.opts.selfSeat === this.hostSeat;
+  }
+
+  /** The seat the star is around now. */
+  get host(): number {
+    return this.hostSeat;
   }
 
   /** The seats this peer has a link to: every other human for the host, the host for a peer. */
   remoteSeats(): number[] {
-    const { players, selfSeat, hostSeat } = this.opts;
+    const { players, selfSeat } = this.opts;
     if (this.isHost) return players.map((p) => p.seat).filter((s) => s !== selfSeat);
-    return [hostSeat];
+    return [this.hostSeat];
+  }
+
+  /**
+   * Move the star to `seat` (a new host term): every link closes; as the new host, offer to every other human seat;
+   * as a peer, answer the new host's offer (one that came early is taken now). The same host again changes nothing.
+   */
+  setHost(seat: number): void {
+    if (this.closed || seat === this.hostSeat) return;
+    this.hostSeat = seat;
+    for (const l of this.links.values()) {
+      l.channel?.close();
+      l.pc.close();
+      this.setState(l, 'closed', `host moved to seat ${seat}`);
+    }
+    this.links.clear();
+    for (const s of [...this.earlyIce.keys()]) if (s !== seat) this.earlyIce.delete(s);
+    if (this.isHost) {
+      this.offersWaiting.clear();
+      for (const s of this.remoteSeats())
+        this.offerTo(s).catch((e: Error) => this.errors.push(`offer to ${s}: ${e.message}`));
+      return;
+    }
+    const early = this.offersWaiting.get(seat);
+    this.offersWaiting.clear();
+    if (early) this.signalQueue = this.signalQueue.then(() => this.onSignal(early));
   }
 
   async start(): Promise<void> {
@@ -231,12 +274,20 @@ export class StarTransport {
 
   private async onSignal(m: SignalMessage) {
     if (this.closed) return;
+    if (m.from === LOBBY_SENDER) {
+      if (m.kind === 'host') this.onHostTerm(m);
+      return;
+    }
     const seat = this.seatOfPlayer.get(m.from);
     if (seat === undefined) return; // not a human of this match
     try {
       switch (m.kind) {
         case 'offer': {
-          if (this.isHost || seat !== this.opts.hostSeat) return; // only the host offers
+          if (this.isHost) return; // only the host offers
+          if (seat !== this.hostSeat) {
+            this.offersWaiting.set(seat, m); // a new host whose term has not reached us yet
+            return;
+          }
           const old = this.links.get(seat);
           if (old) {
             this.setState(old, 'closed', 'replaced by a new offer');
@@ -284,6 +335,19 @@ export class StarTransport {
     } catch (e) {
       this.errors.push(`${m.kind} from seat ${seat}: ${(e as Error).message}`);
     }
+  }
+
+  private onHostTerm(m: SignalMessage) {
+    let t: HostTermSignal;
+    try {
+      t = JSON.parse(m.data) as HostTermSignal;
+    } catch {
+      this.errors.push('host term: not JSON');
+      return;
+    }
+    if (this.opts.matchId !== undefined && t.matchId !== this.opts.matchId) return;
+    this.setHost(t.hostSeat);
+    this.opts.onHostTerm?.(t);
   }
 
   private async remoteReady(link: Link) {

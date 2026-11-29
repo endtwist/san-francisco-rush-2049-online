@@ -4,6 +4,7 @@
  * up to ~8 s that the client simply repeats). Every message lives in the recipient's list in Redis, so it
  * does not matter which function instance either side reaches. Nothing here touches gameplay traffic.
  */
+import { LOBBY_SENDER } from '../protocol/host-term.js';
 import type { Ctx } from './context.js';
 import { bad, forbidden } from './http.js';
 import { msgId } from './ids.js';
@@ -21,11 +22,18 @@ export const SIGNAL_KINDS = {
 } as const;
 export type SignalKind = keyof typeof SIGNAL_KINDS;
 
+/**
+ * Messages only the lobby itself sends (from LOBBY_SENDER, fromSeat -1). 'host': a running match's host term moved
+ * (data: JSON HostTermSignal; lib/protocol/host-term.ts).
+ */
+export type ServerSignalKind = 'host';
+export { LOBBY_SENDER, type HostTermSignal } from '../protocol/host-term.js';
+
 export interface SignalMessage {
   id: string;
   from: string;
   fromSeat: number;
-  kind: SignalKind;
+  kind: SignalKind | ServerSignalKind;
   data: string;
   at: number;
 }
@@ -64,6 +72,22 @@ export async function sendSignal(
   };
   await ctx.store.push(inbox(roomId, to), [JSON.stringify(msg)], ctx.config.signalTtlSec, MAX_QUEUE);
   return { id: msg.id };
+}
+
+/** The lobby's own message to these members' mailboxes (they arrive in order with the members' signals). */
+export async function pushLobbySignal(
+  ctx: Ctx,
+  roomId: string,
+  playerIds: readonly string[],
+  kind: ServerSignalKind,
+  data: string,
+): Promise<void> {
+  await Promise.all(
+    playerIds.map((to) => {
+      const msg: SignalMessage = { id: msgId(), from: LOBBY_SENDER, fromSeat: -1, kind, data, at: ctx.now() };
+      return ctx.store.push(inbox(roomId, to), [JSON.stringify(msg)], ctx.config.signalTtlSec, MAX_QUEUE);
+    }),
+  );
 }
 
 /** Drain this player's mailbox. With waitMs > 0, wait (polling Redis) until something arrives or time is up. */

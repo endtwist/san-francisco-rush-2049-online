@@ -141,6 +141,9 @@ export class LinearMemorySnapshots {
   private start: Snapshot | undefined;
   saves = 0;
   restores = 0;
+  /** Time spent in save() and restore() (ms), for the cost per call. */
+  saveMs = 0;
+  restoreMs = 0;
 
   /**
    * `saveEvery`: keep the state of every Nth tick only (and the start). A rollback to a tick whose previous state was
@@ -185,6 +188,7 @@ export class LinearMemorySnapshots {
 
   save(tick: number): void {
     if (tick >= 0 && tick % this.saveEvery !== 0) return;
+    const t0 = performance.now();
     const mem = new Uint8Array(this.exports.memory.buffer);
     const ranges = this.ranges();
     const total = ranges.reduce((a, [s, e]) => a + e - s, 0);
@@ -199,12 +203,14 @@ export class LinearMemorySnapshots {
     if (tick < 0) this.start = snap;
     else this.ring[this.slotOf(tick)] = snap;
     this.saves++;
+    this.saveMs += performance.now() - t0;
   }
 
   /** 1 when the state after `tick` was kept and is back, else 0. */
   restore(tick: number): number {
     const snap = tick < 0 ? this.start : this.ring[this.slotOf(tick)];
     if (!snap || snap.tick !== tick) return 0;
+    const t0 = performance.now();
     const current = this.ranges();
     const mem = new Uint8Array(this.exports.memory.buffer);
     let at = 0;
@@ -217,6 +223,7 @@ export class LinearMemorySnapshots {
     const keptTop = zone ? zone[1] : liveTop;
     if (liveTop > keptTop) mem.fill(0, keptTop, liveTop);
     this.restores++;
+    this.restoreMs += performance.now() - t0;
     return 1;
   }
 

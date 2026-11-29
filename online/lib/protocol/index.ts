@@ -8,3 +8,4 @@ export * from './migration.js';
 export * from './clock.js';
 export * from './session.js';
 export * from './match.js';
+export * from './host-term.js';

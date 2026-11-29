@@ -107,6 +107,11 @@ interface MatchLog {
   linkStates: Record<string, string>;
   frames: number;
   pixelHashes: Record<string, number>;
+  /** The host term (the protocol's epoch) and its host at the end; every host change seen. */
+  term: number;
+  hostChanges: { atTick: number; term: number; hostSeat: number; how: string }[];
+  /** The timeline events of the canonical log (AI takeover 1, human return 2, park 3, host change 4). */
+  events: { tick: number; type: number; seat: number }[];
   beginMs: number;
   /** How late after tick 0 (the lobby's startAt) this peer started its session. */
   lateMs: number;
@@ -279,6 +284,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         linkStates: {},
         frames: 0,
         pixelHashes: {},
+        term: 0,
+        hostChanges: [],
+        events: [],
         beginMs: 0,
         lateMs: 0,
         stats: {},
@@ -333,6 +341,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         hostSeat: request.hostSeat,
         players,
         iceServers: ice,
+        matchId: request.matchId,
+        // the lobby moved the host term: the star has moved already; the session follows
+        onHostTerm: (t) => this.hostTerm(t.hostSeat, t.term, 'lobby signal'),
         onMessage: (from, bytes) => (conditioner ? conditioner.deliver(from, bytes) : deliver(from, bytes)),
         onLinkState: (s, state, reason) => {
           this.log.linkStates[String(s)] = state;
@@ -362,10 +373,15 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         localPad: (run) => (autopilot ? autopilotPad(run.autopilotStick()) : pad.read()),
         snapshotEvery: Number(settings.RUSH_SNAPSHOT_EVERY || 5),
         maxTicksPerStep: Number(settings.RUSH_MAX_TICKS_PER_FRAME || 24),
-        // the star has no links between peers: a peer that takes the host for gone cannot reach a new one, and two peers that
-        // each claimed the host split the match (the 4-page run: two canonical timelines from tick 76). Until the peers have
-        // links of their own, a peer does not migrate (60 s); a silent seat is the host's to take over (dropTimeoutMs).
-        config: { hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 60000) },
+        // the star has no links between peers, so the peers cannot agree on a new host among themselves (two of them that each
+        // claimed it once split the match): the lobby is the arbiter. A peer reports a silent host (host-lost), the lobby moves
+        // the host term on a majority of reports and signals it to everyone, and the star re-forms around the new host.
+        config: {
+          hostArbiter: 'lobby',
+          hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 2500),
+          gatherTimeoutMs: Number(settings.RUSH_GATHER_TIMEOUT_MS || 6000),
+          relinkGraceMs: 10000,
+        },
       });
       this.run.debugTick = Number(settings.RUSH_DEBUG_DIGEST_TICK ?? -1);
       const debugRun = this.run;
@@ -416,6 +432,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           const text = JSON.stringify(n, (_k, v) => (typeof v === 'bigint' ? v.toString(16) : v));
           this.log.notices.push(text);
           if (n.type === 'desync') console.error('[online] DESYNC ' + text);
+          if (n.type === 'host-silent') this.reportHostSilent(n.seat, n.epoch, n.humans);
+          if (n.type === 'host-check') this.checkHostTerm();
+          if (n.type === 'host-change') console.log(`[online] host: seat ${n.seat}, term ${n.epoch}, from tick ${n.tick}`);
         }
         const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
         requestCapture(m);
@@ -445,6 +464,49 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       requestAnimationFrame(() => this.frame());
     }
 
+    private lobbyAsk: Promise<void> | null = null;
+
+    /** The host has been silent: tell the lobby (one report at a time; the session repeats them while it stays silent). */
+    private reportHostSilent(hostSeat: number, term: number, humans: number[]) {
+      if (this.lobbyAsk) return;
+      console.log(`[online] host seat ${hostSeat} silent (term ${term}): reporting it`);
+      this.lobbyAsk = client
+        .reportHostLost(this.request.roomId, { matchId: this.request.matchId, term, hostSeat, humans })
+        .then((t) => this.hostTerm(t.hostSeat, t.term, 'report answer'))
+        .catch((e: Error) => console.warn(`[online] host-lost report: ${e.message}`))
+        .finally(() => (this.lobbyAsk = null));
+    }
+
+    /** Back from a freeze as the host: the lobby says whether this tab still is. */
+    private checkHostTerm() {
+      console.log('[online] this host was frozen: asking the lobby for the host term');
+      client
+        .getMatch(this.request.roomId)
+        .then((r) => {
+          const t = r.hostTerm;
+          if (!t || t.matchId !== this.request.matchId || !this.run) return;
+          this.transport?.setHost(t.hostSeat);
+          this.run.net.session.confirmHost(t.hostSeat, t.term, Date.now());
+          this.noteHost(t.hostSeat, t.term, 'host check');
+        })
+        .catch((e: Error) => console.warn(`[online] host check: ${e.message}`));
+    }
+
+    /** The lobby's host term (from its answer or its signal): the star around its host, the session on it. */
+    private hostTerm(hostSeat: number, term: number, how: string) {
+      if (!this.run) return;
+      this.transport?.setHost(hostSeat);
+      this.run.net.session.lobbyHost(hostSeat, term, Date.now());
+      this.noteHost(hostSeat, term, how);
+    }
+
+    private noteHost(hostSeat: number, term: number, how: string) {
+      const last = this.log.hostChanges[this.log.hostChanges.length - 1];
+      if (term === 0 || (last && last.term >= term)) return;
+      this.log.hostChanges.push({ atTick: this.run?.timeline.simulatedTick ?? -1, term, hostSeat, how });
+      console.log(`[online] host term ${term}: seat ${hostSeat} (${how})`);
+    }
+
     private sync() {
       const run = this.run!;
       const s = run.net.session.stats;
@@ -459,7 +521,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.overTick = run.overTick;
       this.log.results = run.results;
       this.log.frames = this.frames;
-      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, snapshotBytesKept: run.snapshots.keptBytes };
+      this.log.hostSeat = run.net.session.hostSeat;
+      this.log.term = run.net.session.epoch;
+      this.log.events = run.net.session.log.allEvents();
+      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs };
     }
 
     private viewCounts(): Record<string, number> {

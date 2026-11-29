@@ -81,6 +81,17 @@ export interface ProtocolConfig {
   dropTimeoutMs: number;
   /** New host: how long to wait for the other peers' HELLOs before resuming the timeline. */
   gatherTimeoutMs: number;
+  /**
+   * Who decides a host change. 'peers': the peers themselves (the next seat in the migration order claims the host
+   * role over a full mesh, plans/online.md). 'lobby': the lobby's host term (lib/protocol/host-term.ts): a peer
+   * reports a silent host (notice 'host-silent') and the app passes the lobby's answer in (NetSession.lobbyHost); for
+   * a star, where peers have no links to each other.
+   */
+  hostArbiter: 'peers' | 'lobby';
+  /** 'lobby': after a host change, how long the links to the new host may take to come up before it counts as silent. */
+  relinkGraceMs: number;
+  /** 'lobby': a host that was frozen asks the lobby (notice 'host-check'); it resumes on its own after this long without an answer. */
+  hostCheckTimeoutMs: number;
   pingIntervalMs: number;
   /** Peer: resend an unanswered HASH vote at this interval. */
   hashResendMs: number;
@@ -98,6 +109,9 @@ export const DEFAULT_CONFIG: ProtocolConfig = {
   hostTimeoutMs: 750,
   dropTimeoutMs: 2000,
   gatherTimeoutMs: 1000,
+  hostArbiter: 'peers',
+  relinkGraceMs: 8000,
+  hostCheckTimeoutMs: 5000,
   pingIntervalMs: 250,
   hashResendMs: 150,
 };

@@ -59,7 +59,11 @@ export interface Outgoing {
 export type Notice =
   | { type: 'host-change'; seat: number; epoch: number; tick: number }
   | { type: 'verdict'; tick: number; tally: Tally }
-  | { type: 'desync'; tick: number; minority: number[]; self: boolean };
+  | { type: 'desync'; tick: number; minority: number[]; self: boolean }
+  /** hostArbiter 'lobby': the host has been silent for hostTimeoutMs; report it (repeated while it stays silent). */
+  | { type: 'host-silent'; seat: number; epoch: number; humans: number[] }
+  /** hostArbiter 'lobby': this host was frozen for longer than hostTimeoutMs; ask the lobby whether it still is (confirmHost). */
+  | { type: 'host-check'; seat: number; epoch: number };
 
 interface Link {
   /** The peer's last contiguous canonical tick + 1 (its ack). */
@@ -130,6 +134,14 @@ export class NetSession {
   private epochBase = 0;
   private buffered: { seat: number; tick: number; input: PackedInput }[] = [];
 
+  /** The last update() call: a gap longer than hostTimeoutMs means this tab was frozen. */
+  private lastUpdateMs: number;
+  /** hostArbiter 'lobby': a peer does not report the host silent before this (the links to a new host coming up). */
+  private graceUntil = -Infinity;
+  private lastSilentNoticeMs = -Infinity;
+  /** hostArbiter 'lobby': a host back from a freeze finalises nothing until the lobby confirms it (or the check times out). */
+  private hostCheckSince: number | null = null;
+
   readonly stats: SessionStats = {
     rollbacks: 0,
     maxRollbackDepth: 0,
@@ -149,6 +161,7 @@ export class NetSession {
     this.predictor = new Predictor(this.log, opts.seat);
     this.hostSeat = opts.match.hostSeat;
     this.lastHeardHost = opts.now;
+    this.lastUpdateMs = opts.now;
     if (opts.seat === opts.match.hostSeat) {
       this.role = 'host';
       this.clock.freeze(0);
@@ -261,6 +274,38 @@ export class NetSession {
     this.send(seat, { t: MSG_HELLO, seat: this.seat, epoch: this.epoch, next: this.log.next });
   }
 
+  /**
+   * hostArbiter 'lobby': the lobby's host term (lib/protocol/host-term.ts), from its answer to a report or from its
+   * signal to every member. `seat` owns the timeline from term `epoch` on. A term this session already has or has passed
+   * changes nothing. When `seat` is this one, it gathers the other peers' state and resumes the timeline from the
+   * newest canonical tick any of them holds; otherwise it follows the new host.
+   */
+  lobbyHost(seat: number, epoch: number, now: number): void {
+    if (epoch < this.epoch || (epoch === this.epoch && seat === this.hostSeat)) return;
+    if (seat === this.seat) {
+      if (this.role !== 'peer') this.demote();
+      this.startGathering(now, epoch);
+      return;
+    }
+    this.acceptHost(seat, epoch, now);
+    this.graceUntil = now + this.cfg.relinkGraceMs;
+    this.send(seat, { t: MSG_HELLO, seat: this.seat, epoch: this.epoch, next: this.log.next });
+  }
+
+  /** hostArbiter 'lobby': the lobby's answer to a 'host-check'. */
+  confirmHost(seat: number, epoch: number, now: number): void {
+    if (epoch > this.epoch || seat !== this.hostSeat) {
+      this.lobbyHost(seat, epoch, now);
+      return;
+    }
+    if (this.hostCheckSince !== null) this.resumeAfterCheck(now);
+  }
+
+  /** Waiting for the lobby's answer to a 'host-check'. */
+  get hostCheckPending(): boolean {
+    return this.hostCheckSince !== null;
+  }
+
   /** Host-side counters (substitutions, invalid and stale inputs per seat), when hosting. */
   get hostStats() {
     return this.host?.stats ?? null;
@@ -317,7 +362,8 @@ export class NetSession {
         return;
       case MSG_HELLO:
         // Someone thinks we are the next host. If our host is silent too, claim; otherwise point them at it.
-        if (now - this.lastHeardHost > this.cfg.hostTimeoutMs / 2) {
+        // (With the lobby as the arbiter only the lobby makes a host.)
+        if (this.cfg.hostArbiter === 'peers' && now - this.lastHeardHost > this.cfg.hostTimeoutMs / 2) {
           this.startGathering(now);
           this.gather!.hellos.set(m.seat, m.next);
         } else {
@@ -341,6 +387,7 @@ export class NetSession {
           l.next = m.next;
           l.lastAckMs = now;
         }
+        if (this.gather) this.gather.hellos.set(from, m.next); // it follows us: as good as a HELLO
         this.maybeReturn(from);
         for (let i = 0; i < m.inputs.length; i++) {
           if (this.role === 'host') this.host!.submit(from, m.first + i, m.inputs[i]);
@@ -397,6 +444,9 @@ export class NetSession {
 
   /** Run timers and produce outgoing datagrams. Call often (every frame or every few ms). */
   update(now: number): Outgoing[] {
+    const frozen = now - this.lastUpdateMs > this.cfg.hostTimeoutMs;
+    this.lastUpdateMs = now;
+    if (frozen && this.cfg.hostArbiter === 'lobby') this.afterFreeze(now);
     if (this.role === 'peer') this.updatePeer(now);
     else if (this.role === 'gathering') this.updateGather(now);
     if (this.role === 'host') this.updateHost(now);
@@ -409,8 +459,16 @@ export class NetSession {
     // Before tick 0 only PONGs come back from the host, so allow more silence there.
     const timeout = this.cfg.hostTimeoutMs * (this.currentTick(now) < 0 ? 3 : 1);
     if (now - this.lastHeardHost > timeout) {
-      this.migrate(now);
-      if (this.role !== 'peer') return;
+      if (this.cfg.hostArbiter === 'lobby') {
+        if (now >= this.graceUntil && now - this.lastSilentNoticeMs >= this.cfg.hostTimeoutMs) {
+          this.lastSilentNoticeMs = now;
+          const humans = this.humanSeats(this.log.kindsAfter(this.log.last));
+          this.notices.push({ type: 'host-silent', seat: this.hostSeat, epoch: this.epoch, humans });
+        }
+      } else {
+        this.migrate(now);
+        if (this.role !== 'peer') return;
+      }
     }
     const h = this.hostSeat;
     if (now - this.lastPingMs >= this.cfg.pingIntervalMs) {
@@ -447,6 +505,15 @@ export class NetSession {
 
   private updateHost(now: number) {
     const host = this.host!;
+    if (this.hostCheckSince !== null) {
+      // back from a freeze, unconfirmed: the lobby may have given the timeline to someone else meanwhile, so no new tick
+      // until it answers (the peers still get what is canonical already)
+      if (now - this.hostCheckSince < this.cfg.hostCheckTimeoutMs) {
+        for (const [s, l] of this.links) this.sendCanonTo(s, l, now);
+        return;
+      }
+      this.resumeAfterCheck(now);
+    }
     const kinds = host.pendingKinds();
     for (const [s, l] of this.links) {
       const silent = now - l.lastHeardMs;
@@ -484,7 +551,8 @@ export class NetSession {
     }
     const allIn = expected.every((s) => g.hellos.has(s));
     if (!allIn && now - g.startMs < this.cfg.gatherTimeoutMs) return;
-    if (g.hellos.size < 2 && expected.length > 0) {
+    // (the lobby's host stays the host even when nobody answered: the term is the lobby's, not ours to step back from)
+    if (this.cfg.hostArbiter === 'peers' && g.hellos.size < 2 && expected.length > 0) {
       // Nobody answered: we are the one cut off. Step back and keep looking for the real host.
       this.epoch = g.prevEpoch;
       this.role = 'peer';
@@ -539,7 +607,33 @@ export class NetSession {
     this.send(cand, { t: MSG_HELLO, seat: this.seat, epoch: this.epoch, next: this.log.next });
   }
 
-  private startGathering(now: number) {
+  /** A frozen tab is back ('lobby'): a host asks the lobby before its next tick; a peer gives its host a fresh timeout. */
+  private afterFreeze(now: number) {
+    if (this.role === 'host') {
+      this.hostCheckSince = now;
+      this.notices.push({ type: 'host-check', seat: this.seat, epoch: this.epoch });
+    } else {
+      this.lastHeardHost = Math.max(this.lastHeardHost, now);
+    }
+  }
+
+  /** The freeze was this tab's, not the peers': their silence during it does not count against them. */
+  private resumeAfterCheck(now: number) {
+    this.hostCheckSince = null;
+    for (const l of this.links.values()) l.lastHeardMs = Math.max(l.lastHeardMs, now);
+  }
+
+  /** Give up the host or gathering role (someone else owns the timeline now). */
+  private demote() {
+    this.host = null;
+    this.gather = null;
+    this.links.clear();
+    this.buffered = [];
+    this.hostCheckSince = null;
+    this.role = 'peer';
+  }
+
+  private startGathering(now: number, epoch = this.epoch + 1) {
     if (this.role !== 'peer') return;
     this.failedHosts.add(this.hostSeat);
     this.gather = {
@@ -550,7 +644,7 @@ export class NetSession {
       lastSyncReqMs: -Infinity,
     };
     this.role = 'gathering';
-    this.epoch += 1;
+    this.epoch = epoch;
     this.hostSeat = this.seat;
     this.clock.freeze(this.clock.offset);
     this.links.clear();
@@ -599,14 +693,7 @@ export class NetSession {
 
   private acceptHost(seat: number, epoch: number, now: number) {
     const changed = seat !== this.hostSeat || epoch !== this.epoch || this.role !== 'peer';
-    if (this.role !== 'peer') {
-      // demote: someone else owns the timeline now
-      this.host = null;
-      this.gather = null;
-      this.links.clear();
-      this.buffered = [];
-    }
-    this.role = 'peer';
+    if (this.role !== 'peer') this.demote();
     this.hostSeat = seat;
     this.epoch = epoch;
     this.lastHeardHost = now;
@@ -628,6 +715,10 @@ export class NetSession {
       const cut = this.log.truncateOlder(base, epoch);
       if (cut >= 0) {
         if (cut <= this.predictor.simTick) this.setRollback(cut);
+        // the hashes of the dropped ticks were of a timeline that is gone: report them again once re-simulated
+        for (const t of [...this.myHashes.keys()]) if (t >= cut) this.myHashes.delete(t);
+        for (const t of [...this.verdictSeen]) if (t >= cut) this.verdictSeen.delete(t);
+        if (this.lastHashTick >= cut) this.lastHashTick = cut - 1;
         this.send(from, { t: MSG_HELLO, seat: this.seat, epoch: this.epoch, next: this.log.next });
       }
     }

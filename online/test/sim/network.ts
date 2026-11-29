@@ -85,6 +85,8 @@ export class SimNet {
   readonly latency: number[] = [];
   readonly loss: number[] = [];
   readonly down = new Set<number>();
+  /** When set, a datagram is carried only where this allows it (e.g. a star: one end must be the host). */
+  linkAllowed: ((from: number, to: number) => boolean) | null = null;
   readonly stats: NetStats = { sent: 0, lost: 0, delivered: 0, bytes: 0, maxPacket: 0 };
 
   constructor(
@@ -106,7 +108,7 @@ export class SimNet {
     this.stats.sent++;
     this.stats.bytes += bytes.length;
     if (bytes.length > this.stats.maxPacket) this.stats.maxPacket = bytes.length;
-    if (this.down.has(from) || this.down.has(to)) {
+    if (this.down.has(from) || this.down.has(to) || (this.linkAllowed && !this.linkAllowed(from, to))) {
       this.stats.lost++;
       return;
     }

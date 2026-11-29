@@ -129,3 +129,104 @@ describe('16-peer match over a lossy network', () => {
     expect(run()).toBe(run());
   });
 });
+
+describe('star with the lobby as the host arbiter (the browser setup)', () => {
+  // 4 humans and 12 drones, as the browser end-to-end run; peers link only to the host
+  const kinds = Array.from({ length: 16 }, (_, s) => (s < 4 ? 'human' : 'ai'));
+  const star = (seed: number) => new MatchSim({ seats: 16, seed, seatKinds: kinds, lobby: {} });
+  const desyncs = (sim: MatchSim) =>
+    sim.livePeers().flatMap((p) => p.notices.filter((n) => n.type === 'desync'));
+
+  function checkReplay(sim: MatchSim, common: number) {
+    const checkTick = Math.floor((common - 30) / 30) * 30;
+    const want = replay(sim.livePeers()[0].session.log, checkTick);
+    for (const p of sim.livePeers())
+      expect(hex64(p.game.hashAfter(checkTick)), `seat ${p.seat}`).toBe(hex64(want));
+  }
+
+  it.each([2049, 5, 808])(
+    'seed %i: the host tab closes; the lobby moves the term, one timeline, its car to a drone',
+    (seed) => {
+      const sim = star(seed);
+      sim.at(sim.tickTime(400), () => sim.kill(0));
+      sim.run(sim.tickTime(1500) + 600);
+      const { live, common, digests } = agreeOnTimeline(sim);
+      expect(live.length).toBe(3);
+      expect(common).toBeGreaterThan(1500 - 60);
+      expect(digests.size).toBe(1);
+      expect(sim.lobby!.term.term).toBe(1);
+      const newHost = sim.lobby!.term.hostSeat;
+      expect(newHost).not.toBe(0);
+      for (const p of live) {
+        expect(p.session.hostSeat).toBe(newHost);
+        expect(p.session.epoch).toBe(1);
+        expect(p.session.role).toBe(p.seat === newHost ? 'host' : 'peer');
+      }
+      const events = live[0].session.log.allEvents();
+      expect(events.find((e) => e.type === EV_HOST_CHANGE && e.seat === newHost)).toBeTruthy();
+      // the new host resumes at the newest tick the old one got out (a few ticks before the tab closed): the takeover is
+      // stamped on the new term's first tick, with the host change
+      const take0 = events.find((e) => e.type === EV_AI_TAKEOVER && e.seat === 0)!;
+      const change = events.find((e) => e.type === EV_HOST_CHANGE)!;
+      expect(take0.tick).toBe(change.tick);
+      expect(take0.tick).toBeGreaterThan(380);
+      expect(events.some((e) => e.type === EV_HUMAN_RETURN && e.seat === 0)).toBe(false);
+      expect(desyncs(sim)).toEqual([]);
+      checkReplay(sim, common);
+    },
+  );
+
+  it.each([2049, 5])('seed %i: the host freezes for 3 s and comes back as a peer of the new host', (seed) => {
+    const sim = star(seed);
+    sim.at(sim.tickTime(400), () => sim.freeze(0, 3000));
+    sim.run(sim.tickTime(1500) + 600);
+    const { live, common, digests } = agreeOnTimeline(sim);
+    expect(live.length).toBe(4);
+    expect(common).toBeGreaterThan(1500 - 60);
+    expect(digests.size).toBe(1); // the old host's ticks after the freeze never reached the timeline
+    expect(sim.lobby!.term.term).toBe(1);
+    const newHost = sim.lobby!.term.hostSeat;
+    for (const p of live) expect([p.session.hostSeat, p.session.epoch]).toEqual([newHost, 1]);
+    expect(sim.peers[0].session.role).toBe('peer');
+    const events = live[0].session.log.allEvents();
+    const take0 = events.find((e) => e.type === EV_AI_TAKEOVER && e.seat === 0)!;
+    const back0 = events.find((e) => e.type === EV_HUMAN_RETURN && e.seat === 0)!;
+    expect(take0).toBeTruthy();
+    expect(back0.tick).toBeGreaterThan(take0.tick);
+    expect(desyncs(sim)).toEqual([]);
+    checkReplay(sim, common);
+    // the old host drives again after its return
+    const seen = new Set<number>();
+    for (let t = back0.tick + 1; t <= common; t++) seen.add(live[0].session.log.get(t)!.inputs[0]);
+    expect(seen.size).toBeGreaterThan(10);
+  });
+
+  it('a host that freezes for less than the host timeout keeps the term', () => {
+    const sim = star(17);
+    sim.at(sim.tickTime(400), () => sim.freeze(0, 400));
+    sim.run(sim.tickTime(900));
+    const { live, digests } = agreeOnTimeline(sim);
+    expect(live.length).toBe(4);
+    expect(digests.size).toBe(1);
+    expect(sim.lobby!.term.term).toBe(0);
+    expect(sim.lobby!.reports).toBe(0);
+    expect(sim.peers[0].session.role).toBe('host');
+  });
+
+  it('one peer that loses its link cannot depose a host the others still hear', () => {
+    const sim = star(23);
+    sim.at(sim.tickTime(300), () => sim.partition(2, true));
+    sim.at(sim.tickTime(300) + 4000, () => sim.partition(2, false));
+    sim.run(sim.tickTime(1000));
+    const { live, digests } = agreeOnTimeline(sim);
+    expect(live.length).toBe(4);
+    expect(digests.size).toBe(1);
+    expect(sim.lobby!.reports).toBeGreaterThan(0); // seat 2 did report
+    expect(sim.lobby!.term.term).toBe(0);
+    for (const p of live) expect(p.session.hostSeat).toBe(0);
+    const events = live[0].session.log.allEvents();
+    expect(events.some((e) => e.type === EV_AI_TAKEOVER && e.seat === 2)).toBe(true);
+    expect(events.some((e) => e.type === EV_HUMAN_RETURN && e.seat === 2)).toBe(true);
+    expect(desyncs(sim)).toEqual([]);
+  });
+});

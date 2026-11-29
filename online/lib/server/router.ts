@@ -27,6 +27,8 @@ import {
   transferHost,
   updateSettings,
   voteRematch,
+  hostTermView,
+  reportHostLost,
 } from './rooms.js';
 import { createSession, renameSession, requireSession, type Session } from './sessions.js';
 import { pollSignals, sendSignal } from './signal.js';
@@ -141,7 +143,7 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
         const r = await getRoom(ctx, a);
         if (!r.members.some((x) => x.playerId === s.playerId))
           throw new HttpError(403, 'not_member', 'you are not in this room');
-        return json({ phase: r.phase, raceNo: r.raceNo, match: r.match });
+        return json({ phase: r.phase, raceNo: r.raceNo, match: r.match, hostTerm: hostTermView(r) });
       }
       if (m === 'POST') {
         const s = await auth();
@@ -166,6 +168,8 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
             return json(room(await voteRematch(ctx, s, a)));
           case 'heartbeat':
             return json(await heartbeat(ctx, s, a));
+          case 'host-lost':
+            return json(await reportHostLost(ctx, s, a, await body()));
         }
       }
     }

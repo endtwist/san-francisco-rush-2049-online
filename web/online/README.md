@@ -11,7 +11,7 @@ as it is. It imports the protocol library from `../../online/lib/protocol`, and 
 | `src/lobby-client.ts` | `LobbyClient`: one method per endpoint of `online/README.md`; errors are `LobbyError {status, code, body}` (status 0: no answer). |
 | `src/turn.ts` | `iceServers()`: minted TURN credentials; on 503 `turn_not_configured` the body's STUN servers; when the lobby is unreachable a public STUN list. |
 | `src/signalling.ts` | `SignalChannel`: posts offers / answers / ICE to `/api/signal` and long-polls this player's mailbox until stopped. |
-| `src/star-transport.ts` | `StarTransport`: the host offers one `RTCPeerConnection` per other human seat, peers answer; data channel `rush`, unordered, `maxRetransmits: 0`. ICE is held back until its offer or answer is posted, and queued until the remote description is set. The peer connection comes from an injected factory. |
+| `src/star-transport.ts` | `StarTransport`: the host offers one `RTCPeerConnection` per other human seat, peers answer; data channel `rush`, unordered, `maxRetransmits: 0`. ICE is held back until its offer or answer is posted, and queued until the remote description is set. The peer connection comes from an injected factory. The lobby's `host` message (a new host term) moves the star: every link closes, the new host offers to every other human seat (`setHost`). |
 | `src/net-match.ts` | `NetMatch`: `matchInfoFromRequest` → `NetSession`, and the frame loop of `session.ts` against `GameTimeline`. |
 | `src/online-types.ts` | The ONLINE screens' contract (`game/boot/online_link.h`) in TS, with the C names; `ScreensPort`. |
 | `src/state-layout.ts` | `OnlineState` / `OnlineAction` in the exact C byte layout, for the Wasm build to write into and read from linear memory. |
@@ -27,6 +27,7 @@ npm run typecheck
 
 - `lobby-client`, `turn`: every endpoint against a local lobby (the `online/` dev server on its in-memory store), and the three ICE sources.
 - `star-transport`: a host and 4 peers over a fake in-memory `RTCPeerConnection` whose SDP and ICE go through the real `/api/signal`; datagrams flow both ways.
+  A second run: the host goes silent, three peers report it (`/api/rooms/:id/host-lost`), and the star re-forms around the new host from the lobby's `host` message.
 - `net-match`: three `NetMatch` peers over a 40 ms in-memory link with the protocol tests' fake game; every canonical tick and the state hash agree.
 - `state-layout`: compiles a C program against `online_link.h` and compares every offset and size (skipped only when there is no `cc`).
 - `screens-host`: battle settings (teams, points, minutes), join by code, change car, settings, kick, hand over host, start, match done, quick match, errors.
@@ -55,3 +56,24 @@ which JavaScript passes as BigInt. The web host calls lane wasm's u32 wrapper ex
 passes every argument as a u32 number. `checkedMatchExports` wraps every call: an export that still takes or
 returns a BigInt throws an `ExportSignatureError` naming it. `test/export-signatures.test.ts` checks this against
 real hand-assembled Wasm modules.
+
+## Host migration in the browser (the lobby as arbiter)
+
+The star has no links between peers, so the peers cannot agree among themselves on a new host (when they tried, two of them
+each claimed it and the match split into two timelines). The session runs with `hostArbiter: 'lobby'`
+(`online/lib/protocol/session.ts`, `host-term.ts`):
+
+- a peer that hears nothing from the host for `hostTimeoutMs` (2.5 s in the page, `RUSH_HOST_TIMEOUT_MS`) posts
+  `/api/rooms/:id/host-lost` (notice `host-silent`, repeated while the host stays silent);
+- the lobby moves the term when a majority of the other human seats have reported the same host and term within 3 s. The new
+  host is the first reporter after the old host in the match's migration order. The term is the protocol's epoch. Only the
+  lobby moves it, so two hosts can never share a term;
+- every member's signal mailbox gets the lobby's `host` message ahead of the new host's offers, and the star re-forms around the
+  new host (`StarTransport.setHost`);
+- the new host gathers HELLOs (or INPUTs) for up to `gatherTimeoutMs` (6 s), fetches any canonical ticks a peer holds beyond its
+  own (SYNC_REQ), and resumes the timeline from the newest canonical tick any of them holds. Every tick before that came from the
+  old host, so nobody rolls back a canonical tick. The first tick of the new term carries HOST_CHANGE, plus AI_TAKEOVER for the old
+  host's seat when it did not answer;
+- a host whose own tab was frozen for longer than `hostTimeoutMs` finalises nothing until the lobby confirms its term (notice
+  `host-check`, `GET /api/rooms/:id/match`). If the term has moved, it becomes a peer of the new host, drops the ticks the new host
+  does not share, and gets its car back through HUMAN_RETURN.

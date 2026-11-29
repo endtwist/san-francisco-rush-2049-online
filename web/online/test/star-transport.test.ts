@@ -86,4 +86,68 @@ describe('StarTransport over the lobby signalling', () => {
     await Promise.all(transports.map((t) => t.close()));
     expect(host.linkState(1)).toBe('closed');
   });
+
+  it('moves to the new host when the lobby moves the host term', async () => {
+    const n = 5;
+    const clients: LobbyClient[] = [];
+    for (let i = 0; i < n; i++) {
+      const c = clientFor(lobby, 120 + i);
+      await c.createSession(`MOVE ${i}`);
+      clients.push(c);
+    }
+    const room = await clients[0].createRoom({ name: 'MOVE ROOM', settings: { mode: 'race', aiFill: true } });
+    for (const c of clients.slice(1)) {
+      await c.joinRoom(room.id);
+      await c.ready(room.id, { ready: true });
+    }
+    const racing = await clients[0].start(room.id);
+    const match = racing.match!;
+    const players: SeatPlayer[] = racing.members.map((m) => ({ seat: m.seat, playerId: m.playerId }));
+    const terms: { at: number; term: number; hostSeat: number }[] = [];
+    const received: { at: number; from: number }[] = [];
+    const transports = clients.map((c, i) => {
+      const seat = racing.members.find((m) => m.playerId === c.playerId)!.seat;
+      return new StarTransport({
+        signal: new SignalChannel(c, room.id, { waitMs: 500 }),
+        selfSeat: seat,
+        hostSeat: match.hostSeat,
+        players,
+        iceServers: [],
+        peerConnection: fakePeerConnection,
+        matchId: match.matchId,
+        onMessage: (from) => received.push({ at: i, from }),
+        onHostTerm: (t) => terms.push({ at: i, term: t.term, hostSeat: t.hostSeat }),
+      });
+    });
+    for (const t of transports.slice(1)) await t.start();
+    await transports[0].start();
+    await until(() => [1, 2, 3, 4].every((s) => transports[s].linkState(0) === 'open'));
+
+    // the host's tab is gone (no bye); three of the four others report it: the term moves to seat 1
+    const gone = transports[0] as unknown as { opts: { signal: SignalChannel } };
+    await gone.opts.signal.stop();
+    const report = (i: number) =>
+      clients[i].reportHostLost(room.id, { matchId: match.matchId, term: 0, hostSeat: 0, humans: [0, 1, 2, 3, 4] });
+    expect(await report(3)).toMatchObject({ term: 0, hostSeat: 0 });
+    expect(await report(2)).toMatchObject({ term: 0, hostSeat: 0 });
+    expect(await report(1)).toMatchObject({ term: 1, hostSeat: 1 });
+
+    await until(() => terms.length === 4);
+    expect(terms.map((t) => t.at).sort()).toEqual([1, 2, 3, 4]);
+    for (const t of terms) expect(t).toMatchObject({ term: 1, hostSeat: 1 });
+    const newHost = transports[1];
+    expect(newHost.isHost).toBe(true);
+    expect(newHost.remoteSeats()).toEqual([0, 2, 3, 4]);
+    await until(() => [2, 3, 4].every((s) => newHost.linkState(s) === 'open' && transports[s].linkState(1) === 'open'));
+    expect(newHost.linkState(0)).toBe('connecting'); // the old host never answers
+    for (const s of [2, 3, 4]) {
+      expect(transports[s].remoteSeats()).toEqual([1]);
+      expect(transports[s].send(0, new Uint8Array([1]))).toBe(false);
+      expect(transports[s].send(1, new Uint8Array([s]))).toBe(true);
+      expect(newHost.send(s, new Uint8Array([1]))).toBe(true);
+    }
+    await until(() => received.filter((r) => r.at === 1).length === 3 && received.filter((r) => r.from === 1).length === 3);
+    expect(transports.slice(1).flatMap((t) => t.errors)).toEqual([]);
+    await Promise.all(transports.slice(1).map((t) => t.close()));
+  });
 });
