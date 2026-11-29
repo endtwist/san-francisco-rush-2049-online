@@ -49,7 +49,7 @@ TARGET="-sMEMORY64 -sUSE_ZLIB=1 -DPLATFORM_FIBERS=1"
 export CC="emcc $TARGET -Wno-error=incompatible-pointer-types" AR=emar NM=emnm
 # the link: wasm64 lowered to wasm32, Asyncify for the fibers, a growable memory
 LINK_COMMON="-sMEMORY64=2 -sUSE_ZLIB=1 -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=65536 -sSTACK_SIZE=8MB -sINITIAL_MEMORY=64MB -sALLOW_MEMORY_GROWTH=1"
-LINK_COMMON="$LINK_COMMON -sMAXIMUM_MEMORY=1GB -sMALLOC=none"
+LINK_COMMON="$LINK_COMMON -sMAXIMUM_MEMORY=1GB -sMALLOC=none ${WEB_LINK_OPT:--O3}"
 # the allocator is the game's program heap (game/native/program_heap.c: malloc itself), not Emscripten's dlmalloc: deterministic
 # addresses; the view zone (renderer, mixer, the page's buffers) first, then the sim zone (the game), whose memory grows only with its
 # top (game/native/program_heap.c), so a rollback snapshot is the statics plus the sim zone up to its top.
