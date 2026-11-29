@@ -39,8 +39,10 @@ EMSCRIPTEN_KEEPALIVE int web_match_result(void) { return g_result; }
 static void ops_save(void *user, long tick) { (void)user; rush_snapshot_save((int)tick); }
 /* GcbSnapshotOps.restore answers 0 when the state was kept; the import answers 1 then (LinearMemorySnapshots.restore) */
 static int ops_restore(void *user, long tick) { (void)user; return rush_snapshot_restore((int)tick) == 1 ? 0 : -1; }
-/* the sim hash: FNV-1a 64 over the snapshot's ranges (gcb_web_snapshot_ranges), a 64-bit word at a time (the bytes of a range's
- * unaligned head and tail one at a time). In the module: hashing tens of MB in JavaScript BigInts took seconds. */
+/* the sim hash: FNV-1a 64 in four lanes over the snapshot's ranges (gcb_web_snapshot_ranges). The aligned 64-bit words go to the lanes in
+ * turn (word k to lane k mod 4: four independent multiply chains, about four times the speed of one), the bytes of a range's unaligned
+ * head and tail to lane 0; the result is FNV-1a 64 over the four lanes and the word count. In the module: hashing tens of MB in
+ * JavaScript BigInts took seconds, one chain about 15 ms. */
 #define HASH_MAX_RANGES 2048
 
 /* a list that would not fit where it goes: a dropped region would leave state in a snapshot or a hash that must not be there, or the
@@ -63,13 +65,32 @@ static int hash_hole_cmp(const void *a, const void *b)
     return x->lo < y->lo ? -1 : x->lo > y->lo;
 }
 
-static uint64_t hash_bytes(uint64_t h, const uint8_t *p, const uint8_t *end)
+#define FNV_PRIME 0x100000001b3ull
+#define FNV_OFFSET 0xcbf29ce484222325ull
+typedef struct { uint64_t lane[4]; uint64_t words; } LaneHash;
+
+static void hash_bytes(LaneHash *h, const uint8_t *p, const uint8_t *end)
 {
-    const uint64_t prime = 0x100000001b3ull;
-    while (p < end && ((uintptr_t)p & 7)) h = (h ^ *p++) * prime;
-    for (; p + 8 <= end; p += 8) h = (h ^ *(const uint64_t *)p) * prime;
-    while (p < end) h = (h ^ *p++) * prime;
-    return h;
+    while (p < end && ((uintptr_t)p & 7)) h->lane[0] = (h->lane[0] ^ *p++) * FNV_PRIME;
+    while (p + 8 <= end && (h->words & 3)) { uint64_t *l = &h->lane[h->words++ & 3]; *l = (*l ^ *(const uint64_t *)p) * FNV_PRIME; p += 8; }
+    uint64_t a = h->lane[0], b = h->lane[1], c = h->lane[2], d = h->lane[3];
+    const uint64_t *w = (const uint64_t *)p;
+    size_t n4 = (size_t)(end - p) / 32;
+    for (size_t i = 0; i < n4; i++, w += 4) {
+        a = (a ^ w[0]) * FNV_PRIME; b = (b ^ w[1]) * FNV_PRIME; c = (c ^ w[2]) * FNV_PRIME; d = (d ^ w[3]) * FNV_PRIME;
+    }
+    h->lane[0] = a; h->lane[1] = b; h->lane[2] = c; h->lane[3] = d;
+    h->words += 4 * n4;
+    p = (const uint8_t *)w;
+    while (p + 8 <= end) { uint64_t *l = &h->lane[h->words++ & 3]; *l = (*l ^ *(const uint64_t *)p) * FNV_PRIME; p += 8; }
+    while (p < end) h->lane[0] = (h->lane[0] ^ *p++) * FNV_PRIME;
+}
+
+static uint64_t hash_final(const LaneHash *h)
+{
+    uint64_t r = FNV_OFFSET;
+    for (int i = 0; i < 4; i++) r = (r ^ h->lane[i]) * FNV_PRIME;
+    return (r ^ h->words) * FNV_PRIME;
 }
 
 static uint64_t ops_hash(void *user)
@@ -89,17 +110,17 @@ static uint64_t ops_hash(void *user)
         for (int i = 0; i < nholes; i++) holes[i] = (HashHole){ (uintptr_t)view[i].p, (uintptr_t)view[i].p + view[i].n };
         qsort(holes, (size_t)nholes, sizeof holes[0], hash_hole_cmp);
     }
-    uint64_t h = 0xcbf29ce484222325ull;
+    LaneHash h = { { FNV_OFFSET, FNV_OFFSET ^ 1, FNV_OFFSET ^ 2, FNV_OFFSET ^ 3 }, 0 };
     for (int i = 0; i < n; i++) {
         uintptr_t at = ranges[2 * i], end = ranges[2 * i + 1];
         for (int k = 0; k < nholes && at < end; k++) {   /* the range less the view state in it */
             if (holes[k].hi <= at || holes[k].lo >= end) continue;
-            if (holes[k].lo > at) h = hash_bytes(h, (const uint8_t *)at, (const uint8_t *)holes[k].lo);
+            if (holes[k].lo > at) hash_bytes(&h, (const uint8_t *)at, (const uint8_t *)holes[k].lo);
             if (holes[k].hi > at) at = holes[k].hi;
         }
-        if (at < end) h = hash_bytes(h, (const uint8_t *)at, (const uint8_t *)end);
+        if (at < end) hash_bytes(&h, (const uint8_t *)at, (const uint8_t *)end);
     }
-    return h;
+    return hash_final(&h);
 }
 
 /* gcb_match_begin with the config from these values; the result (0: at tick -1) in web_match_result */
