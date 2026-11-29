@@ -21,7 +21,7 @@ static uint8_t g_seat_mode[GCB_MATCH_SEATS];
 static long g_simulated = -1;
 
 /* the battle bot's memory of one car (gcb_battle_pilot) */
-typedef struct BattleBot { float px[16], pz[16]; int ph, stuck, reverse, unwind; unsigned tick; } BattleBot;
+typedef struct BattleBot { float px[16], pz[16]; int ph, stuck, reverse, unwind; unsigned tick; long last_tick; uint32_t last_pad; } BattleBot;   /* last_tick: the simulated tick + 1 of its last decision */
 
 /* host state: survives a restore (a view region: gcb_view_regions) */
 typedef struct MatchHost {
@@ -298,13 +298,26 @@ int gcb_match_over(void)
 #define PAD_B 0x4000u       /* brake */
 #define PAD_Z 0x2000u       /* battle: the weapon */
 #define PAD_C_LEFT 0x0002u  /* the reverse gear */
+static uint32_t battle_pilot_decide(BattleBot *b, int car, const float me[3], const float nose[3], int weapon);
 uint32_t gcb_battle_pilot(int car)
 {
     if (car < 0 || car >= RACE_SEATS) return 0;
     BattleBot *b = &g_host.battle_bots[car];
-    float me[3], nose[3], other[3], other_nose[3];
-    int weapon, other_weapon;
+    float me[3], nose[3];
+    int weapon;
     if (!app_car_battle_view(car, me, nose, &weapon)) return 0;
+    /* one decision a simulated tick: a host asks once a frame, maybe more often than the ticks advance (its counters are in ticks) */
+    long now = gcb_match_simulated_tick() + 1;   /* 0: no decision yet */
+    if (b->last_tick == now) return b->last_pad;
+    b->last_tick = now;
+    b->last_pad = battle_pilot_decide(b, car, me, nose, weapon);
+    return b->last_pad;
+}
+
+static uint32_t battle_pilot_decide(BattleBot *b, int car, const float me[3], const float nose[3], int weapon)
+{
+    float other[3], other_nose[3];
+    int other_weapon;
     float x = me[0], z = me[2], tx = x, tz = z, best = 1e30f;
     int armed = weapon != BATTLE_NO_WEAPON;
     if (armed) {

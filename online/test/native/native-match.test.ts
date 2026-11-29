@@ -25,11 +25,12 @@ import { NativeGame } from './native-game.js';
 
 const BIN = process.env.NET_GAME ?? '/tmp/online-rollback/bin/net_game';
 const RESOURCES = process.env.RUSH_RESOURCES ?? resolve(__dirname, '../../../Rush2049-Mac/Resources');
-// 2.5 minutes of race: a lap of TRACK 1 by the drone pilot takes about 70 s; a circuit's race is three laps (its own rule); a battle to
+// 2.5 minutes of race: a lap of TRACK 1 by the drone pilot takes about 70 s; a circuit's race is three laps (its own rule, up to about
+// 5 minutes on the circuit's longer tracks); a battle to
 // three kills takes the bots about 3000 to 30000 ticks
 const TICK_LIMIT = Number(
   process.env.NATIVE_MATCH_TICKS ??
-    ({ circuit: 16000, battle: 36000 } as Record<string, number>)[process.env.NATIVE_MATCH_MODE ?? ''] ??
+    ({ circuit: 30000, battle: 36000 } as Record<string, number>)[process.env.NATIVE_MATCH_MODE ?? ''] ??
     9000,
 );
 // the mode (NATIVE_MATCH_MODE race | circuit | battle | stunt): a race and a circuit run to the finish, a stunt to its time limit, a battle
