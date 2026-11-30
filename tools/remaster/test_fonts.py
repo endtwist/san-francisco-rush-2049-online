@@ -73,7 +73,7 @@ class Repack(unittest.TestCase):
             self.assertEqual(notes['scale'], [1.0, 1.0], slot)
             self.assertEqual(notes['baseline_offset'], 0, slot)
             self.assertEqual(notes['missing'], [])
-            self.assertEqual(notes['n64_kept'], [])
+            self.assertEqual(notes['realigned'], [])
             for code, (b, x0, y0, x1, y1) in glyphs.items():
                 want = np.kron(pages[b].alpha[y0:y1 + 1, x0:x1 + 1], np.ones((2, 2)))
                 got = covs[b][2 * y0:2 * y1 + 2, 2 * x0:2 * x1 + 2]
@@ -91,6 +91,29 @@ class Repack(unittest.TestCase):
                 else:                           # slid inside them, whole
                     self.assertFalse(got[~inner].any(), '%s %r' % (slot[0], chr(code)))
                     self.assertAlmostEqual(got.sum(), want.sum(), 6)
+
+    def test_glyph_drawn_low_is_realigned(self):
+        """A Dreamcast glyph whose ink sits lower in its box than 2x the N64's (the colons) is placed back on the N64 ink."""
+        for slot in fonts.SLOTS:
+            pages, glyphs = n64_font(slot)
+            if ord(':') not in glyphs:
+                continue
+            sheet, boxes = stand_in_dreamcast_font(pages, glyphs)
+            straight, _ = fonts.repack(slot[0], pages, glyphs, sheet, boxes)
+            # the same colon 6 texels lower: its box grows 6 empty rows at the top
+            _, x0, y0, x1, y1 = boxes[ord(':')]
+            colon = sheet[y0:y1 + 1, x0:x1 + 1].copy()
+            low = np.zeros((1200, 1024)); low[:1024] = sheet
+            low[y0:y1 + 1, x0:x1 + 1] = 0
+            ly = 1030
+            low[ly + 6:ly + 6 + colon.shape[0], 3:3 + colon.shape[1]] = colon
+            low_boxes = dict(boxes); low_boxes[ord(':')] = (0, 3, ly, 2 + colon.shape[1], ly + 5 + colon.shape[0])
+            covs, notes = fonts.repack(slot[0], pages, glyphs, low, low_boxes)
+            self.assertEqual(notes['realigned'], [ord(':')], slot)
+            self.assertEqual(notes['missing'], [])
+            b, gx0, gy0, gx1, gy1 = glyphs[ord(':')]
+            np.testing.assert_allclose(covs[b][2 * gy0:2 * gy1 + 2, 2 * gx0:2 * gx1 + 2],
+                                       straight[b][2 * gy0:2 * gy1 + 2, 2 * gx0:2 * gx1 + 2], atol=1e-9, err_msg=slot[0])
 
     def test_gutters_only_against_touching_boxes(self):
         glyphs = {65: (0, 0, 0, 3, 9), 66: (0, 4, 0, 7, 9), 67: (0, 10, 0, 12, 9), 68: (0, 0, 10, 3, 19), 69: (1, 13, 0, 15, 9)}
