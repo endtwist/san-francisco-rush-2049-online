@@ -294,20 +294,30 @@ def cmd_build(args):
         if f.endswith('.png') or f == 'aliases.json':
             os.remove(os.path.join(tex_dir, f))
     aliases, written, mapping = {}, set(), {}
-    all_anim = set()
-    for venue in sel:
-        all_anim |= animated_keys(venue)
+    rej = rejects()
+    all_anim = set().union(*(animated_keys(v) for v in ALL_VENUES))
+    # one image per key wherever it is used: a key some venue leaves out (animated, rejected) is left out everywhere; else
+    # the best of the venues' choices (each venue matched against its own sources first), by the same order as choose()
+    per_key = collections.defaultdict(list)
     for venue in sorted(sel):
-        table = venue_table(venue)
-        for k, (c, why) in sorted(sel[venue].items()):
-            if why or k in written:
-                continue
-            Image.fromarray(replacement_image(args.work, k, c), 'RGBA').save(os.path.join(tex_dir, k + '.png'))
-            written.add(k)
-            mapping[k] = dict(venue=venue, **c)
-            # the smaller N64 mip tiles of this texture sample the same image in their own texel space
-            for mk in table.get(k, {}).get('mips') or []:
-                if mk and mk != k and mk not in table and mk not in all_anim:
+        for k, (c, why) in sel[venue].items():
+            per_key[k].append((venue, c, why))
+    for k in sorted(per_key):
+        uses = per_key[k]
+        if any(why in ('animated', 'rejected') for _, _, why in uses):
+            continue
+        ok = [(venue, c) for venue, c, why in uses if why is None]
+        if not ok:
+            continue
+        venue, c = sorted(ok, key=lambda vc: (-vc[1]['cw'] * vc[1]['ch'], -(vc[1]['cc'] - vc[1]['mae'] / 255.0),
+                                               vc[1]['source'], vc[1]['orient'], vc[0]))[0]
+        Image.fromarray(replacement_image(args.work, k, c), 'RGBA').save(os.path.join(tex_dir, k + '.png'))
+        written.add(k)
+        mapping[k] = dict(venue=venue, **c)
+        # the smaller N64 mip tiles of this texture sample the same image in their own texel space
+        for v, _, _ in uses:
+            for mk in venue_table(v).get(k, {}).get('mips') or []:
+                if mk and mk != k and mk not in all_anim and mk not in rej:
                     aliases.setdefault(mk, k + '.png')
     for mk in list(aliases):
         if mk in written:
