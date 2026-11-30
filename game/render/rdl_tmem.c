@@ -285,10 +285,10 @@ static uint32_t coord(uint32_t s, uint32_t mask, int mir)
  * entry's texels themselves (RdlTexture.rgba_shared): a frame holds the cache from its pass to rdl_frame_free, and the arena starts
  * over only when no frame holds it (a full arena takes no new entries until then). */
 /* Sized from an online race of 4 pages (web/README.md "Cost"): about 600 tile lookups a frame, and with 1024 slots and 8 MB the slots
- * collided and the arena filled every few seconds (a quarter of the lookups decoded, 139 tiles a frame); with these, 11 a frame and a few
- * starts over a race. */
+ * collided and the arena filled every few seconds (a quarter of the lookups decoded, 139 tiles a frame). The arena lies in the web build's
+ * view zone (64 MB with the renderer's and the mixer's buffers): 32 MB left too little room there for a frame's blob once fragmented. */
 #define TEXCACHE_SLOTS 16384
-#define TEXCACHE_ARENA_BYTES ((size_t)32 << 20)
+#define TEXCACHE_ARENA_BYTES ((size_t)16 << 20)
 #define TEXCACHE_KEY_MAX (64 + 4096 + 2048 + 512 + 2 * 512)
 typedef struct {
     uint64_t hash, tex_key;
