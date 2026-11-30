@@ -448,16 +448,20 @@ export class OnlineMatchRun {
       const ranges = this.snapshots.ranges();
       const [lo, hi] = ranges[ranges.length - 1]; // the sim zone
       const before = hashNow();
-      for (let k = 0; k < 64; k++) {
-        const address = lo + Math.floor((hi - lo) / 2) + k * SNAPSHOT_PAGE + 13;
-        const mem = new Uint8Array(this.m.memory.buffer);
-        mem[address] ^= 0x5a;
-        if (hashNow() !== before) {
-          this.corrupted = { tick, address, what: this.describeAddress(address) };
-          return;
+      // a byte of a heap record the game reads (first pass), else any byte (second pass); the hash must cover it
+      const half = Math.floor((hi - lo) / 2);
+      for (const recordsOnly of [true, false])
+        for (let k = 0; k < 4096; k++) {
+          const address = lo + half + ((k * SNAPSHOT_PAGE + 13) % half);
+          if (recordsOnly && !this.describeAddress(address).startsWith('heap ')) continue;
+          const mem = new Uint8Array(this.m.memory.buffer);
+          mem[address] ^= 0x5a;
+          if (hashNow() !== before) {
+            this.corrupted = { tick, address, what: this.describeAddress(address) };
+            return;
+          }
+          mem[address] ^= 0x5a; // not hashed (view state): put it back, try the next one
         }
-        mem[address] ^= 0x5a; // not hashed (view state): put it back, try the next page
-      }
       throw new Error('the forced desync found no hashed byte to flip');
     } finally {
       this.m._free(out);
