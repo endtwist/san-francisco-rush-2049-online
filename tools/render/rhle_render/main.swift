@@ -2,7 +2,7 @@
 // (rdl_dump --pack -> FRAMEDIR/frame.rdlf) through Rush2049-Mac/Sources/RenderHLE.
 //
 //   rhle_render FRAMEDIR OUT.png [--size 640x480] [--resources DIR] [--pack DIR] [--upto N] [--hide OBJNAME]...
-//               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F] [--hq] [--race-layout] [--no-pixel-fog] [--no-reflections]
+//               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F] [--hq] [--race-layout] [--no-pixel-fog] [--no-reflections] [--flat-sky] [--sky-seams-off]
 //               [--env-faces OUT.png]: the car reflections' environment cube (high quality), its six faces +X -X +Y -Y +Z -Z in a row
 //   --hq: RHLEConfig.highQuality (single-sample target); --race-layout: the widescreen race layout (RHLEWidescreenLayout)
 import Foundation
@@ -19,7 +19,7 @@ var texturePack: URL? = nil
 var upto: Int? = nil
 var hide = Set<String>()
 var aspect: Float = 4.0 / 3.0
-var uber = false, noModels = false, hq = false, raceLayout = false, pixelFog = true, reflections = true
+var uber = false, noModels = false, hq = false, raceLayout = false, pixelFog = true, reflections = true, roundSky = true, skySeams = true
 var envFaces: String? = nil
 var frames = 1
 var statsJSON: String? = nil
@@ -42,6 +42,8 @@ while i < args.count {
     case "--race-layout": raceLayout = true
     case "--no-pixel-fog": pixelFog = false
     case "--no-reflections": reflections = false
+    case "--flat-sky": roundSky = false
+    case "--sky-seams-off": skySeams = false
     case "--env-faces": envFaces = args[i + 1]; i += 1
     case "--aspect":
         let p = args[i + 1].split(separator: ":").compactMap { Float($0) }
@@ -69,6 +71,8 @@ do {
     r.config.raceLayout = raceLayout
     r.config.pixelFog = pixelFog
     r.config.reflections = reflections
+    r.config.roundSky = roundSky
+    r.config.skySeams = skySeams
     let precompiled = r.stats.pipelines
     var px: [UInt8]? = nil
     var ms = 0.0

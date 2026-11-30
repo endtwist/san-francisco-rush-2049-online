@@ -102,6 +102,7 @@ public final class RHLETextureCache {
             guard highQuality != oldValue else { return }
             entries.removeAll()
             fileTextures.removeAll()
+            dropSkyPanels()
             decodeInBackground()
         }
     }
@@ -126,6 +127,7 @@ public final class RHLETextureCache {
         resourceFolder = url.map { RHLETextureFolder(root: $0) }
         entries.removeAll()
         fileTextures.removeAll()
+        dropSkyPanels()
         decodeInBackground()
     }
 
@@ -135,6 +137,7 @@ public final class RHLETextureCache {
         packFolder = url.map { RHLETextureFolder(root: $0) }
         entries.removeAll()
         fileTextures.removeAll()
+        dropSkyPanels()
         decodeInBackground()
     }
 
@@ -187,6 +190,7 @@ public final class RHLETextureCache {
 
     public func endFrame() {
         generatePendingMipmaps()
+        if frame % 60 == 0 { skyPanels = skyPanels.filter { frame - $0.value.lastFrame < 600 } }   // ten seconds unused
         if entries.count > maxResident || frame % 60 == 0 {
             let cutoff = frame > maxIdleFrames ? frame - maxIdleFrames : 0
             var drop = entries.filter { $0.value.lastFrame < cutoff }.map { $0.key }
@@ -255,6 +259,70 @@ public final class RHLETextureCache {
         }
         if let e = made { entries[info.key] = e }
         return made
+    }
+
+    /// Texture-table entry `i` of `frame` as an image, resolved as texture(_:of:) resolves it (the replacement, else the decoded
+    /// texels), with its N64 size and address modes: the round sky's seams (RHLESkySeams) sample it on the CPU.
+    func image(_ i: Int, of frame: RHLEFrame) -> RHLESkyImage? {
+        guard i >= 0, i < frame.textures.count else { return nil }
+        let info = frame.textures[i]
+        guard info.w > 0, info.h > 0 else { return nil }
+        if let f = replacementFile(info.key),
+           let img = decoded.withLock({ $0[f.path] }).map({ (w: $0.w, h: $0.h, rgba: $0.rgba) }) ?? RHLEImage.loadPNG(f) {
+            return RHLESkyImage(w: img.w, h: img.h, rgba: img.rgba, texW: info.w, texH: info.h, modeS: info.modeS, modeT: info.modeT)
+        }
+        guard let px = frame.decodedPixels(i) else { return nil }
+        return RHLESkyImage(w: info.w, h: info.h, rgba: [UInt8](px), texW: info.w, texH: info.h, modeS: info.modeS, modeT: info.modeT)
+    }
+
+    /// The round sky's padded panel textures (RHLESkySeams), by plan key, with the frame each was last used in.
+    private var skyPanels: [UInt64: (texture: MTLTexture, lastFrame: UInt64)] = [:]
+    /// Panels being padded on a background queue, and the mip chains made there (empty: could not be made) waiting for upload.
+    private var skyPanelsPending: Set<UInt64> = []
+    private let skyPanelsMade = RHLELocked<[UInt64: [RHLEMipChain.Level]]>([:])
+    /// Pad panels on the calling thread (offscreen renders: the one frame drawn has them); otherwise on a background queue,
+    /// the panel drawn from its own texture until its padded one is ready (a pack's panel takes some milliseconds).
+    public var padSkyPanelsInline = false
+
+    private func dropSkyPanels() {
+        skyPanels.removeAll()
+        skyPanelsPending.removeAll()
+        skyPanelsMade.withLock { $0.removeAll() }
+    }
+
+    /// The padded texture of a sky panel plan, nil while it is being made (or cannot be).
+    func skyPanelTexture(_ plan: RHLESkySeams.Plan, dome: RHLESkyDome, frame f: RHLEFrame) -> MTLTexture? {
+        if let e = skyPanels[plan.key] { skyPanels[plan.key] = (e.texture, frame); return e.texture }
+        if let levels = skyPanelsMade.withLock({ $0.removeValue(forKey: plan.key) }) {
+            guard let t = upload(levels: levels) else { return nil }   // an empty chain stays pending: not tried again
+            skyPanelsPending.remove(plan.key)
+            skyPanels[plan.key] = (t, frame)
+            return t
+        }
+        guard !skyPanelsPending.contains(plan.key) else { return nil }
+        // the images of the panel's texture and its neighbours', taken now (the frame's texels go with the frame)
+        var images: [Int: RHLESkyImage] = [:]
+        for t in plan.panel + plan.neighbours {
+            let tex = dome.triangles[t].texture
+            if images[tex] == nil, let img = image(tex, of: f) { images[tex] = img }
+        }
+        let make = { () -> [RHLEMipChain.Level] in
+            guard let img = RHLESkySeams.padded(plan, dome: dome, image: { images[$0] }) else { return [] }
+            return RHLEMipChain.build(w: img.w, h: img.h, rgba: img.rgba)
+        }
+        skyPanelsPending.insert(plan.key)
+        if padSkyPanelsInline {
+            let levels = make()
+            skyPanelsMade.withLock { $0[plan.key] = levels }
+            return skyPanelTexture(plan, dome: dome, frame: f)
+        }
+        let key = plan.key, generation = decodeGeneration.withLock { $0 }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let levels = make()
+            guard let self = self, self.decodeGeneration.withLock({ $0 }) == generation else { return }
+            self.skyPanelsMade.withLock { $0[key] = levels }
+        }
+        return nil
     }
 
     /// High quality: the shared texture of replacement file `f`, its mip chain from the background decode (or built now).
