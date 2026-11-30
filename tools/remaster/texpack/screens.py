@@ -17,6 +17,8 @@ the N64's own textures, extracted like Rush2049-Mac/Resources: no disc data. The
 """
 import argparse, glob, json, os, re, shutil, subprocess, sys
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 MANIFEST = os.path.join(HERE, 'screens.txt')
@@ -62,14 +64,19 @@ def font_page_keys():
     return set(p.key for _, res, _ in fonts.SLOTS for p in fonts.n64_pages(res))
 
 
-def frame_keys(frame_json, info=None):
+KEY_PARAMS = ('fmt', 'siz', 'w', 'h', 'mode_s', 'mode_t', 'tlut')   # what a key hashes besides its texels (n64res.texture_key)
+
+
+def frame_keys(frame_json, info=None, params=None):
     """{key: draw kinds} of one rdl_dump frame: 0 triangles, 1 texture rectangles, 2 fills. info, when given, collects
-    {key: (w, h, fmt, siz, source address)} of the frame's textures."""
+    {key: (w, h, fmt, siz, source address)} of the frame's textures, params {key: {KEY_PARAMS}}."""
     d = json.load(open(frame_json))
     keys = [t['key'] for t in d['textures']]
-    if info is not None:
-        for t in d['textures']:
+    for t in d['textures']:
+        if info is not None:
             info.setdefault(t['key'], (t['w'], t['h'], t['fmt'], t['siz'], int(t.get('src') or '0', 16)))
+        if params is not None:
+            params.setdefault(t['key'], {p: t[p] for p in KEY_PARAMS})
     out = {}
     for dr in d['draws']:
         for i in dr.get('tex', []):
@@ -152,9 +159,9 @@ def cmd_capture(args):
                 frames.setdefault(screen, []).append(d)
         print('[screens] %s: %s' % (script, ' '.join(s for s, _ in shots)), flush=True)
     skip = venue_keys() | font_page_keys()
-    table, transient, info = {}, set(), {}
+    table, transient, info, params = {}, set(), {}, {}
     for screen, _, _, _ in manifest():
-        per_frame = [frame_keys(os.path.join(d, 'frame.json'), info) for d in frames[screen]]
+        per_frame = [frame_keys(os.path.join(d, 'frame.json'), info, params) for d in frames[screen]]
         stable, coming_and_going = split_stable(per_frame, skip)
         transient |= coming_and_going
         for k in sorted(stable | coming_and_going):
@@ -166,6 +173,8 @@ def cmd_capture(args):
             row['screens'].append(screen)
             row['kinds'] = sorted(set(row['kinds']) | per_frame[first][k])
             row['_src'] = src
+            row['params'] = params[k]
+            row['transient'] = k in transient
     books = flipbooks(transient & set(table), info)
     os.makedirs(TEXTURES, exist_ok=True)
     for f in glob.glob(os.path.join(TEXTURES, '*.png')):
@@ -176,10 +185,92 @@ def cmd_capture(args):
         with Image.open(os.path.join(TEXTURES, k + '.png')) as im:
             row['w'], row['h'] = im.size
     out = {'screens': [s for s, _, _, _ in manifest()], 'textures': dict(sorted(table.items())), 'flipbooks': books}
+    name_table(out)
+    write_table(out)
+
+
+def write_table(t):
     with open(TABLE, 'w') as f:
-        json.dump(out, f, indent=1, sort_keys=True)
-    print('[screens] %d keys, %d flipbooks (%d complete, %d keys in them) -> %s' % (
-        len(table), len(books), sum(b['complete'] for b in books), sum(len(b['keys']) for b in books), TABLE), flush=True)
+        json.dump(t, f, indent=1, sort_keys=True)
+    books = t['flipbooks']
+    print('[screens] %d keys (%d named), %d flipbooks (%d complete, %d keys in them) -> %s' % (
+        len(t['textures']), sum('n64' in r for r in t['textures'].values()), len(books), sum(b['complete'] for b in books),
+        sum(len(b['keys']) for b in books), TABLE), flush=True)
+
+
+# ------------------------------------------------------------------ names (n64res)
+
+def name_table(t):
+    """Names every key of the table by its N64 texture record (row['n64'], n64res.name_key), adds the frames of each
+    animation of the game's tables (n64res.animations) that the captures did not catch, and regroups the flipbooks:
+    a captured frame of an animation makes the whole animation one flipbook, complete by construction (every frame's
+    key computed from its record with the captured frame's params); keys that come and go without such a name keep
+    the shape-and-memory grouping (flipbooks()), and tiles of one record at several places (a scrolling strip) form a
+    flipbook that is never complete (other places would draw other keys)."""
+    import n64res
+    from PIL import Image
+    rows = t['textures']
+    for k, row in sorted(rows.items()):
+        if row.get('derived'):
+            continue
+        rgba = np.asarray(Image.open(os.path.join(TEXTURES, k + '.png')).convert('RGBA'))
+        name = n64res.name_key(k, rgba, row['params'])
+        if name:
+            row['n64'] = name
+        else:
+            row.pop('n64', None)
+    books = []
+    in_animation = set()
+    for effect, (resource, frames) in sorted(n64res.animations().items()):
+        seen = [(k, r) for k, r in sorted(rows.items()) if r.get('n64', {}).get('resource') == resource and
+                r['n64']['record'] in frames and r['n64']['palette'] == 'own' and not r.get('derived')]
+        if not seen:
+            continue
+        k0, r0 = seen[0]
+        keys = []
+        for frame in frames:
+            rec = n64res.find_record(resource, frame)
+            x, y = r0['n64']['x'], r0['n64']['y']
+            key = n64res.key_at(rec, r0['params'], x, y)
+            if key not in rows:
+                Image.fromarray(np.ascontiguousarray(n64res.tile_rgba(rec, r0['params'], x, y)), 'RGBA').save(
+                    os.path.join(TEXTURES, key + '.png'))
+                rows[key] = dict(r0, n64=dict(r0['n64'], record=frame), derived=effect, screens=list(r0['screens']))
+            if key not in keys:
+                keys.append(key)
+        books.append({'effect': effect, 'keys': keys, 'complete': True, 'stride': 0})
+        in_animation |= set(keys)
+    strips = {}
+    for k, r in sorted(rows.items()):
+        if r.get('transient') and 'n64' in r and k not in in_animation:
+            n = r['n64']
+            strips.setdefault((n['resource'], n['record'], r['w'], r['h']), []).append(k)
+    for (_, record, _, _), keys in sorted(strips.items()):
+        if len(keys) > 1:
+            books.append({'strip': record, 'keys': keys, 'complete': False, 'stride': 0})
+    named = set(k for k, r in rows.items() if 'n64' in r)
+    books += [b for b in t['flipbooks'] if 'effect' not in b and 'strip' not in b and not set(b['keys']) & named]
+    t['flipbooks'] = books
+
+
+def cmd_name(args):
+    """Names the committed table's keys; --frames fills in each key's params from rdl_dump frame folders first."""
+    t = table()
+    for k in [k for k, r in t['textures'].items() if r.get('derived')]:
+        del t['textures'][k]
+        os.remove(os.path.join(TEXTURES, k + '.png'))
+    if args.frames:
+        params, transient = {}, set()
+        for screen in t['screens']:
+            dirs = sorted(glob.glob(os.path.join(args.frames, screen + '_[0-9]*_dl')))
+            per_frame = [frame_keys(os.path.join(d, 'frame.json'), params=params) for d in dirs]
+            if per_frame:
+                transient |= split_stable(per_frame, set())[1]
+        for k, row in t['textures'].items():
+            row['params'] = params[k]
+            row['transient'] = k in transient
+    name_table(t)
+    write_table(t)
 
 
 def table():
@@ -194,8 +285,10 @@ def main():
     c.add_argument('--build', required=True, help='GC_BUILD_DIR of the runner (tools/playable/run)')
     c.add_argument('--work', required=True, help='scratch folder for the frame dumps')
     c.add_argument('--timeout', type=int, default=900)
+    n = sub.add_parser('name')
+    n.add_argument('--frames', help='rdl_dump frame folders (<screen>_<n>_dl) to take the key params from')
     args = ap.parse_args()
-    {'capture': cmd_capture}[args.cmd](args)
+    {'capture': cmd_capture, 'name': cmd_name}[args.cmd](args)
 
 
 if __name__ == '__main__':
