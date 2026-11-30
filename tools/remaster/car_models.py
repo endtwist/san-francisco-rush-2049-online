@@ -200,10 +200,11 @@ def colour_distance(paint_rgb, livery_rgb):
 
     The Dreamcast liveries are vivid, so a chromatic paint takes one only when it is vivid too (saturation >= 0.52 and value >= 0.5:
     the dark, dull and pastel N64 paints read as another colour next to them, by eye in the review sheets). A grey paint takes a grey
-    livery of about the same brightness (value within 0.25: white is not chrome-black)."""
+    livery of about the same brightness (value within 0.25: white is not chrome-black). A livery whose paint texels are below
+    saturation 0.5 (black, chrome, gunmetal) counts as grey: MAGNUM's black PJ8 read as teal by hue alone."""
     ph, ps, pv = hsv(paint_rgb)
     lh, ls, lv = hsv(livery_rgb)
-    paint_grey, livery_grey = ps < 0.25 or pv < 0.12, ls < 0.25 or lv < 0.12
+    paint_grey, livery_grey = ps < 0.25 or pv < 0.12, ls < 0.5 or lv < 0.12
     if paint_grey or livery_grey:
         return 0.0 if paint_grey and livery_grey and abs(pv - lv) <= 0.25 else None
     if ps < 0.52 or pv < 0.5:

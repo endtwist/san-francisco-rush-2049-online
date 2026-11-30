@@ -29,6 +29,7 @@ class PaintMatching(unittest.TestCase):
         self.assertIsNone(car_models.colour_distance([240, 240, 240], [24, 16, 16]))     # white is not chrome-black
         self.assertIsNone(car_models.colour_distance([170, 170, 170], [230, 0, 0]))
         self.assertIsNone(car_models.colour_distance([230, 0, 0], [90, 90, 90]))
+        self.assertIsNone(car_models.colour_distance([0x3e, 0xc1, 0xbf], [0x39, 0x69, 0x62]))   # teal paint, gunmetal livery
 
     def test_dark_and_dull_paints_keep_the_n64_body(self):
         self.assertIsNone(car_models.colour_distance([0x24, 0, 0], [230, 32, 16]))           # maroon
