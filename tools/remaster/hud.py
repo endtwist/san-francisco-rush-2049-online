@@ -488,14 +488,15 @@ DIGIT_FONTS = [
 ]
 TRACE_UP = 16          # the Dreamcast glyph's coverage is followed at 1/16 texel
 TRACE_LEVEL = 0.5      # the outline: where the (bilinear) coverage crosses one half
+MIN_EDGE = 0.8         # Dreamcast texels: the shortest edge a traced outline keeps (square_up)
 TRACE_TOLERANCE = 0.3  # Dreamcast texels an outline's straight runs may stray from the texels' edge positions
 
 
 def trace(glyph):
     """The outline of a Dreamcast glyph as polygons, in its box's texel coordinates: the glyph's coverage read
     bilinearly at 1/TRACE_UP texel, cut where it crosses TRACE_LEVEL, each outline reduced to its corners (straight runs
-    within TRACE_TOLERANCE). The Dreamcast glyphs are polygons (segments with 45-degree ends) whose edges the texels'
-    partial coverage places to a fraction of a texel: every end keeps the shape it has in that glyph."""
+    within TRACE_TOLERANCE), then every edge set to the nearest of 0, 45, 90 and 135 degrees through its own middle and
+    the corners put back where those lines meet (the Dreamcast glyphs are drawn with those directions only)."""
     import cv2
     g = np.pad(np.asarray(glyph, np.float32), 1)
     big = cv2.resize(g, None, fx=TRACE_UP, fy=TRACE_UP, interpolation=cv2.INTER_LINEAR)
@@ -504,8 +505,58 @@ def trace(glyph):
     polys = []
     for c in contours:
         p = cv2.approxPolyDP(c, TRACE_TOLERANCE * TRACE_UP, True)[:, 0, :].astype(np.float64)
-        polys.append((p + 0.5) / TRACE_UP - 1)
+        p = (p + 0.5) / TRACE_UP - 1
+        p = square_up(p)
+        if len(p) >= 3:
+            polys.append(p)
     return polys
+
+
+def square_up(p):
+    """A polygon whose edges run at 0, 45, 90 or 135 degrees: each edge's direction snapped, the edge kept through its
+    middle, runs of one direction merged, and each corner where two neighbouring edge lines cross."""
+    n = len(p)
+    lines = []
+    for i in range(n):
+        a, b = p[i], p[(i + 1) % n]
+        d = b - a
+        if np.hypot(*d) < 1e-6:
+            continue
+        ang = np.round(np.degrees(np.arctan2(d[1], d[0])) / 45) * 45
+        direction = np.array([np.cos(np.radians(ang)), np.sin(np.radians(ang))])
+        mid = (a + b) / 2
+        length = np.hypot(*d)
+        if lines and np.allclose(lines[-1][1], direction):
+            # same direction as the last edge: one line through the length-weighted middle
+            pm, pd, pl = lines[-1]
+            lines[-1] = ((pm * pl + mid * length) / (pl + length), pd, pl + length)
+        else:
+            lines.append((mid, direction, length))
+    if len(lines) > 1 and np.allclose(lines[0][1], lines[-1][1]):
+        pm, pd, pl = lines.pop()
+        m0, d0, l0 = lines[0]
+        lines[0] = ((m0 * l0 + pm * pl) / (l0 + pl), d0, l0 + pl)
+    # edges shorter than MIN_EDGE are the coverage's wobble near a narrow gap, not the design: dropped (their neighbours
+    # meet), and neighbours left running the same way merged
+    while len(lines) > 3:
+        shortest = min(range(len(lines)), key=lambda i: lines[i][2])
+        if lines[shortest][2] >= MIN_EDGE:
+            break
+        lines.pop(shortest)
+        i = shortest % len(lines)
+        if np.allclose(lines[i - 1][1], lines[i][1]):
+            (m1, d1, l1), (m2, _, l2) = lines[i - 1], lines[i]
+            lines[i - 1] = ((m1 * l1 + m2 * l2) / (l1 + l2), d1, l1 + l2)
+            lines.pop(i)
+    corners = []
+    for i in range(len(lines)):
+        (m1, d1, _), (m2, d2, _) = lines[i - 1], lines[i]
+        cross = d1[0] * d2[1] - d1[1] * d2[0]
+        if abs(cross) < 1e-9:
+            continue
+        t = ((m2[0] - m1[0]) * d2[1] - (m2[1] - m1[1]) * d2[0]) / cross
+        corners.append(m1 + t * d1)
+    return np.array(corners)
 
 
 def fill_polygons(height, width, polys):
@@ -521,151 +572,66 @@ def fill_polygons(height, width, polys):
 
 
 SEGMENTS = 'abcdefg'      # top, upper right, lower right, bottom, lower left, upper left, middle
-GAP = 0.22                # the gap between segments, in segment thicknesses (the Dreamcast's: about 1 texel at 40 point)
-CORNER = 0.9              # the cut of an outer corner, in segment thicknesses
+GAP = 0.22                # the gap between two segment ends, in segment thicknesses (the Dreamcast's: about 1 texel at 40 point)
 LIT = 0.5                 # Dreamcast coverage at a segment's middle that counts as lit
-# the segment ends whose shape is read from each Dreamcast digit: (segment, end) -> 'cut' (45 degrees, the inner edge
-# shorter) or 'square'; and the outer corners -> cut or not
-ENDS = [('a', 'left'), ('a', 'right'), ('d', 'left'), ('d', 'right'), ('f', 'top'), ('f', 'bottom'), ('b', 'top'),
-        ('b', 'bottom'), ('e', 'top'), ('e', 'bottom'), ('c', 'top'), ('c', 'bottom')]
-CORNERS = {'top left': ('a', 'f'), 'top right': ('a', 'b'), 'bottom left': ('d', 'e'), 'bottom right': ('d', 'c')}
 
 
 class SegmentDesign:
     """A 7-segment design in the proportions of a Dreamcast digit font: the '8' glyph's ink width W and height H, the
-    vertical segments' thickness t, the top, middle and bottom segments' th, tm, tb (Dreamcast texels); and per digit the
-    lit segments and the shape of every segment end and outer corner as that digit has them on the disc (shapes).
+    vertical segments' thickness t, the top, middle and bottom segments' th, tm, tb (Dreamcast texels), and each digit's
+    lit segments (read from the Dreamcast digit).
 
-    Segments are bars with ends cut at 45 degrees (the outer edge long) or square; a cut end leaves a GAP to the segment
-    it meets. The middle segment is pointed at both ends and reaches the outer edges."""
+    Every segment is the same shape: a bar on its centre line, both ends pointed at 45 degrees, a GAP between the points of
+    two segments that meet. The centre lines are the outer bars' middles (t/2 from the sides, th/2 and tb/2 from the top and
+    bottom) and the middle row."""
 
-    def __init__(self, W, H, t, th, tm, tb, lit, shapes=None):
+    def __init__(self, W, H, t, th, tm, tb, lit):
         self.W, self.H, self.t, self.th, self.tm, self.tb, self.lit = W, H, t, th, tm, tb, lit
-        self.shapes = shapes or {}
 
     @classmethod
     def measure(cls, alpha, glyphs):
-        """From the Dreamcast font's '8' (proportions) and digits (lit segments, then each end's and corner's shape: the
-        one whose drawing at the disc's size lies closest to the disc glyph's coverage around it)."""
+        """From the Dreamcast font's '8' (proportions) and digits (lit segments)."""
         import fonts
         def ink(code):
             _, x0, y0, x1, y1 = glyphs[code]
             g = alpha[y0:y1 + 1, x0:x1 + 1]
             cols, rows = fonts.ink_extent(g, 0), fonts.ink_extent(g, 1)
-            return g, cols, rows
-        eight, cols, rows = ink(ord('8'))
-        eight = eight[rows[0]:rows[1], cols[0]:cols[1]]
+            return g[rows[0]:rows[1], cols[0]:cols[1]]
+        eight = ink(ord('8'))
         H, W = eight.shape
         t = float(eight[int(H * 0.18):int(H * 0.36), :W // 2].sum(1).mean())
         mid = eight[:, int(W * 0.35):int(W * 0.65)].mean(1)
         th, tm, tb = float(mid[:H // 4].sum()), float(mid[H // 4:3 * H // 4].sum()), float(mid[3 * H // 4:].sum())
-        design = cls(W, H, t, th, tm, tb, {})
+        lit = {}
         for d in '0123456789':
-            g, gc, gr = ink(ord(d))
             if d == '1':
-                design.lit[d] = 'bc'
-                left = gc[1] - W           # the '1' is the right-hand segments of a digit cell
-            else:
-                body = g[gr[0]:gr[1], gc[0]:gc[1]]
-                gh, gw = body.shape
-                probe = {'a': (W / 2, th / 2), 'b': (W - t / 2, H * 0.27), 'c': (W - t / 2, H * 0.73),
-                         'd': (W / 2, H - tb / 2), 'e': (t / 2, H * 0.73), 'f': (t / 2, H * 0.27), 'g': (W / 2, H / 2)}
-                design.lit[d] = ''.join(sorted(seg for seg, (x, y) in probe.items()
-                                               if body[min(int(y * gh / H), gh - 1), min(int(x * gw / W), gw - 1)] >= LIT))
-                left = gc[0]
-            design.shapes[d] = design.fit_shapes(d, g, left, gr[0])
-        return design
-
-    def default_shapes(self, digit):
-        on = set(self.lit[digit])
-        shapes = {}
-        for seg, end in ENDS:
-            if seg not in on:
+                lit[d] = 'bc'
                 continue
-            meets = {('a', 'left'): 'f', ('a', 'right'): 'b', ('d', 'left'): 'e', ('d', 'right'): 'c',
-                     ('f', 'top'): 'a', ('b', 'top'): 'a', ('e', 'bottom'): 'd', ('c', 'bottom'): 'd'}.get((seg, end))
-            if meets is None:      # an end at the middle
-                other = {'f': 'e', 'b': 'c', 'e': 'f', 'c': 'b'}[seg]
-                shapes[(seg, end)] = 'cut' if ('g' in on or other in on) else 'square'
-            else:
-                shapes[(seg, end)] = 'cut' if meets in on else 'square'
-        for corner, (s1, s2) in CORNERS.items():
-            shapes[corner] = s1 in on and s2 in on
-        return shapes
+            g = ink(ord(d))
+            gh, gw = g.shape
+            probe = {'a': (W / 2, th / 2), 'b': (W - t / 2, H * 0.27), 'c': (W - t / 2, H * 0.73), 'd': (W / 2, H - tb / 2),
+                     'e': (t / 2, H * 0.73), 'f': (t / 2, H * 0.27), 'g': (W / 2, H / 2)}
+            lit[d] = ''.join(sorted(seg for seg, (x, y) in probe.items()
+                                    if g[min(int(y * gh / H), gh - 1), min(int(x * gw / W), gw - 1)] >= LIT))
+        return cls(W, H, t, th, tm, tb, lit)
 
-    def fit_shapes(self, digit, glyph, left, top):
-        """Each end's and corner's shape for this digit: of 'cut' and 'square' (a corner: cut or not), the one whose
-        drawing, at the disc's size and place, differs least from the disc glyph within reach of that end."""
-        shapes = self.default_shapes(digit)
-        h, w = glyph.shape
-        ys, xs = np.mgrid[0:h, 0:w] + 0.5
-        reach = 1.5 * self.t
-        for key in list(shapes):
-            u, v = self.end_point(key)
-            near = np.hypot(xs - (left + u), ys - (top + v)) <= reach
-            best = None
-            for choice in ((True, False) if isinstance(shapes[key], bool) else ('cut', 'square')):
-                trial = dict(shapes)
-                trial[key] = choice
-                cov = coverage(h, w, self.inside(self.lit[digit], left, top, 1.0, trial))
-                err = float(np.abs(cov - glyph)[near].sum())
-                if best is None or err < best[0] - 1e-9:
-                    best = (err, choice)
-            shapes[key] = best[1]
-        return shapes
-
-    def end_point(self, key):
-        """Where an end or corner lies in the digit cell (Dreamcast texels)."""
-        W, H, m = self.W, self.H, self.H / 2
-        if isinstance(key, str):
-            return {'top left': (0, 0), 'top right': (W, 0), 'bottom left': (0, H), 'bottom right': (W, H)}[key]
-        seg, end = key
-        x = W if seg in 'bc' or (seg in 'ad' and end == 'right') else 0
-        y = {('a', 'left'): 0, ('a', 'right'): 0, ('d', 'left'): H, ('d', 'right'): H, ('f', 'top'): 0, ('b', 'top'): 0,
-             ('f', 'bottom'): m, ('b', 'bottom'): m, ('e', 'top'): m, ('c', 'top'): m, ('e', 'bottom'): H,
-             ('c', 'bottom'): H}[key]
-        return x, y
-
-    def inside(self, segments, left, top, k, shapes):
-        """inside(x, y) of the lit segments with these end and corner shapes, the digit's box at (left, top), k output
-        texels per Dreamcast texel."""
+    def inside(self, segments, left, top, k):
+        """inside(x, y) of the lit segments, the digit's box at (left, top), k output texels per Dreamcast texel."""
         W, H, t, th, tm, tb = self.W, self.H, self.t, self.th, self.tm, self.tb
-        m = H / 2
-        gap = GAP * t / 2 * np.sqrt(2)        # half the gap, along x + y
-        cut = CORNER * t
-        on = set(segments)
+        g = GAP * t / np.sqrt(2)          # each point stops this far short of the other segment's centre line
+        xl, xr = t / 2, W - t / 2         # the verticals' centre lines
+        yt, ym, yb = th / 2, H / 2, H - tb / 2
+        bars = {'a': ('h', yt, th, xl, xr), 'g': ('h', ym, tm, xl, xr), 'd': ('h', yb, tb, xl, xr),
+                'f': ('v', xl, t, yt, ym), 'e': ('v', xl, t, ym, yb), 'b': ('v', xr, t, yt, ym), 'c': ('v', xr, t, ym, yb)}
+        lit = [bars[seg] for seg in segments]
 
         def inside(x, y):
             u, v = (x - left) / k, (y - top) / k
             ok = np.zeros(np.broadcast(u, v).shape, bool)
-            ur, vb = W - u, H - v
-            end = lambda seg, side: shapes.get((seg, side), 'square') == 'cut'
-            if 'a' in on:
-                s = (v >= 0) & (v <= th)
-                s &= (u - v >= gap) if end('a', 'left') else (u >= 0)
-                s &= (ur - v >= gap) if end('a', 'right') else (ur >= 0)
-                ok |= s
-            if 'd' in on:
-                s = (vb >= 0) & (vb <= tb)
-                s &= (u - vb >= gap) if end('d', 'left') else (u >= 0)
-                s &= (ur - vb >= gap) if end('d', 'right') else (ur >= 0)
-                ok |= s
-            if 'g' in on:
-                ok |= (np.abs(v - m) <= tm / 2) & (u - np.abs(v - m) >= gap) & (ur - np.abs(v - m) >= gap)
-            for seg, dist in (('f', u), ('b', ur), ('e', u), ('c', ur)):
-                if seg not in on:
-                    continue
-                s = (dist >= 0) & (dist <= t)
-                if seg in 'fb':
-                    s &= (v - dist >= gap) if end(seg, 'top') else (v >= 0)
-                    s &= (m - v - dist >= gap) if end(seg, 'bottom') else (v <= m - gap)
-                else:
-                    s &= (v - m - dist >= gap) if end(seg, 'top') else (v >= m + gap)
-                    s &= (vb - dist >= gap) if end(seg, 'bottom') else (vb >= 0)
-                ok |= s
-            for corner, cu, cv in (('top left', u, v), ('top right', ur, v), ('bottom left', u, vb), ('bottom right', ur, vb)):
-                if shapes.get(corner):
-                    ok &= ~((cu + cv < cut) & (cu < t) & (cv < max(th, tb)))
+            for kind, c, thick, a, b in lit:
+                along, across = (u, v) if kind == 'h' else (v, u)
+                d = np.abs(across - c)
+                ok |= (d <= thick / 2) & (along - (a + g) >= d) & ((b - g) - along >= d)
             return ok
         return inside
 
@@ -765,8 +731,7 @@ def digit_pages(dc_files, review=None):
         cells = [[] for _ in pages]
         notes = {'scale': SCALE, 'dc_digit': [font.W, font.H], 'texels_per_dc_texel': round(k, 3), 'drawn': [], 'n64': [],
                  'overhang': {}, 'segments': {d: design.lit[d] for d in design.lit},
-                 'shapes': {d: {(' '.join(key) if isinstance(key, tuple) else key): v for key, v in sh.items()}
-                            for d, sh in design.shapes.items()}}
+                 'segment_thickness': [round(design.t, 2), round(design.th, 2), round(design.tm, 2), round(design.tb, 2)]}
         for code, (b, x0, y0, x1, y1) in sorted(n64_glyphs.items()):
             if b >= len(pages):
                 continue
@@ -837,10 +802,12 @@ def glyph_drawing(ch, code, font, design, k, top, bw, n64_ink):
         return lambda h, w, dx, dy: coverage(h, w, polygon_inside([(c0 * s + dx, r0 * s + dy), (c1 * s + dx, r0 * s + dy),
                                                                    (c1 * s + dx, r1 * s + dy), (c0 * s + dx, r1 * s + dy)]))
     if ch.isdigit() or ch == '-':
+        # the segment design (traced outlines of even the 40-point digits lose their one-texel gaps at the middle joints
+        # to the texels: spurs and merged segments)
         frame_w = font.W * k
         frame_left = n64_ink[0][1] * s - frame_w if ch == '1' else (bw - frame_w) / 2
-        lit, shapes = (design.lit[ch], design.shapes[ch]) if ch.isdigit() else ('g', {})
-        return lambda h, w, dx, dy: coverage(h, w, design.inside(lit, frame_left + dx, top + dy, k, shapes))
+        lit = design.lit[ch] if ch.isdigit() else 'g'
+        return lambda h, w, dx, dy: coverage(h, w, design.inside(lit, frame_left + dx, top + dy, k))
     if code in font.ink:
         (dc0, dc1), _ = font.ink[code]
         width = (dc1 - dc0) * k
@@ -880,18 +847,17 @@ def pack_cells(page, layout, page_cells):
 
 
 def glyph_check(font, design):
-    """{glyph: mean |coverage difference|} of each glyph as drawn (digits and '-' from the segment design, the others
-    traced) at the disc's own size and place against the disc glyph's coverage, texel by texel."""
+    """{glyph: mean |coverage difference|} of each glyph as drawn at the disc's own size and place against the disc
+    glyph's coverage, texel by texel."""
     out = {}
     for code in sorted(font.ink):
         ch = chr(code)
         g = font.box(code)
-        (c0, c1), (r0, r1) = font.ink[code]
+        (c0, c1), _ = font.ink[code]
         if ch.isdigit() or ch == '-':
             left = c1 - design.W if ch == '1' else c0
-            lit, shapes = (design.lit[ch], design.shapes[ch]) if ch.isdigit() else ('g', {})
-            top = font.top if ch != '-' else font.top
-            back = coverage(g.shape[0], g.shape[1], design.inside(lit, left, top, 1.0, shapes))
+            lit = design.lit[ch] if ch.isdigit() else 'g'
+            back = coverage(g.shape[0], g.shape[1], design.inside(lit, left, font.top, 1.0))
         else:
             back = fill_polygons(g.shape[0], g.shape[1], font.outline(code))
         out[ch] = round(float(np.abs(back - g).mean()), 4)
