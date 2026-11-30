@@ -449,6 +449,7 @@ public final class RHLELook {
         r.carCalls = cars
         r.lookHidden = fx.contains(.shadows) ? hidden : []
         r.lookLightGain = venue.lightGain
+        r.forest.sunDirection = venue.sunDirection; r.forest.sunColor = venue.sunColor; r.forest.frameNumber = frameNumber
 
         func run(_ name: String, _ body: (MTLCommandBuffer) -> Void) {
             if !timing { body(cb); return }
@@ -476,7 +477,12 @@ public final class RHLELook {
                 enc.label = "look: shadow map"
                 r.pass = .lookShadow
                 r.view = RHLEViewU(light: lightVP)
-                r.drawFilter = { i in scene[i] && frame.draws[i].call >= 0 && cars.contains(frame.draws[i].call) }
+                // the cars, and the volumetric trees (RHLEForest) when they are drawn
+                let trees = r.config.highQuality && r.config.trees3D
+                r.drawFilter = { i in
+                    scene[i] && (frame.draws[i].call >= 0 && cars.contains(frame.draws[i].call)
+                                 || trees && RHLEForestCatalog.kind(of: frame.draws[i], frame: frame) != nil)
+                }
                 r.encode(frame, into: enc, width: RHLELook.shadowSize, height: RHLELook.shadowSize, vertices: vertices)
                 enc.endEncoding()
             }

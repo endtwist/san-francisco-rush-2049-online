@@ -451,6 +451,8 @@ class Renderer {
     }
     /// The round sky with high quality (RHLESkyDome); RUSH_ROUND_SKY=0 keeps the game's flat panels (comparison frames).
     static let roundSky = ProcessInfo.processInfo.environment["RUSH_ROUND_SKY"] != "0"
+    /// Volumetric trees and forest walls with high quality (RHLEForest); RUSH_TREES3D=0 keeps the game's cards (comparison frames).
+    static let trees3D = ProcessInfo.processInfo.environment["RUSH_TREES3D"] != "0"
 
     init() {
         device = MTLCreateSystemDefaultDevice()!
@@ -477,6 +479,7 @@ class Renderer {
             r.config.reflections = Renderer.reflections
             hle?.lookEnabled = highQuality && look
             r.config.roundSky = Renderer.roundSky
+            r.config.trees3D = Renderer.trees3D
             r.textures.highQuality = highQuality
             if r.sampleCount != samples { r.sampleCount = samples }
         }

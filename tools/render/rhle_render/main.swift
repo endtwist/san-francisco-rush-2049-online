@@ -2,7 +2,7 @@
 // (rdl_dump --pack -> FRAMEDIR/frame.rdlf) through Rush2049-Mac/Sources/RenderHLE.
 //
 //   rhle_render FRAMEDIR OUT.png [--size 640x480] [--resources DIR] [--pack DIR] [--upto N] [--hide OBJNAME]...
-//               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F] [--hq] [--race-layout] [--no-pixel-fog] [--no-reflections] [--flat-sky] [--sky-seams-off]
+//               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F] [--hq] [--race-layout] [--no-pixel-fog] [--no-reflections] [--flat-sky] [--sky-seams-off] [--flat-trees]
 //               [--env-faces OUT.png]: the car reflections' environment cube (high quality), its six faces +X -X +Y -Y +Z -Z in a row
 //   --calls OBJ: print each call of object OBJ (name prefix) with the output pixel its model origin projects to (review crops)
 //   --hq: high quality (RHLEConfig.highQuality, mipmapped textures, 4x MSAA), as the app's View > High Quality
@@ -22,7 +22,7 @@ var texturePack: URL? = nil
 var upto: Int? = nil
 var hide = Set<String>()
 var aspect: Float = 4.0 / 3.0
-var uber = false, noModels = false, highQuality = false, raceLayout = false, pixelFog = true, reflections = true, roundSky = true, skySeams = true
+var uber = false, noModels = false, highQuality = false, raceLayout = false, pixelFog = true, reflections = true, roundSky = true, skySeams = true, trees3D = true
 var envFaces: String? = nil
 var frames = 1
 var listCalls: String? = nil
@@ -48,6 +48,7 @@ while i < args.count {
     case "--no-pixel-fog": pixelFog = false
     case "--no-reflections": reflections = false
     case "--flat-sky": roundSky = false
+    case "--flat-trees": trees3D = false
     case "--sky-seams-off": skySeams = false
     case "--env-faces": envFaces = args[i + 1]; i += 1
     case "--aspect":
@@ -79,6 +80,7 @@ do {
     r.config.reflections = reflections
     r.config.roundSky = roundSky
     r.config.skySeams = skySeams
+    r.config.trees3D = trees3D
     let precompiled = r.stats.pipelines
     if let prefix = listCalls {
         let squeeze = (4.0 / 3.0) / aspect

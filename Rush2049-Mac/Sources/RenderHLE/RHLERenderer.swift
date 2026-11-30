@@ -109,6 +109,8 @@ public struct RHLEConfig {
     public var roundSky = true
     /// With the round sky, each clamped panel from a padded texture that continues across its edges (RHLESkySeams).
     public var skySeams = true
+    /// Volumetric trees and forest walls with high quality (RHLEForest); false keeps the game's crossed cards and flat strips.
+    public var trees3D = true
     public init() {}
 }
 
@@ -164,6 +166,10 @@ public final class RHLERenderer {
     }
     /// The round sky's axis in the sky model's space (RHLESkyDome), kept across frames.
     let skyAxis = RHLESkyAxis()
+    /// The volumetric trees (high quality, config.trees3D): species meshes, wall joins, the frame's instances.
+    private(set) lazy var forest = RHLEForest(device: device)
+    /// The forest of the last encode (nil: none drawn), for the cost table.
+    private(set) var lastForest: RHLEForestFrame?
     /// Per-pixel fog parameters of the last frame encoded (high quality; RHLEPixelFog), kept while the frame stays.
     private var fogCache: (frame: RHLEFrame, fog: RHLEPixelFog)?
     /// The widescreen race layout of the last frame encoded (RHLEWidescreenLayout), kept while the frame and target size stay.
@@ -263,14 +269,17 @@ public final class RHLERenderer {
             for wd in depthOutputs { _ = pipeline(fragment: "rhle_fs", blend: bk, glb: false, writesDepth: wd) }
         }
         if multisampled { for wd in depthOutputs { _ = pipeline(fragment: "rhle_fs", blend: .opaque, glb: false, alphaToCoverage: true, writesDepth: wd) } }
+        for (fn, vs) in RHLEForest.pipelineFunctions {   // the forest's (high quality)
+            for a2c in coverage { for wd in depthOutputs { _ = pipeline(fragment: fn, blend: .opaque, glb: false, alphaToCoverage: a2c, writesDepth: wd, vertex: vs) } }
+        }
         return (pipelines.count, Date().timeIntervalSince(t0) * 1000)
     }
 
     func pipeline(fragment: String, blend: BlendKind, glb: Bool, alphaToCoverage: Bool = false, writesDepth: Bool = true,
-                  environment: Bool = false, lookTargets: Bool = false) -> MTLRenderPipelineState? {
+                  environment: Bool = false, lookTargets: Bool = false, vertex: String? = nil) -> MTLRenderPipelineState? {
         if pass == .lookShadow { return shadowPipeline(glb: glb) }
         let look = pass == .lookScene && !environment
-        let key = "\(fragment)|\(blend.rawValue)|\(glb ? 1 : 0)\(alphaToCoverage ? "|a2c" : "")\(writesDepth ? "" : "|nd")\(environment ? "|env" : "")\(look ? (lookTargets ? "|look" : "|lookc") : "")"
+        let key = "\(fragment)|\(blend.rawValue)|\(glb ? 1 : 0)\(alphaToCoverage ? "|a2c" : "")\(writesDepth ? "" : "|nd")\(environment ? "|env" : "")\(look ? (lookTargets ? "|look" : "|lookc") : "")" + (vertex.map { "|v=" + $0 } ?? "")
         if let p = pipelines[key] { return p }
         let constants = MTLFunctionConstantValues()
         var wd = writesDepth
@@ -279,7 +288,7 @@ public final class RHLERenderer {
         constants.setConstantValue(&lk, type: .bool, index: 1)
         guard let ff = try? library.makeFunction(name: fragment, constantValues: constants) else { return nil }
         let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = library.makeFunction(name: environment ? "rhle_vs_env" : (glb ? "rhle_vs_glb" : "rhle_vs"))
+        d.vertexFunction = library.makeFunction(name: vertex ?? (environment ? "rhle_vs_env" : (glb ? "rhle_vs_glb" : "rhle_vs")))
         d.fragmentFunction = ff
         d.colorAttachments[0].pixelFormat = environment ? .rgba8Unorm : (look ? RHLELook.colorFormat : colorFormat)
         d.depthAttachmentPixelFormat = environment ? RHLEEnvironmentMap.depthFormat : (look ? RHLELook.depthFormat : depthFormat)
@@ -343,6 +352,7 @@ public final class RHLERenderer {
         for bk in [BlendKind.opaque, .alpha, .additive, .mulDst] {
             for targets in [true, false] { _ = pipeline(fragment: "rhle_fs", blend: bk, glb: false, lookTargets: targets) }
         }
+        for (fn, vs) in RHLEForest.pipelineFunctions { _ = pipeline(fragment: fn, blend: .opaque, glb: false, lookTargets: true, vertex: vs) }
         pass = saved
     }
 
@@ -615,6 +625,12 @@ public final class RHLERenderer {
             }
         }
         let smoothed = config.highQuality && config.smoothBodies ? smoothBodyDraws(frame, substituted: subst) : [:]
+        // high quality: the volumetric trees and forest walls of the draws this pass draws (RHLEForest)
+        let forestFrame = config.highQuality && config.trees3D
+            ? forest.prepare(frame, vertices: vdata, previous: pass == .lookScene ? previousVertices : nil, filter: drawFilter,
+                             placement: { i in let p = placement(i); return (p.scale ?? squeeze, p.offset) })
+            : nil
+        lastForest = forestFrame
         var zimg: UInt32 = 0
         let lastCimg = frame.draws.last?.cimgAddr ?? 0
         for (i, d) in frame.draws.enumerated() {
@@ -631,6 +647,13 @@ public final class RHLERenderer {
                 let c = frame.calls[d.call]
                 if i == c.firstDraw { drawModel(m, call: c, callIndex: d.call, frame: frame, enc: enc, width: width, height: height, sx: sx, sy: sy,
                                                 squeeze: squeeze, placement: placement(i)) }
+                continue
+            }
+            if let ff = forestFrame, let plan = ff.plans[i] {
+                let p = placement(i)
+                drawForest(plan, forest: ff, d: d, frame: frame, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze,
+                           scissorX: p.scissorX, fog: pixelFog?.params[i])
+                stats.drawsSubmitted += 1
                 continue
             }
             var s = drawState(d, sx: sx)
