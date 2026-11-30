@@ -28,7 +28,9 @@
 # Use: RUSH_PACK=OUT (Mac app, Windows app), or the user default `defaults write Rush2049 Pack OUT` (Mac);
 # the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
 #
-# Everything this writes is derived from the discs. It stays on your machine: never commit or share it.
+# Everything this writes is derived from the discs. In this online repository the built pack (OUT) is committed, by the
+# owner's decision; the work folder (WORK: the decoded disc textures, match results, review sheets) is not, and neither are
+# the disc images. Build OUT outside the repository and copy it in.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 # the first python3 with numpy, Pillow, scipy and opencv-python (or $PY3)
