@@ -40,7 +40,8 @@ RECORD_REJECTS = {
     '64:SPEEDBG': 'see-through inside where the N64 speed frame is opaque black',
     '64:SPEEDBG2': 'see-through inside where the N64 speed frame is opaque black',
     '64:MAPDOT': 'numbered circles where the N64 has plain colour bars',
-    '54:BUTTON_TITLE': 'a chrome knob at each end that the N64 title bar does not have',
+    '54:MIDWAY': 'the Dreamcast logo is softer and sits lower (HOME ENTERTAINMENT cut off at the bottom of the N64 piece); '
+                 'two strips of the swoosh also differ in colour',
 }
 # pictures the N64 draws without blending, whose see-through texels show their own colour: the menu backgrounds' circuit
 # lines and map outlines are see-through texels of one grey. The Dreamcast keeps those lines see-through (graded alpha
