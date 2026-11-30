@@ -356,6 +356,13 @@ class CarPaint:
             rgb = ref[..., :3].reshape(-1, 3).astype(np.float64)
             region_of = regions(ref[..., :3]).reshape(-1)
             slot = np.zeros(h * w, int)                  # the decided slot per texel
+            # a region painted from its luminance: the luminance over the region's bright end (90th percentile), so a panel the
+            # Dreamcast drew dark blue where the N64 paints a band takes the band's full colour, with the panel's shading
+            lum = luminance(rgb) / 255.0
+            lum_weight = np.zeros(h * w)
+            for r in np.unique(region_of):
+                m = region_of == r
+                lum_weight[m] = np.clip(lum[m] / max(np.percentile(lum[m], 90), 0.05), 0, 1)
             source = np.zeros(h * w, int)                # 1 = fitted weight, 2 = luminance weight, 3 = baked N64 colour
             bake = np.zeros((h * w, 3))
             decisions = []
@@ -395,7 +402,8 @@ class CarPaint:
                     decisions.append(dict(region=int(r), texels=int(m.sum()), varying=var, votes=[round(float(f), 2) for f in frac],
                                           slot=SLOT_NAMES[slot[m][0]], baked=bool(source[m][0] == 3)))
             raw[name] = dict(h=h, w=w, rgb=rgb, alpha=ref[..., 3].reshape(-1), a=a, fixed=fixed * 255.0,
-                             slot=slot, source=source, bake=bake, slot_n64=slot_n64, n64_bright=n64_bright, dc_vertex=dc_vertex_all)
+                             slot=slot, source=source, bake=bake, slot_n64=slot_n64, n64_bright=n64_bright, dc_vertex=dc_vertex_all,
+                             lum_weight=lum_weight)
             self.report[name] = decisions
         # brightness: over the surface both paint in a slot, the median of (weight x Dreamcast vertex shade) is made the median of
         # (N64 ramp shade x N64 vertex shade), so the recoloured body is as bright as the N64 body under the same (unlit) shading
@@ -451,7 +459,7 @@ class CarPaint:
 
     @staticmethod
     def _weight(t, source):
-        return t['a'] if source == 1 else luminance(t['rgb']) / 255.0
+        return t['a'] if source == 1 else t['lum_weight']
 
 
 def compose(fixed_rgba, weights, colours):
