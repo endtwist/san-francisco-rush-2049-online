@@ -25,6 +25,12 @@
 #             OUT/textures/glyph_boxes.json (the cells the renderers draw the glyphs from), OUT/fonts.json, review sheets in
 #             WORK/review/font_<FONT>.png
 #
+#   hud       tools/remaster/hud.py (--dc only): the race HUD redrawn as geometry at 8x the N64: the speedometer, timer and
+#             lap digits (7-segment, in the Dreamcast digit fonts' proportions), every roll window of the odometer, the
+#             speedometer and timer frames, the progress bars and their markers, the minimap dots and the minimap of every
+#             track (forward, backward, mirrored; one to four players): OUT/textures/<KEY>.png, OUT/hud.json, review
+#             sheets in WORK/review/hud_*.png
+#
 #   models    tools/remaster/car_models.py (--dc only): the Dreamcast car bodies with paint maps, repainted by the renderer in
 #             any N64 paint: OUT/models/CAR<n>{FRAME1,HOOD,SHEEN}@paint.glb + OUT/models/textures/, OUT/models/car_paint.json
 #
@@ -52,7 +58,7 @@ while [ $# -gt 0 ]; do
     --work) WORK=$2; shift 2;;
     --jobs) JOBS=$2; shift 2;;
     --rematch) REMATCH=--force; shift;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0;;
+    -h|--help) sed -n '2,34p' "$0"; exit 0;;
     *) echo "unknown option $1 (--help)"; exit 2;;
   esac
 done
@@ -76,6 +82,8 @@ echo "[pack] textures: match (cached per venue in $WORK/match; --rematch to redo
 if [ -n "$DC" ]; then
   echo "[pack] fonts: Dreamcast fonts in the N64 font pages -> $OUT/textures"
   "$PY3" "$HERE/fonts.py" --dc "$DC" --out "$OUT" --review "$WORK/review"
+  echo "[pack] hud: the race HUD as geometry at 8x (digits, odometer, frames, progress bars, minimaps) -> $OUT/textures"
+  "$PY3" "$HERE/hud.py" --dc "$DC" --out "$OUT" --review "$WORK/review"
   echo "[pack] models: repaintable Dreamcast car bodies -> $OUT/models"
   "$PY3" "$HERE/car_models.py" --dc "$DC" --out "$OUT"
 fi

@@ -55,10 +55,9 @@ import numpy as np
 from PIL import Image
 
 # (Dreamcast font, N64 font resource, N64 metrics resource)
+# The digit fonts (DIGITLG/MD/XL -> quiver16/12/20, the speedometer, timer and lap digits) are hud.py's: 7-segment
+# geometry at 8x in the Dreamcast glyphs' proportions.
 SLOTS = [
-    ('DIGITLG', '023_font_quiver16', '039_fontmetrics_quiver16'),
-    ('DIGITMD', '024_font_quiver12', '040_fontmetrics_quiver12'),
-    ('DIGITXL', '026_font_quiver20', '042_fontmetrics_quiver20'),
     ('HUDLG', '027_font_hud_p16', '043_fontmetrics_hud_p16'),
     ('HUDMD', '028_font_hud_p12', '044_fontmetrics_hud_p12'),
     ('HUDXL', '030_font_hud_p20', '046_fontmetrics_hud_p20'),

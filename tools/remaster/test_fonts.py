@@ -60,7 +60,7 @@ class PageKeys(unittest.TestCase):
                 self.assertLessEqual(x1, pages[b].width - 1)
                 self.assertLessEqual(y1, pages[b].height - 1)
         self.assertEqual(len(keys), len(set(keys)))
-        self.assertEqual(len(keys), 12)
+        self.assertEqual(len(keys), 9)     # the three digit fonts are hud.py's
 
 
 class Repack(unittest.TestCase):
