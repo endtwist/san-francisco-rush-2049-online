@@ -55,6 +55,7 @@ do {
     let ti = Date()
     guard let r = RHLERenderer(resources: resources) else { print("no Metal device"); exit(1) }
     r.texturePack = texturePack
+    r.modelPack = texturePack
     let initMs = Date().timeIntervalSince(ti) * 1000
     r.config.hiddenObjects = hide
     r.config.aspect = aspect
@@ -88,6 +89,7 @@ do {
     guard let out = px else { print("render failed"); exit(1) }
     guard RHLEImage.writePNG(URL(fileURLWithPath: args[2]), w: w, h: h, rgba: out) else { print("png write failed"); exit(1) }
     let s = r.stats
+    if s.trianglesSmoothed > 0 { print(String(format: "smoothed %d game triangles in %.2f ms", s.trianglesSmoothed, s.smoothMs)) }
     print(String(format: "rendered %dx%d: draws %d submitted (%d generated / %d uber) / %d skipped / %d hidden, tris %d, textures %d (%d substituted), calls substituted %d, pipelines %d (%d precompiled, init %.0f ms), load %.1f ms, render %.1f ms -> %@",
                  w, h, s.drawsSubmitted, s.generatedDraws, s.uberDraws, s.drawsSkipped, s.objectsHidden, s.triangles, s.texturesBound,
                  s.texturesSubstituted, s.callsSubstituted, s.pipelines, precompiled, initMs, loadMs, ms, args[2]))

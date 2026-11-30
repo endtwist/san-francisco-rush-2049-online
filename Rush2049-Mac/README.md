@@ -42,6 +42,10 @@ reads state and draws.
   ms, wait for the drawable ms, fields granted, textures made, replacement ms, replacements made. `RUSH_PRESENT_LOG=<file>`
   when each drawable reached the screen (written at exit). The callback gap wanders 14-19 ms around each refresh while the
   presents do not: most of a refresh is spent waiting for a drawable.
+- Review runs (dev, they change game state): `RUSH_DEV_CAMERA=<field>:<view>` sets the player's camera view from that race field
+  (5: the finish camera's orbit around the car); `RUSH_SHOT_FRAME=1` writes each RUSH_SHOT frame's packed draw list as
+  `<shot>.frame/frame.rdlf` for `tools/render/rhle_render` (`--hq`, `--calls OBJ`). `RUSH_SMOOTH_CARS=all|none|CAR<n>,...`
+  overrides which N64 car bodies high quality draws rounded (references/remaster-car-models.md "High quality").
 - One resources folder: `Resources/` (README there). No ROM step at run time;
   `Resources/data` (cartridge data + code images, never committed) is written
   once by `tools/playable/make_resources.py Rush2049-Mac/Resources`.

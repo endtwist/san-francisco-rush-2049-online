@@ -112,7 +112,7 @@ final class HLEView {
         r.models.buildsInBackground = true      // a model (GLB read, car repaint) never holds up a frame
         if let pack = AppSettings.pack {
             r.texturePack = pack
-            r.models.setPack(pack)
+            r.modelPack = pack
             FileHandle.standardError.write(Data("[pack] \(pack.path): \(r.textures.texturePackCount) texture keys, \(r.models.packCount) models\n".utf8))
         }
     }

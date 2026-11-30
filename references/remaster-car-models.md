@@ -101,5 +101,39 @@ bodies measure as without them (RUSH_PERF_LOG; 16-car race: encode p99 4.6 again
 ## Not covered
 
 - Web and Windows hosts: they have no GLB substitution, and the web pack picker copies only `textures/`.
-- Wheels stay N64: the Dreamcast car files hold no wheel object.
+- Wheels: the Dreamcast car files hold no wheel object. With high quality the N64 wheel is drawn round (below).
 - Wreck (HULK) and damage objects are not replaced.
+
+## High quality: round wheels and rounded N64 bodies
+
+Both are view-only and on only with high quality (RUSH_HQ / View > High Quality); with it off the frames are the game's own, byte
+for byte. Neither needs the pack. Collision uses its own data, so the sim is unchanged.
+
+**Wheels.** Every car draws one shared wheel, `WHEELWHEEL1_LOD`: 12 sides, 44 triangles at level 0 (cars-and-models.md "The wheel").
+`tools/remaster/smooth_wheel.py` measures it from the extracted car mesh (x -7..7, mean vertex radius 14.88, tread s affine in x,
+one 8-texel tread period per side) and writes `Resources/models/WHEELWHEEL1_LOD_LOD0.glb`. The new wheel has 32 sides and tyre
+shoulders of radius 2 units (640 triangles). The hubcap points take the s, t of the N64 face triangle under them, the tread keeps
+the N64's own t at each N64 side, and the shoulders carry the tread image. Its materials name the tile they sample
+(`extras.rhle_n64_tile`: 0 hubcap, 2 tread), and the renderer draws each one with the state, tiles and textures of the call's
+draw on that tile. So the hubcap the game loads is the one drawn: RIM01..RIM21, or the blurred RIMB1..RIMB3 at speed (there is no
+separate blur wheel model). The spin and steer come with the call's matrix. `extras.rhle_high_quality_only` keeps the model out
+when high quality is off. Level 1 (20 triangles, far away) stays N64.
+
+**Bodies.** A car body the game draws with its own model (no pack, or one of the five cars the pack keeps N64) can be drawn as
+curved PN triangles (`RHLEBodySmoothing.swift`). Each triangle the game drew becomes 16 sub-triangles on a cubic patch through its
+corners. The s, t, colour and fog of every sub-triangle vertex are interpolated linearly from the triangle's own vertices, so
+paint, decals and the SHEEN's environment-map coordinates stay where the N64 puts them. The SHEEN shares the body's positions and
+is smoothed with the same data, so it stays on the body. The data comes from the whole body, since a frame lacks the culled back
+faces: `tools/remaster/smooth_bodies.py` writes `Resources/models/body_smoothing.json`, which holds per-corner normals with a
+40 degree crease angle and the edges allowed to curve (an edge curves only when both of its faces give its ends the same
+normals; every other edge stays straight on both sides, so nothing cracks). The tessellation is CPU work each frame, with each
+triangle's patch cached by its vertices.
+
+Review of all 13 cars, N64 against smoothed, from the finish camera's orbit (`RUSH_DEV_CAMERA`) in the Mac app at high quality:
+- On (the json's `allow`): EURO LX, PANTHER, 8-BALL, LOCUST LX and GX-2. They read as rounder cars (fenders, nose, roof and
+  canopy lines) with the decals in place and no cracks. Of the five cars the pack keeps N64, EURO LX and PANTHER are smoothed in
+  every race. The other three matter only without a pack.
+- Off: MAGNUM, VENOM, ROCKET ZX, SUPER GT and BRUISER barely change (mostly creases over 40 degrees). CRUSHER (the truck's flat cab
+  roof, hood and bed lid), MINI XS (hood) and FORMULA 1 (the narrow nose) puff up.
+`RUSH_SMOOTH_CARS=all|none|CAR<n>,...` overrides the list for review. Crease 30 and 60 degrees were also tried: 60 rounds a little
+more and puffs flat panels sooner; 30 changes less.

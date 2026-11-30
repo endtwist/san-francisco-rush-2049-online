@@ -50,6 +50,8 @@ public struct RHLERenderStats {
     public var unmodelled = 0         // draws using RDP features not modelled (detail/sharpen LOD)
     public var objectsHidden = 0
     public var callsSubstituted = 0   // object calls drawn from a GLB
+    public var trianglesSmoothed = 0  // game triangles drawn as rounded patches (RHLEBodySmoothing)
+    public var smoothMs = 0.0         // CPU time tessellating them
     public var texturesBound = 0
     public var texturesSubstituted = 0
     public var pipelines = 0
@@ -74,6 +76,8 @@ public struct RHLEConfig {
     /// substitute of level max(0, n - bias) when there is one. 0 here: this repo scales the game's own switch distances
     /// in the view pass (gcb_set_view_detail); a build that cannot change the game code can set 1 with high quality.
     public var modelLodBias = 0
+    /// High quality only: round the allowlisted N64 car bodies (RHLEBodySmoothing) the game draws with its own model.
+    public var smoothBodies = true
     public init() {}
 }
 
@@ -100,6 +104,13 @@ public final class RHLERenderer {
     public var config = RHLEConfig()
     public let textures: RHLETextureCache
     public let models: RHLEModelLibrary
+    /// Rounded N64 car bodies (high quality): data from Resources/models/body_smoothing.json, reloaded with the resources or pack.
+    public private(set) var bodySmoothing: RHLEBodySmoothing
+    var smoothRing: [MTLBuffer] = []
+    var smoothRingIndex = 0
+    var smoothIndices: MTLBuffer?
+    var smoothIndexTriangles = 0
+    var smoothVertices: [UInt8] = []
     var ring: [MTLBuffer] = []
     var ringIndex = 0
     /// The N64 paint colour index of an RGBA5551 colour (the host's game state: paint_colors_rgba5551), nil = none; selects
@@ -113,7 +124,7 @@ public final class RHLERenderer {
     /// textures/aliases.json, models/<OBJ>[_LOD<n>].glb.
     public var resources: URL? {
         get { textures.resources }
-        set { textures.setResources(newValue); models.setResources(newValue) }
+        set { textures.setResources(newValue); models.setResources(newValue); reloadBodySmoothing() }
     }
 
     /// Optional texture pack: a folder with the same textures/ layout, searched
@@ -122,6 +133,14 @@ public final class RHLERenderer {
         get { textures.texturePack }
         set { textures.setTexturePack(newValue) }
     }
+
+    /// The pack whose models/ folder is searched first (models and body_smoothing.json).
+    public var modelPack: URL? {
+        get { models.pack }
+        set { models.setPack(newValue); reloadBodySmoothing() }
+    }
+
+    func reloadBodySmoothing() { bodySmoothing = RHLEBodySmoothing(resources: models.resources, pack: models.pack) }
 
     public init?(device: MTLDevice? = nil, colorFormat: MTLPixelFormat = .rgba8Unorm, depthFormat: MTLPixelFormat = .depth32Float,
                  sampleCount: Int = 1, resources: URL? = nil, precompile: Bool = true) {
@@ -137,6 +156,7 @@ public final class RHLERenderer {
         }
         textures = RHLETextureCache(device: dev, resources: resources)
         models = RHLEModelLibrary(device: dev, resources: resources)
+        bodySmoothing = RHLEBodySmoothing(resources: resources, pack: nil)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
         let t = dev.makeTexture(descriptor: d)!
         var w: UInt32 = 0xFFFFFFFF
@@ -403,6 +423,7 @@ public final class RHLERenderer {
                 FileHandle.standardError.write(Data("[models] \(models.resources?.path ?? "no resources"): \(models.files.count) files, \(frame.calls.count) object calls, \(subst.count) substituted; car calls \(carCalls)\n".utf8))
             }
         }
+        let smoothed = config.highQuality && config.smoothBodies ? smoothBodyDraws(frame, substituted: subst) : [:]
         var zimg: UInt32 = 0
         let lastCimg = frame.draws.last?.cimgAddr ?? 0
         for (i, d) in frame.draws.enumerated() {
@@ -425,15 +446,73 @@ public final class RHLERenderer {
             bindTiles(d, state: &s, frame: frame, enc: enc)
             guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false) else { continue }
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
+            if let sm = smoothed[i], let ib = smoothIndices {
+                enc.setVertexBuffer(smoothRing[smoothRingIndex], offset: 0, index: 0)
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: sm.triangles * bodySmoothing.indicesPerTriangle, indexType: .uint32,
+                                          indexBuffer: ib, indexBufferOffset: 0, instanceCount: 1, baseVertex: sm.firstVertex, baseInstance: 0)
+                enc.setVertexBuffer(ring[ringIndex], offset: 0, index: 0)
+                stats.trianglesSmoothed += sm.triangles
+                stats.triangles += sm.triangles * bodySmoothing.indicesPerTriangle / 3
+            } else {
+                enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
+                stats.triangles += d.n / 3
+            }
             stats.drawsSubmitted += 1
-            stats.triangles += d.n / 3
             if s.generated { stats.generatedDraws += 1 } else {
                 stats.uberDraws += 1
                 stats.uberKeys.insert(String(format: "%06X:%08X:c%d", d.combW0, d.combW1, cyc))
             }
         }
         textures.endFrame()
+    }
+
+    /// N64 viewport -> framebuffer clip (the interpreter's fb_pos), times the call's projection and model-view: model -> fb clip.
+    func callClipMatrix(_ c: RHLEObjCall, frame: RHLEFrame) -> simd_float4x4 {
+        let W = Float(frame.fbW), H = Float(frame.fbH)
+        let vsx = Float(c.vpScale.x) / 4, vsy = Float(c.vpScale.y) / 4, vtx = Float(c.vpTrans.x) / 4, vty = Float(c.vpTrans.y) / 4
+        let F = simd_float4x4(SIMD4(2 * vsx / W, 0, 0, 0), SIMD4(0, 2 * vsy / H, 0, 0), SIMD4(0, 0, 0.5, 0),
+                              SIMD4(2 * vtx / W - 1, 1 - 2 * vty / H, 0.5, 1))
+        return F * c.proj * c.mv            // simd matrices are the N64 row-vector matrices transposed
+    }
+
+    /// Tessellate the triangles of every smoothed body call (allowlisted, the game's own model) into this frame's smoothing
+    /// buffer: draw index -> its first vertex there and its triangle count.
+    func smoothBodyDraws(_ frame: RHLEFrame, substituted: [Int: RHLEModel]) -> [Int: (firstVertex: Int, triangles: Int)] {
+        guard !bodySmoothing.isEmpty else { return [:] }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        var out: [Int: (firstVertex: Int, triangles: Int)] = [:]
+        smoothVertices.removeAll(keepingCapacity: true)
+        let perTriangle = bodySmoothing.verticesPerTriangle
+        var most = 0
+        for (ci, c) in frame.calls.enumerated() where substituted[ci] == nil && c.objectIndex >= 0 && c.objectIndex < frame.objects.count {
+            guard let body = bodySmoothing.bodyPrefix(object: frame.objects[c.objectIndex].name, lod: c.lod) else { continue }
+            let mvpf = callClipMatrix(c, frame: frame)
+            for di in c.firstDraw..<(c.firstDraw + c.drawCount) {
+                let d = frame.draws[di]
+                guard d.kind == 0, d.n >= 3 else { continue }
+                let first = smoothVertices.count / RHLEFrame.vertexStride
+                let n = bodySmoothing.tessellate(body: body, frame: frame, first: d.first, count: d.n / 3, mv: c.mv, mvpf: mvpf,
+                                                 into: &smoothVertices)
+                out[di] = (first, n)
+                most = max(most, n)
+            }
+        }
+        if !out.isEmpty {
+            if most > smoothIndexTriangles || smoothIndices == nil {   // the pattern repeated, triangle t's vertices at t * perTriangle
+                smoothIndexTriangles = max(most, 512)
+                var idx: [UInt32] = []
+                idx.reserveCapacity(smoothIndexTriangles * bodySmoothing.indicesPerTriangle)
+                for t in 0..<smoothIndexTriangles { idx += bodySmoothing.pattern.map { $0 + UInt32(t * perTriangle) } }
+                smoothIndices = idx.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }
+            }
+            let n = smoothVertices.count
+            if smoothRing.count < 3 { smoothRing.append(device.makeBuffer(length: max(n, 4096), options: .storageModeShared)!) }
+            smoothRingIndex = (smoothRingIndex + 1) % smoothRing.count
+            if smoothRing[smoothRingIndex].length < n { smoothRing[smoothRingIndex] = device.makeBuffer(length: n * 3 / 2, options: .storageModeShared)! }
+            smoothVertices.withUnsafeBytes { smoothRing[smoothRingIndex].contents().copyMemory(from: $0.baseAddress!, byteCount: n) }
+        }
+        stats.smoothMs += (CFAbsoluteTimeGetCurrent() - t0) * 1000
+        return out
     }
 
     /// Bind a draw's tiles (textures and samplers 0..7) and set its tile uniforms, as the draw list's own triangles sample them.
@@ -511,13 +590,8 @@ public final class RHLERenderer {
                    sx: Float, sy: Float, squeeze: Float) {
         guard c.drawCount > 0 else { return }
         stats.callsSubstituted += 1
-        // N64 viewport -> framebuffer clip (same mapping as the interpreter's fb_pos)
-        let W = Float(frame.fbW), H = Float(frame.fbH)
-        let vsx = Float(c.vpScale.x) / 4, vsy = Float(c.vpScale.y) / 4, vtx = Float(c.vpTrans.x) / 4, vty = Float(c.vpTrans.y) / 4
-        let F = simd_float4x4(SIMD4(2 * vsx / W, 0, 0, 0), SIMD4(0, 2 * vsy / H, 0, 0), SIMD4(0, 0, 0.5, 0),
-                              SIMD4(2 * vtx / W - 1, 1 - 2 * vty / H, 0.5, 1))
         var g = RHLEGlbU()
-        g.mvpf = F * c.proj * c.mv            // simd matrices are the N64 row-vector matrices transposed
+        g.mvpf = callClipMatrix(c, frame: frame)
         g.mv = c.mv
         let nl = min(2, c.nlights)
         func l4(_ v: SIMD3<Float>) -> SIMD4<Float> { SIMD4(v.x, v.y, v.z, 0) }
