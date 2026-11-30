@@ -70,7 +70,7 @@ class Repack(unittest.TestCase):
             pages, glyphs = n64_font(slot)
             sheet, boxes = stand_in_dreamcast_font(pages, glyphs)
             covs, notes = fonts.repack(slot[0], pages, glyphs, sheet, boxes)
-            self.assertEqual(notes['scale'], [1.0, 1.0], slot)
+            self.assertTrue(notes['same_height'], slot)
             self.assertEqual(notes['baseline_offset'], 0, slot)
             self.assertEqual(notes['missing'], [])
             self.assertEqual(notes['realigned'], [])
