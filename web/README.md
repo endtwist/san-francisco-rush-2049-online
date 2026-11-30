@@ -204,8 +204,9 @@ task every other field; the game's field itself costs about 0.6 ms (Node).
 ```sh
 web/build.sh app                                                              # app + online-page.js
 web/serve.py &
-(cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 npm run dev) &
-node web/test/online_e2e.mjs --pages 2 --out /tmp/online-e2e/run            # --delay 40 --jitter 30 --loss 0 --laps 1
+CODE=$(node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))")   # the lobby's invite (online/README.md "Invites")
+(cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 ONLINE_DEV_INVITE=$CODE npm run dev) &
+node web/test/online_e2e.mjs --pages 2 --invite $CODE --out /tmp/online-e2e/run   # --delay 40 --jitter 30 --loss 0 --laps 1
 # --gl metal: on the GPU (ANGLE/Metal) instead of SwiftShader; the report has startTimeline, zoneSamples and frame work percentiles
 ```
 
@@ -298,8 +299,8 @@ cd web/online && RUSH_MATCH_MODULE=../build/rush2049_match.mjs RUSH_RESOURCES=..
 # end to end: page A races and posts, page B cannot take A's name, races A's ghost (frames), posts; the ghost's path against A's run
 web/serve.py --port 8149 &
 (cd online && RUSH_MATCH_MODULE=../web/build/rush2049_match.mjs RUSH_RESOURCES=../Rush2049-Mac/Resources \
-   ONLINE_ALLOWED_ORIGINS=http://localhost:8149 PORT=8887 npm run dev) &
-node web/test/leaderboard_e2e.mjs --url http://localhost:8149/ --lobby http://localhost:8887 --gl metal --baseline 1 --out /tmp/lb-e2e
+   ONLINE_ALLOWED_ORIGINS=http://localhost:8149 ONLINE_DEV_INVITE=$CODE PORT=8887 npm run dev) &   # $CODE: as above
+node web/test/leaderboard_e2e.mjs --url http://localhost:8149/ --lobby http://localhost:8887 --invite $CODE --gl metal --baseline 1 --out /tmp/lb-e2e
 ```
 
 ## Verified

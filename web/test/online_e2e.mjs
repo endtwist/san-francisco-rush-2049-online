@@ -4,8 +4,13 @@
 // end at ONLINE RESULTS with the same results and the same state hash at every tick two pages both reported.
 //
 //   web/serve.py &                                                      # the web build on :8049
-//   (cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 npm run dev) &    # the lobby on :8787
-//   node web/test/online_e2e.mjs --pages 2 --out /tmp/online-e2e/run [--delay 40 --jitter 30 --loss 0] [--laps 1] [--timeout 900]
+//   (cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 ONLINE_DEV_INVITE=<code> npm run dev) &   # the lobby on :8787
+//   node web/test/online_e2e.mjs --pages 2 --invite <code> --out /tmp/online-e2e/run [--delay 40 --jitter 30 --loss 0] [--laps 1]
+//        [--timeout 900]
+//
+// The lobby needs an invite (online/lib/server/invites.ts; <code>: 32 base64url characters, e.g. from
+// `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`). Even pages open the lobby's /i/<code> link,
+// odd pages load with ?invite=<code> (the page takes it and drops it from the address bar); a session without the invite is refused.
 //
 // Needs Playwright (PLAYWRIGHT_DIR, default /tmp/online-tools/pw) and its Chromium (PLAYWRIGHT_BROWSERS_PATH). Every page is its own
 // browser context (its own IndexedDB, its own renderer process). The cars drive themselves (RUSH_ONLINE_AUTOPILOT=1: gas and the
@@ -17,6 +22,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { packFiles, storePack } from './pack_store.mjs';
+import { checkInviteTaken, inviteCodeFor, openInvite } from './invite_link.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 const N = Number(args.pages || 2);
@@ -66,6 +72,13 @@ const browser = await chromium.launch({
 });
 
 const pack = args.pack ? packFiles(args.pack) : null;
+const inviteCode = await inviteCodeFor(lobbyUrl, args);
+if (inviteCode) {
+  // without the invite cookie the lobby makes no session
+  const refused = await fetch(`${lobbyUrl}/api/session`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"OUTSIDER"}' });
+  if (refused.status !== 403) throw new Error(`a session without an invite: ${refused.status}, not 403`);
+}
+
 const pages = [];
 for (let i = 0; i < N; i++) {
   const ctx = await browser.newContext({ viewport: { width: 720, height: 560 } });
@@ -80,7 +93,10 @@ for (let i = 0; i < N; i++) {
   page.on('crash', () => { log.push('CRASH'); console.log(`page${i}: the page crashed`); });
   // --pack DIR: the pack in every page's store (view only: the match must hash the same with it); --pack-pages 0,1 for some only
   if (args.pack && (!args['pack-pages'] || args['pack-pages'].split(',').map(Number).includes(i))) await storePack(page, webUrl, pack);
+  const inviteHow = i % 2 ? 'page' : 'link';
+  const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
+    ...inviteQuery,
     RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: '1', RUSH_AUDIO_CAPTURE: '1', RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
@@ -90,6 +106,7 @@ for (let i = 0; i < N; i++) {
     ...Object.fromEntries((args.settings || '').split(',').filter(Boolean).map((kv) => kv.split('='))),
   });
   await page.goto(webUrl + '?' + q.toString());
+  if (inviteHow === 'page') await checkInviteTaken(page, lobbyUrl, inviteCode);
   pages.push({ i, page, log, ctx });
 }
 

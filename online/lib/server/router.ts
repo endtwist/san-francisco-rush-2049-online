@@ -15,6 +15,14 @@ import {
   notFound,
   readJson,
 } from './http.js';
+import {
+  inviteSessionOf,
+  invitesRequired,
+  codeFromUrl,
+  redeemByLink,
+  redeemInvite,
+  requireInvite,
+} from './invites.js';
 import { listBoards, readBoard, readRun, setPlayer, submitRun } from './leaderboards.js';
 import { revalidateRequest } from './revalidate-api.js';
 import { rateLimit } from './ratelimit.js';
@@ -58,6 +66,7 @@ function corsHeaders(ctx: Ctx, req: Request): Record<string, string> {
     'access-control-allow-origin': origin,
     'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
     'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-credentials': 'true', // the invite session cookie (invites.ts)
     'access-control-max-age': '600',
     vary: 'origin',
   };
@@ -107,6 +116,7 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
       protocolVersion: PROTOCOL_VERSION,
       store: ctx.store.kind,
       turnConfigured: turnConfigured(ctx.env),
+      invitesRequired: invitesRequired(ctx.env),
       time: ctx.now(),
     });
   }
@@ -114,6 +124,25 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
   await rateLimit(ctx, 'ip', clientIp(req));
   const auth = () => requireSession(ctx, req);
   const body = () => readJson(req);
+  /** The lobby's anonymous reads: a bearer session (made under an invite) or the invite cookie. */
+  const invited = async () => {
+    if (req.headers.has('authorization')) await auth();
+    else await requireInvite(ctx, req);
+  };
+
+  // invite links (invites.ts): /i/<code> and /api/invite?code=<code> redeem and redirect; POST /api/invite {code} redeems for
+  // the page's script (?invite= / #invite= links); GET /api/invite says whether this browser holds an invite
+  if (area === 'i' && a !== undefined && b === undefined && m === 'GET') return redeemByLink(ctx, req, a);
+  if (area === 'invite' && a === undefined) {
+    const code = codeFromUrl(url, undefined);
+    if (m === 'GET' && code !== null) return redeemByLink(ctx, req, code);
+    if (m === 'GET')
+      return json({ required: invitesRequired(ctx.env), invited: !!(await inviteSessionOf(ctx, req)) });
+    if (m === 'POST') {
+      const { setCookie } = await redeemInvite(ctx, req, (await body()).code);
+      return json({ invited: true }, 200, { 'set-cookie': setCookie, 'referrer-policy': 'no-referrer' });
+    }
+  }
 
   if (area === 'session' && a === undefined) {
     if (m === 'POST') return json(await createSession(ctx, req, await body()), 201);
@@ -131,10 +160,14 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
   if (area === 'rooms') {
     if (a === undefined) {
       if (m === 'GET') {
+        await invited();
         const rooms = await listRooms(ctx, parseListFilter(url.searchParams));
-        // Browser lists are shared by everyone: let Vercel's CDN absorb refresh storms for a couple of seconds.
+        // Browser lists are shared by everyone: without invites, let Vercel's CDN absorb refresh storms for a couple of seconds.
+        // With invites the list is only for invited browsers, so no shared cache may keep it (the per-instance cache still does).
         return json({ rooms }, 200, {
-          'cache-control': 'public, max-age=0, s-maxage=2, stale-while-revalidate=5',
+          'cache-control': invitesRequired(ctx.env)
+            ? 'private, no-store'
+            : 'public, max-age=0, s-maxage=2, stale-while-revalidate=5',
         });
       }
       if (m === 'POST') return json(room(await createRoom(ctx, await auth(), await body())), 201);
@@ -151,7 +184,9 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
     }
     if (a !== undefined) {
       if (b === undefined && m === 'GET') {
-        const s: Session | null = req.headers.has('authorization') ? await auth() : null;
+        let s: Session | null = null;
+        if (req.headers.has('authorization')) s = await auth();
+        else await requireInvite(ctx, req);
         return json(room(await readRoom(ctx, s, a, url.searchParams.get('code'))));
       }
       if (b === 'match' && m === 'GET') {
@@ -204,10 +239,15 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
 
   if (area === 'leaderboards') {
     if (a === undefined && m === 'GET') return json(await listBoards(ctx));
-    if (a === 'player' && b === undefined && m === 'POST')
+    // the boards' writes need an invite; their reads and the ghosts' runs are public
+    if (a === 'player' && b === undefined && m === 'POST') {
+      await requireInvite(ctx, req);
       return json(await setPlayer(ctx, req, await body()));
-    if (a === 'submit' && b === undefined && m === 'POST')
+    }
+    if (a === 'submit' && b === undefined && m === 'POST') {
+      await requireInvite(ctx, req);
       return json(await submitRun(ctx, req, await readJson(req, MAX_SUBMISSION_BODY)), 201);
+    }
     if (a === 'run' && b !== undefined && m === 'GET') return json(await readRun(ctx, b));
     if (a === 'revalidate' && b === undefined && (m === 'POST' || m === 'GET'))
       return json(await revalidateRequest(ctx, req, m === 'POST' ? await body() : {}));

@@ -16,6 +16,7 @@ import { packInput } from '../lib/protocol/types.js';
 import { makeContext, type Ctx } from '../lib/server/context.js';
 import { MemoryStore } from '../lib/server/memory-store.js';
 import { handle } from '../lib/server/router.js';
+import { inviteCookie } from './helpers/client.js';
 import type { ReplayOutcome, RunVerifier } from '../lib/server/run-verifier.js';
 
 const BUILD = 'b0b0b0b0b0b0b0b0';
@@ -72,7 +73,7 @@ async function call(method: string, path: string, body?: unknown, ip = '10.1.0.1
   const res = await handle(
     new Request(`http://test${path}`, {
       method,
-      headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': ip, cookie: await inviteCookie(ctx) },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
     ctx,

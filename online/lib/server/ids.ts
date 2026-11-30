@@ -21,6 +21,8 @@ export const playerId = () => 'p' + pick(LOWER, 11);
 export const matchId = () => 'm' + pick(LOWER, 11);
 export const roomCode = () => pick(CODE_ALPHABET, CODE_LENGTH);
 export const msgId = () => pick(LOWER, 10);
+/** An invite's public id (for the admin list and revoking; not the secret code). */
+export const inviteId = () => 'i' + pick(LOWER, 11);
 
 export function sessionToken(): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');

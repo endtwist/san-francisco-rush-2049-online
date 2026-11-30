@@ -7,7 +7,7 @@ import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDevServer } from '../dev/server.js';
 import { makeContext } from '../lib/server/context.js';
-import { Player, overHttp } from './helpers/client.js';
+import { Player, overHttp, testInvite } from './helpers/client.js';
 
 let server: Server;
 let P: Player[] = [];
@@ -15,9 +15,10 @@ let P: Player[] = [];
 beforeAll(async () => {
   const started = await startDevServer(0, makeContext({ env: {}, configOverrides: { signalPollMs: 20 } }));
   server = started.server;
+  const invite = await testInvite(started.ctx, 'host-lost');
   P = await Promise.all(
     ['ALPHA', 'BRAVO', 'CHARLIE', 'DELTA', 'ECHO'].map((n, i) =>
-      new Player(n, started.url, overHttp(), `198.51.100.${40 + i}`).login(),
+      new Player(n, started.url, overHttp(), `198.51.100.${40 + i}`).login({}, invite),
     ),
   );
 });

@@ -19,11 +19,15 @@ export interface ServerConfig {
   signalMaxWaitMs: number;
   signalPollMs: number;
   turnTtlSec: number;
+  /** A browser's invite session (invites.ts): this long after the link was opened, capped at the invite's expiry. */
+  inviteSessionTtlSec: number;
+  /** How long an instance trusts an invite record it read: a revoked invite's sessions end within this time everywhere. */
+  inviteCacheMs: number;
   /** Leaderboard runs replayed at once by one instance (a replay costs seconds of CPU); more answer 503 verifier_busy. */
   maxConcurrentReplays: number;
   /** Rate limits: [max requests, window seconds]. */
   limits: Record<
-    'ip' | 'session' | 'mutate' | 'create' | 'signal' | 'turn' | 'submit' | 'revalidate',
+    'ip' | 'session' | 'mutate' | 'create' | 'signal' | 'turn' | 'submit' | 'revalidate' | 'invite',
     [number, number]
   >;
 }
@@ -39,6 +43,8 @@ export const DEFAULT_SERVER_CONFIG: ServerConfig = {
   signalMaxWaitMs: 8000,
   signalPollMs: 250,
   turnTtlSec: 4 * 3600,
+  inviteSessionTtlSec: 30 * 24 * 3600,
+  inviteCacheMs: 10_000,
   maxConcurrentReplays: 2,
   limits: {
     ip: [300, 60],
@@ -51,6 +57,8 @@ export const DEFAULT_SERVER_CONFIG: ServerConfig = {
     submit: [6, 60],
     // ghost re-validation steps (revalidate.ts): an admin's deploy step, each step replays runs for up to 40 s
     revalidate: [12, 60],
+    // invite link redemptions per IP, failed ones included
+    invite: [10, 300],
   },
 };
 

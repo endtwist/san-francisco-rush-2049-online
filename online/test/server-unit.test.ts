@@ -11,7 +11,7 @@ import {
   parseListFilter,
 } from '../lib/server/rooms.js';
 import { UpstashStore } from '../lib/server/upstash-store.js';
-import { Player, inProcess } from './helpers/client.js';
+import { Player, inProcess, testInvite } from './helpers/client.js';
 
 /** fetch's url argument as a string (string, URL or Request) */
 const urlOf = (u: string | URL | Request): string =>
@@ -20,6 +20,8 @@ const urlOf = (u: string | URL | Request): string =>
 let clock: { t: number };
 let ctx: Ctx;
 let n = 0;
+/** One invite per test's context; every player opens its link before making a session. */
+let invite: Promise<string> | null = null;
 
 function setup(env: Record<string, string> = {}, fetchFn?: typeof fetch) {
   clock = { t: 1_800_000_000_000 };
@@ -34,9 +36,13 @@ function setup(env: Record<string, string> = {}, fetchFn?: typeof fetch) {
     },
     configOverrides: { listCacheMs: 0 },
   });
+  invite = null;
 }
 const player = async (name: string, extra?: Record<string, unknown>) =>
-  new Player(name, 'http://test', inProcess(ctx), `10.0.0.${++n}`).login(extra);
+  new Player(name, 'http://test', inProcess(ctx), `10.0.0.${++n}`).login(
+    extra,
+    await (invite ??= testInvite(ctx)),
+  );
 
 beforeEach(() => setup());
 
@@ -90,10 +96,13 @@ describe('sessions', () => {
     expect((await p.ok('PUT', '/api/session', { name: 'APEX' })).name).toBe('APEX');
     const anon = new Player('X', 'http://test', inProcess(ctx), '1.1.1.1');
     expect((await anon.call('GET', '/api/session')).status).toBe(401);
+    expect((await anon.call('POST', '/api/session', { name: 'RACER' })).body.error).toBe('invite_required');
+    await anon.openInvite(await (invite ??= testInvite(ctx)));
     expect((await anon.call('POST', '/api/session', { name: 'bad_name' })).body.error).toBe('name_charset');
   });
   it('validates build and ROM hashes (hashes only)', async () => {
     const anon = new Player('X', 'http://test', inProcess(ctx), '1.1.1.2');
+    await anon.openInvite(await (invite ??= testInvite(ctx)));
     expect((await anon.call('POST', '/api/session', { name: 'X', buildHash: 'zz' })).body.error).toBe(
       'bad_build_hash',
     );
@@ -105,7 +114,8 @@ describe('sessions', () => {
 });
 
 describe('rooms', () => {
-  it('creates a public room that the browser lists, with filters and CDN caching', async () => {
+  it('creates a public room that the browser lists, with filters and CDN caching (without invites)', async () => {
+    setup({ ONLINE_INVITES: 'off' });
     const h = await player('HOST');
     const { room } = await h.ok('POST', '/api/rooms', {
       name: 'FRIDAY NIGHT',
@@ -306,7 +316,8 @@ describe('rooms', () => {
     expect((await h.ok('GET', '/api/rooms')).rooms).toEqual([]);
     clock.t += 31 * 60_000; // and the room itself expires
     expect((await h.call('GET', `/api/rooms/${room.id}`)).status).toBe(404);
-    expect((ctx.store as MemoryStore).size()).toBeLessThan(10); // only sessions / index / counters remain
+    // only sessions / index / counters remain, and the invite (its record, code, use count and index) with its two browser sessions
+    expect((ctx.store as MemoryStore).size()).toBeLessThan(16);
   });
 
   it('closes rooms whose match ended or whose players left; a room found by name is the newest', async () => {

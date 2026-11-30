@@ -190,7 +190,7 @@ export class BoardRuns {
     } catch (e) {
       const le = e instanceof LeaderboardError ? e : null;
       log.submit = { error: le?.code ?? String(e), status: le?.status ?? 0 };
-      host.setPost({ state: RecordsPostState.Failed, key: request.key, value, message: le ? le.code.replace(/_/g, ' ') : 'THE LOBBY CANNOT BE REACHED' });
+      host.setPost({ state: RecordsPostState.Failed, key: request.key, value, message: le ? (le.code === 'invite_required' ? 'YOU NEED AN INVITE LINK' : le.code.replace(/_/g, ' ')) : 'THE LOBBY CANNOT BE REACHED' });
       this.opts.log(`[records] not posted: ${String(e)}`);
     }
   }

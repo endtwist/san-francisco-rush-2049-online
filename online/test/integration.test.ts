@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDevServer } from '../dev/server.js';
 import { hex64, matchInfoFromRequest } from '../lib/protocol/index.js';
 import { makeContext } from '../lib/server/context.js';
-import { Player, overHttp } from './helpers/client.js';
+import { Player, overHttp, testInvite } from './helpers/client.js';
 import { MatchSim } from './sim/match-sim.js';
 
 const NAMES = [
@@ -44,9 +44,11 @@ beforeAll(async () => {
   );
   server = started.server;
   base = started.url;
+  // every player opens the same invite link over HTTP first (its cookie then rides on every call)
+  const invite = await testInvite(started.ctx, 'integration');
   P = await Promise.all(
     NAMES.map((n, i) =>
-      new Player(n, base, overHttp(), `198.51.100.${i + 1}`).login({ buildHash: 'deadbeef' }),
+      new Player(n, base, overHttp(), `198.51.100.${i + 1}`).login({ buildHash: 'deadbeef' }, invite),
     ),
   );
 });

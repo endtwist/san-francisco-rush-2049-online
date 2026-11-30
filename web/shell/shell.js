@@ -26,6 +26,33 @@
 
   function status(text) { statusLine.textContent = text; }
 
+  // ---- an invite link opened as the page (?invite=<code> or #invite=<code>; the lobby's /i/<code> needs no script): the code goes
+  // to the lobby, which sets its HttpOnly session cookie (online/lib/server/invites.ts), and leaves the address bar at once. The
+  // lobby is the page's own origin unless RUSH_ONLINE_LOBBY / RUSH_LEADERBOARD name another. ?invite_status=<reason> is the
+  // lobby's answer to a link that did not work.
+  function takeInvite() {
+    const hash = new URLSearchParams(location.hash.slice(1));
+    const code = query.get('invite') || hash.get('invite');
+    const failed = query.get('invite_status');
+    if (!code && !failed) return Promise.resolve();
+    const clean = new URL(location.href);
+    clean.searchParams.delete('invite');
+    clean.searchParams.delete('invite_status');
+    if (hash.has('invite')) clean.hash = '';
+    history.replaceState(null, '', clean.href);
+    if (!code) {
+      status(failed === 'rate_limited' ? 'too many invite attempts: try the link again in a few minutes'
+                                       : 'that invite link does not work (' + failed.replace(/_/g, ' ') + ')');
+      return Promise.resolve();
+    }
+    const lobby = (settings.RUSH_ONLINE_LOBBY || settings.RUSH_LEADERBOARD || location.origin).replace(/\/+$/, '');
+    return fetch(lobby + '/api/invite', {
+      method: 'POST', credentials: 'include', referrerPolicy: 'no-referrer',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
+    }).then((r) => status(r.ok ? 'invite accepted: online play is open' : 'that invite link does not work'))
+      .catch(() => status('the lobby cannot be reached to accept the invite'));
+  }
+
   // ---- the pack: files kept in their own IndexedDB database, written into each instance's file system before main()
   // Keys are paths relative to the pack's folder: textures/<KEY>.png, textures/aliases.json, models/<OBJ>.glb with the images
   // the models name (models/textures/...), models/body_smoothing.json, and files at the pack's top (fonts.json). Version 1 of the
@@ -356,7 +383,7 @@
   window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump,
                      audioContextStart, pakSaver, audio };
 
-  loadTexturePack().then((files) => {
+  Promise.all([loadTexturePack(), takeInvite()]).then(([files]) => {
     texturePack = files;
     texturePackControls();
     highQualityControl();

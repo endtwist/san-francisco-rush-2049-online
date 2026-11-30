@@ -8,6 +8,8 @@
  * limits, a sorted set for the public room index, and per-player list mailboxes for signalling.
  * Every lobby key has a TTL, so abandoned rooms, sessions and mailboxes vanish on their own.
  *
+ * The invites (invites.ts) keep their records, code lookups and use counts without a TTL too; their browser sessions have one.
+ *
  * The leaderboards (leaderboards.ts) keep data without a TTL: a sorted set per board (one member per player, the best score, lower is
  * better), a hash per board of the entries' details, and plain keys for the players, the name claims and the runs' input logs.
  */
@@ -47,6 +49,8 @@ export interface Store {
   // ---- permanent data (the leaderboards): no TTL ----
   /** SET without expiry; with nx only if the key does not exist. Returns whether it was written. */
   setPermanent(key: string, value: string, opts?: { nx?: boolean }): Promise<boolean>;
+  /** INCR without expiry (an invite's use count). Returns the new count. */
+  incrPermanent(key: string): Promise<number>;
   /** ZADD LT: add the member, or lower its score; returns whether the set changed (added or lowered). */
   zaddLower(key: string, member: string, score: number): Promise<boolean>;
   /** Members by rank, lowest score first (ties: member order), ranks [start, stop] inclusive, with their scores. */

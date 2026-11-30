@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LobbyClient, LobbyError, NETWORK_ERROR } from '../src/lobby-client.js';
 import { clientFor, startLobby, type LocalLobby } from './lobby.js';
+import { statusOf } from '../src/screens-host.js';
 
 let lobby: LocalLobby;
 beforeAll(async () => {
@@ -81,6 +82,13 @@ describe('LobbyClient', () => {
     const msgs = await waiting;
     expect(msgs).toHaveLength(1);
     expect(msgs[0]).toMatchObject({ from: a.playerId, fromSeat: 0, kind: 'offer', data: 'sdp' });
+  });
+
+  it('needs an invite for a session', async () => {
+    const outsider = clientFor(lobby, 8, false);
+    await expect(outsider.createSession('HOTEL')).rejects.toMatchObject({ status: 403, code: 'invite_required' });
+    expect(statusOf(await outsider.createSession('HOTEL').catch((e: unknown) => e))).toBe('YOU NEED AN INVITE LINK');
+    expect((await outsider.health()).ok).toBe(true); // health stays public
   });
 
   it('turns error bodies and dead servers into LobbyError', async () => {

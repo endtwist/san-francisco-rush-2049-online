@@ -10,8 +10,12 @@
 //
 //   web/serve.py --port 8149 &
 //   (cd online && RUSH_MATCH_MODULE=../web/build/rush2049_match.mjs RUSH_RESOURCES=../Rush2049-Mac/Resources \
-//      ONLINE_ALLOWED_ORIGINS=http://localhost:8149 PORT=8887 npm run dev) &
-//   node web/test/leaderboard_e2e.mjs --url http://localhost:8149/ --lobby http://localhost:8887 --out /tmp/lb-e2e [--gl metal]
+//      ONLINE_ALLOWED_ORIGINS=http://localhost:8149 ONLINE_DEV_INVITE=<code> PORT=8887 npm run dev) &
+//   node web/test/leaderboard_e2e.mjs --url http://localhost:8149/ --lobby http://localhost:8887 --invite <code> --out /tmp/lb-e2e
+//        [--gl metal]
+//
+// The boards' writes need an invite (online/lib/server/invites.ts): every page opens the lobby's /i/<code> link first
+// (web/test/invite_link.mjs).
 //
 // Needs Playwright (PLAYWRIGHT_DIR, default /tmp/online-tools/pw) and its Chromium (PLAYWRIGHT_BROWSERS_PATH). --fast N runs page A
 // N ticks a frame (default 8); page B races on the 60 Hz clock (its frame costs are the real ones). --baseline 1: page B then runs the
@@ -20,6 +24,7 @@
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
+import { inviteCodeFor, openInvite } from './invite_link.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 const webUrl = args.url || 'http://localhost:8149/';
@@ -44,9 +49,12 @@ const browser = await chromium.launch({
          '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
 });
 
+const inviteCode = await inviteCodeFor(lobbyUrl, args);
+
 async function openPage(label, name, extra = {}) {
   const ctx = await browser.newContext({ viewport: { width: 720, height: 900 }, acceptDownloads: false });
   const page = await ctx.newPage();
+  await openInvite(page, lobbyUrl, inviteCode, 'link');
   const log = [];
   page.on('console', (m) => {
     log.push(m.text());

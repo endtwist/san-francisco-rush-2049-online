@@ -7,10 +7,16 @@
  *   PORT=9000 npm run dev
  *   ONLINE_DEV_LIMIT_SCALE=1 npm run dev    # the production rate limits (default here: 20 times higher, since every local
  *                                           # browser tab, page and test run comes from one IP, 127.0.0.1)
+ *   ONLINE_DEV_INVITE=<32 base64url chars> npm run dev   # the local invite's code (default: a random one)
+ *   ONLINE_INVITES=off npm run dev          # no invites needed (never honoured on Vercel)
+ *
+ * Online play needs an invite (lib/server/invites.ts). The in-memory store starts empty, so the dev server makes one invite at
+ * start and prints its link: open it in the browser (or pass the code to web/test/online_e2e.mjs --invite) before playing.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { DEFAULT_SERVER_CONFIG, makeContext, type Ctx, type ServerConfig } from '../lib/server/context.js';
+import { createInvite, invitesRequired } from '../lib/server/invites.js';
 import { handle } from '../lib/server/router.js';
 
 async function toRequest(req: IncomingMessage, base: string): Promise<Request> {
@@ -74,7 +80,22 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env.PORT ?? 8787);
   const scale = Number(process.env.ONLINE_DEV_LIMIT_SCALE ?? DEV_LIMIT_SCALE);
   const ctx = makeContext(scale > 1 ? { configOverrides: { limits: scaledLimits(scale) } } : {});
-  void startDevServer(port, ctx).then(({ url, ctx }) => {
+  void startDevServer(port, ctx).then(async ({ url, ctx }) => {
     console.log(`[online] dev server on ${url}  (store: ${ctx.store.kind})`);
+    if (!invitesRequired(ctx.env)) {
+      console.log('[online] invites are off (ONLINE_INVITES=off)');
+      return;
+    }
+    if (ctx.store.kind !== 'memory') {
+      console.log('[online] invites are on: make one with scripts/invites.mjs create');
+      return;
+    }
+    // a local, throwaway store: printing this one local link is how a developer gets in
+    const { code } = await createInvite(ctx, {
+      label: 'local dev',
+      code: process.env.ONLINE_DEV_INVITE || undefined,
+    });
+    // localhost, not 127.0.0.1: the cookie belongs to the host name, and the pages call the lobby as localhost
+    console.log(`[online] local invite: ${url.replace('127.0.0.1', 'localhost')}/i/${code}`);
   });
 }

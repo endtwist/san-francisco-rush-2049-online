@@ -16,6 +16,7 @@ import { packInput } from '../lib/protocol/types.js';
 import { makeContext } from '../lib/server/context.js';
 import { MemoryStore } from '../lib/server/memory-store.js';
 import { handle } from '../lib/server/router.js';
+import { inviteCookie } from './helpers/client.js';
 import { WasmRunVerifier } from '../lib/server/run-verifier.js';
 
 const modulePath = process.env.RUSH_MATCH_MODULE;
@@ -80,7 +81,11 @@ describe.skipIf(!modulePath)(
         const res = await handle(
           new Request('http://test/api/leaderboards/submit', {
             method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-forwarded-for': `10.9.0.${++ip}` },
+            headers: {
+              'content-type': 'application/json',
+              'x-forwarded-for': `10.9.0.${++ip}`,
+              cookie: await inviteCookie(ctx),
+            },
             body: JSON.stringify(body),
           }),
           ctx,
@@ -117,7 +122,11 @@ describe.skipIf(!modulePath)(
         const res = await handle(
           new Request('http://test/api/leaderboards/submit', {
             method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-forwarded-for': `10.8.0.${++ip}` },
+            headers: {
+              'content-type': 'application/json',
+              'x-forwarded-for': `10.8.0.${++ip}`,
+              cookie: await inviteCookie(ctx),
+            },
             body: JSON.stringify({
               secret: 'real-module-test-secret-variants-0123456789',
               name: 'VARIANT',

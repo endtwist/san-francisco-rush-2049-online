@@ -7,6 +7,12 @@
     "api/leaderboards.ts": { "maxDuration": 60 }
   },
   "rewrites": [
+    { "source": "/i/:code", "destination": "/api/invite?code=:code" },
+    {
+      "source": "/",
+      "has": [{ "type": "query", "key": "invite", "value": "(?<code>.+)" }],
+      "destination": "/api/invite?code=:code"
+    },
     { "source": "/api/rooms/:id/:action", "destination": "/api/rooms?_id=:id&_action=:action" },
     { "source": "/api/rooms/:id", "destination": "/api/rooms?_id=:id" },
     { "source": "/api/leaderboards/:a/:b", "destination": "/api/leaderboards?_a=:a&_b=:b" },
