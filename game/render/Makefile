@@ -79,6 +79,11 @@ tmemtest: $(BUILD)/test_tmem
 $(BUILD)/test_tmem: $(TOOLS)/test_tmem.c $(BUILD)/librender.a $(HERE)/rdl.h $(HERE)/rdl_internal.h
 	$(CC) $(CFLAGS) -Wno-sign-compare -I$(HERE) -o $@ $(TOOLS)/test_tmem.c $(BUILD)/librender.a -lm
 
+# test_objmap_name: object names a draw-driver map carries (the app's live map names records its frame pages need not hold)
+objmaptest: $(BUILD)/test_objmap_name
+$(BUILD)/test_objmap_name: $(TOOLS)/test_objmap_name.c $(BUILD)/librender.a $(HERE)/rdl.h
+	$(CC) $(CFLAGS) -I$(HERE) -o $@ $(TOOLS)/test_objmap_name.c $(BUILD)/librender.a -lz -lm
+
 # test_blend: draw-time interpolation on archived live frame pairs
 blendtest: $(BUILD)/test_blend
 $(BUILD)/test_blend: $(TOOLS)/test_blend.c $(BUILD)/librender.a $(HERE)/rdl.h $(TRK)
@@ -92,4 +97,4 @@ $(BUILD)/test_blend_mid: $(TOOLS)/test_blend_mid.c $(BUILD)/librender.a $(HERE)/
 
 clean:
 	rm -rf $(BUILD)
-.PHONY: all clean replay live oracle tmemtest blendtest blendmid FORCE
+.PHONY: all clean replay live oracle tmemtest objmaptest blendtest blendmid FORCE

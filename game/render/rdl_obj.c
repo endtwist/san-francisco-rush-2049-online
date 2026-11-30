@@ -122,7 +122,7 @@ static int add_map_objects(RdlFrame *f, RdlMemory *mem, const RdlObjMapEntry *m,
             o->entry = rec;
             o->source = (uint8_t)m[i].source;
             for (int c = 0; c < 15; c++) {
-                uint8_t ch = rdl_mem_r8(mem, rec + (uint32_t)c);
+                uint8_t ch = m[i].name[0] ? (uint8_t)m[i].name[c] : rdl_mem_r8(mem, rec + (uint32_t)c);
                 if (!ch) break;
                 o->name[c] = (char)ch;
             }

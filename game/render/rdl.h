@@ -127,6 +127,9 @@ typedef struct {
     uint32_t record;
     int32_t  lod;
     uint32_t source;          /* RDL_OBJSRC_DRIVER (or SCAN for tools)         */
+    char     name[16];        /* the record's name when the map knows it (the
+                                 app's native map: the frame's memory need not
+                                 hold the record); "" = read it at `record`   */
 } RdlObjMapEntry;
 
 /* One G_DL into an identified object stream, with the RSP state the game had

@@ -85,6 +85,8 @@ public final class RHLERenderer {
     public let models: RHLEModelLibrary
     var ring: [MTLBuffer] = []
     var ringIndex = 0
+    let traceModels = ProcessInfo.processInfo.environment["RUSH_HLE_TRACE"] == "models"
+    var modelTraceFrames = 0
     let dummy: MTLTexture
 
     /// Single resources folder: textures/<KEY>.png,
@@ -318,6 +320,17 @@ public final class RHLERenderer {
         if config.substituteModels && !models.isEmpty {
             for (ci, c) in frame.calls.enumerated() where c.objectIndex >= 0 && c.objectIndex < frame.objects.count {
                 if let m = models.model(name: frame.objects[c.objectIndex].name, lod: c.lod) { subst[ci] = m }
+            }
+        }
+        if traceModels {   // RUSH_HLE_TRACE=models: which car objects the frame calls and how many calls have a substitute
+            modelTraceFrames += 1
+            if modelTraceFrames % 120 == 1 {
+                let carCalls = Set(frame.calls.compactMap { c -> String? in
+                    guard c.objectIndex >= 0, c.objectIndex < frame.objects.count else { return nil }
+                    let name = frame.objects[c.objectIndex].name
+                    return name.hasPrefix("CAR") ? "\(name)_LOD\(c.lod)" : nil
+                }).sorted()
+                FileHandle.standardError.write(Data("[models] \(models.resources?.path ?? "no resources"): \(models.files.count) files, \(frame.calls.count) object calls, \(subst.count) substituted; car calls \(carCalls)\n".utf8))
             }
         }
         var zimg: UInt32 = 0

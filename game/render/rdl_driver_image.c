@@ -59,6 +59,7 @@ uint32_t rdl_driver_track_objmap(RdlMemory *mem, RdlObjMapEntry *out, uint32_t c
             out[n].record = model;
             out[n].lod = lv;
             out[n].source = RDL_OBJSRC_DRIVER;
+            out[n].name[0] = 0;          /* the interpreter reads the name at `record` in the image */
             n++;
         }
     }
@@ -94,7 +95,7 @@ uint32_t rdl_emit_objmap(RdlMemory *mem, const uint8_t *dl, uint32_t dl_bytes,
             for (; k < ninv; k++) if (inv[k].stream == s) break;
             if (k < ninv) { if (inv[k].record != model) amb[k] = 1; continue; }
             if (ninv >= INV_CAP) continue;
-            inv[ninv] = (RdlObjMapEntry){ s, model, lv, RDL_OBJSRC_EMIT };
+            inv[ninv] = (RdlObjMapEntry){ s, model, lv, RDL_OBJSRC_EMIT, "" };
             amb[ninv++] = 0;
         }
     }
