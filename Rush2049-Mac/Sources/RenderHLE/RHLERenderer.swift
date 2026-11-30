@@ -156,23 +156,32 @@ public final class RHLERenderer {
     @discardableResult
     public func precompile() -> (pipelines: Int, ms: Double) {
         let t0 = Date()
-        let coverage = sampleCount > 1 ? [false, true] : [false]
+        let multisampled = sampleCount > 1
+        let coverage = multisampled ? [false, true] : [false]
+        let depthOutputs = multisampled ? [true, false] : [true]
         for (fn, bk) in RHLECombinersGen.pipelines {
             let blend = BlendKind(rawValue: bk) ?? .opaque
             for a2c in coverage where !a2c || blend == .opaque {
-                _ = pipeline(fragment: fn, blend: blend, glb: false, alphaToCoverage: a2c)
-                _ = pipeline(fragment: fn, blend: blend, glb: true, alphaToCoverage: a2c)
+                for wd in depthOutputs {
+                    _ = pipeline(fragment: fn, blend: blend, glb: false, alphaToCoverage: a2c, writesDepth: wd)
+                    _ = pipeline(fragment: fn, blend: blend, glb: true, alphaToCoverage: a2c, writesDepth: wd)
+                }
             }
         }
-        for bk in [BlendKind.opaque, .alpha, .additive, .mulDst] { _ = pipeline(fragment: "rhle_fs", blend: bk, glb: false) }
-        if sampleCount > 1 { _ = pipeline(fragment: "rhle_fs", blend: .opaque, glb: false, alphaToCoverage: true) }
+        for bk in [BlendKind.opaque, .alpha, .additive, .mulDst] {
+            for wd in depthOutputs { _ = pipeline(fragment: "rhle_fs", blend: bk, glb: false, writesDepth: wd) }
+        }
+        if multisampled { for wd in depthOutputs { _ = pipeline(fragment: "rhle_fs", blend: .opaque, glb: false, alphaToCoverage: true, writesDepth: wd) } }
         return (pipelines.count, Date().timeIntervalSince(t0) * 1000)
     }
 
-    func pipeline(fragment: String, blend: BlendKind, glb: Bool, alphaToCoverage: Bool = false) -> MTLRenderPipelineState? {
-        let key = "\(fragment)|\(blend.rawValue)|\(glb ? 1 : 0)\(alphaToCoverage ? "|a2c" : "")"
+    func pipeline(fragment: String, blend: BlendKind, glb: Bool, alphaToCoverage: Bool = false, writesDepth: Bool = true) -> MTLRenderPipelineState? {
+        let key = "\(fragment)|\(blend.rawValue)|\(glb ? 1 : 0)\(alphaToCoverage ? "|a2c" : "")\(writesDepth ? "" : "|nd")"
         if let p = pipelines[key] { return p }
-        guard let ff = library.makeFunction(name: fragment) else { return nil }
+        let constants = MTLFunctionConstantValues()
+        var wd = writesDepth
+        constants.setConstantValue(&wd, type: .bool, index: 0)
+        guard let ff = try? library.makeFunction(name: fragment, constantValues: constants) else { return nil }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = library.makeFunction(name: glb ? "rhle_vs_glb" : "rhle_vs")
         d.fragmentFunction = ff
@@ -293,6 +302,7 @@ public final class RHLERenderer {
         var zcmp = false, zupd = false, decal = false
         var linear = false
         var alphaToCoverage = false
+        var writesDepth = true      // false: the rasterised per-sample depth (multisampled, no prim depth; RHLEShaders FOut)
     }
 
     func drawState(_ d: RHLEDraw, sx: Float) -> DrawState {
@@ -319,6 +329,7 @@ public final class RHLERenderer {
         if bk.cyc0InShader { s.u.mode.w = 1 }
         s.blend = bk.0
         s.u.misc = SIMD4(Float(d.primLod) / 255, (omL & 4) != 0 ? Float(d.primZ) / 32767 : -1, bk.finalInShader ? 1 : 0, sx)
+        s.writesDepth = sampleCount == 1 || (omL & 4) != 0
         s.zcmp = (omL >> 4) & 1 == 1 && d.geomBits & 1 == 1 || ((omL >> 4) & 1 == 1 && d.kind != 0)
         s.zupd = (omL >> 5) & 1 == 1
         s.decal = (omL >> 10) & 3 == 3
@@ -410,9 +421,9 @@ public final class RHLERenderer {
                 if i == c.firstDraw { drawModel(m, call: c, frame: frame, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze) }
                 continue
             }
+            var s = drawState(d, sx: sx)
             var xform = SIMD4<Float>(squeeze, 0, 0, 0)
             enc.setVertexBytes(&xform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
-            var s = drawState(d, sx: sx)
             if (d.omH >> 17) & 3 != 0 && (d.omH >> 20) & 3 == 1 && d.omH & 0x10000 != 0 { stats.unmodelled += 1 }
             let cyc = Int((d.omH >> 20) & 3)
             var tiles = [SIMD4<Float>](repeating: .zero, count: 8), tsizes = [SIMD4<Float>](repeating: .zero, count: 8)
@@ -435,8 +446,12 @@ public final class RHLERenderer {
                 var mip = false, minLevel = 0
                 if k < d.tex.count, d.tex[k] >= 0, let e = textures.texture(d.tex[k], of: frame) {
                     tex = e.texture
-                    // high quality: the game's own textures are mipmapped for 3D surfaces only (2D stays the game's texels)
-                    mip = e.mipmapped && (!hq || e.substituted || d.kind == 0)
+                    // high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
+                    // only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
+                    // blended by the LOD fraction: a hardware chain inside each level averaged the road's alpha-0 texels into their
+                    // neighbours, and its alpha test (ALPHA_CVG_SEL) let the black clear through as dark specks. A larger
+                    // replacement samples its own shared chain from the tile's level (minLevel below).
+                    mip = e.mipmapped && (!hq || e.upscaled || (d.kind == 0 && !lodOn))
                     stats.texturesBound += 1
                     if e.substituted { stats.texturesSubstituted += 1 }
                     // sample in the ORIGINAL texel space even when substituted
@@ -444,7 +459,7 @@ public final class RHLERenderer {
                     tsize = SIMD4(Float(info.w), Float(info.h), s.linear ? 1 : 0, 1)
                     modeS = info.modeS; modeT = info.modeT
                     // TEXLOD with N64 mip keys sharing one replacement: tile k is N64 level log2(tile 0 size / tile k size)
-                    if lodOn, let f = e.sharedFile {
+                    if lodOn, e.upscaled, let f = e.sharedFile {
                         if k == 0 { tile0 = (f, info.w, info.h) }
                         else if let t0 = tile0, t0.file == f, info.w > 0, info.h > 0 {
                             minLevel = RHLERenderer.mipLevel(baseW: t0.w, baseH: t0.h, w: info.w, h: info.h)
@@ -475,7 +490,8 @@ public final class RHLERenderer {
     /// Pipeline, depth, bias, scissor. false = nothing visible (skip).
     func setState(_ s: DrawState, d: RHLEDraw, enc: MTLRenderCommandEncoder, width: Int, height: Int, sx: Float, sy: Float,
                   squeeze: Float, glb: Bool) -> Bool {
-        guard let ps = pipeline(fragment: s.fragment, blend: s.blend, glb: glb, alphaToCoverage: s.alphaToCoverage) else { return false }
+        guard let ps = pipeline(fragment: s.fragment, blend: s.blend, glb: glb, alphaToCoverage: s.alphaToCoverage,
+                                writesDepth: s.writesDepth) else { return false }
         enc.setRenderPipelineState(ps)
         enc.setDepthStencilState(depthState(compare: s.zcmp, update: s.zupd))
         if s.decal { enc.setDepthBias(-4, slopeScale: -1, clamp: 0) } else { enc.setDepthBias(0, slopeScale: 0, clamp: 0) }

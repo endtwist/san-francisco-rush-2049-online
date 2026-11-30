@@ -30,6 +30,34 @@ static PFNGLBINDBUFFERRANGEPROC hle_glBindBufferRange;
 
 enum { BLEND_OPAQUE = 0, BLEND_ALPHA = 1, BLEND_ADDITIVE = 2, BLEND_MULDST = 3 };
 
+/* EXT_texture_filter_anisotropic (desktop GL extension; WebGL 2 exposes it as EXT_texture_filter_anisotropic) */
+#ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
+#define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
+#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
+#endif
+#ifndef GL_NUM_EXTENSIONS
+#define GL_NUM_EXTENSIONS 0x821D
+#endif
+#define HLE_MAX_ANISOTROPY 16.0f
+#define HLE_MSAA_SAMPLES 4
+
+static int has_extension(const char *name)
+{
+#ifdef __EMSCRIPTEN__
+    const char *all = (const char *)glGetString(GL_EXTENSIONS);   /* WebGL: one space-separated list, "GL_"-prefixed names */
+    return all && strstr(all, name) != NULL;
+#else
+    PFNGLGETSTRINGIPROC getStringi = (PFNGLGETSTRINGIPROC)SDL_GL_GetProcAddress("glGetStringi");
+    GLint n = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+    for (GLint i = 0; getStringi && i < n; i++) {
+        const char *e = (const char *)getStringi(GL_EXTENSIONS, (GLuint)i);
+        if (e && strcmp(e, name) == 0) return 1;
+    }
+    return 0;
+#endif
+}
+
 int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture_pack)
 {
     memset(r, 0, sizeof *r);
@@ -66,14 +94,24 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     glBindTexture(GL_TEXTURE_2D, 0);
 
     hle_tex_init(&r->textures, resources, texture_pack);
+    r->samples = 1;
+    if (has_extension("GL_EXT_texture_filter_anisotropic")) {
+        GLfloat most = 0;
+        glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &most);
+        r->maxAnisotropy = most < HLE_MAX_ANISOTROPY ? most : HLE_MAX_ANISOTROPY;
+    }
     return 0;
 }
 
 void hle_renderer_free(HleRenderer *r)
 {
     hle_tex_free(&r->textures);
-    for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) for (int c = 0; c < 2; c++) for (int d = 0; d < 2; d++)
-        if (r->samplers[a][b][c][d]) glDeleteSamplers(1, &r->samplers[a][b][c][d]);
+    for (int k = 0; k < HLE_SAMPLER_KEYS; k++) if (r->samplers[k]) glDeleteSamplers(1, &r->samplers[k]);
+    if (r->msaaFbo) glDeleteFramebuffers(1, &r->msaaFbo);
+    if (r->resolveFbo) glDeleteFramebuffers(1, &r->resolveFbo);
+    if (r->msaaColor) glDeleteRenderbuffers(1, &r->msaaColor);
+    if (r->msaaDepth) glDeleteRenderbuffers(1, &r->msaaDepth);
+    if (r->resolveTex) glDeleteTextures(1, &r->resolveTex);
     if (r->dummy) glDeleteTextures(1, &r->dummy);
     if (r->ubo) glDeleteBuffers(1, &r->ubo);
     if (r->vbo) glDeleteBuffers(1, &r->vbo);
@@ -84,12 +122,18 @@ void hle_renderer_free(HleRenderer *r)
     memset(r, 0, sizeof *r);
 }
 
-/* Address modes follow the references/display-lists-and-textures.md effective mode of the decoded image. */
-static GLuint sampler(HleRenderer *r, int modeS, int modeT, int linear, int mip)
+/* Address modes follow the references/display-lists-and-textures.md effective mode of the decoded image.
+ * High quality: anisotropic (up to 16x) on mipmapped 3D surfaces; min_level > 0 keeps the sample at or below mip min_level
+ * (the N64 mip key of that level sampling a shared replacement chain). */
+static GLuint sampler(HleRenderer *r, int modeS, int modeT, int linear, int mip, int anisotropic, int min_level)
 {
     int s = modeS == 2 ? 2 : (modeS == 1 ? 1 : 0), t = modeT == 2 ? 2 : (modeT == 1 ? 1 : 0);
     linear = linear != 0; mip = mip != 0;
-    GLuint *slot = &r->samplers[s][t][linear][mip];
+    anisotropic = anisotropic && mip && r->maxAnisotropy > 1.0f;
+    if (!mip || min_level < 0) min_level = 0;
+    if (min_level > 15) min_level = 15;
+    int key = s | t << 2 | linear << 4 | mip << 5 | anisotropic << 6 | min_level << 7;
+    GLuint *slot = &r->samplers[key];
     if (*slot) return *slot;
     static const GLint wrap[3] = { GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE };
     GLuint sm = 0;
@@ -100,8 +144,18 @@ static GLuint sampler(HleRenderer *r, int modeS, int modeT, int linear, int mip)
     glSamplerParameteri(sm, GL_TEXTURE_MIN_FILTER, mip ? (linear ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_LINEAR)
                                                        : (linear ? GL_LINEAR : GL_NEAREST));
     glSamplerParameteri(sm, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
+    if (anisotropic) glSamplerParameterf(sm, GL_TEXTURE_MAX_ANISOTROPY_EXT, r->maxAnisotropy);
+    if (min_level) glSamplerParameterf(sm, GL_TEXTURE_MIN_LOD, (float)min_level);
     *slot = sm;
     return sm;
+}
+
+/* the N64 mip level of a w x h tile in a chain whose level 0 is base_w x base_h (0..15) */
+static int mip_level(int base_w, int base_h, int w, int h)
+{
+    float rw = (float)base_w / (float)(w > 0 ? w : 1), rh = (float)base_h / (float)(h > 0 ? h : 1);
+    int k = (int)lroundf(log2f(rw > rh ? rw : rh));
+    return k < 0 ? 0 : (k > 15 ? 15 : k);
 }
 
 static float shift_factor(int sh)
@@ -152,10 +206,10 @@ static int blend_kind(uint32_t omL, int cycle, int *finalInShader, int32_t bl0[4
 
 typedef struct {
     HleDrawU u;
-    int blend, zcmp, zupd, decal, linear;
+    int blend, zcmp, zupd, decal, linear, alphaToCoverage;
 } HleDrawState;
 
-static void draw_state(const HleDraw *d, float sx, HleDrawState *s)
+static void draw_state(const HleRenderer *r, const HleDraw *d, float sx, HleDrawState *s)
 {
     memset(s, 0, sizeof *s);
     uint32_t omH = d->omH, omL = d->omL;
@@ -191,6 +245,11 @@ static void draw_state(const HleDraw *d, float sx, HleDrawState *s)
     s->zupd = ((omL >> 5) & 1) == 1;
     s->decal = ((omL >> 10) & 3) == 3;
     u->ext[0] = s->decal;
+    /* high quality, multisampled: an opaque alpha-tested cut-out writes its coverage from alpha instead of discarding */
+    if (r->config.highQuality && r->samples > 1 && s->blend == BLEND_OPAQUE && (ac == 1 || ac == 2) && cyc <= 1) {
+        s->alphaToCoverage = 1;
+        u->lod[2] = 1;
+    }
 }
 
 /* Scissor (10.2 fb px -> target px). Widescreen: a full-width scissor opens
@@ -271,15 +330,17 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
          * the VBO (Metal: past the buffer); skipped. */
         if ((uint64_t)d->first + d->n > (uint64_t)f->nverts) { r->stats.drawsSkipped++; continue; }
         HleDrawState s;
-        draw_state(d, sx, &s);
+        draw_state(r, d, sx, &s);
         if (((d->omH >> 17) & 3) != 0 && ((d->omH >> 20) & 3) == 1 && (d->omH & 0x10000) != 0) r->stats.unmodelled++;
         int cyc = (int)((d->omH >> 20) & 3);
         int lodOn = cyc == 1 && (d->omH & 0x10000) != 0 && d->kind == 0;
+        int hq = r->config.highQuality;
+        int tile0File = 0, tile0W = 0, tile0H = 0;   /* high quality: tile 0's shared replacement file and N64 size */
         HlePrepared *p = &r->prep[np];
         for (int k = 0; k < 8; k++) {
             if (k >= d->ntiles) {
                 p->tex[k] = r->dummy;
-                p->samp[k] = sampler(r, 2, 2, 0, 0);
+                p->samp[k] = sampler(r, 2, 2, 0, 0, 0, 0);
                 memset(s.u.tile[k], 0, sizeof s.u.tile[k]);
                 memset(s.u.tsize[k], 0, sizeof s.u.tsize[k]);
                 continue;
@@ -291,29 +352,38 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
             GLuint tex = r->dummy;
             int modeS = ((t->cms & 2) != 0 || t->masks == 0) ? 2 : (t->cms & 1);
             int modeT = ((t->cmt & 2) != 0 || t->maskt == 0) ? 2 : (t->cmt & 1);
-            int mip = 0;
+            int mip = 0, minLevel = 0;
             const HleTexEntry *e = d->tex[k] >= 0 ? hle_tex_get(&r->textures, d->tex[k], f) : NULL;
             if (e) {
                 tex = e->tex;
-                mip = e->mipmapped;
+                /* high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
+                 * only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
+                 * blended by the LOD fraction (a chain inside each level let the road's alpha test through as dark specks). A larger
+                 * replacement samples its own shared chain from the tile's level (min_level below). */
+                mip = e->mipmapped && (!hq || e->upscaled || (d->kind == 0 && !lodOn));
                 r->stats.texturesBound++;
                 if (e->substituted) r->stats.texturesSubstituted++;
                 /* sample in the ORIGINAL texel space even when substituted */
                 const HleTexInfo *info = &f->tex[d->tex[k]];
                 tsize[0] = (float)info->w; tsize[1] = (float)info->h; tsize[2] = s.linear ? 1.0f : 0.0f; tsize[3] = 1;
                 modeS = info->modeS; modeT = info->modeT;
+                /* TEXLOD with N64 mip keys sharing one replacement: tile k is N64 level log2(tile 0 size / tile k size) */
+                if (lodOn && e->upscaled && e->sharedFile) {
+                    if (k == 0) { tile0File = e->sharedFile; tile0W = info->w; tile0H = info->h; }
+                    else if (tile0File == e->sharedFile) minLevel = mip_level(tile0W, tile0H, info->w, info->h);
+                }
             }
             memcpy(s.u.tile[k], tile, sizeof tile);
             memcpy(s.u.tsize[k], tsize, sizeof tsize);
             p->tex[k] = tex;
-            p->samp[k] = sampler(r, modeS, modeT, s.linear || mip, mip);
+            p->samp[k] = sampler(r, modeS, modeT, s.linear || mip, mip, hq && mip && d->kind == 0, minLevel);
         }
         s.u.lod[0] = lodOn ? 1 : 0;
         s.u.lod[1] = d->ntiles - 1 > 0 ? d->ntiles - 1 : 0;
-        s.u.lod[2] = 0; s.u.lod[3] = 0;
+        s.u.lod[3] = 0;   /* lod[2]: alpha to coverage (draw_state) */
         if (!scissor_rect(d, width, height, sx, sy, squeeze, p)) { r->stats.drawsSkipped++; continue; }
         p->first = d->first; p->n = d->n;
-        p->blend = s.blend; p->zcmp = s.zcmp; p->zupd = s.zupd;
+        p->blend = s.blend; p->zcmp = s.zcmp; p->zupd = s.zupd; p->alphaToCoverage = s.alphaToCoverage;
         memcpy(r->ustage + (size_t)np * r->ubo_stride, &s.u, sizeof s.u);
         np++;
         r->stats.drawsSubmitted++;
@@ -337,7 +407,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)need, NULL, GL_STREAM_DRAW);
     if (np) glBufferSubData(GL_UNIFORM_BUFFER, 0, (GLsizeiptr)((size_t)np * r->ubo_stride), r->ustage);
 
-    int curBlend = -1, curZc = -1, curZu = -1;
+    int curBlend = -1, curZc = -1, curZu = -1, curA2c = 0;
     GLuint curTex[8] = { 0 }, curSamp[8] = { 0 };
     int texValid = 0;
     for (int j = 0; j < np; j++) {
@@ -345,6 +415,10 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         if (p->blend != curBlend) { set_blend(p->blend); curBlend = p->blend; }
         if (p->zcmp != curZc) { glDepthFunc(p->zcmp ? GL_LEQUAL : GL_ALWAYS); curZc = p->zcmp; }
         if (p->zupd != curZu) { glDepthMask(p->zupd ? GL_TRUE : GL_FALSE); curZu = p->zupd; }
+        if (p->alphaToCoverage != curA2c) {
+            if (p->alphaToCoverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE); else glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            curA2c = p->alphaToCoverage;
+        }
         glScissor(p->sx, p->sy, p->sw, p->sh);
         for (int k = 0; k < 8; k++) {
             if (!texValid || curTex[k] != p->tex[k]) {
@@ -368,6 +442,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         glBindSampler((GLuint)k, 0);
     }
     glDisable(GL_BLEND);
+    if (curA2c) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
     glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
     glDisable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
@@ -381,6 +456,86 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     glBindVertexArray(0);
     glUseProgram(0);
     hle_tex_end_frame(&r->textures);
+}
+
+/* ---- high quality: the multisampled target ----
+ * Drawn 4x multisampled, resolved into a single-sample RGBA8 texture (a multisample blit needs identical formats, and the
+ * window's default framebuffer may be RGB8 or RGBA8), then blitted to the framebuffer bound at hle_target_begin. */
+static GLint g_target_prev_fbo;
+
+static void target_free(HleRenderer *r)
+{
+    if (r->msaaFbo) glDeleteFramebuffers(1, &r->msaaFbo);
+    if (r->resolveFbo) glDeleteFramebuffers(1, &r->resolveFbo);
+    if (r->msaaColor) glDeleteRenderbuffers(1, &r->msaaColor);
+    if (r->msaaDepth) glDeleteRenderbuffers(1, &r->msaaDepth);
+    if (r->resolveTex) glDeleteTextures(1, &r->resolveTex);
+    r->msaaFbo = r->resolveFbo = r->msaaColor = r->msaaDepth = r->resolveTex = 0;
+    r->targetW = r->targetH = r->targetSamples = 0;
+}
+
+static int target_make(HleRenderer *r, int width, int height)
+{
+    GLint most = 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &most);
+    int samples = most < HLE_MSAA_SAMPLES ? (int)most : HLE_MSAA_SAMPLES;
+    if (samples < 2) return 0;
+    glGenRenderbuffers(1, &r->msaaColor);
+    glBindRenderbuffer(GL_RENDERBUFFER, r->msaaColor);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, width, height);
+    glGenRenderbuffers(1, &r->msaaDepth);
+    glBindRenderbuffer(GL_RENDERBUFFER, r->msaaDepth);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);   /* the window's depth: 24 bits */
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glGenFramebuffers(1, &r->msaaFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, r->msaaFbo);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, r->msaaColor);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, r->msaaDepth);
+    int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glGenTextures(1, &r->resolveTex);
+    glBindTexture(GL_TEXTURE_2D, r->resolveTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenFramebuffers(1, &r->resolveFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, r->resolveFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r->resolveTex, 0);
+    ok = ok && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)g_target_prev_fbo);
+    if (!ok) { fprintf(stderr, "[hle] multisampled target incomplete: drawing without MSAA\n"); target_free(r); return 0; }
+    r->targetW = width; r->targetH = height; r->targetSamples = samples;
+    return 1;
+}
+
+int hle_target_begin(HleRenderer *r, int width, int height)
+{
+    r->samples = 1;
+    if (!r->config.highQuality) { if (r->msaaFbo) target_free(r); return 0; }
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &g_target_prev_fbo);
+    if (r->targetW != width || r->targetH != height || !r->msaaFbo) {
+        target_free(r);
+        if (!target_make(r, width, height)) return 0;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, r->msaaFbo);
+    glViewport(0, 0, width, height);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 1);
+    glDepthMask(GL_TRUE);
+    glClearDepth(1.0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    r->samples = r->targetSamples;
+    return 1;
+}
+
+void hle_target_end(HleRenderer *r, int width, int height)
+{
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, r->msaaFbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, r->resolveFbo);
+    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, r->resolveFbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)g_target_prev_fbo);
+    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)g_target_prev_fbo);
+    r->samples = 1;
 }
 
 uint8_t *hle_renderer_render(HleRenderer *r, HleFrame *f, int width, int height)

@@ -78,9 +78,12 @@ enum RHLEMipChain {
         return Float(pass) / Float(n)
     }
 
-    /// Scale the level's alpha so its alpha-test coverage comes closest to `target` (bisection on the scale).
+    /// Raise the level's alpha so its alpha-test coverage comes closest to `target` (bisection on the scale). Never below the
+    /// box average (scale >= 1): a mostly opaque texture's few clear texels average to 0.75 one level down, coverage rises above
+    /// level 0's, and a scale below 1 then pushed some of them under the threshold (new holes: dark specks on the road).
     static func preserveCoverage(_ rgba: [UInt8], target: Float) -> [UInt8] {
-        var lo: Float = 0.25, hi: Float = 8
+        if alphaTestCoverage(rgba, scale: 1) >= target { return rgba }
+        var lo: Float = 1, hi: Float = 8
         for _ in 0..<12 {
             let mid = (lo + hi) / 2
             if alphaTestCoverage(rgba, scale: mid) < target { lo = mid } else { hi = mid }

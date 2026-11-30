@@ -78,7 +78,10 @@
     X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer) \
     X(PFNGLRENDERBUFFERSTORAGEPROC, glRenderbufferStorage) \
     X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer) \
-    X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)
+    X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus) \
+    X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample) \
+    X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer) \
+    X(PFNGLSAMPLERPARAMETERFPROC, glSamplerParameterf)
 
 #ifndef __EMSCRIPTEN__
 #define RUSH_GL_DECL(type, name) extern type rgl_##name;
@@ -145,6 +148,9 @@ RUSH_GL_FUNCS(RUSH_GL_DECL)
 #define glRenderbufferStorage rgl_glRenderbufferStorage
 #define glFramebufferRenderbuffer rgl_glFramebufferRenderbuffer
 #define glCheckFramebufferStatus rgl_glCheckFramebufferStatus
+#define glRenderbufferStorageMultisample rgl_glRenderbufferStorageMultisample
+#define glBlitFramebuffer rgl_glBlitFramebuffer
+#define glSamplerParameterf rgl_glSamplerParameterf
 #endif
 
 /* Load every entry point above; 0 ok, -1 (and a message on stderr) if any is missing. */

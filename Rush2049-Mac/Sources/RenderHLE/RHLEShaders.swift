@@ -40,13 +40,21 @@ enum RHLEShaders {
         float4 misc;          // prim lod frac, prim depth (<0: none), final blend in shader, target px per fb px
     };
 
+    // st and shade are interpolated at the centroid of the covered samples. On a multisampled target a pixel on a triangle's
+    // edge is shaded once for the samples it covers, and its centre may lie outside the triangle: interpolated there, st runs
+    // past the edge (a clamped texture's transparent border) and shade past its range, and blended edges came out as dark
+    // specks. On a single-sample target the centroid is the pixel centre, as before.
     struct VOut {
         float4 pos [[position]];
-        float2 st;
-        float4 shade;
+        float2 st [[centroid_perspective]];
+        float4 shade [[centroid_perspective]];
     };
 
-    struct FOut { float4 color [[color(0)]]; float depth [[depth(any)]]; };
+    // rhle_writes_depth (function constant 0): the fragment writes its depth (prim depth, or its own at the pixel centre).
+    // Multisampled targets turn it off for draws without prim depth: a written depth is one value for every covered sample,
+    // and at an edge pixel whose centre lies outside the triangle it is extrapolated, so a surface behind wins some samples.
+    constant bool rhle_writes_depth [[function_constant(0)]];
+    struct FOut { float4 color [[color(0)]]; float depth [[depth(any), function_constant(rhle_writes_depth)]]; };
 
     static float4 sample_tile(texture2d<float> t, sampler s, float2 st, float4 tile, float4 tsize) {
         if (tsize.w < 0.5) return float4(0.0);
@@ -130,7 +138,7 @@ enum RHLEShaders {
     // Alpha compare, blender cycle 0 (two-cycle fog), final blender.
     static FOut rhle_finish(float4 cmb, float4 shade, float zpos, constant RHLEDrawU &u) {
         FOut o;
-        o.depth = (u.misc.y >= 0.0) ? u.misc.y : zpos;
+        if (rhle_writes_depth) o.depth = (u.misc.y >= 0.0) ? u.misc.y : zpos;
         // alpha compare: 1 = threshold vs blend alpha, 2 = coverage-from-alpha (tex edge)
         float alphaWidth = fwidth(cmb.a);
         float coverage = 1.0;
@@ -163,7 +171,7 @@ enum RHLEShaders {
 
     // fill / copy modes need no combiner
     fragment FOut rhle_fs_fill(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]]) {
-        FOut o; o.color = u.fill; o.depth = (u.misc.y >= 0.0) ? u.misc.y : in.pos.z; return o;
+        FOut o; o.color = u.fill; if (rhle_writes_depth) o.depth = (u.misc.y >= 0.0) ? u.misc.y : in.pos.z; return o;
     }
     fragment FOut rhle_fs_copy(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lf;
@@ -296,7 +304,7 @@ enum RHLEShaders {
     // census never saw).
     fragment FOut rhle_fs(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         int cyc = u.mode.x;
-        if (cyc == 3) { FOut o; o.color = u.fill; o.depth = (u.misc.y >= 0.0) ? u.misc.y : in.pos.z; return o; }
+        if (cyc == 3) { FOut o; o.color = u.fill; if (rhle_writes_depth) o.depth = (u.misc.y >= 0.0) ? u.misc.y : in.pos.z; return o; }
         float4 t0, t1; float lodfrac;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodfrac, true, true);
         float4 shade = in.shade;

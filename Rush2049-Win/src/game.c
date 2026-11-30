@@ -489,6 +489,7 @@ void game_update(const Uint8 *held, const Uint8 *pressed)
         if (P(P)) G.paused = !G.paused;                                                          /* P (quick start) */
         if (P(H)) { G.aiEnabled = !G.aiEnabled; gcb_set_ai_enabled(G.aiEnabled); }              /* H: AI on/off */
         if (P(F6)) { G.interpOn = !G.interpOn; if (G.hle) hle_set_interp(G.hle, G.interpOn); }  /* F6: draw-time interpolation */
+        if (P(F7) && G.hle) hle_set_high_quality(G.hle, !hle_high_quality(G.hle));             /* F7: high quality (hle.h) */
     }
     if (G.paused) return;
     switch (G.state) {
@@ -511,8 +512,11 @@ void game_render(int W, int H, float dt)
     glDepthMask(GL_TRUE);
     glClearDepth(1.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    /* high quality: drawn into a multisampled target, resolved into this framebuffer before the overlay */
+    int multisampled = h ? hle_target_begin_view(h, W, H) : 0;
     /* the boot path has no draw-time interpolation clock (the Mac Renderer's presentTick stays nil) */
     if (h) hle_draw(h, W, H, 0, 0);
+    if (multisampled) hle_target_end_view(h, W, H);
     if (active) {
         snprintf(ui.hleLabel, sizeof ui.hleLabel, "%s", h ? hle_label(h) : "HLE: renderer unavailable");
         overlay_draw(&ui, W, H);
@@ -527,6 +531,12 @@ long game_field(void)
 }
 
 int game_wants_quit(void) { return G.quit; }
+
+void game_set_high_quality(int on)
+{
+    hle_set_high_quality_choice(on);
+    if (G.hle) hle_set_high_quality(G.hle, hle_high_quality_default());
+}
 
 void game_shutdown(void)
 {

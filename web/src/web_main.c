@@ -235,6 +235,10 @@ EMSCRIPTEN_KEEPALIVE unsigned web_match_frame(int want_hash)
     return hash;
 }
 
+/* the page's High quality option (web/shell): 1 / 0, or -1 = the default (on with a texture pack). Kept in a host static, never in
+ * the environment (which a match hashes), so peers may choose differently. */
+EMSCRIPTEN_KEEPALIVE void web_set_high_quality(int on) { game_set_high_quality(on); }
+
 /* the screens' instance is paused while the match instance runs: on its return, the keys pressed meanwhile are forgotten */
 EMSCRIPTEN_KEEPALIVE void web_input_flush(void)
 {

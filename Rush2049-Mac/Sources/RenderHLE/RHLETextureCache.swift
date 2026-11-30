@@ -82,6 +82,9 @@ public final class RHLETextureCache {
         var lastFrame: UInt64
         /// High quality: the replacement file this key shares its texture with (nil: an image of its own).
         public var sharedFile: String? = nil
+        /// The replacement is larger than the N64 texture (a high-resolution pack), not the game's own texels at their own size
+        /// (the resources folder holds every extracted texture as a same-size PNG).
+        public var upscaled = false
     }
 
     let device: MTLDevice
@@ -224,7 +227,8 @@ public final class RHLETextureCache {
         if highQuality, let f = replacementFile(info.key) {
             let t0 = CFAbsoluteTimeGetCurrent()
             if let t = sharedTexture(f) {
-                made = Entry(texture: t, substituted: true, mipmapped: true, lastFrame: self.frame, sharedFile: f.path)
+                made = Entry(texture: t, substituted: true, mipmapped: true, lastFrame: self.frame, sharedFile: f.path,
+                             upscaled: t.width > info.w || t.height > info.h)
             }
             stats.substituteMs += (CFAbsoluteTimeGetCurrent() - t0) * 1000
         } else if let f = replacementFile(info.key) {

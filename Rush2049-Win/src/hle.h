@@ -36,6 +36,18 @@ int  hle_interp(const HleView *h);
 /* blend factor of the last hle_draw (1 = newest frame, no blend) */
 double hle_last_factor(const HleView *h);
 
+/* High quality (RUSH_HQ=1/0 on the desktop; the web page's option, web_set_high_quality; default: on when a texture pack is
+ * loaded): 4x MSAA, mip chains with trilinear + 16x anisotropic filtering, alpha-to-coverage cut-outs, and the game's longer
+ * view-side LOD and draw distances (gcb_set_view_detail). Off draws today's frames. */
+void hle_set_high_quality(HleView *h, int on);
+/* the setting a new view starts with; the web page's choice (hle_set_high_quality_choice, -1 = none) comes first */
+int  hle_high_quality_default(void);
+void hle_set_high_quality_choice(int on);
+int  hle_high_quality(const HleView *h);
+/* hle_draw into a multisampled target with high quality: game_render calls these round its clear + hle_draw */
+int  hle_target_begin_view(HleView *h, int width, int height);
+void hle_target_end_view(HleView *h, int width, int height);
+
 /* one-line status for the overlay ("HLE: task ..., N draws, ... - BOOT: ...") */
 const char *hle_label(HleView *h);
 

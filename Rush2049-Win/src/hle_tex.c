@@ -11,7 +11,11 @@
  * A replacement is sampled in the ORIGINAL texel space (the shader divides by
  * the decoded (w, h) of the key). Replacements larger than the original get a
  * GL mip chain (glGenerateMipmap) so minification does not alias. Main thread
- * only (GL). */
+ * only (GL).
+ *
+ * High quality (hle_tex_set_high_quality): every texture gets a mip chain built on the CPU (hle_mip.c). A replacement file is
+ * uploaded once and shared by every key that resolves to it (a pack points all the N64 mip-level keys of a texture at one image);
+ * the renderer samples the key of N64 level k from mip k of the shared chain (a sampler with GL_TEXTURE_MIN_LOD k). */
 #include "hle_internal.h"
 #include "util.h"
 
@@ -49,11 +53,46 @@ static int cmp_alias(const void *a, const void *b)
     return cmp_u64(a, b);   /* key is the first member */
 }
 
+/* an entry's own texture (a shared file texture is the file table's) */
+static void entry_release(HleTexEntry *e)
+{
+    if (e->tex && !e->sharedFile) glDeleteTextures(1, &e->tex);
+    e->tex = 0;
+}
+
+static void file_release(HleFileTex *f)
+{
+    if (f->tex) glDeleteTextures(1, &f->tex);
+    free(f->path);
+    memset(f, 0, sizeof *f);
+}
+
+/* high quality: free the file textures no entry uses any more */
+static void files_collect(HleTexCache *c)
+{
+    if (!c->nfiles) return;
+    unsigned char *used = calloc((size_t)c->nfiles, 1);
+    if (!used) return;
+    for (int i = 0; i < c->nentries; i++) if (c->entries[i].sharedFile) used[c->entries[i].sharedFile - 1] = 1;
+    for (int k = 0; k < c->nfiles; k++) if (!used[k] && c->files[k].path) file_release(&c->files[k]);
+    free(used);
+}
+
 static void drop_all_entries(HleTexCache *c)
 {
-    for (int i = 0; i < c->nentries; i++) if (c->entries[i].tex) glDeleteTextures(1, &c->entries[i].tex);
+    for (int i = 0; i < c->nentries; i++) entry_release(&c->entries[i]);
     c->nentries = 0;
     if (c->table) memset(c->table, 0, sizeof(int) * (size_t)c->tablecap);
+    for (int k = 0; k < c->nfiles; k++) file_release(&c->files[k]);
+    c->nfiles = 0;
+}
+
+void hle_tex_set_high_quality(HleTexCache *c, int on)
+{
+    on = on != 0;
+    if (c->highQuality == on) return;
+    drop_all_entries(c);
+    c->highQuality = on;
 }
 
 static void folder_free(HleTexFolder *f)
@@ -157,6 +196,7 @@ void hle_tex_free(HleTexCache *c)
     drop_all_entries(c);
     free(c->entries);
     free(c->table);
+    free(c->files);
     folder_free(&c->pack);
     folder_free(&c->resources);
     memset(c, 0, sizeof *c);
@@ -235,7 +275,7 @@ void hle_tex_end_frame(HleTexCache *c)
         uint64_t cutoff = c->frame > c->maxIdleFrames ? c->frame - c->maxIdleFrames : 0;
         int kept = 0, dropped = 0;
         for (int i = 0; i < c->nentries; i++) {
-            if (c->entries[i].lastFrame < cutoff) { glDeleteTextures(1, &c->entries[i].tex); dropped++; }
+            if (c->entries[i].lastFrame < cutoff) { entry_release(&c->entries[i]); dropped++; }
             else c->entries[kept++] = c->entries[i];
         }
         c->nentries = kept;
@@ -243,12 +283,13 @@ void hle_tex_end_frame(HleTexCache *c)
             /* still too many: drop the least recently used */
             qsort(c->entries, (size_t)c->nentries, sizeof *c->entries, cmp_last);
             int extra = c->nentries - c->maxResident;
-            for (int i = 0; i < extra; i++) glDeleteTextures(1, &c->entries[i].tex);
+            for (int i = 0; i < extra; i++) entry_release(&c->entries[i]);
             memmove(c->entries, c->entries + extra, sizeof *c->entries * (size_t)c->maxResident);
             c->nentries = c->maxResident;
             dropped += extra;
         }
         if (dropped) table_rebuild(c, c->tablecap ? c->tablecap : 1024);
+        if (dropped) files_collect(c);
         c->stats.evicted += dropped;
     }
     c->stats.resident = c->nentries;
@@ -260,6 +301,58 @@ static GLuint upload(int w, int h, const unsigned char *rgba, int mipmapped)
     if (t && mipmapped) glGenerateMipmap(GL_TEXTURE_2D);
     /* filtering / wrap come from the sampler objects (hle_render.c) */
     return t;
+}
+
+/* a texture holding every level of the chain */
+static GLuint upload_chain(const HleMipChain *m)
+{
+    GLuint t = gl_texture_rgba(m->w[0], m->h[0], m->data);   /* leaves t bound to GL_TEXTURE_2D, unpack alignment 1 */
+    if (!t) return 0;
+    for (int k = 1; k < m->levels; k++)
+        glTexImage2D(GL_TEXTURE_2D, k, GL_RGBA8, m->w[k], m->h[k], 0, GL_RGBA, GL_UNSIGNED_BYTE, m->data + m->offset[k]);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, m->levels - 1);
+    return t;
+}
+
+static GLuint upload_with_chain(int w, int h, const unsigned char *rgba)
+{
+    HleMipChain m;
+    if (hle_mip_chain(rgba, w, h, &m) != 0) return 0;
+    GLuint t = upload_chain(&m);
+    hle_mip_chain_free(&m);
+    return t;
+}
+
+/* high quality: the file table slot (index + 1) of replacement file `path`, its texture uploaded with a CPU mip chain; 0 = none */
+static int shared_file(HleTexCache *c, const char *path)
+{
+    int freeSlot = -1;
+    for (int k = 0; k < c->nfiles; k++) {
+        if (!c->files[k].path) { if (freeSlot < 0) freeSlot = k; continue; }
+        if (strcmp(c->files[k].path, path) == 0) return k + 1;
+    }
+    int w = 0, h = 0;
+    unsigned char *img = png_load(path, &w, &h);
+    GLuint t = img && w > 0 && h > 0 ? upload_with_chain(w, h, img) : 0;
+    free(img);
+    if (!t) return 0;
+    if (freeSlot < 0) {
+        if (c->nfiles == c->capfiles) {
+            int cap = c->capfiles ? c->capfiles * 2 : 64;
+            HleFileTex *n = realloc(c->files, sizeof *n * (size_t)cap);
+            if (!n) { glDeleteTextures(1, &t); return 0; }
+            c->files = n;
+            c->capfiles = cap;
+        }
+        freeSlot = c->nfiles++;
+    }
+    c->files[freeSlot].path = strdup(path);
+    c->files[freeSlot].tex = t;
+    c->files[freeSlot].w = w;
+    c->files[freeSlot].h = h;
+    c->stats.substituted++;
+    c->stats.substitutedBytes += (long long)w * h * 4;
+    return freeSlot + 1;
 }
 
 const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f)
@@ -280,7 +373,16 @@ const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f)
     char path[1300];
     const char *file = folder_file(&c->pack, info->key, path, sizeof path);
     if (!file) file = folder_file(&c->resources, info->key, path, sizeof path);
-    if (file) {
+    if (file && c->highQuality) {
+        double t0 = now_s();
+        int slot = shared_file(c, file);
+        if (slot) {
+            const HleFileTex *ft = &c->files[slot - 1];
+            e.tex = ft->tex; e.sharedFile = slot; e.substituted = 1; e.mipmapped = 1;
+            e.upscaled = ft->w > info->w || ft->h > info->h;
+        }
+        c->stats.substituteMs += (now_s() - t0) * 1000.0;
+    } else if (file) {
         double t0 = now_s();
         int w = 0, h = 0;
         unsigned char *img = png_load(file, &w, &h);
@@ -300,7 +402,8 @@ const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f)
         uint32_t nb = 0;
         const uint8_t *px = hle_frame_pixels(f, i, &nb);
         if (px && nb >= (uint32_t)info->w * (uint32_t)info->h * 4u) {
-            e.tex = upload(info->w, info->h, px, 0);
+            if (c->highQuality) { e.tex = upload_with_chain(info->w, info->h, px); e.mipmapped = e.tex != 0; }
+            else e.tex = upload(info->w, info->h, px, 0);
         }
     }
     if (!e.tex) return NULL;

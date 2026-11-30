@@ -94,6 +94,32 @@
     // the instance's memory, which an online match hashes, so it stays the same with or without a pack
   }
 
+  // ---- High quality (view only: 4x MSAA, mip chains with trilinear + anisotropic filtering, longer view-side LOD and draw
+  // distances; Rush2049-Win/src/hle.h). The choice is kept in this browser (localStorage) and handed to each instance through
+  // web_set_high_quality, never through the environment, which an online match hashes: peers may choose differently.
+  // ?RUSH_HQ=1 / 0 overrides it for this page. Unset: on when a texture pack is loaded.
+  const HQ_KEY = 'rush2049-high-quality';
+  const liveInstances = new Set();
+  function highQualityChoice() {
+    if (settings.RUSH_HQ === '1' || settings.RUSH_HQ === '0') return Number(settings.RUSH_HQ);
+    try { const v = localStorage.getItem(HQ_KEY); if (v === '1' || v === '0') return Number(v); } catch (e) { /* no storage */ }
+    return -1;
+  }
+  function applyHighQuality(module) {
+    if (module && module._web_set_high_quality) module._web_set_high_quality(highQualityChoice());
+  }
+  function highQualityControl() {
+    const box = document.getElementById('high-quality');
+    if (!box) return;
+    const choice = highQualityChoice();
+    box.checked = choice >= 0 ? choice === 1 : !!texturePack;
+    box.onchange = () => {
+      try { localStorage.setItem(HQ_KEY, box.checked ? '1' : '0'); } catch (e) { /* no storage: this page only */ }
+      settings.RUSH_HQ = box.checked ? '1' : '0';
+      for (const m of liveInstances) applyHighQuality(m);
+    };
+  }
+
   // RUSH_WINDOW_SIZE=WxH: the drawing size (default 640x480; the Mac app's window size makes captures comparable pixel for pixel)
   const size = /^(\d+)x(\d+)$/.exec(settings.RUSH_WINDOW_SIZE || '');
   function sizeCanvas(canvas) {
@@ -204,7 +230,12 @@
     const label = opts.label || 'game';
     return new Promise((resolve, reject) => {
       let module = null, mainDone = false;
-      const settle = () => { if (module && mainDone) resolve(module); };
+      const settle = () => {
+        if (!module || !mainDone) return;
+        liveInstances.add(module);
+        applyHighQuality(module);
+        resolve(module);
+      };
       createRush({
         canvas,
         arguments: [],
@@ -260,6 +291,7 @@
       if (lose) lose.loseContext();
     } catch (e) { /* no context */ }
     if (audio.module === module) audio.module = null;
+    liveInstances.delete(module);
   }
 
   window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump,
@@ -268,6 +300,7 @@
   loadTexturePack().then((files) => {
     texturePack = files;
     texturePackControls();
+    highQualityControl();
     start();
   });
 
