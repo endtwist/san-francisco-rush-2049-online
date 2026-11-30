@@ -180,12 +180,9 @@ def selections(work, venues, origins=('arcade', 'dc')):
         if not os.path.exists(p):
             continue
         res = json.load(open(p))
-        if venue in CARS:
-            res = same_car_only(res)
+        res = car_filtered(work, venue, res)
         sel = {}
         for k in sorted(res):
-            if venue in CARS:   # the paint must be the N64 car's: drop candidates of another colour
-                res[k] = [c for c in res[k] if accepted(c) and c['cc'] >= CAR_MIN_CC and same_paint(work, k, c)]
             c = choose(k, res[k], origins)
             if c is None:
                 sel[k] = (None, 'unmatched')
@@ -221,6 +218,14 @@ def same_car_only(res):
     for fam, n in votes.most_common():
         best.setdefault(fam.split('/')[0], fam)
     return {k: [c for c in cands if car_family(c['source']) in best.values()] for k, cands in res.items()}
+
+
+def car_filtered(work, venue, res):
+    """A car's candidates: one source car per origin (same_car_only), then the N64 paint and a stricter correlation."""
+    if venue not in CARS:
+        return res
+    res = same_car_only(res)
+    return {k: [c for c in cands if accepted(c) and c['cc'] >= CAR_MIN_CC and same_paint(work, k, c)] for k, cands in res.items()}
 
 
 CAR_PAINT_TOLERANCE = 10   # mean colour difference per channel (0-255)
@@ -326,7 +331,8 @@ def cmd_survey(args):
              'Accepted match: correlation >= %.2f and mean RGB error <= %.0f. "higher res" = the source crop has '
              'more texels than the N64 key. "fills" = DC matches for keys the arcade did not match. Animated keys '
              '(flipbooks), rejected matches and matches at the N64 resolution are counted as matched here but left out of the '
-             'pack ("used in pack" = higher res, not animated, not rejected).' %
+             'pack ("used in pack" = higher res, not animated, not rejected). Cars count only candidates from the one source car '
+             'per origin that matches the most keys, with the N64 paint and a correlation of 0.93 or more.' %
              (ACCEPT_CC, ACCEPT_MAE), '',
              '| venue | N64 keys | arcade | arcade higher res | DC | DC higher res | DC fills | combined | combined higher res | used in pack | animated | rejected |',
              '|---|---|---|---|---|---|---|---|---|---|---|---|']
@@ -336,7 +342,7 @@ def cmd_survey(args):
         p = os.path.join(args.work, 'match', venue + '.json')
         if not os.path.exists(p):
             continue
-        res = json.load(open(p))
+        res = car_filtered(args.work, venue, json.load(open(p)))
         row = collections.Counter(keys=len(res))
         for k, cands in res.items():
             a = choose(k, cands, ('arcade',)); d = choose(k, cands, ('dc',)); b = choose(k, cands)
