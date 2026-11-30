@@ -1,10 +1,11 @@
 // web/test/pack_browser.mjs -- the remaster pack in the browser app is view only, and what it costs to draw.
 //
 //   web/serve.py &
-//   node web/test/pack_browser.mjs --pack DIR [--ticks 900] [--gl swiftshader|metal] [--out DIR]
+//   node web/test/pack_browser.mjs --pack DIR [--ticks 900] [--gl swiftshader|metal] [--hq 1|0] [--out DIR]
 //
-// DIR is a pack written by tools/remaster/build_pack.sh (DIR/textures/*.png + aliases.json; built from your own discs, it is not in
-// the repository). Two runs of the same solo race (web/online/src/browser/rollback-test-page.ts, no rollbacks, one tick per display
+// DIR is a pack written by tools/remaster/build_pack.sh (DIR/textures/*.png + aliases.json, DIR/models/*.glb and the images they
+// name; built from your own discs, it is not in the repository). --hq sets the page's high quality for both runs (?RUSH_HQ: view
+// only; with it the round wheel and the smoothed bodies are drawn in both). Two runs of the same solo race (web/online/src/browser/rollback-test-page.ts, no rollbacks, one tick per display
 // frame, the car on the drone pilot) in fresh browser profiles:
 //   plain  no pack;
 //   pack   the pack stored in the page's IndexedDB first, as the page's "Choose folder…" does (web/shell/shell.js).
@@ -13,6 +14,7 @@
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
+import { packFiles as readPackFiles, storePack } from './pack_store.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 const url = args.url || 'http://localhost:8049/';
@@ -25,9 +27,7 @@ const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/onli
 const { chromium } = require('playwright');
 fs.mkdirSync(out, { recursive: true });
 
-const texDir = path.join(args.pack, 'textures');
-const packFiles = fs.readdirSync(texDir).filter((f) => /\.(png|json)$/i.test(f))
-  .map((f) => [f, fs.readFileSync(path.join(texDir, f)).toString('base64')]);
+const packFiles = readPackFiles(args.pack);
 
 const glArgs = gl === 'swiftshader' ? ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] : ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu'];
 const browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required', ...glArgs] });
@@ -37,21 +37,9 @@ async function run(name, withPack) {
   page.on('console', (m) => log.push(m.text()));
   page.on('pageerror', (e) => log.push('PAGEERROR ' + e.message));
   const q = new URLSearchParams({ RUSH_ROLLBACK_TEST: '1', RUSH_ROLLBACK_TICKS: String(ticks), RUSH_AUDIO_CAPTURE: '1', RUSH_ROLLBACK_PLAYERS: '1' });
+  if (args.hq === '1' || args.hq === '0') q.set('RUSH_HQ', args.hq);
   if (withPack) {
-    // the page's own store (shell.js PACK_DB / PACK_STORE), filled on the page's origin before the run
-    await page.goto(url + '?RUSH_PACK=0');
-    await page.evaluate((files) => new Promise((resolve, reject) => {
-      const req = indexedDB.open('rush2049-texture-pack', 1);
-      req.onupgradeneeded = () => req.result.createObjectStore('files');
-      req.onsuccess = () => {
-        const tx = req.result.transaction('files', 'readwrite');
-        const store = tx.objectStore('files');
-        for (const [name, b64] of files) store.put(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer, name);
-        tx.oncomplete = () => { req.result.close(); resolve(); };
-        tx.onerror = () => reject(tx.error);
-      };
-      req.onerror = () => reject(req.error);
-    }), packFiles);
+    await storePack(page, url, packFiles);   // the page's own store (web/test/pack_store.mjs), before the run
   }
   await page.goto(url + '?' + q);
   await page.waitForFunction(() => window.rushRollbackTest && window.rushRollbackTest.done, null, { timeout: 900000 });
@@ -72,7 +60,7 @@ async function run(name, withPack) {
   fs.writeFileSync(path.join(out, `${name}.log`), log.join('\n') + '\n');
   if (r.finalFrame) fs.writeFileSync(path.join(out, `${name}_last.png`), Buffer.from(r.finalFrame.split(',')[1], 'base64'));
   await page.context().close();
-  r.packLine = log.find((l) => l.includes('[texture pack]')) || null;
+  r.packLine = log.find((l) => l.includes('[texture pack]') || l.includes('[pack]')) || null;
   console.log(`${name}: ${r.error ? 'ERROR ' + r.error : `${r.ticks} ticks, ${(r.drawMs / r.ticks).toFixed(2)} ms per frame drawn`}${r.packLine ? '; ' + r.packLine : ''}`);
   return r;
 }
@@ -85,7 +73,7 @@ for (let i = 0; i < n; i++) if (plain.pixelHashes[i] !== packed.pixelHashes[i]) 
 const stateTicks = Object.keys(plain.stateHashes || {});
 const stateDiffs = stateTicks.filter((t) => plain.stateHashes[t] !== packed.stateHashes[t]).length;
 const report = {
-  ticks, gl, packFiles: packFiles.length, packLine: packed.packLine,
+  ticks, gl, hq: args.hq ?? null, packFiles: packFiles.length, packLine: packed.packLine,
   frames: n, pixelDiffs, stateTicks: stateTicks.length, stateDiffs,
   audioSame: plain.audio.hash === packed.audio.hash && plain.audio.frames === packed.audio.frames,
   drawMsPerFrame: { plain: plain.drawMs / plain.ticks, pack: packed.drawMs / packed.ticks },

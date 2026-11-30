@@ -8,8 +8,9 @@
 // ?RUSH_BOOT_SCRIPT_LINES=300 1000 0 0 6 presses START at field 300 (a pad script, lines separated by ';'). No query: the game's own
 // power-on boot.
 // Texture pack (optional, off until the user picks one): "Choose folder…" under the canvas takes a folder written by
-// tools/remaster/build_pack.sh (its textures/*.png and textures/aliases.json), keeps it in IndexedDB and reloads; every instance
-// then gets it at /pack, where the host looks for it (Rush2049-Win/src/util.c). ?RUSH_PACK=0 runs without it.
+// tools/remaster/build_pack.sh (its textures/ and models/ folders and the files at its top, such as fonts.json), keeps it in
+// IndexedDB and reloads; every instance then gets it at /pack, where the host looks for it (Rush2049-Win/src/util.c).
+// ?RUSH_PACK=0 runs without it.
 // ?RUSH_ONLINE_LOBBY=http://localhost:8787 plays online: the page loads online-page.js (web/online/src/browser/online-page.ts), which
 // runs the ONLINE screens on that lobby in one instance and each match in a second one (window.RushApp below).
 // ?RUSH_LEADERBOARD=http://localhost:8787 is the leaderboards: solo runs posted to that lobby's boards, and ghosts to race
@@ -25,12 +26,27 @@
 
   function status(text) { statusLine.textContent = text; }
 
-  // ---- the texture pack: files kept in their own IndexedDB database, written into each instance's file system before main()
-  const PACK_DB = 'rush2049-texture-pack', PACK_STORE = 'files';
+  // ---- the pack: files kept in their own IndexedDB database, written into each instance's file system before main()
+  // Keys are paths relative to the pack's folder: textures/<KEY>.png, textures/aliases.json, models/<OBJ>.glb with the images
+  // the models name (models/textures/...), models/body_smoothing.json, and files at the pack's top (fonts.json). Version 1 of the
+  // database kept only textures/, by bare name: the upgrade moves those under textures/.
+  const PACK_DB = 'rush2049-texture-pack', PACK_STORE = 'files', PACK_DB_VERSION = 2;
   function packDb() {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(PACK_DB, 1);
-      req.onupgradeneeded = () => req.result.createObjectStore(PACK_STORE);
+      const req = indexedDB.open(PACK_DB, PACK_DB_VERSION);
+      req.onupgradeneeded = (ev) => {
+        if (ev.oldVersion < 1) { req.result.createObjectStore(PACK_STORE); return; }
+        if (ev.oldVersion < 2) {
+          const store = req.transaction.objectStore(PACK_STORE);
+          const cursor = store.openCursor();
+          cursor.onsuccess = () => {
+            const c = cursor.result;
+            if (!c) return;
+            if (!String(c.key).includes('/')) { store.put(c.value, 'textures/' + c.key); c.delete(); }
+            c.continue();
+          };
+        }
+      };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
@@ -43,7 +59,7 @@
       tx.onerror = () => { db.close(); reject(tx.error); };
     }));
   }
-  // {name: Uint8Array} of the stored pack (names relative to its textures/ folder), or null
+  // {path: Uint8Array} of the stored pack (paths relative to the pack's folder), or null
   function loadTexturePack() {
     if (settings.RUSH_PACK === '0' || !window.indexedDB) return Promise.resolve(null);
     return packDb().then((db) => new Promise((resolve) => {
@@ -58,14 +74,22 @@
       cursor.onerror = () => { db.close(); resolve(null); };
     })).catch(() => null);
   }
+  // A chosen folder's file -> its path in the pack, or null: from its textures/ or models/ folder on (the pack's folder, or the
+  // folder above it, may be the one chosen), or a file at the top of the chosen folder (fonts.json).
+  function packPath(relative) {
+    const parts = relative.split('/').filter(Boolean);
+    const at = parts.findIndex((p) => p === 'textures' || p === 'models');
+    if (at >= 0 && at < parts.length - 1) return parts.slice(at).join('/');
+    if (parts.length === 2 && /\.(json|txt)$/i.test(parts[1])) return parts[1];
+    return null;
+  }
   function storeTexturePack(fileList) {
-    // keep <anything>/textures/<KEY>.png and <anything>/textures/aliases.json
     const picked = [];
     for (const f of fileList) {
-      const m = /(?:^|\/)textures\/([^/]+\.(?:png|json))$/i.exec(f.webkitRelativePath || f.name);
-      if (m) picked.push([m[1], f]);
+      const name = packPath(f.webkitRelativePath || f.name);
+      if (name) picked.push([name, f]);
     }
-    if (!picked.length) return Promise.reject(new Error('no textures/ folder with PNG files in it'));
+    if (!picked.some(([name]) => /^(textures|models)\//.test(name))) return Promise.reject(new Error('no textures/ or models/ folder in it'));
     return Promise.all(picked.map(([name, f]) => f.arrayBuffer().then((b) => [name, b]))).then((entries) =>
       packTransaction('readwrite', (store) => { store.clear(); for (const [name, b] of entries) store.put(b, name); }));
   }
@@ -77,9 +101,15 @@
     const remove = document.getElementById('texture-pack-remove');
     const input = document.getElementById('texture-pack-input');
     if (!state) return;
-    const n = texturePack ? Object.keys(texturePack).filter((k) => k.endsWith('.png')).length : 0;
-    state.textContent = n ? 'Texture pack: ' + n + ' textures' : (settings.RUSH_PACK === '0' ? 'Texture pack: off' : 'Texture pack: none');
-    remove.hidden = !n;
+    const names = texturePack ? Object.keys(texturePack) : [];
+    const textures = names.filter((k) => /^textures\/[^/]+\.png$/i.test(k)).length;
+    const models = names.filter((k) => /^models\/[^/]+\.glb$/i.test(k)).length;
+    const parts = [];
+    if (textures) parts.push(textures + ' textures');
+    if (models) parts.push(models + ' models');
+    state.textContent = names.length ? 'Texture pack: ' + (parts.join(', ') || names.length + ' files')
+      : (settings.RUSH_PACK === '0' ? 'Texture pack: off' : 'Texture pack: none');
+    remove.hidden = !names.length;
     choose.onclick = () => input.click();
     input.onchange = () => storeTexturePack(input.files).then(() => location.reload(),
       (e) => { state.textContent = 'Texture pack: ' + e.message; });
@@ -87,9 +117,20 @@
   }
   function installTexturePack(m) {
     if (!texturePack) return;
-    m.FS.mkdir('/pack');
-    m.FS.mkdir('/pack/textures');
-    for (const name in texturePack) m.FS.writeFile('/pack/textures/' + name, texturePack[name]);
+    const made = new Set();
+    const folder = (path) => {
+      if (made.has(path)) return;
+      const parent = path.slice(0, path.lastIndexOf('/'));
+      if (parent && parent !== '/pack' && parent.startsWith('/pack')) folder(parent);
+      if (path !== '/') try { m.FS.mkdir(path); } catch (e) { /* exists */ }
+      made.add(path);
+    };
+    folder('/pack');
+    for (const name in texturePack) {
+      const path = '/pack/' + name;
+      folder(path.slice(0, path.lastIndexOf('/')));
+      m.FS.writeFile(path, texturePack[name]);
+    }
     // no environment variable: the host looks in /pack by itself (Rush2049-Win/src/util.c remaster_pack_dir); the environment is in
     // the instance's memory, which an online match hashes, so it stays the same with or without a pack
   }

@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { packFiles, storePack } from './pack_store.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 const N = Number(args.pages || 2);
@@ -64,6 +65,7 @@ const browser = await chromium.launch({
          '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
 });
 
+const pack = args.pack ? packFiles(args.pack) : null;
 const pages = [];
 for (let i = 0; i < N; i++) {
   const ctx = await browser.newContext({ viewport: { width: 720, height: 560 } });
@@ -76,6 +78,8 @@ for (let i = 0; i < N; i++) {
   });
   page.on('pageerror', (e) => { log.push('PAGEERROR ' + e.message); console.log(`page${i} error: ${e.message}`); });
   page.on('crash', () => { log.push('CRASH'); console.log(`page${i}: the page crashed`); });
+  // --pack DIR: the pack in every page's store (view only: the match must hash the same with it); --pack-pages 0,1 for some only
+  if (args.pack && (!args['pack-pages'] || args['pack-pages'].split(',').map(Number).includes(i))) await storePack(page, webUrl, pack);
   const q = new URLSearchParams({
     RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: '1', RUSH_AUDIO_CAPTURE: '1', RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
