@@ -57,6 +57,15 @@ enum AppSettings {
         return pack != nil
     }
 
+    /// "Look" (NOT original look; view only, high quality only): HDR glow with a filmic tone map and grade, car shadows from the sun,
+    /// wet roads (screen-space reflections), TAA, motion blur, a FOV kick and camera shake on boost (RHLELook). RUSH_LOOK=1/0, else the
+    /// user default Look, else on (with high quality).
+    static var look: Bool {
+        if let e = ProcessInfo.processInfo.environment["RUSH_LOOK"] { return e == "1" }
+        if UserDefaults.standard.object(forKey: "Look") != nil { return UserDefaults.standard.bool(forKey: "Look") }
+        return true
+    }
+
     /// "Full screen": the window starts in full screen (Cmd-Ctrl-F toggles it at any time). In a window the system's compositor
     /// drops a refresh now and then (measured: a window that only clears missed 17 refreshes a minute on a 60 Hz display, the game
     /// as many; in full screen 0-2). RUSH_FULLSCREEN=1, or the user default FullScreen.

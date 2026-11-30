@@ -383,8 +383,8 @@ static void load_vertices(RdlCtx *c, uint32_t addr, int n, int v0)
         s->cc = 0;
         if (s->clip[0] < -w * c->clip_x) s->cc |= 1;   /* clip_x > 1: widescreen */
         if (s->clip[0] > w * c->clip_x)  s->cc |= 2;
-        if (s->clip[1] < -w) s->cc |= 4;
-        if (s->clip[1] > w)  s->cc |= 8;
+        if (s->clip[1] < -w * c->clip_y) s->cc |= 4;   /* clip_y > 1: the look's FOV kick */
+        if (s->clip[1] > w * c->clip_y)  s->cc |= 8;
         if (s->clip[2] < -w) s->cc |= 16;   /* near */
         if (s->clip[2] > w)  s->cc |= 32;   /* far  */
         s->valid = 1;
@@ -589,6 +589,7 @@ int rdl_run_frame(const RdlParams *p, RdlFrame *f)
     c->touch = p->touch_sources;
     c->no_culldl = p->no_culldl;
     c->clip_x = p->clip_x_scale > 1.0f ? p->clip_x_scale : 1.0f;
+    c->clip_y = p->clip_y_scale > 1.0f ? p->clip_y_scale : 1.0f;
     for (int i = 0; i < RDL_CALLSTACK; i++) c->call_idx[i] = -1;
     f->dl_start = p->dl_start | RDL_KSEG0;
     f->fb_w = 320; f->fb_h = 240;

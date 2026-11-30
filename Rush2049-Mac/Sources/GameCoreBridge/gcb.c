@@ -723,6 +723,7 @@ typedef struct HleSnap {
     RdlMemory *mem;                 /* frozen */
     uint32_t task;
     float clip_x;                   /* the x clip scale the frame was recorded and is built with */
+    float clip_y;                   /* and the y clip scale (the high-quality look's view margin) */
     RdlObjMapEntry *objmap;         /* the track scene's object identity, made from the native state when the frame was recorded */
     uint32_t nobjmap;
     int refs;
@@ -741,6 +742,7 @@ static HleSnap *hle_record(RdlMemory *mem, uint32_t task)
     if (!s) { rdl_mem_free(mem); return NULL; }
     s->mem = mem; s->task = task; s->refs = 1;
     s->clip_x = rdl_host_clip_x_scale();
+    s->clip_y = rdl_host_clip_y_scale();
     s->objmap = (RdlObjMapEntry *)malloc(GCB_OBJMAP_MAX * sizeof *s->objmap);
     s->nobjmap = s->objmap ? rdl_live_track_objmap(s->objmap, GCB_OBJMAP_MAX) : 0;
     uint32_t dl, ds;
@@ -749,6 +751,7 @@ static HleSnap *hle_record(RdlMemory *mem, uint32_t task)
     p.mem = mem; p.dl_start = dl; p.build_objects = 1; p.touch_sources = 1; p.no_culldl = 1;
     p.objmap = s->objmap; p.nobjmap = s->nobjmap;
     p.clip_x_scale = s->clip_x;   /* widescreen: wider G_CULLDL / clip */
+    p.clip_y_scale = s->clip_y;
     RdlFrame fr;
     memset(&fr, 0, sizeof fr);
     int rc = rdl_run_frame(&p, &fr);
@@ -800,6 +803,7 @@ static void hle_boot_build(uint32_t task)
     if (!mem) { free(s); return; }
     s->mem = mem; s->task = task; s->refs = 1;
     s->clip_x = rdl_host_clip_x_scale();
+    s->clip_y = rdl_host_clip_y_scale();
     s->objmap = (RdlObjMapEntry *)malloc(GCB_OBJMAP_MAX * sizeof *s->objmap);
     s->nobjmap = s->objmap ? rdl_live_track_objmap(s->objmap, GCB_OBJMAP_MAX) : 0;
     ++g_hle_records;
@@ -903,6 +907,7 @@ static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, s
     p.mem = s->mem; p.dl_start = dl; p.build_objects = 1; p.decode_textures = 1; p.tex_cache = g_tex_cache;
     p.objmap = s->objmap; p.nobjmap = s->nobjmap;
     p.clip_x_scale = s->clip_x;
+    p.clip_y_scale = s->clip_y;
     RdlFrame fr;
     memset(&fr, 0, sizeof fr);
     int n = 0;
@@ -993,6 +998,23 @@ void gcb_hle_set_aspect(float aspect)
     const char *ws = getenv("RUSH_WIDE_SCENERY");
     v.scenery_force_all = ws && ws[0] == '1';
     rdl_set_host_view(&v);
+}
+
+void gcb_hle_set_view_margin(float margin)
+{
+    RdlHostView v = *rdl_host_view();
+    if (v.margin == margin) return;
+    v.margin = margin > 1.0f ? margin : 1.0f;
+    rdl_set_host_view(&v);
+}
+
+void gcb_view_look(GcbViewLook *out)
+{
+    memset(out, 0, sizeof *out);
+    out->venue = app_track_index();
+    int car = app_player_car();
+    out->speed = app_car_speed(car);
+    out->boost_pad = app_car_on_boost_pad(car);
 }
 
 void gcb_set_view_detail(int on)

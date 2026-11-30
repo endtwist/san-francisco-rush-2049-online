@@ -93,6 +93,7 @@ typedef struct RdlCtx {
     uint32_t ret[RDL_CALLSTACK], call_target[RDL_CALLSTACK];
     int32_t  call_idx[RDL_CALLSTACK];   /* RdlFrame.calls index per stack level, -1 */
     float    clip_x;                    /* x clip-plane scale (widescreen), 1 = N64 */
+    float    clip_y;                    /* y clip-plane scale (the look's FOV kick), 1 = N64 */
     int call_depth;
     uint32_t texprog;
     /* RDP */

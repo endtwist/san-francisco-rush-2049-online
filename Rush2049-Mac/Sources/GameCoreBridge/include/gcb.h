@@ -128,6 +128,14 @@ void  gcb_hle_set_aspect(float aspect);
  * distances (x2, model cull and fog cull), 0 = the ROM's. Read only by the view pass's scene walk; the block it writes is a view
  * region (left out of the sim hash and snapshots), so peers may differ. */
 void gcb_set_view_detail(int on);
+/* The high-quality look (NEW; view only, nothing here reaches the sim). gcb_hle_set_view_margin widens the interpreter's x and y clip
+ * for the next build by `margin` (>= 1; the FOV kick and camera shake show past the game's frustum: nothing the game culled for its own
+ * view may pop in at the edges). gcb_view_look reads what the look follows of the watched player's car: the venue (track_index: 0-5
+ * TRACK 1-6, 6-13 BATTLE 1-8, 14-17 STUNT 1-4, 18 OBSTACLE 1), its speed (Car.magvel, world units per second) and whether a wheel is on a
+ * boost pad (Car.roadboost). */
+typedef struct { int32_t venue; float speed; int32_t boost_pad; } GcbViewLook;
+void gcb_hle_set_view_margin(float margin);
+void gcb_view_look(GcbViewLook *out);
 /* NEW (online): the most a frame used of its display-list areas (native/gfx3d.h GfxFramePeaks: 3D commands, the scene walk's matrices, the poly
  * list's vertices, 2D commands) over the frames submitted since the last reset; reset != 0 starts over after the read. A frame that ran out of an
  * area counts in dropped_frames. Tools (tools/rollback/dl_peak.c) size the frame blocks from it. */

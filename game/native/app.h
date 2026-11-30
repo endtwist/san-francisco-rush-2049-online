@@ -79,6 +79,10 @@ void app_checkpoint(int i, float p[3]);
 int app_car_body(int slot);                      /* the car model of a player slot */
 void app_car_paint_set(int car, int first, int second, int third);   /* dev review only: repaint a car (-1 keeps a colour; game state) */
 int app_track_id(void);
+/* the high-quality look (view only): the venue (track_index), a car's speed (Car.magvel) and whether a wheel is on a boost pad (Car.roadboost) */
+int app_track_index(void);
+float app_car_speed(int car);
+int app_car_on_boost_pad(int car);
 uint32_t app_game_state(void);
 uint32_t app_race_panel(void);                   /* the walk-disable word the race panel code reads */
 int app_road_points(void);                       /* number of road points, 0 when there is no road */

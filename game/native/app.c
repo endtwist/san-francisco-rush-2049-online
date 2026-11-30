@@ -231,6 +231,17 @@ void app_car_paint_set(int car, int first, int second, int third)
 
 int app_track_id(void) { return cp_hdr.start_time; }
 
+int app_track_index(void) { return track_index; }
+
+float app_car_speed(int car) { return car >= 0 && car < 16 ? cars[car].magvel : 0.0f; }
+
+int app_car_on_boost_pad(int car)
+{
+    if (car < 0 || car >= 16) return 0;
+    const Car *c = &cars[car];
+    return c->roadboost > 0 || c->roadboost_1 > 0 || c->roadboost_2 > 0 || c->roadboost_3 > 0;
+}
+
 uint32_t app_game_state(void) { return gstate; }
 
 uint32_t app_race_panel(void) { return (uint32_t)walk_disable; }

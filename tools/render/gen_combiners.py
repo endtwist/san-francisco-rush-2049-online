@@ -79,7 +79,7 @@ def gen_function(w0, w1, cyc):
              '        float4 t0, t1; float lodf;',
              '        rhle_texels(in, u, RHLE_TEX_PASS, t0, t1, lodf, %s, %s);' % (need0, need1),
              '        float4 shade = rhle_shade(in, u);'] + body + [
-             '        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);',
+             '        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in, u);',
              '    }']
     return name, '\n'.join(lines)
 

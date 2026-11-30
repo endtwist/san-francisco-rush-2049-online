@@ -266,6 +266,9 @@ typedef struct {
                                      inside a call into it are marked hud (never blended) */
     /* --- append-only --- */
     struct RdlTexCache *tex_cache; /* decoded textures kept across frames (rdl_tex_cache_new), or NULL */
+    /* --- append-only --- */
+    float          clip_y_scale;  /* y frustum planes at |y| <= k*w for G_CULLDL and off-screen triangle rejection
+                                     (the high-quality look's FOV kick and shake widen the view; 0 or 1 = N64) */
 } RdlParams;
 
 /* The decoded-texture cache of decode_textures passes (rdl_tmem.c): a tile whose state, TMEM and load pattern a pass decoded before
@@ -328,6 +331,8 @@ typedef struct {
     int   scenery_force_all;  /* pass as trk_scenery_cull force_all when the
                                  view is wider than 4:3 (scenery the stretch
                                  mask hides may be inside the wider frustum)   */
+    float margin;             /* the view-side widening of the clip on both axes (the high-quality look's FOV kick and
+                                 shake show past the game's frustum); 0 or 1 = none */
 } RdlHostView;
 const RdlHostView *rdl_host_view(void);
 void rdl_set_host_view(const RdlHostView *v);
@@ -339,8 +344,10 @@ int rdl_host_scenery_cull(int vp, const float eye[3]);
 /* Same, for a call site that passes the ROM's own force_all argument
  * (render_view passes 0): force_all = rom_force_all || host decision. */
 int rdl_host_scenery_cull_rom(int vp, const float eye[3], int rom_force_all);
-/* x clip scale for RdlParams.clip_x_scale from the host aspect (>= 1). */
+/* x clip scale for RdlParams.clip_x_scale from the host aspect and margin (>= 1). */
 float rdl_host_clip_x_scale(void);
+/* y clip scale for RdlParams.clip_y_scale from the host margin (>= 1). */
+float rdl_host_clip_y_scale(void);
 
 /* ---- draw-time HLE interpolation (rdl_blend.c) ----------
  * The app keeps the last two interpreted game frames A (older) and B (newer)
