@@ -78,8 +78,8 @@ def gen_function(w0, w1, cyc):
              '    fragment FOut %s(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {' % name,
              '        float4 t0, t1; float lodf;',
              '        rhle_texels(in, u, RHLE_TEX_PASS, t0, t1, lodf, %s, %s);' % (need0, need1),
-             '        float4 shade = in.shade;'] + body + [
-             '        return rhle_finish(cmb, shade, in.pos.z, u);',
+             '        float4 shade = rhle_shade(in, u);'] + body + [
+             '        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);',
              '    }']
     return name, '\n'.join(lines)
 

@@ -6,7 +6,18 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
+
+/* glass of a car body, by its material's name (RHLEEnvironmentScene.isGlass): WIND, WINS, BKWS or GLASS in any case */
+static int material_is_glass(const char *name)
+{
+    char up[64];
+    size_t n = 0;
+    for (; name[n] && n < sizeof up - 1; n++) up[n] = (char)toupper((unsigned char)name[n]);
+    up[n] = 0;
+    return strstr(up, "WIND") || strstr(up, "WINS") || strstr(up, "BKWS") || strstr(up, "GLASS");
+}
 
 static uint32_t le32(const unsigned char *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -253,6 +264,8 @@ static int read_primitive(HleGlbModel *m, const Reader *r, const Js *pr, const f
         const Js *v;
         if ((v = member(ex, "rhle_draw")) && v->type == JS_NUM) p.drawIndex = (int)v->num;
         if ((v = member(ex, "rhle_n64_tile")) && v->type == JS_NUM) p.n64Tile = (int)v->num;
+        const Js *name = member(mat, "name");
+        if (name && name->type == JS_STR) p.glass = material_is_glass(name->str);
         const Js *paint = member(ex, "rhle_paint");
         const Js *pbr = member(mat, "pbrMetallicRoughness");
         const Js *f = member(pbr, "baseColorFactor");

@@ -28,6 +28,10 @@ struct RHLEDrawU {
         (.zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero)
     var mode = SIMD4<Int32>(), bl0 = SIMD4<Int32>(), bl1 = SIMD4<Int32>(), lod = SIMD4<Int32>()
     var misc = SIMD4<Float>()
+    var fogp = SIMD4<Float>()     // per-pixel fog (high quality): on, mul, ofs
+    var refl = SIMD4<Float>()     // car paint reflection (high quality, RHLEReflections): mode, strength, F0, environment mip level
+    var eye = SIMD4<Float>()      // the camera's world position
+    var camRight = SIMD4<Float>(), camUp = SIMD4<Float>(), camFwd = SIMD4<Float>()   // its axes; .w: the SHEEN texgen scales
 }
 
 struct RHLEGlbU {
@@ -38,6 +42,7 @@ struct RHLEGlbU {
     var lightDir: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (.zero, .zero, .zero)
     var flags = SIMD4<Int32>()
     var fog = SIMD4<Float>()
+    var normals = SIMD4<Int32>()  // x: the model has normals (world normal out for reflections)
 }
 
 public struct RHLERenderStats {
@@ -78,6 +83,13 @@ public struct RHLEConfig {
     public var modelLodBias = 0
     /// High quality only: round the allowlisted N64 car bodies (RHLEBodySmoothing) the game draws with its own model.
     public var smoothBodies = true
+    /// Widescreen race layout (high quality; the host sets it in the race states): HUD elements anchored to the screen /
+    /// view edges, split-screen views sharing the extra width (RHLEWidescreenLayout). Off: 2D stays the centred 4:3 picture.
+    public var raceLayout = false
+    /// Per-pixel fog with high quality (RHLEPixelFog); false keeps the RSP's per-vertex fog (comparison frames).
+    public var pixelFog = true
+    /// Car paint reflections with high quality (RHLEReflections; the host renders the environment with updateEnvironment).
+    public var reflections = true
     public init() {}
 }
 
@@ -119,6 +131,22 @@ public final class RHLERenderer {
     let traceModels = ProcessInfo.processInfo.environment["RUSH_HLE_TRACE"] == "models"
     var modelTraceFrames = 0
     let dummy: MTLTexture
+    /// Car paint reflections: the environment cube map (made on first use) and the scene of the last frame (RHLEEnvironmentScene).
+    public private(set) var environment: RHLEEnvironmentMap?
+    private var sceneCache: (frame: RHLEFrame, scene: RHLEEnvironmentScene?)?
+    var reflecting: Bool { config.highQuality && config.reflections }
+    func environmentScene(_ frame: RHLEFrame) -> RHLEEnvironmentScene? {
+        if let c = sceneCache, c.frame === frame { return c.scene }
+        let s = RHLEEnvironmentScene(frame: frame)
+        sceneCache = (frame, s)
+        return s
+    }
+    /// Per-pixel fog parameters of the last frame encoded (high quality; RHLEPixelFog), kept while the frame stays.
+    private var fogCache: (frame: RHLEFrame, fog: RHLEPixelFog)?
+    /// The widescreen race layout of the last frame encoded (RHLEWidescreenLayout), kept while the frame and target size stay.
+    private var layoutCache: (frame: RHLEFrame, width: Int, height: Int, layout: RHLEWidescreenLayout?)?
+    /// The widest view of the last race layout relative to its 4:3 width (1 = none): the host widens the interpreter's x clip to match.
+    public private(set) var layoutViewWidening: Float = 1
 
     /// Single resources folder: textures/<KEY>.png,
     /// textures/aliases.json, models/<OBJ>[_LOD<n>].glb.
@@ -195,19 +223,21 @@ public final class RHLERenderer {
         return (pipelines.count, Date().timeIntervalSince(t0) * 1000)
     }
 
-    func pipeline(fragment: String, blend: BlendKind, glb: Bool, alphaToCoverage: Bool = false, writesDepth: Bool = true) -> MTLRenderPipelineState? {
-        let key = "\(fragment)|\(blend.rawValue)|\(glb ? 1 : 0)\(alphaToCoverage ? "|a2c" : "")\(writesDepth ? "" : "|nd")"
+    func pipeline(fragment: String, blend: BlendKind, glb: Bool, alphaToCoverage: Bool = false, writesDepth: Bool = true,
+                  environment: Bool = false) -> MTLRenderPipelineState? {
+        let key = "\(fragment)|\(blend.rawValue)|\(glb ? 1 : 0)\(alphaToCoverage ? "|a2c" : "")\(writesDepth ? "" : "|nd")\(environment ? "|env" : "")"
         if let p = pipelines[key] { return p }
         let constants = MTLFunctionConstantValues()
         var wd = writesDepth
         constants.setConstantValue(&wd, type: .bool, index: 0)
         guard let ff = try? library.makeFunction(name: fragment, constantValues: constants) else { return nil }
         let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = library.makeFunction(name: glb ? "rhle_vs_glb" : "rhle_vs")
+        d.vertexFunction = library.makeFunction(name: environment ? "rhle_vs_env" : (glb ? "rhle_vs_glb" : "rhle_vs"))
         d.fragmentFunction = ff
-        d.colorAttachments[0].pixelFormat = colorFormat
-        d.depthAttachmentPixelFormat = depthFormat
-        d.rasterSampleCount = sampleCount
+        d.colorAttachments[0].pixelFormat = environment ? .rgba8Unorm : colorFormat
+        d.depthAttachmentPixelFormat = environment ? RHLEEnvironmentMap.depthFormat : depthFormat
+        if environment { d.stencilAttachmentPixelFormat = RHLEEnvironmentMap.depthFormat }
+        d.rasterSampleCount = environment ? 1 : sampleCount
         d.isAlphaToCoverageEnabled = alphaToCoverage
         let ca = d.colorAttachments[0]!
         switch blend {
@@ -230,6 +260,41 @@ public final class RHLERenderer {
         stats.pipelines = pipelines.count
         return p
     }
+
+    /// An environment face's depth state: as depthState, and every fragment that passes sets the coverage stencil to 1.
+    func environmentDepthState(compare: Bool, update: Bool) -> MTLDepthStencilState? {
+        let key = "env\(compare)\(update)"
+        if let s = depthStates[key] { return s }
+        let d = MTLDepthStencilDescriptor()
+        d.depthCompareFunction = compare ? .lessEqual : .always
+        d.isDepthWriteEnabled = update
+        let st = MTLStencilDescriptor()
+        st.stencilCompareFunction = .always
+        st.depthStencilPassOperation = .replace
+        d.frontFaceStencil = st; d.backFaceStencil = st
+        let s = device.makeDepthStencilState(descriptor: d)
+        depthStates[key] = s
+        return s
+    }
+
+    /// An environment face's coverage pass: alpha 1 where the face's draws set the stencil.
+    lazy var environmentCoverage: (pipeline: MTLRenderPipelineState, depth: MTLDepthStencilState)? = {
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = library.makeFunction(name: "rhle_vs_fullscreen")
+        d.fragmentFunction = library.makeFunction(name: "rhle_fs_coverage")
+        d.colorAttachments[0].pixelFormat = .rgba8Unorm
+        d.colorAttachments[0].writeMask = .alpha
+        d.depthAttachmentPixelFormat = RHLEEnvironmentMap.depthFormat
+        d.stencilAttachmentPixelFormat = RHLEEnvironmentMap.depthFormat
+        let sd = MTLDepthStencilDescriptor()
+        sd.depthCompareFunction = .always
+        sd.isDepthWriteEnabled = false
+        let st = MTLStencilDescriptor()
+        st.stencilCompareFunction = .equal
+        sd.frontFaceStencil = st; sd.backFaceStencil = st
+        guard let p = try? device.makeRenderPipelineState(descriptor: d), let ds = device.makeDepthStencilState(descriptor: sd) else { return nil }
+        return (p, ds)
+    }()
 
     func depthState(compare: Bool, update: Bool) -> MTLDepthStencilState? {
         let key = "\(compare)\(update)"
@@ -384,12 +449,31 @@ public final class RHLERenderer {
         textures.beginFrame()
         let vdata = (vertices?.count == frame.vertexData.count) ? vertices! : frame.vertexData
         guard let vbuf = vertexBuffer(vdata) else { return }
+        // car paint reflections: the environment (texture 8) and this frame's camera / body calls
+        let scene = reflecting && environment?.ready == true ? environmentScene(frame) : nil
+        enc.setFragmentTexture(scene != nil ? environment!.cube : (environment?.black ?? blackCube), index: 8)
+        enc.setFragmentSamplerState(environmentSampler, index: 8)
         enc.setVertexBuffer(vbuf, offset: 0, index: 0)
         enc.setCullMode(.none)    // face culling was done by the interpreter (ucode semantics)
         enc.setDepthClipMode(.clamp)  // F3DEX2.NoN: no near clipping; the RDP clamps z (HUD 3D icons)
         let fbW = Float(frame.fbW), fbH = Float(frame.fbH)
         let sx = Float(width) / fbW, sy = Float(height) / fbH
         let squeeze = (4.0 / 3.0) / config.aspect
+        var layout: RHLEWidescreenLayout? = nil
+        if config.raceLayout {
+            if let c = layoutCache, c.frame === frame, c.width == width, c.height == height { layout = c.layout }
+            else {
+                layout = RHLEWidescreenLayout(frame: frame, width: width, height: height, squeeze: squeeze)
+                layoutCache = (frame, width, height, layout)
+            }
+        }
+        layoutViewWidening = layout?.maxViewWidening ?? 1
+        func placement(_ i: Int) -> RHLEWidescreenLayout.Placement { layout?.placements[i] ?? RHLEWidescreenLayout.Placement() }
+        var pixelFog: RHLEPixelFog? = nil
+        if config.highQuality && config.pixelFog {
+            if let c = fogCache, c.frame === frame { pixelFog = c.fog }
+            else { pixelFog = RHLEPixelFog(frame: frame); fogCache = (frame, pixelFog!) }
+        }
         // substituted object calls
         var subst: [Int: RHLEModel] = [:]       // call index -> model
         if config.substituteModels && !models.isEmpty {
@@ -435,16 +519,24 @@ public final class RHLERenderer {
             if d.kind == 2 && d.cimgAddr == zimg && zimg != 0 { stats.drawsSkipped += 1; continue }   // z clear
             if d.call >= 0, let m = subst[d.call] {
                 let c = frame.calls[d.call]
-                if i == c.firstDraw { drawModel(m, call: c, frame: frame, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze) }
+                if i == c.firstDraw { drawModel(m, call: c, callIndex: d.call, frame: frame, enc: enc, width: width, height: height, sx: sx, sy: sy,
+                                                squeeze: squeeze, placement: placement(i)) }
                 continue
             }
             var s = drawState(d, sx: sx)
-            var xform = SIMD4<Float>(squeeze, 0, 0, 0)
+            if let fog = pixelFog?.params[i] { s.u.fogp = SIMD4(1, fog.x, fog.y, 0) }
+            if let sc = scene, d.call >= 0, sc.sheenCalls.contains(d.call) {   // an N64 car's SHEEN shell: the real environment
+                setReflection(&s.u, scene: sc, mode: 2, strength: 0.6, f0: 0.04, blur: 1.5)
+                s.u.camRight.w = 1 / max(512 * d.texScale.x, 1e-6); s.u.camUp.w = 1 / max(512 * d.texScale.y, 1e-6)
+            }
+            let place = placement(i)
+            var xform = SIMD4<Float>(place.scale ?? squeeze, place.offset, 0, 0)
             enc.setVertexBytes(&xform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             if (d.omH >> 17) & 3 != 0 && (d.omH >> 20) & 3 == 1 && d.omH & 0x10000 != 0 { stats.unmodelled += 1 }
             let cyc = Int((d.omH >> 20) & 3)
             bindTiles(d, state: &s, frame: frame, enc: enc)
-            guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false) else { continue }
+            guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false,
+                           scissorX: place.scissorX) else { continue }
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
             if let sm = smoothed[i], let ib = smoothIndices {
                 enc.setVertexBuffer(smoothRing[smoothRingIndex], offset: 0, index: 0)
@@ -566,7 +658,7 @@ public final class RHLERenderer {
 
     /// Pipeline, depth, bias, scissor. false = nothing visible (skip).
     func setState(_ s: DrawState, d: RHLEDraw, enc: MTLRenderCommandEncoder, width: Int, height: Int, sx: Float, sy: Float,
-                  squeeze: Float, glb: Bool) -> Bool {
+                  squeeze: Float, glb: Bool, scissorX: (Float, Float)? = nil) -> Bool {
         guard let ps = pipeline(fragment: s.fragment, blend: s.blend, glb: glb, alphaToCoverage: s.alphaToCoverage,
                                 writesDepth: s.writesDepth) else { return false }
         enc.setRenderPipelineState(ps)
@@ -577,8 +669,10 @@ public final class RHLERenderer {
         let fbW = Float(width) / sx
         func mapX(_ fbx: Float) -> Float { (Float(width) / 2) + (fbx * sx - Float(width) / 2) * squeeze }
         let fullW = d.scissor[0] == 0 && Float(d.scissor[2]) / 4 >= fbW
-        let x0 = fullW ? 0 : max(0, Int(mapX(Float(d.scissor[0]) / 4))), y0 = max(0, Int(Float(d.scissor[1]) / 4 * sy))
-        let x1 = fullW ? width : min(width, Int(mapX(Float(d.scissor[2]) / 4).rounded(.up)))
+        // widescreen race layout: a view's scissor is its widened column range
+        var x0 = fullW ? 0 : max(0, Int(mapX(Float(d.scissor[0]) / 4))), y0 = max(0, Int(Float(d.scissor[1]) / 4 * sy))
+        var x1 = fullW ? width : min(width, Int(mapX(Float(d.scissor[2]) / 4).rounded(.up)))
+        if let sxr = scissorX { x0 = max(0, Int(sxr.0.rounded())); x1 = min(width, Int(sxr.1.rounded())) }
         let y1 = min(height, Int((Float(d.scissor[3]) / 4 * sy).rounded(.up)))
         if x1 <= x0 || y1 <= y0 { stats.drawsSkipped += 1; return false }
         enc.setScissorRect(MTLScissorRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
@@ -586,8 +680,8 @@ public final class RHLERenderer {
     }
 
     /// GLB substitute for one object call.
-    func drawModel(_ m: RHLEModel, call c: RHLEObjCall, frame: RHLEFrame, enc: MTLRenderCommandEncoder, width: Int, height: Int,
-                   sx: Float, sy: Float, squeeze: Float) {
+    func drawModel(_ m: RHLEModel, call c: RHLEObjCall, callIndex: Int, frame: RHLEFrame, enc: MTLRenderCommandEncoder, width: Int, height: Int,
+                   sx: Float, sy: Float, squeeze: Float, placement: RHLEWidescreenLayout.Placement = .init()) {
         guard c.drawCount > 0 else { return }
         stats.callsSubstituted += 1
         var g = RHLEGlbU()
@@ -597,7 +691,9 @@ public final class RHLERenderer {
         func l4(_ v: SIMD3<Float>) -> SIMD4<Float> { SIMD4(v.x, v.y, v.z, 0) }
         g.lightCol = (l4(c.lightCol[0]), l4(c.lightCol[1]), l4(c.lightCol[2]))
         g.lightDir = (l4(c.lightDir[0]), l4(c.lightDir[1]), l4(c.lightDir[2]))
-        g.fog = SIMD4(c.fogMul, c.fogOfs, squeeze, 0)
+        g.fog = SIMD4(c.fogMul, c.fogOfs, placement.scale ?? squeeze, placement.offset)
+        let scene = reflecting && environment?.ready == true ? environmentScene(frame) : nil
+        let body = scene?.bodyCalls.contains(callIndex) == true
         for p in m.primitives {
             let d: RHLEDraw
             if let tile = p.n64Tile {   // game-textured: the call's draw on that tile, as it is (none this frame: nothing to draw)
@@ -608,7 +704,15 @@ public final class RHLERenderer {
                 d = frame.draws[c.firstDraw + min(max(0, p.drawIndex), c.drawCount - 1)]
             }
             var s = drawState(d, sx: sx)
+            if config.highQuality && config.pixelFog && d.geomBits & RHLEPixelFog.geometryFog != 0 {
+                s.u.fogp = SIMD4(1, c.fogMul, c.fogOfs, 0)   // the call's own fog, per pixel
+            }
+            if body, let sc = scene {   // a GLB car body: paint, or glass a little more reflective and sharper
+                if RHLEEnvironmentScene.isGlass(material: p.material) { setReflection(&s.u, scene: sc, mode: 1, strength: 0.9, f0: 0.08, blur: 0.5) }
+                else { setReflection(&s.u, scene: sc, mode: 1, strength: 0.7, f0: 0.04, blur: 2) }
+            }
             g.factor = p.factor
+            g.normals.x = p.hasNormal ? 1 : 0
             g.flags = SIMD4(p.hasColor ? 1 : 0, (!p.hasColor && p.hasNormal && d.geomBits & 0x20000 != 0) ? 1 : 0,
                             d.geomBits & 0x10000 != 0 ? 1 : 0, Int32(nl))
             if p.n64Tile != nil {
@@ -628,7 +732,8 @@ public final class RHLERenderer {
                     enc.setFragmentSamplerState(sampler(modeS: p.wrapS, modeT: p.wrapT, linear: p.linear), index: k)
                 }
             }
-            guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: true) else { continue }
+            guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: true,
+                           scissorX: placement.scissorX) else { continue }
             enc.setVertexBuffer(p.vertices, offset: 0, index: 0)
             enc.setVertexBytes(&g, length: MemoryLayout<RHLEGlbU>.stride, index: 1)
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
@@ -642,6 +747,97 @@ public final class RHLERenderer {
             stats.drawsSubmitted += 1
         }
         enc.setVertexBuffer(ring[ringIndex], offset: 0, index: 0)   // restore the draw-list vertices
+    }
+
+    // MARK: car paint reflections (RHLEReflections)
+
+    lazy var blackCube: MTLTexture = {
+        let d = MTLTextureDescriptor.textureCubeDescriptor(pixelFormat: .rgba8Unorm, size: 1, mipmapped: false)
+        let t = device.makeTexture(descriptor: d)!
+        var black: UInt32 = 0xFF00_0000
+        for face in 0..<6 { t.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, slice: face, withBytes: &black, bytesPerRow: 4, bytesPerImage: 4) }
+        return t
+    }()
+    lazy var environmentSampler: MTLSamplerState? = {
+        let d = MTLSamplerDescriptor()
+        d.minFilter = .linear; d.magFilter = .linear; d.mipFilter = .linear
+        d.sAddressMode = .clampToEdge; d.tAddressMode = .clampToEdge; d.rAddressMode = .clampToEdge
+        return device.makeSamplerState(descriptor: d)
+    }()
+
+    func setReflection(_ u: inout RHLEDrawU, scene: RHLEEnvironmentScene, mode: Float, strength: Float, f0: Float, blur: Float) {
+        u.refl = SIMD4(mode, strength, f0, blur)
+        let c = scene.camera
+        u.eye = SIMD4(c.eye, 1)
+        u.camRight = SIMD4(c.right, 0); u.camUp = SIMD4(c.up, 0); u.camFwd = SIMD4(c.forward, 0)
+    }
+
+    /// Car paint reflections: render `faces` faces of the environment cube map around the player's car from this frame (the
+    /// host calls it once per refresh, before the main pass, in the same command buffer: one face; offscreen renders: all six),
+    /// then its mip levels. Nothing without high quality, reflections, or a car in the frame.
+    public func updateEnvironment(_ frame: RHLEFrame, commandBuffer cb: MTLCommandBuffer, faces: Int = 1, vertices: Data? = nil) {
+        guard reflecting, let scene = environmentScene(frame) else { return }
+        if environment == nil {
+            environment = RHLEEnvironmentMap(device: device)
+            for (fn, bk) in RHLECombinersGen.pipelines {   // the face pipelines, made once so that no face compiles during play
+                _ = pipeline(fragment: fn, blend: BlendKind(rawValue: bk) ?? .opaque, glb: false, writesDepth: false, environment: true)
+            }
+            for bk in [BlendKind.opaque, .alpha, .additive, .mulDst] {
+                _ = pipeline(fragment: "rhle_fs", blend: bk, glb: false, writesDepth: false, environment: true)
+            }
+        }
+        guard let env = environment else { return }
+        let vdata = (vertices?.count == frame.vertexData.count) ? vertices! : frame.vertexData
+        guard let vbuf = env.vertexBuffer(vdata, device: device) else { return }
+        let n = RHLEEnvironmentMap.faceSize
+        let sx = Float(n) / Float(max(frame.fbW, 1))
+        for _ in 0..<max(1, min(6, faces)) {
+            let rp = MTLRenderPassDescriptor()
+            rp.colorAttachments[0].texture = env.cube
+            rp.colorAttachments[0].slice = env.nextFace
+            rp.colorAttachments[0].loadAction = .clear
+            rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)   // nothing drawn: no coverage
+            rp.colorAttachments[0].storeAction = .store
+            rp.depthAttachment.texture = env.depth
+            rp.depthAttachment.loadAction = .clear
+            rp.depthAttachment.clearDepth = 1
+            rp.depthAttachment.storeAction = .dontCare
+            rp.stencilAttachment.texture = env.depth
+            rp.stencilAttachment.loadAction = .clear
+            rp.stencilAttachment.clearStencil = 0
+            rp.stencilAttachment.storeAction = .dontCare
+            guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
+            enc.setStencilReferenceValue(1)
+            enc.label = "environment face \(env.nextFace)"
+            enc.setCullMode(.none)
+            enc.setVertexBuffer(vbuf, offset: 0, index: 0)
+            var vp = RHLEEnvironmentMap.faceViewProjection(env.nextFace, centre: scene.centre)
+            enc.setVertexBytes(&vp, length: MemoryLayout<simd_float4x4>.stride, index: 1)
+            enc.setFragmentTexture(environment?.black ?? blackCube, index: 8)
+            enc.setFragmentSamplerState(environmentSampler, index: 8)
+            enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: n, height: n))
+            for i in scene.draws {
+                let d = frame.draws[i]
+                var s = drawState(d, sx: sx)
+                s.alphaToCoverage = false; s.u.lod.z = 0
+                bindTiles(d, state: &s, frame: frame, enc: enc)
+                guard let ps = pipeline(fragment: s.fragment, blend: s.blend, glb: false, writesDepth: false, environment: true) else { continue }
+                enc.setRenderPipelineState(ps)
+                enc.setDepthStencilState(environmentDepthState(compare: s.zcmp, update: s.zupd))
+                if s.decal { enc.setDepthBias(-4, slopeScale: -1, clamp: 0) } else { enc.setDepthBias(0, slopeScale: 0, clamp: 0) }
+                enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
+            }
+            if let coverage = environmentCoverage {
+                enc.setRenderPipelineState(coverage.pipeline)
+                enc.setDepthStencilState(coverage.depth)
+                enc.setDepthBias(0, slopeScale: 0, clamp: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            }
+            enc.endEncoding()
+            env.advance()
+        }
+        if let blit = cb.makeBlitCommandEncoder() { blit.generateMipmaps(for: env.cube); blit.endEncoding() }
     }
 
     // MARK: offscreen
@@ -676,6 +872,7 @@ public final class RHLERenderer {
         rp.depthAttachment.loadAction = .clear
         rp.depthAttachment.clearDepth = 1.0
         rp.depthAttachment.storeAction = .dontCare
+        updateEnvironment(frame, commandBuffer: cb, faces: 6, vertices: vertices)
         guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return nil }
         encode(frame, into: enc, width: width, height: height, onlyDraw: onlyDraw, vertices: vertices)
         enc.endEncoding()

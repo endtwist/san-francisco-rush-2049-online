@@ -250,6 +250,7 @@ static int build_step(HleModelLibrary *lib)
         p->drawIndex = g->drawIndex;
         p->hasColor = g->hasColor; p->hasNormal = g->hasNormal;
         p->n64Tile = g->n64Tile;
+        p->glass = g->glass;
     }
     finish(lib, b, NULL);
     return 1;

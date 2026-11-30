@@ -1,0 +1,48 @@
+# fields 20000
+# 4P RACE on TRACK 2 through the menus: MAIN MENU players -> 4, JUST PLAY x4, SELECT MODE (first: race), SELECT TRACK right
+# to TRACK 2, cars x4, then all four drive (the 4-view track 2 race; RUSH_DEV_VIEWS=4 quick start crashed at boot)
+#env M64COV_PADS=1:mem,1:mem,1:mem,1:mem
+@include _to_mainmenu_nopak.inc
+phase frontend
+wait 30
+press 0 0001 4 30
+press 0 0001 4 30
+press 0 0001 4 30
+shot players4
+press 0 0080
+waitstate 20 2000
+wait 30
+press 0 0080 4 30
+press 1 0080 4 30
+press 2 0080 4 30
+press 3 0080 4 30
+waitstate 40 2000
+wait 30
+shot mode_select
+press 0 0080
+waitstate 80 2000
+wait 30
+press 0 0001 4 30
+wait 30
+shot track_select
+press 0 0080
+waitstate 100 2000
+wait 60
+shot car_select
+press 0 0080 4 20
+press 1 0080 4 20
+press 2 0080 4 20
+press 3 0080 4 20
+phase load
+waitstate 400000 3000
+phase race
+hold 0 00000080
+hold 1 00000080
+hold 2 00000080
+hold 3 00000080
+wait 600
+shot race4p_run
+wait 1200
+shot race4p_later
+release
+quit

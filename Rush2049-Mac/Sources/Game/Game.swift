@@ -81,7 +81,13 @@ class Game {
         if quickStart {
             let v = allVenues[selectedVenue]
             // RUSH_DEV_CARS=<n> (dev, frame-time checks): a seat match of n cars (gcb_set_seat_match: one human, the rest drones)
-            if let n = env["RUSH_DEV_CARS"].flatMap({ Int32($0) }), n > 0 { gcb_set_seat_match(n, 1, 1, 0) }
+            // RUSH_DEV_VIEWS=<k> (dev, split-screen frames): k local players (1-4), each with a view of its own, in a race of 6 cars,
+            // or of 4 with four views: the game's own 4-player race. Six cars in four views overflow the frame's 3D display list on
+            // track 2 (4000 commands, the N64's 32000 bytes; render_display_list writes past frame_dl[1] into the host's globals), a
+            // race the game never sets up; RUSH_DEV_CARS still asks for any count.
+            let views = env["RUSH_DEV_VIEWS"].flatMap({ Int32($0) }).map { max(1, min(4, $0)) } ?? 1
+            if let n = env["RUSH_DEV_CARS"].flatMap({ Int32($0) }), n > 0 { gcb_set_seat_match(max(n, views), views, views, 0) }
+            else if views > 1 { gcb_set_seat_match(views == 4 ? 4 : 6, views, views, 0) }
             gcb_boot_quickstart(Int32(v.index), Int32(selectedCar))
             core.aiEnabled = env["RUSH_AI"] != "0"
             FileHandle.standardError.write(Data("[boot] quick start: \(v.name), car \(selectedCar): the game's own menus driven by pad presses\n".utf8))
@@ -184,7 +190,11 @@ class Game {
         return p.count == 3 ? (p[0], Int32(p[1]), Int32(p[2])) : nil
     }()
     private var devTrimApplied = false
+    /// RUSH_DEV_FOG=<0..3> (dev, fog review frames): the SELECT TRACK screen's fog option, as if set there (held until the race starts,
+    /// which reads it). Review runs only.
+    private lazy var devFog: Int32? = env["RUSH_DEV_FOG"].flatMap { Int32($0) }
     private func devPaintCycle(field: Int) {
+        if let level = devFog, gcb_game_state() & 0x0060_0000 == 0 { gcb_dev_fog_option(level) }
         if devPaint == nil, let t = devTrim, !devTrimApplied, field >= t.field, gcb_game_state() == 0x00400000 {
             devTrimApplied = true
             gcb_dev_paint(0, -1, t.second, t.third)

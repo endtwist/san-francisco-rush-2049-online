@@ -64,8 +64,11 @@ public final class RHLEModelPrimitive {
     public let hasColor: Bool, hasNormal: Bool
     /// Game-textured: drawn as the call's draw that samples this tile (extras.rhle_n64_tile), TEXCOORD_0 in N64 texels; nil = own texture
     public let n64Tile: Int?
+    public let material: String            // the glTF material's name ("" = none): reflections tell glass from paint by it
     init(vertices: MTLBuffer, vertexCount: Int, indices: MTLBuffer?, indexCount: Int, texture: MTLTexture?, texW: Int, texH: Int,
-         wrapS: Int, wrapT: Int, linear: Bool, factor: SIMD4<Float>, drawIndex: Int, hasColor: Bool, hasNormal: Bool, n64Tile: Int? = nil) {
+         wrapS: Int, wrapT: Int, linear: Bool, factor: SIMD4<Float>, drawIndex: Int, hasColor: Bool, hasNormal: Bool, n64Tile: Int? = nil,
+         material: String = "") {
+        self.material = material
         self.vertices = vertices; self.vertexCount = vertexCount; self.indices = indices; self.indexCount = indexCount
         self.texture = texture; self.texW = texW; self.texH = texH; self.wrapS = wrapS; self.wrapT = wrapT
         self.linear = linear; self.factor = factor; self.drawIndex = drawIndex; self.hasColor = hasColor; self.hasNormal = hasNormal
@@ -257,7 +260,8 @@ public final class RHLEModelLibrary {
             let p = ps[0]
             out.append(RHLEModelPrimitive(vertices: vb, vertexCount: verts.count, indices: ib, indexCount: idx.count, texture: p.texture,
                                           texW: p.texW, texH: p.texH, wrapS: p.wrapS, wrapT: p.wrapT, linear: p.linear, factor: p.factor,
-                                          drawIndex: p.drawIndex, hasColor: p.hasColor, hasNormal: p.hasNormal, n64Tile: p.n64Tile))
+                                          drawIndex: p.drawIndex, hasColor: p.hasColor, hasNormal: p.hasNormal, n64Tile: p.n64Tile,
+                                          material: p.material))
         }
         return RHLEModel(name: m.name, primitives: out, highQualityOnly: m.highQualityOnly)
     }
@@ -435,8 +439,10 @@ public final class RHLEModelLibrary {
                 var drawIndex = 0
                 var n64Tile: Int?
                 var wrapS = 0, wrapT = 0, linear = true
+                var materialName = ""
                 if let matI = pr["material"] as? NSNumber, matI.intValue < materials.count {
                     let mat = materials[matI.intValue]
+                    materialName = mat["name"] as? String ?? ""
                     if let ex = mat["extras"] as? [String: Any], let k = ex["rhle_draw"] as? NSNumber { drawIndex = k.intValue }
                     if let ex = mat["extras"] as? [String: Any], let k = ex["rhle_n64_tile"] as? NSNumber { n64Tile = k.intValue }
                     let pbr = mat["pbrMetallicRoughness"] as? [String: Any] ?? [:]
@@ -459,7 +465,7 @@ public final class RHLEModelLibrary {
                 prims.append(RHLEModelPrimitive(vertices: vb, vertexCount: verts.count, indices: ib, indexCount: icount,
                                                 texture: tex?.0, texW: tex?.1 ?? 1, texH: tex?.2 ?? 1, wrapS: wrapS, wrapT: wrapT,
                                                 linear: linear, factor: factor, drawIndex: drawIndex,
-                                                hasColor: col != nil, hasNormal: nrm != nil, n64Tile: n64Tile))
+                                                hasColor: col != nil, hasNormal: nrm != nil, n64Tile: n64Tile, material: materialName))
             }
         }
         let assetExtras = (json["asset"] as? [String: Any])?["extras"] as? [String: Any]

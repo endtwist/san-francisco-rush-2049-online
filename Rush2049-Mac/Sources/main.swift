@@ -16,8 +16,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         // Create window
         let screen = NSScreen.main!
-        let size = NSSize(width: min(1500, screen.visibleFrame.width - 40),
-                          height: min(940, screen.visibleFrame.height - 40))
+        // RUSH_WINDOW=<w>x<h> (points; dev, e.g. 1280x720 for 16:9 frames): the window's content size
+        let asked = (ProcessInfo.processInfo.environment["RUSH_WINDOW"] ?? "").split(separator: "x").compactMap { Double($0) }
+        let size = asked.count == 2 ? NSSize(width: asked[0], height: asked[1])
+                                    : NSSize(width: min(1500, screen.visibleFrame.width - 40), height: min(940, screen.visibleFrame.height - 40))
         let frame = NSRect(x: (screen.frame.width - size.width) / 2,
                           y: (screen.frame.height - size.height) / 2,
                           width: size.width,

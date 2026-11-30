@@ -2,10 +2,13 @@
 // (rdl_dump --pack -> FRAMEDIR/frame.rdlf) through Rush2049-Mac/Sources/RenderHLE.
 //
 //   rhle_render FRAMEDIR OUT.png [--size 640x480] [--resources DIR] [--pack DIR] [--upto N] [--hide OBJNAME]...
-//               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F] [--hq]
+//               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F] [--hq] [--race-layout] [--no-pixel-fog] [--no-reflections]
+//               [--env-faces OUT.png]: the car reflections' environment cube (high quality), its six faces +X -X +Y -Y +Z -Z in a row
 //   --calls OBJ: print each call of object OBJ (name prefix) with the output pixel its model origin projects to (review crops)
 //   --hq: high quality (RHLEConfig.highQuality, mipmapped textures, 4x MSAA), as the app's View > High Quality
+//   --race-layout: the widescreen race layout (RHLEWidescreenLayout)
 import Foundation
+import Metal
 import simd
 
 let args = CommandLine.arguments
@@ -19,7 +22,8 @@ var texturePack: URL? = nil
 var upto: Int? = nil
 var hide = Set<String>()
 var aspect: Float = 4.0 / 3.0
-var uber = false, noModels = false, highQuality = false
+var uber = false, noModels = false, highQuality = false, raceLayout = false, pixelFog = true, reflections = true
+var envFaces: String? = nil
 var frames = 1
 var listCalls: String? = nil
 var statsJSON: String? = nil
@@ -40,6 +44,10 @@ while i < args.count {
     case "--no-models": noModels = true
     case "--hq": highQuality = true
     case "--calls": listCalls = args[i + 1]; i += 1
+    case "--race-layout": raceLayout = true
+    case "--no-pixel-fog": pixelFog = false
+    case "--no-reflections": reflections = false
+    case "--env-faces": envFaces = args[i + 1]; i += 1
     case "--aspect":
         let p = args[i + 1].split(separator: ":").compactMap { Float($0) }
         if p.count == 2 { aspect = p[0] / p[1] }
@@ -64,6 +72,9 @@ do {
     r.config.highQuality = highQuality
     r.textures.highQuality = highQuality
     if highQuality { r.sampleCount = 4 }
+    r.config.raceLayout = raceLayout
+    r.config.pixelFog = pixelFog
+    r.config.reflections = reflections
     let precompiled = r.stats.pipelines
     if let prefix = listCalls {
         let squeeze = (4.0 / 3.0) / aspect
@@ -87,6 +98,21 @@ do {
         ms = Date().timeIntervalSince(t0) * 1000
     }
     guard let out = px else { print("render failed"); exit(1) }
+    if let ef = envFaces, let env = r.environment {
+        let n = RHLEEnvironmentMap.faceSize
+        let buf = r.device.makeBuffer(length: n * n * 4 * 6, options: .storageModeShared)!
+        let cb = r.device.makeCommandQueue()!.makeCommandBuffer()!
+        let blit = cb.makeBlitCommandEncoder()!
+        for face in 0..<6 {
+            blit.copy(from: env.cube, sourceSlice: face, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: n, height: n, depth: 1),
+                      to: buf, destinationOffset: face * n * n * 4, destinationBytesPerRow: n * 4, destinationBytesPerImage: n * n * 4)
+        }
+        blit.endEncoding(); cb.commit(); cb.waitUntilCompleted()
+        let p = buf.contents().assumingMemoryBound(to: UInt8.self)
+        var row = [UInt8](repeating: 0, count: n * 6 * n * 4)
+        for face in 0..<6 { for y in 0..<n { for x in 0..<n { for c in 0..<4 { row[(y * n * 6 + face * n + x) * 4 + c] = p[face * n * n * 4 + (y * n + x) * 4 + c] } } } }
+        _ = RHLEImage.writePNG(URL(fileURLWithPath: ef), w: n * 6, h: n, rgba: row)
+    }
     guard RHLEImage.writePNG(URL(fileURLWithPath: args[2]), w: w, h: h, rgba: out) else { print("png write failed"); exit(1) }
     let s = r.stats
     if s.trianglesSmoothed > 0 { print(String(format: "smoothed %d game triangles in %.2f ms", s.trianglesSmoothed, s.smoothMs)) }

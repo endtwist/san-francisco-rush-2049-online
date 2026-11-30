@@ -30,6 +30,8 @@
 /* glBindBufferRange is not in gl.h's list: loaded here. */
 static PFNGLBINDBUFFERRANGEPROC hle_glBindBufferRange;
 
+void hle_bind_uniform_range(GLuint ubo, GLintptr offset, GLsizeiptr size) { hle_glBindBufferRange(GL_UNIFORM_BUFFER, 0, ubo, offset, size); }
+
 enum { BLEND_OPAQUE = 0, BLEND_ALPHA = 1, BLEND_ADDITIVE = 2, BLEND_MULDST = 3 };
 
 /* EXT_texture_filter_anisotropic (desktop GL extension; WebGL 2 exposes it as EXT_texture_filter_anisotropic) */
@@ -66,11 +68,15 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
 {
     memset(r, 0, sizeof *r);
     r->config.aspect = 4.0f / 3.0f;
+    r->config.pixelFog = 1;
+    const char *refl = getenv("RUSH_REFLECTIONS");   /* comparison frames: RUSH_REFLECTIONS=0, car reflections off */
+    r->config.reflections = !(refl && strcmp(refl, "0") == 0);
     if (!hle_glBindBufferRange) hle_glBindBufferRange = (PFNGLBINDBUFFERRANGEPROC)SDL_GL_GetProcAddress("glBindBufferRange");
     if (!hle_glBindBufferRange) { fprintf(stderr, "[hle] missing entry point glBindBufferRange\n"); return -1; }
     r->prog = hle_shaders_program();
     if (!r->prog) { fprintf(stderr, "[hle] shader build failed\n"); return -1; }
-    r->loc_xform = glGetUniformLocation(r->prog, "u_xform");
+    r->envFaceVPLoc = glGetUniformLocation(r->prog, "u_faceVP");
+    r->envPassLoc = glGetUniformLocation(r->prog, "u_envPass");
     r->glbProg = hle_shaders_glb_program();
     if (!r->glbProg) { fprintf(stderr, "[hle] GLB shader build failed\n"); return -1; }
     r->loc_glb_mvpf = glGetUniformLocation(r->glbProg, "u_mvpf");
@@ -86,13 +92,8 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     glBindVertexArray(r->vao);
     glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
     glBufferData(GL_ARRAY_BUFFER, 16, NULL, GL_STREAM_DRAW);
-    /* RDLF vertex (40 B): f32 pos[4] @0, f32 st[2] @16, f32 world[3] @24 (unused), u8 rgba[4] @36 */
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)0);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)16);
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, HLE_VERTEX_STRIDE, (const void *)36);   /* rgba / 255 */
+    for (int a = 0; a < 4; a++) glEnableVertexAttribArray((GLuint)a);
+    frame_attributes(0);
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
@@ -103,7 +104,7 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     glBindVertexArray(r->smoothVao);
     glBindBuffer(GL_ARRAY_BUFFER, r->smoothVbo);
     glBufferData(GL_ARRAY_BUFFER, 16, NULL, GL_STREAM_DRAW);
-    for (int a = 0; a < 3; a++) glEnableVertexAttribArray((GLuint)a);
+    for (int a = 0; a < 4; a++) glEnableVertexAttribArray((GLuint)a);
     frame_attributes(0);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, r->smoothIbo);
     glBindVertexArray(0);
@@ -137,6 +138,8 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
 void hle_renderer_free(HleRenderer *r)
 {
     hle_tex_free(&r->textures);
+    hle_wide_layout_free(&r->layout);
+    hle_env_free(r);
     hle_models_free(&r->models);
     hle_smooth_free(&r->smoothing);
     if (r->smoothVao) glDeleteVertexArrays(1, &r->smoothVao);
@@ -235,12 +238,7 @@ static int blend_kind(uint32_t omL, int cycle, int *finalInShader, int32_t bl0[4
     return blend;
 }
 
-typedef struct {
-    HleDrawU u;
-    int blend, zcmp, zupd, decal, linear, alphaToCoverage;
-} HleDrawState;
-
-static void draw_state(const HleRenderer *r, const HleDraw *d, float sx, HleDrawState *s)
+void hle_draw_state(const HleRenderer *r, const HleDraw *d, float sx, HleDrawState *s)
 {
     memset(s, 0, sizeof *s);
     uint32_t omH = d->omH, omL = d->omL;
@@ -288,7 +286,8 @@ static void draw_state(const HleRenderer *r, const HleDraw *d, float sx, HleDraw
  * Metal's scissor origin is top-left (y down); GL's is bottom-left: the rect
  * is computed exactly as in the Swift (top-left) and flipped at the end.
  * 0 = nothing visible (skip). */
-static int scissor_rect(const HleDraw *d, int width, int height, float sx, float sy, float squeeze, HlePrepared *p)
+static int scissor_rect(const HleDraw *d, int width, int height, float sx, float sy, float squeeze, const HleWidePlacement *wp,
+                        HlePrepared *p)
 {
     float fbW = (float)width / sx;
     float hw = (float)width / 2;
@@ -302,6 +301,11 @@ static int scissor_rect(const HleDraw *d, int width, int height, float sx, float
         x1 = b < width ? b : width;
     }
 #undef MAPX
+    if (wp && wp->hasScissor) {   /* widescreen race layout: a view's scissor is its widened column range */
+        int a = (int)lroundf(wp->sx0), b = (int)lroundf(wp->sx1);
+        x0 = a > 0 ? a : 0;
+        x1 = b < width ? b : width;
+    }
     int y0 = (int)((float)d->scissor[1] / 4 * sy); if (y0 < 0) y0 = 0;
     int y1 = (int)ceilf((float)d->scissor[3] / 4 * sy); if (y1 > height) y1 = height;
     if (x1 <= x0 || y1 <= y0) return 0;
@@ -312,7 +316,7 @@ static int scissor_rect(const HleDraw *d, int width, int height, float sx, float
     return 1;
 }
 
-static void set_blend(int kind)
+void hle_set_blend(int kind)
 {
     if (kind == BLEND_OPAQUE) { glDisable(GL_BLEND); return; }
     glEnable(GL_BLEND);
@@ -325,7 +329,7 @@ static void set_blend(int kind)
 }
 
 /* the tiles of a draw as the draw list's own triangles sample them: textures, samplers and the tile uniforms (RHLERenderer.bindTiles) */
-static void bind_tiles(HleRenderer *r, const HleDraw *d, HleFrame *f, HleDrawState *s, HlePrepared *p)
+void hle_bind_tiles(HleRenderer *r, const HleFrame *f, const HleDraw *d, HleDrawState *s, HlePrepared *p)
 {
     int cyc = (int)((d->omH >> 20) & 3);
     int lodOn = cyc == 1 && (d->omH & 0x10000) != 0 && d->kind == 0;
@@ -577,21 +581,36 @@ static void smooth_indices(HleRenderer *r, int triangles)
     r->smoothIboTriangles = n;
 }
 
-/* RDLF vertex attributes (40 B) at byte `base` of the bound array buffer: f32 pos[4] @0, f32 st[2] @16, u8 rgba[4] @36 */
+/* RDLF vertex attributes (40 B) at byte `base` of the bound array buffer: f32 pos[4] @0, f32 st[2] @16,
+ * f32 world[3] @24 (car reflections), u8 rgba[4] @36 (rgba / 255) */
 static void frame_attributes(size_t base)
 {
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)(base));
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)(base + 16));
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, HLE_VERTEX_STRIDE, (const void *)(base + 36));
+    glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)(base + 24));
+}
+
+/* the refl uniforms of a reflecting draw (RHLERenderer.setReflection): mode 1 a GLB body, 2 an N64 SHEEN shell */
+static void set_reflection(const HleRenderer *r, HleDrawU *u, const HleEnvScene *scene, float mode, float strength, float f0, float blur)
+{
+    const HleCamera *c = &scene->camera;
+    u->refl[0] = mode; u->refl[1] = strength; u->refl[2] = f0; u->refl[3] = blur;
+    memcpy(u->eye, c->eye, sizeof c->eye); u->eye[3] = (float)(r->env.levels - 1);
+    memcpy(u->camRight, c->right, sizeof c->right); memcpy(u->camUp, c->up, sizeof c->up);
+    memcpy(u->camFwd, c->forward, sizeof c->forward);
+    u->camRight[3] = 0; u->camUp[3] = 0; u->camFwd[3] = 0;
 }
 
 /* The GLB substitute of one object call (RHLERenderer.drawModel): one prepared draw per primitive, each with the render state of
  * one of the call's own draws. Returns the prepared count after it. */
-static int prepare_model(HleRenderer *r, const HleModel *m, const HleCall *c, HleFrame *f, int width, int height, float sx, float sy,
-                         float squeeze, int np)
+static int prepare_model(HleRenderer *r, const HleModel *m, int callIndex, HleFrame *f, int width, int height, float sx, float sy,
+                         float squeeze, const HleWidePlacement *wp, const HleEnvScene *scene, int np)
 {
+    const HleCall *c = &f->calls[callIndex];
     if (c->drawCount <= 0) return np;
     r->stats.callsSubstituted++;
+    int body = scene && scene->bodyCall[callIndex];
     HleGlbU g;
     memset(&g, 0, sizeof g);
     call_clip_matrix(c, f, g.mvpf);
@@ -599,7 +618,9 @@ static int prepare_model(HleRenderer *r, const HleModel *m, const HleCall *c, Hl
     int nl = c->nlights < 2 ? c->nlights : 2;
     for (int l = 0; l < 3; l++)
         for (int k = 0; k < 3; k++) { g.lightCol[l][k] = c->lightCol[l][k]; g.lightDir[l][k] = c->lightDir[l][k]; }
-    g.fog[0] = c->fogMul; g.fog[1] = c->fogOfs; g.fog[2] = squeeze;
+    g.fog[0] = c->fogMul; g.fog[1] = c->fogOfs;
+    g.fog[2] = wp && wp->hasScale ? wp->scale : squeeze;
+    g.fog[3] = wp ? wp->offset : 0;
     for (int pi = 0; pi < m->nprimitives; pi++) {
         const HleModelPrimitive *mp = &m->primitives[pi];
         const HleDraw *d = NULL;
@@ -613,11 +634,11 @@ static int prepare_model(HleRenderer *r, const HleModel *m, const HleCall *c, Hl
             d = &f->draws[c->firstDraw + k];
         }
         HleDrawState s;
-        draw_state(r, d, sx, &s);
+        hle_draw_state(r, d, sx, &s);
         HlePrepared *p = &r->prep[np];
         memset(p, 0, sizeof *p);
         if (mp->n64Tile >= 0) {
-            bind_tiles(r, d, f, &s, p);   /* TEXCOORD_0 are the N64's s, t: the draw's own tiles sample them */
+            hle_bind_tiles(r, f, d, &s, p);   /* TEXCOORD_0 are the N64's s, t: the draw's own tiles sample them */
         } else {
             /* TEXEL0/1 = the GLB texture in its own normalized space: tc = uv*W - 0.5*bilinear (+0.5 in sample_tile) -> uv */
             float lin = mp->linear ? 1.0f : 0.0f, tw = (float)mp->texW, th = (float)mp->texH;
@@ -629,7 +650,14 @@ static int prepare_model(HleRenderer *r, const HleModel *m, const HleCall *c, Hl
             GLuint smp = sampler(r, mp->wrapS, mp->wrapT, mp->linear, 0, 0);
             for (int k = 0; k < 8; k++) { p->tex[k] = k < 2 && mp->texture ? mp->texture : r->dummy; p->samp[k] = smp; }
         }
-        if (!scissor_rect(d, width, height, sx, sy, squeeze, p)) { r->stats.drawsSkipped++; continue; }
+        if (r->config.highQuality && r->config.pixelFog && (d->geomBits & 0x10000) != 0) {   /* the call's own fog, per pixel */
+            s.u.fogp[0] = 1; s.u.fogp[1] = c->fogMul; s.u.fogp[2] = c->fogOfs;
+        }
+        if (body) {   /* a GLB car body: paint, or glass a little more reflective and sharper */
+            if (mp->glass) set_reflection(r, &s.u, scene, 1, 0.9f, 0.08f, 0.5f);
+            else set_reflection(r, &s.u, scene, 1, 0.7f, 0.04f, 2);
+        }
+        if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
         g.factor[0] = mp->factor[0]; g.factor[1] = mp->factor[1]; g.factor[2] = mp->factor[2]; g.factor[3] = mp->factor[3];
         g.flags[0] = mp->hasColor;
         g.flags[1] = !mp->hasColor && mp->hasNormal && (d->geomBits & 0x20000) != 0;
@@ -676,6 +704,18 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     uint32_t zimg = 0;
     uint32_t lastCimg = f->ndraws ? f->draws[f->ndraws - 1].cimgAddr : 0;
     int smoothMost = 0;
+    const HleWidePlacement *placements = NULL;
+    if (r->config.raceLayout) {
+        HleWideLayout *L = &r->layout;
+        if (!(L->frame == f->serial && L->width == width && L->height == height)) {
+            L->valid = hle_wide_layout(L, f, f->verts, width, height, squeeze);
+            L->frame = f->serial; L->width = width; L->height = height;
+        }
+        if (L->valid) placements = L->p;
+    }
+    r->layoutViewWidening = placements ? r->layout.maxViewWidening : 1;
+    /* car paint reflections: the environment (unit 8) and this frame's camera / SHEEN shells / car bodies */
+    const HleEnvScene *scene = hle_env_reflecting(r) && hle_env_ready(r) ? hle_env_scene(r, f, f->verts) : NULL;
     for (int i = 0; i < f->ndraws; i++) {
         const HleDraw *d = &f->draws[i];
         if (d->n == 0) { r->stats.drawsSkipped++; continue; }
@@ -684,19 +724,31 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         if (d->kind == 2 && d->cimgAddr == zimg && zimg != 0) { r->stats.drawsSkipped++; continue; }   /* z clear */
         if (d->call >= 0 && d->call < f->ncalls && r->callModel[d->call]) {   /* an object call drawn from its GLB */
             const HleCall *c = &f->calls[d->call];
-            if (i == c->firstDraw) np = prepare_model(r, r->callModel[d->call], c, f, width, height, sx, sy, squeeze, np);
+            if (i == c->firstDraw)
+                np = prepare_model(r, r->callModel[d->call], d->call, f, width, height, sx, sy, squeeze, placements ? &placements[i] : NULL,
+                                   scene, np);
             continue;
         }
         /* GL port: a draw reading past the vertex section would read outside
          * the VBO (Metal: past the buffer); skipped. */
         if ((uint64_t)d->first + d->n > (uint64_t)f->nverts) { r->stats.drawsSkipped++; continue; }
         HleDrawState s;
-        draw_state(r, d, sx, &s);
+        hle_draw_state(r, d, sx, &s);
         if (((d->omH >> 17) & 3) != 0 && ((d->omH >> 20) & 3) == 1 && (d->omH & 0x10000) != 0) r->stats.unmodelled++;
         HlePrepared *p = &r->prep[np];
         memset(p, 0, sizeof *p);
-        bind_tiles(r, d, f, &s, p);
-        if (!scissor_rect(d, width, height, sx, sy, squeeze, p)) { r->stats.drawsSkipped++; continue; }
+        hle_bind_tiles(r, f, d, &s, p);
+        int hq = r->config.highQuality;
+        const HleWidePlacement *wp = placements ? &placements[i] : NULL;
+        s.u.xf[0] = wp && wp->hasScale ? wp->scale : squeeze;
+        s.u.xf[1] = wp ? wp->offset : 0;
+        if (hq && r->config.pixelFog && d->pixelFog) { s.u.fogp[0] = 1; s.u.fogp[1] = d->fogMul; s.u.fogp[2] = d->fogOfs; }
+        if (scene && d->call >= 0 && d->call < f->ncalls && scene->sheenCall[d->call]) {   /* an N64 car's SHEEN shell: the real environment */
+            set_reflection(r, &s.u, scene, 2, 0.6f, 0.04f, 1.5f);
+            float ts = 512 * d->texScale[0], tt = 512 * d->texScale[1];
+            s.u.camRight[3] = 1 / (ts > 1e-6f ? ts : 1e-6f); s.u.camUp[3] = 1 / (tt > 1e-6f ? tt : 1e-6f);
+        }
+        if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
         int sm = r->drawSmooth ? r->drawSmooth[i] : 0;
         if (sm) {   /* a smoothed body draw: its sub-triangles */
             p->source = HLE_SOURCE_SMOOTH;
@@ -729,7 +781,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)r->smoothLen, r->smoothVerts, GL_STREAM_DRAW);
     }
     glUseProgram(r->prog);
-    if (r->loc_xform >= 0) glUniform4f(r->loc_xform, squeeze, 0, 0, 0);
+    if (scene) { glActiveTexture(GL_TEXTURE0 + HLE_ENV_TEXTURE_UNIT); glBindTexture(GL_TEXTURE_CUBE_MAP, r->env.cube); }
     glBindVertexArray(r->vao);
     glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vbytes > 16 ? vbytes : 16), NULL, GL_STREAM_DRAW);   /* orphan */
@@ -745,7 +797,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     int texValid = 0;
     for (int j = 0; j < np; j++) {
         const HlePrepared *p = &r->prep[j];
-        if (p->blend != curBlend) { set_blend(p->blend); curBlend = p->blend; }
+        if (p->blend != curBlend) { hle_set_blend(p->blend); curBlend = p->blend; }
         if (p->zcmp != curZc) { glDepthFunc(p->zcmp ? GL_LEQUAL : GL_ALWAYS); curZc = p->zcmp; }
         if (p->zupd != curZu) { glDepthMask(p->zupd ? GL_TRUE : GL_FALSE); curZu = p->zupd; }
         if (p->alphaToCoverage != curA2c) {
@@ -796,6 +848,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     /* restore: depth test / blend / scissor / depth clamp off, depth writes on
      * (so the caller's next glClear clears depth), defaults for func / blend,
      * no samplers (others rely on texture parameters), program / VAO 0 */
+    if (scene) { glActiveTexture(GL_TEXTURE0 + HLE_ENV_TEXTURE_UNIT); glBindTexture(GL_TEXTURE_CUBE_MAP, 0); }
     for (int k = 7; k >= 0; k--) {
         glActiveTexture(GL_TEXTURE0 + k);
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -930,6 +983,7 @@ uint8_t *hle_renderer_render(HleRenderer *r, HleFrame *f, int width, int height)
         glClearColor(0, 0, 0, 1);
         glClearDepth(1.0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        hle_env_update(r, f, NULL, 6);   /* car reflections: the whole environment (binds its own target, puts this one back) */
         hle_renderer_encode(r, f, width, height, NULL);
         size_t row = (size_t)width * 4;
         uint8_t *px = malloc(row * (size_t)height);
