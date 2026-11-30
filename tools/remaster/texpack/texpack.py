@@ -6,10 +6,13 @@ replacement per key, write the pack, and write review sheets. Driven by build_pa
   texpack.py build  --work WORK --out PACK                     -> PACK/textures/<KEY>.png + aliases.json
   texpack.py survey --work WORK                                -> WORK/survey.md (coverage tables)
   texpack.py review --work WORK --out PACK                     -> WORK/review/<venue>.png
+  texpack.py area   --work WORK --area DIR [--pack PACK]       -> WORK/area.md (screen area per key, pack status)
 
 WORK/sources is written by sources.py. The N64 side is the repository's own extracted data: the
 venue texture tables tools/content/meshes/<venue>[_props]_textures.json and the texels
-Rush2049-Mac/Resources/textures/<KEY>.png. Animated keys (the flipbook groups of
+Rush2049-Mac/Resources/textures/<KEY>.png. With --dc, each key's Dreamcast texture is first found through the
+geometry both versions share (geometry.py; WORK/match/<venue>.geometry.json), and that match comes first; the
+image matcher covers the rest and cross-checks it. Animated keys (the flipbook groups of
 tools/content/meshes/<venue>_aliases.json, references/display-lists-and-textures.md "Texture
 animation") are never replaced, and tools/remaster/texpack/rejects.json lists the matches turned
 down by eye.
@@ -25,6 +28,7 @@ N64_TEXTURES = os.path.join(ROOT, 'Rush2049-Mac', 'Resources', 'textures')
 import numpy as np
 from PIL import Image
 import matcher
+import geometry
 
 ACCEPT_CC, ACCEPT_MAE = 0.90, 35.0
 
@@ -72,7 +76,8 @@ def animated_keys(venue):
 
 def rejects():
     """{KEY: "<venue>: why"}: keys whose best match was turned down by eye on the review sheets or in the
-    before / after frames. A key is the same texture wherever it is used, so a reject holds in every venue."""
+    before / after frames. A key is the same texture wherever it is used, so a reject holds in every venue. A reason
+    starting "geometry:" turns down only the key's geometry match (geometry.py); its image matches still count."""
     p = os.path.join(HERE, 'rejects.json')
     return json.load(open(p)) if os.path.exists(p) else {}
 
@@ -126,6 +131,46 @@ def accepted(c):
     return c['cc'] >= ACCEPT_CC and c['mae'] <= ACCEPT_MAE
 
 
+# Structure matches (matcher.match_structure: luminance only, per-axis scales, wrapping crops, recoloured to the N64
+# colours): the luminance correlation and the mean RGB error left after the colour fit.
+STRUCTURE_CC, STRUCTURE_FIT_MAE = 0.90, 12.0
+
+
+def accepted_structure(c):
+    return c['cc'] >= STRUCTURE_CC and c['fit_mae'] <= STRUCTURE_FIT_MAE
+
+
+def choose_structure(cands, origins=('arcade', 'dc')):
+    """The structure replacement for a key: like choose(), among the accepted structure candidates."""
+    ok = [c for c in cands if accepted_structure(c) and c['source'].split('/')[0] in origins]
+    if not ok:
+        return None
+    return sorted(ok, key=lambda c: (-round(c['cw'] * c['ch'], 0), -(c['cc'] - c['fit_mae'] / 255.0),
+                                     c['source'], c['orient'], c['x'], c['y']))[0]
+
+
+# Same-resolution matches are used where the N64 texture is a 16-colour (CI4) image and the source has at least
+# DEPTH_RATIO times its colours (the 16-bit art without the palette's banding), with a closer match than ACCEPT_*.
+DEPTH_MAX_N64_COLOURS, DEPTH_RATIO, DEPTH_CC, DEPTH_MAE = 16, 4, 0.93, 20.0
+
+
+def colour_count(rgba):
+    return len(np.unique(rgba[..., :3].reshape(-1, 3), axis=0))
+
+
+def more_colour_depth(work, key, c):
+    """Whether a same-resolution colour match is used for its colour depth (DEPTH_*)."""
+    if c['kind'] == 'structure' or c['cc'] < DEPTH_CC or c['mae'] > DEPTH_MAE:
+        return False
+    n = colour_count(load_rgba(os.path.join(N64_TEXTURES, key + '.png')))
+    return n <= DEPTH_MAX_N64_COLOURS and colour_count(replacement_image(work, key, c)) >= DEPTH_RATIO * n
+
+
+def structure_results(work, venue):
+    p = os.path.join(work, 'match', venue + '.structure.json')
+    return json.load(open(p)) if os.path.exists(p) else {}
+
+
 # ------------------------------------------------------------------ match
 
 def cmd_match(args):
@@ -155,6 +200,103 @@ def cmd_match(args):
         json.dump(res, open(out_path, 'w'), indent=0, sort_keys=True)
         n = sum(1 for v in res.values() if any(accepted(c) for c in v))
         print('[match] %s: %d keys, %d matched' % (venue, len(targets), n), flush=True)
+    if args.dc:
+        dc_index = json.load(open(os.path.join(args.work, 'sources', 'dc', 'index.json')))
+        for venue in args.venues:
+            if venue in TRACKS or venue in OTHER_LEVELS:
+                match_geometry(args, venue, dc_index)
+    for venue in args.venues:
+        if venue not in TRACKS and venue not in OTHER_LEVELS:
+            continue   # cars: small painted parts, the colour search with the paint check only
+        out_path = os.path.join(args.work, 'match', venue + '.structure.json')
+        if os.path.exists(out_path) and not args.force:
+            print('[match] %s structure: cached' % venue, flush=True)
+            continue
+        res = json.load(open(os.path.join(args.work, 'match', venue + '.json')))
+        geo = geometry_results(args.work, venue)
+        # keys without a geometry match or a higher-resolution colour match, against the venue's own level files
+        todo = {}
+        for k in sorted(res):
+            c = choose(k, res[k])
+            if c is not None and texels(c) > n64_texels(venue, k):
+                continue
+            if geo.get(k) and accepted_geometry(geo[k]) and texels(geo[k]) > n64_texels(venue, k):
+                continue
+            t = matcher.Target(k, load_rgba(os.path.join(N64_TEXTURES, k + '.png')))
+            if not t.flat:
+                todo[k] = t
+        first, _ = venue_sets(venue, index)
+        pool = [matcher.StructureSource(s.sid, s.rgba) for s in load_sources(args.work, index, set(first))]
+        found = matcher.match_all(todo, pool, scales=matcher.STRUCTURE_SCALES, jobs=args.jobs,
+                                  search=matcher.match_structure) if todo and pool else {}
+        json.dump(found, open(out_path, 'w'), indent=0, sort_keys=True)
+        n = sum(1 for v in found.values() if any(accepted_structure(c) for c in v))
+        print('[match] %s structure: %d keys searched, %d matched' % (venue, len(todo), n), flush=True)
+
+
+def match_geometry(args, venue, dc_index):
+    """WORK/match/<venue>.geometry.json: each key's Dreamcast texture found through the shared geometry (geometry.py),
+    its offset settled and its replacement cross-checked with the image, recoloured to the N64 mean colour where the
+    colours differ (mean RGB error > ACCEPT_MAE)."""
+    out_path = os.path.join(args.work, 'match', venue + '.geometry.json')
+    if os.path.exists(out_path) and not args.force:
+        print('[match] %s geometry: cached' % venue, flush=True)
+        return
+    import sources
+    dc_set = (TRACKS.get(venue) or OTHER_LEVELS[venue])[0]
+    rows = dc_index.get(dc_set)
+    blob = sources.dc_level_blob(args.dc, rows[0]['build'], dc_set) if rows else None
+    if blob is None:
+        print('[match] %s geometry: no Dreamcast %s' % (venue, dc_set), flush=True)
+        return
+    worlds = sources.dc_level_blob(args.dc, rows[0]['build'], dc_set + 'WORLDS')
+    files = geometry.dc_txhd_files(blob, rows)
+    found, unpaired = geometry.match_venue(venue, blob, lambda i: 'dc/%s/%s' % (dc_set, files[i]) if i in files else None,
+                                           n64_size, worlds)
+    for k in sorted(found):
+        c = found[k]
+        if c is None or not os.path.exists(os.path.join(N64_TEXTURES, k + '.png')):
+            found[k] = None
+            continue
+        n64 = load_rgba(os.path.join(N64_TEXTURES, k + '.png'))
+        src = load_rgba(os.path.join(args.work, 'sources', c['source']))
+        geometry.refine(c, n64, src, c['offsets_voted'])
+        if c['mae'] > ACCEPT_MAE:
+            geometry.colour_transfer(c, n64, src)
+    json.dump(dict(matches=found, unpaired_objects=dict(sorted(unpaired.items()))), open(out_path, 'w'), indent=0,
+              sort_keys=True)
+    n = sum(1 for c in found.values() if c and accepted_geometry(c))
+    print('[match] %s geometry: %d keys, %d mapped, %d accepted' % (venue, len(found), sum(1 for c in found.values() if c), n),
+          flush=True)
+
+
+def n64_size(key, cache={}):
+    if key not in cache:
+        with Image.open(os.path.join(N64_TEXTURES, key + '.png')) as im:
+            cache[key] = im.size
+    return cache[key]
+
+
+# Geometry matches (geometry.py): accepted when at least GEOMETRY_SUPPORT of the key's triangle area voted for the
+# texture and map. The image cross-check (lum_cc) does not gate them: organic textures (grass, dirt) and the redrawn
+# Dreamcast roads correlate poorly with the N64 picture while being the same surface's art. Sky keys (the N64 sky
+# tables) are used only where the picture is the same (lum_cc >= GEOMETRY_SKY_CC).
+GEOMETRY_SUPPORT, GEOMETRY_SKY_CC = 0.5, 0.5
+
+
+def accepted_geometry(c):
+    """Enough of the key's triangles agree, and no axis has fewer texels than the N64 image."""
+    return c['support'] >= GEOMETRY_SUPPORT and min(c['sx'], c['sy']) >= 1
+
+
+def geometry_results(work, venue):
+    p = os.path.join(work, 'match', venue + '.geometry.json')
+    return json.load(open(p))['matches'] if os.path.exists(p) else {}
+
+
+def sky_keys(venue):
+    p = os.path.join(MESHES, venue + '_sky_textures.json')
+    return set(json.load(open(p))) if os.path.exists(p) else set()
 
 
 # ------------------------------------------------------------------ select
@@ -181,17 +323,37 @@ def selections(work, venues, origins=('arcade', 'dc')):
             continue
         res = json.load(open(p))
         res = car_filtered(work, venue, res)
+        structure = structure_results(work, venue)
+        geo = geometry_results(work, venue) if 'dc' in origins else {}
+        sky = sky_keys(venue)
         sel = {}
-        for k in sorted(res):
-            c = choose(k, res[k], origins)
+        for k in sorted(set(res) | set(g for g, c in geo.items() if c and g in sky)):
+            gc = geo.get(k)
+            if rej.get(k, '').startswith('geometry:'):
+                gc = None   # the geometry match was turned down; the image matches still count
+            if gc and accepted_geometry(gc) and texels(gc) > n64_texels(venue, k) and \
+                    (k not in sky or (gc.get('lum_cc') or 0) >= GEOMETRY_SKY_CC):
+                c = gc   # the Dreamcast art of the same faces
+            else:
+                c = choose(k, res.get(k, []), origins)
+            if c is not None and c['kind'] == 'geometry':
+                pass
+            elif c is None or texels(c) <= n64_texels(venue, k):
+                # no higher-resolution colour match: a structure match (recoloured art) may have one
+                sc = choose_structure(structure.get(k, []), origins)
+                if sc is not None and texels(sc) > n64_texels(venue, k):
+                    c = sc
             if c is None:
                 sel[k] = (None, 'unmatched')
-            elif k in rej or n64_flat(k):
+            elif (k in rej and not rej[k].startswith('geometry:')) or n64_flat(k):
                 sel[k] = (c, 'rejected')
             elif k in anim:
                 sel[k] = (c, 'animated')
-            elif texels(c) <= n64_texels(venue, k):
+            elif texels(c) <= n64_texels(venue, k) and (venue in CARS or c['kind'] == 'geometry' or
+                                                         not more_colour_depth(work, k, c)):
                 sel[k] = (c, 'same resolution')
+            elif texels(c) <= n64_texels(venue, k):
+                sel[k] = (dict(c, colour_depth=True), None)
             else:
                 sel[k] = (c, None)
         out[venue] = sel
@@ -269,8 +431,9 @@ def replacement_image(work, key, c, cache={}):
     if sid not in cache:
         cache.clear()
         cache[sid] = load_rgba(os.path.join(work, 'sources', sid))
-    img = matcher.extract(cache[sid], c)
     n64 = load_rgba(os.path.join(N64_TEXTURES, key + '.png'))
+    img = geometry.extract(cache[sid], c, (n64.shape[1], n64.shape[0])) if c.get('kind') == 'geometry' else \
+        matcher.extract(cache[sid], c)
     src_has_alpha = (img[..., 3] < 250).any()
     n64_cut = (n64[..., 3] < 255).any()   # cut-out or translucent (water)
     if not n64_cut and src_has_alpha:
@@ -309,15 +472,16 @@ def cmd_build(args):
         ok = [(venue, c) for venue, c, why in uses if why is None]
         if not ok:
             continue
-        venue, c = sorted(ok, key=lambda vc: (-vc[1]['cw'] * vc[1]['ch'], -(vc[1]['cc'] - vc[1]['mae'] / 255.0),
+        venue, c = sorted(ok, key=lambda vc: (vc[1]['kind'] != 'geometry', -vc[1]['cw'] * vc[1]['ch'],
+                                               -(vc[1]['cc'] - vc[1]['mae'] / 255.0),
                                                vc[1]['source'], vc[1]['orient'], vc[0]))[0]
         Image.fromarray(replacement_image(args.work, k, c), 'RGBA').save(os.path.join(tex_dir, k + '.png'))
         written.add(k)
         mapping[k] = dict(venue=venue, **c)
         # the smaller N64 mip tiles of this texture sample the same image in their own texel space
         for v, _, _ in uses:
-            for mk in venue_table(v).get(k, {}).get('mips') or []:
-                if mk and mk != k and mk not in all_anim and mk not in rej:
+            for mk in geometry.texture_tables(v).get(k, {}).get('mips') or []:
+                if mk and mk != k and mk not in all_anim and not (mk in rej and not rej[mk].startswith('geometry:')):
                     aliases.setdefault(mk, k + '.png')
     for mk in list(aliases):
         if mk in written:
@@ -341,7 +505,8 @@ def cmd_survey(args):
              'Accepted match: correlation >= %.2f and mean RGB error <= %.0f. "higher res" = the source crop has '
              'more texels than the N64 key. "fills" = DC matches for keys the arcade did not match. Animated keys '
              '(flipbooks), rejected matches and matches at the N64 resolution are counted as matched here but left out of the '
-             'pack ("used in pack" = higher res, not animated, not rejected). Cars count only candidates from the one source car '
+             'pack ("used in pack" = higher res, or the same resolution with more colour depth (a 16-colour N64 image), not animated, not rejected; '
+             'with structure matches (luminance, recoloured to the N64 colours) where no colour match has a higher resolution). Cars count only candidates from the one source car '
              'per origin that matches the most keys, with the N64 paint and a correlation of 0.93 or more.' %
              (ACCEPT_CC, ACCEPT_MAE), '',
              '| venue | N64 keys | arcade | arcade higher res | DC | DC higher res | DC fills | combined | combined higher res | used in pack | animated | rejected |',
@@ -427,7 +592,8 @@ def cmd_review(args):
                 r = Image.fromarray(replacement_image(args.work, k, c), 'RGBA').resize((C, C), Image.BILINEAR)
                 S.paste(on_checker(n), (gx, gy))   # transparent texels show the checker
                 S.paste(on_checker(r), (gx + C + 2, gy))
-                tag = why or ('%dx%d' % (c['cw'], c['ch']))
+                tag = why or ('%dx%d%s' % (c['cw'], c['ch'], ' recoloured' if c['kind'] == 'structure' else
+                                            ' colour depth' if c.get('colour_depth') else ''))
                 col = (255, 120, 120) if why else (220, 220, 220)
                 dr.text((gx, gy + C + 1), '%s %s' % (k, tag), fill=col)
                 dr.text((gx, gy + C + 12), '%s %.2f %.0f %s' % (c['source'].split('/')[0] + ':' + c['source'].split('/')[-1][4:18],
@@ -436,18 +602,119 @@ def cmd_review(args):
         print('[review] %s: %d sheets' % (venue, (len(rows) + per_page - 1) // per_page), flush=True)
 
 
+# ------------------------------------------------------------------ screen area
+
+def read_area(path):
+    """A RUSH_TEXAREA table (Rush2049-Mac RenderHLE/RHLETextureArea.swift) -> (frames, cells per frame, [(key, visible, drawn)])."""
+    frames, cells, rows = 0, 1, []
+    for line in open(path):
+        f = line.split()
+        if line.startswith('#'):
+            frames, cells = int(f[2]), int(f[4])
+        elif f and f[0] != 'key':
+            rows.append((f[0], int(f[1]), int(f[2])))
+    return frames, cells, rows
+
+
+def pack_keys(pack):
+    """Keys a built pack replaces: textures/<KEY>.png and the mip tiles of textures/aliases.json."""
+    d = os.path.join(pack, 'textures')
+    keys = set(f[:-4] for f in os.listdir(d) if f.endswith('.png'))
+    p = os.path.join(d, 'aliases.json')
+    if os.path.exists(p):
+        keys.update(json.load(open(p)))
+    return keys
+
+
+def texture_owners(cache={}):
+    """{key: [table names]} over every tools/content/meshes/*_textures.json (sky, cars, frontend ...)."""
+    if not cache:
+        for f in sorted(os.listdir(MESHES)):
+            if f.endswith('_textures.json'):
+                for k in json.load(open(os.path.join(MESHES, f))):
+                    cache.setdefault(k, []).append(f[:-len('_textures.json')])
+    return cache
+
+
+def key_status(work, venue, key, sel, in_pack, mip_of):
+    """Why a key is or is not replaced: 'replaced', 'replaced (mip of KEY)', 'same resolution', 'rejected', 'animated',
+    'flat', 'unmatched (best cc 0.87)', 'untextured', 'not a venue texture'."""
+    if key == '0000000000000000':
+        return 'untextured'
+    if key in in_pack:
+        return 'replaced' if key not in mip_of else 'replaced (mip of %s)' % mip_of[key]
+    top = mip_of.get(key, key)
+    if top not in sel:
+        owners = texture_owners().get(top)
+        return 'not a venue texture (%s)' % ', '.join(owners[:3]) if owners else 'not in any texture table'
+    c, why = sel[top]
+    if why == 'rejected' and n64_flat(top):
+        return 'flat'
+    if why == 'unmatched':
+        res = json.load(open(os.path.join(work, 'match', venue + '.json'))).get(top, [])
+        return 'unmatched (best cc %.2f mae %.0f)' % (res[0]['cc'], res[0]['mae']) if res else 'unmatched (no cc >= %.2f)' % matcher.MIN_CORRELATION_KEPT
+    if why is None:
+        return 'matched, not in this pack'
+    return why + ('' if top == key else ' (mip of %s)' % top)
+
+
+def cmd_area(args):
+    """Screen coverage: per track, the share of visible 3D pixels whose texture the pack replaces, and the top keys."""
+    sel_all = selections(args.work, args.venues)
+    in_pack = pack_keys(args.pack) if args.pack else set()
+    lines = ['# Screen area by texture key', '',
+             'From RUSH_TEXAREA tables (%s): visible = share of the 3D pixels of all frames that the key holds when the frame is done '
+             '(depth tested; HUD rectangles not counted). Pack: %s.' % (args.area, args.pack or 'none'), '',
+             '"venue textures" leaves out the sky (the N64\'s own art), the cars, untextured triangles, and textures in no venue '
+             'table (shadows, effects, menu screens).', '',
+             '| venue | frames | replaced, all 3D pixels | replaced, venue textures | venue textures, share of 3D pixels | replaced keys / keys seen |',
+             '|---|---|---|---|---|---|']
+    detail = []
+    for venue in args.venues:
+        p = os.path.join(args.area, '%s%s.tsv' % (args.prefix, venue))
+        if not os.path.exists(p) or venue not in sel_all:
+            continue
+        frames, cells, rows = read_area(p)
+        total = sum(v for _, v, _ in rows) or 1
+        mip_of = {}
+        for k, row in venue_table(venue).items():
+            for mk in row.get('mips') or []:
+                if mk and mk != k:
+                    mip_of.setdefault(mk, k)
+        status = {k: key_status(args.work, venue, k, sel_all[venue], in_pack, mip_of) for k, _, _ in rows}
+        rep = sum(v for k, v, _ in rows if status[k].startswith('replaced'))
+        own = sum(v for k, v, _ in rows if not status[k].startswith(('not ', 'untextured'))) or 1
+        lines.append('| %s | %d | %.1f%% | %.1f%% | %.1f%% | %d / %d |' % (
+            venue, frames, 100.0 * rep / total, 100.0 * rep / own, 100.0 * own / total,
+            sum(status[k].startswith('replaced') for k, _, _ in rows), len(rows)))
+        detail += ['', '## %s' % venue, '', '| # | key | size | visible | drawn | status |', '|---|---|---|---|---|---|']
+        for i, (k, v, d) in enumerate(rows[:args.top]):
+            size = 'x'.join(map(str, Image.open(os.path.join(N64_TEXTURES, k + '.png')).size)) \
+                if os.path.exists(os.path.join(N64_TEXTURES, k + '.png')) else '-'
+            detail.append('| %d | %s | %s | %.1f%% | %.1f%% | %s |' % (i + 1, k, size, 100.0 * v / total, 100.0 * d / total, status[k]))
+    out = os.path.join(args.work, args.report)
+    open(out, 'w').write('\n'.join(lines + detail) + '\n')
+    print('\n'.join(lines))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('cmd', choices=['match', 'build', 'survey', 'review'])
+    ap.add_argument('cmd', choices=['match', 'build', 'survey', 'review', 'area'])
     ap.add_argument('--work', required=True)
     ap.add_argument('--out')
     ap.add_argument('--venues', default=','.join(ALL_VENUES))
     ap.add_argument('--origins', default='arcade,dc', help='build: which sources may supply images')
     ap.add_argument('--jobs', type=int, default=0)
     ap.add_argument('--force', action='store_true')
+    ap.add_argument('--dc', help='match: the Dreamcast disc folder (build_pack.sh --dc), for the geometry match')
+    ap.add_argument('--area', help='area: the folder of RUSH_TEXAREA tables, <prefix><venue>.tsv')
+    ap.add_argument('--prefix', default='', help='area: the tables\' file name prefix')
+    ap.add_argument('--pack', help='area: the built pack to check against')
+    ap.add_argument('--top', type=int, default=30, help='area: keys listed per venue')
+    ap.add_argument('--report', default='area.md', help='area: the report\'s file name in WORK')
     args = ap.parse_args()
     args.venues = [v for v in args.venues.split(',') if v]
-    {'match': cmd_match, 'build': cmd_build, 'survey': cmd_survey, 'review': cmd_review}[args.cmd](args)
+    {'match': cmd_match, 'build': cmd_build, 'survey': cmd_survey, 'review': cmd_review, 'area': cmd_area}[args.cmd](args)
 
 
 if __name__ == '__main__':

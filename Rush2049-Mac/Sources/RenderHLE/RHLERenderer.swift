@@ -130,6 +130,8 @@ public final class RHLERenderer {
     public var paintIndex: ((UInt16) -> Int?)?
     let traceModels = ProcessInfo.processInfo.environment["RUSH_HLE_TRACE"] == "models"
     var modelTraceFrames = 0
+    /// RUSH_TEXAREA=<path>: screen area per texture key (RHLETextureArea)
+    let textureArea = RHLETextureArea()
     let dummy: MTLTexture
     /// Car paint reflections: the environment cube map (made on first use) and the scene of the last frame (RHLEEnvironmentScene).
     public private(set) var environment: RHLEEnvironmentMap?
@@ -447,6 +449,7 @@ public final class RHLERenderer {
     public func encode(_ frame: RHLEFrame, into enc: MTLRenderCommandEncoder, width: Int, height: Int, onlyDraw: Int? = nil,
                        vertices: Data? = nil) {
         textures.beginFrame()
+        textureArea?.beginFrame()
         let vdata = (vertices?.count == frame.vertexData.count) ? vertices! : frame.vertexData
         guard let vbuf = vertexBuffer(vdata) else { return }
         // car paint reflections: the environment (texture 8) and this frame's camera / body calls
@@ -549,12 +552,14 @@ public final class RHLERenderer {
                 enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
                 stats.triangles += d.n / 3
             }
+            textureArea?.add(d, frame: frame, vertexData: vdata, depthCompare: s.zcmp, depthUpdate: s.zupd)
             stats.drawsSubmitted += 1
             if s.generated { stats.generatedDraws += 1 } else {
                 stats.uberDraws += 1
                 stats.uberKeys.insert(String(format: "%06X:%08X:c%d", d.combW0, d.combW1, cyc))
             }
         }
+        textureArea?.endFrame()
         textures.endFrame()
     }
 
