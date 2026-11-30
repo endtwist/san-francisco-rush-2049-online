@@ -75,6 +75,16 @@ final class AudioOutput {
     func start() -> Bool {
         if running { return true }
         if ProcessInfo.processInfo.environment["RUSH_AUDIO"] == "0" { return false }
+        // background mode (RUSH_BACKGROUND, automated runs) is silent: the mixer is set up as usual (the game's audio tasks feed it
+        // each tick; a full ring drops frames, the sim never waits on it) but no output device is opened. With RUSH_AUDIO_REC the
+        // device is still pulled, for the recording, and handed zeros.
+        let silent = AppDelegate.background
+        if silent && recPath == nil {
+            gcb_audio_init(48000, 1)   // GC_MIX_INTERP_SINC
+            if let g = ProcessInfo.processInfo.environment["RUSH_AUDIO_GAIN"], let gain = Float(g) { gcb_audio_set_gain(gain) }
+            NSLog("AudioOutput: background mode, no output device opened")
+            return false
+        }
         let engine = AVAudioEngine()
         let hw = engine.outputNode.outputFormat(forBus: 0)
         let rate = hw.sampleRate > 0 ? hw.sampleRate : 48000
@@ -114,6 +124,9 @@ final class AudioOutput {
                 if let rec = rec, recCount.pointee + n <= recCap {
                     (rec + 2 * recCount.pointee).update(from: scratch, count: 2 * n)
                     recCount.pointee += n
+                }
+                if silent {
+                    for i in 0..<n { l[done + i] = 0; r[done + i] = 0 }
                 }
                 done += n
             }

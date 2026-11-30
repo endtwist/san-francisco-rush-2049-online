@@ -129,6 +129,13 @@ const char *res_file(const char *sub, const char *name)
     return file_exists(b) ? b : NULL;
 }
 
+int app_background(void)
+{
+    const char *b = getenv("RUSH_BACKGROUND");
+    if (b && *b) return b[0] == '1';
+    return getenv("RUSH_SHOT") != NULL || getenv("RUSH_PERF_LOG") != NULL;
+}
+
 double now_s(void)
 {
     static Uint64 f;

@@ -12,6 +12,7 @@
  * up to 10 minutes). */
 #include "audio.h"
 #include "gcb.h"
+#include "util.h"
 #include <SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +48,7 @@ static void SDLCALL callback(void *ud, Uint8 *stream, int len)
             memcpy(g_rec + 2 * g_rec_n, out + 2 * done, (size_t)n * 2 * sizeof(float));
             g_rec_n += n;
         }
+        if (app_background()) memset(out + 2 * done, 0, (size_t)n * 2 * sizeof(float));   /* background: silent */
         done += n;
     }
 }
@@ -56,6 +58,15 @@ int audio_start(void)
     if (g_running) return 1;
     const char *e = getenv("RUSH_AUDIO");
     if (e && e[0] == '0') return 0;
+    /* background mode is silent: the mixer is set up as usual (the game's audio tasks feed it each tick; a full ring drops
+     * frames, the sim never waits on it) but no device is opened. With RUSH_AUDIO_REC the device is pulled and handed zeros. */
+    if (app_background() && !(getenv("RUSH_AUDIO_REC") && *getenv("RUSH_AUDIO_REC"))) {
+        gcb_audio_init(48000.0, 1);   /* GC_MIX_INTERP_SINC */
+        const char *g = getenv("RUSH_AUDIO_GAIN");
+        if (g) gcb_audio_set_gain((float)atof(g));
+        fprintf(stderr, "[audio] background mode, no output device opened\n");
+        return 0;
+    }
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) { fprintf(stderr, "[audio] SDL audio init failed: %s\n", SDL_GetError()); return 0; }
     SDL_AudioSpec want, have;
     memset(&want, 0, sizeof want);
