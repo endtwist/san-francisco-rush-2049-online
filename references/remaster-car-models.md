@@ -61,7 +61,7 @@ For each Dreamcast car (`CarPaint`):
 4. Regions. Each Dreamcast texture is split into regions of one colour (`regions`); the changing and the unchanging texels of a
    region are decided apart, each with the N64 labels under it (at least 24 covered texels):
    - a region that changes across the liveries is primary, unless 60% or more of it is the N64's second or third (then that slot);
-   - an unchanging region that the N64 paints (70% or more of one slot) takes that slot, with its luminance as the weight: the
+   - an unchanging region that the N64 paints (50% or more of one slot) takes that slot, with its luminance as the weight: the
      Dreamcast's white stripes become the N64's second colour;
    - an unchanging region the N64 paints in several slots (together 50% or more; a band and its lines drawn on a panel the
      Dreamcast keeps plain) takes the N64's slots texel by texel;

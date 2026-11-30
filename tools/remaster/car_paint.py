@@ -329,7 +329,7 @@ class CarPaint:
 
     MISMATCH = 10.0          # CIELAB distance (fixed_to_n64) at which a fixed Dreamcast region takes the N64's colour
     MIN_VOTES = 24           # covered texels a region needs before its N64 vote counts
-    REGION_VOTE = 0.7        # share of one paint slot under an unchanging region for the whole region to take it
+    REGION_VOTE = 0.5        # share of one paint slot under an unchanging region for the whole region to take it
     MIN_CALIBRATION = 400    # texels a slot needs before its brightness is measured
 
     def __init__(self, liveries, texture_order, triangles, body):
