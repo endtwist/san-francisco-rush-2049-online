@@ -23,6 +23,7 @@ extension RHLEForest {
         float4 tile0;         // the draw's tile 0: shift factors, uls / ult
         float4 eye;           // the camera (world)
         float4 strip;         // a wall's understory: cut line t, ragged amplitude, darkening
+        float4 prevEye;       // the camera 1/60 s earlier
     };
     struct RHLETreeOut {
         float4 pos [[position]];
@@ -95,14 +96,18 @@ extension RHLEForest {
         RHLETreeVertex v = mesh[vid];
         float3 p = float3(v.pos);
         float4 extra = float4(v.extra);
-        float3 w = tree_world(t, p);
-        if (tree_is_cluster(extra.y)) w = tree_cluster_corner(t, w, float2(v.card), extra.w, normalize(F.eye.xyz - w));
+        float3 centre = tree_world(t, p);
+        float3 w = centre, wPrev = centre;
+        if (tree_is_cluster(extra.y)) {   // it faces the eye: 1/60 s earlier it faced the eye then (its true motion for TAA and blur)
+            w = tree_cluster_corner(t, centre, float2(v.card), extra.w, normalize(F.eye.xyz - centre));
+            wPrev = tree_cluster_corner(t, centre, float2(v.card), extra.w, normalize(F.prevEye.xyz - centre));
+        }
         float4 c = F.clip * float4(w, 1.0);
         c.x = c.x * F.xform.x + F.xform.y * c.w;
         c = rhle_view(c, view);
         o.lookCur = c;
         if (F.xform.z > 0.5) {
-            float4 q = F.prevClip * float4(w, 1.0);
+            float4 q = F.prevClip * float4(wPrev, 1.0);
             q.x = q.x * F.xform.x + F.xform.y * q.w;
             o.lookPrev = rhle_view(q, view);
         } else {

@@ -308,8 +308,9 @@ struct RHLETreeMeshBuilder {
                 let rho = R * (rim ? rng.range(0.6, 0.84) : rng.range(0.25, 0.6))   // a spray reaches about R
                 let surfaceY = bottomY + (1 - rho / R) * tierH * 0.8 - droop * rho / R
                 let centre = SIMD3(offX, surfaceY + tierH * rng.range(-0.02, rim ? 0.05 : 0.1), 0) + dir * rho
-                let half = R * rng.range(0.17, 0.24) * grow
-                cluster(at: centre, half: min(half, R * 0.45), ao: 0.04 + 0.3 * (1 - rho / R), seed: rng.unit(), kind: RHLETreeMeshVertex.needleSpray)
+                // the spray stays on its tier: it reaches no further than the tier's radius
+                let half = min(R * rng.range(0.17, 0.24) * grow, max(R * 0.12, R * 1.02 - rho))
+                cluster(at: centre, half: half, ao: 0.04 + 0.3 * (1 - rho / R), seed: rng.unit(), kind: RHLETreeMeshVertex.needleSpray)
             }
             // the leader: narrowing sprays up the top tier to the tree's tip, so the crown is a spire and no clean cone point
             if k == tiers - 1 {
@@ -329,7 +330,7 @@ struct RHLETreeMeshBuilder {
         let s = silhouette
         let yb = s.canopyBottom, yt = s.canopyTop, h = max(1, yt - yb)
         let rMax = max(2, s.maxRadius)
-        let rings = [6, 4, 3][level], segments = [11, 8, 6][level], clusters = [200, 70, 26][level]
+        let rings = [6, 4, 3][level], segments = [11, 8, 6][level], clusters = [120, 50, 22][level]
         let grow: Float = [1, 1.55, 2.4][level]
         let l1 = rng.range(0, 2 * .pi), l2 = rng.range(0, 2 * .pi), lobes = rng.range(0.08, 0.14)
         // the canopy's radius at height y and angle a: the silhouette, a few lobes
@@ -379,8 +380,10 @@ struct RHLETreeMeshBuilder {
             placed += 1
             let depthF = rng.unit() < 0.18 ? rng.range(0.5, 0.75) : rng.range(0.78, 0.98)
             let centre = SIMD3(cos(a) * r * depthF + s.offset(at: y) * 0.5, y, sin(a) * r * depthF)
-            let half = rMax * rng.range(0.10, 0.16) * grow
-            cluster(at: centre, half: half, ao: 0.04 + 0.7 * depth(centre), seed: rng.unit(), kind: RHLETreeMeshVertex.leafCluster, texelScale: 0.9)
+            // big clusters keep the texture's own leaf clumps readable up close; they stay inside the canopy's outline
+            let half = min(rMax * rng.range(0.16, 0.24) * grow, max(rMax * 0.12, r * 1.04 - simd_length(SIMD2(centre.x, centre.z))))
+            cluster(at: centre, half: half, ao: 0.03 + 0.5 * depth(centre), seed: rng.unit(), kind: RHLETreeMeshVertex.leafCluster,
+                    texelScale: 1.4)   // the texture's clumps a little finer than the game's card: crisp up close
         }
     }
 }
@@ -438,11 +441,12 @@ struct RHLEForestU {
     var xform = SIMD4<Float>(1, 0, 0, 0)       // widescreen x scale, x shift, 1 = prevClip valid, frame number (the dither)
     var sun = SIMD4<Float>(0, 1, 0, 0.85)      // toward the sun (world), strength
     var sunTint = SIMD4<Float>(1, 1, 1, 0.45)  // the sun's tint, the diffuse wrap
-    var sky = SIMD4<Float>(1.12, 1.12, 1.14, 0.3)       // ambient from above, how much occlusion darkens
-    var ground = SIMD4<Float>(0.90, 0.88, 0.84, 0.4)    // ambient from below, back-light translucency
+    var sky = SIMD4<Float>(1.22, 1.22, 1.24, 0.3)       // ambient from above, how much occlusion darkens
+    var ground = SIMD4<Float>(1.0, 0.98, 0.94, 0.4)     // ambient from below, back-light translucency
     var tile0 = SIMD4<Float>(1, 1, 0, 0)       // the draw's tile 0: shift factors, uls / ult (texels)
     var eye = SIMD4<Float>()                   // the camera (world)
     var strip = SIMD4<Float>()                 // a wall's understory: cut line t, ragged amplitude, darkening, -
+    var prevEye = SIMD4<Float>()               // the camera 1/60 s earlier (the eye-facing clusters' previous corners)
 }
 
 /// What a frame's forest draws: per tree / wall draw, its uniforms and instance batches.
@@ -648,6 +652,7 @@ final class RHLEForest {
                     var u = RHLEForestU()
                     u.clip = M
                     if let p = P { u.prevClip = p; u.xform.z = 1 } else { u.prevClip = M }
+                    u.prevEye = SIMD4((P.flatMap { RHLECamera(projection: $0) } ?? cam).eye, 0)
                     let place = placement(i)
                     u.xform.x = place.0; u.xform.y = place.1; u.xform.w = Float(frameNumber % 1024)
                     u.sun = SIMD4(sun, 0.75)
