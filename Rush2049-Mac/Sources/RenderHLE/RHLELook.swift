@@ -612,6 +612,9 @@ public final class RHLELook {
         let final = target("output", RHLELook.outputFormat, W, H)
         compute("tone map") { enc in dispatch(enc, "look_tonemap", W, H, [cur, bloom ?? cur, final, motion], u) }
         output = final
+        if timing && frameNumber % 30 == 0 {
+            FileHandle.standardError.write(Data(("[look] stage ms:" + stageMs.map { String(format: " %@ %.3f", $0.0, $0.1) }.joined() + "\n").utf8))
+        }
         return true
     }
 

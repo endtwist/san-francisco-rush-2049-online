@@ -608,6 +608,20 @@ static void set_reflection(const HleRenderer *r, HleDrawU *u, const HleEnvScene 
 
 /* The GLB substitute of one object call (RHLERenderer.drawModel): one prepared draw per primitive, each with the render state of
  * one of the call's own draws. Returns the prepared count after it. */
+/* The look's scene pass: a draw's colour gain (the game's additive light in HDR), its material and whether it writes the normal /
+ * motion targets (a surface: opaque or depth-writing). RHLERenderer.setLookTargets. */
+static void set_look_targets(const HleRenderer *r, HleDrawState *s, int car)
+{
+    float material = car ? 1.0f : (s->zupd || s->decal ? 2.0f : 3.0f);
+    s->u.look[0] = s->blend == BLEND_ADDITIVE ? r->pass.lightGain : 1.0f;
+    s->u.look[1] = material;
+    s->u.look[2] = (s->blend == BLEND_OPAQUE || s->zupd) ? 1.0f : 0.0f;
+    s->u.look[3] = 0;
+}
+
+/* The look's shadow pass draws the cars' depth-writing draws (opaque, or alpha-blended cut-outs). */
+static int casts_shadow(const HleDrawState *s) { return (s->blend == BLEND_OPAQUE || s->blend == BLEND_ALPHA) && s->zupd && !s->decal; }
+
 static int prepare_model(HleRenderer *r, const HleModel *m, int callIndex, HleFrame *f, int width, int height, float sx, float sy,
                          float squeeze, const HleWidePlacement *wp, const HleEnvScene *scene, int np)
 {
@@ -639,8 +653,11 @@ static int prepare_model(HleRenderer *r, const HleModel *m, int callIndex, HleFr
         }
         HleDrawState s;
         hle_draw_state(r, d, sx, &s);
+        if (r->pass.pass == HLE_PASS_LOOK_SHADOW && !casts_shadow(&s)) continue;
+        if (r->pass.pass == HLE_PASS_LOOK_SCENE) set_look_targets(r, &s, r->pass.carCall && r->pass.carCall[callIndex]);
         HlePrepared *p = &r->prep[np];
         memset(p, 0, sizeof *p);
+        p->call = callIndex;
         if (mp->n64Tile >= 0) {
             hle_bind_tiles(r, f, d, &s, p);   /* TEXCOORD_0 are the N64's s, t: the draw's own tiles sample them */
         } else {
@@ -661,7 +678,8 @@ static int prepare_model(HleRenderer *r, const HleModel *m, int callIndex, HleFr
             if (mp->glass) set_reflection(r, &s.u, scene, 1, 0.9f, 0.08f, 0.5f);
             else set_reflection(r, &s.u, scene, 1, 0.7f, 0.04f, 2);
         }
-        if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
+        if (r->pass.pass == HLE_PASS_LOOK_SHADOW) { p->sx = 0; p->sy = 0; p->sw = width; p->sh = height; }
+        else if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
         g.factor[0] = mp->factor[0]; g.factor[1] = mp->factor[1]; g.factor[2] = mp->factor[2]; g.factor[3] = mp->factor[3];
         g.flags[0] = mp->hasColor;
         g.flags[1] = !mp->hasColor && mp->hasNormal && (d->geomBits & 0x20000) != 0;
@@ -726,6 +744,14 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     for (int i = 0; i < f->ndraws; i++) {
         const HleDraw *d = &f->draws[i];
         if (d->n == 0) { r->stats.drawsSkipped++; continue; }
+        if (r->pass.filter && (r->pass.filter[i] != 0) != (r->pass.filterKeep != 0)) continue;
+        if (r->pass.pass != HLE_PASS_NORMAL && r->pass.hidden && r->pass.hidden[i]) continue;
+        if (d->kind == 0 && !r->pass.hasFirstScene) {   /* the x placement of the first 3D draw (the look's screen projection) */
+            const HleWidePlacement *fp = placements ? &placements[i] : NULL;
+            r->pass.hasFirstScene = 1;
+            r->pass.firstSceneScale = fp && fp->hasScale ? fp->scale : squeeze;
+            r->pass.firstSceneOffset = fp ? fp->offset : 0;
+        }
         /* (config.hiddenObjects: empty in the app, not ported) */
         if (d->kind == 2 && i + 1 < f->ndraws && zimg == 0 && d->cimgAddr != lastCimg) zimg = d->cimgAddr;
         if (d->kind == 2 && d->cimgAddr == zimg && zimg != 0) { r->stats.drawsSkipped++; continue; }   /* z clear */
@@ -741,9 +767,13 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         if ((uint64_t)d->first + d->n > (uint64_t)f->nverts) { r->stats.drawsSkipped++; continue; }
         HleDrawState s;
         hle_draw_state(r, d, sx, &s);
+        if (r->pass.pass == HLE_PASS_LOOK_SHADOW && !casts_shadow(&s)) continue;
+        if (r->pass.pass == HLE_PASS_LOOK_SCENE)
+            set_look_targets(r, &s, d->call >= 0 && d->call < f->ncalls && r->pass.carCall && r->pass.carCall[d->call]);
         if (((d->omH >> 17) & 3) != 0 && ((d->omH >> 20) & 3) == 1 && (d->omH & 0x10000) != 0) r->stats.unmodelled++;
         HlePrepared *p = &r->prep[np];
         memset(p, 0, sizeof *p);
+        p->call = d->call;
         hle_bind_tiles(r, f, d, &s, p);
         int hq = r->config.highQuality;
         const HleWidePlacement *wp = placements ? &placements[i] : NULL;
@@ -755,7 +785,8 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
             float ts = 512 * d->texScale[0], tt = 512 * d->texScale[1];
             s.u.camRight[3] = 1 / (ts > 1e-6f ? ts : 1e-6f); s.u.camUp[3] = 1 / (tt > 1e-6f ? tt : 1e-6f);
         }
-        if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
+        if (r->pass.pass == HLE_PASS_LOOK_SHADOW) { p->sx = 0; p->sy = 0; p->sw = width; p->sh = height; }
+        else if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
         int sm = r->drawSmooth ? r->drawSmooth[i] : 0;
         if (sm) {   /* a smoothed body draw: its sub-triangles */
             p->source = HLE_SOURCE_SMOOTH;
@@ -787,16 +818,33 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         glBindBuffer(GL_ARRAY_BUFFER, r->smoothVbo);
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)r->smoothLen, r->smoothVerts, GL_STREAM_DRAW);
     }
-    glUseProgram(r->prog);
+    /* the pass's programs: the normal ones, the look's scene pass (normal / motion targets, view transform), or its shadow pass */
+    const int lookScene = r->pass.pass == HLE_PASS_LOOK_SCENE, lookShadow = r->pass.pass == HLE_PASS_LOOK_SHADOW;
+    GLuint frameProg = lookScene ? r->lookProg : lookShadow ? r->shadowProg : r->prog;
+    GLuint modelProg = lookScene ? r->lookGlbProg : lookShadow ? r->shadowGlbProg : r->glbProg;
+    const HleGlbLocations normalGlbLoc = { r->loc_glb_mvpf, r->loc_glb_mv, r->loc_glb_factor, r->loc_glb_lightCol, r->loc_glb_lightDir,
+                                           r->loc_glb_flags, r->loc_glb_fog, -1, -1, -1, -1 };
+    const HleGlbLocations *GL_ = lookScene ? &r->lookGlbLoc : lookShadow ? &r->shadowGlbLoc : &normalGlbLoc;
+    glUseProgram(frameProg);
     if (scene) { glActiveTexture(GL_TEXTURE0 + HLE_ENV_TEXTURE_UNIT); glBindTexture(GL_TEXTURE_CUBE_MAP, r->env.cube); }
     glBindVertexArray(r->vao);
     glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vbytes > 16 ? vbytes : 16), NULL, GL_STREAM_DRAW);   /* orphan */
     if (vbytes) glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)vbytes, vdata);
+    if (lookScene) {   /* attribute 4: the positions 1/60 s earlier (or the vertices themselves: no motion) */
+        glBindBuffer(GL_ARRAY_BUFFER, r->pass.prevVbo ? r->pass.prevVbo : r->vbo);
+        glEnableVertexAttribArray(4);
+        glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)0);
+        glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
+        glUniform4fv(r->lookLoc[0], 1, r->pass.kick);
+        glUniform4fv(r->lookLoc[1], 1, r->pass.jitter);
+    }
+    if (lookShadow) glUniformMatrix4fv(r->shadowLoc, 1, GL_FALSE, r->pass.light);
     glBindBuffer(GL_UNIFORM_BUFFER, r->ubo);
     glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)need, NULL, GL_STREAM_DRAW);
     if (np) glBufferSubData(GL_UNIFORM_BUFFER, 0, (GLsizeiptr)((size_t)np * r->ubo_stride), r->ustage);
 
+    if (lookShadow) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.5f, 1.0f); }   /* the shadow map's bias */
     int curBlend = -1, curZc = -1, curZu = -1, curA2c = 0;
     int curSource = HLE_SOURCE_FRAME;
     const HleModelPrimitive *curPrimitive = NULL;
@@ -804,9 +852,10 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     int texValid = 0;
     for (int j = 0; j < np; j++) {
         const HlePrepared *p = &r->prep[j];
-        if (p->blend != curBlend) { hle_set_blend(p->blend); curBlend = p->blend; }
-        if (p->zcmp != curZc) { glDepthFunc(p->zcmp ? GL_LEQUAL : GL_ALWAYS); curZc = p->zcmp; }
-        if (p->zupd != curZu) { glDepthMask(p->zupd ? GL_TRUE : GL_FALSE); curZu = p->zupd; }
+        int blend = lookShadow ? BLEND_OPAQUE : p->blend, zcmp = lookShadow || p->zcmp, zupd = lookShadow || p->zupd;
+        if (blend != curBlend) { hle_set_blend(blend); curBlend = blend; }
+        if (zcmp != curZc) { glDepthFunc(zcmp ? GL_LEQUAL : GL_ALWAYS); curZc = zcmp; }
+        if (zupd != curZu) { glDepthMask(zupd ? GL_TRUE : GL_FALSE); curZu = zupd; }
         if (p->alphaToCoverage != curA2c) {
             if (p->alphaToCoverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE); else glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
             curA2c = p->alphaToCoverage;
@@ -822,9 +871,28 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         }
         texValid = 1;
         hle_glBindBufferRange(GL_UNIFORM_BUFFER, 0, r->ubo, (GLintptr)((size_t)j * r->ubo_stride), (GLsizeiptr)sizeof(HleDrawU));
+        if (lookScene) {   /* the draw's motion: the previous positions (draw list), else its call's own */
+            float m[4] = { 0, 0, p->source == HLE_SOURCE_FRAME && r->pass.prevVbo ? 1.0f : 0.0f, 0 };
+            if (p->source != HLE_SOURCE_FRAME && r->pass.callMotion && p->call >= 0 && p->call < f->ncalls) {
+                m[0] = r->pass.callMotion[p->call][0]; m[1] = r->pass.callMotion[p->call][1];
+            }
+            if (p->source == HLE_SOURCE_MODEL) {
+                if (curSource != HLE_SOURCE_MODEL) glUseProgram(modelProg);
+                glUniform4fv(GL_->viewKick, 1, r->pass.kick);
+                glUniform4fv(GL_->viewJitter, 1, r->pass.jitter);
+                glUniform4fv(GL_->viewMotion, 1, m);
+            } else {
+                if (curSource == HLE_SOURCE_MODEL) glUseProgram(frameProg);
+                glUniform4fv(r->lookLoc[2], 1, m);
+            }
+        }
+        if (lookShadow && p->source == HLE_SOURCE_MODEL && curSource != HLE_SOURCE_MODEL) {
+            glUseProgram(modelProg);
+            glUniformMatrix4fv(GL_->light, 1, GL_FALSE, r->pass.light);
+        }
         if (p->source != curSource) {
-            if (p->source == HLE_SOURCE_MODEL) glUseProgram(r->glbProg);
-            else if (curSource == HLE_SOURCE_MODEL) glUseProgram(r->prog);
+            if (p->source == HLE_SOURCE_MODEL) glUseProgram(modelProg);
+            else if (curSource == HLE_SOURCE_MODEL) glUseProgram(frameProg);
             if (p->source == HLE_SOURCE_FRAME) { glBindVertexArray(r->vao); glBindBuffer(GL_ARRAY_BUFFER, r->vbo); }
             else if (p->source == HLE_SOURCE_SMOOTH) { glBindVertexArray(r->smoothVao); glBindBuffer(GL_ARRAY_BUFFER, r->smoothVbo); }
             curSource = p->source;
@@ -839,13 +907,13 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         } else {
             const HleGlbU *g = &r->glbU[p->glb];
             const HleModelPrimitive *mp = p->primitive;
-            glUniformMatrix4fv(r->loc_glb_mvpf, 1, GL_FALSE, g->mvpf);
-            glUniformMatrix4fv(r->loc_glb_mv, 1, GL_FALSE, g->mv);
-            glUniform4fv(r->loc_glb_factor, 1, g->factor);
-            glUniform4fv(r->loc_glb_lightCol, 3, &g->lightCol[0][0]);
-            glUniform4fv(r->loc_glb_lightDir, 3, &g->lightDir[0][0]);
-            glUniform4iv(r->loc_glb_flags, 1, g->flags);
-            glUniform4fv(r->loc_glb_fog, 1, g->fog);
+            glUniformMatrix4fv(GL_->mvpf, 1, GL_FALSE, g->mvpf);
+            glUniformMatrix4fv(GL_->mv, 1, GL_FALSE, g->mv);
+            glUniform4fv(GL_->factor, 1, g->factor);
+            glUniform4fv(GL_->lightCol, 3, &g->lightCol[0][0]);
+            glUniform4fv(GL_->lightDir, 3, &g->lightDir[0][0]);
+            glUniform4iv(GL_->flags, 1, g->flags);
+            glUniform4fv(GL_->fog, 1, g->fog);
             if (mp != curPrimitive) { glBindVertexArray(mp->vao); curPrimitive = mp; }
             if (mp->ibo) glDrawElements(GL_TRIANGLES, (GLsizei)mp->indexCount, GL_UNSIGNED_INT, (const void *)0);
             else glDrawArrays(GL_TRIANGLES, 0, (GLsizei)mp->vertexCount);
@@ -856,6 +924,8 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
      * (so the caller's next glClear clears depth), defaults for func / blend,
      * no samplers (others rely on texture parameters), program / VAO 0 */
     if (scene) { glActiveTexture(GL_TEXTURE0 + HLE_ENV_TEXTURE_UNIT); glBindTexture(GL_TEXTURE_CUBE_MAP, 0); }
+    if (lookScene) { glBindVertexArray(r->vao); glDisableVertexAttribArray(4); }
+    if (lookShadow) { glDisable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(0, 0); }
     for (int k = 7; k >= 0; k--) {
         glActiveTexture(GL_TEXTURE0 + k);
         glBindTexture(GL_TEXTURE_2D, 0);

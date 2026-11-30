@@ -31,6 +31,9 @@
  *    texel row in both APIs; no flip. */
 #include "hle_internal.h"
 
+#include <stdlib.h>
+#include <string.h>
+
 #define HLE_DRAWU_BLOCK \
 "layout(std140) uniform DrawU {\n" \
 "    ivec4 c0; ivec4 c1;     // colour combiner a,b,c,d (cycle 0 / cycle 1)\n" \
@@ -49,7 +52,18 @@
 "    vec4 refl;              // car paint reflection (high quality): x mode (0 off, 1 GLB body, 2 N64 SHEEN shell), y strength, z F0, w mip\n" \
 "    vec4 eye;               // the camera's position in the draw list's world space; w: the environment's top mip level\n" \
 "    vec4 camRight; vec4 camUp; vec4 camFwd;   // the camera's axes; camRight.w / camUp.w: 1 / (512 * the shell's texgen scale)\n" \
+"    vec4 look;              // the look's scene pass (hle_look.c): x colour gain, y material (1 car, 2 world, 3 sky), z writes normal / motion\n" \
 "} u;\n"
+
+/* The look's scene pass (hle_look.c; RHLEShaders RHLEViewU): compiled with RHLE_LOOK defined. The view transform after the placement:
+ * kick = clip x / y scale and offset (FOV kick, shake), jitter = the TAA's sub-pixel offset (NDC), motion.xy = a GLB / smoothed call's
+ * screen motion over 1/60 s (NDC), motion.z = 1: attribute 4 holds the vertex's position 1/60 s earlier. */
+#define HLE_LOOK_VIEW \
+"#ifdef RHLE_LOOK\n" \
+"uniform vec4 u_viewKick, u_viewJitter, u_viewMotion;\n" \
+"out vec4 v_lookCur, v_lookPrev;\n" \
+"vec4 look_view(vec4 p) { p.xy = p.xy * u_viewKick.xy + u_viewKick.zw * p.w; return p; }\n" \
+"#endif\n"
 
 static const char *hle_vs_src =
 "#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"      /* no GL_DEPTH_CLAMP (WebGL 2 without EXT_depth_clamp): clip z = 0, the depth goes as v_zprime */
@@ -62,6 +76,10 @@ HLE_DRAWU_BLOCK
 "layout(location = 3) in vec3 a_world;\n"   /* f32 world[3]: the camera-relative world position (car reflections) */
 "uniform mat4 u_faceVP;\n"                  /* the environment pass (hle_reflect.c): world -> the cube face's clip (Metal z 0..w) */
 "uniform int u_envPass;\n"
+HLE_LOOK_VIEW
+"#ifdef RHLE_LOOK\n"
+"layout(location = 4) in vec4 a_prevPos;\n"  /* the position 1/60 s earlier (framebuffer clip, as a_pos) */
+"#endif\n"
 "// centroid: on a multisampled target a pixel on a triangle's edge is shaded once for the samples it covers and its centre may\n"
 "// lie outside the triangle; interpolated there, st ran past the edge (a clamped texture's clear border) and blended edges came\n"
 "// out as dark specks. Single-sample: the centroid is the pixel centre, as before.\n"
@@ -80,6 +98,19 @@ HLE_DRAWU_BLOCK
 "        p = u_faceVP * vec4(a_world, 1.0);\n"
 "        p.y = -p.y;\n"                    /* a GL cube face's row 0 is its texel row 0 at window y 0 (Metal: at NDC y +1) */
 "    }\n"
+"#ifdef RHLE_LOOK\n"
+"    p = look_view(p);\n"
+"    v_lookCur = p;\n"
+"    if (u_viewMotion.z > 0.5) {\n"
+"        v_lookPrev = a_prevPos;\n"
+"        v_lookPrev.x = v_lookPrev.x * u.xf.x + u.xf.y * v_lookPrev.w;\n"
+"        v_lookPrev = look_view(v_lookPrev);\n"
+"    } else {\n"
+"        v_lookPrev = p;\n"
+"        v_lookPrev.xy -= u_viewMotion.xy * p.w;\n"
+"    }\n"
+"    p.xy += u_viewJitter.xy * p.w;\n"
+"#endif\n"
 "#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
 "    v_zprime = p.z;\n"                    /* window depth z'/w = v_zprime * gl_FragCoord.w (FRAG_Z); no near / far clipping */
 "    p.z = 0.0;\n"
@@ -112,6 +143,7 @@ static const char *hle_vs_glb_src =
 "uniform vec4 u_lightDir[3];\n"
 "uniform ivec4 u_flags;        // x: use COLOR_0, y: lit, z: fog, w: nlights\n"
 "uniform vec4 u_fog;           // mul, ofs, x scale (4:3 squeeze or race layout), x offset (race layout)\n"
+HLE_LOOK_VIEW
 "centroid out vec2 v_st;\n"
 "centroid out vec4 v_shade;\n"
 "out vec2 v_st_center;\n"
@@ -121,6 +153,13 @@ static const char *hle_vs_glb_src =
 "    vec4 clip = u_mvpf * vec4(a_pos, 1.0);\n"
 "    vec4 p = clip;\n"
 "    p.x = p.x * u_fog.z + u_fog.w * p.w;\n"
+"#ifdef RHLE_LOOK\n"
+"    p = look_view(p);\n"
+"    v_lookCur = p;\n"
+"    v_lookPrev = p;\n"
+"    v_lookPrev.xy -= u_viewMotion.xy * p.w;\n"
+"    p.xy += u_viewJitter.xy * p.w;\n"
+"#endif\n"
 "#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
 "    v_zprime = p.z;\n"
 "    p.z = 0.0;\n"
@@ -168,6 +207,11 @@ HLE_DRAWU_BLOCK
 "centroid in vec3 v_wnrm;\n"
 "uniform samplerCube u_envmap;\n"          /* unit 8: the environment around the player's car (hle_reflect.c), else a black cube */
 "layout(location = 0) out vec4 o_color;\n"
+"#ifdef RHLE_LOOK\n"
+"in vec4 v_lookCur, v_lookPrev;\n"
+"layout(location = 1) out vec4 o_normal;\n"   /* the look's normal target: world normal * 0.5 + 0.5 */
+"layout(location = 2) out vec4 o_motion;\n"   /* the look's motion target: uv motion over 1/60 s (GL: y up), material */
+"#endif\n"
 "\n"
 "vec2 g_dsx, g_dsy;       // dFdx/dFdy(st) at the pixel centre, uniform control flow\n"
 "float g_zslope;          // max |dz/dx|, |dz/dy| (decal bias)\n"
@@ -275,6 +319,18 @@ HLE_DRAWU_BLOCK
 "        // P*A + MEM*B via fixed-function blending: rgb = P, alpha = A\n"
 "        o_color = vec4(bl_pm(u.bl1.x, inc), bl_a(u.bl1.y, inc, shade));\n"
 "    }\n"
+"#ifdef RHLE_LOOK\n"
+"    // the normal (the GLB's, else the triangle's, turned toward the eye at the origin) and the motion; alpha 0 (a draw that is not a\n"
+"    // surface) leaves the targets as they are under the alpha / additive blend\n"
+"    vec3 n = dot(v_wnrm, v_wnrm) > 1e-8 ? v_wnrm : cross(g_wpos_dx, g_wpos_dy);\n"
+"    n = dot(n, n) > 1e-20 ? normalize(n) : vec3(0.0, 1.0, 0.0);\n"
+"    if (dot(n, v_wpos) > 0.0) n = -n;\n"
+"    vec2 motion = vec2(0.0);\n"
+"    if (v_lookPrev.w > 0.0 && v_lookCur.w > 0.0) motion = (v_lookCur.xy / v_lookCur.w - v_lookPrev.xy / v_lookPrev.w) * 0.5;\n"
+"    o_normal = vec4(n * 0.5 + 0.5, u.look.z);\n"
+"    o_motion = vec4(motion, u.look.y, u.look.z);\n"
+"    o_color.rgb *= u.look.x;\n"
+"#endif\n"
 "}\n"
 "\n"
 "// The environment in direction r at mip level `mip` (RHLEShaders rhle_environment). The cube is cleared to transparent black and every\n"
@@ -400,7 +456,13 @@ HLE_DRAWU_BLOCK
 "    g_zslope = max(abs(dFdx(FRAG_Z)), abs(dFdy(FRAG_Z)));\n"
 "    g_wpos_dx = dFdx(v_wpos); g_wpos_dy = dFdy(v_wpos);\n"
 "    int cyc = u.mode.x;\n"
-"    if (cyc == 3) { o_color = u.fill; out_depth(FRAG_Z); return; }\n"
+"    if (cyc == 3) {\n"
+"        o_color = u.fill; out_depth(FRAG_Z);\n"
+"#ifdef RHLE_LOOK\n"
+"        o_normal = vec4(0.5, 1.0, 0.5, u.look.z); o_motion = vec4(0.0, 0.0, u.look.y, u.look.z);\n"
+"#endif\n"
+"        return;\n"
+"    }\n"
 "    vec4 t0, t1; float lodfrac;\n"
 "    rhle_texels(v_st, t0, t1, lodfrac, true, true);\n"
 "    vec4 shade = v_shade;\n"
@@ -416,9 +478,9 @@ HLE_DRAWU_BLOCK
 "    rhle_finish(rhle_reflect(cmb, v_st), shade, FRAG_Z);\n"
 "}\n";
 
-static GLuint program_with(const char *what, const char *vs)
+static GLuint program_with(const char *what, const char *vs, const char *fs)
 {
-    GLuint p = gl_program(what, vs, hle_fs_src);
+    GLuint p = gl_program(what, vs, fs);
     if (!p) return 0;
     glUseProgram(p);
     static const char *names[8] = { "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7" };
@@ -434,5 +496,53 @@ static GLuint program_with(const char *what, const char *vs)
     return p;
 }
 
-GLuint hle_shaders_program(void) { return program_with("hle", hle_vs_src); }
-GLuint hle_shaders_glb_program(void) { return program_with("hle glb", hle_vs_glb_src); }
+GLuint hle_shaders_program(void) { return program_with("hle", hle_vs_src, hle_fs_src); }
+GLuint hle_shaders_glb_program(void) { return program_with("hle glb", hle_vs_glb_src, hle_fs_src); }
+
+/* the same programs with RHLE_LOOK defined (the look's scene pass) */
+static GLuint look_program(const char *what, const char *vs)
+{
+    static const char define[] = "#define RHLE_LOOK\n";
+    char *v = malloc(sizeof define + strlen(vs)), *f = malloc(sizeof define + strlen(hle_fs_src));
+    GLuint p = 0;
+    if (v && f) {
+        strcpy(v, define); strcat(v, vs);
+        strcpy(f, define); strcat(f, hle_fs_src);
+        p = program_with(what, v, f);
+    }
+    free(v); free(f);
+    return p;
+}
+GLuint hle_shaders_look_program(void) { return look_program("hle look", hle_vs_src); }
+GLuint hle_shaders_look_glb_program(void) { return look_program("hle look glb", hle_vs_glb_src); }
+
+/* The look's shadow pass (RHLELookShaders rhle_vs_shadow / rhle_fs_shadow): the draw-list vertex's world position (or the GLB's
+ * MV * position) through the sun's view-projection (Metal z 0..1 -> GL -1..1); the caster is its texture's opaque texels. */
+static const char *hle_vs_shadow_src =
+"layout(location = 1) in vec2 a_st;\n"
+"layout(location = 3) in vec3 a_world;\n"
+"uniform mat4 u_light;\n"
+"out vec2 v_st;\n"
+"void main() { vec4 p = u_light * vec4(a_world, 1.0); p.z = 2.0 * p.z - p.w; gl_Position = p; v_st = a_st; }\n";
+static const char *hle_vs_shadow_glb_src =
+"layout(location = 0) in vec3 a_pos;\n"
+"layout(location = 1) in vec2 a_uv;\n"
+"uniform mat4 u_light;\n"
+"uniform mat4 u_mv;\n"
+"out vec2 v_st;\n"
+"void main() { vec4 p = u_light * (u_mv * vec4(a_pos, 1.0)); p.z = 2.0 * p.z - p.w; gl_Position = p; v_st = a_uv; }\n";
+static const char *hle_fs_shadow_src =
+HLE_DRAWU_BLOCK
+"uniform sampler2D x0;\n"
+"in vec2 v_st;\n"
+"out vec4 o_color;\n"
+"void main() {\n"
+"    if (u.tsize[0].w > 0.5) {\n"
+"        vec2 tc = v_st * u.tile[0].xy - u.tile[0].zw;\n"
+"        if (u.tsize[0].z > 0.5) tc += 0.5;\n"
+"        if (texture(x0, tc / u.tsize[0].xy).a < 0.5) discard;\n"
+"    }\n"
+"    o_color = vec4(0.0);\n"
+"}\n";
+GLuint hle_shaders_shadow_program(void) { return program_with("hle look shadow", hle_vs_shadow_src, hle_fs_shadow_src); }
+GLuint hle_shaders_shadow_glb_program(void) { return program_with("hle look shadow glb", hle_vs_shadow_glb_src, hle_fs_shadow_src); }

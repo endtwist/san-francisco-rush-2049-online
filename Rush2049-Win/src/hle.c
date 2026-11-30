@@ -94,6 +94,20 @@ struct HleView {
     double arrivalLag;
 
     char label[512];
+
+    /* the high-quality look (hle_look.c): made on first use; the previous positions of the draw-list vertices for its motion */
+    HleLook *look;
+    int lookFailed;
+    uint8_t *pairStart;     /* the newest frame's vertices at the older frame's transforms (the interpolation at t = 0) */
+    size_t pairStartLen;
+    const HleFrame *pairStartFrame;
+    int pairMatched;
+    uint8_t *prevVerts;
+    size_t prevVertsLen;
+    int fieldsPerFrame, lastBuildField;
+    int hasLastShown, lastShownBuilds;
+    double lastShownFactor;
+    uint64_t lastRefreshTicks;
 };
 
 /* ---- worker (Swift: queue.async) ---- */
@@ -157,6 +171,15 @@ static void push(HleView *h, Built b)
         if (sample < 0) sample = 0;
         h->arrivalLag = !h->hasCur ? sample : h->arrivalLag + 0.2 * (sample - h->arrivalLag);
     }
+    GcbBootInfo bi;
+    gcb_boot_info(&bi);
+    if (h->lastBuildField > 0 && (int)bi.field > h->lastBuildField) {
+        int d = (int)bi.field - h->lastBuildField;
+        h->fieldsPerFrame = d < 1 ? 1 : d > 4 ? 4 : d;
+    }
+    h->lastBuildField = (int)bi.field;
+    h->pairStartFrame = NULL;
+    h->pairMatched = 0;
     if (h->hasPrev) built_free(&h->prevB);
     h->prevB = h->curB;
     h->hasPrev = h->hasCur;
@@ -164,8 +187,45 @@ static void push(HleView *h, Built b)
     h->hasCur = 1;
     memset(&h->blendStats, 0, sizeof h->blendStats);
     const Built *p = &h->prevB;
-    if (h->hasPrev && p->blend && b.blend && p->source == 1 && b.source == 1 && b.tick > p->tick && p->session == b.session)
+    if (h->hasPrev && p->blend && b.blend && p->source == 1 && b.source == 1 && b.tick > p->tick && p->session == b.session) {
         gcb_hle_blend_match(p->blend, b.blend, &h->blendStats);
+        h->pairMatched = 1;
+    }
+}
+
+/* The look's previous positions (Renderer.swift HLEView.previousPositions): each vertex moves by (newest - at the older frame's
+ * transforms) per game frame, a game frame being fieldsPerFrame 1/60 s. NULL: no pair. */
+static const uint8_t *previous_positions(HleView *h, const uint8_t *cur, const HleFrame *f)
+{
+    if (!h->hasPrev || !h->hasCur || !h->prevB.blend || !h->curB.blend || h->curB.frame != f) return NULL;
+    size_t n = (size_t)f->nverts * HLE_VERTEX_STRIDE;
+    if ((size_t)gcb_hle_blend_nverts(h->curB.blend) * HLE_VERTEX_STRIDE != n || n == 0) return NULL;
+    if (h->pairStartFrame != f) {
+        GcbBlendStats st;
+        memset(&st, 0, sizeof st);
+        if (!h->pairMatched) { gcb_hle_blend_match(h->prevB.blend, h->curB.blend, &st); h->pairMatched = 1; }
+        if (h->pairStartLen < n) { uint8_t *b = realloc(h->pairStart, n); if (!b) return NULL; h->pairStart = b; h->pairStartLen = n; }
+        if (gcb_hle_blend_verts(h->prevB.blend, h->curB.blend, 0, h->pairStart, n, &st) < 0) return NULL;
+        h->pairStartFrame = f;
+    }
+    if (h->prevVertsLen < n) { uint8_t *b = realloc(h->prevVerts, n); if (!b) return NULL; h->prevVerts = b; h->prevVertsLen = n; }
+    memcpy(h->prevVerts, cur, n);
+    float step = 1.0f / (float)(h->fieldsPerFrame > 0 ? h->fieldsPerFrame : 2);
+    for (int v = 0; v < f->nverts; v++) {
+        float o[4], a[4], b[4];
+        size_t at = (size_t)v * HLE_VERTEX_STRIDE;
+        memcpy(o, h->prevVerts + at, sizeof o); memcpy(a, h->pairStart + at, sizeof a); memcpy(b, f->verts + at, sizeof b);
+        for (int k = 0; k < 4; k++) o[k] -= (b[k] - a[k]) * step;
+        memcpy(h->prevVerts + at, o, sizeof o);
+    }
+    return h->prevVerts;
+}
+
+/* the look with high quality: RUSH_LOOK=1/0 (default on) */
+static int look_enabled(void)
+{
+    const char *e = getenv("RUSH_LOOK");
+    return !(e && strcmp(e, "0") == 0);
 }
 
 /* Blend factor for present time T (gcb ticks + accumulator fraction): the
@@ -278,6 +338,9 @@ void hle_destroy(HleView *h)
     if (h->hasCur) built_free(&h->curB);
     hle_frame_release(h->frame);
     free(h->vbuf);
+    free(h->pairStart);
+    free(h->prevVerts);
+    hle_look_free(h->look);
     hle_renderer_free(&h->rhle);
     free(h);
 }
@@ -489,6 +552,26 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
         }
     }
     hle_env_update(&h->rhle, f, verts, 1);   /* car reflections (high quality): one face of the environment per refresh */
+    /* the look (high quality, in a race): the 3D view in its own passes, then the HUD; the FOV kick and shake need a wider clip */
+    int lookOn = h->rhle.config.raceLayout && look_enabled();
+    gcb_hle_set_view_margin(lookOn ? hle_look_view_margin() : 1);
+    if (lookOn && !h->look && !h->lookFailed) { h->look = hle_look_new(&h->rhle); h->lookFailed = h->look == NULL; }
+    if (lookOn && h->look) {
+        HleLookInputs in;
+        memset(&in, 0, sizeof in);
+        GcbViewLook info;
+        gcb_view_look(&info);
+        in.venue = info.venue; in.speed = info.speed; in.boosting = info.boost_pad != 0;
+        uint64_t t = SDL_GetPerformanceCounter();
+        in.refreshInterval = h->syncBuild || !h->lastRefreshTicks ? 1.0 / 60 : (double)(t - h->lastRefreshTicks) / (double)SDL_GetPerformanceFrequency();
+        h->lastRefreshTicks = t;
+        in.shownFields = 1;
+        if (h->hasLastShown)
+            in.shownFields = (float)((double)(h->builds - h->lastShownBuilds) + (h->lastFactor - h->lastShownFactor)) * (float)(h->fieldsPerFrame > 0 ? h->fieldsPerFrame : 2);
+        h->hasLastShown = 1; h->lastShownBuilds = h->builds; h->lastShownFactor = h->lastFactor;
+        const uint8_t *prev = previous_positions(h, verts ? verts : f->verts, f);
+        if (hle_look_draw(h->look, &h->rhle, f, verts, prev, width, height, &in)) { h->lastStats = h->rhle.stats; return; }
+    }
     hle_renderer_encode(&h->rhle, f, width, height, verts);
     h->lastStats = h->rhle.stats;
 }

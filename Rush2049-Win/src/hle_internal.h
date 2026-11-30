@@ -313,6 +313,7 @@ typedef struct {
                                z Fresnel reflectance at normal incidence, w environment mip level (blur) */
     float eye[4];           /* the camera's position in the draw list's world space; w: the environment's top mip level */
     float camRight[4], camUp[4], camFwd[4];   /* the camera's axes; camRight.w / camUp.w: 1 / (512 * the shell's G_TEXTURE scale s / t) */
+    float look[4];          /* the look's scene pass (hle_look.c): colour gain, material (1 car, 2 world, 3 sky), writes normal / motion */
 } HleDrawU;
 
 typedef struct {
@@ -364,6 +365,7 @@ typedef struct {
     const HleModelPrimitive *primitive;   /* MODEL */
     int glb;                /* MODEL: index in the frame's HleGlbU list */
     int blend, zcmp, zupd;
+    int call;               /* the draw's object call (the look: a GLB / smoothed call's motion), -1 none */
     int sx, sy, sw, sh;     /* GL scissor (bottom-left origin) */
     GLuint tex[8], samp[8];
     int alphaToCoverage;
@@ -396,6 +398,32 @@ typedef struct {
     int failed;             /* setup failed: no reflections */
     HleEnvScene scene;
 } HleEnvMap;
+
+/* ---- the high-quality look (hle_look.c, RHLELook.swift) ---- */
+enum { HLE_PASS_NORMAL = 0, HLE_PASS_LOOK_SCENE = 1, HLE_PASS_LOOK_SHADOW = 2 };
+/* the uniforms of a GLB vertex program */
+typedef struct {
+    GLint mvpf, mv, factor, lightCol, lightDir, flags, fog;
+    GLint viewKick, viewJitter, viewMotion, light;   /* the look's programs */
+} HleGlbLocations;
+typedef struct HleLook HleLook;
+/* what an encode draws (hle_renderer_encode): the pass, which draws (filter[i] == filterKeep; NULL: all), the draws left out (the
+ * game's blob shadows while the look draws real ones), the vertex programs' view, the draw-list vertices' positions 1/60 s earlier
+ * (prevVbo, 0: none), each call's screen motion (GLB / smoothed draws) and the car calls (material). Zeroed: the normal pass. */
+typedef struct {
+    int pass;
+    const unsigned char *filter;
+    int filterKeep;
+    const unsigned char *hidden;
+    const unsigned char *carCall;
+    const float (*callMotion)[2];
+    float kick[4], jitter[4];
+    float light[16];        /* world -> the sun's clip (column-major; the shadow pass) */
+    float lightGain;        /* the game's additive light in HDR */
+    GLuint prevVbo;
+    int hasFirstScene;      /* out: the x placement of the first 3D draw encoded */
+    float firstSceneScale, firstSceneOffset;
+} HleEncodePass;
 
 /* sampler key bits: modeS (2) | modeT (2) | linear | mip | anisotropic */
 #define HLE_SAMPLER_KEYS 128
@@ -443,6 +471,10 @@ typedef struct HleRenderer {
     HleWideLayout layout;   /* the last race layout (config.raceLayout) */
     float layoutViewWidening;   /* of the last frame encoded (1 = none): the host widens the interpreter's x clip to match */
     HleEnvMap env;          /* car paint reflections (high quality) */
+    HleEncodePass pass;     /* the look's passes (hle_look.c); zeroed = the normal pass */
+    GLuint lookProg, lookGlbProg, shadowProg, shadowGlbProg;   /* made on the look's first use */
+    HleGlbLocations lookGlbLoc, shadowGlbLoc;
+    GLint lookLoc[3], shadowLoc;   /* the look program's u_viewKick / u_viewJitter / u_viewMotion; the shadow program's u_light */
     GLint envFaceVPLoc, envPassLoc;   /* uniforms of the program: the environment face's view-projection, 1 in the environment pass */
 } HleRenderer;
 
@@ -483,7 +515,31 @@ void hle_bind_uniform_range(GLuint ubo, GLintptr offset, GLsizeiptr size);
 
 /* ---- shaders (RHLEShaders.swift) ---- */
 GLuint hle_shaders_program(void);
+/* the look (RHLE_LOOK defined: the scene pass's normal / motion targets and view transform), and its shadow pass */
+GLuint hle_shaders_look_program(void);
+GLuint hle_shaders_look_glb_program(void);
+GLuint hle_shaders_shadow_program(void);
+GLuint hle_shaders_shadow_glb_program(void);
 /* the GLB substitutes' program: rhle_vs_glb with the same combiner (attributes 0 position, 1 TEXCOORD_0, 2 COLOR_0, 3 normal) */
 GLuint hle_shaders_glb_program(void);
+
+/* ---- the look (hle_look.c) ----
+ * hle_look_new: the GL objects (NULL: the look cannot run here: no float render targets or float blending). hle_look_draw: the frame's
+ * 3D view with the look (shadow map, scene, post-processing) into its own targets, then the result and the HUD into the framebuffer that
+ * was bound (width x height, cleared); 0 = nothing drawn (no 3D view): draw the frame without the look. verts / prev: this refresh's
+ * vertex records (NULL: the frame's) and the same 1/60 s earlier (NULL: no motion). */
+typedef struct {
+    int venue;              /* gcb_view_look */
+    float speed;            /* world units per second */
+    int boosting;
+    double refreshInterval; /* seconds since the last refresh */
+    float shownFields;      /* how far the shown picture moved since the last refresh, in 1/60 s (TAA) */
+} HleLookInputs;
+HleLook *hle_look_new(HleRenderer *r);
+void hle_look_free(HleLook *L);
+int  hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts, const uint8_t *prev, int width, int height,
+                   const HleLookInputs *in);
+/* the interpreter's clip margin while the look is on (gcb_hle_set_view_margin) */
+float hle_look_view_margin(void);
 
 #endif

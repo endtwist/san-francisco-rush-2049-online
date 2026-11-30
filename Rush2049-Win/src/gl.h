@@ -81,7 +81,14 @@
     X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus) \
     X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample) \
     X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer) \
-    X(PFNGLSAMPLERPARAMETERFPROC, glSamplerParameterf)
+    X(PFNGLSAMPLERPARAMETERFPROC, glSamplerParameterf) \
+    X(PFNGLDRAWBUFFERSPROC, glDrawBuffers) \
+    X(PFNGLCLEARBUFFERFVPROC, glClearBufferfv) \
+    X(PFNGLGENQUERIESPROC, glGenQueries) \
+    X(PFNGLDELETEQUERIESPROC, glDeleteQueries) \
+    X(PFNGLBEGINQUERYPROC, glBeginQuery) \
+    X(PFNGLENDQUERYPROC, glEndQuery) \
+    X(PFNGLGETQUERYOBJECTUI64VPROC, glGetQueryObjectui64v)
 
 #ifndef __EMSCRIPTEN__
 #define RUSH_GL_DECL(type, name) extern type rgl_##name;
@@ -151,6 +158,13 @@ RUSH_GL_FUNCS(RUSH_GL_DECL)
 #define glRenderbufferStorageMultisample rgl_glRenderbufferStorageMultisample
 #define glBlitFramebuffer rgl_glBlitFramebuffer
 #define glSamplerParameterf rgl_glSamplerParameterf
+#define glDrawBuffers rgl_glDrawBuffers
+#define glClearBufferfv rgl_glClearBufferfv
+#define glGenQueries rgl_glGenQueries
+#define glDeleteQueries rgl_glDeleteQueries
+#define glBeginQuery rgl_glBeginQuery
+#define glEndQuery rgl_glEndQuery
+#define glGetQueryObjectui64v rgl_glGetQueryObjectui64v
 #endif
 
 /* Load every entry point above; 0 ok, -1 (and a message on stderr) if any is missing. */
