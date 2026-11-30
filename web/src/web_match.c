@@ -24,6 +24,7 @@
 #include "native/view_pass.h"      /* heap_record_index_drop */
 #include "native/types.h"          /* game_car (web_view_car_state) */
 #include "race/race_seats.h"       /* race_view_car */
+#include "render/ghost_car.h"       /* the leaderboards' ghost car */
 
 /* the module's imports (web/src/match_library.js -> Module.rushSnapshotImports, LinearMemorySnapshots.imports()) */
 extern void rush_snapshot_save(int tick);
@@ -425,3 +426,101 @@ EMSCRIPTEN_KEEPALIVE void web_view_car_state(unsigned out)
     o[0] = car; o[1] = w.crash; o[2] = w.wreck; o[3] = w.respawnEvent; o[4] = w.respawn;
     o[5] = game_car[car & 15].render_state; o[6] = game_car[car & 15].place_locked; o[7] = c.place; o[8] = (int32_t)(c.speed + 0.5f);
 }
+
+/* ---- leaderboard runs (web/online/src/leaderboard-run.ts; web/README.md "Leaderboards") ----
+ * A run for the boards is a match of one human seat from the direct start (gcb.h GcbMatchConfig.direct): single race, practice or stunt,
+ * played on this page alone. Its board's rules are fixed here, so every run of a board starts alike and replays alike (the lobby's
+ * verifier runs this module in Node over the run's input log):
+ *   race      6 cars (the player and 5 drones), the game's default laps, drones' difficulty and catch-up;
+ *   practice  the player's car alone (game_mode 1);
+ *   stunt     the player's car alone in the arena, the game's default time limit.
+ * direction 0 forward, 1 mirrored, 2 backward (race and practice). */
+enum { SOLO_RACE = 0, SOLO_PRACTICE = 1, SOLO_STUNT = 2 };
+#define SOLO_RACE_CARS 6
+#define BEST_LAP_NONE 5999.0f   /* best_lap[] before a lap is done (race_lap_state_reset: 5999.999) */
+
+/* the result in web_match_result: 0 at tick -1; -2 a board that does not exist */
+EMSCRIPTEN_KEEPALIVE void web_match_begin_solo(unsigned resources, int mode, int track, int direction, int car, int paint, unsigned seed,
+                                               int hash_interval)
+{
+    static const GcbSnapshotOps ops = { NULL, ops_save, ops_restore, ops_hash };
+    GcbMatchConfig config = { 0 };
+    int tracks = mode == SOLO_STUNT ? 4 : 6;
+    if (mode < SOLO_RACE || mode > SOLO_STUNT || track < 0 || track >= tracks || direction < 0 || direction > 2 ||
+        (mode == SOLO_STUNT && direction != 0) || car < 0 || car > 12) {
+        g_result = -2;
+        return;
+    }
+    config.mode = mode == SOLO_RACE ? GCB_MODE_RACE : mode == SOLO_PRACTICE ? GCB_MODE_PRACTICE : GCB_MODE_STUNT;
+    config.venue = mode == SOLO_STUNT ? 14 + track : track;
+    config.direct = 1;
+    config.car = car;
+    config.players = config.humans = 1;
+    config.local_views = 1;
+    config.cars = mode == SOLO_RACE ? SOLO_RACE_CARS : 1;
+    config.ai_level = config.catch_up = -1;
+    config.mirror = direction == 1;
+    config.backward = direction == 2;
+    config.seed = seed;
+    config.start_after = 60;
+    config.hash_interval = hash_interval > 0 ? hash_interval : 30;
+    config.seat_port[0] = 1;
+    config.seat_car[0].car = car;
+    config.seat_car[0].paint = paint >= 0 && paint <= 2 ? paint : -1;
+    gcb_set_view_seat(0);
+    gcb_set_view_scope(program_heap_view_enter, program_heap_view_leave);
+    g_result = gcb_match_begin((const char *)(uintptr_t)resources, &config, &ops);
+}
+
+/* the run's result now, as i32 at out: [0] over (gcb_match_over), [1] the car finished the race, [2] its race time in ms (-1: not
+ * finished), [3] its best lap in ms (-1: no lap done), [4] laps done, [5] the stunt score. A host query: read as a view pass reads */
+EMSCRIPTEN_KEEPALIVE void web_solo_result(unsigned out)
+{
+    int32_t *o = (int32_t *)(uintptr_t)out;
+    int car = gcb_player_car_of(0);
+    GcbCar c;
+    GcbCarScores scores;
+    view_pass_enter();
+    gcb_car(car, &c);
+    gcb_car_scores(car, &scores);
+    float best = car >= 0 && car < 16 ? best_lap[car] : BEST_LAP_NONE + 1.0f;
+    view_pass_leave();
+    o[0] = gcb_match_over();
+    o[1] = c.finished != 0;
+    o[2] = c.finished ? (int32_t)(c.finishTime * 1000.0f + 0.5f) : -1;
+    o[3] = best < BEST_LAP_NONE ? (int32_t)(best * 1000.0f + 0.5f) : -1;
+    o[4] = c.lap;
+    o[5] = scores.stunt_score;
+}
+
+/* the pose of the local player's car as its model's root node holds it (what the frame draws), as f32 at out: the 3x3 rotation (row-major),
+ * then the world position; and [12..14] the car's physics position (GcbCar.pos). Returns 0 when the car has no model yet */
+EMSCRIPTEN_KEEPALIVE int web_car_pose(unsigned out)
+{
+    float *o = (float *)(uintptr_t)out;
+    int car = gcb_player_car_of(0);
+    if (car < 0 || car >= RACE_SEATS) return 0;
+    int node = (int)car_part_slots[car].model_nodes[0];
+    if (node <= 0 || node >= (int)(sizeof models / sizeof models[0]) || models[node].obj == NULL) return 0;
+    const Xform *x = models[node].obj;
+    for (int i = 0; i < 9; i++) o[i] = x->m[i];
+    o[9] = x->pos_x; o[10] = x->pos_y; o[11] = x->pos_z;
+    GcbCar c;
+    view_pass_enter();
+    gcb_car(car, &c);
+    view_pass_leave();
+    o[12] = c.pos[0]; o[13] = c.pos[1]; o[14] = c.pos[2];
+    return 1;
+}
+
+/* the ghost car this instance draws (render/ghost_car.h): pose as web_car_pose gives it (12 f32 at pose), drawn with the local player's car
+ * model; active 0 removes it */
+EMSCRIPTEN_KEEPALIVE void web_ghost_set(int active, unsigned pose)
+{
+    const float *p = (const float *)(uintptr_t)pose;
+    if (!active || !p) { ghost_car_set(0, 0, NULL, NULL); return; }
+    ghost_car_set(1, gcb_player_car_of(0), p, p + 9);
+}
+
+/* the models the ghost car's walks drew so far (a test checks that a ghost was drawn) */
+EMSCRIPTEN_KEEPALIVE int web_ghost_models_drawn(void) { return ghost_car_models_drawn(); }

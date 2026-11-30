@@ -25,3 +25,10 @@ Module['_gcb_web_frame_recording'] = (on) => Module['_web_match_frame_recording'
 Module['_gcb_web_live_hash'] = (out) => Module['_web_match_live_hash'](out >>> 0);
 Module['_gcb_web_hash_holes'] = (out, max, stacks) => Module['_web_hash_holes'](out >>> 0, max, stacks);
 Module['_gcb_web_describe_address'] = (address, out, max) => Module['_web_describe_address'](address >>> 0, out >>> 0, max);
+// leaderboard runs (web_match.c "leaderboard runs"): the solo start from a board's rules, the run's result, the car's pose, the ghost car
+Module['_gcb_web_match_begin_solo'] = (resources, mode, track, direction, car, paint, seed, hashInterval) =>
+  rushRun(() => Module['_web_match_begin_solo'](resources >>> 0, mode, track, direction, car, paint, seed >>> 0, hashInterval));
+Module['_gcb_web_solo_result'] = (out) => Module['_web_solo_result'](out >>> 0);
+Module['_gcb_web_car_pose'] = (out) => Module['_web_car_pose'](out >>> 0);
+Module['_gcb_web_ghost_set'] = (active, pose) => Module['_web_ghost_set'](active, pose >>> 0);
+Module['_gcb_web_ghost_models_drawn'] = () => Module['_web_ghost_models_drawn']();

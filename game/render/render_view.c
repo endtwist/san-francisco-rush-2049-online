@@ -25,6 +25,7 @@
 #include "native/gfx3d.h"
 #include "native/loaders/nl_objs.h"
 #include "poly_native.h"
+#include "render/ghost_car.h"
 
 s32 trk_scenery_cull(s32 vp, const f32 *pos, s32 force_all);
 
@@ -367,6 +368,7 @@ void render_view(s32 view, const View *eye)
         scene_ortho_state = -1;
         gfx_state.last_texture = 0;
     }
+    ghost_car_draw(&gfxp, view);   /* NEW (the online version's leaderboards): a ghost car, render/ghost_car.h; none in every local game */
     if (scene_view_root >= 0) {   /* the view's own nodes (scene_native.h) */
         scene_walk(&gfxp, NULL, &ARRAY_AT(models, scene_view_root), view, 0, 1, 0, NULL);
         scene_ortho_state = -1;

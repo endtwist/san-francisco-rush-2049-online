@@ -58,6 +58,7 @@ static int game_mode_of(int mode)
     case GCB_MODE_BATTLE: return MATCH_GAME_BATTLE;
     case GCB_MODE_STUNT: return MATCH_GAME_STUNT;
     case GCB_MODE_OBSTACLE: return MATCH_GAME_OBSTACLE;
+    case GCB_MODE_PRACTICE: return MATCH_GAME_PRACTICE;
     default: return MATCH_GAME_RACE;
     }
 }
@@ -106,6 +107,7 @@ static const char *match_config_problem(const GcbMatchConfig *c)
     if (views < 1 || views > 4) return "a machine shows 1 to 4 views (local_views)";
     switch (c->mode) {
     case GCB_MODE_RACE: if (c->venue < 0 || c->venue > 5) return "a race is on a race track (venue 0-5)"; break;
+    case GCB_MODE_PRACTICE: if (c->venue < 0 || c->venue > 5 || humans != 1) return "practice is one car on a race track (venue 0-5)"; break;
     case GCB_MODE_CIRCUIT: if (c->direct && (c->circuit < 0 || c->circuit > 3)) return "a circuit is circuit 0-3"; break;
     case GCB_MODE_BATTLE: if (c->venue < 6 || c->venue > 13) return "a battle is in a battle arena (venue 6-13)"; break;
     case GCB_MODE_STUNT: if (c->venue < 14 || c->venue > 17) return "a stunt is in a stunt arena (venue 14-17)"; break;
