@@ -71,6 +71,8 @@ def animated_keys(venue):
 
 
 def rejects():
+    """{KEY: "<venue>: why"}: keys whose best match was turned down by eye on the review sheets or in the
+    before / after frames. A key is the same texture wherever it is used, so a reject holds in every venue."""
     p = os.path.join(HERE, 'rejects.json')
     return json.load(open(p)) if os.path.exists(p) else {}
 
@@ -170,21 +172,21 @@ def choose(key, cands, origins=('arcade', 'dc')):
 def selections(work, venues, origins=('arcade', 'dc')):
     """{venue: {key: (candidate, reason)}} where reason is None (used) or why it is not."""
     rej = rejects()
+    # a key animated in any venue stays the game's own everywhere (the same texture can be a signal frame elsewhere)
+    anim = set().union(*(animated_keys(v) for v in ALL_VENUES))
     out = {}
     for venue in venues:
         p = os.path.join(work, 'match', venue + '.json')
         if not os.path.exists(p):
             continue
         res = json.load(open(p))
-        anim = animated_keys(venue)
-        bad = rej.get(venue, {})
         sel = {}
         for k in sorted(res):
-            cands = [c for c in res[k] if '%s %s' % (c['source'], c['orient']) not in bad.get(k, []) and
-                     bad.get(k) != 'all']
-            c = choose(k, cands, origins)
+            c = choose(k, res[k], origins)
             if c is None:
-                sel[k] = (choose(k, res[k], origins), 'rejected' if choose(k, res[k], origins) else 'unmatched')
+                sel[k] = (None, 'unmatched')
+            elif k in rej or n64_flat(k):
+                sel[k] = (c, 'rejected')
             elif k in anim:
                 sel[k] = (c, 'animated')
             elif texels(c) <= n64_texels(venue, k):
@@ -195,11 +197,19 @@ def selections(work, venues, origins=('arcade', 'dc')):
     return out
 
 
-def n64_texels(venue, key, tables={}):
-    if venue not in tables:
-        tables[venue] = venue_table(venue)
-    r = tables[venue][key]
-    return r['w'] * r['h']
+def n64_flat(key, cache={}):
+    """A (nearly) one-colour key: matched by any region of that colour, so never replaced (matcher.Target.flat)."""
+    if key not in cache:
+        cache[key] = matcher.Target(key, load_rgba(os.path.join(N64_TEXTURES, key + '.png'))).flat
+    return cache[key]
+
+
+def n64_texels(venue, key, cache={}):
+    """Texels of the key's image (the decoded tile, Resources/textures/<KEY>.png)."""
+    if key not in cache:
+        with Image.open(os.path.join(N64_TEXTURES, key + '.png')) as im:
+            cache[key] = im.width * im.height
+    return cache[key]
 
 
 def texels(c):
@@ -214,10 +224,15 @@ def replacement_image(work, key, c, cache={}):
     img = matcher.extract(cache[sid], c)
     n64 = load_rgba(os.path.join(N64_TEXTURES, key + '.png'))
     src_has_alpha = (img[..., 3] < 250).any()
-    n64_cut = (n64[..., 3] < 128).any()
-    if n64_cut and not src_has_alpha:
-        # keep the N64 cut-out: its alpha, nearest-upsampled to the replacement's size
-        a = Image.fromarray(n64[..., 3]).resize((img.shape[1], img.shape[0]), Image.NEAREST)
+    n64_cut = (n64[..., 3] < 255).any()   # cut-out or translucent (water)
+    if not n64_cut and src_has_alpha:
+        # the N64 texture is opaque: so is its replacement (an arcade sign's see-through background stays the N64's solid one)
+        img = img.copy()
+        img[..., 3] = 255
+    elif n64_cut and not src_has_alpha:
+        # keep the N64 alpha, upsampled to the replacement's size: nearest for a cut-out (0 / 255), bilinear for translucency
+        binary = np.isin(n64[..., 3], (0, 255)).all()
+        a = Image.fromarray(n64[..., 3]).resize((img.shape[1], img.shape[0]), Image.NEAREST if binary else Image.BILINEAR)
         img = img.copy()
         img[..., 3] = np.asarray(a)
     return img
@@ -282,8 +297,7 @@ def cmd_survey(args):
         row = collections.Counter(keys=len(res))
         for k, cands in res.items():
             a = choose(k, cands, ('arcade',)); d = choose(k, cands, ('dc',)); b = choose(k, cands)
-            tex = venue_table(venue)[k]
-            n64 = tex['w'] * tex['h']
+            n64 = n64_texels(venue, k)
             row['arcade'] += a is not None; row['arcade_hi'] += bool(a and texels(a) > n64)
             row['dc'] += d is not None; row['dc_hi'] += bool(d and texels(d) > n64)
             row['dc_fill'] += bool(d and not a)
@@ -323,18 +337,26 @@ def fmt_row(name, r):
 
 # ------------------------------------------------------------------ review sheets
 
+def on_checker(img, cell=8):
+    w, h = img.size
+    yy, xx = np.mgrid[0:h, 0:w]
+    board = np.where(((yy // cell + xx // cell) & 1)[..., None] == 1, (200, 60, 200), (90, 20, 90)).astype(np.uint8)
+    bg = Image.fromarray(np.dstack([board, np.full((h, w), 255, np.uint8)]), 'RGBA')
+    return Image.alpha_composite(bg, img).convert('RGB')
+
+
 def cmd_review(args):
     from PIL import ImageDraw
     sel = selections(args.work, args.venues)
     out_dir = os.path.join(args.work, 'review')
     os.makedirs(out_dir, exist_ok=True)
-    C = 120
+    C = 150
     for venue, s in sel.items():
-        rows = [(k, c, why) for k, (c, why) in sorted(s.items()) if c is not None]
+        rows = [(k, c, why) for k, (c, why) in sorted(s.items()) if c is not None and why is None]   # what the pack uses
         if not rows:
             continue
-        cols = 6
-        per_page = cols * 8
+        cols = 5
+        per_page = cols * 6
         for page in range(0, len(rows), per_page):
             chunk = rows[page:page + per_page]
             nrows = (len(chunk) + cols - 1) // cols
@@ -342,13 +364,13 @@ def cmd_review(args):
             dr = ImageDraw.Draw(S)
             for i, (k, c, why) in enumerate(chunk):
                 gx, gy = (i % cols) * (2 * C + 8), (i // cols) * (C + 26)
-                n = Image.open(os.path.join(N64_TEXTURES, k + '.png')).convert('RGB')
-                r = Image.fromarray(replacement_image(args.work, k, c), 'RGBA').convert('RGB')
-                S.paste(n.resize((C, C), Image.NEAREST), (gx, gy))
-                S.paste(r.resize((C, C), Image.BILINEAR), (gx + C + 2, gy))
+                n = Image.open(os.path.join(N64_TEXTURES, k + '.png')).convert('RGBA').resize((C, C), Image.NEAREST)
+                r = Image.fromarray(replacement_image(args.work, k, c), 'RGBA').resize((C, C), Image.BILINEAR)
+                S.paste(on_checker(n), (gx, gy))   # transparent texels show the checker
+                S.paste(on_checker(r), (gx + C + 2, gy))
                 tag = why or ('%dx%d' % (c['cw'], c['ch']))
                 col = (255, 120, 120) if why else (220, 220, 220)
-                dr.text((gx, gy + C + 1), '%s %s' % (k[:8], tag), fill=col)
+                dr.text((gx, gy + C + 1), '%s %s' % (k, tag), fill=col)
                 dr.text((gx, gy + C + 12), '%s %.2f %.0f %s' % (c['source'].split('/')[0] + ':' + c['source'].split('/')[-1][4:18],
                                                              c['cc'], c['mae'], c['orient']), fill=col)
             S.save(os.path.join(out_dir, '%s_%02d.png' % (venue, page // per_page)))

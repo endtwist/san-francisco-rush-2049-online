@@ -53,7 +53,8 @@ class Target:
         self.h, self.w = rgba.shape[:2]
         opaque = rgba[..., 3] > 127
         self.mask = opaque if opaque.sum() >= 8 else np.ones_like(opaque)
-        self.flat = float(rgba[..., :3][self.mask].std()) < 2.0
+        # (nearly) one colour: any source region of that colour would match it
+        self.flat = float(rgba[..., :3][self.mask].std(axis=0).mean()) < 4.0
 
 
 class Source:

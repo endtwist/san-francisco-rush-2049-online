@@ -88,6 +88,34 @@ These are off by default because they aren't part of the original game:
   parts. It switches on the game's own ALL CARS, ALL TRACKS and ALL PARTS cheats, and none of it is saved
   to the Controller Pak, so turning it off brings back your real progress.
 
+### High-resolution texture pack (from your own discs)
+
+The N64 textures are small (most are 32x32 to 64x128 texels). The arcade and Dreamcast editions used the same art at a
+higher resolution, so `tools/remaster/build_pack.sh` can build a pack of replacements on your machine from **your own disc
+images**. Nothing derived from a disc is in this repository, and the pack must not be shared.
+
+```sh
+tools/remaster/build_pack.sh --arcade /path/to/sf2049te.chd --dc /path/to/dreamcast-discs [--out DIR]
+RUSH_PACK="$HOME/Library/Application Support/Rush2049/Pack" Rush2049-Mac/.build/debug/Rush2049
+```
+
+- `--arcade` takes a MAME CHD of an arcade hard disk (the Tournament Edition matches best) and needs `chdman`. `--dc`
+  takes a Dreamcast GD-ROM folder (`.gdi` and its tracks) or a folder of several; each level comes from the newest disc that
+  has it. Either source is enough on its own, and both give the most coverage. The script needs `python3` with `numpy`,
+  `Pillow` and `opencv-python`. The first run takes about an hour (the matching is cached per venue).
+- The pack goes to `~/Library/Application Support/Rush2049/Pack` (macOS) or `~/.local/share/rush2049/pack`, or to
+  `--out`. It is a folder of `textures/<KEY>.png` and `textures/aliases.json`, the same layout as
+  `Rush2049-Mac/Resources/textures`; a key in the pack is drawn from the pack instead.
+- It is off by default. Turn it on with `RUSH_PACK=<folder>` (Mac and Windows apps) or
+  `defaults write Rush2049 Pack <folder>` (Mac). On the web page, **Choose folder…** under the game stores the pack in the
+  browser (IndexedDB) and **Remove** takes it out. It only changes the drawing; the game runs the same with or without it.
+- How it is made: every N64 texture is looked for in the arcade and Dreamcast textures, in all 8 orientations, as a
+  whole image or as a part of one, at whole and fractional scales. A match needs a correlation of 0.9 or more and a mean
+  colour error of 35 or less. Per texture the pack uses the match with the most texels. Textures with no match at a higher
+  resolution keep the N64 art: foliage and sky that were redrawn for the N64, N64-only art, animated textures (signal
+  lights and other flipbooks), and the matches listed in `tools/remaster/texpack/rejects.json`. `WORK/survey.md` lists the
+  coverage per venue, and `WORK/review/*.png` shows each replacement next to the N64 texture.
+
 ## Online play (web build)
 
 This repository is the online version of the port: up to 16 players race, battle or play stunt and circuit series over WebRTC with
