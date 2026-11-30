@@ -290,11 +290,11 @@ def box(record):
         paint(img, coverage(h, w, octagon(depth)), (r, g, b), a)
         if width is not None:
             depth += width
-    chevron(record, img, inside, octagon(0), x0, x1, y0, y1)
+    chevron(record, img, inside, octagon(0), x0, x1, y0, y1, depth)
     return img
 
 
-def chevron(record, img, inside, clip, x0, x1, y0, y1):
+def chevron(record, img, inside, clip, x0, x1, y0, y1, depth):
     """A progress bar's chevron (stored at the record's bottom: the colours other than the inside's on the lower half's
     interior columns), redrawn as its line: a flat top (the brightest colour's run on its first row) and two arms down to
     the box's sides, the brightest colour one texel wide over the darkest (its shadow) two texels wide; clipped to the box."""
@@ -302,7 +302,9 @@ def chevron(record, img, inside, clip, x0, x1, y0, y1):
     s = SCALE
     h, w = img.shape[:2]
     mid = (y0 + y1) // 2
-    interior = v[mid:y1 - 2, x0 + 2:x1 - 2]
+    # inside the bands only, clear of their chamfers (a frame's band colour there is no chevron)
+    m = depth + 1
+    interior = v[mid:y1 - m - 1, x0 + m + 2:x1 - m - 2]
     colours = sorted(set(int(i) for i in np.unique(interior)) - {inside, 0})
     colours = [c for c in colours if not key_fringe(record.colour(c))]
     if not colours:
@@ -310,6 +312,8 @@ def chevron(record, img, inside, clip, x0, x1, y0, y1):
     light = max(colours, key=lambda i: sum(record.colour(i)[:3]))
     dark = min(colours, key=lambda i: sum(record.colour(i)[:3]))
     rows = [y for y in range(mid, y1 - 2) if (v[y, x0 + 2:x1 - 2] == light).any()]
+    if not rows:
+        return
     top_row = rows[0]
     flat = [x for x in range(x0 + 2, x1 - 2) if v[top_row, x] == light]
     foot_row = max(y for y in range(mid, y1 - 1) if v[y, x0 + 1] == light or v[y, x0 + 2] == light or v[y, x0] == light)

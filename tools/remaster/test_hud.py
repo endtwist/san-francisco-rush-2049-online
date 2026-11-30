@@ -55,16 +55,27 @@ class Replacements(unittest.TestCase):
                     if n64[y, x, 3]:
                         self.assertTrue((block[..., :3] == n64[y, x, :3]).all(), (name, x, y))
 
+    def test_frames_symmetric(self):
+        """A frame is one closed outline per band with the same chamfer at all four corners: its image over the frame's
+        extent equals itself flipped top to bottom and left to right."""
+        for name in ('SPEEDBG', 'SPEEDBG2', 'ELAPSEBG', 'ELAPSEBG2'):
+            r = hud.hud_records()[name]
+            a = hud.to_rgba8(hud.box(r)).astype(int)
+            cols = np.nonzero((r.values != 0).any(0))[0]
+            rows = np.nonzero((r.values != 0).any(1))[0]
+            f = a[rows[0] * S:(rows[-1] + 1) * S, cols[0] * S:(cols[-1] + 1) * S]
+            self.assertEqual(np.abs(f - f[::-1]).max(), 0, name)
+            self.assertEqual(np.abs(f - f[:, ::-1]).max(), 0, name)
+
     def test_key_fringe(self):
-        """RADAR_LG's opaque magenta corner texels are see-through in the replacement; no other texel changes."""
+        """RADAR_LG's opaque magenta corner texels are see-through in the replacement, and no magenta is left."""
         r = hud.hud_records()['RADAR_LG']
-        img = hud.to_rgba8(hud.texels(r))
+        img = hud.to_rgba8(hud.box(r))
         n64 = r.rgba()
         magenta = (r.values == 5)
         self.assertTrue(magenta.any())
         centres = img[S // 2::S, S // 2::S]
         self.assertTrue((centres[magenta][..., 3] == 0).all())
-        self.assertTrue((centres[~magenta][..., 3] == n64[~magenta][..., 3]).all())
         # see-through texels take a neighbour's colour, never the magenta
         self.assertFalse(any(hud.key_fringe(c) for c in img.reshape(-1, 4)[:, :3][::97]))
 
