@@ -115,6 +115,8 @@ accepts both forms.
   (the game's set). Lower case is upper-cased.
 - A small blocklist is checked after removing symbols and undoing digit-for-letter swaps.
 - Fixed-window rate limits (`lib/server/context.ts`), counted per IP: all requests 300/min, new sessions 10/min.
+  The dev server (`npm run dev`) multiplies every limit by 20, since every local tab comes from 127.0.0.1;
+  `ONLINE_DEV_LIMIT_SCALE=1` gives the production limits.
 - Per player: room changes 60/min, room creation 6/min, signalling 600/min, TURN 10/min.
 - Request bodies are capped at 32 KB.
 - Ids and codes are validated by regex before any store access.
@@ -123,12 +125,17 @@ accepts both forms.
 **TTLs:**
 
 - Rooms and codes: 30 min after the last write or heartbeat.
-- Presence: 45 s. A member without presence is removed on the next read or write of the room, and host passes on
-  as above.
-- The browser lists only rooms with activity in the last 90 s.
+- Presence: 45 s; the key holds when the member was last seen. A member without presence is removed on the next read or
+  write of the room, and host passes on as above.
+- The browser and quick match offer only rooms with a member seen in the last 20 s (`liveSeenSec`: lobby reads every
+  1-3 s, race heartbeats every ~15 s). Rooms of the same name are listed newest first, so a room found by its name is the
+  one made last.
+- A room whose members' presence has all expired is closed when the list meets it, in the lobby or in a race (its code is
+  freed).
 - Sessions: 12 h. Signal mailboxes: 2 min.
 
-Abandoned rooms disappear from the list within ~90 s and from Redis within 30 min.
+A room whose tabs closed (after its match ended or in the middle of it) drops off the list within 20 s and is closed within
+about 45 s; anything left expires from Redis within 30 min. The in-memory store also drops expired keys every 1000 writes.
 
 ## Leaderboards (`lib/server/leaderboards.ts`)
 

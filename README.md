@@ -121,6 +121,13 @@ RUSH_PACK="$HOME/Library/Application Support/Rush2049/Pack" Rush2049-Mac/.build/
   resolution (355 textures across tracks, arenas and cars). The Dreamcast textures are the larger ones (up to 512x512). Cars
   gain little, because most of the Dreamcast and arcade car art is a different paint or design. Drawing cost: about 0.2 ms more
   per frame in the browser, and the same frame time in the Mac app.
+- Car bodies (Mac app): with `--dc`, the pack also gets `models/`: the Dreamcast car bodies, recoloured at load time to the
+  car's N64 paint (`tools/remaster/car_models.py`, `car_paint.py`; references/remaster-car-models.md). Eight cars ship this
+  way (FORMULA 1, 8-BALL, ROCKET ZX, SUPER GT, BRUISER, LOCUST LX, GX-2, MINI XS); the other five keep the N64 body. Models
+  are read and repainted on a background queue, and the pack's and the resources folder's PNGs are decoded on one as soon as
+  the app starts, so a texture's first use only uploads. Measured with textures and car bodies (release app, track 1, 16
+  cars, 80 s): no mid-race refresh over 8 ms of encode (encode p99 1.75 ms, max 5 ms; before, 12-48 ms refreshes as track
+  sections came back into view), the first race frame 16 ms.
 
 ## Online play (web build)
 

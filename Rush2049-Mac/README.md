@@ -31,6 +31,17 @@ reads state and draws.
   circuit and car part, through the game's own ALL CARS / ALL TRACKS / ALL PARTS
   cheat switches; nothing of it is saved on the Controller Pak (NEW, references/unlocks-and-cheats.md). The Controller Pak manager (hold START from power-on) is the
   ROM's own but not reached by the port yet.
+- Display: the view is drawn from a display link (macOS 14+) and the game is granted one VI field per refresh, counted from the
+  link's target timestamp (two after a refresh the system dropped). `RUSH_FULLSCREEN=1` (or `defaults write Rush2049
+  FullScreen -bool YES`) starts in full screen; Cmd-Ctrl-F toggles it. Measured (release build, track 1, 16 cars, 60 Hz
+  display, 58 s of race): every drawable shown, on-glass intervals p50/p95/p99 16.67 ms; in a window the compositor drops
+  12-23 refreshes a minute (a window that only clears drops as many), in full screen 0-2. The race's frames encode in
+  0.9 ms (p99 1.8 ms with the full remaster pack), no mid-race refresh over 8 ms of encode; the first race frame makes about
+  490 textures (16 ms with the pack).
+- Frame-time logs (dev): `RUSH_PERF_LOG=<file>` one line per refresh: encode ms, callback gap ms, model build ms, Game.update
+  ms, wait for the drawable ms, fields granted, textures made, replacement ms, replacements made. `RUSH_PRESENT_LOG=<file>`
+  when each drawable reached the screen (written at exit). The callback gap wanders 14-19 ms around each refresh while the
+  presents do not: most of a refresh is spent waiting for a drawable.
 - One resources folder: `Resources/` (README there). No ROM step at run time;
   `Resources/data` (cartridge data + code images, never committed) is written
   once by `tools/playable/make_resources.py Rush2049-Mac/Resources`.
