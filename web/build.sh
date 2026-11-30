@@ -168,7 +168,7 @@ MATCH_EXPORTS="$MATCH_EXPORTS,_web_match_simulated_tick,_web_match_over,_web_mal
 # the match from the ONLINE screens' request, and its results (web_match.c)
 ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_online_record_size,_web_autopilot_stick,_web_match_frame_recording,_web_view_counts"
 # desync diagnosis: the live hash, what the hash leaves out, what a byte of the state is (web_match.c)
-ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes,_web_describe_address"
+ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes,_web_describe_address,_web_view_car_state"
 
 # the online page (web/online/src/browser): TypeScript bundled for the browser with web/online's esbuild -> build/online-page.js
 build_page() {

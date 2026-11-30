@@ -113,112 +113,63 @@ describe('LinearMemorySnapshots', () => {
     expect(snaps.restore(0)).toBe(1);
   });
 
-  it('keeps the newest agreed hash tick, goes back to it, and finds where a desynced state differed', () => {
+  it('keeps the newest agreed hash tick and every kept tick after it, and goes back to it exactly', () => {
     const m = fakeModule();
     let seed = 11;
     const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32);
     for (const [s, e] of m.ranges()) for (let a = s; a < e; a++) m.bytes()[a] = Math.floor(rnd() * 256);
-    const snaps = new LinearMemorySnapshots(m.exports, 4, 1);
+    const snaps = new LinearMemorySnapshots(m.exports, 4, 7); // a ring of 4, every 7th tick kept, and every hash tick (30)
     snaps.save(-1);
     expect(snaps.agreedTick).toBe(-1); // the start, until a hash tick is agreed
-    const touch = (n: number) => {
-      for (let k = 0; k < n; k++) m.bytes()[MB + Math.floor(rnd() * MB)] ^= 1 + Math.floor(rnd() * 255);
-    };
-    touch(30);
-    const at30 = m.image();
-    snaps.captureCandidate(30);
-    touch(30);
-    m.bytes()[MB + 5 * SNAPSHOT_PAGE] ^= 0x40; // a page tick 60 changes and tick 30 did not: the rebase must keep tick 30's byte there
-    const at60 = m.image();
-    snaps.captureCandidate(60);
-    expect(snaps.promoteAgreed(60)).toBe(true); // 60's verdict first: 30 is dropped with it
-    expect(snaps.agreedTick).toBe(60);
-    expect(snaps.promoteAgreed(30)).toBe(false);
-    touch(30);
-    const at90 = m.image();
-    snaps.captureCandidate(90);
-    touch(10);
-    snaps.captureCandidate(120);
-    // tick 90 agreed after 120 was captured: 120 is rebased on the new agreed image
-    expect(snaps.promoteAgreed(90)).toBe(true);
-    touch(10);
-    const good150 = m.image();
-    const flipped = MB + 77 * SNAPSHOT_PAGE + 5;
-    m.bytes()[flipped] ^= 0x01; // this peer's state goes wrong
-    snaps.captureCandidate(150);
-    // the desync at 150: back to 90
-    snaps.markSuspect(150);
-    expect(snaps.withAgreedRestore(() => snaps.restore(90))).toBe(1);
-    expect(m.image()).toEqual(at90);
-    // the re-simulation: the same state at 150 but for the flipped byte (and a view-state byte, which the compare leaves out)
-    m.ranges().forEach(([lo], i) => m.bytes().set(good150[i], lo));
-    m.bytes()[MB + 300 * SNAPSHOT_PAGE + 1] ^= 0x10;
-    snaps.captureCandidate(150);
-    expect(snaps.desyncDiff(150, [[MB + 300 * SNAPSHOT_PAGE, MB + 300 * SNAPSHOT_PAGE + 8]])).toEqual([[flipped, flipped + 1]]);
-    // the rebase: tick 120's candidate, restored through the agreed image of 90, would be at120; here: 60 and 90 restore exactly
-    expect(snaps.withAgreedRestore(() => snaps.restore(90))).toBe(1);
-    expect(m.image()).toEqual(at90);
-    void at30;
-    void at60;
-  });
-
-  it('rebases the newer candidates when an older one is agreed', () => {
-    const m = fakeModule();
-    const snaps = new LinearMemorySnapshots(m.exports, 4, 1);
-    snaps.save(-1);
-    m.bytes()[MB + 3 * SNAPSHOT_PAGE] = 1; // tick 30 changes page 3 ...
-    snaps.captureCandidate(30);
-    m.bytes()[MB + 3 * SNAPSHOT_PAGE] = 0; // ... and tick 60 has it as the start had it: not a page of 60's candidate
-    m.bytes()[MB + 8 * SNAPSHOT_PAGE] = 2;
-    const at60 = m.image();
-    snaps.captureCandidate(60);
-    expect(snaps.promoteAgreed(30)).toBe(true);
-    expect(snaps.promoteAgreed(60)).toBe(true);
-    m.bytes()[MB + 20 * SNAPSHOT_PAGE] = 5;
-    expect(snaps.withAgreedRestore(() => snaps.restore(60))).toBe(1);
-    expect(m.image()).toEqual(at60);
-  });
-
-  it('candidates rebased again and again stay one piece per page', () => {
-    const m = fakeModule();
-    const snaps = new LinearMemorySnapshots(m.exports, 4, 1);
-    snaps.save(-1);
-    // the same 50 pages change at every hash tick; five verdicts are always pending
+    const images: Record<number, Uint8Array[]> = {};
     const tick = (t: number) => {
-      for (let p = 0; p < 50; p++) m.bytes()[MB + p * SNAPSHOT_PAGE] = t & 255;
-      snaps.captureCandidate(t);
+      for (let k = 0; k < 20; k++) m.bytes()[MB + Math.floor(rnd() * MB)] ^= 1 + Math.floor(rnd() * 255);
+      images[t] = m.image();
+      snaps.save(t);
     };
-    for (let t = 30; t <= 150; t += 30) tick(t);
-    for (let t = 180; t <= 3000; t += 30) {
-      tick(t);
-      expect(snaps.promoteAgreed(t - 150)).toBe(true);
-    }
-    // 6 candidates of at most 50 pages each (their own, or the agreed state's old bytes)
-    expect(snaps.candidateBytes).toBeLessThanOrEqual(6 * 50 * SNAPSHOT_PAGE);
-    const at3000 = m.image();
-    for (let t = 2880; t <= 3000; t += 30) expect(snaps.promoteAgreed(t)).toBe(true);
-    m.bytes()[MB] = 99;
-    expect(snaps.withAgreedRestore(() => snaps.restore(3000))).toBe(1);
-    expect(m.image()).toEqual(at3000);
+    for (let t = 0; t <= 35; t++) tick(t);
+    expect(snaps.hashAgreed(30)).toBe(true);
+    expect(snaps.hashAgreed(31)).toBe(false); // not kept
+    expect(snaps.agreedMissed).toBe(1);
+    for (let t = 36; t <= 200; t++) tick(t); // 20 kept ticks more than the ring's 4: the agreed one and all after it stay
+    expect(snaps.keptAtOrBefore(29)).toBe(-1); // before the agreed tick the ring's size holds: those went (the start remains)
+    expect(snaps.restore(30)).toBe(1);
+    expect(m.image()).toEqual(images[30]);
+    expect(snaps.agreedTick).toBe(30);
+    for (let t = 31; t <= 120; t++) tick(t);
+    expect(snaps.hashAgreed(90)).toBe(true);
+    expect(snaps.hashAgreed(60)).toBe(false); // older than the agreed one
+    for (let t = 121; t <= 130; t++) tick(t);
+    expect(snaps.keptAtOrBefore(60)).toBeLessThan(60); // the ticks before the new agreed one went with the ring
+    expect(snaps.restore(90)).toBe(1);
+    expect(m.image()).toEqual(images[90]);
+    // back to the start: nothing is agreed any more
+    expect(snaps.restore(-1)).toBe(1);
+    expect(snaps.agreedTick).toBe(-1);
   });
 
-  it('a desync diff names the bytes that differed', () => {
+  it('a desync diff names the bytes where the state at the desync differed from the re-simulated one', () => {
     const m = fakeModule();
     const snaps = new LinearMemorySnapshots(m.exports, 4, 1);
     snaps.save(-1);
-    m.bytes()[MB + 10] = 1;
-    snaps.captureCandidate(30);
-    expect(snaps.promoteAgreed(30)).toBe(true);
-    m.bytes()[MB + 2 * SNAPSHOT_PAGE + 3] = 9; // the wrong state
-    m.bytes()[MB + 2 * SNAPSHOT_PAGE + 4] = 9;
-    m.bytes()[MB + 9 * SNAPSHOT_PAGE] = 7; // a change both states share
-    snaps.captureCandidate(60);
+    const run = (flip: boolean, onlyAgain: boolean) => {
+      for (let t = 31; t <= 60; t++) {
+        m.bytes()[MB + (t % 9) * SNAPSHOT_PAGE + t] = t;
+        if (flip && t === 45) m.bytes()[MB + 77 * SNAPSHOT_PAGE + 5] ^= 0x10; // this peer's state goes wrong
+        if (onlyAgain && t === 50) m.bytes()[MB + 200 * SNAPSHOT_PAGE + 1] ^= 0x01; // a change of the second run only (view state)
+        snaps.save(t);
+      }
+    };
+    for (let t = 0; t <= 30; t++) snaps.save(t);
+    expect(snaps.hashAgreed(30)).toBe(true);
+    run(true, false);
     snaps.markSuspect(60);
-    expect(snaps.withAgreedRestore(() => snaps.restore(30))).toBe(1);
-    expect(m.bytes()[MB + 2 * SNAPSHOT_PAGE + 3]).toBe(0);
-    m.bytes()[MB + 9 * SNAPSHOT_PAGE] = 7;
-    snaps.captureCandidate(60);
-    expect(snaps.desyncDiff(60, [])).toEqual([[MB + 2 * SNAPSHOT_PAGE + 3, MB + 2 * SNAPSHOT_PAGE + 5]]);
+    expect(snaps.restore(30)).toBe(1);
+    expect(m.bytes()[MB + 77 * SNAPSHOT_PAGE + 5]).toBe(0);
+    run(false, true);
+    const flipped = MB + 77 * SNAPSHOT_PAGE + 5, view = MB + 200 * SNAPSHOT_PAGE + 1;
+    expect(snaps.desyncDiff(60, [])).toEqual([[flipped, flipped + 1], [view, view + 1]]);
+    expect(snaps.desyncDiff(60, [[view, view + 8]])).toEqual([[flipped, flipped + 1]]);
   });
 
   it('sizes the ring to the deepest rollback the protocol asks for', () => {

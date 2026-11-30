@@ -353,11 +353,17 @@ try {
   await Promise.all(live.map(async (p) => {
     await waitFor(p, 'tick 900', (s) => s.last && s.last.ticks >= 900, 300000);
     await capture(p, 'race');
+    const car = await p.page.evaluate(() => window.rushOnline.shotCar('race')).catch(() => null);
+    (report.raceShotCars ||= []).push({ page: p.i, shot: 900, car });
+    say(`page${p.i} shot 900: ${JSON.stringify(car)}`);
   }));
   for (const t of shotTicks)
     await Promise.all(live.map(async (p) => {
       await waitFor(p, `tick ${t}`, (s) => s.last && s.last.ticks >= t, 600000);
       await capture(p, `race_${t}`);
+      const car = await p.page.evaluate((n) => window.rushOnline.shotCar(n), `race_${t}`).catch(() => null);
+      (report.raceShotCars ||= []).push({ page: p.i, shot: t, car });
+      say(`page${p.i} shot ${t}: ${JSON.stringify(car)}`);
     }));
   say('mid-race frames captured');
   report.midRaceMemory = await memoryProbe(live);

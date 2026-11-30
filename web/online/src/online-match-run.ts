@@ -224,7 +224,7 @@ export class OnlineMatchRun {
     this.m.rushSnapshotImports = this.snapshots.imports();
     this.timeline = new WasmGameTimeline(this.m, () => opts.localPad(this));
     this.timeline.snapshots = this.snapshots;
-    this.timeline.hashInterval = this.hashInterval;
+    this.snapshots.hashInterval = this.hashInterval;
     this.matchPtr = this.m._malloc(MATCH_SIZE);
     this.resultsPtr = this.m._malloc(RESULTS_SIZE);
     new Uint8Array(this.m.memory.buffer).set(opts.onlineMatch, this.matchPtr);
@@ -335,6 +335,9 @@ export class OnlineMatchRun {
     const newest = this.snapshots.newestKept;
     if (newest === null || tick - newest >= this.keepSpacing) return true;
     if (this.corrupted && this.corrupted.tick === tick) return true; // the forced desync's tick: no rollback goes back past it
+    // a hash tick on canonical inputs: its state is final, and once its verdict is unanimous a desync re-syncs from it (a hash tick
+    // simulated only on predictions that held is not kept: the agreed tick then moves on at the next one)
+    if (tick % this.hashInterval === 0 && this.advancingCanonical) return true;
     return this.advancingCanonical && !!this.netMatch && tick >= this.netMatch.session.log.last;
   }
 

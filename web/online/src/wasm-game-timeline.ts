@@ -257,14 +257,8 @@ interface KeptTick {
   undo: PieceList;
 }
 
-/** A hash tick's state as the pages that differ from the agreed image (LinearMemorySnapshots.captureCandidate). */
-interface Candidate {
-  tick: number;
-  ranges: [number, number][];
-  pieces: PieceList;
-}
-/** Hash ticks captured and not yet agreed or dropped (a verdict comes back a few hash intervals after its tick). */
-const CANDIDATES_KEPT = 6;
+/** Kept ticks at most while a verdict is awaited (the ring keeps every kept tick from the agreed one on; past this the oldest go). */
+const MAX_KEPT_FROM_AGREED = 1024;
 
 /** Each [start, end) range in pieces cut at the page boundaries of the address space. */
 function forEachPiece(ranges: [number, number][], fn: (a: number, len: number) => void): void {
@@ -375,7 +369,9 @@ export class LinearMemorySnapshots {
   }
 
   save(tick: number): void {
-    if (tick >= 0 && !(this.keepTick ? this.keepTick(tick) : tick % this.saveEvery === 0)) return;
+    // keepTick decides (OnlineMatchRun keeps the hash ticks it simulates on canonical inputs among others); without it every saveEvery-th
+    // tick and every hash tick: the newest hash tick every peer agreed on is where a desync re-syncs from (hashAgreed)
+    if (tick >= 0 && !(this.keepTick ? this.keepTick(tick) : tick % this.saveEvery === 0 || tick % this.hashInterval === 0)) return;
     const t0 = performance.now();
     if (tick < 0) this.saveStart();
     else this.saveKept(tick);
@@ -417,19 +413,27 @@ export class LinearMemorySnapshots {
     });
     this.kept.push({ tick, ranges, undo: this.spare.pop() ?? new PieceList() });
     this.kept[this.kept.length - 1].undo.clear();
-    while (this.kept.length > this.ringSize) this.spare.push(this.kept.shift()!.undo);
+    // the oldest go past the ring's size, but not the agreed tick or any after it (a restore of it undoes every newer one), up to a bound
+    while (
+      this.kept.length > this.ringSize &&
+      (this.agreed === null || this.kept[0].tick < this.agreed || this.kept.length > MAX_KEPT_FROM_AGREED)
+    ) {
+      if (this.kept[0].tick === this.agreed) this.agreed = null;
+      this.spare.push(this.kept.shift()!.undo);
+    }
     this.lastSavePieces = changed;
   }
 
   /** Forget the kept ticks from index i on (their undo buffers are reused). */
   private dropFrom(i: number) {
-    for (const k of this.kept.splice(i)) this.spare.push(k.undo);
+    for (const k of this.kept.splice(i)) {
+      if (k.tick === this.agreed) this.agreed = null;
+      this.spare.push(k.undo);
+    }
   }
 
   /** 1 when the state after `tick` was kept and is back, else 0. */
   restore(tick: number): number {
-    if (this.agreed && tick === this.agreed.tick && (this.restoringAgreed || !this.kept.some((k) => k.tick === tick)))
-      return this.restoreAgreed();
     const i = tick < 0 ? -1 : this.kept.findIndex((k) => k.tick === tick);
     if (!this.start || (tick >= 0 && i < 0)) return 0;
     const t0 = performance.now();
@@ -461,210 +465,113 @@ export class LinearMemorySnapshots {
 
   // ---- the agreed state: the newest hash tick every peer's hash agreed on (desync re-sync, WasmGameTimeline.rewindToAgreed)
   //
-  // At every hash tick the state is captured as a candidate: the pages that differ from the agreed image (a third mirror of the address
-  // space, the start's copy until a tick is agreed), the same compare a save makes. When the verdict for a candidate's tick is unanimous,
-  // its pages go into the agreed image, and the newer candidates are rebased on it. A desync then goes back there (restore of the
-  // agreed tick) instead of to the start. The candidate of the tick the desync was found at is kept aside as the suspect: once the
-  // re-simulation captures that tick again, the two differ exactly where this peer's state was wrong (desyncDiff).
+  // Hash ticks are kept (OnlineMatchRun.keepTick: those simulated on canonical inputs). When the verdict for a kept one is unanimous, it becomes the agreed tick, and the ring keeps it and every
+  // kept tick after it: a desync then restores it as a rollback restores any kept tick (the undo of every newer one), instead of
+  // going back to the start. Nothing is copied for it: the saves already keep what a restore needs.
+  // For the record of a desync, the state at the tick it was found at is kept aside (markSuspect) for the pages that changed since the
+  // agreed tick; once the re-simulation has kept that tick again, desyncDiff compares the two.
 
-  private agreed: { tick: number; ranges: [number, number][]; image: MirrorMemory } | null = null;
-  private candidates = new Map<number, Candidate>();
-  private suspect: Candidate | null = null;
-  /** restore(agreed tick) takes the agreed image even when the ring keeps that tick too (a re-sync distrusts what came after it). */
-  private restoringAgreed = false;
-  /** Candidates captured, hash ticks agreed (promoted), unanimous verdicts that came too late for their candidate. */
-  candidatesCaptured = 0;
+  /** The protocol's hash interval: without keepTick, those ticks are always kept. */
+  hashInterval = 30;
+  private agreed: number | null = null;
+  /** The state at the desync's tick, for the pages that changed after the agreed tick (page -> its bytes). */
+  private suspect: { tick: number; agreed: number; pages: Map<number, Uint8Array> } | null = null;
+  /** Hash ticks agreed, and unanimous verdicts for a tick the ring no longer kept. */
   agreedPromotions = 0;
   agreedMissed = 0;
-  /** Time spent capturing candidates and promoting them (ms). */
-  captureMs = 0;
-  promoteMs = 0;
 
-  /** The bytes the candidates (and the suspect) hold. */
-  get candidateBytes(): number {
-    let n = this.suspect ? this.suspect.pieces.bytes : 0;
-    for (const c of this.candidates.values()) n += c.pieces.bytes;
-    return n;
-  }
-
-  /** The newest agreed tick (-1: the start, the agreed state until a hash tick is agreed), or null before the start was saved. */
+  /** The newest agreed tick (-1: the start, until a hash tick is agreed), or null before the start was saved. */
   get agreedTick(): number | null {
-    return this.agreed ? this.agreed.tick : this.start ? -1 : null;
+    return this.agreed ?? (this.start ? -1 : null);
   }
 
-  /** The agreed image, made from the start's on first use. */
-  private agreedImage(): { tick: number; ranges: [number, number][]; image: MirrorMemory } {
-    if (!this.agreed) {
-      if (!this.start) throw new Error('agreed state: the start was not saved');
-      const image = new MirrorMemory(this.liveMemory());
-      const ranges = this.start.ranges;
-      image.reach(top(ranges));
-      for (const [lo, hi] of ranges) image.bytes.set(this.start.image.bytes.subarray(lo, hi), lo);
-      this.agreed = { tick: -1, ranges, image };
-    }
-    return this.agreed;
-  }
-
-  /** The state after hash tick `tick` (just simulated, the live state) as a candidate for the agreed state. */
-  captureCandidate(tick: number): void {
-    if (!this.start) return;
-    const t0 = performance.now();
-    const base = this.agreedImage();
-    const mem = new Uint8Array(this.exports.memory.buffer);
-    const ranges = this.ranges();
-    base.image.reach(top(ranges));
-    const old = this.candidates.get(tick);
-    const pieces = old?.pieces ?? this.spare.pop() ?? new PieceList();
-    pieces.clear();
-    forEachPiece(ranges, (a, len) => {
-      if (base.image.differ(mem, a, len)) pieces.add(mem, a, len);
-    });
-    this.candidates.delete(tick);
-    this.candidates.set(tick, { tick, ranges, pieces });
-    // the newest few: a verdict comes back within a few hash intervals
-    while (this.candidates.size > CANDIDATES_KEPT) {
-      const oldest = Math.min(...this.candidates.keys());
-      this.spare.push(this.candidates.get(oldest)!.pieces);
-      this.candidates.delete(oldest);
-    }
-    this.candidatesCaptured++;
-    this.captureMs += performance.now() - t0;
-  }
-
-  /** Every peer's hash after `tick` agreed (this peer's among them): its candidate becomes the agreed state. */
-  promoteAgreed(tick: number): boolean {
-    const c = this.candidates.get(tick);
-    if (this.agreed && tick <= this.agreed.tick) return false;
-    if (!c || !this.start) {
+  /** Every peer's hash after `tick` agreed (this peer's among them): the state there is the one a desync goes back to. */
+  hashAgreed(tick: number): boolean {
+    if (this.agreed !== null && tick <= this.agreed) return false;
+    if (!this.kept.some((k) => k.tick === tick)) {
       this.agreedMissed++;
       return false;
     }
-    const t0 = performance.now();
-    const base = this.agreedImage();
-    // the newer candidates (and the suspect) hold their pages against the old agreed image: where this candidate changes it, they
-    // now need the old bytes, ahead of their own pages (a later piece wins)
-    // (one piece per address and length: d's own pieces where it has them, the old agreed bytes for the rest of c's; pieces of the
-    // same page cut differently by moved range ends are both kept, the old bytes first)
-    const pieceKey = (a: number, len: number) => a + len * 2 ** 32;
-    const rebase = (d: Candidate) => {
-      const own = new Set<number>();
-      for (let k = 0; k < d.pieces.count; k++) own.add(pieceKey(d.pieces.pieces[3 * k], d.pieces.pieces[3 * k + 1]));
-      const list = this.spare.pop() ?? new PieceList();
-      list.clear();
-      const added = new Set<number>();
-      for (let k = 0; k < c.pieces.count; k++) {
-        const a = c.pieces.pieces[3 * k], len = c.pieces.pieces[3 * k + 1], key = pieceKey(a, len);
-        if (own.has(key) || added.has(key)) continue;
-        added.add(key);
-        list.add(base.image.bytes, a, len);
-      }
-      for (let k = 0; k < d.pieces.count; k++) {
-        const off = d.pieces.pieces[3 * k + 2];
-        list.addFrom(d.pieces.buf, off, d.pieces.pieces[3 * k], d.pieces.pieces[3 * k + 1]);
-      }
-      this.spare.push(d.pieces);
-      d.pieces = list;
-    };
-    for (const d of this.candidates.values()) if (d.tick > tick) rebase(d);
-    if (this.suspect && this.suspect.tick > tick) rebase(this.suspect);
-    base.image.reach(top(c.ranges));
-    c.pieces.writeTo(base.image.bytes);
-    base.tick = tick;
-    base.ranges = c.ranges;
-    for (const [t, d] of [...this.candidates]) {
-      if (t > tick) continue;
-      this.spare.push(d.pieces);
-      this.candidates.delete(t);
-    }
+    this.agreed = tick;
     this.agreedPromotions++;
-    this.promoteMs += performance.now() - t0;
     return true;
   }
 
-  /** A desync was found at hash tick `tick`: keep its candidate aside (desyncDiff) and drop the ones after the agreed tick. */
-  markSuspect(tick: number): void {
-    if (this.suspect) this.spare.push(this.suspect.pieces);
-    this.suspect = this.candidates.get(tick) ?? null;
-    const agreed = this.agreedTick ?? -1;
-    for (const [t, d] of [...this.candidates]) {
-      if (t <= agreed) continue;
-      if (d !== this.suspect) this.spare.push(d.pieces);
-      this.candidates.delete(t);
+  /** The pages the saves found changed from kept tick index `from` to `to` (the undo of each kept tick between), address order. */
+  private changedPages(from: number, to: number): Map<number, [number, number, number, PieceList][]> {
+    const pages = new Map<number, [number, number, number, PieceList][]>();
+    for (let k = from; k < to; k++) {
+      const u = this.kept[k].undo;
+      for (let q = 0; q < u.count; q++) {
+        const a = u.pieces[3 * q], len = u.pieces[3 * q + 1], off = u.pieces[3 * q + 2];
+        const page = Math.floor(a / SNAPSHOT_PAGE);
+        const list = pages.get(page);
+        if (list) list.push([a, len, off, u]);
+        else pages.set(page, [[a, len, off, u]]);
+      }
     }
-  }
-
-  /** Back to the agreed state (the restore of a re-sync): the agreed image over its ranges. */
-  private restoreAgreed(): number {
-    const a = this.agreed!;
-    const t0 = performance.now();
-    const current = this.ranges();
-    const mem = new Uint8Array(this.exports.memory.buffer);
-    for (const [s, e] of a.ranges) mem.set(a.image.bytes.subarray(s, e), s);
-    const keptTop = top(a.ranges);
-    const liveTop = top(current);
-    if (liveTop > keptTop) mem.fill(0, keptTop, liveTop);
-    this.dropFrom(0); // the next save compares with the anchor as it is and keeps no undo
-    this.restores++;
-    this.restoreMs += performance.now() - t0;
-    return 1;
-  }
-
-  /** restore(agreed tick) through the agreed image (WasmGameTimeline.rewindToAgreed calls the C side's rollback in it). */
-  withAgreedRestore<T>(fn: () => T): T {
-    this.restoringAgreed = true;
-    try {
-      return fn();
-    } finally {
-      this.restoringAgreed = false;
-    }
+    return pages;
   }
 
   /**
-   * After a re-sync's re-simulation captured the suspect's tick again: where the suspect (the state this peer had there) differs from
-   * the state it has now, less the holes (the view state's regions, which the hash leaves out), as [start, end) runs in address
-   * order, at most `max`. Null when there is no suspect for `tick` or the tick was not captured again.
+   * A desync was found at hash tick `tick`, and the game goes back to the agreed tick: keep aside the state at `tick` (restored from
+   * the ring) for the pages that changed after the agreed tick. The caller restores the agreed tick next.
+   */
+  markSuspect(tick: number): void {
+    this.suspect = null;
+    const agreed = this.agreed;
+    const iA = agreed === null ? -1 : this.kept.findIndex((k) => k.tick === agreed);
+    const iD = this.kept.findIndex((k) => k.tick === tick);
+    if (agreed === null || iA < 0 || iD <= iA) return;
+    const changed = this.changedPages(iA, iD);
+    this.restore(tick);
+    const mem = new Uint8Array(this.exports.memory.buffer);
+    const pages = new Map<number, Uint8Array>();
+    for (const page of changed.keys()) pages.set(page, mem.slice(page * SNAPSHOT_PAGE, (page + 1) * SNAPSHOT_PAGE));
+    this.suspect = { tick, agreed, pages };
+  }
+
+  /**
+   * After a re-sync's re-simulation has kept the suspect's tick again (the live state is that tick's): where the suspect (the state this
+   * peer had there) differs from the state now, less the holes (what the hash leaves out), as [start, end) runs in address order, at
+   * most `max`. Null when there is no suspect for `tick` or the ring no longer holds the ticks between.
    */
   desyncDiff(tick: number, holes: [number, number][], max = 16): [number, number][] | null {
     const was = this.suspect;
-    const now = this.candidates.get(tick);
-    if (!was || was.tick !== tick || !now || !this.start) return null;
-    const base = this.agreedImage().image.bytes;
-    const pageOf = (list: PieceList, into: Map<number, number[]>) => {
-      for (let k = 0; k < list.count; k++) {
-        const page = Math.floor(list.pieces[3 * k] / SNAPSHOT_PAGE);
-        const l = into.get(page);
-        if (l) l.push(k);
-        else into.set(page, [k]);
-      }
-    };
-    const wasPages = new Map<number, number[]>(), nowPages = new Map<number, number[]>();
-    pageOf(was.pieces, wasPages);
-    pageOf(now.pieces, nowPages);
-    const pages = [...new Set([...wasPages.keys(), ...nowPages.keys()])].sort((a, b) => a - b);
+    if (!was || was.tick !== tick) return null;
+    const iA = this.kept.findIndex((k) => k.tick === was.agreed);
+    const iD = this.kept.findIndex((k) => k.tick === tick);
+    if (iA < 0 || iD <= iA) return null;
+    const mem = new Uint8Array(this.exports.memory.buffer);
+    const ranges = this.ranges();
     const sortedHoles = [...holes].sort((a, b) => a[0] - b[0]);
-    const inHole = (a: number) => sortedHoles.some(([lo, hi]) => a >= lo && a < hi);
-    const fill = (list: PieceList, ks: number[] | undefined, page: number, out: Uint8Array) => {
-      out.set(base.subarray(page * SNAPSHOT_PAGE, (page + 1) * SNAPSHOT_PAGE));
-      for (const k of ks ?? []) {
-        const a = list.pieces[3 * k], len = list.pieces[3 * k + 1], off = list.pieces[3 * k + 2];
-        out.set(list.buf.subarray(off, off + len), a - page * SNAPSHOT_PAGE);
-      }
-    };
-    const inRanges = (a: number) => now.ranges.some(([lo, hi]) => a >= lo && a < hi);
-    const x = new Uint8Array(SNAPSHOT_PAGE), y = new Uint8Array(SNAPSHOT_PAGE);
+    const counted = (a: number) => ranges.some(([lo, hi]) => a >= lo && a < hi) && !sortedHoles.some(([lo, hi]) => a >= lo && a < hi);
     const runs: [number, number][] = [];
-    for (const page of pages) {
-      fill(was.pieces, wasPages.get(page), page, x);
-      fill(now.pieces, nowPages.get(page), page, y);
+    const differs = (a: number) => {
+      const last = runs[runs.length - 1];
+      if (last && last[1] === a) last[1] = a + 1;
+      else if (runs.length < max) runs.push([a, a + 1]);
+    };
+    // the pages the first run changed after the agreed tick: their bytes then against now
+    for (const [page, bytes] of was.pages)
       for (let i = 0; i < SNAPSHOT_PAGE; i++) {
         const a = page * SNAPSHOT_PAGE + i;
-        if (x[i] === y[i] || !inRanges(a) || inHole(a)) continue;
-        const last = runs[runs.length - 1];
-        if (last && last[1] === a) last[1] = a + 1;
-        else if (runs.length >= max) return runs;
-        else runs.push([a, a + 1]);
+        if (bytes[i] !== mem[a] && counted(a)) differs(a);
+      }
+    // the pages only the re-simulation changed: the first run had them as at the agreed tick (the oldest undo that holds them)
+    const again = this.changedPages(iA, iD);
+    for (const [page, pieces] of [...again].sort((x, y) => x[0] - y[0])) {
+      if (was.pages.has(page)) continue;
+      const seen = new Set<number>();
+      for (const [a, len, off, u] of pieces) {
+        for (let i = 0; i < len; i++) {
+          if (seen.has(a + i)) continue;
+          seen.add(a + i);
+          if (u.buf[off + i] !== mem[a + i] && counted(a + i)) differs(a + i);
+        }
       }
     }
+    runs.sort((x, y) => x[0] - y[0]);
     return runs;
   }
 
@@ -792,16 +699,11 @@ export class WasmGameTimeline implements GameTimeline {
     }
     if (this.exports._gcb_match_advance(p) !== 0)
       throw new Error(`gcb_match_advance: tick ${ti.tick} is not ${this.simulatedTick + 1}`);
-    // a hash tick: the state its hash is of, a candidate for the agreed state (a desync re-sync goes back to the newest agreed one)
-    if (this.snapshots && ti.tick % this.hashInterval === 0) this.snapshots.captureCandidate(ti.tick);
   }
-
-  /** The protocol's hash interval: the C side hashes the state after every tick that is a multiple of it (gcb_match_begin's 30). */
-  hashInterval = 30;
 
   /** Every peer's hash after `tick` agreed: the state there is the one a desync re-sync goes back to. */
   hashAgreed(tick: number): void {
-    this.snapshots?.promoteAgreed(tick);
+    this.snapshots?.hashAgreed(tick);
   }
 
   /**
@@ -814,7 +716,7 @@ export class WasmGameTimeline implements GameTimeline {
     const agreed = snaps?.agreedTick ?? null;
     if (!snaps || agreed === null || agreed < 0 || agreed >= this.simulatedTick + 1) return null;
     snaps.markSuspect(desyncTick);
-    const rc = snaps.withAgreedRestore(() => this.exports._gcb_match_rollback_to(agreed + 1));
+    const rc = this.exports._gcb_match_rollback_to(agreed + 1);
     if (rc !== 0) throw new Error(`gcb_match_rollback_to(${agreed + 1}): the agreed state was not restored`);
     return agreed;
   }

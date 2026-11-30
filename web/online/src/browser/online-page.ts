@@ -48,6 +48,7 @@ type AppModule = ScreensModuleExports &
     _web_snapshot_exclude(pairsPtr: number, count: number): number;
     _web_heap_zone(zone: number, outPtr: number): void;
     _web_view_counts(outPtr: number): void;
+    _web_view_car_state(outPtr: number): void;
   };
 
 /** web/shell/shell.js window.RushApp */
@@ -87,6 +88,8 @@ interface PageState {
   field: number;
   matches: MatchLog[];
   captureNext(name: string): void;
+  /** The watched car when the match frame `name` was captured (null: not captured yet, or a screens frame). */
+  shotCar(name: string): unknown;
   memory(): MemoryReport;
   /** The screens' host state (rooms, room, match, results). */
   lobby(): unknown;
@@ -151,6 +154,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     createLaps: 0,
     matches: [],
     captureNext: (name) => pendingCaptures.push(name),
+    shotCar: (name) => shotCars[name] ?? null,
     memory: () => memoryReport(),
     lobby: () => structuredClone(host.state),
   };
@@ -186,9 +190,12 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   let screensFrames = 0;
 
   /** The next capture asked for is taken of the frame the module draws next (web_capture_next; it lands in window.rushShots). */
-  function requestCapture(m: AppModule) {
+  /** The watched car when each match frame was captured (name -> web_view_car_state), set by the match instance. */
+  const shotCars: Record<string, unknown> = {};
+  function requestCapture(m: AppModule, carState?: () => unknown) {
     const name = pendingCaptures.shift();
     if (!name) return;
+    if (carState) shotCars[name] = carState();
     const bytes = new TextEncoder().encode(`${name}.png`);
     const p = m._web_malloc(bytes.length + 1);
     m.HEAPU8.set(bytes, p);
@@ -425,6 +432,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           return img ? Array.from(img.bytes.subarray(address - img.lo, address - img.lo + n)) : null;
         },
         describeAddress: (address: number) => debugRun.describeAddress(address),
+        // the watched car now (web_view_car_state): what a captured frame shows of it
+        carState: () => this.carState(),
       });
       const t0 = performance.now();
       this.run.begin();
@@ -486,7 +495,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           if (n.type === 'host-change') console.log(`[online] host: seat ${n.seat}, term ${n.epoch}, from tick ${n.tick}`);
         }
         const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
-        requestCapture(m);
+        requestCapture(m, () => this.carState());
         const d0 = performance.now();
         const pixels = m._web_match_frame(wantHash);
         const drawMs = performance.now() - d0;
@@ -520,6 +529,18 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         return;
       }
       requestAnimationFrame(() => this.frame());
+    }
+
+    /** The watched car now (web_view_car_state): what a frame drawn now shows of it (camera 4: the wreck camera). */
+    carState() {
+      const m = this.module!;
+      const p = m._web_malloc(9 * 4);
+      m._web_view_car_state(p);
+      const v = new Int32Array(m.HEAPU8.buffer, p, 9);
+      const out = { tick: this.run!.timeline.simulatedTick, car: v[0], crash: v[1], wreck: v[2], respawnEvent: v[3], respawn: v[4],
+                    camera: v[5], placeLocked: v[6], place: v[7], speed: v[8] };
+      m._web_free(p);
+      return out;
     }
 
     private frameWorkPercentiles() {
@@ -618,7 +639,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.events = run.net.session.log.allEvents();
       this.log.desyncs = run.net.desyncs.map((d) => ({ ...d }));
       this.log.corrupted = run.corrupted;
-      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: run.snapshots.agreedTick ?? -2, agreedPromotions: run.snapshots.agreedPromotions, agreedMissed: run.snapshots.agreedMissed, candidatesCaptured: run.snapshots.candidatesCaptured, candidateCaptureMs: run.snapshots.captureMs, agreedPromoteMs: run.snapshots.promoteMs, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
+      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: run.snapshots.agreedTick ?? -2, agreedPromotions: run.snapshots.agreedPromotions, agreedMissed: run.snapshots.agreedMissed, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
       this.log.cost = { all: { ...this.cost.all }, heavy: { ...this.cost.heavy }, ticksPerFrame: Object.fromEntries([...this.ticksPerFrame].map((n, i) => [String(i), n]).filter(([, n]) => n)) };
     }
 

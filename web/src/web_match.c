@@ -22,6 +22,8 @@
 #include "native/layout.h"         /* layout_roots, layout_structs: the names of the game's state (web_describe_address) */
 #include "native/heap.h"           /* heap_record_containing */
 #include "native/view_pass.h"      /* heap_record_index_drop */
+#include "native/types.h"          /* game_car (web_view_car_state) */
+#include "race/race_seats.h"       /* race_view_car */
 
 /* the module's imports (web/src/match_library.js -> Module.rushSnapshotImports, LinearMemorySnapshots.imports()) */
 extern void rush_snapshot_save(int tick);
@@ -408,4 +410,18 @@ EMSCRIPTEN_KEEPALIVE int web_describe_address(unsigned address, unsigned out, in
     }
     n = snprintf(o, cap, "static 0x%x", address);
     return n < 0 ? 0 : (int)((size_t)n < cap ? (size_t)n : cap - 1);
+}
+
+/* the watched car's state now (debugging the frames a test captures), as i32 at out: its car slot, crash, wreck, respawn event, respawn
+ * counter (gcb_car_wreck), camera mode (CarData.render_state), place locked, place, speed (ft/s, rounded) */
+EMSCRIPTEN_KEEPALIVE void web_view_car_state(unsigned out)
+{
+    int32_t *o = (int32_t *)(uintptr_t)out;
+    int car = race_view_car(0);
+    GcbWreck w;
+    GcbCar c;
+    gcb_car_wreck(car, &w);
+    gcb_car(car, &c);
+    o[0] = car; o[1] = w.crash; o[2] = w.wreck; o[3] = w.respawnEvent; o[4] = w.respawn;
+    o[5] = game_car[car & 15].render_state; o[6] = game_car[car & 15].place_locked; o[7] = c.place; o[8] = (int32_t)(c.speed + 0.5f);
 }
