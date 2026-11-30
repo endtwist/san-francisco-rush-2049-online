@@ -27,7 +27,8 @@ void pp_ui_dl_begin(void)
     ui_dl_index++;
     if (ui_dl_index >= 2)
         ui_dl_index = 0;
-    gfx2p = gfx2d_buffer(ui_dl_index);
+    gfx2p = gfx2d_list_buffer(ui_dl_index);   /* dl_buffers, or a wide frame's own (NEW, online: gfx2d.h) */
+    gfx2d_list_open();   /* NEW (online): the list starts with its whole buffer (gfx2d.h) */
     ui.draw_mode = -1;
     ui_textlut_state = -1;
     ui_palette_img = NULL;
@@ -39,3 +40,4 @@ void pp_ui_dl_begin(void)
     if (video.height >= 221)
         pp_ui_draw_flags_set(32768);
 }
+

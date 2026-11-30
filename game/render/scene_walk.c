@@ -146,10 +146,12 @@ s32 scene_walk(GfxCmd **gp, const ModelRec *parent, ModelRec *node, s32 view, s3
 
                     for (axis = 0; axis < 3; axis++)
                         track_render.node_obj_pos[axis] = xform_pos(node->obj, axis);
-                    if (!node_matrix(node, view, count, gfx_frame.mtx_cursor->w))
+                    GuMtx *matrix = gfx3d_matrix_slot();   /* NULL: the frame's matrices ran out (gfx3d.h), the node is not drawn */
+
+                    if (matrix == NULL || !node_matrix(node, view, count, matrix->w))
                         break;
-                    gfx_emit_ptr(&gfx, G_MTX << 24 | 0x380000u | ((u32)(more ^ 1) & 0xFF), gfx_frame.mtx_cursor);
-                    gfx_frame.mtx_cursor++;
+                    gfx_emit_ptr(&gfx, G_MTX << 24 | 0x380000u | ((u32)(more ^ 1) & 0xFF), matrix);
+                    gfx_frame.mtx_cursor = matrix + 1;
                 }
                 if (node->mode >= 0)
                     node_lights(&gfx, node);

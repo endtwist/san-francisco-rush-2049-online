@@ -7,6 +7,7 @@
 #include "native/layout.h"
 #include "native/app.h"  /* the race and car state as plain values */
 #include "race/race_seats.h"   /* the host's match and seat table */
+#include "native/frame_peaks.h"   /* the frame display-list peaks (gcb_frame_list_peaks) */
 #include "native/view_pass.h"     /* the view passes' record cache: a view region */
 #include "race/view_state.h"       /* the state of this machine's views: left out of the sim hash */
 #include "race/match_start.h"   /* match_race_load: the match seed at the race load */
@@ -999,6 +1000,27 @@ void gcb_set_view_detail(int on)
     view_detail_set(scale, scale);
 }
 
+void gcb_frame_blocks_original(int on)
+{
+    frame_blocks_force_original(on);
+}
+
+void gcb_frame_list_peaks(GcbFrameListPeaks *out, int reset)
+{
+    GfxFramePeaks p;
+
+    gfx_frame_peaks(&p);
+    out->frames = p.frames;
+    out->wide_frames = p.wide_frames;
+    out->cmds = p.cmds;
+    out->matrices = p.matrices;
+    out->lookats = p.lookats;
+    out->vertices = p.vertices;
+    out->cmds_2d = p.cmds_2d;
+    out->dropped_frames = p.dropped_frames;
+    if (reset) gfx_frame_peaks_reset();
+}
+
 /* Synchronous convenience (tests): probe, then build when the hash changed. */
 int gcb_hle_frame(uint64_t *hash, uint32_t *task_out, int *source, size_t *packed_len)
 {
@@ -1171,6 +1193,10 @@ int gcb_view_regions(GcbRegion *out, int max)
     {   /* the view detail (gcb_set_view_detail): this machine's high-quality choice */
         const void *p; size_t n;
         view_detail_region(&p, &n);
+        region_add(&l, p, n);
+        frame_bounds_region(&p, &n);   /* the frame areas' bounds and peaks (native/gfx3d.h): the view side's */
+        region_add(&l, p, n);
+        frame_blocks_force_original_region(&p, &n);
         region_add(&l, p, n);
     }
     gc_audio_view_regions(region_add, &l);

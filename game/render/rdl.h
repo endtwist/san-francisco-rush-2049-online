@@ -218,9 +218,11 @@ typedef struct {
 /* ---- the memory a frame is read from (rdl_mem.c) ---------------------
  * A set of 4 KB pages of big-endian game memory. A page is taken the first time it is read (from the fill function, or from an
  * image for the tools); a frozen store takes no more pages, so a build on another thread reads only what the recording pass copied.
- * Addresses are the game's (KSEG0 or physical); the store covers the 8 MB range, anything else reads 0. */
+ * Addresses are the game's (KSEG0 or physical); the store covers the 24-bit range the commands' address words reach (RDL_MEM_SPACE): the
+ * console's 8 MB (RDL_MEM_SIZE, the images of the tools) and, past it, the online version's wide frame blocks (native/gfx3d.h). */
 #define RDL_MEM_PAGE 4096u
 #define RDL_MEM_SIZE 0x800000u
+#define RDL_MEM_SPACE 0x1000000u
 typedef struct RdlMemory RdlMemory;
 typedef void (*RdlPageFill)(void *user, uint32_t phys, uint8_t page[RDL_MEM_PAGE]);
 RdlMemory *rdl_mem_new(RdlPageFill fill, void *user);

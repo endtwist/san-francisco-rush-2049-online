@@ -128,6 +128,13 @@ void  gcb_hle_set_aspect(float aspect);
  * distances (x2, model cull and fog cull), 0 = the ROM's. Read only by the view pass's scene walk; the block it writes is a view
  * region (left out of the sim hash and snapshots), so peers may differ. */
 void gcb_set_view_detail(int on);
+/* NEW (online): the most a frame used of its display-list areas (native/gfx3d.h GfxFramePeaks: 3D commands, the scene walk's matrices, the poly
+ * list's vertices, 2D commands) over the frames submitted since the last reset; reset != 0 starts over after the read. A frame that ran out of an
+ * area counts in dropped_frames. Tools (tools/rollback/dl_peak.c) size the frame blocks from it. */
+typedef struct { uint32_t frames, wide_frames, cmds, matrices, lookats, vertices, cmds_2d, dropped_frames; } GcbFrameListPeaks;
+void gcb_frame_list_peaks(GcbFrameListPeaks *out, int reset);
+/* tools: every frame in the original's frame blocks (1), whatever the match, to check that frames outgrowing them drop what does not fit */
+void gcb_frame_blocks_original(int on);
 /* the N64 paint colour index (0..31) whose RGBA5551 colour (paint_colors_rgba5551, car_model_tables_init) is `color`, -1 none:
  * a car body call's paint colour (TLUT entry 32) selects models/<OBJ>_LOD<n>@paint<k>.glb */
 int   gcb_paint_index(uint16_t color);

@@ -120,11 +120,13 @@ s32 scene_node_model_draw(GfxCmd **gp, const ModelRec *parent, s32 count, s32 fl
         return 0;
     camera = &ARRAY_AT(views, view);
     if (node->flags & NODE_FACE_CAMERA) {
-        FrameHead *head = (FrameHead *)gfx_frame.block;
-        GuLookAt *lights = &ARRAY_AT(head->la, track_render.lookat_count);
+        GuLookAt *lights = gfx3d_lookat_slot();   /* the frame block's next look-at record (native/gfx3d.h) */
         f32 direction[3];
         f32 yaw;
         f32 pitch;
+
+        if (lights == NULL)   /* the frame's look-at records are all taken: the node is not drawn */
+            return 0;
 
         pp_gfx_lookat_build(lights, -camera->eye[0], camera->eye[1], camera->eye[2], -track_render.node_obj_pos[0],
                             track_render.node_obj_pos[1], track_render.node_obj_pos[2], 0.0f, 1.0f, 0.0f);

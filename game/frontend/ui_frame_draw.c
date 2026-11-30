@@ -206,7 +206,7 @@ void ui_frame_draw(s32 arg0)
     gfx_geometrymode(&gfxp, 131072 | 262144, 0);
     track_render.lookat_count = 0;
     viewport_lights_emit(viewport_lights_layout);
-    vtx_cursor = vtx_buffer[ARRAY_IDX(frameidx, 2)];
+    vtx_cursor = gfx3d_frame_vertices();   /* vtx_buffer[frameidx], or the frame's wide block's (gfx3d.h) */
     for (i = 0; i < nviews; i++) {
         if (scene_emit_views++ == 0)
             scene_emit_first = gfxp;

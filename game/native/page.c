@@ -12,6 +12,7 @@
 #include <string.h>
 
 #define PHYS(a) ((a) & 0x1FFFFFFFu)
+#define RAM_BYTES 0x800000u     /* the console's memory with the Expansion Pak */
 
 static void overlay_bytes(u8 *dst, u32 phys, u32 n, const u8 *src, u32 src_phys, u32 src_n)
 {
@@ -264,6 +265,10 @@ void gfx_page_read(u32 phys, u8 *dst, u32 n)
 
     phys = PHYS(phys);
     memset(dst, 0, n);
+    if (phys >= RAM_BYTES) {        /* past the console's memory only the online version's wide frame blocks (native/gfx3d.h) have words */
+        gfx_frame_bytes(phys, dst, n);
+        return;
+    }
     roots_init();
     /* the heap arenas (the records over their payloads written into the bytes first) */
     for (unsigned i = 0; (h = heap_nth(i)) != NULL; i++) {

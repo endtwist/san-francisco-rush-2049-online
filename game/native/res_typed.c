@@ -327,13 +327,19 @@ u8 *ghost_stream(GhostHeader *block)
 #define FRAME_BLOCK_ORIGIN_B 0x8006A090u    /* origin: the boot segment's .bss, the command block of frame task 1 */
 #define VTX_BUFFER_ORIGIN 0x80161498u       /* origin: the vertex buffers of the two frames (51200 bytes each), above the game's data */
 #define RDP_SIZE_ORIGIN 0x80084A50u         /* origin: the boot segment's .bss, the RDP output size record of the graphics tasks (frame_task_submit.c) */
+/* NEW (online): the wide frame blocks (gfx3d.h) have no place in the console's 8 MB; their words start at the first address past it, one after the other */
+#define FRAME_WIDE_ORIGIN 0x80800000u
 
-static const struct { const void *host; u32 size; u32 origin; } frame_outputs[4] = {
+enum { FRAME_OUTPUTS = 6 };
+static const struct { const void *host; u32 size; u32 origin; } frame_outputs[FRAME_OUTPUTS] = {
     { &frame_dl[0], (u32)sizeof frame_dl[0], FRAME_BLOCK_ORIGIN_A },
     { &frame_dl[1], (u32)sizeof frame_dl[1], FRAME_BLOCK_ORIGIN_B },
     { vtx_buffer[0], (u32)sizeof vtx_buffer[0], VTX_BUFFER_ORIGIN },
     { vtx_buffer[1], (u32)sizeof vtx_buffer[1], VTX_BUFFER_ORIGIN + GFX3D_VTX_BYTES },
+    { &frame_dl_wide[0], (u32)sizeof frame_dl_wide[0], FRAME_WIDE_ORIGIN },
+    { &frame_dl_wide[1], (u32)sizeof frame_dl_wide[1], FRAME_WIDE_ORIGIN + (u32)sizeof frame_dl_wide[0] },
 };
+_Static_assert((FRAME_WIDE_ORIGIN & 0x00FFFFFFu) + 2 * sizeof(FrameDlWide) <= 0x01000000u, "the wide blocks within the renderer's 16 MB of addresses");
 
 /* the heap that holds p (an arena byte or a member of a record over a payload) */
 static int heap_holds(const void *p)
@@ -373,7 +379,7 @@ int gfx_origin_of(const void *p, u32 *word)
     for (i = 0; i < QUARANTINE; i++)
         if (quarantine[i] != NULL && (*word = nl_res_n64(quarantine[i], p)) != 0)
             return 1;
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < FRAME_OUTPUTS; i++) {
         const u8 *lo = (const u8 *)frame_outputs[i].host;
 
         if ((const u8 *)p >= lo && (const u8 *)p < lo + frame_outputs[i].size) {
@@ -496,7 +502,7 @@ void *gfx_object_at(u32 word)
     for (i = 0; i < TYPED_SLOTS; i++)
         if (typed[i].res != NULL && (p = nl_map_host(nl_res_map(typed[i].res), word)) != NULL)
             return p;
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < FRAME_OUTPUTS; i++)
         if (word >= frame_outputs[i].origin && word - frame_outputs[i].origin < frame_outputs[i].size)
             return (u8 *)frame_outputs[i].host + (word - frame_outputs[i].origin);
     if (word == RDP_SIZE_ORIGIN)

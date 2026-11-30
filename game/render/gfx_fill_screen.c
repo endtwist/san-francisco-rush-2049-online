@@ -20,11 +20,7 @@
 /* appends one command to the main display list */
 static void dl_emit(u32 w0, u32 w1)
 {
-    GfxCmd *g = gfxp;
-
-    g->w0 = w0;
-    g->w1 = w1;
-    gfxp = g + 1;
+    gfx_emit(&gfxp, w0, w1);
 }
 
 /* Fills the whole frame buffer with `color` (both halves of the fill word): pipe sync, colour image = the frame buffer being built (RGBA, 16

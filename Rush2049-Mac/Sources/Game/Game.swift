@@ -82,9 +82,8 @@ class Game {
             let v = allVenues[selectedVenue]
             // RUSH_DEV_CARS=<n> (dev, frame-time checks): a seat match of n cars (gcb_set_seat_match: one human, the rest drones)
             // RUSH_DEV_VIEWS=<k> (dev, split-screen frames): k local players (1-4), each with a view of its own, in a race of 6 cars,
-            // or of 4 with four views: the game's own 4-player race. Six cars in four views overflow the frame's 3D display list on
-            // track 2 (4000 commands, the N64's 32000 bytes; render_display_list writes past frame_dl[1] into the host's globals), a
-            // race the game never sets up; RUSH_DEV_CARS still asks for any count.
+            // or of 4 with four views: the game's own 4-player race. RUSH_DEV_CARS asks for any count up to 16: a host's match draws
+            // its frames in the wide frame blocks (game/native/gfx3d.h), which hold 16 cars in four views.
             let views = env["RUSH_DEV_VIEWS"].flatMap({ Int32($0) }).map { max(1, min(4, $0)) } ?? 1
             if let n = env["RUSH_DEV_CARS"].flatMap({ Int32($0) }), n > 0 { gcb_set_seat_match(max(n, views), views, views, 0) }
             else if views > 1 { gcb_set_seat_match(views == 4 ? 4 : 6, views, views, 0) }

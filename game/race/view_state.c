@@ -15,6 +15,7 @@
 void hw_task_blocks_region(const void **p, size_t *n);   /* audio/musyx/hw_task_submit.c */
 void render_vertex_buffers_region(const void **p, size_t *n);   /* render/render_view.c */
 void frame_display_lists_region(const void **p, size_t *n);   /* frontend/gfx_frame_begin.c */
+void frame_wide_blocks_region(const void **p, size_t *n);   /* frontend/gfx_frame_begin.c */
 void scene_emit_last_region(const void **p, size_t *n);   /* frontend/ui_frame_draw.c */
 void battle_hud_carried_region(const void **p, size_t *n);   /* battle/src/battle_hud2.c */
 
@@ -122,6 +123,7 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
         if (layout_roots[i].name != NULL && layout_roots[i].n64_base >= SOUND_DRIVER_FIRST && layout_roots[i].n64_base < SOUND_DRIVER_END)
             add(user, layout_roots[i].ptr, root_bytes(&layout_roots[i]));
     add_region(add, user, frame_display_lists_region);
+    add_region(add, user, frame_wide_blocks_region);
     add_region(add, user, render_vertex_buffers_region);
     add_region(add, user, scene_emit_last_region);
     add_region(add, user, hw_task_blocks_region);

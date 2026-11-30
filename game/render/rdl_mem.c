@@ -5,7 +5,7 @@
  * their physical page. A page is taken from the source (the fill function) the first time the interpreter reads it, and kept. The bridge
  * runs one pass over the frame on the game thread with the live fill function (the pages the frame reads are copied into the store), freezes
  * the store and hands it to the build on another thread: the build reads only the copied pages, never the game's memory, and a frame costs
- * the pages it touches instead of an 8 MB copy. Addresses outside the 8 MB range and pages that were never taken read as 0.
+ * the pages it touches instead of an 8 MB copy. Addresses outside the 16 MB range and pages that were never taken read as 0.
  *
  * ROM: none (C helper)
  */
@@ -14,7 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define RDL_MEM_PAGES (RDL_MEM_SIZE / RDL_MEM_PAGE)
+#define RDL_MEM_PAGES (RDL_MEM_SPACE / RDL_MEM_PAGE)     /* the pages a store can take */
+#define RDL_MEM_IMAGE_PAGES (RDL_MEM_SIZE / RDL_MEM_PAGE)   /* the pages of an image (rdl_mem_to_image) */
 
 #define RDL_MEM_CHUNK_PAGES 64   /* pages are cut from chunks of this many: a frame's few hundred pages are a few allocations */
 
@@ -107,7 +108,7 @@ void rdl_mem_touch(RdlMemory *m, uint32_t addr, uint32_t len)
 {
     uint32_t a = addr & 0x00FFFFFFu;
     if (!len) return;
-    if (len > RDL_MEM_SIZE) len = RDL_MEM_SIZE;
+    if (len > RDL_MEM_SPACE) len = RDL_MEM_SPACE;
     for (uint32_t pn = a / RDL_MEM_PAGE; pn <= (a + len - 1) / RDL_MEM_PAGE && pn < RDL_MEM_PAGES; pn++)
         (void)page_of(m, pn * RDL_MEM_PAGE);
 }
@@ -157,7 +158,7 @@ void rdl_mem_read(RdlMemory *m, uint32_t addr, void *dst, uint32_t n)
 
 void rdl_mem_to_image(const RdlMemory *m, uint8_t *image)
 {
-    for (uint32_t i = 0; i < RDL_MEM_PAGES; i++) {
+    for (uint32_t i = 0; i < RDL_MEM_IMAGE_PAGES; i++) {
         if (m->page[i]) memcpy(image + (size_t)i * RDL_MEM_PAGE, m->page[i], RDL_MEM_PAGE);
         else memset(image + (size_t)i * RDL_MEM_PAGE, 0, RDL_MEM_PAGE);
     }
