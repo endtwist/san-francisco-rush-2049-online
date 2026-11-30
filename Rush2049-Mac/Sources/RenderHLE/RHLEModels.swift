@@ -65,27 +65,38 @@ public enum RHLEGLBError: Error { case notGLB, badJSON, badAccessor(String) }
 public final class RHLEModelLibrary {
     let device: MTLDevice
     public private(set) var resources: URL?
-    /// The optional pack (RUSH_PACK=<dir>): its models/ folder is searched before the resources folder's.
-    public let pack: URL?
+    /// The optional pack (AppSettings.pack: RUSH_PACK or the Pack default): its models/ folder is searched before the resources folder's.
+    public private(set) var pack: URL?
     var files: [String: URL] = [:]              // file name in a models/ folder -> its path (the pack's win)
+    public private(set) var packCount = 0       // models the pack holds
     var cache: [String: RHLEModel?] = [:]
     public private(set) var loadErrors: [String: String] = [:]
 
-    public init(device: MTLDevice, resources: URL?,
-                pack: URL? = ProcessInfo.processInfo.environment["RUSH_PACK"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }) {
+    public init(device: MTLDevice, resources: URL?) {
         self.device = device
-        self.pack = pack
         setResources(resources)
     }
 
     public func setResources(_ url: URL?) {
         resources = url
+        reload()
+    }
+
+    public func setPack(_ url: URL?) {
+        pack = url
+        reload()
+    }
+
+    func reload() {
         files = [:]
         cache = [:]
-        for base in [url, pack] {           // later folders replace earlier names: the pack wins
+        packCount = 0
+        for base in [resources, pack] {     // later folders replace earlier names: the pack wins
             guard let dir = base?.appendingPathComponent("models"),
                   let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { continue }
-            for n in names where n.lowercased().hasSuffix(".glb") { files[n] = dir.appendingPathComponent(n) }
+            let glbs = names.filter { $0.lowercased().hasSuffix(".glb") }
+            for n in glbs { files[n] = dir.appendingPathComponent(n) }
+            if base == pack { packCount = glbs.count }
         }
     }
 

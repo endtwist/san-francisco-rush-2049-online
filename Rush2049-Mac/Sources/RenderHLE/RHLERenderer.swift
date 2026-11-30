@@ -99,6 +99,13 @@ public final class RHLERenderer {
         set { textures.setResources(newValue); models.setResources(newValue) }
     }
 
+    /// Optional texture pack: a folder with the same textures/ layout, searched
+    /// before the resources folder (RHLETextureCache). nil = none.
+    public var texturePack: URL? {
+        get { textures.texturePack }
+        set { textures.setTexturePack(newValue) }
+    }
+
     public init?(device: MTLDevice? = nil, colorFormat: MTLPixelFormat = .rgba8Unorm, depthFormat: MTLPixelFormat = .depth32Float,
                  sampleCount: Int = 1, resources: URL? = nil, precompile: Bool = true) {
         guard let dev = device ?? MTLCreateSystemDefaultDevice(), let q = dev.makeCommandQueue() else { return nil }
@@ -321,8 +328,14 @@ public final class RHLERenderer {
         // substituted object calls
         var subst: [Int: RHLEModel] = [:]       // call index -> model
         if config.substituteModels && !models.isEmpty {
+            // a car's SHEEN shell is drawn right after its body with the sheen's own palette: it takes the paint of that body call
+            var bodyPaint: [Substring: Int] = [:]   // "CAR<n>" -> paint of its last FRAME1 call
             for (ci, c) in frame.calls.enumerated() where c.objectIndex >= 0 && c.objectIndex < frame.objects.count {
-                if let m = models.model(name: frame.objects[c.objectIndex].name, lod: c.lod, paint: paintIndex?(c.paintColor)) { subst[ci] = m }
+                let name = frame.objects[c.objectIndex].name
+                var paint = paintIndex?(c.paintColor)
+                if name.hasPrefix("CAR"), let r = name.range(of: "FRAME1") { bodyPaint[name[..<r.lowerBound]] = paint }
+                else if name.hasPrefix("CAR"), name.hasSuffix("SHEEN") { paint = bodyPaint[name.dropLast(5)] }
+                if let m = models.model(name: name, lod: c.lod, paint: paint) { subst[ci] = m }
             }
         }
         if traceModels {   // RUSH_HLE_TRACE=models: which car objects the frame calls and how many calls have a substitute

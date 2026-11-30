@@ -80,16 +80,24 @@ typedef struct {
 
 typedef struct {
     int hits, misses, substituted, evicted, resident;
+    long long substitutedBytes;   /* replacement images uploaded: level-0 RGBA bytes */
+    double substituteMs;          /* time reading + uploading them */
 } HleTexStats;
 
 typedef struct { uint64_t key; char *file; } HleTexAlias;
 
+/* One folder searched for replacements: <root>/textures/<KEY>.png and <root>/textures/aliases.json. */
 typedef struct {
-    char *resources;        /* the resources folder, or NULL */
+    char *root;             /* the folder, or NULL when unused */
     uint64_t *available;    /* sorted keys with a textures/<KEY>.png */
     int navailable;
     HleTexAlias *aliases;   /* sorted by key */
     int naliases;
+} HleTexFolder;
+
+typedef struct {
+    HleTexFolder pack;      /* the texture pack (searched first), root NULL when none */
+    HleTexFolder resources; /* the resources folder */
     HleTexEntry *entries;
     int nentries, capentries;
     int *table;             /* open addressing: entry index + 1, 0 empty */
@@ -100,7 +108,8 @@ typedef struct {
     HleTexStats stats;
 } HleTexCache;
 
-void hle_tex_init(HleTexCache *c, const char *resources);
+/* texture_pack: an optional folder with the same textures/ layout, searched before resources (NULL = none). */
+void hle_tex_init(HleTexCache *c, const char *resources, const char *texture_pack);
 void hle_tex_free(HleTexCache *c);
 void hle_tex_begin_frame(HleTexCache *c);
 void hle_tex_end_frame(HleTexCache *c);
@@ -157,7 +166,7 @@ typedef struct HleRenderer {
     HleTexCache textures;
 } HleRenderer;
 
-int  hle_renderer_init(HleRenderer *r, const char *resources);
+int  hle_renderer_init(HleRenderer *r, const char *resources, const char *texture_pack);
 void hle_renderer_free(HleRenderer *r);
 /* Draw into the bound framebuffer (width x height px; caller cleared colour +
  * depth, viewport = full target). verts: replacement vertex data of the

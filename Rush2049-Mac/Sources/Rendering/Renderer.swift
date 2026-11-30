@@ -100,6 +100,11 @@ final class HLEView {
                                    resources: ResourceFolder.url) else { return nil }
         rhle = r
         rhle.paintIndex = { color in let k = Int(gcb_paint_index(color)); return k >= 0 ? k : nil }
+        if let pack = AppSettings.pack {
+            r.texturePack = pack
+            r.models.setPack(pack)
+            FileHandle.standardError.write(Data("[pack] \(pack.path): \(r.textures.texturePackCount) texture keys, \(r.models.packCount) models\n".utf8))
+        }
     }
     deinit { if let b = prevB?.blend { gcb_hle_blend_free(b) }; if let b = curB?.blend { gcb_hle_blend_free(b) } }
 
@@ -232,7 +237,8 @@ final class HLEView {
             perfAcc += CACurrentMediaTime() - xt0; perfN += 1
             if perfLast > 0 { perfGapMax = max(perfGapMax, xt0 - perfLast) }; perfLast = xt0
             if perfN == 240 {
-                FileHandle.standardError.write(Data(String(format: "[perf] encode %.2f ms/frame avg over 240, max frame gap %.1f ms, %.1f fps; audio underrun frames %u, dropped %u, buffered %d\n", perfAcc / 240 * 1000, perfGapMax * 1000, 240 / max(1e-6, xt0 - perfT0), gcb_audio_underruns(), gcb_audio_dropped(), gcb_audio_buffered()).utf8))
+                let ts = rhle.textures.stats
+                FileHandle.standardError.write(Data(String(format: "[perf] encode %.2f ms/frame avg over 240, max frame gap %.1f ms, %.1f fps; audio underrun frames %u, dropped %u, buffered %d; textures resident %d; replacements loaded %d (%.1f MB RGBA, %.1f ms reading + uploading)\n", perfAcc / 240 * 1000, perfGapMax * 1000, 240 / max(1e-6, xt0 - perfT0), gcb_audio_underruns(), gcb_audio_dropped(), gcb_audio_buffered(), ts.resident, ts.substituted, Double(ts.substitutedBytes) / 1048576, ts.substituteMs).utf8))
                 perfAcc = 0; perfN = 0; perfGapMax = 0; perfT0 = xt0
             }
         }

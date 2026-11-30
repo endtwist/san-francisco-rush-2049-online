@@ -188,7 +188,7 @@ HleView *hle_create(void)
 {
     HleView *h = calloc(1, sizeof *h);
     if (!h) return NULL;
-    if (hle_renderer_init(&h->rhle, res_dir()) != 0) { hle_renderer_free(&h->rhle); free(h); return NULL; }
+    if (hle_renderer_init(&h->rhle, res_dir(), remaster_pack_dir()) != 0) { hle_renderer_free(&h->rhle); free(h); return NULL; }
     const char *e = getenv("RUSH_HLE_INTERP");
     h->interpEnabled = !(e && strcmp(e, "0") == 0);
     e = getenv("RUSH_HLE_TRACE");

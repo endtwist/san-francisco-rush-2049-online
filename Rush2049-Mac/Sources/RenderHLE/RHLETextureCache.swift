@@ -2,12 +2,16 @@
 //
 // One Metal texture per KEY, persistent across frames, LRU-evicted by the
 // frame it was last used in. A key is resolved in this order:
-//   1. <resources>/textures/<KEY>.png          (any resolution: hi-res packs)
-//   2. <resources>/textures/aliases.json       {"KEY": "OTHERKEY" | "file.png"}
+//   1. <pack>/textures/<KEY>.png, then <pack>/textures/aliases.json, when a
+//      texture pack is set (setTexturePack; off unless the user picks one:
+//      RUSH_PACK / the Pack user default, AppSettings.pack)
+//   2. <resources>/textures/<KEY>.png          (any resolution: hi-res packs)
+//   3. <resources>/textures/aliases.json       {"KEY": "OTHERKEY" | "file.png"}
 //      (many keys -> one asset: animated / per-frame textures, references/display-lists-and-textures.md)
-//   3. the texels the interpreter decoded from TMEM for this frame
-// There is exactly one resources folder: no ROM step, no
-// override layer; swapping an asset means replacing its file.
+//   4. the texels the interpreter decoded from TMEM for this frame
+// The pack is an overlay folder with the same textures/ layout
+// (tools/remaster/build_pack.sh writes one); everything else comes
+// from the one resources folder.
 //
 // A replacement is sampled in the ORIGINAL texel space: the shader divides by
 // the decoded (w, h) of the key, so ST, tile shift/mask/mirror/clamp stay the
@@ -20,6 +24,40 @@ import Metal
 
 public struct RHLETextureCacheStats {
     public var hits = 0, misses = 0, substituted = 0, evicted = 0, resident = 0
+    /// Replacement images loaded and uploaded: their bytes (level 0, RGBA8) and the time spent
+    /// reading the PNG, uploading and building the mip chain.
+    public var substitutedBytes = 0
+    public var substituteMs = 0.0
+}
+
+/// One folder searched for replacements: textures/<KEY>.png and textures/aliases.json.
+struct RHLETextureFolder {
+    let textures: URL
+    var available: Set<UInt64> = []       // keys with a textures/<KEY>.png
+    var aliases: [UInt64: String] = [:]   // key -> file name in textures/
+
+    init(root: URL) {
+        textures = root.appendingPathComponent("textures")
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: textures.path) {
+            for n in names where n.hasSuffix(".png") && n.count == 20 {
+                if let k = UInt64(n.prefix(16), radix: 16) { available.insert(k) }
+            }
+        }
+        if let d = try? Data(contentsOf: textures.appendingPathComponent("aliases.json")),
+           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: String] {
+            for (k, v) in obj {
+                guard let key = UInt64(k, radix: 16) else { continue }
+                aliases[key] = v.hasSuffix(".png") ? v : v.uppercased() + ".png"
+            }
+        }
+    }
+
+    /// The file replacing `key` in this folder, directly or by alias.
+    func file(for key: UInt64) -> URL? {
+        if available.contains(key) { return textures.appendingPathComponent(String(format: "%016llX.png", key)) }
+        if let a = aliases[key] { return textures.appendingPathComponent(a) }
+        return nil
+    }
 }
 
 public final class RHLETextureCache {
@@ -33,8 +71,9 @@ public final class RHLETextureCache {
     let device: MTLDevice
     let queue: MTLCommandQueue?
     public private(set) var resources: URL?
-    var available: Set<UInt64> = []        // keys with a textures/<KEY>.png
-    var aliases: [UInt64: String] = [:]   // key -> file name in textures/
+    public private(set) var texturePack: URL?
+    var packFolder: RHLETextureFolder?
+    var resourceFolder: RHLETextureFolder?
     var entries: [UInt64: Entry] = [:]
     public var maxResident = 4096          // textures kept (LRU beyond this)
     /// Keys not seen for this many frames are dropped at endFrame()
@@ -53,23 +92,19 @@ public final class RHLETextureCache {
     /// the folder changes; never per frame.
     public func setResources(_ url: URL?) {
         resources = url
-        available = []
-        aliases = [:]
+        resourceFolder = url.map { RHLETextureFolder(root: $0) }
         entries.removeAll()
-        guard let dir = url?.appendingPathComponent("textures") else { return }
-        if let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
-            for n in names where n.hasSuffix(".png") && n.count == 20 {
-                if let k = UInt64(n.prefix(16), radix: 16) { available.insert(k) }
-            }
-        }
-        if let d = try? Data(contentsOf: dir.appendingPathComponent("aliases.json")),
-           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: String] {
-            for (k, v) in obj {
-                guard let key = UInt64(k, radix: 16) else { continue }
-                aliases[key] = v.hasSuffix(".png") ? v : v.uppercased() + ".png"
-            }
-        }
     }
+
+    /// Set (or clear, nil) the texture pack searched before the resources folder.
+    public func setTexturePack(_ url: URL?) {
+        texturePack = url
+        packFolder = url.map { RHLETextureFolder(root: $0) }
+        entries.removeAll()
+    }
+
+    /// Keys the texture pack replaces (its PNGs and its aliases).
+    public var texturePackCount: Int { (packFolder?.available.count ?? 0) + (packFolder?.aliases.count ?? 0) }
 
     public func beginFrame() { frame += 1 }
 
@@ -88,7 +123,12 @@ public final class RHLETextureCache {
     }
 
     /// Whether the resources folder replaces `key` (directly or by alias).
-    public func hasReplacement(_ key: UInt64) -> Bool { available.contains(key) || aliases[key] != nil }
+    public func hasReplacement(_ key: UInt64) -> Bool { replacementFile(key) != nil }
+
+    /// The pack's file for `key`, else the resources folder's.
+    func replacementFile(_ key: UInt64) -> URL? {
+        packFolder?.file(for: key) ?? resourceFolder?.file(for: key)
+    }
 
     /// The Metal texture for texture-table entry `i` of `frame`.
     public func texture(_ i: Int, of frame: RHLEFrame) -> Entry? {
@@ -102,17 +142,17 @@ public final class RHLETextureCache {
         }
         stats.misses += 1
         var made: Entry?
-        if let dir = resources?.appendingPathComponent("textures") {
-            var file: String?
-            if available.contains(info.key) { file = String(format: "%016llX.png", info.key) }
-            else if let a = aliases[info.key] { file = a }
-            if let f = file, let img = RHLEImage.loadPNG(dir.appendingPathComponent(f)) {
+        if let f = replacementFile(info.key) {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            if let img = RHLEImage.loadPNG(f) {
                 let big = img.w > info.w || img.h > info.h
                 if let t = upload(w: img.w, h: img.h, bytes: img.rgba, mipmapped: big) {
                     made = Entry(texture: t, substituted: true, mipmapped: big, lastFrame: self.frame)
                     stats.substituted += 1
+                    stats.substitutedBytes += img.w * img.h * 4
                 }
             }
+            stats.substituteMs += (CFAbsoluteTimeGetCurrent() - t0) * 1000
         }
         if made == nil, let px = frame.decodedPixels(i), info.w > 0, info.h > 0 {
             let bytes = [UInt8](px)
