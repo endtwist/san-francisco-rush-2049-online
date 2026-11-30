@@ -1156,6 +1156,8 @@ int gcb_view_regions(GcbRegion *out, int max)
         region_add(&l, p, n);
         heap_record_index_region(&p, &n);   /* the heap's record index: a cache, rebuilt when a lookup first needs it */
         region_add(&l, p, n);
+        coll_poly_scratch_region(&p, &n);   /* the polygon test's zeroed vertex array: a cache */
+        region_add(&l, p, n);
     }
     {   /* the view seat: this machine's choice of the player it watches (race_seats.h race_view_seat_set) */
         const void *p; size_t n;

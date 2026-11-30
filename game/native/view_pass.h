@@ -38,6 +38,8 @@ void view_pass_kept_region(const void **p, size_t *n);
 void heap_record_index_region(const void **p, size_t *n);
 void heap_record_index_drop(void);   /* the kept bytes (empty between passes): a view region */
 
+/* the polygon test's zeroed vertex array (physics/coll_native.c), a host cache: left out of snapshots and hashes (gcb_view_regions) */
+void coll_poly_scratch_region(const void **p, size_t *n);
 /* the view cache's state, left out of snapshots and hashes (gcb_view_regions) */
 void heap_view_cache_regions(void (*add)(void *user, const void *p, size_t n), void *user);
 

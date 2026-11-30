@@ -16,6 +16,7 @@
 #include <string.h>
 #include "native/track_b5.h"
 #include "physics/contact_native.h"
+#include "native/view_pass.h"   /* view_alloc_enter: the polygon test's scratch */
 
 const QNode *coll_quad_find(const QNode *grid, s32 grid_count, const QNode *n, s16 x, s16 y, s16 *out);
 void trk_polylist_decode(const u8 *input, s32 count, u16 *front, u32 marker);
@@ -224,6 +225,33 @@ s32 coll_vertex_indices(const CollPoly *face, u16 *index)
     return count;
 }
 
+/* NEW (the online version): the vertex array of a polygon test, kept all zero between tests. The array is indexed by the table's vertex
+ * numbers (tens of thousands), and a test fills in only the few its face names: a zeroed allocation per test (the C port's) cleared the
+ * whole array every time, about a tenth of a race field's time. A test sees what that allocation gave it: zeros and its face's vertices.
+ * The array is a cache of the host's, whoever grows it (a camera's probe in a view pass may): in an online match it lies in the view zone
+ * and its statics are a view region (coll_poly_scratch_region), out of snapshots and the sim hash. */
+static struct { VertV *verts; s32 count; } poly_scratch;
+
+void coll_poly_scratch_region(const void **p, size_t *n)
+{
+    *p = &poly_scratch;
+    *n = sizeof poly_scratch;
+}
+
+static VertV *poly_test_verts(s32 count)
+{
+    if (count > poly_scratch.count) {
+        view_alloc_enter();
+        VertV *grown = (VertV *)realloc(poly_scratch.verts, (size_t)count * sizeof *grown);
+        view_alloc_leave();
+        if (grown == NULL) pp_fault("coll_poly_test: out of host memory for the vertices", (u32)count);
+        memset(grown + poly_scratch.count, 0, (size_t)(count - poly_scratch.count) * sizeof *grown);
+        poly_scratch.verts = grown;
+        poly_scratch.count = count;
+    }
+    return poly_scratch.verts;
+}
+
 /* the polygon test of a wheel (or of a wheel's last position, `last` non-NULL) against a face: the nearest point, the depth, the edge and the face basis */
 s16 coll_poly_test(const CollPoly *face, const f32 wp[3], const f32 *last, f32 point[3], f32 *depth, s16 *vertex, f32 basis[9], f32 limit)
 {
@@ -243,7 +271,7 @@ s16 coll_poly_test(const CollPoly *face, const f32 wp[3], const f32 *last, f32 p
         if ((s32)(u16)decoded[k] + 1 > vert_count)
             vert_count = (s32)(u16)decoded[k] + 1;
     }
-    verts = (VertV *)calloc((size_t)vert_count, sizeof *verts);       /* the vertices trk_poly_test reads are filled in from the table */
+    verts = poly_test_verts(vert_count);   /* the vertices trk_poly_test reads are filled in from the table, the others zero */
     for (k = 0; k < read; k++) {
         const CollVert *v = coll_vert((u16)decoded[k]);
 
@@ -253,7 +281,8 @@ s16 coll_poly_test(const CollPoly *face, const f32 wp[3], const f32 *last, f32 p
         verts[(u16)decoded[k]].w = v->frac;
     }
     result = trk_poly_test(face, verts, vert_count, stream, wp, last, point, depth, vertex, basis, limit);
-    free(verts);
+    for (k = 0; k < read; k++)   /* all zero again for the next test */
+        memset(&verts[(u16)decoded[k]], 0, sizeof *verts);
     return result;
 }
 
