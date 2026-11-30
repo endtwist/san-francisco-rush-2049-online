@@ -22,7 +22,7 @@ const { chromium } = require('playwright');
 const wanted = (new URLSearchParams(query).get('RUSH_SHOT') || '').split(',').filter(Boolean).map((s) => s.split(':')[1].split('/').pop());
 fs.mkdirSync(out, { recursive: true });
 
-const browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+const browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 800, height: 640 } });
 const log = [];
 page.on('console', (m) => { log.push(m.text()); if (/error|abort|failed|\[shot\]|\[gl\]|\[boot\]|\[audio\]/i.test(m.text())) console.log('page: ' + m.text()); });
