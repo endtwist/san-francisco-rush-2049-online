@@ -186,13 +186,17 @@ ms. So:
 - Of the ticks of one host frame, only the last two record a frame for the renderer (`gcb_set_frame_recording`).
 
 The page log's `cost` (`all`, and `heavy`: the frames over 16.7 ms) says where the frames' work went: ticks, hash ticks, frame
-recording ticks, saves, restores; and `ticksPerFrame`.
+recording ticks, saves, restores, the frames built and their build time (`builds`, `buildMs`: `gcb_view_counts`), the texture
+cache's misses; and `ticksPerFrame`. `heavyFrames` lists the first 400 frames over 16.7 ms with their step's cost.
+`online_e2e.mjs --profile 1 [--profile-s S]` saves every page's CPU profile (`<out>/page<i>.cpuprofile`).
 
 **The frame.** The web build has one thread, so it builds each frame where the game starts its gfx task, in one pass over the live
 state (`gcb_hle_set_build_on_record`; the native hosts record the pages there, then probe and build on another thread). Decoded
 textures are kept across frames (`RdlParams.tex_cache`, game/render/rdl_tmem.c: keyed by the TMEM bytes and loads a tile samples,
-compared in full; a race frame finds about 290 of its textures there and decodes about 30), and the page source indexes the state by
-page for the pass (`gfx_page_index_begin`, game/native/page.c), so a page read walks only what reaches that page. The game starts a gfx
+compared in full; 16384 slots and a 32 MB arena: a 4-page online race looks up about 600 tiles a frame and decodes about 11, with 3-4
+starts over a race; 1024 slots and 8 MB decoded 139 a frame and started over every few seconds), and the page source indexes the
+state by page for the pass (`gfx_page_index_begin`, game/native/page.c: the layout's items, and the heap's active records,
+`heap_flushed_reads_begin`), so a page read walks only what reaches that page. The game starts a gfx
 task every other field; the game's field itself costs about 0.6 ms (Node).
 
 **End to end** (local only):
@@ -215,7 +219,7 @@ and the same hash at every tick two pages both reported. The test writes `report
 
 ## Verified
 
-On this Mac (M3 Max), at the online/final branch:
+On this Mac (M3 Max), at the online/final branch (and again at online/p99):
 
 | check | result |
 |---|---|
@@ -223,7 +227,7 @@ On this Mac (M3 Max), at the online/final branch:
 | view seats, natively (`tools/rollback/rollback_test`) | race, circuit, battle and stunt, 2 players (1200 / 900 fields) and 16 humans (600): two runs on different view seats, a run fed another seat's view state before every field, and runs with the sim's sound handles scrambled (random, unvoiced) keep the sim hashes of a plain run on every field (32 checks) |
 | native matches (`cd online && npm run test:native`, `NATIVE_MATCH_MODE`) | race, battle, stunt, and a full circuit series of 8 races: two native peers through the protocol, equal hashes and results |
 | unit tests | `online`: `npm test` (83), `npm run check`; `web/online`: vitest (52) and the real match module (2) |
-| rollbacks in the browser (`rollback_browser.mjs`) | 1, 2 and 4 players: the same pixels after every tick, the same audio, the same hashes |
+| rollbacks in the browser (`rollback_browser.mjs`) | 1, 2 and 4 players: the same pixels after every tick, the same audio, the same hashes. The control run's pixels and sound (`<out>/control.json`) against main's build on the same inputs: the same at every tick, 1 and 4 players (online/p99); quick-start race captures (`browser_capture.mjs`, fields 300-2100) byte for byte main's |
 | end to end (`online_e2e.mjs`) | 2 and 4 pages on Metal and on SwiftShader; the host's tab closed (a drone takes its seat, the host term moves); the host's tab frozen 3 s; a forced desync at 2 and 4 pages; 2 pages from the commands in the top-level README (ports 8049 and 8787): every one with equal hashes at every compared tick and equal results |
 | each page its own car | the race frames of 2 and 4 pages: each page's own car, place and radar marker; a shot whose car was wrecked (`shotCar`: crash, wreck, camera 4) shows the wreck camera, as the original does |
 
@@ -242,7 +246,7 @@ starts at 128 MB of linear memory instead of 525 MB.
 | Asyncify | Asyncify's own scan instruments about 2,260 functions of the app (every function from which an indirect call can reach a fiber switch). A sound narrower scan (indirect calls only to the table's functions of the same Wasm type) still keeps 2,183 of 3,652, and the frame time did not change, so the build keeps Asyncify's scan |
 | browser module | rush2049.wasm 4.9 MB (1.5 MB gzip) at -O3, rush2049.js 0.5 MB, rush2049.data 21.8 MB (the resources); match module 3.6 MB |
 | frame time, single-player race (`web/test/frame_time.mjs`, ANGLE on Metal, M3 Max) | per display frame (60 Hz): mean 3.6 ms, p50 5.0-5.1, p95 6.8-7.1, p99 8.7-9.0, headless and headed (was mean 41.9, p95 59: the one-pass build, the texture cache, the page index, the -O3 link) |
-| frame work with rollback (`web/test/online_e2e.mjs --gl metal`: every page on this one Mac, 40 + 0..30 ms link, each page on its own seat) | step + draw per display frame, p50 / p95 / p99: 2 pages host 7 / 13.25 / 16.5 ms, client 7.5 / 14.75 / 18.5; 4 pages (two runs) host 7.5-7.75 / 13.75-14.5 / 18.25-19, clients 8.25-9 / 14.75-15.5 / 18.75-20.5 (lane clientperf, before the per-peer view seat: 2 pages host 6.75 / 14.25 / 18, client 7 / 14.5 / 18.25; 4 pages host 7.25 / 13.25 / 17.25, clients 8.5-8.75 / 14 / 17.75-18). The frames over 16.7 ms (1-2%) are the frame's build: a frame-recording tick of those frames costs 15.2 ms against clientperf's 13.8 (4 pages, host), while their saves and restores cost less than before. A client simulates about 1.45 times the host's ticks (41-46% of its rollbacks are 10 deep); a frame-recording tick costs a client about what it costs the host |
+| frame work with rollback (`web/test/online_e2e.mjs --gl metal`: every page on this one Mac, 40 + 0..30 ms link, each page on its own seat) | step + draw per display frame, p50 / p95 / p99, lane p99 against main d54e53e76 run alternately. Quiet (load 3.5-5.5, two runs each): 2 pages host 5.25 / 7.75-8 / 9.25 ms (main 6.5-6.75 / 12.25-12.5 / 14.75), client 5.75-6 / 9 / 10.75 (main 6.75 / 12.25-12.5 / 15); 4 pages host 5-5.25 / 7.5-7.75 / 8.75-9.25 (main 6-6.25 / 10.75-12 / 14.25-15), clients 6-6.25 / 8.5-8.75 / 10-10.5 (main 7.25-7.5 / 11.75-13.25 / 14.5-16). Loaded (load 14-40, other work on the Mac): 4 pages host 6-7.25 / 9.5-11.75 / 11.25-13.75 (main 8-8.75 / 16.75-19.5 / 21.25-24), clients 6.5-8.75 / 10.25-13.25 / 12.25-15.75 (main 9.5-10 / 17-18.75 / 21.25-23.5). The frames shown per tick are main's (0.30 on a 4-page client: the game starts a frame every other field, and a step stopped short builds none). What went: a frame's build 6.9 -> 3.6-3.9 ms mean (the texture cache's misses 139 -> 11 a build; the heap's active records by page; the host index kept across restores), a client's tick 1.04 -> 0.85 ms (the polygon test's zeroed allocation). Capping a step at 6 or 7 ticks cut the frames shown per tick from 0.30 to 0.21-0.24 (a visible stutter), so the cap stays 8 |
 | agreed state | no copy: the hash ticks simulated on canonical inputs are kept ticks, and the ring keeps the agreed one and every kept tick after it (at most 1024 and 64 MB of undo log). Peaks: 4 pages SwiftShader (the slowest verdicts) 54-59 kept ticks, 34-38 MB of undo log, 126-128 MB held by the snapshots in all, renderer RSS 135-171 MB at the end; the host frozen 3 s (4 pages): 108 kept ticks and 66.6 MB on the frozen page, which gave its agreed tick up once (the bound), 32-34 and 18-19 MB on the others; renderer RSS 129-143 MB |
 | forced desync (`online_e2e.mjs --laps 2 --desync-page 1 --desync-at 10000`, a 3.3-minute race, Metal) | one byte of a heap record flipped (ModelNode[0].matrix) at tick 10000; found at the hash tick 10020, back to agreed tick 9990, 60 ticks re-simulated with the view off in 100 ms, the hash then the majority's, the flipped byte named as the first difference |
 | SwiftShader | the e2e tests' software GL: a page draws no frame for about 11 s after the match's tick 0 (the GPU process, not the page's step or draw: `report.startTimeline` of `web/test/online_e2e.mjs`). On ANGLE/Metal (`--gl metal`) there is no such gap |

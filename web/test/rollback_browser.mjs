@@ -58,6 +58,9 @@ function compare(a, b) {
   return { frames: n, pixelDiffs, firstPixelDiff, stateTicks: stateTicks.length, stateDiffs,
            audioSame: a.audio.hash === b.audio.hash && a.audio.frames === b.audio.frames, audioFrames: [a.audio.frames, b.audio.frames] };
 }
+// the control run's drawing, state and sound, for a compare with another build on the same inputs (the frames a change must leave alone)
+fs.writeFileSync(path.join(out, 'control.json'), JSON.stringify({ pixelHashes: control.pixelHashes, stateHashes: control.stateHashes,
+  audio: control.audio && { frames: control.audio.frames, hash: String(control.audio.hash) } }));
 const report = {
   ticks, every, depth,
   rollbacks: rollback.rollbacks, resimulated: rollback.resimulated,
