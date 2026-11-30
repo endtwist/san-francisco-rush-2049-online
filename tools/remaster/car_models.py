@@ -3,8 +3,9 @@
 
   car_models.py --dc DISC_DIR --out PACK_DIR [--cars 1-13] [--max-hue 30]
 
-DISC_DIR is a Dreamcast Rush 2049 disc image folder (.gdi + tracks). The full paint-job set is on the
-Aug 1 2000 prototype; the v1.000 retail disc holds the same bytes for the files it has. Nothing here
+DISC_DIR is a Dreamcast Rush 2049 disc image folder (.gdi + tracks) or a folder of them; each file comes from
+the newest disc that has it. The full paint-job set is on the Aug 1 2000 prototype; the v1.000 retail disc
+holds the same bytes for the files it has. tools/remaster/build_pack.sh --dc runs this step. Nothing here
 contains disc data: everything written goes to PACK_DIR, which is never committed.
 
 Why the Dreamcast cars. The Dreamcast car files (CAR<n>.LZS, n = 1..13) hold the same objects as the N64
@@ -48,15 +49,33 @@ N64_PAINT = ['f0f0f0', 'aaaaaa', '5a5a5a', '282828', 'dd4156', 'e60000', '8c0000
              'c8b4ca', '504136']
 
 
-def read_disc(disc_dir, n):
-    """CAR<n> and its paint jobs from the disc: {'base': bytes, 1: bytes, ...} (decompressed OBJS containers)."""
-    disc = gdfs.Disc(disc_dir)
-    names = {k.split('/')[-1].split(';')[0]: k for k in disc.files}
-    out = {}
-    for key, fname in [('base', 'CAR%d.LZS' % n)] + [(k, 'CAR%dPJ%d.LZS' % (n, k)) for k in LIVERIES]:
-        if fname in names:
-            out[key] = lzs.decode(disc.get(names[fname]))
-    return out
+class DreamcastCarFiles:
+    """The car files of one Dreamcast disc folder (.gdi + tracks) or of a folder of such folders: each file comes from the newest
+    disc (IP.BIN release date) that has it, so the v1.000 retail disc comes first and the Aug 1 prototype fills in the paint jobs
+    its trimmed dump lacks (the bytes are the same where both have a file)."""
+
+    def __init__(self, root):
+        sys.path.insert(0, os.path.join(HERE, 'texpack'))
+        from sources import disc_dirs, ip_bin
+        discs = []
+        for d in disc_dirs(root):
+            disc = gdfs.Disc(d)
+            discs.append((ip_bin(disc), disc))
+        discs.sort(key=lambda x: x[0], reverse=True)
+        self.files = {}
+        for _, disc in discs:
+            for path in disc.files:
+                base = path.split('/')[-1].split(';')[0]
+                self.files.setdefault(base, (disc, path))
+
+    def car(self, n):
+        """CAR<n> and its paint jobs: {'base': bytes, 1: bytes, ...} (decompressed OBJS containers)."""
+        out = {}
+        for key, fname in [('base', 'CAR%d.LZS' % n)] + [(k, 'CAR%dPJ%d.LZS' % (n, k)) for k in LIVERIES]:
+            if fname in self.files:
+                disc, path = self.files[fname]
+                out[key] = lzs.decode(disc.get(path))
+        return out
 
 
 def decode_textures(container):
@@ -179,7 +198,7 @@ def hsv(rgb):
 def colour_distance(paint_rgb, livery_rgb):
     """Hue distance in degrees between a paint and a livery, or None when the livery cannot stand for the paint.
 
-    The Dreamcast liveries are vivid, so a chromatic paint takes one only when it is vivid too (saturation >= 0.6 and value >= 0.5:
+    The Dreamcast liveries are vivid, so a chromatic paint takes one only when it is vivid too (saturation >= 0.52 and value >= 0.5:
     the dark, dull and pastel N64 paints read as another colour next to them, by eye in the review sheets). A grey paint takes a grey
     livery of about the same brightness (value within 0.25: white is not chrome-black)."""
     ph, ps, pv = hsv(paint_rgb)
@@ -187,7 +206,7 @@ def colour_distance(paint_rgb, livery_rgb):
     paint_grey, livery_grey = ps < 0.25 or pv < 0.12, ls < 0.25 or lv < 0.12
     if paint_grey or livery_grey:
         return 0.0 if paint_grey and livery_grey and abs(pv - lv) <= 0.25 else None
-    if ps < 0.6 or pv < 0.5:
+    if ps < 0.52 or pv < 0.5:
         return None
     d = abs(ph - lh) * 360.0
     return min(d, 360.0 - d)
@@ -274,7 +293,7 @@ def parse_cars(spec):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--dc', required=True, help='Dreamcast disc folder (.gdi + tracks)')
+    ap.add_argument('--dc', required=True, help='Dreamcast disc folder (.gdi + tracks), or a folder of them')
     ap.add_argument('--out', required=True, help='pack folder; models/ is written in it')
     ap.add_argument('--cars', default='1-13', help='Dreamcast car numbers (1-13 = N64 cars 0-12)')
     ap.add_argument('--max-hue', type=float, default=30.0, help='largest hue distance (degrees) of a paint to its livery')
@@ -285,8 +304,9 @@ def main():
         if re.match(r'CAR\d+(FRAME1|HOOD|SHEEN)@paint\d+\.glb$', old):
             os.remove(os.path.join(models_dir, old))
     reports = []
+    files = DreamcastCarFiles(args.dc)
     for n in parse_cars(args.cars):
-        containers = read_disc(args.dc, n)
+        containers = files.car(n)
         if 'base' not in containers:
             print('CAR%d: not on this disc' % n)
             continue

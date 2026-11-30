@@ -18,6 +18,9 @@
 #             OUT/textures/aliases.json for the N64 mip tiles (texpack.py build), and the coverage table and review
 #             sheets in WORK (texpack.py survey / review)
 #
+#   models    tools/remaster/car_models.py (--dc only): the Dreamcast car bodies, one per N64 paint colour they match,
+#             OUT/models/CAR<n>{FRAME1,HOOD,SHEEN}@paint<k>.glb + OUT/models/textures/, and OUT/models/car_liveries.json
+#
 # Use: RUSH_PACK=OUT (Mac app, Windows app), or the user default `defaults write Rush2049 Pack OUT` (Mac);
 # the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
 #
@@ -61,5 +64,9 @@ echo "[pack] textures: match (cached per venue in $WORK/match; --rematch to redo
 "$PY3" "$HERE/texpack/texpack.py" build --work "$WORK" --out "$OUT"
 "$PY3" "$HERE/texpack/texpack.py" survey --work "$WORK" >/dev/null
 "$PY3" "$HERE/texpack/texpack.py" review --work "$WORK" >/dev/null
+if [ -n "$DC" ]; then
+  echo "[pack] models: Dreamcast car bodies per N64 paint -> $OUT/models"
+  "$PY3" "$HERE/car_models.py" --dc "$DC" --out "$OUT"
+fi
 echo "[pack] done: $OUT (coverage: $WORK/survey.md, review sheets: $WORK/review)"
 echo "[pack] use it: RUSH_PACK=\"$OUT\" (or: defaults write Rush2049 Pack \"$OUT\")"
