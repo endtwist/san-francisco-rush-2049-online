@@ -26,33 +26,58 @@ review frames the extra length shows as the front of the car, with no gap or ove
 - Each object call records TLUT entries 32, 64 and 96 at the call (`RdlObjCall.paint_color[3]`). For a body, these are the primary,
   second and third paint colours `car_paint_palette_build` wrote. `gcb_paint_index` turns each into an N64 paint index (0..31,
   `paint_colors_rgba5551`).
-- RHLEModels looks up `<OBJ>[_LOD<n>]@paint<k>-<s>-<t>.glb`, then `@paint<k>`, then the unpainted files, in `<pack>/models` and then
-  `Resources/models`. The SHEEN shell takes the paint of the body call before it. With no file, the game's own geometry is
-  drawn.
-- The pack's `CAR<n>SHEEN@paint<k>.glb` is empty: the N64 environment-map shell has the N64 body's shape, so it is not drawn over
+- RHLEModels looks up `<OBJ>[_LOD<n>]@paint<k>-<s>-<t>.glb`, then `@paint<k>`, then the repaintable `<OBJ>[_LOD<n>]@paint.glb`, then
+  the unpainted files, in `<pack>/models` and then `Resources/models`. The SHEEN shell takes the paint of the body call before it.
+  With no file, the game's own geometry is drawn. The pack holds only `@paint` files.
+- A repaintable model's materials name a paint map (`extras.rhle_paint`). The texture drawn is
+  `fixed.rgb + w1 C1 + w2 C2 + w3 C3` (clamped, fixed alpha), where `fixed` is the base colour texture, w1..w3 the paint map's red,
+  green and blue, and C1..C3 the call's TLUT entries 32, 64 and 96 (the RGBA5551 colours `car_paint_palette_build` wrote, each 5-bit
+  field / 31). It is built on the CPU the first time a colour triple is drawn, then kept: one model per car and triple, so a 16-car
+  race builds at most 16. Recolouring at load was chosen over pre-baking: 32 x 32 x 32 triples per car would be about 400,000
+  textures, and a shader path would need the paint maps bound beside every car draw.
+- The pack's `CAR<n>SHEEN@paint.glb` is empty: the N64 environment-map shell has the N64 body's shape, so it is not drawn over
   the Dreamcast body. HOOD is written too, although the N64 draws no hood in a race view.
 
-## Paint to livery
+## Paint maps (`tools/remaster/car_paint.py`)
 
-For each N64 paint colour k, `car_models.py` picks the livery whose paint texels have the nearest hue, within 30 degrees, subject
-to these rules (`colour_distance`):
+How the N64 paints: a body texture is 8-bit indices into the car palette. Entries 32..63, 64..95 and 96..126 are the primary, second
+and third paint: the colour itself (entries 32 and 33), then `rgba5551_lerp(8 j, colour, black)` = colour x (255 - 8 j) / 256. Other
+entries (the grey ramp 1..31, 127 up) are fixed. So an N64 paint texel is the paint colour times a shade <= 1, times the vertex
+colour (the car material is unlit).
 
-- a chromatic paint needs saturation >= 0.52 and value >= 0.5;
-- a grey paint takes only a grey livery (saturation < 0.5) within 0.25 of its brightness;
-- `REVIEWED_MISMATCH` lists the liveries that paint only trim;
-- the second and third colours (stripes, trim, visible on every car) must be among the N64 paints that the livery's own texels read
-  as (`livery_paint_set`: at least 8% of the painted texels). So a body is written only for the triples (k, s, t) where the whole
-  car reads as the same paint job.
+For each Dreamcast car (`CarPaint`):
 
-Every other paint keeps the N64 body. `<pack>/models/car_liveries.json` holds the chosen livery and hue distance per car and paint.
+1. Design, per texture. The liveries are grouped by the art of each texture (`design_family`): a recolour keeps the art's edges
+   where they are, so two liveries are of one design when their edge maps overlap by 60% (Jaccard) or more. Of the groups, the
+   one whose changing texels best agree with where the N64 paints its primary colour is used (`CarPaint._design`), the larger on
+   a tie. So paint jobs with new art (flames, checks, numbers) are used only where their art is the N64's: MAGNUM's rear panel
+   comes from its default livery (a plain panel with red fins, like the N64's) and not from the paint jobs' lavender light bar.
+2. Primary weight. Over that group each texel is fitted as `texel = a x livery paint colour + fixed` (`fit_paint`, least squares
+   over the liveries). Texels that do not change across the group have `a = 0`. The fit keeps the Dreamcast's shading and its
+   antialiased edges. Mean residual on CAR2: 0.007 of full scale.
+3. N64 labels. Each Dreamcast texel's point on the body (its triangle, by barycentric position in UV) takes the palette index of the
+   nearest N64 texel on the N64 body (`tools/content/meshes/car_NN_mesh.json`, with the 8-bit indices of the N64 resource's own
+   textures), preferring N64 faces that point the same way.
+4. Regions. Each Dreamcast texture is split into regions of one colour (`regions`); the changing and the unchanging texels of a
+   region are decided apart, each with the N64 labels under it (at least 24 covered texels):
+   - a region that changes across the liveries is primary, unless 60% or more of it is the N64's second or third (then that slot);
+   - an unchanging region that the N64 paints (70% or more of one slot) takes that slot, with its luminance as the weight: the
+     Dreamcast's white stripes become the N64's second colour;
+   - an unchanging region the N64 paints in several slots (together 50% or more; a band and its lines drawn on a panel the
+     Dreamcast keeps plain) takes the N64's slots texel by texel;
+   - an unchanging region over N64 fixed texels whose colour differs from the N64's (`fixed_to_n64`: mean CIELAB distance or mean
+     chroma difference over 10) takes the N64's a*, b*, keeping its lightness detail. Its lightness moves to the N64's too, except
+     over dark N64 surfaces (L* < 25: the N64's black glass, drawn under the SHEEN shell that the Dreamcast body does not have).
+     This is what makes the Dreamcast's blue windshields dark grey.
+5. Brightness. For each slot, over the surface where both the Dreamcast region and the N64 paint that slot, the median of
+   (weight x Dreamcast vertex shade) is scaled to the median of (N64 ramp shade x N64 vertex shade), clamped to 0.25..2. A slot with
+   under 400 texels takes the slot's other weight source, else the primary fit. `car_paint.json` lists the scales per car.
 
-The thresholds come from a live review of every car and paint: `RUSH_DEV_PAINT_CYCLE=1100:20` repaints car 0 through the 32
-colours (a dev run that changes game state), and two runs at the same fields, one N64 and one with the pack, give side-by-side
-crops. Two limits of the review:
+## Review
 
-- A Dreamcast livery's stripes have fixed colours, so a paint job whose stripes are another colour (MAGNUM's green stripe against
-  the livery's white) keeps the N64 body.
-- Dark, dull and pastel N64 paints keep the N64 body.
+`RUSH_DEV_PAINT_CYCLE=1100:20` repaints car 0 through the 32 primary colours (a dev run that changes game state;
+`RUSH_DEV_PAINT_TRIM=1100:s:t` also sets the second and third colours). Two runs at the same fields, one N64 and one with the pack
+(`RUSH_UNLOCK_ALL=1` for the locked cars), give side-by-side crops of every car and paint.
 
 ## Not covered
 

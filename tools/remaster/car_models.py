@@ -242,6 +242,7 @@ def build_car(n, containers, models_dir):
         summary[name] = counts
     return dict(car=n, n64_car_index=n - 1, triangles={p: len(t) for p, t in meshes.items()},
                 texels=sum(r.shape[0] * r.shape[1] for r, _ in textures.values()), design=paint.family,
+                main_design=max(paint.family.values(), key=lambda g: sum(paint.family[k] == g for k in paint.family)),
                 calibration=paint.calibration, textures=summary)
 
 
@@ -272,7 +273,7 @@ def main():
             print('CAR%d: not on this disc' % n)
             continue
         r = build_car(n, containers, models_dir)
-        print('CAR%d: body %d triangles, %d texels, design %s, brightness %s' % (n, r['triangles']['FRAME1'], r['texels'], '+'.join(r['design']),
+        print('CAR%d: body %d triangles, %d texels, design %s, brightness %s' % (n, r['triangles']['FRAME1'], r['texels'], '+'.join(r['main_design']),
               ', '.join('%s x%.2f' % (k, v['scale']) for k, v in r['calibration'].items() if v['texels'])))
         reports.append(r)
     with open(os.path.join(models_dir, 'car_paint.json'), 'w') as f:

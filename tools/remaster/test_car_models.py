@@ -59,6 +59,17 @@ class PaintMaps(unittest.TestCase):
         self.assertEqual(len(np.unique(labels)), 2)
         self.assertNotEqual(labels[0, 0], labels[0, 7])
 
+    def test_designs_group_recolours_not_new_art(self):
+        def livery(colour, art):
+            img = np.zeros((16, 16, 4), np.uint8); img[..., 3] = 255
+            img[:, :8, :3] = colour                       # the paint
+            img[:, 8:, :3] = 230                          # white detail
+            if art:
+                img[4:12, 2:6, :3] = 10                   # a decal only one paint job has
+            return {'T': img}
+        liveries = {'base': livery([230, 200, 0], False), 'PJ1': livery([20, 20, 230], False), 'PJ2': livery([230, 0, 0], True)}
+        self.assertEqual(car_paint.design_family(liveries, 'T'), [['base', 'PJ1'], ['PJ2']])
+
     def test_n64_paint_table(self):
         self.assertEqual(len(car_models.N64_PAINT), 32)
         self.assertEqual(car_models.N64_PAINT[5], 'e60000')

@@ -139,36 +139,35 @@ class N64Body:
 
 # ------------------------------------------------------------------ the Dreamcast liveries
 
-def design_family(liveries, texture_names):
-    """The largest group of liveries that share one design: two liveries are of one design when the texels where they differ are
-    the same texels for every pair in the group (the painted ones). `liveries` = {key: {texture: rgba}}; returns the keys, the default
-    ('base') first when it is in the group."""
+def edge_map(rgb, threshold=0.08):
+    """Where a texture has an edge: the brightness steps to the next texel right or down by more than `threshold` (0..1)."""
+    v = rgb.astype(np.float64).max(2) / 255.0
+    e = np.zeros(v.shape, bool)
+    e[:, :-1] |= np.abs(v[:, 1:] - v[:, :-1]) > threshold
+    e[:-1, :] |= np.abs(v[1:, :] - v[:-1, :]) > threshold
+    return e
+
+
+def design_family(liveries, name, same=0.6):
+    """The groups of liveries that share one design of texture `name`. A recolour keeps the art's edges where they are (the paint
+    changes brightness, not shape), so two liveries are of one design when their edge maps overlap by `same` (Jaccard) or more;
+    every two members of a group are. `liveries` = {key: {texture: rgba}}; returns the groups (lists of keys, 'base' first when in
+    one), largest first."""
     keys = list(liveries)
-    def stack(key):
-        return np.concatenate([liveries[key][n][..., :3].reshape(-1, 3).astype(np.int16) for n in texture_names])
-    pix = {k: stack(k) for k in keys}
-    differ = {}
-    for i, a in enumerate(keys):
-        for b in keys[i + 1:]:
-            d = np.abs(pix[a] - pix[b]).max(1) > 40
-            differ[a, b] = differ[b, a] = d
-    def same_design(a, b, c):
-        da, db = differ[a, b], differ[a, c]
-        union = (da | db).sum()
-        return union == 0 or (da & db).sum() / union > 0.8
-    best = [keys[0]]
-    for a in keys:
-        group = [a]
-        for b in keys:
-            if b != a and all(same_design(a, b, c) for c in group[1:]) and (len(group) == 1 or differ[a, b].sum() > 0):
-                if all(differ[b, c].sum() == 0 or same_design(b, c, a) for c in group[1:]):
-                    group.append(b)
-        if len(group) > len(best) or (len(group) == len(best) and 'base' in group and 'base' not in best):
-            best = group
-    if 'base' in best:
-        best.remove('base')
-        best.insert(0, 'base')
-    return best
+    edges = {k: edge_map(liveries[k][name][..., :3]) for k in keys}
+    def alike(a, b):
+        union = (edges[a] | edges[b]).sum()
+        return union == 0 or (edges[a] & edges[b]).sum() / union >= same
+    groups, left = [], list(keys)
+    while left:
+        group = [left.pop(0)]
+        for k in list(left):
+            if all(alike(k, g) for g in group):
+                group.append(k)
+                left.remove(k)
+        groups.append(group)
+    groups.sort(key=lambda g: (-len(g), 'base' not in g))
+    return groups
 
 
 def fit_paint(stacks):
@@ -330,23 +329,17 @@ class CarPaint:
 
     MISMATCH = 10.0          # CIELAB distance (fixed_to_n64) at which a fixed Dreamcast region takes the N64's colour
     MIN_VOTES = 24           # covered texels a region needs before its N64 vote counts
+    REGION_VOTE = 0.7        # share of one paint slot under an unchanging region for the whole region to take it
     MIN_CALIBRATION = 400    # texels a slot needs before its brightness is measured
 
     def __init__(self, liveries, texture_order, triangles, body):
         self.names = [n for n in texture_order if n in liveries['base']]
-        self.family = design_family(liveries, self.names)
-        stacks = np.stack([np.concatenate([liveries[k][n][..., :3].reshape(-1, 3) for n in self.names]) for k in self.family])
-        a, fixed, varying, self.paint_colours = fit_paint(stacks.astype(np.float64) / 255.0)
+        self.family = {}                                 # texture -> the liveries whose design it uses
         proj = Projection(body)
         self.maps, self.report = {}, {}
         raw = {}                                         # name -> per-texel arrays before the brightness calibration
-        offset = 0
         for name in self.names:
-            ref = liveries[self.family[0]][name]
-            h, w = ref.shape[:2]
-            sl = slice(offset, offset + h * w)
-            offset += h * w
-            rgb = ref[..., :3].reshape(-1, 3).astype(np.float64)
+            h, w = liveries['base'][name].shape[:2]
             slot_n64 = np.full(h * w, -1)
             n64_rgb = np.zeros((h * w, 3))
             cov, pts, nrm, dc_vertex = texel_points(triangles, texture_order.index(name), w, h)
@@ -358,35 +351,50 @@ class CarPaint:
                 n64_bright[cov] = np.array([palette_shade(i) for i in idx]) * n64_vertex
                 slot_n64[cov] = [palette_slot(i) for i in idx]
                 n64_rgb[cov] = body.palette[idx]
+            self.family[name], a, fixed, varying = self._design(liveries, name, slot_n64)
+            ref = liveries[self.family[name][0]][name]
+            rgb = ref[..., :3].reshape(-1, 3).astype(np.float64)
             region_of = regions(ref[..., :3]).reshape(-1)
             slot = np.zeros(h * w, int)                  # the decided slot per texel
             source = np.zeros(h * w, int)                # 1 = fitted weight, 2 = luminance weight, 3 = baked N64 colour
             bake = np.zeros((h * w, 3))
             decisions = []
+            # a region's texels that change across the liveries and those that do not are decided apart: a region can hold both
+            # (a soft edge between paint and black joins them)
             for r in np.unique(region_of):
-                m = region_of == r
-                var = varying[sl][m].mean() > 0.5
-                votes = slot_n64[m]
-                votes = votes[votes >= 0]
-                frac = np.bincount(votes, minlength=4) / max(len(votes), 1)
-                enough = len(votes) >= self.MIN_VOTES
-                if var:
-                    other = int(np.argmax(frac[2:]) + 2)
-                    if enough and frac[other] >= 0.6:
-                        slot[m], source[m] = other, 2
-                    else:
-                        slot[m], source[m] = SLOT_PRIMARY, 1
-                elif enough and frac.argmax() != SLOT_FIXED and frac.max() >= 0.5:
-                    slot[m], source[m] = int(frac.argmax()), 2
-                elif enough:
-                    covered = m & (slot_n64 == SLOT_FIXED)
-                    if covered.sum() >= self.MIN_VOTES:
-                        recoloured = fixed_to_n64(rgb[m], rgb[covered], n64_rgb[covered], self.MISMATCH)
-                        if recoloured is not None:
-                            source[m], bake[m] = 3, recoloured
-                decisions.append(dict(region=int(r), texels=int(m.sum()), varying=bool(var), votes=[round(float(f), 2) for f in frac],
-                                      slot=SLOT_NAMES[slot[m][0]], baked=bool(source[m][0] == 3)))
-            raw[name] = dict(h=h, w=w, rgb=rgb, alpha=ref[..., 3].reshape(-1), a=a[sl], fixed=fixed[sl] * 255.0,
+                for var in (True, False):
+                    m = (region_of == r) & (varying == var)
+                    if not m.any():
+                        continue
+                    votes = slot_n64[m]
+                    votes = votes[votes >= 0]
+                    frac = np.bincount(votes, minlength=4) / max(len(votes), 1)
+                    enough = len(votes) >= self.MIN_VOTES
+                    if var:
+                        other = int(np.argmax(frac[2:]) + 2)
+                        if enough and frac[other] >= 0.6:
+                            slot[m], source[m] = other, 2
+                        else:
+                            slot[m], source[m] = SLOT_PRIMARY, 1
+                    elif enough and frac[1:].max() >= self.REGION_VOTE:
+                        slot[m], source[m] = int(np.argmax(frac[1:]) + 1), 2
+                    elif enough and frac[1:].sum() >= 0.5:
+                        # the N64 paints this surface in several slots the Dreamcast drew as one region (a band and its lines on
+                        # a plain panel): each texel takes the slot of the N64 texel under it, the uncovered ones the commonest
+                        own = slot_n64[m].copy()
+                        own[own < 0] = int(np.argmax(frac[1:]) + 1)
+                        painted_here = own != SLOT_FIXED
+                        idx_m = np.nonzero(m)[0]
+                        slot[idx_m[painted_here]], source[idx_m[painted_here]] = own[painted_here], 2
+                    elif enough:
+                        covered = m & (slot_n64 == SLOT_FIXED)
+                        if covered.sum() >= self.MIN_VOTES:
+                            recoloured = fixed_to_n64(rgb[m], rgb[covered], n64_rgb[covered], self.MISMATCH)
+                            if recoloured is not None:
+                                source[m], bake[m] = 3, recoloured
+                    decisions.append(dict(region=int(r), texels=int(m.sum()), varying=var, votes=[round(float(f), 2) for f in frac],
+                                          slot=SLOT_NAMES[slot[m][0]], baked=bool(source[m][0] == 3)))
+            raw[name] = dict(h=h, w=w, rgb=rgb, alpha=ref[..., 3].reshape(-1), a=a, fixed=fixed * 255.0,
                              slot=slot, source=source, bake=bake, slot_n64=slot_n64, n64_bright=n64_bright, dc_vertex=dc_vertex_all)
             self.report[name] = decisions
         # brightness: over the surface both paint in a slot, the median of (weight x Dreamcast vertex shade) is made the median of
@@ -429,6 +437,21 @@ class CarPaint:
             self.maps[name] = (np.dstack([np.clip(fixed_rgb, 0, 255).reshape(t['h'], t['w'], 3),
                                           t['alpha'].reshape(t['h'], t['w'])]).astype(np.uint8),
                                (weights.reshape(t['h'], t['w'], 3) * 255 + 0.5).astype(np.uint8))
+
+    @staticmethod
+    def _design(liveries, name, slot_n64):
+        """The design a texture is recoloured from: of the groups of liveries that share its art (design_family), the one whose
+        changing texels best agree with where the N64 paints its primary colour (covered texels), the larger group on a tie.
+        A group of one design in one colour changes nowhere; its paint comes from the N64 labels alone."""
+        covered = slot_n64 >= 0
+        best = None
+        for group in design_family(liveries, name):
+            stacks = np.stack([liveries[k][name][..., :3].reshape(-1, 3) for k in group]).astype(np.float64) / 255.0
+            a, fixed, varying, _ = fit_paint(stacks)
+            agree = float(((varying == (slot_n64 == SLOT_PRIMARY))[covered]).mean()) if covered.any() else 0.0
+            if best is None or agree > best[0] + 0.05:
+                best = (agree, group, a, fixed, varying)
+        return best[1:]
 
     @staticmethod
     def _weight(t, source):
