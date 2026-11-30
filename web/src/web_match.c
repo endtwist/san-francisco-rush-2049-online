@@ -524,3 +524,13 @@ EMSCRIPTEN_KEEPALIVE void web_ghost_set(int active, unsigned pose)
 
 /* the models the ghost car's walks drew so far (a test checks that a ghost was drawn) */
 EMSCRIPTEN_KEEPALIVE int web_ghost_models_drawn(void) { return ghost_car_models_drawn(); }
+
+/* where the game is, as i32 at out: [0] the game state word (gcb_game_state: the race states 0x00040000 .. 0x02000000, the front end
+ * below them), [1] the post-race screen's mode (results_screen_mode: 3 the high-score entry, 5 the top-5 table). A board run from the
+ * game's menus plays on through the post-race screens after its log ends (web/online/src/browser/solo-session.ts) */
+EMSCRIPTEN_KEEPALIVE void web_solo_phase(unsigned out)
+{
+    int32_t *o = (int32_t *)(uintptr_t)out;
+    o[0] = (int32_t)gcb_game_state();
+    o[1] = (int32_t)results_screen_mode;
+}

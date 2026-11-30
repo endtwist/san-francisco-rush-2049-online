@@ -156,6 +156,7 @@ build_app() {
   echo "[web] app: link -> build/rush2049.{js,wasm}"
   local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
   EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending"
+  EXPORTS="$EXPORTS,_web_records_publish,_web_records_take_action,_web_records_record_size,_web_records_where"
   EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_game_state,_web_instance_release,_web_capture_next,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
   # MODULARIZE: one page runs two instances of the app (the ONLINE screens, then the match: web/online/src/browser/online-page.ts),
   # each with its own memory, canvas and file system; the resources bundle's loader runs inside each (--pre-js).
@@ -190,7 +191,7 @@ ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_online_rec
 # desync diagnosis: the live hash, what the hash leaves out, what a byte of the state is (web_match.c)
 ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes,_web_describe_address,_web_view_car_state"
 # leaderboard runs: the solo start, its result, the car's pose and the ghost car (web_match.c "leaderboard runs")
-ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_begin_solo,_web_solo_result,_web_car_pose,_web_ghost_set,_web_ghost_models_drawn"
+ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_begin_solo,_web_solo_result,_web_car_pose,_web_ghost_set,_web_ghost_models_drawn,_web_solo_phase"
 
 # the online page (web/online/src/browser): TypeScript bundled for the browser with web/online's esbuild -> build/online-page.js
 build_page() {

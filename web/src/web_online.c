@@ -42,3 +42,27 @@ EMSCRIPTEN_KEEPALIVE int web_online_create_laps(void)
     online_screens_create_settings(&settings);
     return settings.laps;
 }
+
+/* ---- the online records (gcb_records.h; web/online/src/records-host.ts) ----
+ * The records screens' host is the page: it publishes RecordsStates (records-layout.ts, byte for byte) and takes the screens'
+ * RecordsActions. The screens' instance and a board run's match instance both have one (the match instance's post-race table shows
+ * the run's posting). */
+EMSCRIPTEN_KEEPALIVE void web_records_publish(unsigned state) { gcb_records_publish((const RecordsState *)(uintptr_t)state); }
+
+/* the oldest action the records screens posted into the RecordsAction at out: 1, or 0 when none is waiting */
+EMSCRIPTEN_KEEPALIVE int web_records_take_action(unsigned out) { return gcb_records_take_action((RecordsAction *)(uintptr_t)out); }
+
+/* the sizes of RecordsState (0), RecordsAction (1), RecordsEntry (2), RecordsPost (3); -1 for another */
+EMSCRIPTEN_KEEPALIVE int web_records_record_size(int which)
+{
+    switch (which) {
+    case 0: return (int)sizeof(RecordsState);
+    case 1: return (int)sizeof(RecordsAction);
+    case 2: return (int)sizeof(RecordsEntry);
+    case 3: return (int)sizeof(RecordsPost);
+    default: return -1;
+    }
+}
+
+/* where the records screens' online view is (records_link.h records_online_where) */
+EMSCRIPTEN_KEEPALIVE int web_records_where(void) { return records_online_where(); }

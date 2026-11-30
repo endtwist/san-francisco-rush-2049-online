@@ -32,3 +32,4 @@ Module['_gcb_web_solo_result'] = (out) => Module['_web_solo_result'](out >>> 0);
 Module['_gcb_web_car_pose'] = (out) => Module['_web_car_pose'](out >>> 0);
 Module['_gcb_web_ghost_set'] = (active, pose) => Module['_web_ghost_set'](active, pose >>> 0);
 Module['_gcb_web_ghost_models_drawn'] = () => Module['_web_ghost_models_drawn']();
+Module['_gcb_web_solo_phase'] = (out) => Module['_web_solo_phase'](out >>> 0);
