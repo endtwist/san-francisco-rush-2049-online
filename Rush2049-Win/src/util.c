@@ -111,10 +111,11 @@ const char *remaster_pack_dir(void)
     normalize(dir);
     size_t L = strlen(dir);
     while (L > 1 && dir[L - 1] == '/') dir[--L] = 0;
-    char t[1100];
+    char t[1100], m[1100];
     snprintf(t, sizeof t, "%s/textures", dir);
-    if (!is_dir(t)) {
-        if (!quiet) fprintf(stderr, "[texture pack] %s has no textures/ folder; not used\n", dir);
+    snprintf(m, sizeof m, "%s/models", dir);
+    if (!is_dir(t) && !is_dir(m)) {
+        if (!quiet) fprintf(stderr, "[texture pack] %s has no textures/ or models/ folder; not used\n", dir);
         return NULL;
     }
     return dir;

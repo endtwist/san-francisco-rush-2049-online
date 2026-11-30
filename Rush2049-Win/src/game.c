@@ -407,6 +407,46 @@ void game_latch(void)
     if (h) hle_latch(h);
 }
 
+/* Review runs of the car models (the Mac app's Game.swift devPaintCycle / devCamera). They write game state: RUSH_SHOT runs only,
+ * never play (online matches start their instances with no settings in the environment).
+ *   RUSH_DEV_PAINT_CYCLE=<first field>:<fields per paint>  from that field of the race, car 0 takes N64 paint colour 0, 1, ... 31
+ *   RUSH_DEV_PAINT_TRIM=<field>:<second>:<third>           car 0's second and third paint colours (with the cycle: for every primary)
+ *   RUSH_DEV_CAMERA=<field>:<view>                         from that field, the player's camera view (5: the finish camera's orbit) */
+static struct { int read, cycleStart, cycleEvery, trimField, second, third, trimApplied, shown, cameraField, cameraView, cameraApplied; } g_dev;
+
+static void dev_review(int field)
+{
+    if (!g_dev.read) {
+        g_dev.read = 1;
+        g_dev.cycleStart = g_dev.trimField = g_dev.cameraField = -1;
+        g_dev.second = g_dev.third = -1;
+        g_dev.shown = -1;
+        const char *e;
+        int a, b, c;
+        if ((e = env("RUSH_DEV_PAINT_CYCLE")) && sscanf(e, "%d:%d", &a, &b) == 2 && b > 0) { g_dev.cycleStart = a; g_dev.cycleEvery = b; }
+        if ((e = env("RUSH_DEV_PAINT_TRIM")) && sscanf(e, "%d:%d:%d", &a, &b, &c) == 3) { g_dev.trimField = a; g_dev.second = b; g_dev.third = c; }
+        if ((e = env("RUSH_DEV_CAMERA")) && sscanf(e, "%d:%d", &a, &b) == 2) { g_dev.cameraField = a; g_dev.cameraView = b; }
+    }
+    uint32_t gs = gcb_game_state();
+    if (g_dev.cycleStart < 0 && g_dev.trimField >= 0 && !g_dev.trimApplied && field >= g_dev.trimField && gs == 0x00400000u) {
+        g_dev.trimApplied = 1;
+        gcb_dev_paint(0, -1, g_dev.second, g_dev.third);
+    }
+    if (g_dev.cycleStart >= 0 && field >= g_dev.cycleStart && gs == 0x00400000u) {   /* racing: the car palettes exist */
+        int k = (field - g_dev.cycleStart) / g_dev.cycleEvery % 32;
+        if (k != g_dev.shown) {
+            g_dev.shown = k;
+            gcb_dev_paint(0, k, g_dev.second, g_dev.third);
+            fprintf(stderr, "[paint] field %d: car 0 paint %d (state %08x)\n", field, k, (unsigned)gs);
+        }
+    }
+    if (g_dev.cameraField >= 0 && !g_dev.cameraApplied && field >= g_dev.cameraField && (gs & 0x00600000u) != 0) {
+        g_dev.cameraApplied = 1;
+        gcb_dev_camera_view(g_dev.cameraView);
+        fprintf(stderr, "[camera] field %d: view %d\n", field, g_dev.cameraView);
+    }
+}
+
 /* Boot path: one VI field per 1/60 s tick (wall time; fixed step = 1 per frame). */
 static void update_boot(const Uint8 *held)
 {
@@ -447,6 +487,7 @@ static void update_boot(const Uint8 *held)
             HleView *h = hle_view();
             if (h) hle_latch(h);
         }
+        if (G.quickStart) dev_review(f);
         gcb_boot_tick();
         rumble_update();     /* Rumble Pak motor -> controller rumble */
         if (G.quickStart && !G.lapsApplied && gcb_game_state() == 0x00200000u) {

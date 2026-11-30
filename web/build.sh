@@ -136,13 +136,13 @@ build_app() {
   local CFLAGS_GCB="-O2 -std=gnu11 -ffp-contract=off -fwrapv -fno-strict-aliasing -w -I$GC -I$GC/core -I$GC_RT -I$MAC/GameCoreBridge/include"
   local CFLAGS_APP="-O2 -std=gnu11 -Wall -Wno-unused-function -sUSE_SDL=2 -I$MAC/GameCoreBridge/include -I$WIN -I$GC"
   echo "[web] app: bridge + host"
-  for f in gcb gcb_match gcb_online_match gcb_online_handoff; do   # the bridge, its online match calls and the screens' hand-over
+  for f in gcb gcb_match gcb_online_match gcb_online_handoff gcb_dev_camera; do   # the bridge, its online match calls, the screens' hand-over, review runs' camera
     $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/$f.c" -o "$OBJ/$f.o"
   done
   $CC -O2 -std=gnu11 -I$GC $PROGRAM_HEAP_FLAGS -c "$PROGRAM_HEAP" -o "$OBJ/program_heap.o"
   # the Windows host's renderer and game session, compiled in place (as Windows compiles gcb.c from the Mac tree); web/src: the rest
   local f
-  for f in "$WIN"/gl.c "$WIN"/hle.c "$WIN"/hle_frame.c "$WIN"/hle_render.c "$WIN"/hle_shaders.c "$WIN"/hle_tex.c "$WIN"/hle_mip.c "$WIN"/overlay.c "$WIN"/util.c "$WIN"/game.c \
+  for f in "$WIN"/gl.c "$WIN"/hle.c "$WIN"/hle_frame.c "$WIN"/hle_render.c "$WIN"/hle_shaders.c "$WIN"/hle_tex.c "$WIN"/hle_mip.c "$WIN"/hle_glb.c "$WIN"/hle_models.c "$WIN"/hle_smooth.c "$WIN"/overlay.c "$WIN"/util.c "$WIN"/game.c \
            "$GC"/native/fiber_emscripten.c "$WEB"/src/*.c; do
     case "$f" in */web_match.c) continue;; esac
     $CC $CFLAGS_APP -c "$f" -o "$OBJ/$(basename "${f%.c}").o"
@@ -164,10 +164,11 @@ build_app() {
     done
     emar rcs "$ZB/libz.a" "$ZB"/obj/*.o
   fi
-  echo "[web] app: resources bundle (Rush2049-Mac/Resources: data, textures, ui) -> build/rush2049.data"
+  echo "[web] app: resources bundle (Rush2049-Mac/Resources: data, textures, ui, models) -> build/rush2049.data"
   local RES="$ROOT/Rush2049-Mac/Resources"
   python3 "$EMSDK/upstream/emscripten/tools/file_packager.py" "$OUT/rush2049.data" --use-preload-cache --no-node \
     --preload "$RES/data@/res/data" --preload "$RES/textures@/res/textures" --preload "$RES/ui@/res/ui" \
+    --preload "$RES/models@/res/models" \
     --js-output="$OUT/rush2049.data.js" >/dev/null
   echo "[web] app: link -> build/rush2049.{js,wasm}"
   local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
