@@ -113,7 +113,8 @@ For each Dreamcast car (`CarPaint`):
 (`RUSH_UNLOCK_ALL=1` for the locked cars), give side-by-side crops of every car and paint.
 
 Cars 6-12 are locked: the quick start opens them through the CHEATS menu and races from about field 2300, so their review runs start
-the cycle at 2500 (`RUSH_UNLOCK_ALL=1` reorders the car list under the quick start's presses: it raced other cars).
+the cycle at 2500 (`RUSH_UNLOCK_ALL=1` reorders the car list under the quick start's presses: it raced other cars). PANTHER (car 12)
+races later still: its cycle starts at 2800, or the first eight paints fall before the race.
 
 Result (every car, every primary, with its own trim and with second/third = yellow/magenta): all 13 cars read as the N64's paint
 jobs in more detail. MAGNUM, VENOM, CRUSHER, EURO LX and PANTHER do so with their `PAINT_FIXES`; the differences left are listed
