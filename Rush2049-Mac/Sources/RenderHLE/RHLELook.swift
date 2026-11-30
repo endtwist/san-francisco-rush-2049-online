@@ -144,7 +144,7 @@ public final class RHLELook {
     private var lastSpeed: Float = 0
     private var boostHold: Double = 0
     private var frameNumber = 0
-    private var sceneCache: (frame: RHLEFrame, scene: [Bool], hidden: Set<Int>, cars: Set<Int>)?
+    private var sceneCache: (frame: RHLEFrame, scene: [Bool], hidden: Set<Int>, cars: Set<Int>, views: Int)?
     private var previousRing: [MTLBuffer] = []
     private var previousRingIndex = 0
     private var compositeState: (pipeline: MTLRenderPipelineState, depth: MTLDepthStencilState, samples: Int)?
@@ -162,8 +162,11 @@ public final class RHLELook {
     /// Which draws are the 3D view (not the HUD): the 3D draws that are not HUD icons, and anything drawn before the first of them (the
     /// clear, the backdrop). Which calls are cars (shadow casters; kept sharp by the motion blur). Which draws are the game's own car
     /// shadow (RHLELook.isGameCarShadow).
-    func analyse(_ f: RHLEFrame) -> (scene: [Bool], hidden: Set<Int>, cars: Set<Int>) {
-        if let c = sceneCache, c.frame === f { return (c.scene, c.hidden, c.cars) }
+    /// `views`: how many 3D views the frame has (split screen: the views' scissors). The effects that need the camera's projection
+    /// (shadows, reflections, fog, the sun) run for one view only; split screen keeps TAA, motion blur, glow and the grade.
+    func analyse(_ f: RHLEFrame) -> (scene: [Bool], hidden: Set<Int>, cars: Set<Int>, views: Int) {
+        if let c = sceneCache, c.frame === f { return (c.scene, c.hidden, c.cars, c.views) }
+        var scissors = Set<SIMD4<Int32>>()
         var scene = [Bool](repeating: false, count: f.draws.count)
         var first3D = Int.max
         f.vertexData.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
@@ -172,7 +175,7 @@ public final class RHLELook {
                 for v in d.first..<(d.first + d.n) {
                     wMax = max(wMax, raw.baseAddress!.advanced(by: v * RHLEFrame.vertexStride + 12).assumingMemoryBound(to: Float.self).pointee)
                 }
-                if wMax >= RHLEWidescreenLayout.iconMaxW { scene[i] = true; first3D = min(first3D, i) }
+                if wMax >= RHLEWidescreenLayout.iconMaxW { scene[i] = true; first3D = min(first3D, i); scissors.insert(d.scissor) }
             }
         }
         for i in 0..<min(first3D, f.draws.count) { scene[i] = true }
@@ -187,8 +190,8 @@ public final class RHLELook {
         }
         var hidden = Set<Int>()
         for (i, d) in f.draws.enumerated() where scene[i] && RHLELook.isGameCarShadow(d, frame: f, carBodies: bodies) { hidden.insert(i) }
-        sceneCache = (f, scene, hidden, cars)
-        return (scene, hidden, cars)
+        sceneCache = (f, scene, hidden, cars, scissors.count)
+        return (scene, hidden, cars, scissors.count)
     }
 
     /// A car's own object calls: body, hood, SHEEN shell, wheels, stunt wings.
@@ -407,7 +410,9 @@ public final class RHLELook {
     public func encode(_ frame: RHLEFrame, vertices: Data?, previous: Data?, commandBuffer cb: MTLCommandBuffer, width W: Int, height H: Int) -> Bool {
         let r = renderer
         let verts = (vertices?.count == frame.vertexData.count) ? vertices! : frame.vertexData
-        let (scene, hidden, cars) = analyse(frame)
+        let (scene, hiddenShadows, cars, views) = analyse(frame)
+        let oneView = views <= 1
+        let hidden = oneView ? hiddenShadows : []
         guard let n64VP = RHLELook.fitViewProjection(frame, scene: scene, vertices: verts) else { return false }
         r.precompileLook()
         frameNumber += 1
@@ -472,7 +477,7 @@ public final class RHLELook {
         let envScene = r.environmentScene(frame)
         let lightVP = RHLELook.sunViewProjection(sun: sun, centre: envScene?.centre ?? .zero)
         let shadowMap = target("shadow", RHLELook.shadowFormat, RHLELook.shadowSize, RHLELook.shadowSize)
-        let shadows = fx.contains(.shadows) && envScene != nil
+        let shadows = fx.contains(.shadows) && envScene != nil && oneView
         if shadows {
             run("shadow map") { cb in
                 let rp = MTLRenderPassDescriptor()
@@ -541,8 +546,9 @@ public final class RHLELook {
         u.mbP = SIMD4(RHLELook.shutter, RHLELook.blurMaxPixels * Float(H) / 1440, 0, 0)
         var flags: Int32 = 0
         if shadows { flags |= RHLELook.shadowsBit }
-        if fx.contains(.reflections) && venue.wetness > 0 { flags |= RHLELook.reflectionsBit }
-        if fx.contains(.fog) { flags |= RHLELook.fogBit }
+        if fx.contains(.reflections) && venue.wetness > 0 && oneView { flags |= RHLELook.reflectionsBit }
+        if fx.contains(.fog) && oneView { flags |= RHLELook.fogBit }
+        if !oneView { u.sunColor.w = 0 }
         if fx.contains(.bloom) { flags |= RHLELook.bloomBit }
         u.flags = SIMD4(flags, RHLELook.debugView, 0, 0)
         u.misc = SIMD4(Float(frameNumber), 0, 0, 0)
@@ -628,7 +634,7 @@ public final class RHLELook {
         enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: width, height: height))
         enc.setFragmentTexture(img, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        let (scene, _, _) = analyse(frame)
+        let (scene, _, _, _) = analyse(frame)
         r.drawFilter = { !scene[$0] }
         r.encode(frame, into: enc, width: width, height: height, vertices: vertices)
         r.drawFilter = nil

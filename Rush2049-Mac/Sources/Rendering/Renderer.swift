@@ -441,6 +441,14 @@ class Renderer {
     static let reflections = ProcessInfo.processInfo.environment["RUSH_REFLECTIONS"] != "0"
     /// The look with high quality (AppSettings.look: glow and tone map, car shadows, wet roads, TAA, motion blur, FOV kick).
     var look = AppSettings.look
+    static let lookTimes = ProcessInfo.processInfo.environment["RUSH_LOOK_TIMES"] == "1"
+    static var appPassMs: [Double] = []
+    static func recordAppPass(_ ms: Double) {
+        appPassMs.append(ms)
+        guard appPassMs.count % 60 == 0 else { return }
+        let a = appPassMs.suffix(60).sorted()
+        FileHandle.standardError.write(Data(String(format: "[look] app command buffer ms: median %.3f min %.3f\n", a[30], a[0]).utf8))
+    }
 
     init() {
         device = MTLCreateSystemDefaultDevice()!
@@ -503,8 +511,15 @@ class Renderer {
                 self.presentLock.lock(); self.presentTimes.append(d.presentedTime); self.presentLock.unlock()
             }
         }
+        if Renderer.lookTimes {   // RUSH_LOOK_TIMES=1 (dev): the GPU time of the app's own command buffer (the look's stages log their own)
+            commandBuffer.addCompletedHandler { cb in
+                let ms = (cb.gpuEndTime - cb.gpuStartTime) * 1000
+                DispatchQueue.main.async { Renderer.recordAppPass(ms) }
+            }
+        }
         commandBuffer.present(drawable)
         commandBuffer.commit()
+
         if let shot = Screenshotter.shared.pending, let ov = Screenshotter.shared.overlay {
             commandBuffer.waitUntilCompleted()
             Screenshotter.shared.capture(texture: drawable.texture, overlay: ov)

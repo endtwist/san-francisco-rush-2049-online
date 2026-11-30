@@ -163,6 +163,7 @@ struct HleLook {
     int historyValid;
     /* frame analysis (per frame serial) */
     uint64_t analysed;
+    int views;                          /* 3D views of the frame (split screen: their scissors); the camera's effects need one */
     unsigned char *scene, *hidden, *carCall;
     int sceneCap, callCap;
     float (*callMotion)[2];
@@ -693,12 +694,19 @@ static int analyse(HleLook *L, const HleRenderer *r, const HleFrame *f)
     memset(L->scene, 0, (size_t)f->ndraws); memset(L->hidden, 0, (size_t)f->ndraws);
     if (f->ncalls) memset(L->carCall, 0, (size_t)f->ncalls);
     int first3D = f->ndraws;
+    int32_t scissors[4][4];
+    L->views = 0;
     for (int i = 0; i < f->ndraws; i++) {   /* the 3D draws that are not HUD icons, and anything drawn before the first of them */
         const HleDraw *d = &f->draws[i];
         if (d->kind != 0 || d->n == 0 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
         float wMax = -1e30f;
         for (uint32_t v = d->first; v < d->first + d->n; v++) { float w = vf(f->verts, (int)v, 3); if (w > wMax) wMax = w; }
-        if (wMax >= HLE_ICON_MAX_W) { L->scene[i] = 1; if (i < first3D) first3D = i; }
+        if (wMax >= HLE_ICON_MAX_W) {
+            L->scene[i] = 1; if (i < first3D) first3D = i;
+            int known = 0;
+            for (int k = 0; k < L->views && k < 4; k++) known |= memcmp(scissors[k], d->scissor, sizeof scissors[k]) == 0;
+            if (!known) { if (L->views < 4) memcpy(scissors[L->views], d->scissor, sizeof scissors[0]); L->views++; }
+        }
     }
     for (int i = 0; i < first3D; i++) L->scene[i] = 1;
     float bodies[64][3];
@@ -709,8 +717,9 @@ static int analyse(HleLook *L, const HleRenderer *r, const HleFrame *f)
         L->carCall[c] = 1;
         if (strstr(n, "FRAME") && nb < 64) { bodies[nb][0] = f->calls[c].mv[12]; bodies[nb][1] = f->calls[c].mv[13]; bodies[nb][2] = f->calls[c].mv[14]; nb++; }
     }
-    /* the game's blob shadows: one blended quad of no call that does not write depth, centred under a car body */
-    for (int i = 0; i < f->ndraws; i++) {
+    /* the game's blob shadows: one blended quad of no call that does not write depth, centred under a car body (one view only: with split
+     * screen there are no shadows of ours) */
+    for (int i = 0; i < f->ndraws && L->views <= 1; i++) {
         const HleDraw *d = &f->draws[i];
         if (!L->scene[i] || d->kind != 0 || d->call >= 0 || d->n != 6 || ((d->omL >> 5) & 1) != 0) continue;
         if ((uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
@@ -931,7 +940,8 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     r->samples = 1;
 
     /* the shadow map */
-    int shadows = envScene != NULL;
+    int oneView = L->views <= 1;
+    int shadows = envScene != NULL && oneView;
     if (shadows) {
         stage_begin(L);
         glBindFramebuffer(GL_FRAMEBUFFER, L->shadow.fbo);
@@ -1011,9 +1021,11 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     u.gradeP[0] = v.exposure; u.gradeP[1] = v.contrast; u.gradeP[2] = v.saturation; u.gradeP[3] = 0.2f;
     u.taaP[0] = 0.9f; u.taaP[1] = in->shownFields; u.taaP[2] = L->historyValid ? 1.0f : 0.0f;
     u.mbP[0] = SHUTTER; u.mbP[1] = BLUR_MAX_PIXELS * (float)H / 1440;
-    int flags = FLAG_FOG | FLAG_TAA | FLAG_BLOOM;
+    int flags = FLAG_TAA | FLAG_BLOOM;
+    if (oneView) flags |= FLAG_FOG;
+    else u.sunColor[3] = 0;
     if (shadows) flags |= FLAG_SHADOWS;
-    if (v.wetness > 0) flags |= FLAG_REFLECTIONS;
+    if (v.wetness > 0 && oneView) flags |= FLAG_REFLECTIONS;
     if (prev) flags |= FLAG_MOTION;
     u.flags[0] = flags;
     const char *dbg = getenv("RUSH_LOOK_DEBUG");
