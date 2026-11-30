@@ -215,7 +215,8 @@ public final class RHLERenderer {
         d.vertexFunction = library.makeFunction(name: environment ? "rhle_vs_env" : (glb ? "rhle_vs_glb" : "rhle_vs"))
         d.fragmentFunction = ff
         d.colorAttachments[0].pixelFormat = environment ? .rgba8Unorm : colorFormat
-        d.depthAttachmentPixelFormat = environment ? .depth32Float : depthFormat
+        d.depthAttachmentPixelFormat = environment ? RHLEEnvironmentMap.depthFormat : depthFormat
+        if environment { d.stencilAttachmentPixelFormat = RHLEEnvironmentMap.depthFormat }
         d.rasterSampleCount = environment ? 1 : sampleCount
         d.isAlphaToCoverageEnabled = alphaToCoverage
         let ca = d.colorAttachments[0]!
@@ -239,6 +240,41 @@ public final class RHLERenderer {
         stats.pipelines = pipelines.count
         return p
     }
+
+    /// An environment face's depth state: as depthState, and every fragment that passes sets the coverage stencil to 1.
+    func environmentDepthState(compare: Bool, update: Bool) -> MTLDepthStencilState? {
+        let key = "env\(compare)\(update)"
+        if let s = depthStates[key] { return s }
+        let d = MTLDepthStencilDescriptor()
+        d.depthCompareFunction = compare ? .lessEqual : .always
+        d.isDepthWriteEnabled = update
+        let st = MTLStencilDescriptor()
+        st.stencilCompareFunction = .always
+        st.depthStencilPassOperation = .replace
+        d.frontFaceStencil = st; d.backFaceStencil = st
+        let s = device.makeDepthStencilState(descriptor: d)
+        depthStates[key] = s
+        return s
+    }
+
+    /// An environment face's coverage pass: alpha 1 where the face's draws set the stencil.
+    lazy var environmentCoverage: (pipeline: MTLRenderPipelineState, depth: MTLDepthStencilState)? = {
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = library.makeFunction(name: "rhle_vs_fullscreen")
+        d.fragmentFunction = library.makeFunction(name: "rhle_fs_coverage")
+        d.colorAttachments[0].pixelFormat = .rgba8Unorm
+        d.colorAttachments[0].writeMask = .alpha
+        d.depthAttachmentPixelFormat = RHLEEnvironmentMap.depthFormat
+        d.stencilAttachmentPixelFormat = RHLEEnvironmentMap.depthFormat
+        let sd = MTLDepthStencilDescriptor()
+        sd.depthCompareFunction = .always
+        sd.isDepthWriteEnabled = false
+        let st = MTLStencilDescriptor()
+        st.stencilCompareFunction = .equal
+        sd.frontFaceStencil = st; sd.backFaceStencil = st
+        guard let p = try? device.makeRenderPipelineState(descriptor: d), let ds = device.makeDepthStencilState(descriptor: sd) else { return nil }
+        return (p, ds)
+    }()
 
     func depthState(compare: Bool, update: Bool) -> MTLDepthStencilState? {
         let key = "\(compare)\(update)"
@@ -683,14 +719,18 @@ public final class RHLERenderer {
             rp.colorAttachments[0].texture = env.cube
             rp.colorAttachments[0].slice = env.nextFace
             rp.colorAttachments[0].loadAction = .clear
-            let bg = scene.background
-            rp.colorAttachments[0].clearColor = MTLClearColor(red: Double(bg.x), green: Double(bg.y), blue: Double(bg.z), alpha: 1)
+            rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)   // nothing drawn: no coverage
             rp.colorAttachments[0].storeAction = .store
             rp.depthAttachment.texture = env.depth
             rp.depthAttachment.loadAction = .clear
             rp.depthAttachment.clearDepth = 1
             rp.depthAttachment.storeAction = .dontCare
+            rp.stencilAttachment.texture = env.depth
+            rp.stencilAttachment.loadAction = .clear
+            rp.stencilAttachment.clearStencil = 0
+            rp.stencilAttachment.storeAction = .dontCare
             guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
+            enc.setStencilReferenceValue(1)
             enc.label = "environment face \(env.nextFace)"
             enc.setCullMode(.none)
             enc.setVertexBuffer(vbuf, offset: 0, index: 0)
@@ -706,10 +746,16 @@ public final class RHLERenderer {
                 bindTiles(d, frame: frame, enc: enc, state: &s)
                 guard let ps = pipeline(fragment: s.fragment, blend: s.blend, glb: false, writesDepth: false, environment: true) else { continue }
                 enc.setRenderPipelineState(ps)
-                enc.setDepthStencilState(depthState(compare: s.zcmp, update: s.zupd))
+                enc.setDepthStencilState(environmentDepthState(compare: s.zcmp, update: s.zupd))
                 if s.decal { enc.setDepthBias(-4, slopeScale: -1, clamp: 0) } else { enc.setDepthBias(0, slopeScale: 0, clamp: 0) }
                 enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
                 enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
+            }
+            if let coverage = environmentCoverage {
+                enc.setRenderPipelineState(coverage.pipeline)
+                enc.setDepthStencilState(coverage.depth)
+                enc.setDepthBias(0, slopeScale: 0, clamp: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
             enc.endEncoding()
             env.advance()

@@ -6,11 +6,14 @@
 //  - Environment: a 128 x 128 cube map around the player's car, one face re-rendered per display refresh (all six in about
 //    6 refreshes), from the frame's own draw list: the 3D draws of the player's view, transformed from their world positions
 //    (the draw list's vertex world: the game's camera-relative world space) by the face's view-projection, textured and
-//    combined as in the main pass, without the player's car and wheels, the HUD's 3D icons or any 2D. Mip levels are made
-//    after each face (the blur of the paint's reflection).
+//    combined as in the main pass, without the player's car and wheels, the HUD's 3D icons or any 2D. A face is cleared to
+//    transparent black and its draws set the stencil, where a last pass writes alpha 1: the mips (the blur of the paint's
+//    reflection) are then coverage-weighted, and what the frame never drew (behind and above the game's camera) is not
+//    reflected as a flat colour but as the average of what was drawn (RHLEShaders rhle_environment).
 //  - Camera: from the projection of the player's car call (its x / y / w rows: the eye is where they vanish, the axes their
 //    directions).
-//  - Applied (RHLEShaders rhle_reflect) with a Fresnel term to:
+//  - Applied (RHLEShaders rhle_reflect) with a Fresnel term, capped, and faded where the normal is unreliable (silhouettes,
+//    smoothed creases, the rim of the SHEEN shell's sphere map), to:
 //      * a GLB car body (a pack's Dreamcast body, CAR<n>FRAME1 / HOOD): its interpolated world normal; the glTF materials
 //        named as windows (WIND, WINS, BKWS, GLASS) a little more reflective and sharper than the paint;
 //      * an N64 body: the SHEEN shell itself. Its texgen st is the normal in the camera's lookat axes; the shell's colour
@@ -26,6 +29,8 @@ import simd
 public final class RHLEEnvironmentMap {
     public static let faceSize = 128
     static let near: Float = 2, far: Float = 60000
+    /// Depth and the coverage stencil (every draw sets it; the coverage pass then writes alpha 1 there).
+    static let depthFormat = MTLPixelFormat.depth32Float_stencil8
     /// Player car and wheel calls closer than this to the capture centre are left out of the cube (they would fill it).
     static let ownCarRadius: Float = 200
 
@@ -44,7 +49,7 @@ public final class RHLEEnvironmentMap {
         let cd = MTLTextureDescriptor.textureCubeDescriptor(pixelFormat: .rgba8Unorm, size: n, mipmapped: true)
         cd.usage = [.renderTarget, .shaderRead]
         cd.storageMode = .private
-        let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: n, height: n, mipmapped: false)
+        let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: RHLEEnvironmentMap.depthFormat, width: n, height: n, mipmapped: false)
         dd.usage = .renderTarget
         dd.storageMode = .private
         let bd = MTLTextureDescriptor.textureCubeDescriptor(pixelFormat: .rgba8Unorm, size: 1, mipmapped: false)
@@ -115,9 +120,6 @@ struct RHLEEnvironmentScene {
     var centre: SIMD3<Float>
     /// The 3D draws of the player's view, in order, without the player's car / wheels and the HUD's 3D icons.
     var draws: [Int]
-    /// What the cube shows where the frame drew nothing (behind and above the game's camera, whose frustum the draw list
-    /// holds): the fog colour of the view's first fogged draw, the game's own horizon colour.
-    var background = SIMD4<Float>(0, 0, 0, 1)
     /// Object calls of car bodies (CAR<n>FRAME1 / HOOD) and N64 SHEEN shells.
     var bodyCalls: Set<Int>, sheenCalls: Set<Int>
 
@@ -163,9 +165,6 @@ struct RHLEEnvironmentScene {
             }
         }
         draws = list
-        if let d = list.lazy.map({ f.draws[$0] }).first(where: { $0.geomBits & RHLEPixelFog.geometryFog != 0 }) {
-            background = SIMD4(Float(d.fogc.x), Float(d.fogc.y), Float(d.fogc.z), 255) / 255
-        }
     }
 
     /// Glass of a glTF car body, by its material's name.

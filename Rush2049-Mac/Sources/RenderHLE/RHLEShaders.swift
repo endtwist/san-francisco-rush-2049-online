@@ -54,8 +54,8 @@ enum RHLEShaders {
         float4 pos [[position]];
         float2 st [[centroid_perspective]];
         float4 shade [[centroid_perspective]];
-        float3 wpos;          // world-space position (the vertex's world; the GLB's MV * position): reflections
-        float3 wnrm;          // world-space normal of a lit GLB vertex (0: none)
+        float3 wpos [[centroid_perspective]];   // world-space position (the vertex's world; the GLB's MV * position): reflections
+        float3 wnrm [[centroid_perspective]];   // world-space normal of a lit GLB vertex (0: none)
     };
 
     // rhle_writes_depth (function constant 0): the fragment writes its depth (prim depth, or its own at the pixel centre).
@@ -186,28 +186,61 @@ enum RHLEShaders {
         return s;
     }
 
+    // The environment in direction r at mip level `mip` (RHLEReflections). The cube is cleared to transparent black and every
+    // texel the frame drew has alpha 1 (RHLEEnvironmentMap's coverage pass), so a mip level's rgb / a is the average of the
+    // drawn texels under it. Where the frame drew nothing (behind and above the game's camera) the environment is the
+    // average of everything drawn: the six faces' 1 x 1 levels, weighted by their coverage.
+    static float3 rhle_environment(texturecube<float> envmap, sampler envs, float3 r, float mip) {
+        float top = float(envmap.get_num_mip_levels() - 1);
+        float4 all = envmap.sample(envs, float3(1, 0, 0), level(top)) + envmap.sample(envs, float3(-1, 0, 0), level(top))
+                   + envmap.sample(envs, float3(0, 1, 0), level(top)) + envmap.sample(envs, float3(0, -1, 0), level(top))
+                   + envmap.sample(envs, float3(0, 0, 1), level(top)) + envmap.sample(envs, float3(0, 0, -1), level(top));
+        float3 average = all.rgb / max(all.a, 1e-4);
+        float4 e = envmap.sample(envs, r, level(mip));
+        float3 drawn = e.rgb / max(e.a, 1.0 / 255.0);
+        return mix(average, drawn, smoothstep(0.0, 0.6, e.a));
+    }
+
     // Car paint reflection (high quality, RHLEReflections): the environment cube map around the player's car, mixed in by a
-    // Fresnel term. Mode 1, a lit GLB body: its interpolated world normal. Mode 2, the N64's SHEEN shell (a sphere-mapped layer
-    // over the body, alpha-blended by the game): its texgen st is the normal in the camera's lookat axes; the layer's colour
-    // becomes the reflected environment and its alpha (the game's sheen strength) is kept, raised at grazing angles.
+    // Fresnel term capped at rhle_fresnel_max (uncapped, the grazing edges of the body reflected the bright ground almost
+    // fully: a glowing outline), and faded where the normal is unreliable:
+    //  - at the silhouette: the triangle itself (its normal from the screen derivatives of the world position) is seen edge on;
+    //  - mode 1, a lit GLB body (its interpolated world normal): where that normal leans far from the triangle's (a smoothed
+    //    crease);
+    //  - mode 2, the N64's SHEEN shell (a sphere-mapped layer over the body, alpha-blended by the game): its texgen st is the
+    //    normal in the camera's lookat axes, which near the rim of the sphere map no longer says much about the normal's
+    //    direction. The layer's colour becomes the reflected environment and its alpha (the game's sheen strength) is kept,
+    //    raised a little at grazing angles and faded with the normal's reliability.
+    constant float rhle_fresnel_max = 0.25;
     static float4 rhle_reflect(float4 cmb, VOut in, constant RHLEDrawU &u, texturecube<float> envmap, sampler envs) {
         if (u.refl.x < 0.5) return cmb;
         float3 v = normalize(in.wpos - u.eye.xyz);
+        float3 ng = cross(dfdx(in.wpos), dfdy(in.wpos));                // the triangle's normal (before any branch)
+        float trust = 1.0;
+        bool hasTriangleNormal = dot(ng, ng) > 1e-20;
+        if (hasTriangleNormal) {
+            ng = normalize(ng);
+            if (dot(ng, v) > 0.0) ng = -ng;                              // face the eye
+            trust = smoothstep(0.1, 0.4, -dot(ng, v));
+        }
         float3 n;
         if (u.refl.x < 1.5) {
             if (dot(in.wnrm, in.wnrm) < 1e-8) return cmb;
             n = normalize(in.wnrm);
+            if (dot(n, v) > 0.0) n = -n;
+            if (hasTriangleNormal) trust *= smoothstep(0.5, 0.85, dot(n, ng));
         } else {
             float2 l = clamp(in.st * float2(u.camRight.w, u.camUp.w) - 1.0, -1.0, 1.0);   // st = (n.lookat + 1) * 512 * G_TEXTURE scale
-            float nz = sqrt(max(0.0, 1.0 - dot(l, l)));
+            float l2 = dot(l, l);
+            float nz = sqrt(max(0.0, 1.0 - l2));
             n = normalize(l.x * u.camRight.xyz + l.y * u.camUp.xyz - nz * u.camFwd.xyz);
+            if (dot(n, v) > 0.0) n = -n;
+            trust *= 1.0 - smoothstep(0.8, 0.97, l2);
         }
-        if (dot(n, v) > 0.0) n = -n;                                     // face the eye
-        float3 r = reflect(v, n);
-        float3 env = envmap.sample(envs, r, level(u.refl.w)).rgb;
-        float f = u.refl.z + (1.0 - u.refl.z) * pow(1.0 - saturate(-dot(n, v)), 5.0);
-        if (u.refl.x < 1.5) return float4(mix(cmb.rgb, env, saturate(f * u.refl.y)), cmb.a);
-        return float4(env, saturate(cmb.a * (1.0 + f * u.refl.y)));
+        float3 env = rhle_environment(envmap, envs, reflect(v, n), u.refl.w);
+        float f = min(u.refl.z + (1.0 - u.refl.z) * pow(1.0 - saturate(-dot(n, v)), 5.0), rhle_fresnel_max);
+        if (u.refl.x < 1.5) return float4(mix(cmb.rgb, env, saturate(f * u.refl.y * trust)), cmb.a);
+        return float4(env, saturate(cmb.a * trust * (1.0 + f * u.refl.y)));
     }
 
     // fill / copy modes need no combiner
@@ -248,6 +281,14 @@ enum RHLEShaders {
         o.wnrm = float3(0.0);
         return o;
     }
+
+    // Environment cube coverage (RHLEReflections): one triangle over the whole face; the pipeline writes only alpha, where
+    // the face's draws set the stencil.
+    vertex float4 rhle_vs_fullscreen(uint vid [[vertex_id]]) {
+        float2 p = float2(float((vid << 1) & 2), float(vid & 2));
+        return float4(p * 2.0 - 1.0, 0.0, 1.0);
+    }
+    fragment float4 rhle_fs_coverage() { return float4(0.0, 0.0, 0.0, 1.0); }
 
     // GLB substitute: object-space vertex through the call's
     // MV * P * framebuffer-viewport (one composite), shade = COLOR_0, or lit

@@ -58,6 +58,7 @@ do {
     let ti = Date()
     guard let r = RHLERenderer(resources: resources) else { print("no Metal device"); exit(1) }
     r.texturePack = texturePack
+    if let pack = texturePack { r.models.setPack(pack) }   // the pack's GLB models too, as the app
     let initMs = Date().timeIntervalSince(ti) * 1000
     r.config.hiddenObjects = hide
     r.config.aspect = aspect
