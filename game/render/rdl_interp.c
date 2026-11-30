@@ -649,6 +649,17 @@ int rdl_run_frame(const RdlParams *p, RdlFrame *f)
                 c->rect_tile = (tr_w1 >> 24) & 7;
                 c->state_dirty = 1;
                 float w = lrx - ulx, h = lry - uly;
+                /* The RDP samples a rectangle's pixel at its top-left corner: s = S + dsdx * (x - ulx), the point filter
+                 * taking texel floor(s), the bilinear filter texel s whole at an integer s. The renderers interpolate st
+                 * to pixel centres (x + 0.5) and sample with texel centres at i + 0.5 (the shaders add 0.5 for the
+                 * bilinear filter), so st moves by (point: 0.5 * min(|step|, 1); bilinear: 0) - 0.5 * step on each
+                 * axis. A rectangle drawn with a positive step and the point filter is as before; one drawn upside down
+                 * (dtdy < 0: the HUD's frames, bars, map, map dots and odometer) showed its texels a whole row late (its
+                 * first row missing, its last one twice), and a bilinear one half a texel late. */
+                int point = cyc >= 2 || ((c->om_h >> 12) & 3) != 2;
+                float step_s = dsdx, step_t = dtdy;
+                s += (point ? 0.5f * fminf(fabsf(step_s), 1.f) : 0.f) - 0.5f * step_s;
+                t += (point ? 0.5f * fminf(fabsf(step_t), 1.f) : 0.f) - 0.5f * step_t;
                 float s1, t1;
                 if (!tr_flip) { s1 = s + dsdx * w; t1 = t + dtdy * h; }
                 else          { s1 = s + dsdx * h; t1 = t + dtdy * w; }
