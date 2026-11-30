@@ -299,6 +299,13 @@ EMSCRIPTEN_KEEPALIVE void web_frame(void)
     SDL_GL_SwapWindow(g_window);
 }
 
+/* beforeunload (replaces SDL's, see main): no confirmation dialog */
+static const char *page_unloading(int event_type, const void *reserved, void *user_data)
+{
+    (void)event_type; (void)reserved; (void)user_data;
+    return NULL;
+}
+
 int main(void)
 {
     setvbuf(stderr, NULL, _IONBF, 0);
@@ -323,6 +330,11 @@ int main(void)
     EM_ASM({ var c = Module.canvas; HEAP32[$0 >> 2] = c.width; HEAP32[$1 >> 2] = c.height; }, &ww, &wh);
     g_window = SDL_CreateWindow("San Francisco Rush 2049", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, ww, wh, SDL_WINDOW_OPENGL);
     if (!g_window) { fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError()); return 1; }
+    /* SDL's beforeunload handler returns "" (no confirmation). With the wasm64 lowering the pointer reaches Emscripten's handler as a
+     * BigInt, and its UTF8ToString threw "Cannot mix BigInt and other types" on every page unload. This handler returns NULL: the
+     * handler reads no string, and the unload proceeds without a dialog. SDL's handler only posted SDL_APP_TERMINATING, which
+     * nothing here watches. */
+    emscripten_set_beforeunload_callback(NULL, page_unloading);
     SDL_GLContext ctx = SDL_GL_CreateContext(g_window);
     if (!ctx) { fprintf(stderr, "WebGL 2 context failed: %s\n", SDL_GetError()); return 1; }
     fprintf(stderr, "[gl] %s / %s / %s\n", (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
