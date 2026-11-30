@@ -5,7 +5,17 @@
  */
 import { PROTOCOL_VERSION } from '../protocol/types.js';
 import { defaultContext, type Ctx } from './context.js';
-import { HttpError, bad, clientIp, errorResponse, json, notFound, readJson } from './http.js';
+import {
+  HttpError,
+  MAX_SUBMISSION_BODY,
+  bad,
+  clientIp,
+  errorResponse,
+  json,
+  notFound,
+  readJson,
+} from './http.js';
+import { listBoards, readBoard, readRun, setPlayer, submitRun } from './leaderboards.js';
 import { rateLimit } from './ratelimit.js';
 import {
   createRoom,
@@ -59,6 +69,11 @@ function segments(url: URL): string[] {
   if (segs.length === 1 && segs[0] === 'rooms' && url.searchParams.has('_id')) {
     segs.push(url.searchParams.get('_id')!);
     if (url.searchParams.get('_action')) segs.push(url.searchParams.get('_action')!);
+  }
+  // rewritten form: /api/leaderboards?_a=..&_b=..
+  if (segs.length === 1 && segs[0] === 'leaderboards' && url.searchParams.has('_a')) {
+    segs.push(url.searchParams.get('_a')!);
+    if (url.searchParams.get('_b')) segs.push(url.searchParams.get('_b')!);
   }
   return segs;
 }
@@ -184,6 +199,19 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
       const wait = Number(url.searchParams.get('wait') ?? '0');
       return json(await pollSignals(ctx, s, roomId, Number.isFinite(wait) ? wait : 0));
     }
+  }
+
+  if (area === 'leaderboards') {
+    if (a === undefined && m === 'GET') return json(await listBoards(ctx));
+    if (a === 'player' && b === undefined && m === 'POST')
+      return json(await setPlayer(ctx, req, await body()));
+    if (a === 'submit' && b === undefined && m === 'POST')
+      return json(await submitRun(ctx, req, await readJson(req, MAX_SUBMISSION_BODY)), 201);
+    if (a === 'run' && b !== undefined && m === 'GET') return json(await readRun(ctx, b));
+    if (a !== undefined && b === undefined && m === 'GET')
+      return json(await readBoard(ctx, a, url.searchParams), 200, {
+        'cache-control': 'public, max-age=0, s-maxage=2, stale-while-revalidate=5',
+      });
   }
 
   if (area === 'turn' && a === undefined && m === 'POST') {

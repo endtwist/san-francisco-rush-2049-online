@@ -131,6 +131,46 @@ export class UpstashStore implements Store {
     return Array.isArray(r) ? r : [r];
   }
 
+  async setPermanent(key: string, value: string, opts: { nx?: boolean } = {}) {
+    const cmd: Cmd = ['SET', key, value];
+    if (opts.nx) cmd.push('NX');
+    return (await this.call<string | null>(cmd)) === 'OK';
+  }
+
+  async zaddLower(key: string, member: string, score: number) {
+    return Number(await this.call<number>(['ZADD', key, 'LT', 'CH', score, member])) === 1;
+  }
+
+  async zrangeAsc(key: string, start: number, stop: number) {
+    const flat = (await this.call<string[]>(['ZRANGE', key, start, stop, 'WITHSCORES'])) ?? [];
+    const out: { member: string; score: number }[] = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) out.push({ member: flat[i], score: Number(flat[i + 1]) });
+    return out;
+  }
+
+  async zrank(key: string, member: string) {
+    const r = await this.call<number | null>(['ZRANK', key, member]);
+    return r === null || r === undefined ? null : Number(r);
+  }
+
+  async zscore(key: string, member: string) {
+    const r = await this.call<string | null>(['ZSCORE', key, member]);
+    return r === null || r === undefined ? null : Number(r);
+  }
+
+  async zcard(key: string) {
+    return Number((await this.call<number>(['ZCARD', key])) ?? 0);
+  }
+
+  async hset(key: string, field: string, value: string) {
+    await this.call(['HSET', key, field, value]);
+  }
+
+  async hmget(key: string, fields: string[]) {
+    if (fields.length === 0) return [];
+    return ((await this.call<(string | null)[]>(['HMGET', key, ...fields])) ?? []).map((v) => v ?? null);
+  }
+
   async batch(ops: StoreOp[]) {
     await this.pipeline(
       ops.map((o): Cmd => {

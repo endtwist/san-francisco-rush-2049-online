@@ -34,14 +34,15 @@ It follows the owner's decisions (plans/online.md later sections):
 
 ## Layout
 
-| path            | what                                                                                                                                                                                                                                                            |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api/*.ts`      | Vercel Functions (Node.js runtime; method exports `GET`/`POST`/...). Thin: they call `lib/server/router.ts`.                                                                                                                                                    |
-| `lib/server/`   | Lobby logic: `rooms.ts` (rooms, match requests, quick match), `sessions.ts`, `signal.ts`, `turn.ts`, `names.ts` (charset and blocklist), `ratelimit.ts`. Storage interface in `store.ts`, with `upstash-store.ts` and `memory-store.ts`.                        |
-| `lib/protocol/` | Peer protocol, transport-agnostic and pure: `wire.ts` (binary format), `host.ts` (input timeline), `timeline.ts` (canonical log, prediction / rollback bookkeeping), `session.ts` (one peer, host or not), `migration.ts`, `desync.ts`, `clock.ts`, `match.ts`. |
-| `dev/server.ts` | Local HTTP server around the same router (`npm run dev`).                                                                                                                                                                                                       |
-| `test/`         | Unit tests, the 16-player HTTP integration harness, and the 16-peer network simulation (`test/sim/`).                                                                                                                                                           |
-| `public/`       | Static output. A placeholder for now; the web build goes here later.                                                                                                                                                                                            |
+| path                | what                                                                                                                                                                                                                                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api/*.ts`          | Vercel Functions (Node.js runtime; method exports `GET`/`POST`/...). Thin: they call `lib/server/router.ts`.                                                                                                                                                                                          |
+| `lib/server/`       | Lobby logic: `rooms.ts` (rooms, match requests, quick match), `sessions.ts`, `signal.ts`, `turn.ts`, `names.ts` (charset and blocklist), `ratelimit.ts`. Storage interface in `store.ts`, with `upstash-store.ts` and `memory-store.ts`.                                                              |
+| `lib/leaderboards/` | Shared by the lobby and the web page: `boards.ts` (the boards, a run's setup and result), `input-log.ts` (a run's pads: run-length coded, deflated, base64url), `solo-run.ts` (a leaderboard run in a game module). The server side is `lib/server/leaderboards.ts` and `lib/server/run-verifier.ts`. |
+| `lib/protocol/`     | Peer protocol, transport-agnostic and pure: `wire.ts` (binary format), `host.ts` (input timeline), `timeline.ts` (canonical log, prediction / rollback bookkeeping), `session.ts` (one peer, host or not), `migration.ts`, `desync.ts`, `clock.ts`, `match.ts`.                                       |
+| `dev/server.ts`     | Local HTTP server around the same router (`npm run dev`).                                                                                                                                                                                                                                             |
+| `test/`             | Unit tests, the 16-player HTTP integration harness, and the 16-peer network simulation (`test/sim/`).                                                                                                                                                                                                 |
+| `public/`           | Static output. A placeholder for now; the web build goes here later.                                                                                                                                                                                                                                  |
 
 ## Endpoints
 
@@ -73,6 +74,11 @@ send `Authorization: Bearer <token>`.
 | POST      | `/api/signal`                                                | member       | `{roomId, to: playerId, kind: offer\|answer\|ice\|ice-done\|restart\|bye, data}`. Size limits apply per kind.                                                                                                                                                                                                                                                                                                                                                                                  |
 | GET       | `/api/signal?roomId=&wait=ms`                                | member       | Drains your mailbox. With `wait` it long-polls for up to 8 s; repeat the call to keep listening.                                                                                                                                                                                                                                                                                                                                                                                               |
 | POST      | `/api/turn`                                                  | ✓            | `{iceServers, ttl, expiresAt}` from Cloudflare. If TURN is not configured: **503 `turn_not_configured`**, with STUN-only `iceServers` in the body.                                                                                                                                                                                                                                                                                                                                             |
+| GET       | `/api/leaderboards`                                          | –            | `{boards, buildId}`: every board and the build the lobby verifies (null: no verifier).                                                                                                                                                                                                                                                                                                                                                                                                         |
+| GET       | `/api/leaderboards/:board?limit=&player=`                    | –            | `{board, total, entries, you}`: the top `limit` rows (default 10, at most 50), each `{rank, name, value, runId, car, paint, buildId, at}`, and the row of `player` (a leaderboard player id).                                                                                                                                                                                                                                                                                                  |
+| POST      | `/api/leaderboards/player`                                   | secret       | `{secret, name}` → `{playerId, name}`: claim a name or change to one. **409 `name_taken`** when another player holds it.                                                                                                                                                                                                                                                                                                                                                                       |
+| POST      | `/api/leaderboards/submit`                                   | secret       | `{secret, name, buildId, setup, ticks, log, claim}`: the run is replayed and posted (below).                                                                                                                                                                                                                                                                                                                                                                                                   |
+| GET       | `/api/leaderboards/run/:runId`                               | –            | `{run}`: a board entry's run (setup, input log, result, build, name), to race as a ghost.                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 Vercel serves `/api/rooms/:id/:action` through a rewrite to `api/rooms.ts?_id=&_action=` (`vercel.json`). The router
 accepts both forms.
@@ -123,6 +129,39 @@ accepts both forms.
 - Sessions: 12 h. Signal mailboxes: 2 min.
 
 Abandoned rooms disappear from the list within ~90 s and from Redis within 30 min.
+
+## Leaderboards (`lib/server/leaderboards.ts`)
+
+Solo runs played in the browser (web/README.md "Leaderboards"), verified by replaying them on the same game build.
+
+- **Boards** (`lib/leaderboards/boards.ts`): per race track (1-6) and direction (forward, mirror, backward), a race time board
+  (`race-time.t1.forward`) and a best lap board (`race-lap.t1.forward`); per stunt arena (1-4) a score board (`stunt.a1`). A single race
+  posts to both boards of its track and direction; a stunt to its arena's. A practice run posts nothing: the game keeps no lap or race
+  time in practice (game mode 1 counts no laps, `game/race/race.c`).
+- **A run's rules are fixed per board** (`web/src/web_match.c` "leaderboard runs"): a race is 6 cars (the player and 5 drones), the
+  game's default laps, drones' difficulty and catch-up; a stunt is the player alone until the game's time limit. The player picks the
+  car and paint; the browser picks the seed.
+- **Submission:** `setup` `{mode, track, direction, car, paint, seed}`, `log` the pads of every tick (`lib/leaderboards/input-log.ts`;
+  a 3-minute race of the e2e test is 11,216 ticks), `claim` `{timeMs, bestLapMs, stuntScore}`, `buildId` the build that played it
+  (web/build.sh `write_build_id`), and the player's `secret` and `name`. The body may be up to 512 KB.
+- **Verification** (`lib/server/run-verifier.ts`): the run is replayed in a fresh instance of the Wasm match module in Node, from the
+  board's direct start with the run's seed, one pad a tick, no frame recorded. It is accepted only when the replay is over exactly at
+  the log's last tick and reaches exactly the claimed time and best lap (race) or score (stunt). Otherwise: **409 `build_mismatch`**
+  (another build; the body names the lobby's), **422 `result_mismatch`** (the body's `replayed` holds the replay's values), **422
+  `run_not_over`** / **`log_after_end`**, **400 `bad_log`** (malformed, or a pad with unknown buttons or a stick past ±90),
+  **400 `not_ranked`** (practice), **503 `verifier_not_configured`** / **`verifier_busy`** (more than `maxConcurrentReplays`, 2, at
+  once in an instance). A 3-minute race replays in about 3.5-4 s and a 5-minute stunt in about 3 s on an M3 Max, so a submission is
+  verified inside its own request: `api/leaderboards.ts` has a 60 s limit (`vercel.json`), and a run is at most 15 minutes of ticks.
+- **Rate limits:** submissions 6 a minute per IP and per player (`submit`), malformed ones included; name claims share `mutate`.
+- **Identity:** no accounts. The browser keeps a random secret and the name; the player id is a hash of the secret. A name belongs to the
+  first player who claims it (`lbname:<NAME>`); renaming frees the old one. Names follow the lobby's rules (`names.ts`).
+- **Storage** (no TTL): `lb:<board>` a sorted set, the player id with the best score (a time in ms; a stunt score negated; plus the
+  submission time as a fraction below 1, so the earlier of two equal results ranks first; `ZADD LT` keeps a player's best);
+  `lbent:<board>` a hash, player id → the entry (value, run id, car, paint, build, time); `lbplayer:<id>` the name; `lbname:<NAME>` its
+  holder; `lbrun:<runId>` the run with its input log. Only runs that are some board's entry are kept: a run replaced on every board by
+  its player's better one is deleted.
+- **Builds:** entries stay on their boards when the build changes, but a ghost replays only on the build that played it, so the page
+  offers the ghost of an entry of its own build only.
 
 ## Peer protocol (`lib/protocol`)
 
@@ -215,11 +254,12 @@ A pad is 19 button bits plus stick x/y as s8. The host rejects unknown bits and 
 
 ## Environment variables
 
-| var                                                       | where                                      | what                                                                                                                                                                                                |
-| --------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`      | set by the Upstash Marketplace integration | Redis. `KV_REST_API_URL` / `KV_REST_API_TOKEN` are accepted too. **When unset, an in-memory store is used** (local dev and tests; on Vercel that would be per instance, so production needs Redis). |
-| `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_KEY_API_TOKEN` | you add them                               | Cloudflare Realtime TURN key. Unset: `/api/turn` answers 503 `turn_not_configured` (STUN only).                                                                                                     |
-| `ONLINE_ALLOWED_ORIGINS`                                  | optional                                   | Comma-separated origins allowed to call the API cross-origin (CORS). Not needed when the web build is served by the same project.                                                                   |
+| var                                                       | where                                      | what                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`      | set by the Upstash Marketplace integration | Redis. `KV_REST_API_URL` / `KV_REST_API_TOKEN` are accepted too. **When unset, an in-memory store is used** (local dev and tests; on Vercel that would be per instance, so production needs Redis).                                                                                                                      |
+| `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_KEY_API_TOKEN` | you add them                               | Cloudflare Realtime TURN key. Unset: `/api/turn` answers 503 `turn_not_configured` (STUN only).                                                                                                                                                                                                                          |
+| `RUSH_MATCH_MODULE`, `RUSH_RESOURCES`                     | you set them                               | The leaderboards' verifier: the Wasm match module (`web/build/rush2049_match.mjs`, with its `build-id.json` beside it) and the game's resources folder (`Rush2049-Mac/Resources`). Unset: the boards can be read, and submissions answer 503 `verifier_not_configured`. A deployment has to ship both with the function. |
+| `ONLINE_ALLOWED_ORIGINS`                                  | optional                                   | Comma-separated origins allowed to call the API cross-origin (CORS). Not needed when the web build is served by the same project.                                                                                                                                                                                        |
 
 ## Local development and tests
 
@@ -248,6 +288,12 @@ What the tests cover:
   match, build mismatch, rate limits, signalling (membership, size limits, long-poll cap), TURN (minting, port-53
   filtering, not-configured error), the wire format, the host timeline, prediction, votes, migration order,
   clock sync, and 2-peer sessions (takeover and return, split-brain merge).
+- **Leaderboards (`test/leaderboards.test.ts`):** the input log codec; a submission accepted, and rejected with a changed time, an
+  edited input, another build, a log that ends early or goes on after the end, a practice run or a bad pad; board ordering (lower
+  times first, each player's best, ties to the earlier run, stunt scores higher first, directions apart); runs deleted once replaced;
+  name ownership; the submission rate limit. A stand-in verifier computes the result from the pads.
+  `test/leaderboards-real.test.ts` does the same round trip with the real game (`RUSH_MATCH_MODULE=../web/build/rush2049_match.mjs
+RUSH_RESOURCES=../Rush2049-Mac/Resources npx vitest run test/leaderboards-real.test.ts`; skipped, saying so, without the variable).
 - **Integration (`test/integration.test.ts`):** runs the API in a local HTTP server, and 16 players with distinct
   IPs go through it:
   - browse with filters, concurrent joins (distinct seats under optimistic concurrency), heartbeats, ready-up and
@@ -322,4 +368,5 @@ long polls cost ~4 Redis commands per second of waiting, and only while connecti
   (`setHostHint`).
 - The lobby's host and the timeline's host follow the same order rule, but are updated independently. During a
   migration they can briefly differ.
-- Sessions are anonymous bearer tokens. There are no accounts and no rankings.
+- Sessions are anonymous bearer tokens. There are no accounts. Leaderboard identity is a browser-held secret: clearing the browser's
+  storage loses the player's name and entries for good.
