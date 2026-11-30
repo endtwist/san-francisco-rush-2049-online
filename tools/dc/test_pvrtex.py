@@ -140,16 +140,30 @@ def containers(disc):
         yield name, blob, [(i, t, starts[starts.index(t['off']) + 1]) for i, t in enumerate(records)], pool_end
 
 
+def disc_dirs(root):
+    """The disc folders under root: root itself when it holds a .gdi, else its subfolders that do."""
+    def has_gdi(d):
+        return any(f.lower().endswith('.gdi') for f in os.listdir(d))
+    if has_gdi(root):
+        return [root]
+    return sorted(os.path.join(root, d) for d in os.listdir(root)
+                  if os.path.isdir(os.path.join(root, d)) and has_gdi(os.path.join(root, d)))
+
+
+def ip_bin(disc):
+    """(release date YYYYMMDD, version) from the IP.BIN at the start of the high-density area."""
+    s = disc.sector(45000)
+    return s[0x50:0x58].decode('ascii', 'replace'), s[0x4A:0x50].decode('ascii', 'replace').strip()
+
+
 def disc_checks(root):
-    sys.path.insert(0, os.path.join(HERE, '..', 'remaster', 'texpack'))
-    import sources
     from gdfs import Disc
     recorded = json.load(open(os.path.join(HERE, 'test_pvrtex_hashes.json')))
     decoded = stray = matched = 0
     unreadable, mismatched, by_set = [], [], {}
-    for folder in sources.disc_dirs(root):
+    for folder in disc_dirs(root):
         disc = Disc(folder)
-        date, version = sources.ip_bin(disc)
+        date, version = ip_bin(disc)
         build = '%s %s' % (date, version)
         expected = recorded.get(build, {})
         for name, blob, records, pool_end in containers(disc):
