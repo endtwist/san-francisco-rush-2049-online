@@ -42,18 +42,31 @@ class Keys(unittest.TestCase):
 
 class Replacements(unittest.TestCase):
     def test_frames(self):
+        """The frames are their texels, each a SCALE x SCALE block: the same rim on every side, the same stepped corners."""
         for name in ('SPEEDBG', 'SPEEDBG2', 'ELAPSEBG', 'ELAPSEBG2'):
             r = hud.hud_records()[name]
-            img = hud.to_rgba8(hud.frame(r))
+            img = hud.to_rgba8(hud.texels(r))
             self.assertEqual(img.shape, (r.h * S, r.w * S, 4))
-            # see-through where the N64 frame is: outside its extent and in its cut corners
-            self.assertEqual(img[0, 0, 3], 0)
-            self.assertEqual(img[-1, 0, 3], 0)
-            cols = np.nonzero((r.values != 0).any(0))[0]
-            self.assertTrue((img[:, (cols[-1] + 1) * S:, 3] == 0).all(), name)
-            # the inside is the N64 inside's colour, opaque
-            mid = img[img.shape[0] // 2, img.shape[1] // 3]
-            self.assertEqual(tuple(mid), r.colour(1)[:3] + (255,))
+            n64 = r.rgba()
+            for y in range(r.h):
+                for x in range(r.w):
+                    block = img[y * S:(y + 1) * S, x * S:(x + 1) * S]
+                    self.assertTrue((block[..., 3] == n64[y, x, 3]).all(), (name, x, y))
+                    if n64[y, x, 3]:
+                        self.assertTrue((block[..., :3] == n64[y, x, :3]).all(), (name, x, y))
+
+    def test_key_fringe(self):
+        """RADAR_LG's opaque magenta corner texels are see-through in the replacement; no other texel changes."""
+        r = hud.hud_records()['RADAR_LG']
+        img = hud.to_rgba8(hud.texels(r))
+        n64 = r.rgba()
+        magenta = (r.values == 5)
+        self.assertTrue(magenta.any())
+        centres = img[S // 2::S, S // 2::S]
+        self.assertTrue((centres[magenta][..., 3] == 0).all())
+        self.assertTrue((centres[~magenta][..., 3] == n64[~magenta][..., 3]).all())
+        # see-through texels take a neighbour's colour, never the magenta
+        self.assertFalse(any(hud.key_fringe(c) for c in img.reshape(-1, 4)[:, :3][::97]))
 
     def test_odometer(self):
         r = hud.hud_records()['ODOMETER']
@@ -74,7 +87,7 @@ class Replacements(unittest.TestCase):
 
     def test_small_records(self):
         recs = hud.hud_records()
-        for name, fn in (('MAPDOT', hud.mapdot), ('RADAR_LG', hud.radar), ('RADARBLIP', hud.flat)):
+        for name, fn in (('MAPDOT', hud.mapdot), ('RADAR_LG', hud.texels), ('RADARBLIP', hud.texels)):
             r = recs[name]
             img = hud.to_rgba8(fn(r))
             self.assertEqual(img.shape, (r.h * S, r.w * S, 4), name)
@@ -84,7 +97,20 @@ class Replacements(unittest.TestCase):
             agree = (centres > 127) == (n64 > 127)
             self.assertGreater(agree.mean(), 0.9, name)
         md = hud.hud_records(hud.HUD_MD_RESOURCE)['RADAR_MD']
-        self.assertEqual(hud.to_rgba8(hud.radar(md)).shape, (md.h * S, md.w * S, 4))
+        self.assertEqual(hud.to_rgba8(hud.texels(md)).shape, (md.h * S, md.w * S, 4))
+
+    def test_mapdot_round(self):
+        """Each player disc is round and centred in its 8x8 cell: as wide as it is tall, its middle the cell's."""
+        r = hud.hud_records()['MAPDOT']
+        a = hud.to_rgba8(hud.mapdot(r))[..., 3] / 255.0
+        for cell in range(4):
+            c = a[:, cell * 8 * S:(cell + 1) * 8 * S]
+            cols, rows = c.sum(0), c.sum(1)
+            w, h = (cols > 0.5).sum(), (rows > 0.5).sum()
+            self.assertLessEqual(abs(w - h), 1)
+            ys, xs = np.nonzero(c > 0.5)
+            self.assertAlmostEqual(xs.mean(), 4 * S - 0.5, delta=1.0)
+            self.assertAlmostEqual(ys.mean(), 4 * S - 0.5, delta=1.0)
 
     def test_minimap_image(self):
         r = hud.hud_records()['MAP_LG']
@@ -118,7 +144,8 @@ class Digits(unittest.TestCase):
                     left = x0 + 3 - (width - 6)
                 else:
                     left = x0 + 3
-                cov = hud.coverage(cell_h, cell_w, design.inside(seg, left - x0, 3, 1.0))
+                cov = hud.coverage(cell_h, cell_w, design.inside(seg, left - x0, 3, 1.0, design.default_shapes(chr(code))
+                                                                  if chr(code).isdigit() else {}))
             else:
                 cov = np.zeros((cell_h, cell_w))
                 if chr(code) in '.:':

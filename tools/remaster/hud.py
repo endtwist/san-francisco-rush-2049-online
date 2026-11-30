@@ -11,15 +11,16 @@ shapes (supersampled coverage, SUPERSAMPLE x SUPERSAMPLE samples per texel), not
 
 Every replacement keeps its N64 texture's layout, scaled by SCALE: the game samples it with the same rectangles.
   - Digit pages (DIGIT_FONTS, N64 font resources quiver12/16/20; the Dreamcast fonts DIGITMD/LG/XL are the same design at
-    2x): 7-segment digits in the Dreamcast glyphs' proportions, measured from the disc (SegmentDesign.measure; needs --dc).
-    A digit keeps the Dreamcast glyph's aspect: when it is wider than the N64 glyph box allows (box less its gutters), it
-    is drawn smaller as a whole, never narrower (digit_pages).
+    2x): each glyph the Dreamcast outline of the same glyph, traced from the disc's texels (trace; needs --dc), scaled
+    by one factor per font so the digits keep the Dreamcast proportions and every segment end its Dreamcast shape; where
+    a digit is wider than the N64 glyph box allows (box less its gutters), the font is drawn smaller as a whole, never
+    narrower (digit_pages).
   - ODOMETER (resource 64, 16x88, two columns of rolling digit cells): the game draws 16x8 windows of it at every row
     offset as the digits roll, each window its own key; the strip is redrawn whole and every window cut from it (odometer).
-  - SPEEDBG, SPEEDBG2, ELAPSEBG, ELAPSEBG2: the Dreamcast frame's design (thin rim, dark band, cut corners; FRAME_*)
-    over the N64 frame's extent, in the N64's colours (frame).
-  - RADAR_LG and RADAR_MD (the progress bars, one to three and four players), MAPDOT (the minimap's player dots),
-    RADARBLIP (the progress bar's markers: flat colour cells, enlarged exactly).
+  - SPEEDBG, SPEEDBG2, ELAPSEBG, ELAPSEBG2 (the frames), RADAR_LG and RADAR_MD (the progress bars, one to three and four
+    players), RADARBLIP (the bars' markers): their design is their texels, each enlarged to a SCALE x SCALE block of its
+    own colour and alpha (texels), the magenta key fringe at the bars' corners see-through.
+  - MAPDOT (the minimap's player dots): round discs centred in their cells, a numeral centred in each (mapdot).
   - The minimap: the game rasterises the track's road points into MAP_LG (64x64 4-bit; MAP_MD, 32x32, for four
     players) when the race starts (game/hud/AnimateTrackMap.c), so its key depends on the track, the direction (forward
     or backward route) and the mirror setting. minimaps() runs the same rasterisation on the route resources to get each
@@ -100,15 +101,6 @@ def polygon_inside(points):
         ok = np.ones(np.broadcast(x, y).shape, bool)
         for (x0, y0), (x1, y1) in zip(pts, np.roll(pts, -1, 0)):
             ok &= sign * ((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0)) >= 0
-        return ok
-    return inside
-
-
-def union(*shapes):
-    def inside(x, y):
-        ok = np.zeros(np.broadcast(x, y).shape, bool)
-        for s in shapes:
-            ok |= s(x, y)
         return ok
     return inside
 
@@ -228,74 +220,26 @@ def hud_records(resource=HUD_RESOURCE, cache={}):
     return cache[resource]
 
 
-def colour_runs(record, row):
-    """[(palette index, run length)] along one row of the record."""
-    out = []
-    for v in record.values[row]:
-        if out and out[-1][0] == v:
-            out[-1][1] += 1
-        else:
-            out.append([int(v), 1])
-    return out
+# ------------------------------------------------------------------ texel designs (frames, progress bars, markers)
+
+def key_fringe(rgb):
+    """A colour that is the magenta transparency key mixed into an edge (red and blue high, green low): the N64 art was
+    reduced from key-coloured masters, and its progress bars' corner texels came out opaque magenta (RADAR_LG palette
+    entry 5, 181,66,181) where the Dreamcast art has see-through texels (its key, 255,0,255, alpha 0)."""
+    r, g, b = (int(c) for c in rgb[:3])
+    return r >= 150 and b >= 150 and g <= 0.55 * min(r, b)
 
 
-# ------------------------------------------------------------------ frames (SPEEDBG, ELAPSEBG and their small sizes)
-
-# The Dreamcast frame's design (HUDCOM SPEEDBG / ELAPSEBG, drawn at 2x the N64), in N64 texels: a thin light rim, a
-# darker line outside it along the top and the right, a dark band inside the rim, the black inside, and corners cut at
-# 45 degrees. Measured from the disc art: rim 1 Dreamcast texel, the outer line 1, the band 3, the cut 5.5.
-FRAME_RIM = 0.5
-FRAME_OUTER_LINE = 0.5      # top and right only
-FRAME_BAND = 1.5
-FRAME_CUT = 2.75
-FRAME_OUTER_SHADE = 65 / 139   # the outer line's brightness against the rim's (Dreamcast 65 against 139)
-
-
-def frame(record):
-    """A frame record (SPEEDBG, ELAPSEBG and their small sizes) redrawn in the Dreamcast frame's design (FRAME_*) over the
-    N64 frame's extent (its texels that are not palette index 0), in the N64's colours: the rim the N64's light edge
-    colour, the band its dark edge colour, the inside its inside colour, each as opaque as the N64's (the game sets the
-    frame's translucency when it draws it); outside it see-through like the N64's index 0."""
-    used = record.values != 0
-    cols = np.nonzero(used.any(0))[0]
-    rows = np.nonzero(used.any(1))[0]
-    x0, x1, y0, y1 = cols[0], cols[-1] + 1, rows[0], rows[-1] + 1
-    bands = colour_runs(record, (y0 + y1) // 2)
-    if bands[0][0] == 0:
-        bands = bands[1:]
-    rim, band, inside = bands[0][0], bands[1][0], bands[2][0]
-    s = SCALE
-    img = blank(record.h * s, record.w * s)
-
-    def octagon(left, top, right, bottom):
-        """The frame's outline moved in by these amounts (N64 texels) from each side; the corner cuts move in along
-        their diagonals by the mean of the two sides'."""
-        X0, Y0, X1, Y1 = (x0 + left) * s, (y0 + top) * s, (x1 - right) * s, (y1 - bottom) * s
-
-        def inside_fn(x, y):
-            ok = (x >= X0) & (x <= X1) & (y >= Y0) & (y <= Y1)
-            k = np.sqrt(2) * s
-            ok &= (x - x0 * s) + (y - y0 * s) >= FRAME_CUT * s + (left + top) / 2 * k
-            ok &= (x1 * s - x) + (y - y0 * s) >= FRAME_CUT * s + (right + top) / 2 * k
-            ok &= (x - x0 * s) + (y1 * s - y) >= FRAME_CUT * s + (left + bottom) / 2 * k
-            ok &= (x1 * s - x) + (y1 * s - y) >= FRAME_CUT * s + (right + bottom) / 2 * k
-            return ok
-        return inside_fn
-
-    h, w = img.shape[:2]
-    r, g, b, a = record.colour(rim)
-    shade = tuple(c * FRAME_OUTER_SHADE for c in (r, g, b))
-    layers = [
-        (octagon(0, 0, 0, 0), shade, a),
-        (octagon(0, FRAME_OUTER_LINE, FRAME_OUTER_LINE, 0), (r, g, b), a),
-        (octagon(FRAME_RIM, FRAME_OUTER_LINE + FRAME_RIM, FRAME_OUTER_LINE + FRAME_RIM, FRAME_RIM), record.colour(band)[:3],
-         record.colour(band)[3]),
-        (octagon(FRAME_RIM + FRAME_BAND, FRAME_OUTER_LINE + FRAME_RIM + FRAME_BAND, FRAME_OUTER_LINE + FRAME_RIM + FRAME_BAND,
-                 FRAME_RIM + FRAME_BAND), record.colour(inside)[:3], record.colour(inside)[3]),
-    ]
-    for shape, rgb, alpha in layers:
-        paint(img, coverage(h, w, shape), rgb, alpha)
-    return img
+def texels(record):
+    """A record whose design is its texels (the frames, the progress bars, the markers' flat cells): every texel a SCALE x
+    SCALE block of its own colour and alpha, exactly; key-fringe texels (key_fringe) see-through. The frames' stepped
+    corners, one-texel rims and the bars' lines stay as the texels have them."""
+    rgba = record.rgba().astype(np.float64)
+    fringe = np.array([[rgba[y, x, 3] > 0 and key_fringe(rgba[y, x]) for x in range(record.w)] for y in range(record.h)])
+    rgba[fringe, 3] = 0
+    big = np.kron(rgba, np.ones((SCALE, SCALE, 1)))
+    big[..., 3] /= 255.0
+    return big
 
 
 # ------------------------------------------------------------------ the odometer strip
@@ -385,67 +329,6 @@ def mapdot(record):
         shape = numeral_inside(cell + 1, cx - nh * NUMERAL_BOX[0] / NUMERAL_BOX[1] / 2, cy - nh / 2, nh, stroke=3.2)
         paint(img, coverage(h * s, w * s, shape), numeral_rgb)
     return img[::-1].copy()
-
-
-def radar(record):
-    """A progress bar record (RADAR_LG; RADAR_MD for four players): a rounded box (the bands of the N64's middle row: its
-    edge line, an inner line where it has one, the inside) and the chevron at its end (stored upside down: at the
-    record's bottom), redrawn as lines of the N64's widths and colours. The corner radius is where the edge colour
-    starts on the top row."""
-    s = SCALE
-    h, w = record.h, record.w
-    v = record.values
-    img = blank(h * s, w * s)
-    mid = h // 2
-    bands = colour_runs(record, mid)
-    half = bands[:len(bands) // 2 + 1]                # from the left edge to the inside
-    edge, inside = half[0][0], half[-1][0]
-    lines = [b[0] for b in half[1:-1]]                # inner lines between the edge and the inside (one texel each)
-    first_edge = next(x for x in range(w) if v[0, x] == edge)
-    radius = max(first_edge, 1) * s
-
-    def rounded(inset, r):
-        X0, Y0, X1, Y1 = inset, inset, w * s - inset, h * s - inset
-
-        def f(x, y):
-            dx = np.maximum(np.maximum(X0 + r - x, x - (X1 - r)), 0)
-            dy = np.maximum(np.maximum(Y0 + r - y, y - (Y1 - r)), 0)
-            return (np.hypot(dx, dy) <= r) & (x >= X0) & (x <= X1) & (y >= Y0) & (y <= Y1)
-        return f
-    for depth, index in enumerate([edge] + lines + [inside]):
-        r, g, b, a = record.colour(index)
-        inset = depth * s
-        paint(img, coverage(h * s, w * s, rounded(inset, max(radius - inset, 0.5 * s))), (r, g, b), a)
-    # the chevron: the colours other than the inside's on the interior columns of the lower half; its brightest colour
-    # is the line, its darkest (when another) the line's shadow. The flat top is the line's run on the chevron's first
-    # full row, the arms end where the line reaches the box's sides.
-    interior = v[mid:h - 2, 2:w - 2]
-    chevron = sorted(set(int(i) for i in np.unique(interior)) - {inside, 0})
-    if chevron:
-        light = max(chevron, key=lambda i: sum(record.colour(i)[:3]))
-        dark = min(chevron, key=lambda i: sum(record.colour(i)[:3]))
-        rows = [y for y in range(mid, h - 2) if any(v[y, x] in chevron for x in range(2, w - 2))]
-        top_row = next(y for y in rows if (v[y, 2:w - 2] == light).any())
-        flat_cols = [x for x in range(2, w - 2) if v[top_row, x] == light]
-        foot_row = max(y for y in rows if v[y, 1] in chevron or v[y, w - 2] in chevron or v[y, 2] == light)
-        path = [(0.5 * s, (foot_row + 0.5) * s), ((flat_cols[0] + 0.5) * s, (top_row + 0.5) * s),
-                ((flat_cols[-1] + 0.5) * s, (top_row + 0.5) * s), (w * s - 0.5 * s, (foot_row + 0.5) * s)]
-        clip = rounded(0, radius)
-        ys, xs = np.mgrid[0:h * s, 0:w * s] + 0.5
-        strokes = ([(dark, 1.0 * s)] if dark != light else []) + [(light, 0.5 * s)]
-        for colour_index, half_width in strokes:
-            r, g, b, a = record.colour(colour_index)
-            cov = stroke_coverage(h * s, w * s, list(zip(path[:-1], path[1:])), half_width)
-            paint(img, cov * clip(xs, ys), (r, g, b), a)
-    return img
-
-
-def flat(record):
-    """A record of flat colour cells (RADARBLIP): each texel a SCALE x SCALE block, exactly."""
-    rgba = record.rgba().astype(np.float64)
-    big = np.kron(rgba, np.ones((SCALE, SCALE, 1)))
-    big[..., 3] /= 255.0
-    return big
 
 
 # ------------------------------------------------------------------ the minimap (game/hud/AnimateTrackMap.c)
@@ -595,7 +478,7 @@ def minimaps(record):
     return out
 
 
-# ------------------------------------------------------------------ digit pages (7-segment)
+# ------------------------------------------------------------------ digit pages (traced from the Dreamcast glyphs)
 
 # (Dreamcast font, N64 font resource, N64 metrics resource): the Dreamcast fonts are the N64 ones at 2x (QUIVER24/32/40)
 DIGIT_FONTS = [
@@ -603,60 +486,149 @@ DIGIT_FONTS = [
     ('DIGITLG', '023_font_quiver16', '039_fontmetrics_quiver16'),
     ('DIGITXL', '026_font_quiver20', '042_fontmetrics_quiver20'),
 ]
+TRACE_UP = 16          # the Dreamcast glyph's coverage is followed at 1/16 texel
+TRACE_LEVEL = 0.5      # the outline: where the (bilinear) coverage crosses one half
+TRACE_TOLERANCE = 0.3  # Dreamcast texels an outline's straight runs may stray from the texels' edge positions
+
+
+def trace(glyph):
+    """The outline of a Dreamcast glyph as polygons, in its box's texel coordinates: the glyph's coverage read
+    bilinearly at 1/TRACE_UP texel, cut where it crosses TRACE_LEVEL, each outline reduced to its corners (straight runs
+    within TRACE_TOLERANCE). The Dreamcast glyphs are polygons (segments with 45-degree ends) whose edges the texels'
+    partial coverage places to a fraction of a texel: every end keeps the shape it has in that glyph."""
+    import cv2
+    g = np.pad(np.asarray(glyph, np.float32), 1)
+    big = cv2.resize(g, None, fx=TRACE_UP, fy=TRACE_UP, interpolation=cv2.INTER_LINEAR)
+    mask = (big >= TRACE_LEVEL).astype(np.uint8)
+    contours, _ = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    polys = []
+    for c in contours:
+        p = cv2.approxPolyDP(c, TRACE_TOLERANCE * TRACE_UP, True)[:, 0, :].astype(np.float64)
+        polys.append((p + 0.5) / TRACE_UP - 1)
+    return polys
+
+
+def fill_polygons(height, width, polys):
+    """Coverage of polygons (output texel coordinates; outlines with holes fill even-odd), SUPERSAMPLE x SUPERSAMPLE
+    samples per texel."""
+    import cv2
+    ss, shift = SUPERSAMPLE, 4
+    canvas = np.zeros((height * ss, width * ss), np.uint8)
+    pts = [np.round(p * ss * (1 << shift)).astype(np.int32) for p in polys if len(p) >= 3]
+    if pts:
+        cv2.fillPoly(canvas, pts, 1, lineType=cv2.LINE_8, shift=shift)
+    return canvas.reshape(height, ss, width, ss).mean((1, 3))
+
+
 SEGMENTS = 'abcdefg'      # top, upper right, lower right, bottom, lower left, upper left, middle
 GAP = 0.22                # the gap between segments, in segment thicknesses (the Dreamcast's: about 1 texel at 40 point)
-CORNER = 0.9              # the cut of an outer corner where two segments meet, in segment thicknesses
+CORNER = 0.9              # the cut of an outer corner, in segment thicknesses
 LIT = 0.5                 # Dreamcast coverage at a segment's middle that counts as lit
+# the segment ends whose shape is read from each Dreamcast digit: (segment, end) -> 'cut' (45 degrees, the inner edge
+# shorter) or 'square'; and the outer corners -> cut or not
+ENDS = [('a', 'left'), ('a', 'right'), ('d', 'left'), ('d', 'right'), ('f', 'top'), ('f', 'bottom'), ('b', 'top'),
+        ('b', 'bottom'), ('e', 'top'), ('e', 'bottom'), ('c', 'top'), ('c', 'bottom')]
+CORNERS = {'top left': ('a', 'f'), 'top right': ('a', 'b'), 'bottom left': ('d', 'e'), 'bottom right': ('d', 'c')}
 
 
 class SegmentDesign:
     """A 7-segment design in the proportions of a Dreamcast digit font: the '8' glyph's ink width W and height H, the
-    vertical segments' thickness t, the top, middle and bottom segments' th, tm, tb (all in Dreamcast texels), and which
-    segments each glyph lights.
+    vertical segments' thickness t, the top, middle and bottom segments' th, tm, tb (Dreamcast texels); and per digit the
+    lit segments and the shape of every segment end and outer corner as that digit has them on the disc (shapes).
 
-    Segments are trapezoids with 45-degree ends (the outer edge long, the inner edge short), as on the disc: where two meet
-    at an outer corner the corner is cut (CORNER) and a GAP runs along their joint; a segment with no neighbour at a
-    corner runs into it. The middle segment is pointed at both ends and reaches the outer edges."""
+    Segments are bars with ends cut at 45 degrees (the outer edge long) or square; a cut end leaves a GAP to the segment
+    it meets. The middle segment is pointed at both ends and reaches the outer edges."""
 
-    def __init__(self, W, H, t, th, tm, tb, lit):
+    def __init__(self, W, H, t, th, tm, tb, lit, shapes=None):
         self.W, self.H, self.t, self.th, self.tm, self.tb, self.lit = W, H, t, th, tm, tb, lit
+        self.shapes = shapes or {}
 
     @classmethod
     def measure(cls, alpha, glyphs):
-        """From the Dreamcast font's '8' (proportions) and digits (lit segments)."""
+        """From the Dreamcast font's '8' (proportions) and digits (lit segments, then each end's and corner's shape: the
+        one whose drawing at the disc's size lies closest to the disc glyph's coverage around it)."""
         import fonts
         def ink(code):
             _, x0, y0, x1, y1 = glyphs[code]
             g = alpha[y0:y1 + 1, x0:x1 + 1]
             cols, rows = fonts.ink_extent(g, 0), fonts.ink_extent(g, 1)
-            return g[rows[0]:rows[1], cols[0]:cols[1]]
-        eight = ink(ord('8'))
+            return g, cols, rows
+        eight, cols, rows = ink(ord('8'))
+        eight = eight[rows[0]:rows[1], cols[0]:cols[1]]
         H, W = eight.shape
-        upper = eight[int(H * 0.18):int(H * 0.36), :W // 2]
-        t = float(upper.sum(1).mean())
+        t = float(eight[int(H * 0.18):int(H * 0.36), :W // 2].sum(1).mean())
         mid = eight[:, int(W * 0.35):int(W * 0.65)].mean(1)
-        th = float(mid[:H // 4].sum())
-        tm = float(mid[H // 4:3 * H // 4].sum())
-        tb = float(mid[3 * H // 4:].sum())
-        lit = {}
+        th, tm, tb = float(mid[:H // 4].sum()), float(mid[H // 4:3 * H // 4].sum()), float(mid[3 * H // 4:].sum())
+        design = cls(W, H, t, th, tm, tb, {})
         for d in '0123456789':
-            g = ink(ord(d))
+            g, gc, gr = ink(ord(d))
             if d == '1':
-                lit[d] = 'bc'
-                continue
-            gh, gw = g.shape
-            probe = {'a': (W / 2, th / 2), 'b': (W - t / 2, H * 0.27), 'c': (W - t / 2, H * 0.73), 'd': (W / 2, H - tb / 2),
-                     'e': (t / 2, H * 0.73), 'f': (t / 2, H * 0.27), 'g': (W / 2, H / 2)}
-            on = ''
-            for seg, (x, y) in probe.items():
-                gx, gy = int(x * gw / W), int(y * gh / H)
-                if g[min(gy, gh - 1), min(gx, gw - 1)] >= LIT:
-                    on += seg
-            lit[d] = ''.join(sorted(on))
-        return cls(W, H, t, th, tm, tb, lit)
+                design.lit[d] = 'bc'
+                left = gc[1] - W           # the '1' is the right-hand segments of a digit cell
+            else:
+                body = g[gr[0]:gr[1], gc[0]:gc[1]]
+                gh, gw = body.shape
+                probe = {'a': (W / 2, th / 2), 'b': (W - t / 2, H * 0.27), 'c': (W - t / 2, H * 0.73),
+                         'd': (W / 2, H - tb / 2), 'e': (t / 2, H * 0.73), 'f': (t / 2, H * 0.27), 'g': (W / 2, H / 2)}
+                design.lit[d] = ''.join(sorted(seg for seg, (x, y) in probe.items()
+                                               if body[min(int(y * gh / H), gh - 1), min(int(x * gw / W), gw - 1)] >= LIT))
+                left = gc[0]
+            design.shapes[d] = design.fit_shapes(d, g, left, gr[0])
+        return design
 
-    def inside(self, segments, left, top, k):
-        """inside(x, y) of the lit segments, the digit's box at (left, top), k output texels per Dreamcast texel."""
+    def default_shapes(self, digit):
+        on = set(self.lit[digit])
+        shapes = {}
+        for seg, end in ENDS:
+            if seg not in on:
+                continue
+            meets = {('a', 'left'): 'f', ('a', 'right'): 'b', ('d', 'left'): 'e', ('d', 'right'): 'c',
+                     ('f', 'top'): 'a', ('b', 'top'): 'a', ('e', 'bottom'): 'd', ('c', 'bottom'): 'd'}.get((seg, end))
+            if meets is None:      # an end at the middle
+                other = {'f': 'e', 'b': 'c', 'e': 'f', 'c': 'b'}[seg]
+                shapes[(seg, end)] = 'cut' if ('g' in on or other in on) else 'square'
+            else:
+                shapes[(seg, end)] = 'cut' if meets in on else 'square'
+        for corner, (s1, s2) in CORNERS.items():
+            shapes[corner] = s1 in on and s2 in on
+        return shapes
+
+    def fit_shapes(self, digit, glyph, left, top):
+        """Each end's and corner's shape for this digit: of 'cut' and 'square' (a corner: cut or not), the one whose
+        drawing, at the disc's size and place, differs least from the disc glyph within reach of that end."""
+        shapes = self.default_shapes(digit)
+        h, w = glyph.shape
+        ys, xs = np.mgrid[0:h, 0:w] + 0.5
+        reach = 1.5 * self.t
+        for key in list(shapes):
+            u, v = self.end_point(key)
+            near = np.hypot(xs - (left + u), ys - (top + v)) <= reach
+            best = None
+            for choice in ((True, False) if isinstance(shapes[key], bool) else ('cut', 'square')):
+                trial = dict(shapes)
+                trial[key] = choice
+                cov = coverage(h, w, self.inside(self.lit[digit], left, top, 1.0, trial))
+                err = float(np.abs(cov - glyph)[near].sum())
+                if best is None or err < best[0] - 1e-9:
+                    best = (err, choice)
+            shapes[key] = best[1]
+        return shapes
+
+    def end_point(self, key):
+        """Where an end or corner lies in the digit cell (Dreamcast texels)."""
+        W, H, m = self.W, self.H, self.H / 2
+        if isinstance(key, str):
+            return {'top left': (0, 0), 'top right': (W, 0), 'bottom left': (0, H), 'bottom right': (W, H)}[key]
+        seg, end = key
+        x = W if seg in 'bc' or (seg in 'ad' and end == 'right') else 0
+        y = {('a', 'left'): 0, ('a', 'right'): 0, ('d', 'left'): H, ('d', 'right'): H, ('f', 'top'): 0, ('b', 'top'): 0,
+             ('f', 'bottom'): m, ('b', 'bottom'): m, ('e', 'top'): m, ('c', 'top'): m, ('e', 'bottom'): H,
+             ('c', 'bottom'): H}[key]
+        return x, y
+
+    def inside(self, segments, left, top, k, shapes):
+        """inside(x, y) of the lit segments with these end and corner shapes, the digit's box at (left, top), k output
+        texels per Dreamcast texel."""
         W, H, t, th, tm, tb = self.W, self.H, self.t, self.th, self.tm, self.tb
         m = H / 2
         gap = GAP * t / 2 * np.sqrt(2)        # half the gap, along x + y
@@ -666,68 +638,70 @@ class SegmentDesign:
         def inside(x, y):
             u, v = (x - left) / k, (y - top) / k
             ok = np.zeros(np.broadcast(u, v).shape, bool)
-            ur = W - u                    # distance from the right edge
-            vb = H - v                    # from the bottom
+            ur, vb = W - u, H - v
+            end = lambda seg, side: shapes.get((seg, side), 'square') == 'cut'
             if 'a' in on:
                 s = (v >= 0) & (v <= th)
-                s &= (u - v >= gap) if 'f' in on else (u >= 0)
-                s &= (ur - v >= gap) if 'b' in on else (ur >= 0)
+                s &= (u - v >= gap) if end('a', 'left') else (u >= 0)
+                s &= (ur - v >= gap) if end('a', 'right') else (ur >= 0)
                 ok |= s
             if 'd' in on:
                 s = (vb >= 0) & (vb <= tb)
-                s &= (u - vb >= gap) if 'e' in on else (u >= 0)
-                s &= (ur - vb >= gap) if 'c' in on else (ur >= 0)
+                s &= (u - vb >= gap) if end('d', 'left') else (u >= 0)
+                s &= (ur - vb >= gap) if end('d', 'right') else (ur >= 0)
                 ok |= s
             if 'g' in on:
-                s = (np.abs(v - m) <= tm / 2) & (u - np.abs(v - m) >= gap) & (ur - np.abs(v - m) >= gap)
-                ok |= s
-            # the verticals: (segment, distance from its outer edge, the segment across the middle from it)
-            for seg, dist, other in (('f', u, 'e'), ('b', ur, 'c'), ('e', u, 'f'), ('c', ur, 'b')):
+                ok |= (np.abs(v - m) <= tm / 2) & (u - np.abs(v - m) >= gap) & (ur - np.abs(v - m) >= gap)
+            for seg, dist in (('f', u), ('b', ur), ('e', u), ('c', ur)):
                 if seg not in on:
                     continue
                 s = (dist >= 0) & (dist <= t)
-                meets_middle = 'g' in on or other in on
                 if seg in 'fb':
-                    s &= (v - dist >= gap) if 'a' in on else (v >= 0)
-                    s &= (m - v - dist >= gap) if meets_middle else (v <= m)
+                    s &= (v - dist >= gap) if end(seg, 'top') else (v >= 0)
+                    s &= (m - v - dist >= gap) if end(seg, 'bottom') else (v <= m - gap)
                 else:
-                    s &= (vb - dist >= gap) if 'd' in on else (vb >= 0)
-                    s &= (v - m - dist >= gap) if meets_middle else (v >= m)
+                    s &= (v - m - dist >= gap) if end(seg, 'top') else (v >= m + gap)
+                    s &= (vb - dist >= gap) if end(seg, 'bottom') else (vb >= 0)
                 ok |= s
-            # outer corners where two segments meet are cut
-            for a_seg, b_seg, cu, cv in (('a', 'f', u, v), ('a', 'b', ur, v), ('d', 'e', u, vb), ('d', 'c', ur, vb)):
-                if a_seg in on and b_seg in on:
+            for corner, cu, cv in (('top left', u, v), ('top right', ur, v), ('bottom left', u, vb), ('bottom right', ur, vb)):
+                if shapes.get(corner):
                     ok &= ~((cu + cv < cut) & (cu < t) & (cv < max(th, tb)))
             return ok
         return inside
 
 
-def dot_rects(alpha, glyphs, code, frame_top):
-    """The ink rectangles of a Dreamcast glyph made of solid blocks ('.' ':'), as (x0, y0, x1, y1) in Dreamcast texels
-    relative to the glyph's ink left and the font's digit top (frame_top: the '8' ink top in its box)."""
-    import fonts
-    _, x0, y0, x1, y1 = glyphs[code]
-    g = alpha[y0:y1 + 1, x0:x1 + 1]
-    cols = fonts.ink_extent(g, 0)
-    rows_on = (g >= fonts.INK).any(1)
-    rects = []
-    y = 0
-    while y < len(rows_on):
-        if rows_on[y]:
-            start = y
-            while y < len(rows_on) and rows_on[y]:
-                y += 1
-            band = g[start:y]
-            # fractional edges from the coverage: the rows' mean coverage at the band's ends
-            top = start + 1 - band[0].max()
-            bottom = y - 1 + band[-1].max()
-            rects.append((0.0, top - frame_top, float(g[start:y].max(0).sum()), bottom - frame_top))
-        y += 1
-    return rects
+class DigitFont:
+    """A Dreamcast digit font: its glyphs' outlines (trace) and the '8' ink box that frames the digits."""
+
+    def __init__(self, alpha, glyphs):
+        import fonts
+        self.alpha, self.glyphs = alpha, glyphs
+        self.ink = {}
+        for code, (_, x0, y0, x1, y1) in glyphs.items():
+            g = alpha[y0:y1 + 1, x0:x1 + 1]
+            cols, rows = fonts.ink_extent(g, 0), fonts.ink_extent(g, 1)
+            if cols and rows:
+                self.ink[code] = (cols, rows)
+        (c0, c1), (r0, r1) = self.ink[ord('8')]
+        self.W, self.H, self.top = c1 - c0, r1 - r0, r0
+
+    def box(self, code):
+        _, x0, y0, x1, y1 = self.glyphs[code]
+        return self.alpha[y0:y1 + 1, x0:x1 + 1]
+
+    def outline(self, code):
+        return trace(self.box(code))
 
 
 def digit_pages(dc_files, review=None):
-    """{key: (rgba image, notes)} of the three digit pages."""
+    """{key: (rgba image, label)} of the three digit pages, and {('notes', font): notes}.
+
+    Every glyph the Dreamcast font has is its Dreamcast outline (trace), scaled by one factor per font: the digits as tall
+    as the N64's '8' ink, made smaller as a whole where a digit box is too narrow for the Dreamcast '8' between its gutters
+    (never narrower: the outline keeps its proportions). In its N64 box a digit's ink starts at the digits' left edge (the
+    '8' centred in the box), the '1' ends at their right edge; '.', ':', '-' and '/' are centred on the N64 glyph's ink;
+    all stand on the Dreamcast rows (the same top for every glyph). 'X' (a solid block) is the N64's ink box; a glyph the
+    Dreamcast font lacks or draws empty keeps the N64's."""
     import fonts
     out = {}
     for dc_stem, font_res, metrics_res in DIGIT_FONTS:
@@ -735,32 +709,26 @@ def digit_pages(dc_files, review=None):
         if dc is None:
             print('[hud] %s: not on the disc(s), %s stays the N64\'s' % (dc_stem, font_res), flush=True)
             continue
-        alpha, dc_glyphs = dc
-        design = SegmentDesign.measure(alpha, dc_glyphs)
+        font = DigitFont(*dc)
+        design = SegmentDesign.measure(*dc)
         pages = fonts.n64_pages(font_res)
         n64_glyphs = fonts.glyph_records(read_bytes(os.path.join(fonts.RES, metrics_res + '.bin')))
         page_alpha = [p.alpha for p in pages]
         s = SCALE
-        # the digits' height: the N64 '8' ink height, at SCALE; the width: the Dreamcast '8' aspect, made smaller as a
-        # whole where some digit box is too narrow for it (between its gutters)
         b8 = n64_glyphs[ord('8')]
-        cols8, rows8 = fonts.ink_box(page_alpha[b8[0]], b8)
-        n64_top, n64_bottom = (b8[2] + rows8[0]) * s, (b8[2] + rows8[1]) * s
-        k = (n64_bottom - n64_top) / design.H
+        _, rows8 = fonts.ink_box(page_alpha[b8[0]], b8)
+        n64_top, n64_bottom = rows8[0] * s, rows8[1] * s           # in the '8' box
+        k = (n64_bottom - n64_top) / font.H
         for d in '023456789':
-            code = ord(d)
-            _, x0, y0, x1, y1 = n64_glyphs[code]
-            gl, gr, _, _ = fonts.gutters(n64_glyphs, code)
-            k = min(k, ((x1 - x0 + 1) * s - gl - gr) / design.W)
-        # one height for all, centred on the N64 digits' ink
-        digit_h = design.H * k
-        top_in_box = (n64_top + n64_bottom) / 2 - digit_h / 2 - b8[2] * s
-        _, ex0, ey0, ex1, ey1 = dc_glyphs[ord('8')]
-        frame_top_dc = fonts.ink_extent(alpha[ey0:ey1 + 1, ex0:ex1 + 1], 1)[0]
+            _, x0, y0, x1, y1 = n64_glyphs[ord(d)]
+            gl, gr, _, _ = fonts.gutters(n64_glyphs, ord(d))
+            k = min(k, ((x1 - x0 + 1) * s - gl - gr) / font.W)
+        top = (n64_top + n64_bottom) / 2 - font.H * k / 2           # the '8' ink top in its box, centred on the N64's
         covs = [np.zeros((p.height * s, p.width * s)) for p in pages]
-        notes = {'scale': SCALE, 'dc_digit': [round(design.W, 2), round(design.H, 2)],
-                 'segment_thickness': [round(design.t, 2), round(design.th, 2), round(design.tm, 2), round(design.tb, 2)],
-                 'texels_per_dc_texel': round(k, 3), 'lit': design.lit, 'drawn': [], 'n64': []}
+        notes = {'scale': SCALE, 'dc_digit': [font.W, font.H], 'texels_per_dc_texel': round(k, 3), 'drawn': [], 'n64': [],
+                 'segments': {d: design.lit[d] for d in design.lit},
+                 'shapes': {d: {(' '.join(key) if isinstance(key, tuple) else key): v for key, v in sh.items()}
+                            for d, sh in design.shapes.items()}}
         for code, (b, x0, y0, x1, y1) in sorted(n64_glyphs.items()):
             if b >= len(pages):
                 continue
@@ -769,39 +737,25 @@ def digit_pages(dc_files, review=None):
             gl, gr, gt, gb = fonts.gutters(n64_glyphs, code)
             n64_box = page_alpha[b][y0:y1 + 1, x0:x1 + 1]
             n64_ink = fonts.ink_box(page_alpha[b], (b, x0, y0, x1, y1))
-            top = top_in_box      # the same place in every glyph box: the font's boxes share their baseline
-            shape = None
-            if ch.isdigit():
-                width = design.W * k
-                if ch == '1':
-                    right = min(bw - gr, (n64_ink[0][1] if n64_ink else bw / s) * s)
-                    left = right - width
-                else:
-                    left = min(max((bw - width) / 2, gl), bw - gr - width)
-                shape = design.inside(design.lit[ch], left, top, k)
-            elif ch == '-':
-                width = design.W * k
-                left = min(max((bw - width) / 2, gl), bw - gr - width)
-                shape = design.inside('g', left, top, k)
-            elif ch in '.:' and n64_ink:
-                rects = dot_rects(alpha, dc_glyphs, code, frame_top_dc)
-                rw = max(r[2] for r in rects) * k
-                cx = (n64_ink[0][0] + n64_ink[0][1]) / 2 * s
-                left = min(max(cx - rw / 2, gl), bw - gr - rw)
-                shape = union(*[polygon_inside([(left, top + r[1] * k), (left + rw, top + r[1] * k),
-                                                (left + rw, top + r[3] * k), (left, top + r[3] * k)]) for r in rects])
-            elif ch == 'X' and n64_ink:
-                # a solid block (the game's cursor / blank): the N64's ink box, exactly
+            cov = None
+            if ch == 'X' and n64_ink:
                 (c0, c1), (r0, r1) = n64_ink
-                shape = polygon_inside([(c0 * s, r0 * s), (c1 * s, r0 * s), (c1 * s, r1 * s), (c0 * s, r1 * s)])
-            elif ch == '/' and n64_ink:
-                shape = slash_inside(alpha, dc_glyphs, code, frame_top_dc, k, top, bw, gl, gr)
-            if shape is None:
+                cov = coverage(bh, bw, polygon_inside([(c0 * s, r0 * s), (c1 * s, r0 * s), (c1 * s, r1 * s), (c0 * s, r1 * s)]))
+            elif (ch.isdigit() or ch == '-') and n64_ink:
+                frame_left = min(max((bw - font.W * k) / 2, gl), bw - gr - font.W * k)
+                lit, shapes = (design.lit[ch], design.shapes[ch]) if ch.isdigit() else ('g', {})
+                cov = coverage(bh, bw, design.inside(lit, frame_left, top, k, shapes))
+            elif code in font.ink and n64_ink:
+                (dc0, dc1), _ = font.ink[code]
+                width = (dc1 - dc0) * k
+                cx = (n64_ink[0][0] + n64_ink[0][1]) / 2 * s
+                left = min(max(cx - width / 2, gl), bw - gr - width)
+                ox, oy = left - dc0 * k, top - font.top * k
+                cov = fill_polygons(bh, bw, [p * k + (ox, oy) for p in font.outline(code)])
+            if cov is None:
                 covs[b][y0 * s:(y1 + 1) * s, x0 * s:(x1 + 1) * s] = np.kron(n64_box, np.ones((s, s)))
                 notes['n64'].append(ch)
                 continue
-            cov = coverage(bh, bw, shape)
-            # nothing in the gutters
             if gl:
                 cov[:, :gl] = 0
             if gr:
@@ -815,38 +769,67 @@ def digit_pages(dc_files, review=None):
         for page, cov in zip(pages, covs):
             out[page.key] = (page_rgba_scaled(page, cov), '%s <- %s' % (font_res, dc_stem))
         notes['keys'] = [p.key for p in pages]
-        print('[hud] %s <- %s 7-segment: %s drawn, %s kept, %.3f texels per Dreamcast texel, keys %s' % (
-            font_res, dc_stem, ''.join(notes['drawn']), ''.join(notes['n64']) or 'none', k, ' '.join(notes['keys'])),
-            flush=True)
+        notes['check'] = glyph_check(font, design)
+        print('[hud] %s <- %s traced: %s drawn, %s kept, %.3f texels per Dreamcast texel, keys %s; outline against the '
+              'disc glyph, worst mean difference %.3f (%s)' % (
+                  font_res, dc_stem, ''.join(notes['drawn']), ''.join(notes['n64']) or 'none', k, ' '.join(notes['keys']),
+                  max(notes['check'].values()), max(notes['check'], key=notes['check'].get)), flush=True)
         if review:
             review_page(os.path.join(review, 'hud_%s.png' % dc_stem), pages, covs)
+            glyph_sheet(os.path.join(review, 'hud_%s_glyphs.png' % dc_stem), font, pages, covs, n64_glyphs)
         out[('notes', font_res)] = notes
     return out
 
 
-def slash_inside(alpha, glyphs, code, frame_top, k, top, bw, gl, gr):
-    """The Dreamcast '/': two parallelograms (its lower and upper halves) with a gap between, measured from the glyph:
-    its ink box, the slant from the bottom-left to the top-right, and its horizontal thickness."""
-    import fonts
-    _, x0, y0, x1, y1 = glyphs[code]
-    g = alpha[y0:y1 + 1, x0:x1 + 1]
-    cols, rows = fonts.ink_extent(g, 0), fonts.ink_extent(g, 1)
-    ink = g[rows[0]:rows[1], cols[0]:cols[1]]
-    H, W = ink.shape
-    thick = float(np.median(ink.sum(1)[ink.sum(1) > 1]))
-    width = W * k
-    left = min(max((bw - width) / 2, gl), bw - gr - width)
-    t0 = top + (rows[0] - frame_top) * k
-    tt = thick * k
-    slope = (W - thick) / H         # x moves this far left per row down
-    hgap = GAP * thick * k
-    mid = t0 + H * k / 2
+def glyph_check(font, design):
+    """{glyph: mean |coverage difference|} of each glyph as drawn (digits and '-' from the segment design, the others
+    traced) at the disc's own size and place against the disc glyph's coverage, texel by texel."""
+    out = {}
+    for code in sorted(font.ink):
+        ch = chr(code)
+        g = font.box(code)
+        (c0, c1), (r0, r1) = font.ink[code]
+        if ch.isdigit() or ch == '-':
+            left = c1 - design.W if ch == '1' else c0
+            lit, shapes = (design.lit[ch], design.shapes[ch]) if ch.isdigit() else ('g', {})
+            top = font.top if ch != '-' else font.top
+            back = coverage(g.shape[0], g.shape[1], design.inside(lit, left, top, 1.0, shapes))
+        else:
+            back = fill_polygons(g.shape[0], g.shape[1], font.outline(code))
+        out[ch] = round(float(np.abs(back - g).mean()), 4)
+    return out
 
-    def piece(ya, yb):
-        xa = left + (W - thick) * k - (ya - t0) * slope
-        xb = left + (W - thick) * k - (yb - t0) * slope
-        return polygon_inside([(xa, ya), (xa + tt, ya), (xb + tt, yb), (xb, yb)])
-    return union(piece(t0, mid - hgap), piece(mid + hgap, t0 + H * k))
+
+def glyph_sheet(path, font, pages, covs, n64_glyphs):
+    """Per glyph: the disc glyph (16 x per Dreamcast texel, nearest) beside its traced replacement cut from the page
+    (scaled to the same size), light on dark."""
+    import cv2
+    up = 16
+    tiles = []
+    for code in sorted(font.ink):
+        if code not in n64_glyphs:
+            continue
+        g = np.kron(font.box(code), np.ones((up, up)))
+        b, x0, y0, x1, y1 = n64_glyphs[code]
+        rep = covs[b][y0 * SCALE:(y1 + 1) * SCALE, x0 * SCALE:(x1 + 1) * SCALE]
+        f = up * 2 / SCALE                       # the page is 8 x the N64, the disc 2 x: the same size at 16 x the disc
+        rep = cv2.resize(rep.astype(np.float32), None, fx=f, fy=f, interpolation=cv2.INTER_NEAREST)
+        h = max(g.shape[0], rep.shape[0])
+        tile = np.zeros((h + 8, g.shape[1] + rep.shape[1] + 24))
+        tile[:g.shape[0], :g.shape[1]] = g
+        tile[:rep.shape[0], g.shape[1] + 16:g.shape[1] + 16 + rep.shape[1]] = rep
+        tile[:, g.shape[1] + 6:g.shape[1] + 10] = 0.35
+        tiles.append(tile)
+    width = max(t.shape[1] for t in tiles)
+    per_row = max(1, 2400 // width)
+    rows = []
+    for i in range(0, len(tiles), per_row):
+        row = [np.pad(t, ((0, max(x.shape[0] for x in tiles[i:i + per_row]) - t.shape[0]), (0, width - t.shape[1])))
+               for t in tiles[i:i + per_row]]
+        rows.append(np.concatenate(row, 1))
+    w = max(r.shape[1] for r in rows)
+    sheet = np.concatenate([np.pad(r, ((0, 0), (0, w - r.shape[1]))) for r in rows], 0)
+    Image.fromarray((24 + sheet * 220).clip(0, 255).astype(np.uint8), 'L').save(path)
 
 
 def page_rgba_scaled(page, cov):
@@ -900,7 +883,7 @@ def build(out_dir, dc=None, review=None):
 
     for name in ('SPEEDBG', 'SPEEDBG2', 'ELAPSEBG', 'ELAPSEBG2'):
         r = recs[name]
-        img = to_rgba8(frame(r))
+        img = to_rgba8(texels(r))
         save(r.key(), img, name)
         if review:
             review_pair(os.path.join(review, 'hud_%s.png' % name), r.rgba(), img)
@@ -910,12 +893,12 @@ def build(out_dir, dc=None, review=None):
     if review:
         review_pair(os.path.join(review, 'hud_MAPDOT.png'), r.rgba(), img)
     for r in (recs['RADAR_LG'], hud_records(HUD_MD_RESOURCE)['RADAR_MD']):
-        img = to_rgba8(radar(r))
+        img = to_rgba8(texels(r))
         save(r.key(), img, r.name)
         if review:
             review_pair(os.path.join(review, 'hud_%s.png' % r.name), r.rgba(), img)
     r = recs['RADARBLIP']
-    save(r.key(), to_rgba8(flat(r)), 'RADARBLIP')
+    save(r.key(), to_rgba8(texels(r)), 'RADARBLIP')
     r = recs['ODOMETER']
     strip, windows = odometer(r)
     for y, (key, img) in enumerate(sorted(windows.items())):
