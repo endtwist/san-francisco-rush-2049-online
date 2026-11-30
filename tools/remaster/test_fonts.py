@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Tests of tools/remaster/fonts.py that need no disc: the page keys, the repacking into the N64 layout, the texels.
+
+  python3 tools/remaster/test_fonts.py
+"""
+import os, sys, unittest
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, '..', 'content'))
+import numpy as np
+import fonts
+import rdp
+
+
+def n64_font(slot):
+    dc_stem, font_res, metrics_res = slot
+    pages = fonts.n64_pages(font_res)
+    glyphs = fonts.glyph_records(open(os.path.join(fonts.RES, metrics_res + '.bin'), 'rb').read())
+    return pages, glyphs
+
+
+def stand_in_dreamcast_font(pages, glyphs):
+    """A Dreamcast-like font made from the N64 one: every glyph at 2x (nearest), packed in its own order with a few
+    empty texels around it, so the repack has to find each one by its box and ink."""
+    order = sorted(glyphs, reverse=True)
+    sheet = np.zeros((1024, 1024))
+    boxes, x, y, row_h = {}, 3, 3, 0
+    for code in order:
+        b, x0, y0, x1, y1 = glyphs[code]
+        g = np.kron(pages[b].alpha[y0:y1 + 1, x0:x1 + 1], np.ones((2, 2)))
+        if x + g.shape[1] + 3 > sheet.shape[1]:
+            x, y, row_h = 3, y + row_h + 3, 0
+        sheet[y:y + g.shape[0], x:x + g.shape[1]] = g
+        boxes[code] = (0, x, y, x + g.shape[1] - 1, y + g.shape[0] - 1)
+        x += g.shape[1] + 3
+        row_h = max(row_h, g.shape[0])
+    return sheet, boxes
+
+
+class PageKeys(unittest.TestCase):
+    def test_key_matches_the_extractors_key(self):
+        """fonts.Page.key against tools/content/rdp.py texture_key (the same key as game/render/rdl_tmem.c)."""
+        for slot in fonts.SLOTS:
+            for page in n64_font(slot)[0]:
+                bits = 4 if page.tex_siz == 0 else 8
+                d = dict(fmt_id=page.tex_type, siz=page.tex_siz, w=page.width, h=page.height, mode_s=2, mode_t=2,
+                         tlut_type=None, bits=bits, vals=[int(v) for v in page.values.ravel()])
+                self.assertEqual(page.key, rdp.texture_key(d), slot)
+
+    def test_pages_and_keys(self):
+        keys = []
+        for slot in fonts.SLOTS:
+            pages, glyphs = n64_font(slot)
+            self.assertTrue(pages)
+            for page in pages:
+                self.assertLessEqual(page.width * page.height * (4 if page.tex_siz == 0 else 8), 4096 * 8, 'fits TMEM')
+                keys.append(page.key)
+            for code, (b, x0, y0, x1, y1) in glyphs.items():
+                self.assertLess(b, len(pages))
+                self.assertLessEqual(x1, pages[b].width - 1)
+                self.assertLessEqual(y1, pages[b].height - 1)
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(len(keys), 11)
+
+
+class Repack(unittest.TestCase):
+    def test_2x_glyphs_come_back_in_place(self):
+        """A stand-in font of the N64 glyphs at 2x repacks to the N64 page at 2x, but for the gutters."""
+        for slot in fonts.SLOTS:
+            pages, glyphs = n64_font(slot)
+            sheet, boxes = stand_in_dreamcast_font(pages, glyphs)
+            covs, notes = fonts.repack(slot[0], pages, glyphs, sheet, boxes)
+            self.assertTrue(notes['same_height'], slot)
+            # one offset for the whole font: 0, or raised to clear the bottom gutters
+            shift = -notes['baseline_offset']
+            self.assertTrue(0 <= shift <= fonts.SHAPE_TOLERANCE, slot)
+            self.assertEqual(notes['missing'], [])
+            self.assertEqual(notes['realigned'], [])
+            for code, (b, x0, y0, x1, y1) in glyphs.items():
+                want = np.kron(pages[b].alpha[y0:y1 + 1, x0:x1 + 1], np.ones((2, 2)))
+                if shift:
+                    if want[:shift].any():
+                        continue                 # ink at the box top: resampled to keep the shared baseline
+                    want = np.concatenate([want[shift:], np.zeros((shift, want.shape[1]))])
+                got = covs[b][2 * y0:2 * y1 + 2, 2 * x0:2 * x1 + 2]
+                h, w = got.shape
+                cols, rows = fonts.ink_extent(want, 0, fonts.COVERED), fonts.ink_extent(want, 1, fonts.COVERED)
+                if not cols:
+                    continue
+                gl, gr, gt, gb = fonts.kept_gutters(glyphs, code, cols[1] - cols[0], rows[1] - rows[0])
+                inner = np.zeros_like(want, bool)
+                inner[gt:h - gb, gl:w - gr] = True
+                if code in notes['fitted'] or code in notes['faint_trimmed']:
+                    continue
+                if not want[~inner].any():      # the ink clear of the gutters: back exactly where it was
+                    np.testing.assert_allclose(got, want, atol=1e-9, err_msg='%s %r' % (slot[0], chr(code)))
+                else:                           # slid inside them, whole
+                    self.assertFalse(got[~inner].any(), '%s %r' % (slot[0], chr(code)))
+                    self.assertAlmostEqual(got.sum(), want.sum(), 6)
+
+    def test_glyph_drawn_low_is_realigned(self):
+        """A Dreamcast glyph whose ink sits lower in its box than 2x the N64's (the colons) is placed back on the N64 ink."""
+        for slot in fonts.SLOTS:
+            pages, glyphs = n64_font(slot)
+            if ord(':') not in glyphs:
+                continue
+            sheet, boxes = stand_in_dreamcast_font(pages, glyphs)
+            straight, _ = fonts.repack(slot[0], pages, glyphs, sheet, boxes)
+            # the same colon 6 texels lower: its box grows 6 empty rows at the top
+            _, x0, y0, x1, y1 = boxes[ord(':')]
+            colon = sheet[y0:y1 + 1, x0:x1 + 1].copy()
+            low = np.zeros((1200, 1024)); low[:1024] = sheet
+            low[y0:y1 + 1, x0:x1 + 1] = 0
+            ly = 1030
+            low[ly + 6:ly + 6 + colon.shape[0], 3:3 + colon.shape[1]] = colon
+            low_boxes = dict(boxes); low_boxes[ord(':')] = (0, 3, ly, 2 + colon.shape[1], ly + 5 + colon.shape[0])
+            covs, notes = fonts.repack(slot[0], pages, glyphs, low, low_boxes)
+            self.assertEqual(notes['realigned'], [ord(':')], slot)
+            self.assertEqual(notes['missing'], [])
+            b, gx0, gy0, gx1, gy1 = glyphs[ord(':')]
+            np.testing.assert_allclose(covs[b][2 * gy0:2 * gy1 + 2, 2 * gx0:2 * gx1 + 2],
+                                       straight[b][2 * gy0:2 * gy1 + 2, 2 * gx0:2 * gx1 + 2], atol=1e-9, err_msg=slot[0])
+
+    def test_gutters_only_against_touching_boxes(self):
+        glyphs = {65: (0, 0, 0, 3, 9), 66: (0, 4, 0, 7, 9), 67: (0, 10, 0, 12, 9), 68: (0, 0, 10, 3, 19), 69: (1, 13, 0, 15, 9)}
+        self.assertEqual(fonts.gutters(glyphs, 65), (0, 1, 0, 1))   # B to the right, D below
+        self.assertEqual(fonts.gutters(glyphs, 66), (1, 0, 0, 0))   # A to the left; C is two texels away
+        self.assertEqual(fonts.gutters(glyphs, 67), (0, 0, 0, 0))   # E is on another page
+        self.assertEqual(fonts.gutters(glyphs, 68), (0, 0, 1, 0))
+
+    def test_wider_ink_is_fitted_inside_the_gutters(self):
+        pages = [fonts.Page('T', 12, 4, fonts.TEX_TYPE_I, 0, np.full((4, 12), 15, np.uint8))]
+        glyphs = {65: (0, 0, 0, 5, 3), 66: (0, 6, 0, 11, 3)}
+        sheet = np.zeros((16, 40))
+        sheet[0:8, 0:12] = 1.0         # A: exactly 2x the box, one gutter to fit -> 11 texels wide
+        sheet[0:8, 14:27] = 1.0        # B: one texel wider than 2x
+        boxes = {65: (0, 0, 0, 11, 7), 66: (0, 14, 0, 26, 7)}
+        covs, notes = fonts.repack('T', pages, glyphs, sheet, boxes)
+        page = covs[0]
+        self.assertEqual(page[:, 11].max(), 0)     # A's right gutter
+        self.assertEqual(page[:, 12].max(), 0)     # B's left gutter
+        self.assertGreater(page[:, :11].min(), 0.9)
+        self.assertGreater(page[:, 13:].min(), 0.9)
+        self.assertEqual(notes['fitted'], {65: 1, 66: 2})
+
+    def test_narrow_ink_keeps_its_gutters(self):
+        """An 'I' as wide as its 2x box is resampled into the room between its gutters: ink in a box's edge column would
+        show beside the glyph that touches it (the filter reads half a texel past a rectangle)."""
+        pages = [fonts.Page('T', 6, 4, fonts.TEX_TYPE_I, 0, np.full((4, 6), 15, np.uint8))]
+        glyphs = {73: (0, 0, 0, 1, 3), 66: (0, 2, 0, 5, 3)}
+        sheet = np.zeros((16, 40))
+        sheet[0:8, 0:4] = 1.0
+        sheet[0:8, 10:18] = 1.0
+        boxes = {73: (0, 0, 0, 3, 7), 66: (0, 10, 0, 17, 7)}
+        covs, notes = fonts.repack('T', pages, glyphs, sheet, boxes)
+        self.assertEqual(notes['fitted'].get(73), 1)
+        self.assertEqual(covs[0][:, 3].max(), 0)     # the I's right gutter
+        self.assertEqual(covs[0][:, 4].max(), 0)     # B's left gutter
+        self.assertGreater(covs[0][:, 0:3].min(), 0.5)
+
+    def test_no_ink_on_touching_edges_of_the_real_pages(self):
+        """Every glyph of every N64 font, repacked from the stand-in: no coverage in an edge row or column another box touches."""
+        for slot in fonts.SLOTS:
+            pages, glyphs = n64_font(slot)
+            sheet, boxes = stand_in_dreamcast_font(pages, glyphs)
+            covs, _ = fonts.repack(slot[0], pages, glyphs, sheet, boxes)
+            for code, (b, x0, y0, x1, y1) in glyphs.items():
+                box = covs[b][2 * y0:2 * y1 + 2, 2 * x0:2 * x1 + 2]
+                l, r, t, bt = fonts.kept_gutters(glyphs, code, 0, 0)
+                for on, edge in ((l, box[:, 0]), (r, box[:, -1]), (t, box[0]), (bt, box[-1])):
+                    if on:
+                        self.assertEqual(edge.max(), 0, '%s %d' % (slot[0], code))
+
+
+class Texels(unittest.TestCase):
+    def test_alpha_scaled_to_the_n64_top_level(self):
+        i4 = fonts.Page('I', 2, 1, fonts.TEX_TYPE_I, 0, np.zeros((1, 2), np.uint8))
+        ia = fonts.Page('IA', 2, 1, fonts.TEX_TYPE_IA, 1, np.zeros((1, 2), np.uint8))
+        cov = np.array([[0.0, 1.0]])
+        self.assertEqual(fonts.page_rgba(i4, cov)[0, 1].tolist(), [221] * 4)          # 13/15 of 255
+        self.assertEqual(fonts.page_rgba(ia, cov)[0, 1].tolist(), [221, 221, 221, 255])
+        # an empty texel takes the ink's grey (alpha 0), so filtering never pulls the edge toward black
+        self.assertEqual(fonts.page_rgba(i4, cov)[0, 0].tolist(), [221, 221, 221, 0])
+        self.assertEqual(fonts.page_rgba(ia, cov)[0, 0].tolist(), [221, 221, 221, 0])
+
+
+if __name__ == '__main__':
+    unittest.main()

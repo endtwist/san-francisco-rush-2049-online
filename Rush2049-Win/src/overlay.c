@@ -77,7 +77,7 @@ static const Glyph *glyph(int c, int small)
 static float romfont_char_width(int c, int small)
 {
     const Glyph *g = glyph(c, small);
-    return g ? (float)(g->x1 - g->x0 + (small ? 1 : 2)) : (small ? 6.0f : 8.0f);
+    return g ? (float)(g->x1 - g->x0 + 1 + (small ? 0 : 1)) : (small ? 6.0f : 8.0f);
 }
 
 float romfont_width(const char *s, int small)
@@ -137,10 +137,10 @@ static float text(const char *s, float x, float y, Col c, int small, float scale
         const Glyph *g = glyph(ch, small);
         if (g && g->bank < 2 && g_bank_tex[small][g->bank]) {
             int bh = g_bank_h[small][g->bank];
-            float w = (float)(g->x1 - g->x0), h = (float)(g->y1 - g->y0);
+            float w = (float)(g->x1 - g->x0 + 1), h = (float)(g->y1 - g->y0 + 1);   /* the box is inclusive */
             quad(g_bank_tex[small][g->bank], pen, y, w * scale, h * scale,
-                 g->x0 / 96.0f, (float)g->y0 / bh, g->x1 / 96.0f, (float)g->y1 / bh, c.r, c.g, c.b, c.a);
-            pen += (w + (small ? 1 : 2)) * scale;
+                 g->x0 / 96.0f, (float)g->y0 / bh, (g->x1 + 1) / 96.0f, (float)(g->y1 + 1) / bh, c.r, c.g, c.b, c.a);
+            pen += (w + (small ? 0 : 1)) * scale;
         } else {
             pen += (small ? 7 : 9) * scale;
         }

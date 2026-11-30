@@ -11,7 +11,7 @@
  *            [--dump-first STATE_HEX FILE] [--timeout SECONDS]
  *            [--dump-at FIELD FILE] [--poke-at FIELD ADDR_HEX BYTES_HEX]...   (development: plans/online.md mockups)
  *            [--ram-hash FILE] [--ram-dump-at FIELD PREFIX]   (G-ram, : per-field RDRAM + scratch hashes)
- *            [--frame-dump-at FIELD FILE]   (needs -DGC_NATIVE: at FIELD, the 8 MB image the app's renderer reads, page by page as gcb.c
+ *            [--frame-dump-at FIELD FILE]...   (needs -DGC_NATIVE: at FIELD, the 8 MB image the app's renderer reads, page by page as gcb.c
  *                         fill_live: the native state's page source (gfx_page_read: typed state, frame blocks and vertex buffers);
  *                         tools/render/rdl_dump reads it)
  *            [--native-image]   (G-ram adapter, needs -DGC_NATIVE: the RDRAM hash / dump of every field is taken from the image the
@@ -111,8 +111,10 @@ static int g_native_img; static u8 *g_native_buf;
 static u32 g_nat_fields, g_nat_mismatch, g_nat_first_field, g_nat_first_addr; static u64 g_nat_bytes_bad;
 static u64 g_nat_ptr_fields, g_nat_ptr_tokens, g_nat_ptr_members, g_nat_ptr_null;
 #include "native/app.h"
-static const char *g_framedump_file; static u32 g_framedump_field = 0xFFFFFFFFu;
-static void frame_dump(void)
+/* --frame-dump-at FIELD FILE, repeatable: one frame image per field */
+enum { FRAMEDUMPS_MAX = 256 };
+static const char *g_framedump_files[FRAMEDUMPS_MAX]; static u32 g_framedump_fields[FRAMEDUMPS_MAX]; static int g_nframedumps;
+static void frame_dump(const char *file)
 {
     enum { PAGE = 4096 };
     u8 *img = calloc(1, GC_RDRAM_SIZE);
@@ -120,7 +122,7 @@ static void frame_dump(void)
     for (u32 pa = 0; pa < GC_RDRAM_SIZE; pa += PAGE) {
         gfx_page_read(pa, img + pa, PAGE);   /* the frame's memory as the RSP reads it (frame blocks and vertex buffers included) */
     }
-    if (!(d = fopen(g_framedump_file, "wb")) || fwrite(img, 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", g_framedump_file); _exit(2); }
+    if (!(d = fopen(file, "wb")) || fwrite(img, 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", file); _exit(2); }
     fclose(d);
     free(img);
 }
@@ -165,7 +167,8 @@ static void ram_gate(u32 field)
         fprintf(g_ramhash, "K %u %016llx\n", field, (unsigned long long)ram_hash(gram_mask_rdram_known(raw, GC_RDRAM_SIZE), GC_RDRAM_SIZE));
     if (g_ramhash) gram_scan_field(field, gram_mask_rdram_known(raw, GC_RDRAM_SIZE));   /* gram.py --scan ($GRAM_SCAN) */
 #ifdef GC_NATIVE
-    if (g_framedump_file && field == g_framedump_field) frame_dump();
+    for (int k = 0; k < g_nframedumps; k++)
+        if (field == g_framedump_fields[k]) frame_dump(g_framedump_files[k]);
 #endif
     if (g_ramdump_prefix && field == g_ramdump_field) {
         char fn[1024]; FILE *d;
@@ -177,9 +180,20 @@ static void ram_gate(u32 field)
         fclose(d);
     }
 }
+/* The memory image --dump-first / --dump-at write. Native build: the game's memory is the native state and gc_rdram only its
+ * residue (pages of it are not mapped, so writing it fails), so the image is the one --native-image composes (kernel_image.c). */
+static const u8 *dump_image(u32 field)
+{
+#ifdef GC_NATIVE
+    return native_image(field);
+#else
+    (void)field;
+    return gc_rdram;
+#endif
+}
 #ifdef GC_NATIVE
 #define g_native_img_on() (g_native_img)
-#define g_framedump_on() (g_framedump_file != NULL)
+#define g_framedump_on() (g_nframedumps > 0)
 #else
 #define g_native_img_on() 0
 #define g_framedump_on() 0
@@ -516,7 +530,7 @@ static int on_retrace(void *user, u32 field)
         /* the mirror (big-endian, as the emulator dumps) at the first retrace whose state has a
          * bit of STATE: the first race frame 0x200000 for the key-structure gate */
         FILE *d = fopen(g_dump_first, "wb");
-        if (!d || fwrite(gc_rdram, 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", g_dump_first); _exit(2); }
+        if (!d || fwrite(dump_image(field), 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", g_dump_first); _exit(2); }
         fclose(d);
         g_dumped = 1;
         out("DUMP %s field=%u state=0x%08X %s\n", g_name, field, st, g_dump_first);
@@ -529,7 +543,7 @@ static int on_retrace(void *user, u32 field)
         }
     if (g_dump_at_file && field == g_dump_at_field) {
         FILE *d = fopen(g_dump_at_file, "wb");
-        if (!d || fwrite(gc_rdram, 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", g_dump_at_file); _exit(2); }
+        if (!d || fwrite(dump_image(field), 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", g_dump_at_file); _exit(2); }
         fclose(d);
         out("DUMP %s field=%u state=0x%08X %s\n", g_name, field, st, g_dump_at_file);
     }
@@ -862,7 +876,10 @@ int main(int argc, char **argv)
         }
 #endif
 #ifdef GC_NATIVE
-        else if (!strcmp(argv[i], "--frame-dump-at") && i + 2 < argc) { g_framedump_field = (u32)strtoul(argv[++i], 0, 0); g_framedump_file = argv[++i]; }
+        else if (!strcmp(argv[i], "--frame-dump-at") && i + 2 < argc) {
+            if (g_nframedumps == FRAMEDUMPS_MAX) { fprintf(stderr, "run: at most %d --frame-dump-at\n", FRAMEDUMPS_MAX); return 2; }
+            g_framedump_fields[g_nframedumps] = (u32)strtoul(argv[++i], 0, 0); g_framedump_files[g_nframedumps++] = argv[++i];
+        }
 #endif
         else if (!strcmp(argv[i], "--ram-dump-at") && i + 2 < argc) { g_ramdump_field = (u32)strtoul(argv[++i], 0, 0); g_ramdump_prefix = argv[++i]; }
         else if (!strcmp(argv[i], "--pak-dump") && i + 2 < argc) { int port = atoi(argv[++i]) - 1; const char *fn = argv[++i]; if (port >= 0 && port < 4) g_pak_dump[port] = fn; }
@@ -897,6 +914,7 @@ int main(int argc, char **argv)
 #ifdef GC_NATIVE
     gc_mem_ops = &run_peek_ops;   /* the runner's reads by address (scripts, RUN_WATCH, reports) read the native state by address
                                    * (n64_peek_u32 / n64_poke_u32); the game itself runs unattached */
+    if (g_dump_first || g_dump_at_file) g_native_img = 1;   /* the dumps are the composed image (dump_image) */
     if (g_native_img) kernel_image_init();   /* the image's shipped data sections: the loads from power-on on (kernel_image.c) */
 #endif
     sbs_start();

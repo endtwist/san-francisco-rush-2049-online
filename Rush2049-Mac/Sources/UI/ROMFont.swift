@@ -17,8 +17,8 @@ final class ROMFont {
         let y0: Int
         let x1: Int
         let y1: Int
-        var w: Int { x1 - x0 }
-        var h: Int { y1 - y0 }
+        var w: Int { x1 - x0 + 1 }   // the box is inclusive: x0...x1, y0...y1
+        var h: Int { y1 - y0 + 1 }
     }
 
     static let shared = ROMFont()
@@ -92,7 +92,7 @@ final class ROMFont {
         var total: CGFloat = 0
         for ch in s {
             guard let m = metrics(for: ch, small: small) else { total += small ? 6 : 8; continue }
-            total += CGFloat(m.w + (small ? 1 : 2))
+            total += CGFloat(m.w + (small ? 0 : 1))
         }
         return total
     }
@@ -154,7 +154,7 @@ final class ROMFont {
                 ctx.setFillColor(color.cgColor)
                 ctx.fill(r)
                 ctx.restoreGState()
-                penX += CGFloat(m.w + (small ? 1 : 2)) * scale
+                penX += CGFloat(m.w + (small ? 0 : 1)) * scale
             } else {
                 penX += (small ? 7 : 9) * scale
             }

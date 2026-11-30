@@ -1,0 +1,10 @@
+# fields 800
+# screens (tools/remaster/texpack/screens.txt): RECORDS and TOTALS. START (300) -> state 4; START (360) -> main menu;
+# D-down (420) to RECORDS; A (480) -> the RECORDS screen (600); A (600) on its first row; D-down (720), A (760) -> TOTALS (700 on).
+300 1000 0 0 6
+360 1000 0 0 6
+420 0400 0 0 6
+480 8000 0 0 6
+600 8000 0 0 6
+720 0400 0 0 6
+760 8000 0 0 6

@@ -213,7 +213,12 @@ ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_begin_solo,_web_solo_resu
 # the online page (web/online/src/browser): TypeScript bundled for the browser with web/online's esbuild -> build/online-page.js
 build_page() {
   local ESBUILD="$WEB/online/node_modules/.bin/esbuild"
-  if [ ! -x "$ESBUILD" ]; then echo "[web] page: no esbuild (cd web/online && npm ci): build/online-page.js not built"; return 0; fi
+  if [ ! -x "$ESBUILD" ]; then
+    # the page is part of the app (the ONLINE screens): install web/online's packages (package-lock.json) rather than ship without it
+    echo "[web] page: installing web/online's packages (npm ci)"
+    (cd "$WEB/online" && npm ci --no-audit --no-fund) || { echo "[web] page: error: npm ci in web/online failed: build/online-page.js not built" >&2; exit 1; }
+    [ -x "$ESBUILD" ] || { echo "[web] page: error: no $ESBUILD after npm ci" >&2; exit 1; }
+  fi
   "$ESBUILD" "$WEB/online/src/browser/online-page.ts" --bundle --format=esm --target=es2022 --sourcemap \
      --outfile="$OUT/online-page.js" --log-level=warning
   echo "[web] page: build/online-page.js"

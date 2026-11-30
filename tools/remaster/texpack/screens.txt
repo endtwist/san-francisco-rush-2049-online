@@ -1,0 +1,76 @@
+# The screens of the texture pack's "screens" set (screens.py capture): name, runner script (tools/playable/scripts),
+# the field the screen is up, runner flags. Fields from each script's STATE / PHASE log (tools/playable/run).
+#
+# boot, title, attract
+startup             attract.txt                       120
+pak_warning         attract.txt                       250
+title               coverage/attract_long.txt         2560
+attract             attract.txt                       700
+# the front end, 1 player, no Controller Pak
+main_menu           race.txt                          400
+players             race.txt                          450
+select_mode         race.txt                          520
+select_track        race.txt                          580
+car_select          race.txt                          640
+options             menu_options.txt                  520
+audio               menu_audio.txt                    540
+video               menu_video.txt                    560
+records             screens/records.txt               600
+totals              screens/records.txt               700
+cheats              features/cheats_race.txt          700
+circuit             coverage/circuit_code.txt         600
+# Controller Pak screens
+pak_manager         pakmgr.txt                        300
+pak_players         pak/create.txt                    800    --pak-env
+pak_create_player   pak/create.txt                    1000   --pak-env
+pak_error           pak/pakerr.txt                    1050   --pak-env
+records_pak         coverage/records_pages.txt        2600   --pak-env
+records_pak_p7      coverage/records_pages.txt        3300   --pak-env
+# race: countdown, HUD, pause menu and its sub-screens, finish, name entry, results
+countdown           race.txt                          760
+race_hud            race.txt                          1400
+pause_menu          coverage/pause_options.txt        1200
+pause_options       coverage/pause_options.txt        1300
+pause_controls      coverage/pause_options.txt        1900
+pause_audio         coverage/pause_options.txt        2490
+pause_video         coverage/pause_options.txt        3140
+pause_rumble        coverage/pause_options.txt        3820
+name_entry          playthru/race_end.txt             14260
+best_laps           playthru/race_end.txt             14370
+results             playthru/race_end.txt             14800
+practice_results    features/practice_views.txt       5080
+# the other modes' HUDs and ends
+stunt_hud           stunt.txt                         1400
+obstacle_hud        features/obstacle_end.txt         3000
+obstacle_results    features/obstacle_end.txt         20100
+obstacle_records    features/obstacle_end.txt         20600
+battle2p_hud        battle.txt                        1400
+battle4p_hud        features/battle4p.txt             2000
+battle_results      features/arenas_battle.txt        3850
+race2p_hud          features/race2p_t2.txt            1500
+race2p_results      features/race2p_t2.txt            24900
+stunt4p_hud         features/stunt4p.txt              2000
+# the ONLINE screens (the runner's --online: the development lobby)
+online_main_menu    online/01_main_menu_online.txt    530    --online
+online              online/02_online.txt              640    --online
+online_create_room  online/03_create_room.txt         740    --online
+online_browse_rooms online/04_browse_rooms.txt        780    --online
+online_room_lobby   online/05_room_lobby.txt          760    --online
+online_lobby_ready  online/05b_room_lobby_ready.txt   800    --online
+online_results      online/06_online_results.txt      1000   --online
+# effects (@dense: every other field for 1.5 s): weapons, explosions, scorch marks, pickups, sparks, smoke, the stunt wings
+fx_battle_weapons_a coverage/battle_weapons.txt       3000   @dense
+fx_battle_weapons_b coverage/battle_weapons.txt       9000   @dense
+fx_battle_weapons_c coverage/battle_weapons.txt       20000  @dense
+fx_battle_kills_a   coverage/battle_kills.txt         5000   @dense
+fx_battle_kills_b   coverage/battle_kills.txt         12000  @dense
+fx_battle_scorch    coverage/battle_scorch_recycle.txt 3000  @dense
+fx_battle_pickups_a coverage/battle_pickups.txt       4000   @dense
+fx_battle_pickups_b coverage/battle_pickups.txt       20000  @dense
+fx_battle_sonic     coverage/battle_sonic.txt         4000   @dense
+fx_battle_lob       coverage/battle_lob.txt           4000   @dense
+fx_battle_mines     coverage/battle3p_mines.txt       4000   @dense
+fx_cone_hit         cone_hit.txt                      1800   @dense
+fx_stunt_a          stunt.txt                         1800   @dense
+fx_stunt_b          stunt.txt                         2300   @dense
+fx_race_long        features/cheats_race.txt          8000   @dense
