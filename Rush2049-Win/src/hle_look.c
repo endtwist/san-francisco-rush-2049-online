@@ -941,9 +941,6 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     sun_view_projection(sun, centre, lightVP);
     if (prev) {
         call_motion(L, f, cur, prev, xScale);
-        glBindBuffer(GL_ARRAY_BUFFER, L->prevVbo);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)f->nverts * HLE_VERTEX_STRIDE), prev, GL_STREAM_DRAW);
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
     HleEncodePass pass;
     memset(&pass, 0, sizeof pass);
@@ -953,6 +950,7 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     pass.callMotion = prev ? (const float (*)[2])L->callMotion : NULL;
     pass.lightGain = v.lightGain;
     pass.prevVbo = prev ? L->prevVbo : 0;
+    pass.prevVerts = prev;
     int savedSamples = r->samples;
     r->samples = 1;
 

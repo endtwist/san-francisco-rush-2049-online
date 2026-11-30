@@ -184,6 +184,8 @@ void hle_tex_init(HleTexCache *c, const char *resources, const char *texture_pac
 void hle_tex_free(HleTexCache *c);
 void hle_tex_begin_frame(HleTexCache *c);
 void hle_tex_end_frame(HleTexCache *c);
+/* Frame texture i as an RGBA image resolved as hle_tex_get resolves it (malloc'd, *w x *h; NULL none): the sky's seams. */
+unsigned char *hle_tex_image(HleTexCache *c, int i, const HleFrame *f, int *w, int *h);
 /* GL texture for frame texture i (NULL entry when none). Pointer valid until
  * the next hle_tex_* call. */
 const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f);
@@ -326,7 +328,46 @@ typedef struct {
     int raceLayout;         /* RHLEConfig.raceLayout: the widescreen race layout (hle_widescreen.c), set by the host in a race */
     int pixelFog;           /* RHLEConfig.pixelFog: with high quality, fog per pixel (1, the default) or per vertex (0) */
     int reflections;        /* RHLEConfig.reflections: with high quality, car paint reflections (1, the default; RUSH_REFLECTIONS=0 off) */
+    int roundSky;           /* RHLEConfig.roundSky: with high quality, the sky drawn round (hle_sky.c; 1, the default; RUSH_ROUND_SKY=0 off) */
+    int skySeams;           /* RHLEConfig.skySeams: with the round sky, clamped panels from padded textures (1; RUSH_SKY_SEAMS=0 off) */
 } HleConfig;
+
+/* ---- the round sky (hle_sky.c, RHLESkyDome.swift, RHLESkySeams.swift) ---- */
+typedef struct {            /* one of the game's sky triangles (RHLESkyTriangle) */
+    float st[3][2], world[3][3];
+    float axis[2];          /* its sky call's axis (x, z) */
+    float angle[3];         /* the corners' angles about the axis, unwrapped about the first off the axis */
+    int call, texture;      /* the sky call (one per view); the frame texture of its draw's tile 0 (-1 none) */
+    int apex;               /* the corner on the axis (a lid's centre), -1 none */
+} HleSkyTriangle;
+typedef struct { int first, count, panel; } HleSkySpan;   /* vertices of one panel (-1: of no panel) in the dome's bytes */
+typedef struct {
+    uint8_t *bytes;         /* the rounded sky's vertices (RDLF records), appended after the frame's */
+    size_t nbytes, capbytes;
+    int *spanFirst, *spanCount;   /* per draw: its spans; spanCount -1 = not a sky draw */
+    int capranges;
+    HleSkySpan *spans;
+    int nspans, capspans;
+    HleSkyTriangle *tris;   /* the game's sky triangles, a panel's together */
+    int ntris, captris;
+    int *panelFirst, *panelCount;   /* panel k: triangles panelFirst[k] .. + panelCount[k] (one draw, texture, angle range) */
+    int npanels, cappanels;
+} HleSkyDome;
+typedef struct {
+    int valid;
+    uint32_t object;        /* the sky object's model record */
+    float centre[3];        /* the rings' centre in the model's space */
+} HleSkyAxis;
+struct HleRenderer;
+/* the padded texture of a sky panel (RHLESkySeams), by plan key */
+typedef struct { uint64_t key; GLuint tex; uint64_t lastFrame; } HleSkyPanelTexture;
+enum { HLE_SKY_PADDING = 1 };   /* texels of padding on every side of a padded panel texture */
+/* Round the sky draws of frame f (vertex data verts): 1 when the dome has any. */
+int hle_sky_build(HleSkyDome *dome, HleSkyAxis *axis, const HleFrame *f, const uint8_t *verts);
+/* The padded texture of panel `panel` (texture unit state not kept), made now when `mayMake` (else 0 until made); 0 = none. */
+GLuint hle_sky_panel_texture(struct HleRenderer *r, const HleFrame *f, int panel, int mayMake, int *made);
+void hle_sky_panels_end_frame(struct HleRenderer *r);
+void hle_sky_free(struct HleRenderer *r);
 
 /* ---- the widescreen race layout (hle_widescreen.c, RHLEWidescreen.swift) ---- */
 typedef struct {
@@ -421,6 +462,7 @@ typedef struct {
     float light[16];        /* world -> the sun's clip (column-major; the shadow pass) */
     float lightGain;        /* the game's additive light in HDR */
     GLuint prevVbo;
+    const uint8_t *prevVerts;   /* the frame's vertex records 1/60 s earlier (encode uploads them into prevVbo, the round sky after them) */
     int hasFirstScene;      /* out: the x placement of the first 3D draw encoded */
     float firstSceneScale, firstSceneOffset;
 } HleEncodePass;
@@ -475,6 +517,11 @@ typedef struct HleRenderer {
     GLuint lookProg, lookGlbProg, shadowProg, shadowGlbProg;   /* made on the look's first use */
     HleGlbLocations lookGlbLoc, shadowGlbLoc;
     GLint lookLoc[3], shadowLoc;   /* the look program's u_viewKick / u_viewJitter / u_viewMotion; the shadow program's u_light */
+    HleSkyDome sky;         /* the round sky of the frame being encoded (high quality) */
+    HleSkyAxis skyAxis;     /* its axis, kept across frames */
+    HleSkyPanelTexture *skyPanels;   /* its padded panel textures (RHLESkySeams) */
+    int nskyPanels, capskyPanels;
+    uint64_t skyFrame;      /* encodes so far (the padded textures' last use) */
     GLint envFaceVPLoc, envPassLoc;   /* uniforms of the program: the environment face's view-projection, 1 in the environment pass */
 } HleRenderer;
 

@@ -146,8 +146,6 @@ public final class RHLELook {
     private var boostHold: Double = 0
     private var frameNumber = 0
     private var sceneCache: (frame: RHLEFrame, scene: [Bool], hidden: Set<Int>, cars: Set<Int>, views: Int)?
-    private var previousRing: [MTLBuffer] = []
-    private var previousRingIndex = 0
     private var compositeState: (pipeline: MTLRenderPipelineState, depth: MTLDepthStencilState, samples: Int)?
 
     public init(renderer: RHLERenderer) {
@@ -345,16 +343,6 @@ public final class RHLELook {
         return device.makeSamplerState(descriptor: d)!
     }()
 
-    func previousBuffer(_ data: Data) -> MTLBuffer {
-        let n = max(16, data.count)
-        if previousRing.count < 3 { previousRing.append(device.makeBuffer(length: n, options: .storageModeShared)!) }
-        previousRingIndex = (previousRingIndex + 1) % previousRing.count
-        if previousRing[previousRingIndex].length < n { previousRing[previousRingIndex] = device.makeBuffer(length: n * 3 / 2, options: .storageModeShared)! }
-        let b = previousRing[previousRingIndex]
-        data.withUnsafeBytes { b.contents().copyMemory(from: $0.baseAddress!, byteCount: data.count) }
-        return b
-    }
-
     // MARK: uniforms (RHLELookShaders RHLELookU)
 
     struct Uniforms {
@@ -457,7 +445,7 @@ public final class RHLELook {
         let prev = (previous?.count == verts.count) ? previous : nil
         let xScale = (r.firstScenePlacement?.scale ?? (4.0 / 3.0) / r.config.aspect) * kick.x
         r.callMotion = prev.map { RHLELook.callMotion(frame, vertices: verts, previous: $0, xScale: xScale) } ?? [:]
-        r.previousPositions = prev.map { previousBuffer($0) }
+        r.previousVertices = prev
         r.carCalls = cars
         r.lookHidden = fx.contains(.shadows) ? hidden : []
         r.lookLightGain = venue.lightGain
@@ -470,7 +458,7 @@ public final class RHLELook {
             stageMs.append((name, (own.gpuEndTime - own.gpuStartTime) * 1000))
         }
         defer {   // the app's own pass (the HUD) draws as without the look
-            r.pass = .normal; r.drawFilter = nil; r.view = RHLEViewU(); r.previousPositions = nil; r.callMotion = [:]; r.lookHidden = []
+            r.pass = .normal; r.drawFilter = nil; r.view = RHLEViewU(); r.previousVertices = nil; r.callMotion = [:]; r.lookHidden = []
         }
 
         // the shadow map: the cars from the sun, around the player's car

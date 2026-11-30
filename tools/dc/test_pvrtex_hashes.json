@@ -1,0 +1,1586 @@
+{
+"20000218 V1.000": {
+"ATTRACT.ROM": {
+"sha1": "0c5fc58af7f2c772",
+"textures": 19
+},
+"CAR1.ROM": {
+"sha1": "a1e3a743bdf3f741",
+"textures": 26
+},
+"CAR10.ROM": {
+"sha1": "e05926998d0190a1",
+"textures": 24
+},
+"CAR11.ROM": {
+"sha1": "8906d387cc18b8cf",
+"textures": 27
+},
+"CAR12.ROM": {
+"sha1": "1c8e0b6d71037c57",
+"textures": 10
+},
+"CAR13.ROM": {
+"sha1": "024fe42ace098f0d",
+"textures": 9
+},
+"CAR2.ROM": {
+"sha1": "4073b807eb784d03",
+"textures": 24
+},
+"CAR3.ROM": {
+"sha1": "3d80311e364b5e5f",
+"textures": 21
+},
+"CAR4.ROM": {
+"sha1": "4881c81856c45f98",
+"textures": 26
+},
+"CAR5.ROM": {
+"sha1": "61d9cfcd451c5d6e",
+"textures": 28
+},
+"CAR6.ROM": {
+"sha1": "815ceb570057e1e0",
+"textures": 30
+},
+"CAR7.ROM": {
+"sha1": "c54830aa0229b03f",
+"textures": 23
+},
+"CAR8.ROM": {
+"sha1": "f5dc3d3db90a98a5",
+"textures": 24
+},
+"CAR9.ROM": {
+"sha1": "49019eb3fcd6e3de",
+"textures": 24
+},
+"COMICSANSMS18BKAFONTTEX.ROM": {
+"sha1": "8b5bdc2d1f8fba9d",
+"textures": 1
+},
+"COMICSANSMS20BKAFONTTEX.ROM": {
+"sha1": "17d3cb729233068c",
+"textures": 1
+},
+"COMICSANSMS24BKAFONTTEX.ROM": {
+"sha1": "d3274981d0f907da",
+"textures": 1
+},
+"COMICSANSMS32BKAFONTTEX.ROM": {
+"sha1": "2c181339b75d6497",
+"textures": 1
+},
+"COMICSANSMS48BAFONTTEX.ROM": {
+"sha1": "bb4369c3a5fd7aa3",
+"textures": 1
+},
+"DM1.ROM": {
+"sha1": "b17cb52690e6cc6e",
+"textures": 22
+},
+"DM10.ROM": {
+"sha1": "3bc1b5c60a3d9684",
+"textures": 2
+},
+"DM2.ROM": {
+"sha1": "630f2c1c30873140",
+"textures": 34
+},
+"DM3.ROM": {
+"sha1": "18cdf3f588b282d0",
+"textures": 75
+},
+"DM4.ROM": {
+"sha1": "3b907ddcff4b81a1",
+"textures": 25
+},
+"DM5.ROM": {
+"sha1": "ba7c3bbb8bc26154",
+"textures": 22
+},
+"DM6.ROM": {
+"sha1": "ee5fd402884aac6f",
+"textures": 27
+},
+"DM7.ROM": {
+"sha1": "52170c49e1d2c55d",
+"textures": 29
+},
+"DM8.ROM": {
+"sha1": "a7cdd62963d19a1f",
+"textures": 15
+},
+"DUMMYFONTTEX.ROM": {
+"sha1": "17d3cb729233068c",
+"textures": 1
+},
+"HUD.ROM": {
+"sha1": "12a9c8e28341c4fe",
+"textures": 120
+},
+"HUD1.ROM": {
+"sha1": "ed2677597536accc",
+"textures": 3
+},
+"INTERFACE.ROM": {
+"sha1": "3d8da902d4b5fe2d",
+"textures": 4
+},
+"SELOPT.ROM": {
+"sha1": "b9924acb52647f34",
+"textures": 30
+},
+"SELTRK.ROM": {
+"sha1": "e1e8d0911ff8385f",
+"textures": 1
+},
+"STUNT1.ROM": {
+"sha1": "a173e10ffe3a29cd",
+"textures": 39
+},
+"STUNT3.ROM": {
+"sha1": "f0e7c08bbc780930",
+"textures": 24
+},
+"TARGETS.ROM": {
+"sha1": "84e37b077106d322",
+"textures": 42
+},
+"TRACK1.ROM": {
+"sha1": "ff1f85392fdd687b",
+"textures": 317
+},
+"TRACK2.ROM": {
+"sha1": "b4d9e82291fe85c5",
+"textures": 246
+},
+"TRACK3.ROM": {
+"sha1": "1dd3c2946087fccb",
+"textures": 263
+},
+"TRACK4.ROM": {
+"sha1": "b3b933eb9721892a",
+"textures": 279
+},
+"TRACK5.ROM": {
+"sha1": "28182be071eb89a9",
+"textures": 219
+},
+"TRACK6.ROM": {
+"sha1": "a5811625897173e6",
+"textures": 208
+},
+"VEHICLES.ROM": {
+"sha1": "086848440f7e15dc",
+"textures": 44
+},
+"WINGS.ROM": {
+"sha1": "059aa36c892b5f96",
+"textures": 2
+}
+},
+"20000403 V0.800": {
+"ATTRACT.ROM": {
+"sha1": "8e2e72e5a512ad16",
+"textures": 22
+},
+"CAR1.ROM": {
+"sha1": "cd9418a7f11fac24",
+"textures": 28
+},
+"CAR10.ROM": {
+"sha1": "d91018eb977c8bd2",
+"textures": 25
+},
+"CAR11.ROM": {
+"sha1": "215e288634f37e11",
+"textures": 27
+},
+"CAR12.ROM": {
+"sha1": "4ecfbe563d589ba4",
+"textures": 12
+},
+"CAR13.ROM": {
+"sha1": "587e1ce3ab6cd5d5",
+"textures": 10
+},
+"CAR2.ROM": {
+"sha1": "31d7a05a05c57fb7",
+"textures": 26
+},
+"CAR3.ROM": {
+"sha1": "3f55264562e110af",
+"textures": 23
+},
+"CAR4.ROM": {
+"sha1": "d36502679e555cd4",
+"textures": 28
+},
+"CAR5.ROM": {
+"sha1": "3d15020a8faf8569",
+"textures": 30
+},
+"CAR6.ROM": {
+"sha1": "d959d37b42b9af63",
+"textures": 32
+},
+"CAR7.ROM": {
+"sha1": "64750dd2a917b206",
+"textures": 26
+},
+"CAR8.ROM": {
+"sha1": "db0627e724f41b96",
+"textures": 26
+},
+"CAR9.ROM": {
+"sha1": "653baea75e379e67",
+"textures": 26
+},
+"DIGITLGFONTTEX.ROM": {
+"sha1": "02db570d44ed1c29",
+"textures": 1
+},
+"DIGITMDFONTTEX.ROM": {
+"sha1": "c50f6d5a97192d3e",
+"textures": 1
+},
+"DIGITSMFONTTEX.ROM": {
+"sha1": "05e4eac1e301f60c",
+"textures": 1
+},
+"DIGITXLFONTTEX.ROM": {
+"sha1": "d383f6956789f558",
+"textures": 1
+},
+"DM1.ROM": {
+"sha1": "391553a40c785505",
+"textures": 24
+},
+"DM10.ROM": {
+"sha1": "3e5b13cd9ec7cf50",
+"textures": 2
+},
+"DM2.ROM": {
+"sha1": "5fa49350262c583a",
+"textures": 22
+},
+"DM3.ROM": {
+"sha1": "69c4a039317f31e4",
+"textures": 68
+},
+"DM4.ROM": {
+"sha1": "3dbc5f5d28c1ebdc",
+"textures": 47
+},
+"DM5.ROM": {
+"sha1": "2c469046d449780f",
+"textures": 29
+},
+"DM6.ROM": {
+"sha1": "43158d20264cc217",
+"textures": 24
+},
+"DM7.ROM": {
+"sha1": "f032919a8eb1dc88",
+"textures": 45
+},
+"DM8.ROM": {
+"sha1": "9c488b3d27555108",
+"textures": 64
+},
+"DM9.ROM": {
+"sha1": "faca7ee05ccc2410",
+"textures": 8
+},
+"HUD.ROM": {
+"sha1": "63f461f72bcfa6ff",
+"textures": 126
+},
+"HUD1.ROM": {
+"sha1": "608837a0e147ee82",
+"textures": 7
+},
+"HUDLGFONTTEX.ROM": {
+"sha1": "868c12eed90da78b",
+"textures": 1
+},
+"HUDMDFONTTEX.ROM": {
+"sha1": "f2f56d746f2ffec1",
+"textures": 1
+},
+"HUDSMFONTTEX.ROM": {
+"sha1": "332e1f341295b22d",
+"textures": 1
+},
+"HUDXLFONTTEX.ROM": {
+"sha1": "f7c6a4f6476d3a46",
+"textures": 1
+},
+"HUDXXLFONTTEX.ROM": {
+"sha1": "568ad1cd9928b8e5",
+"textures": 1
+},
+"INTERFACE.ROM": {
+"sha1": "3d8da902d4b5fe2d",
+"textures": 4
+},
+"LEGALFONTTEX.ROM": {
+"sha1": "2e17647018a37d79",
+"textures": 1
+},
+"MENULGFONTTEX.ROM": {
+"sha1": "3d53d29d1245c991",
+"textures": 1
+},
+"MENUMDFONTTEX.ROM": {
+"sha1": "f504f739eeca119c",
+"textures": 1
+},
+"MENUSMFONTTEX.ROM": {
+"sha1": "3d928fee365da56f",
+"textures": 1
+},
+"MENUTITLEFONTTEX.ROM": {
+"sha1": "e078c7e4d6f8bfb5",
+"textures": 1
+},
+"OBSTACLE1.ROM": {
+"sha1": "2eb0e23c26e71bc5",
+"textures": 7
+},
+"SELOPT.ROM": {
+"sha1": "b9924acb52647f34",
+"textures": 30
+},
+"STUNT1.ROM": {
+"sha1": "135202376ac7edc5",
+"textures": 34
+},
+"STUNT3.ROM": {
+"sha1": "1bf863469508c523",
+"textures": 23
+},
+"STUNT4.ROM": {
+"sha1": "8ce395aab81b91a1",
+"textures": 1
+},
+"TARGETS.ROM": {
+"sha1": "0e93aa3d6e00e55c",
+"textures": 40
+},
+"TESTFONTTEX.ROM": {
+"sha1": "f2217d0bf50fd58c",
+"textures": 1
+},
+"TRACK1.ROM": {
+"sha1": "b84d0c8c88c34565",
+"textures": 320
+},
+"TRACK2.ROM": {
+"sha1": "21c1968ce720fc4a",
+"textures": 257
+},
+"TRACK3.ROM": {
+"sha1": "d93fddb7dab847a9",
+"textures": 261
+},
+"TRACK4.ROM": {
+"sha1": "d11903fcc6c17b51",
+"textures": 279
+},
+"TRACK5.ROM": {
+"sha1": "0d04b709a5061c82",
+"textures": 245
+},
+"TRACK6.ROM": {
+"sha1": "ad952b418988bc97",
+"textures": 209
+},
+"VEHICLES.ROM": {
+"sha1": "eeb0a8c7a808d574",
+"textures": 44
+},
+"WEAPONS.ROM": {
+"sha1": "f92588183cdcd214",
+"textures": 46
+},
+"WINGS.ROM": {
+"sha1": "059aa36c892b5f96",
+"textures": 2
+}
+},
+"20000630 V0.900": {
+"ATTRACT.LZS": {
+"sha1": "95b22c70c383dc52",
+"textures": 23
+},
+"CAR1.LZS": {
+"sha1": "d2d48bd2be97314f",
+"textures": 31
+},
+"CAR10.LZS": {
+"sha1": "9d0ac716898cf761",
+"textures": 28
+},
+"CAR10PJ1.LZS": {
+"sha1": "cc0570754f7c1654",
+"textures": 21
+},
+"CAR10PJ10.LZS": {
+"sha1": "6095f397fe221b94",
+"textures": 21
+},
+"CAR10PJ11.LZS": {
+"sha1": "6095f397fe221b94",
+"textures": 21
+},
+"CAR10PJ12.LZS": {
+"sha1": "6095f397fe221b94",
+"textures": 21
+},
+"CAR10PJ2.LZS": {
+"sha1": "6ec394a30ae451bf",
+"textures": 21
+},
+"CAR10PJ3.LZS": {
+"sha1": "f39e1cd851d319ff",
+"textures": 21
+},
+"CAR10PJ4.LZS": {
+"sha1": "6b725c46404729c2",
+"textures": 21
+},
+"CAR10PJ5.LZS": {
+"sha1": "6095f397fe221b94",
+"textures": 21
+},
+"CAR10PJ6.LZS": {
+"sha1": "c0774479c145f01c",
+"textures": 21
+},
+"CAR10PJ7.LZS": {
+"sha1": "0753ac87a35fb325",
+"textures": 21
+},
+"CAR10PJ8.LZS": {
+"sha1": "54e083958831a97f",
+"textures": 21
+},
+"CAR10PJ9.LZS": {
+"sha1": "6095f397fe221b94",
+"textures": 21
+},
+"CAR11.LZS": {
+"sha1": "560ca881f2e2fecc",
+"textures": 24
+},
+"CAR11PJ1.LZS": {
+"sha1": "921e5eaaea01f253",
+"textures": 14
+},
+"CAR11PJ10.LZS": {
+"sha1": "c5d7054eebc31831",
+"textures": 14
+},
+"CAR11PJ11.LZS": {
+"sha1": "c5d7054eebc31831",
+"textures": 14
+},
+"CAR11PJ12.LZS": {
+"sha1": "c5d7054eebc31831",
+"textures": 14
+},
+"CAR11PJ2.LZS": {
+"sha1": "0e2534cbd114b956",
+"textures": 14
+},
+"CAR11PJ3.LZS": {
+"sha1": "9e3a61d277fc562e",
+"textures": 14
+},
+"CAR11PJ4.LZS": {
+"sha1": "d5f342ec6fe3f8db",
+"textures": 14
+},
+"CAR11PJ5.LZS": {
+"sha1": "a188bb83574b3f57",
+"textures": 14
+},
+"CAR11PJ6.LZS": {
+"sha1": "fc7660830d2fd7fc",
+"textures": 14
+},
+"CAR11PJ7.LZS": {
+"sha1": "bc9930103009a0a4",
+"textures": 14
+},
+"CAR11PJ8.LZS": {
+"sha1": "aaa4a5c4ac766470",
+"textures": 14
+},
+"CAR11PJ9.LZS": {
+"sha1": "c5d7054eebc31831",
+"textures": 14
+},
+"CAR12.LZS": {
+"sha1": "e7977ff7722e7771",
+"textures": 11
+},
+"CAR12PJ1.LZS": {
+"sha1": "03052dce551a2407",
+"textures": 6
+},
+"CAR12PJ10.LZS": {
+"sha1": "f14881f96247bfd6",
+"textures": 6
+},
+"CAR12PJ11.LZS": {
+"sha1": "f14881f96247bfd6",
+"textures": 6
+},
+"CAR12PJ12.LZS": {
+"sha1": "f14881f96247bfd6",
+"textures": 6
+},
+"CAR12PJ2.LZS": {
+"sha1": "5c1dc41cf5ed4645",
+"textures": 6
+},
+"CAR12PJ3.LZS": {
+"sha1": "37f6a878c33f5025",
+"textures": 6
+},
+"CAR12PJ4.LZS": {
+"sha1": "909f0ca037634b72",
+"textures": 6
+},
+"CAR12PJ5.LZS": {
+"sha1": "f14881f96247bfd6",
+"textures": 6
+},
+"CAR12PJ6.LZS": {
+"sha1": "ceb862804573accc",
+"textures": 6
+},
+"CAR12PJ7.LZS": {
+"sha1": "e3c068dbfb1c811a",
+"textures": 6
+},
+"CAR12PJ8.LZS": {
+"sha1": "e51e4189f1c2074c",
+"textures": 6
+},
+"CAR12PJ9.LZS": {
+"sha1": "f14881f96247bfd6",
+"textures": 6
+},
+"CAR13.LZS": {
+"sha1": "7b67673fca5a6bd2",
+"textures": 12
+},
+"CAR13PJ1.LZS": {
+"sha1": "b2fa9f2f0fa22a3b",
+"textures": 6
+},
+"CAR13PJ10.LZS": {
+"sha1": "9d0324a7dc7ac879",
+"textures": 6
+},
+"CAR13PJ11.LZS": {
+"sha1": "9d0324a7dc7ac879",
+"textures": 6
+},
+"CAR13PJ12.LZS": {
+"sha1": "9d0324a7dc7ac879",
+"textures": 6
+},
+"CAR13PJ2.LZS": {
+"sha1": "52e167e402c1e3e8",
+"textures": 6
+},
+"CAR13PJ3.LZS": {
+"sha1": "8a1bde0617f9c764",
+"textures": 6
+},
+"CAR13PJ4.LZS": {
+"sha1": "55a476c072d03f83",
+"textures": 6
+},
+"CAR13PJ5.LZS": {
+"sha1": "9d0324a7dc7ac879",
+"textures": 6
+},
+"CAR13PJ6.LZS": {
+"sha1": "062cdae030be8f9c",
+"textures": 6
+},
+"CAR13PJ7.LZS": {
+"sha1": "28386a1a842b0060",
+"textures": 6
+},
+"CAR13PJ8.LZS": {
+"sha1": "0c43ae185751724b",
+"textures": 6
+},
+"CAR13PJ9.LZS": {
+"sha1": "9d0324a7dc7ac879",
+"textures": 6
+},
+"CAR1PJ1.LZS": {
+"sha1": "adbdae1ccc858e21",
+"textures": 29
+},
+"CAR1PJ10.LZS": {
+"sha1": "60956b863772a0ae",
+"textures": 29
+},
+"CAR1PJ11.LZS": {
+"sha1": "60956b863772a0ae",
+"textures": 29
+},
+"CAR1PJ12.LZS": {
+"sha1": "60956b863772a0ae",
+"textures": 29
+},
+"CAR1PJ2.LZS": {
+"sha1": "91997eaadd263637",
+"textures": 29
+},
+"CAR1PJ3.LZS": {
+"sha1": "cef4d568b714acbf",
+"textures": 29
+},
+"CAR1PJ4.LZS": {
+"sha1": "0056ee21ddd7786a",
+"textures": 29
+},
+"CAR1PJ5.LZS": {
+"sha1": "64856955223700a7",
+"textures": 29
+},
+"CAR1PJ6.LZS": {
+"sha1": "67013815d362b47f",
+"textures": 28
+},
+"CAR1PJ7.LZS": {
+"sha1": "76bbfb81d7bb72a5",
+"textures": 28
+},
+"CAR1PJ8.LZS": {
+"sha1": "7d7d134ccc4cb02c",
+"textures": 27
+},
+"CAR1PJ9.LZS": {
+"sha1": "60956b863772a0ae",
+"textures": 29
+},
+"CAR2.LZS": {
+"sha1": "ff1d343b05b4732a",
+"textures": 29
+},
+"CAR2PJ1.LZS": {
+"sha1": "643bcbd570c28936",
+"textures": 24
+},
+"CAR2PJ10.LZS": {
+"sha1": "fccf17535b361613",
+"textures": 24
+},
+"CAR2PJ11.LZS": {
+"sha1": "fccf17535b361613",
+"textures": 24
+},
+"CAR2PJ12.LZS": {
+"sha1": "fccf17535b361613",
+"textures": 24
+},
+"CAR2PJ2.LZS": {
+"sha1": "eb13ab5ccc1d6ee0",
+"textures": 24
+},
+"CAR2PJ3.LZS": {
+"sha1": "b99d0357a3f24594",
+"textures": 24
+},
+"CAR2PJ4.LZS": {
+"sha1": "1c8313e24a0e3dd8",
+"textures": 24
+},
+"CAR2PJ5.LZS": {
+"sha1": "fccf17535b361613",
+"textures": 24
+},
+"CAR2PJ6.LZS": {
+"sha1": "c084aa24b4aceba6",
+"textures": 24
+},
+"CAR2PJ7.LZS": {
+"sha1": "dc062847d91bc46a",
+"textures": 24
+},
+"CAR2PJ8.LZS": {
+"sha1": "184aeaaf43540472",
+"textures": 24
+},
+"CAR2PJ9.LZS": {
+"sha1": "fccf17535b361613",
+"textures": 24
+},
+"CAR3.LZS": {
+"sha1": "5c9a18b594531573",
+"textures": 25
+},
+"CAR3PJ1.LZS": {
+"sha1": "d660278a1cfb544c",
+"textures": 10
+},
+"CAR3PJ10.LZS": {
+"sha1": "685bf8bcbf107cfb",
+"textures": 10
+},
+"CAR3PJ11.LZS": {
+"sha1": "685bf8bcbf107cfb",
+"textures": 10
+},
+"CAR3PJ12.LZS": {
+"sha1": "685bf8bcbf107cfb",
+"textures": 10
+},
+"CAR3PJ2.LZS": {
+"sha1": "14c17174669c8f4f",
+"textures": 10
+},
+"CAR3PJ3.LZS": {
+"sha1": "47125ac9f757fc88",
+"textures": 10
+},
+"CAR3PJ4.LZS": {
+"sha1": "ea55d09af3e27e86",
+"textures": 10
+},
+"CAR3PJ5.LZS": {
+"sha1": "685bf8bcbf107cfb",
+"textures": 10
+},
+"CAR3PJ6.LZS": {
+"sha1": "8b84b8281e17e92d",
+"textures": 10
+},
+"CAR3PJ7.LZS": {
+"sha1": "c351202bafb04fed",
+"textures": 10
+},
+"CAR3PJ8.LZS": {
+"sha1": "16161ed698e64d77",
+"textures": 10
+},
+"CAR3PJ9.LZS": {
+"sha1": "685bf8bcbf107cfb",
+"textures": 10
+},
+"CAR4.LZS": {
+"sha1": "681a488a5724960b",
+"textures": 31
+},
+"CAR4PJ1.LZS": {
+"sha1": "0ab049d850c9b5d6",
+"textures": 23
+},
+"CAR4PJ10.LZS": {
+"sha1": "119033653326044d",
+"textures": 23
+},
+"CAR4PJ11.LZS": {
+"sha1": "119033653326044d",
+"textures": 23
+},
+"CAR4PJ12.LZS": {
+"sha1": "119033653326044d",
+"textures": 23
+},
+"CAR4PJ2.LZS": {
+"sha1": "a855a8bf75625679",
+"textures": 23
+},
+"CAR4PJ3.LZS": {
+"sha1": "ca3bfe0986080856",
+"textures": 23
+},
+"CAR4PJ4.LZS": {
+"sha1": "776475adb2995d38",
+"textures": 23
+},
+"CAR4PJ5.LZS": {
+"sha1": "119033653326044d",
+"textures": 23
+},
+"CAR4PJ6.LZS": {
+"sha1": "e79d5fc0232d6a9c",
+"textures": 23
+},
+"CAR4PJ7.LZS": {
+"sha1": "dd37dcf94adb6ac0",
+"textures": 23
+},
+"CAR4PJ8.LZS": {
+"sha1": "c56818c708c6d76d",
+"textures": 23
+},
+"CAR4PJ9.LZS": {
+"sha1": "119033653326044d",
+"textures": 23
+},
+"CAR5.LZS": {
+"sha1": "1aaa61f47947d912",
+"textures": 32
+},
+"CAR5PJ1.LZS": {
+"sha1": "3ba563acf5586190",
+"textures": 26
+},
+"CAR5PJ10.LZS": {
+"sha1": "c938cc28d2d3522f",
+"textures": 26
+},
+"CAR5PJ11.LZS": {
+"sha1": "c938cc28d2d3522f",
+"textures": 26
+},
+"CAR5PJ12.LZS": {
+"sha1": "c938cc28d2d3522f",
+"textures": 26
+},
+"CAR5PJ2.LZS": {
+"sha1": "d38d9d9626be8563",
+"textures": 26
+},
+"CAR5PJ3.LZS": {
+"sha1": "3382ea4571a807ca",
+"textures": 26
+},
+"CAR5PJ4.LZS": {
+"sha1": "59e1ca5d9648b966",
+"textures": 26
+},
+"CAR5PJ5.LZS": {
+"sha1": "c938cc28d2d3522f",
+"textures": 26
+},
+"CAR5PJ6.LZS": {
+"sha1": "88b16cfccda34129",
+"textures": 26
+},
+"CAR5PJ7.LZS": {
+"sha1": "68dfe6be8e993be4",
+"textures": 26
+},
+"CAR5PJ8.LZS": {
+"sha1": "251a249418e5ad89",
+"textures": 26
+},
+"CAR5PJ9.LZS": {
+"sha1": "c938cc28d2d3522f",
+"textures": 26
+},
+"CAR6.LZS": {
+"sha1": "77cffe837dfd042e",
+"textures": 36
+},
+"CAR6PJ1.LZS": {
+"sha1": "47fc214633da5bda",
+"textures": 20
+},
+"CAR6PJ10.LZS": {
+"sha1": "a926b03d4b51dac4",
+"textures": 20
+},
+"CAR6PJ11.LZS": {
+"sha1": "a926b03d4b51dac4",
+"textures": 20
+},
+"CAR6PJ12.LZS": {
+"sha1": "a926b03d4b51dac4",
+"textures": 20
+},
+"CAR6PJ2.LZS": {
+"sha1": "3b928e270bfbd5bc",
+"textures": 20
+},
+"CAR6PJ3.LZS": {
+"sha1": "90a96e048172d6a0",
+"textures": 20
+},
+"CAR6PJ4.LZS": {
+"sha1": "a3e407d10b55c943",
+"textures": 20
+},
+"CAR6PJ5.LZS": {
+"sha1": "a926b03d4b51dac4",
+"textures": 20
+},
+"CAR6PJ6.LZS": {
+"sha1": "ca8a6199423d120a",
+"textures": 20
+},
+"CAR6PJ7.LZS": {
+"sha1": "637b92fbc09db25d",
+"textures": 20
+},
+"CAR6PJ8.LZS": {
+"sha1": "e21b1af08861978e",
+"textures": 20
+},
+"CAR6PJ9.LZS": {
+"sha1": "a926b03d4b51dac4",
+"textures": 20
+},
+"CAR7.LZS": {
+"sha1": "085ce7681cca9705",
+"textures": 29
+},
+"CAR7PJ1.LZS": {
+"sha1": "46deae5185e11a38",
+"textures": 23
+},
+"CAR7PJ10.LZS": {
+"sha1": "f6f40cf1e7d55638",
+"textures": 23
+},
+"CAR7PJ11.LZS": {
+"sha1": "f6f40cf1e7d55638",
+"textures": 23
+},
+"CAR7PJ12.LZS": {
+"sha1": "f6f40cf1e7d55638",
+"textures": 23
+},
+"CAR7PJ2.LZS": {
+"sha1": "6bfe38c14a07f291",
+"textures": 23
+},
+"CAR7PJ3.LZS": {
+"sha1": "1d7577f3880cdb5a",
+"textures": 23
+},
+"CAR7PJ4.LZS": {
+"sha1": "b026db931a121be3",
+"textures": 23
+},
+"CAR7PJ5.LZS": {
+"sha1": "f6f40cf1e7d55638",
+"textures": 23
+},
+"CAR7PJ6.LZS": {
+"sha1": "ae91286b65aca850",
+"textures": 23
+},
+"CAR7PJ7.LZS": {
+"sha1": "f1d3743c8693a1d3",
+"textures": 23
+},
+"CAR7PJ8.LZS": {
+"sha1": "9c594e3d00d6f25f",
+"textures": 23
+},
+"CAR7PJ9.LZS": {
+"sha1": "f6f40cf1e7d55638",
+"textures": 23
+},
+"CAR8.LZS": {
+"sha1": "64ff1b4260219220",
+"textures": 29
+},
+"CAR8PJ1.LZS": {
+"sha1": "2bd5f590b30adca0",
+"textures": 23
+},
+"CAR8PJ10.LZS": {
+"sha1": "50a8873adfc81f57",
+"textures": 23
+},
+"CAR8PJ11.LZS": {
+"sha1": "50a8873adfc81f57",
+"textures": 23
+},
+"CAR8PJ12.LZS": {
+"sha1": "50a8873adfc81f57",
+"textures": 23
+},
+"CAR8PJ2.LZS": {
+"sha1": "9d138b5b63efb214",
+"textures": 23
+},
+"CAR8PJ3.LZS": {
+"sha1": "309be3282dbdcc89",
+"textures": 23
+},
+"CAR8PJ4.LZS": {
+"sha1": "4589b27e30657e3f",
+"textures": 23
+},
+"CAR8PJ5.LZS": {
+"sha1": "50a8873adfc81f57",
+"textures": 23
+},
+"CAR8PJ6.LZS": {
+"sha1": "a04077f8e07f5d03",
+"textures": 23
+},
+"CAR8PJ7.LZS": {
+"sha1": "1dbdf157a0ed83dd",
+"textures": 23
+},
+"CAR8PJ8.LZS": {
+"sha1": "2ce4903e344e1724",
+"textures": 23
+},
+"CAR8PJ9.LZS": {
+"sha1": "50a8873adfc81f57",
+"textures": 23
+},
+"CAR9.LZS": {
+"sha1": "9fe2b9049683e6e4",
+"textures": 28
+},
+"CAR9PJ1.LZS": {
+"sha1": "40030f49d8394f6f",
+"textures": 22
+},
+"CAR9PJ10.LZS": {
+"sha1": "5cdae8119ffe343e",
+"textures": 22
+},
+"CAR9PJ11.LZS": {
+"sha1": "5cdae8119ffe343e",
+"textures": 22
+},
+"CAR9PJ12.LZS": {
+"sha1": "5cdae8119ffe343e",
+"textures": 22
+},
+"CAR9PJ2.LZS": {
+"sha1": "a70ec4cb09d23619",
+"textures": 22
+},
+"CAR9PJ3.LZS": {
+"sha1": "0ce9c1c1439ffd19",
+"textures": 22
+},
+"CAR9PJ4.LZS": {
+"sha1": "318e3d6494145d52",
+"textures": 22
+},
+"CAR9PJ5.LZS": {
+"sha1": "5cdae8119ffe343e",
+"textures": 22
+},
+"CAR9PJ6.LZS": {
+"sha1": "d639928c7065c1a3",
+"textures": 22
+},
+"CAR9PJ7.LZS": {
+"sha1": "5b592f1fd38e8840",
+"textures": 22
+},
+"CAR9PJ8.LZS": {
+"sha1": "3189cbd0d2750308",
+"textures": 22
+},
+"CAR9PJ9.LZS": {
+"sha1": "5cdae8119ffe343e",
+"textures": 22
+},
+"DIGITLGFONTTEX.LZS": {
+"sha1": "62943c9f96e1f8d4",
+"textures": 1
+},
+"DIGITMDFONTTEX.LZS": {
+"sha1": "79fd6c282c33f91c",
+"textures": 1
+},
+"DIGITSMFONTTEX.LZS": {
+"sha1": "f1f957aa5553aeaf",
+"textures": 1
+},
+"DIGITXLFONTTEX.LZS": {
+"sha1": "e7c8e4e205974f72",
+"textures": 1
+},
+"DM1.LZS": {
+"sha1": "19162832bfc2eae4",
+"textures": 30
+},
+"DM2.LZS": {
+"sha1": "4b1802cb4c40b4cd",
+"textures": 26
+},
+"DM3.LZS": {
+"sha1": "a2f741a5237ac191",
+"textures": 45
+},
+"DM4.LZS": {
+"sha1": "bfc344860bec6244",
+"textures": 39
+},
+"DM5.LZS": {
+"sha1": "c7d21527e76889f2",
+"textures": 98
+},
+"DM6.LZS": {
+"sha1": "a0651f064ef54118",
+"textures": 57
+},
+"DM7.LZS": {
+"sha1": "ba870b9429714b6a",
+"textures": 56
+},
+"DM8.LZS": {
+"sha1": "9887e6067944abd3",
+"textures": 69
+},
+"HUD.LZS": {
+"sha1": "20fe96e40eee39da",
+"textures": 128
+},
+"HUDBATTLE.LZS": {
+"sha1": "fabdbc1c3b291fcc",
+"textures": 3
+},
+"HUDCOM.LZS": {
+"sha1": "bb394ddb1f1040f8",
+"textures": 5
+},
+"HUDLGFONTTEX.LZS": {
+"sha1": "ef349d43a377f7f6",
+"textures": 1
+},
+"HUDLOGO.LZS": {
+"sha1": "3757e7f478a2f622",
+"textures": 1
+},
+"HUDMDFONTTEX.LZS": {
+"sha1": "fc299d093b63fb51",
+"textures": 1
+},
+"HUDMULTI.LZS": {
+"sha1": "ee41f16fcccfca95",
+"textures": 2
+},
+"HUDSMFONTTEX.LZS": {
+"sha1": "47b501859f0d3cd8",
+"textures": 1
+},
+"HUDSTUNT.LZS": {
+"sha1": "cffa18e55b2cc688",
+"textures": 11
+},
+"HUDXLFONTTEX.LZS": {
+"sha1": "3e8b8d063b03e2d7",
+"textures": 1
+},
+"HUDXXLFONTTEX.LZS": {
+"sha1": "9b44de2cf517e796",
+"textures": 1
+},
+"INTERFACE.LZS": {
+"sha1": "3d8da902d4b5fe2d",
+"textures": 4
+},
+"MENULGFONTTEX.LZS": {
+"sha1": "a48de61145b636bb",
+"textures": 1
+},
+"MENUMDFONTTEX.LZS": {
+"sha1": "2d6c067ecba6924e",
+"textures": 1
+},
+"MENUSMFONTTEX.LZS": {
+"sha1": "eadadfb3570a61aa",
+"textures": 1
+},
+"MENUTITLEFONTTEX.LZS": {
+"sha1": "b92532988f21203f",
+"textures": 1
+},
+"OBSTACLE1.LZS": {
+"sha1": "e0b66fcd11585764",
+"textures": 68
+},
+"PAKFONTTEX.LZS": {
+"sha1": "82cd0309075a4bbf",
+"textures": 1
+},
+"SELCAR.LZS": {
+"sha1": "fcbe86742bcbaf3d",
+"textures": 18
+},
+"SELOPT.LZS": {
+"sha1": "b9924acb52647f34",
+"textures": 30
+},
+"SELTRK.LZS": {
+"sha1": "9a23deebc094a517",
+"textures": 21
+},
+"STUNT1.LZS": {
+"sha1": "f74913cca7994ab0",
+"textures": 24
+},
+"STUNT2.LZS": {
+"sha1": "0f24a3300d4ac9ef",
+"textures": 27
+},
+"STUNT3.LZS": {
+"sha1": "387ddd8f74e23ede",
+"textures": 75
+},
+"STUNT4.LZS": {
+"sha1": "eaf8590159039a18",
+"textures": 32
+},
+"TARGETST1.LZS": {
+"sha1": "d9213e02a9a23947",
+"textures": 38
+},
+"TARGETST2.LZS": {
+"sha1": "085b75d2d1268882",
+"textures": 45
+},
+"TARGETST3.LZS": {
+"sha1": "03afdd0ced9afdb5",
+"textures": 45
+},
+"TARGETST4.LZS": {
+"sha1": "40a82b3b4aaec0bc",
+"textures": 35
+},
+"TARGETST5.LZS": {
+"sha1": "74f6d9ea2cbde90b",
+"textures": 27
+},
+"TARGETST6.LZS": {
+"sha1": "d476a898142bc9e5",
+"textures": 31
+},
+"TESTFONTTEX.LZS": {
+"sha1": "f6c2deaee9b70313",
+"textures": 1
+},
+"TRACK1.LZS": {
+"sha1": "9666c7369d2398b8",
+"textures": 291
+},
+"TRACK2.LZS": {
+"sha1": "095bc8ceb7f51a42",
+"textures": 278
+},
+"TRACK3.LZS": {
+"sha1": "821df4a1b7df71c1",
+"textures": 238
+},
+"TRACK4.LZS": {
+"sha1": "068d17ea522155a0",
+"textures": 297
+},
+"TRACK5.LZS": {
+"sha1": "aff40620f4e8556e",
+"textures": 224
+},
+"TRACK6.LZS": {
+"sha1": "c6d295e28b502eb2",
+"textures": 262
+},
+"VEHICLES.LZS": {
+"sha1": "16347deac4a928b0",
+"textures": 9
+},
+"WEAPONS.LZS": {
+"sha1": "f5b626c39aad7948",
+"textures": 76
+},
+"WINGS.LZS": {
+"sha1": "a5586b9d0fab3f4b",
+"textures": 8
+}
+},
+"20000807 V1.000": {
+"ATTRACT.LZS": {
+"sha1": "95b22c70c383dc52",
+"textures": 23
+},
+"CAR1.LZS": {
+"sha1": "d2d48bd2be97314f",
+"textures": 31
+},
+"CAR10.LZS": {
+"sha1": "9d0ac716898cf761",
+"textures": 28
+},
+"CAR10PJ3.LZS": {
+"sha1": "f39e1cd851d319ff",
+"textures": 21
+},
+"CAR11.LZS": {
+"sha1": "560ca881f2e2fecc",
+"textures": 24
+},
+"CAR11PJ2.LZS": {
+"sha1": "0e2534cbd114b956",
+"textures": 14
+},
+"CAR12.LZS": {
+"sha1": "e7977ff7722e7771",
+"textures": 11
+},
+"CAR12PJ8.LZS": {
+"sha1": "e51e4189f1c2074c",
+"textures": 6
+},
+"CAR13.LZS": {
+"sha1": "7b67673fca5a6bd2",
+"textures": 12
+},
+"CAR13PJ5.LZS": {
+"sha1": "9d0324a7dc7ac879",
+"textures": 6
+},
+"CAR1PJ3.LZS": {
+"sha1": "cef4d568b714acbf",
+"textures": 29
+},
+"CAR2.LZS": {
+"sha1": "ff1d343b05b4732a",
+"textures": 29
+},
+"CAR2PJ3.LZS": {
+"sha1": "b99d0357a3f24594",
+"textures": 24
+},
+"CAR3.LZS": {
+"sha1": "5c9a18b594531573",
+"textures": 25
+},
+"CAR3PJ1.LZS": {
+"sha1": "d660278a1cfb544c",
+"textures": 10
+},
+"CAR3PJ10.LZS": {
+"sha1": "685bf8bcbf107cfb",
+"textures": 10
+},
+"CAR3PJ11.LZS": {
+"sha1": "685bf8bcbf107cfb",
+"textures": 10
+},
+"CAR3PJ12.LZS": {
+"sha1": "685bf8bcbf107cfb",
+"textures": 10
+},
+"CAR3PJ2.LZS": {
+"sha1": "14c17174669c8f4f",
+"textures": 10
+},
+"CAR3PJ3.LZS": {
+"sha1": "47125ac9f757fc88",
+"textures": 10
+},
+"CAR3PJ4.LZS": {
+"sha1": "ea55d09af3e27e86",
+"textures": 10
+},
+"CAR3PJ5.LZS": {
+"sha1": "685bf8bcbf107cfb",
+"textures": 10
+},
+"CAR3PJ6.LZS": {
+"sha1": "8b84b8281e17e92d",
+"textures": 10
+},
+"CAR3PJ7.LZS": {
+"sha1": "c351202bafb04fed",
+"textures": 10
+},
+"CAR3PJ8.LZS": {
+"sha1": "16161ed698e64d77",
+"textures": 10
+},
+"CAR3PJ9.LZS": {
+"sha1": "685bf8bcbf107cfb",
+"textures": 10
+},
+"CAR4.LZS": {
+"sha1": "681a488a5724960b",
+"textures": 31
+},
+"CAR4PJ5.LZS": {
+"sha1": "119033653326044d",
+"textures": 23
+},
+"CAR5.LZS": {
+"sha1": "1aaa61f47947d912",
+"textures": 32
+},
+"CAR5PJ3.LZS": {
+"sha1": "3382ea4571a807ca",
+"textures": 26
+},
+"CAR6.LZS": {
+"sha1": "77cffe837dfd042e",
+"textures": 36
+},
+"CAR6PJ2.LZS": {
+"sha1": "3b928e270bfbd5bc",
+"textures": 20
+},
+"CAR7.LZS": {
+"sha1": "085ce7681cca9705",
+"textures": 29
+},
+"CAR7PJ1.LZS": {
+"sha1": "46deae5185e11a38",
+"textures": 23
+},
+"CAR8.LZS": {
+"sha1": "64ff1b4260219220",
+"textures": 29
+},
+"CAR8PJ4.LZS": {
+"sha1": "4589b27e30657e3f",
+"textures": 23
+},
+"CAR9.LZS": {
+"sha1": "9fe2b9049683e6e4",
+"textures": 28
+},
+"CAR9PJ2.LZS": {
+"sha1": "a70ec4cb09d23619",
+"textures": 22
+},
+"DIGITLGFONTTEX.LZS": {
+"sha1": "62943c9f96e1f8d4",
+"textures": 1
+},
+"DIGITMDFONTTEX.LZS": {
+"sha1": "79fd6c282c33f91c",
+"textures": 1
+},
+"DIGITSMFONTTEX.LZS": {
+"sha1": "f1f957aa5553aeaf",
+"textures": 1
+},
+"DIGITXLFONTTEX.LZS": {
+"sha1": "e7c8e4e205974f72",
+"textures": 1
+},
+"DM1.LZS": {
+"sha1": "19162832bfc2eae4",
+"textures": 30
+},
+"HUD.LZS": {
+"sha1": "20fe96e40eee39da",
+"textures": 128
+},
+"HUDBATTLE.LZS": {
+"sha1": "fabdbc1c3b291fcc",
+"textures": 3
+},
+"HUDCOM.LZS": {
+"sha1": "bb394ddb1f1040f8",
+"textures": 5
+},
+"HUDLGFONTTEX.LZS": {
+"sha1": "ef349d43a377f7f6",
+"textures": 1
+},
+"HUDLOGO.LZS": {
+"sha1": "3757e7f478a2f622",
+"textures": 1
+},
+"HUDMDFONTTEX.LZS": {
+"sha1": "fc299d093b63fb51",
+"textures": 1
+},
+"HUDMULTI.LZS": {
+"sha1": "ee41f16fcccfca95",
+"textures": 2
+},
+"HUDSMFONTTEX.LZS": {
+"sha1": "47b501859f0d3cd8",
+"textures": 1
+},
+"HUDSTUNT.LZS": {
+"sha1": "cffa18e55b2cc688",
+"textures": 11
+},
+"HUDXLFONTTEX.LZS": {
+"sha1": "3e8b8d063b03e2d7",
+"textures": 1
+},
+"HUDXXLFONTTEX.LZS": {
+"sha1": "9b44de2cf517e796",
+"textures": 1
+},
+"INTERFACE.LZS": {
+"sha1": "3d8da902d4b5fe2d",
+"textures": 4
+},
+"MENULGFONTTEX.LZS": {
+"sha1": "a48de61145b636bb",
+"textures": 1
+},
+"MENUMDFONTTEX.LZS": {
+"sha1": "2d6c067ecba6924e",
+"textures": 1
+},
+"MENUSMFONTTEX.LZS": {
+"sha1": "eadadfb3570a61aa",
+"textures": 1
+},
+"MENUTITLEFONTTEX.LZS": {
+"sha1": "b92532988f21203f",
+"textures": 1
+},
+"SELCAR.LZS": {
+"sha1": "fcbe86742bcbaf3d",
+"textures": 18
+},
+"SELOPT.LZS": {
+"sha1": "b9924acb52647f34",
+"textures": 30
+},
+"SELTRK.LZS": {
+"sha1": "9a23deebc094a517",
+"textures": 21
+},
+"STUNT2.LZS": {
+"sha1": "0f24a3300d4ac9ef",
+"textures": 27
+},
+"TARGETST3.LZS": {
+"sha1": "03afdd0ced9afdb5",
+"textures": 45
+},
+"TESTFONTTEX.LZS": {
+"sha1": "f6c2deaee9b70313",
+"textures": 1
+},
+"TRACK3.LZS": {
+"sha1": "821df4a1b7df71c1",
+"textures": 238
+},
+"VEHICLES.LZS": {
+"sha1": "16347deac4a928b0",
+"textures": 9
+},
+"WEAPONS.LZS": {
+"sha1": "f5b626c39aad7948",
+"textures": 76
+},
+"WINGS.LZS": {
+"sha1": "a5586b9d0fab3f4b",
+"textures": 8
+}
+}
+}

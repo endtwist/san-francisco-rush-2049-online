@@ -449,6 +449,8 @@ class Renderer {
         let a = appPassMs.suffix(60).sorted()
         FileHandle.standardError.write(Data(String(format: "[look] app command buffer ms: median %.3f min %.3f\n", a[30], a[0]).utf8))
     }
+    /// The round sky with high quality (RHLESkyDome); RUSH_ROUND_SKY=0 keeps the game's flat panels (comparison frames).
+    static let roundSky = ProcessInfo.processInfo.environment["RUSH_ROUND_SKY"] != "0"
 
     init() {
         device = MTLCreateSystemDefaultDevice()!
@@ -474,6 +476,7 @@ class Renderer {
             r.config.highQuality = highQuality
             r.config.reflections = Renderer.reflections
             hle?.lookEnabled = highQuality && look
+            r.config.roundSky = Renderer.roundSky
             r.textures.highQuality = highQuality
             if r.sampleCount != samples { r.sampleCount = samples }
         }

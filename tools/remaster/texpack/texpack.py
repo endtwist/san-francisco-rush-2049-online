@@ -514,9 +514,10 @@ def replacement_image(work, key, c, cache={}):
     src_has_alpha = (img[..., 3] < 250).any()
     n64_cut = (n64[..., 3] < 255).any()   # cut-out or translucent (water)
     if not n64_cut and src_has_alpha:
-        # the N64 texture is opaque: so is its replacement (an arcade sign's see-through background stays the N64's solid one)
-        img = img.copy()
-        img[..., 3] = 255
+        # the N64 texture is opaque: so is its replacement (an arcade sign's see-through background stays the N64's solid one).
+        # The colour a see-through texel stores is never shown on the disc and can be anything (CONS128_01's magenta), so those
+        # texels take the colour of the nearest texel that is shown, or the N64 texels where none is.
+        img = opaque_over_hidden(img, n64)
     elif n64_cut and not src_has_alpha:
         # keep the N64 alpha, upsampled to the replacement's size: nearest for a cut-out (0 / 255), bilinear for translucency
         binary = np.isin(n64[..., 3], (0, 255)).all()
@@ -526,6 +527,33 @@ def replacement_image(work, key, c, cache={}):
     if key in screens.table()['textures']:
         img = bleed_rgb(img)
     return img
+
+
+# a source texel with less alpha than this is see-through on the disc: its stored colour is not the picture's
+SHOWN_ALPHA = 128
+
+
+def opaque_over_hidden(img, n64):
+    """img made opaque for an opaque N64 key: the texels the source shows (alpha >= SHOWN_ALPHA) keep their colour, the
+    see-through ones take the nearest shown texel's colour (all see-through: the N64 texels, upsampled)."""
+    from scipy import ndimage
+    hidden = img[..., 3] < SHOWN_ALPHA
+    out = img.copy()
+    if hidden.all():
+        up = Image.fromarray(n64).resize((img.shape[1], img.shape[0]), Image.BILINEAR)
+        out[..., :3] = np.asarray(up)[..., :3]
+    elif hidden.any():
+        _, (iy, ix) = ndimage.distance_transform_edt(hidden, return_indices=True)
+        out[..., :3] = img[iy, ix, :3]
+    out[..., 3] = 255
+    return out
+
+
+def hidden_colour_texels(img, n64):
+    """Texels whose stored colour an opaque N64 key would have shown before opaque_over_hidden (0: the key is not affected)."""
+    if (n64[..., 3] < 255).any():
+        return 0
+    return int((img[..., 3] < SHOWN_ALPHA).sum())
 
 
 def bleed_rgb(img):
