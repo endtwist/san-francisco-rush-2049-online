@@ -80,13 +80,21 @@ export async function startRollbackTest(app: App): Promise<void> {
   };
   (window as unknown as { rushRollbackTest: TestState }).rushRollbackTest = out;
   try {
+    // RUSH_ROLLBACK_MATCH_ENV=K=V;K2=V2: more environment for the match instance (web/test/env_hash_browser.mjs: peers' environments
+    // differ, their sim state must not)
+    const matchEnv: Record<string, string> = { RUSH_MATCH_INSTANCE: '1' };
+    for (const kv of (s.RUSH_ROLLBACK_MATCH_ENV || '').split(';')) {
+      const eq = kv.indexOf('=');
+      if (eq > 0) matchEnv[kv.slice(0, eq)] = kv.slice(eq + 1);
+    }
     const m = await app.createInstance({
       canvas: app.firstCanvas,
-      env: { RUSH_MATCH_INSTANCE: '1' },
+      env: matchEnv,
       label: 'match',
       pak: false,
       inheritSettings: false,
     });
+    (window as unknown as { rushMatchModule: unknown }).rushMatchModule = m;   // for a test's own probes of the state
     if (excludeHost) {
       const j = (await (await fetch('rush2049.host_statics.json')).json()) as { ranges: [number, number][] };
       const p = m._web_malloc(j.ranges.length * 8);

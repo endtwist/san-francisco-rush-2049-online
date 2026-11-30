@@ -53,6 +53,16 @@ typedef struct ZoneRecord {
 } ZoneRecord;
 
 static ZoneRecord *zones[PROGRAM_ZONES];                /* set once at the first call, constant afterwards */
+#if defined(__EMSCRIPTEN__) && PROGRAM_HEAP_OVERRIDE
+/* Emscripten's C library allocates for itself before main(): the environment (__environ.c: the variables' strings and their pointer
+ * array) and mmap's mappings (emscripten_mmap.c). An instance's environment differs between online peers (their settings), so its size
+ * must move no block of either zone: in the sim zone it would move the game's blocks, and in the view zone the view blocks whose
+ * addresses the game's records keep (both seen as every state hash of a race differing; web/test/env_hash_browser.mjs). They take a
+ * bump arena of their own at the view zone's end instead, never freed (the environment lives as long as the instance), outside both
+ * zones' blocks and outside every snapshot. */
+#define LIBC_ARENA_BYTES ((size_t)256 << 10)
+static uint8_t *libc_arena;   /* the same address on every peer; its fill level (which differs) is kept in the arena's first word */
+#endif
 static int view_depth;
 
 static void *payload_of(BlockHeader *b) { return (uint8_t *)b + HEADER_BYTES; }
@@ -118,6 +128,13 @@ static void zones_init(void)
         r->base = base;
         r->limit = base + sizes[z];
         r->top = base + ((sizeof *r + BLOCK_ALIGN - 1) & ~(size_t)(BLOCK_ALIGN - 1));
+#if defined(__EMSCRIPTEN__) && PROGRAM_HEAP_OVERRIDE
+        if (z == PROGRAM_ZONE_VIEW) {   /* the C library's arena: the view zone's last bytes (emscripten_builtin_malloc below) */
+            r->limit -= LIBC_ARENA_BYTES;
+            libc_arena = r->limit;
+            *(uint8_t **)libc_arena = libc_arena + BLOCK_ALIGN;
+        }
+#endif
         zones[z] = r;
     }
 }
@@ -431,10 +448,30 @@ int posix_memalign(void **out, size_t align, size_t size)
     *out = p;
     return 0;
 }
-void *emscripten_builtin_malloc(size_t size) { return malloc(size); }
-void *emscripten_builtin_memalign(size_t align, size_t size) { return memalign(align, size); }
-void *emscripten_builtin_calloc(size_t count, size_t size) { return calloc(count, size); }
-void emscripten_builtin_free(void *p) { free(p); }
+/* the C library's own allocations: its arena (LIBC_ARENA_BYTES above), then the view zone once that is full */
+static void *libc_arena_alloc(size_t align, size_t size)
+{
+    if (!zones[0]) zones_init();
+    if (align < BLOCK_ALIGN) align = BLOCK_ALIGN;
+    uint8_t **top = (uint8_t **)libc_arena;
+    uintptr_t at = ((uintptr_t)*top + align - 1) & ~(uintptr_t)(align - 1);
+    if (at >= (uintptr_t)*top && size <= (size_t)(libc_arena + LIBC_ARENA_BYTES - (uint8_t *)at)) {
+        *top = (uint8_t *)at + size;
+        return (void *)at;
+    }
+    return program_heap_aligned(PROGRAM_ZONE_VIEW, align, size);
+}
+static int in_libc_arena(const void *p) { return libc_arena && (const uint8_t *)p >= libc_arena && (const uint8_t *)p < libc_arena + LIBC_ARENA_BYTES; }
+void *emscripten_builtin_malloc(size_t size) { return libc_arena_alloc(BLOCK_ALIGN, size); }
+void *emscripten_builtin_memalign(size_t align, size_t size) { return libc_arena_alloc(align, size); }
+void *emscripten_builtin_calloc(size_t count, size_t size)
+{
+    if (size && count > (size_t)-1 / size) return NULL;
+    void *p = libc_arena_alloc(BLOCK_ALIGN, count * size);
+    if (p) memset(p, 0, count * size);   /* the arena is never reused, but the view zone fallback may be */
+    return p;
+}
+void emscripten_builtin_free(void *p) { if (!in_libc_arena(p)) free(p); }
 void *__libc_malloc(size_t size) { return malloc(size); }
 void *__libc_calloc(size_t count, size_t size) { return calloc(count, size); }
 void __libc_free(void *p) { free(p); }
