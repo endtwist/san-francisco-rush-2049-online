@@ -71,6 +71,7 @@ int main(int argc, char **argv)
         if (ww > dm.w - 40) ww = dm.w - 40;
         if (wh > dm.h - 80) wh = dm.h - 80;
     }
+    if (app_background()) SDL_SetHint("SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN", "1");   /* automated runs: never take focus */
     SDL_Window *win = SDL_CreateWindow("San Francisco Rush 2049", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh,
                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!win) { fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError()); return 1; }

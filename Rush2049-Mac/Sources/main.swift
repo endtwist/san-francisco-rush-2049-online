@@ -11,7 +11,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         NSLog("Rush2049: didFinishLaunching")
-        NSApp.setActivationPolicy(.regular)
+        NSApp.setActivationPolicy(AppDelegate.background ? .accessory : .regular)
         NSApp.mainMenu = AppDelegate.makeMainMenu()
         
         // Create window
@@ -46,7 +46,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // macOS 14+: the view is drawn from a display link of its own, whose target timestamp (when this refresh reaches the screen)
         // is the game's clock (Game.refreshTime): the fields granted follow the refreshes one for one. The main thread's callback time
         // wanders by a few ms around each refresh, and a field count from it gave some refreshes no field and the next two.
-        if #available(macOS 14.0, *) {
+        if AppDelegate.background {
+            // background mode: the window is off-screen, where the view's own display link (and MTKView's timer) stop or throttle.
+            // The frames are driven from the screen's display link instead (a timer before macOS 14), which occlusion does not touch.
+            mtkView.isPaused = true
+            mtkView.enableSetNeedsDisplay = false
+            (mtkView.layer as? CAMetalLayer)?.displaySyncEnabled = false   // presenting never waits for a refresh the window is not on
+            if #available(macOS 14.0, *) {
+                let link = screen.displayLink(target: self, selector: #selector(refresh(_:)))
+                let fps = Float(max(60, screen.maximumFramesPerSecond))
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: fps, preferred: fps)
+                link.add(to: .main, forMode: .common)
+            } else {
+                let timer = Timer(timeInterval: 1.0 / Double(max(60, screen.maximumFramesPerSecond)), repeats: true) { [weak self] _ in
+                    self?.mtkView.draw()
+                }
+                RunLoop.main.add(timer, forMode: .common)
+            }
+        } else if #available(macOS 14.0, *) {
             mtkView.isPaused = true
             mtkView.enableSetNeedsDisplay = false
             let link = mtkView.displayLink(target: self, selector: #selector(refresh(_:)))
@@ -71,11 +88,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         game.uiOverlay = overlay
         
         // Show window
-        window.orderFront(nil)
-        window.makeKey()
-        NSApp.activate(ignoringOtherApps: true)
-        window.collectionBehavior.insert(.fullScreenPrimary)
-        if AppSettings.fullScreen { window.toggleFullScreen(nil) }
+        if AppDelegate.background {
+            // off every screen, behind other windows, never key or active: the owner's focus and desktop are untouched
+            window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+            window.orderBack(nil)
+            window.setFrameOrigin(NSPoint(x: -30000, y: -30000))   // ordering in may constrain the frame onto a screen
+        } else {
+            window.orderFront(nil)
+            window.makeKey()
+            NSApp.activate(ignoringOtherApps: true)
+            window.collectionBehavior.insert(.fullScreenPrimary)
+            if AppSettings.fullScreen { window.toggleFullScreen(nil) }
+        }
         
         // Audio: decompiled MusyX engine (driven per tick by gcb) -> gamecore
         // high-level mixer -> CoreAudio (references/audio-musyx.md,  P5).
@@ -85,6 +109,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         game.run()
     }
     
+    /// RUSH_BACKGROUND=1 (on by default when RUSH_SHOT or RUSH_PERF_LOG is set; RUSH_BACKGROUND=0 turns it off): automated runs
+    /// render off-screen without a Dock icon, the menu bar, activation or key focus.
+    static let background: Bool = {
+        let e = ProcessInfo.processInfo.environment
+        if let b = e["RUSH_BACKGROUND"] { return b == "1" }
+        return e["RUSH_SHOT"] != nil || e["RUSH_PERF_LOG"] != nil
+    }()
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     /// The standard app menu. The app is built without a nib, so without this there is no Quit item and
@@ -141,5 +173,5 @@ extension AppDelegate: MTKViewDelegate {
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(AppDelegate.background ? .accessory : .regular)
 app.run()
