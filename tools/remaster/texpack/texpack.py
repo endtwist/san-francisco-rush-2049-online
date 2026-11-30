@@ -14,7 +14,7 @@ tools/content/meshes/<venue>_aliases.json, references/display-lists-and-textures
 animation") are never replaced, and tools/remaster/texpack/rejects.json lists the matches turned
 down by eye.
 """
-import argparse, collections, json, os, sys
+import argparse, collections, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
@@ -180,6 +180,8 @@ def selections(work, venues, origins=('arcade', 'dc')):
         if not os.path.exists(p):
             continue
         res = json.load(open(p))
+        if venue in CARS:
+            res = same_car_only(res)
         sel = {}
         for k in sorted(res):
             c = choose(k, res[k], origins)
@@ -195,6 +197,28 @@ def selections(work, venues, origins=('arcade', 'dc')):
                 sel[k] = (c, None)
         out[venue] = sel
     return out
+
+
+def car_family(source):
+    """'dc/CAR12PJ8/...' -> 'dc/CAR12', 'arcade/CAR5_COL2/...' -> 'arcade/CAR5': one car, any paint."""
+    origin, set_name = source.split('/')[:2]
+    return origin + '/' + re.match(r'CAR\d+', set_name).group(0)
+
+
+def same_car_only(res):
+    """A car's small textures (simple shapes, few texels) also correlate with parts of other cars: keep the candidates
+    of the one source car per origin that matches the most of this car's keys, so each N64 car takes its art from
+    one Dreamcast car and one arcade car."""
+    votes = collections.Counter()
+    for cands in res.values():
+        for origin in ('dc', 'arcade'):
+            c = choose(None, cands, (origin,))
+            if c:
+                votes[car_family(c['source'])] += 1
+    best = {}
+    for fam, n in votes.most_common():
+        best.setdefault(fam.split('/')[0], fam)
+    return {k: [c for c in cands if car_family(c['source']) in best.values()] for k, cands in res.items()}
 
 
 def n64_flat(key, cache={}):
