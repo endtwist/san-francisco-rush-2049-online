@@ -690,7 +690,43 @@ class DigitFont:
         return self.alpha[y0:y1 + 1, x0:x1 + 1]
 
     def outline(self, code):
+        """The glyph's outline: '.' and ':' are solid blocks on the disc, so their rectangles (dot_rects); the others
+        traced."""
+        if chr(code) in '.:':
+            return [np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], np.float64)
+                    for x0, y0, x1, y1 in dot_rects(self.box(code))]
         return trace(self.box(code))
+
+
+def dot_rects(glyph):
+    """The solid blocks of a glyph ('.', ':') as rectangles (x0, y0, x1, y1) in its box's texels: one per run of inked
+    rows, its edges placed by the coverage of its outer rows and columns (a half-covered last row ends halfway)."""
+    rows_on = glyph.max(1) >= 0.25
+    rects = []
+    y = 0
+    while y < len(rows_on):
+        if not rows_on[y]:
+            y += 1
+            continue
+        start = y
+        while y < len(rows_on) and rows_on[y]:
+            y += 1
+        band = glyph[start:y]
+        cols = band.max(0)
+        inked = np.nonzero(cols >= 0.25)[0]
+        c0, c1 = inked[0], inked[-1]
+        x0 = c0 + 1 - cols[c0] if cols[c0] < 1 else c0
+        x1 = c1 + cols[c1]
+        prof = band.max(1)
+        y0 = start + 1 - prof[0]
+        y1 = y - 1 + prof[-1]
+        # faint rows just outside the band (coverage under the run threshold) extend it by their coverage
+        if start > 0:
+            y0 -= glyph[start - 1].max()
+        if y < len(rows_on):
+            y1 += glyph[y].max()
+        rects.append((float(x0), float(y0), float(x1), float(y1)))
+    return rects
 
 
 def digit_pages(dc_files, review=None):
