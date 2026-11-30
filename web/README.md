@@ -112,8 +112,30 @@ pointer (`(frame + 976) | 12`), so stores landed 8 bytes off. `fiber_create` now
 - `gcb_web_snapshot_ranges` lists what a snapshot holds: the static data, less the view side, the host fiber, the adopted
   contexts' Asyncify buffers and, in the browser app, the host's statics (below); then the sim zone, less the dead bytes of the
   suspended fibers' stacks;
-- the state hash is computed in C (FNV-1a 64 over those ranges, a word at a time);
+- the state hash is computed in C (FNV-1a 64 in four lanes over those ranges, a word at a time), less what differs between peers
+  that watch different seats (`hash_holes`): the view state (`gcb_view_state_regions`, re-read at every hash since some of it is in
+  heap records that move) and every game thread's fiber stack, whole. A snapshot keeps both, and a restore writes them back;
 - the 32-bit wrappers are published under web/online's names by `src/match_exports.js`.
+
+**Each page watches its own seat.** `gcb_match_config_from_online` sets the view seat from `OnlineMatch.your_seat`
+(`gcb_set_view_seat`): the cameras, HUD, radar marker and listener follow that seat's car, and the simulation never reads it. The
+fiber stacks are out of the hash for the same reason natively (`tools/rollback/rb_snapshot.c` hashes no stack): a suspended thread's
+frames hold the locals of the view passes that ran on it. Compared between two pages on seats 0 and 1 (`online_e2e.mjs --debug-tick 30
+--debug-stacks 1`), 8 runs of 1-4 bytes differed, all in live frames (saved Wasm locals in the Asyncify buffers of two threads, and a
+few C stack bytes of two), while the hash without them held for the whole race: Asyncify saves every local of an unwound frame,
+including the dead ones the view passes left.
+
+**Desync re-sync.** Every 30 ticks each peer votes its hash (online/lib/protocol/desync.ts). At every hash tick the page captures the
+state as a candidate for the agreed state: the pages that differ from the agreed image, a mirror of the address space made from the
+start's (`LinearMemorySnapshots.captureCandidate`, about 2 ms). A unanimous verdict that includes this peer makes that tick's candidate
+the agreed state, and rebases the newer candidates on it. A peer found outside the majority restores the agreed state and
+re-simulates from there with the view off (`NetMatch` → `WasmGameTimeline.rewindToAgreed`; the C side re-simulates every tick up to
+the highest one it simulated, recording no frame and mixing no audio). It goes back to the match start only when no tick has been
+agreed yet. Every desync is logged and kept in the page's match log (`desyncs`): the tick, this peer's hash and the majority's, the
+tick it went back to, the re-sync's ticks and time, its hash at the desync's tick after the re-simulation, and the first bytes that
+differed between the state it had there and the re-simulated one, named by `web_describe_address` (heap record struct, element and
+member; layout root; fiber stack; or address). `RUSH_TEST_DESYNC_TICK=T` flips one hashed byte of the state at the first canonical
+tick from T on (the forced-desync test).
 
 The real-module test:
 
@@ -183,9 +205,27 @@ node web/test/online_e2e.mjs --pages 2 --out /tmp/online-e2e/run            # --
 # --gl metal: on the GPU (ANGLE/Metal) instead of SwiftShader; the report has startTimeline, zoneSamples and frame work percentiles
 ```
 
+Other cases: `--close-page 0 --close-at 1500` (the host's tab closes; the lobby moves the host term and a drone takes the seat over),
+`--stall-page 0 --stall-ms 3000` (the host's tab freezes), `--desync-page I --desync-at T` (a forced desync, above), `--race-shots
+T1,T2` (frames of every page at those ticks), `--debug-tick T [--debug-stacks 1]` (where two pages' states differ, named).
+
 Each page is its own browser context. The pages drive the ONLINE screens with keys (NAME, CREATE ROOM or BROWSE ROOMS, READY,
 START RACE), race with the drone pilot over WebRTC with a 40 + 0..30 ms link, and must end at ONLINE RESULTS with the same results
 and the same hash at every tick two pages both reported. The test writes `report.json` and the frames (lobby, mid-race, results).
+
+## Verified
+
+On this Mac (M3 Max), at the online/final branch:
+
+| check | result |
+|---|---|
+| single player | the race, battle and stunt sessions (`tools/playable/scripts`, 2400 fields, `--ram-hash --native-image`) hash the same as main's runner on every field |
+| view seats, natively (`tools/rollback/rollback_test`) | race, circuit, battle and stunt, 2 players (1200 / 900 fields) and 16 humans (600): two runs on different view seats, a run fed another seat's view state before every field, and runs with the sim's sound handles scrambled (random, unvoiced) keep the sim hashes of a plain run on every field (32 checks) |
+| native matches (`cd online && npm run test:native`, `NATIVE_MATCH_MODE`) | race, battle, stunt: two native peers through the protocol, equal hashes and results |
+| unit tests | `online`: `npm test` (83), `npm run check`; `web/online`: vitest (53) and the real match module (2) |
+| rollbacks in the browser (`rollback_browser.mjs`) | 1, 2 and 4 players: the same pixels after every tick, the same audio, the same hashes |
+| end to end (`online_e2e.mjs`) | 2 and 4 pages on Metal and on SwiftShader; the host's tab closed (a drone takes its seat, the host term moves); the host's tab frozen 3 s; a forced desync at 2 and 4 pages; 2 pages from the commands in the top-level README (ports 8049 and 8787): every one with equal hashes at every compared tick and equal results |
+| each page its own car | the race frames of 2 and 4 pages: each page's own car, place and radar marker |
 
 ## Memory
 
@@ -202,5 +242,7 @@ starts at 128 MB of linear memory instead of 525 MB.
 | Asyncify | Asyncify's own scan instruments about 2,260 functions of the app (every function from which an indirect call can reach a fiber switch). A sound narrower scan (indirect calls only to the table's functions of the same Wasm type) still keeps 2,183 of 3,652, and the frame time did not change, so the build keeps Asyncify's scan |
 | browser module | rush2049.wasm 4.9 MB (1.5 MB gzip) at -O3, rush2049.js 0.5 MB, rush2049.data 21.8 MB (the resources); match module 3.6 MB |
 | frame time, single-player race (`web/test/frame_time.mjs`, ANGLE on Metal, M3 Max) | per display frame (60 Hz): mean 3.6 ms, p50 5.0-5.1, p95 6.8-7.1, p99 8.7-9.0, headless and headed (was mean 41.9, p95 59: the one-pass build, the texture cache, the page index, the -O3 link) |
-| frame work with rollback (`web/test/online_e2e.mjs --gl metal`: every page on this one Mac, 40 + 0..30 ms link) | step + draw per display frame, p50 / p95 / p99: 2 pages host 6.75 / 14.25 / 18 ms, client 7 / 14.5 / 18.25; 4 pages host 7.25 / 13.25 / 17.25, clients 8.5-8.75 / 14 / 17.75-18 (before the frontier snapshots and the spread rollbacks: 2 pages host 7.25 / 15.75 / 19.75, client 1.5 / 23 / 27). Client rollback depths (2 pages): 10 in 44%, 7-9 in 38% (before: 10 in 78%). The frames over 16.7 ms (1-2%) are the frame's build alone (about 15 ms in its ticks) |
+| frame work with rollback (`web/test/online_e2e.mjs --gl metal`: every page on this one Mac, 40 + 0..30 ms link, each page on its own seat) | step + draw per display frame, p50 / p95 / p99: 2 pages host 6.75 / 13 / 16 ms, client 6.75 / 13.25 / 16.25; 4 pages host 7.25 / 14 / 18, clients 8.5 / 15.25 / 19.25-19.5 (before the per-peer view seat and the agreed-state captures, lane clientperf: 2 pages host 6.75 / 14.25 / 18, client 7 / 14.5 / 18.25; 4 pages host 7.25 / 13.25 / 17.25, clients 8.5-8.75 / 14 / 17.75-18). A client simulates about 1.45 times the host's ticks (41-46% of its rollbacks are 10 deep); a frame-recording tick costs a client about what it costs the host (4.3 against 4.8 ms, 2 pages). The frames over 16.7 ms (1-2%) are the frame's build alone |
+| agreed state | a candidate capture at every hash tick about 2 ms (a compare of the state with the agreed image, the pages that differ kept); 216 of 216 unanimous verdicts promoted in a 1-lap race |
+| forced desync (`online_e2e.mjs --laps 2 --desync-page 1 --desync-at 10000`, a 3.3-minute race, Metal) | one byte of a heap record flipped (ModelNode[0].pos) at tick 10000; found at the hash tick 10020, back to agreed tick 9990, 66 ticks re-simulated with the view off in 130 ms, the hash then the majority's; a byte of free heap: 56 ticks in 116-117 ms, 2 and 4 pages |
 | SwiftShader | the e2e tests' software GL: a page draws no frame for about 11 s after the match's tick 0 (the GPU process, not the page's step or draw: `report.startTimeline` of `web/test/online_e2e.mjs`). On ANGLE/Metal (`--gl metal`) there is no such gap |

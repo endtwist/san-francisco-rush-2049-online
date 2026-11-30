@@ -82,10 +82,41 @@ It uses the same format as mupen64plus `.mpk` files, so saves can be copied to a
 These are off by default because they aren't part of the original game:
 
 - `RUSH_SHOW_EXIT_GAME=1` shows a hidden EXIT GAME item in the main menu.
-- `RUSH_ONLINE=1` adds an ONLINE item to the main menu. The screens work, but there is no networking yet.
+- `RUSH_ONLINE=1` adds an ONLINE item to the main menu. In the native apps the screens run against a demo lobby; online play itself
+  runs in the web build (below).
 - `RUSH_UNLOCK_ALL=1` unlocks everything: all tracks, stunt arenas, OBSTACLE, battle arenas, cars and car
   parts. It switches on the game's own ALL CARS, ALL TRACKS and ALL PARTS cheats, and none of it is saved
   to the Controller Pak, so turning it off brings back your real progress.
+
+## Online play (web build)
+
+This repository is the online version of the port: up to 16 players race, battle or play stunt and circuit series over WebRTC with
+rollback, in a web browser (the game compiled to WebAssembly). Nothing is hosted yet: the lobby server and the web build both run on
+your own machine. The web build ships the extracted game data, so it needs no ROM.
+
+```sh
+web/build.sh all                     # emsdk 7.0.0 under /tmp/online-tools/emsdk (web/README.md)
+web/serve.py --port 8049 &           # the web build
+(cd online && npm ci && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 npm run dev) &   # the lobby on :8787, in-memory store
+open 'http://localhost:8049/?RUSH_ONLINE_LOBBY=http://localhost:8787&RUSH_ICE=none'
+```
+
+Open the page in two or more browser windows: each one picks ONLINE, creates or browses a room, readies up and races. Each page
+watches its own car. [web/README.md](web/README.md) explains the page, its settings and its tests; [online/README.md](online/README.md)
+the lobby and the peer protocol; [plans/online.md](plans/online.md) the design.
+
+What is verified, on this Mac (the numbers are in web/README.md):
+
+- **Determinism across view seats.** Natively (`tools/rollback/rollback_test`), two runs that watch different seats keep equal sim
+  hashes in race, circuit, battle and stunt, with 2 players and with 16 humans; so do runs whose view state is swapped or whose sound
+  handles are scrambled before every field.
+- **Native matches.** Two native peers play a lobby match through the protocol to its results (`cd online && npm run test:native`),
+  in race, battle, stunt and a full circuit series.
+- **In the browser.** Rollbacks leave the drawing and the sound unchanged (`web/test/rollback_browser.mjs`, 1, 2 and 4 players).
+  2 and 4 pages finish a race in headless Chromium with equal hashes at every compared tick and equal results
+  (`web/test/online_e2e.mjs`, on the GPU and on SwiftShader). The race also finishes when the host's tab closes or freezes (host
+  migration). A forced desync goes back to the newest agreed tick and re-syncs.
+- **Single player is unchanged.** The race, battle and stunt sessions hash the same, field by field, as the reference port.
 
 ## How it works
 
@@ -148,7 +179,8 @@ compiled with a modern compiler instead of the original one, so its machine code
 | `game/` | The decompilation, one directory per part of the game (physics, race, track, audio, render, frontend and so on), with its tests under `game/tests/`. |
 | `Rush2049-Mac/` | The macOS app (Swift, Metal). `Resources/` holds the game data both apps read. |
 | `Rush2049-Win/` | The Windows app (C, SDL2, OpenGL). |
-| `online/` | The lobby server for online play (TypeScript), not yet in use. |
+| `online/` | The lobby server and the peer protocol for online play (TypeScript); runs locally (`npm run dev`). |
+| `web/` | The WebAssembly build: the browser app, the online page (`web/online`) and its tests. |
 | `tools/` | Data extraction, the decompilation and test tooling, and the refactoring tools. |
 | `assets/` | Extracted models, textures and audio, including content cut from the final game and two unreleased courses from the arcade disks. |
 | `references/` | What the game does and how its data is laid out: file and track formats, physics, AI, audio, unlocks, saves, cut content and the arcade and Dreamcast versions. |
