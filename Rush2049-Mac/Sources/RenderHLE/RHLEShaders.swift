@@ -38,6 +38,7 @@ enum RHLEShaders {
         int4 bl1;             // final blender:   P, A, M, B
         int4 lod;             // TEXLOD on, max level, alpha to coverage (high quality), -
         float4 misc;          // prim lod frac, prim depth (<0: none), final blend in shader, target px per fb px
+        float4 fogp;          // per-pixel fog (high quality, RHLEPixelFog): x > 0.5 on, y mul, z ofs
     };
 
     // st and shade are interpolated at the centroid of the covered samples. On a multisampled target a pixel on a triangle's
@@ -167,6 +168,14 @@ enum RHLEShaders {
             o.color = float4(bl_pm(u.bl1.x, inc, u), bl_a(u.bl1.y, inc, shade, u));
         }
         return o;
+    }
+
+    // The shade colour of a fragment. Per-pixel fog (high quality, RHLEPixelFog): the shade alpha is the RSP's fog,
+    // clamp(z/w * mul + ofs, 0, 255), evaluated at the fragment (pos.z = (z/w + 1) / 2) instead of interpolated.
+    static float4 rhle_shade(VOut in, constant RHLEDrawU &u) {
+        float4 s = in.shade;
+        if (u.fogp.x > 0.5) s.a = clamp((2.0 * in.pos.z - 1.0) * u.fogp.y + u.fogp.z, 0.0, 255.0) / 255.0;
+        return s;
     }
 
     // fill / copy modes need no combiner
@@ -307,7 +316,7 @@ enum RHLEShaders {
         if (cyc == 3) { FOut o; o.color = u.fill; if (rhle_writes_depth) o.depth = (u.misc.y >= 0.0) ? u.misc.y : in.pos.z; return o; }
         float4 t0, t1; float lodfrac;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodfrac, true, true);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb;
         if (cyc == 2) {
             cmb = t0;                                          // copy mode

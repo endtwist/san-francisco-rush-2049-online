@@ -49,7 +49,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_26A004_1FFC93F8_c1(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, true);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t1.rgb - t0.rgb) * float3(lodf) + t0.rgb, (t1.a - t0.a) * lodf + t0.a), 0.0, 1.0);
         cmb = clamp(float4((cmb.rgb - float3(0.0)) * shade.rgb + float3(0.0), (0.0 - 0.0) * 0.0 + cmb.a), 0.0, 1.0);
@@ -60,7 +60,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_11FE23_FFFFF3F9_c0(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * u.prim.rgb + float3(0.0), (0.0 - 0.0) * 0.0 + t0.a), 0.0, 1.0);
         return rhle_finish(cmb, shade, in.pos.z, u);
@@ -70,7 +70,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_127E03_FF0FF3FF_c1(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * shade.rgb + float3(0.0), (0.0 - 0.0) * 0.0 + t0.a), 0.0, 1.0);
         cmb = clamp(float4((cmb.rgb - float3(0.0)) * u.prim.rgb + float3(0.0), (cmb.a - 0.0) * u.prim.a + 0.0), 0.0, 1.0);
@@ -81,7 +81,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_119623_FF2FFFFF_c0(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * u.prim.rgb + float3(0.0), (t0.a - 0.0) * u.prim.a + 0.0), 0.0, 1.0);
         return rhle_finish(cmb, shade, in.pos.z, u);
@@ -91,7 +91,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_127FFF_FFFFF238_c1(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * shade.rgb + float3(0.0), (0.0 - 0.0) * 0.0 + t0.a), 0.0, 1.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + cmb.rgb, (0.0 - 0.0) * 0.0 + cmb.a), 0.0, 1.0);
@@ -102,7 +102,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_26A003_1F0C93FF_c1(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, true);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t1.rgb - t0.rgb) * float3(lodf) + t0.rgb, (t1.a - t0.a) * lodf + t0.a), 0.0, 1.0);
         cmb = clamp(float4((cmb.rgb - float3(0.0)) * u.prim.rgb + float3(0.0), (cmb.a - 0.0) * u.prim.a + 0.0), 0.0, 1.0);
@@ -113,7 +113,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_FFFFFF_FFFCF279_c0(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + t0.rgb, (0.0 - 0.0) * 0.0 + t0.a), 0.0, 1.0);
         return rhle_finish(cmb, shade, in.pos.z, u);
@@ -123,7 +123,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_1217FF_FFFFFE38_c1(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * shade.rgb + float3(0.0), (t0.a - 0.0) * u.prim.a + 0.0), 0.0, 1.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + cmb.rgb, (0.0 - 0.0) * 0.0 + cmb.a), 0.0, 1.0);
@@ -134,7 +134,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_121824_FF33FFFF_c0(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * shade.rgb + float3(0.0), (t0.a - 0.0) * shade.a + 0.0), 0.0, 1.0);
         return rhle_finish(cmb, shade, in.pos.z, u);
@@ -144,7 +144,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_FFFFFF_FFFDF6FB_c0(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, false, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + u.prim.rgb, (0.0 - 0.0) * 0.0 + u.prim.a), 0.0, 1.0);
         return rhle_finish(cmb, shade, in.pos.z, u);
@@ -154,7 +154,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_309661_552EFF7F_c0(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((u.prim.rgb - u.env.rgb) * t0.rgb + u.env.rgb, (t0.a - 0.0) * u.prim.a + 0.0), 0.0, 1.0);
         return rhle_finish(cmb, shade, in.pos.z, u);
@@ -164,7 +164,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_FFFFFF_FFFE7C38_c1(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, false, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + shade.rgb, (0.0 - 0.0) * 0.0 + 1.0), 0.0, 1.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + cmb.rgb, (0.0 - 0.0) * 0.0 + cmb.a), 0.0, 1.0);
@@ -175,7 +175,7 @@ enum RHLECombinersGen {
     fragment FOut rhle_fs_50FE04_3FFDF3F8_c1(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lodf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodf, true, false);
-        float4 shade = in.shade;
+        float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((u.env.rgb - u.prim.rgb) * t0.rgb + u.prim.rgb, (0.0 - 0.0) * 0.0 + t0.a), 0.0, 1.0);
         cmb = clamp(float4((cmb.rgb - float3(0.0)) * shade.rgb + float3(0.0), (0.0 - 0.0) * 0.0 + cmb.a), 0.0, 1.0);

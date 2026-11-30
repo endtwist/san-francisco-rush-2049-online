@@ -33,6 +33,8 @@ typedef struct {
     int objectIndex, lod, call;
     int tex[8];             /* frame texture index per sampled tile, -1 none */
     HleTile tiles[8];
+    int pixelFog;           /* 1: fogMul / fogOfs reproduce the draw's vertex fog (high quality evaluates it per pixel; RHLEPixelFog) */
+    float fogMul, fogOfs;
 } HleDraw;
 
 typedef struct {
@@ -167,6 +169,7 @@ typedef struct {
     float misc[4];
     int32_t ext[4];         /* GL port only: x = decal (depth bias in the shader) */
     float xf[4];            /* GL port only: x' = x * xf.x + xf.y * w (the 4:3 squeeze, or the widescreen race layout's placement) */
+    float fogp[4];          /* per-pixel fog (high quality, RHLEPixelFog): x > 0.5 on, y mul, z ofs */
 } HleDrawU;
 
 typedef struct {
@@ -174,6 +177,7 @@ typedef struct {
     int highQuality;        /* RHLEConfig.highQuality: mip chains, trilinear + anisotropic filtering, per-level replacement
                                keys, alpha-to-coverage cut-outs when the target is multisampled; 0 = today's output exactly */
     int raceLayout;         /* RHLEConfig.raceLayout: the widescreen race layout (hle_widescreen.c), set by the host in a race */
+    int pixelFog;           /* RHLEConfig.pixelFog: with high quality, fog per pixel (1, the default) or per vertex (0) */
 } HleConfig;
 
 /* ---- the widescreen race layout (hle_widescreen.c, RHLEWidescreen.swift) ---- */

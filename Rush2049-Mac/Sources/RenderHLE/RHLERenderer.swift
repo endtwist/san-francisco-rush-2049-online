@@ -28,6 +28,7 @@ struct RHLEDrawU {
         (.zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero)
     var mode = SIMD4<Int32>(), bl0 = SIMD4<Int32>(), bl1 = SIMD4<Int32>(), lod = SIMD4<Int32>()
     var misc = SIMD4<Float>()
+    var fogp = SIMD4<Float>()     // per-pixel fog (high quality): on, mul, ofs
 }
 
 struct RHLEGlbU {
@@ -77,6 +78,8 @@ public struct RHLEConfig {
     /// Widescreen race layout (high quality; the host sets it in the race states): HUD elements anchored to the screen /
     /// view edges, split-screen views sharing the extra width (RHLEWidescreenLayout). Off: 2D stays the centred 4:3 picture.
     public var raceLayout = false
+    /// Per-pixel fog with high quality (RHLEPixelFog); false keeps the RSP's per-vertex fog (comparison frames).
+    public var pixelFog = true
     public init() {}
 }
 
@@ -111,6 +114,8 @@ public final class RHLERenderer {
     let traceModels = ProcessInfo.processInfo.environment["RUSH_HLE_TRACE"] == "models"
     var modelTraceFrames = 0
     let dummy: MTLTexture
+    /// Per-pixel fog parameters of the last frame encoded (high quality; RHLEPixelFog), kept while the frame stays.
+    private var fogCache: (frame: RHLEFrame, fog: RHLEPixelFog)?
     /// The widescreen race layout of the last frame encoded (RHLEWidescreenLayout), kept while the frame and target size stay.
     private var layoutCache: (frame: RHLEFrame, width: Int, height: Int, layout: RHLEWidescreenLayout?)?
     /// The widest view of the last race layout relative to its 4:3 width (1 = none): the host widens the interpreter's x clip to match.
@@ -393,6 +398,11 @@ public final class RHLERenderer {
         }
         layoutViewWidening = layout?.maxViewWidening ?? 1
         func placement(_ i: Int) -> RHLEWidescreenLayout.Placement { layout?.placements[i] ?? RHLEWidescreenLayout.Placement() }
+        var pixelFog: RHLEPixelFog? = nil
+        if config.highQuality && config.pixelFog {
+            if let c = fogCache, c.frame === frame { pixelFog = c.fog }
+            else { pixelFog = RHLEPixelFog(frame: frame); fogCache = (frame, pixelFog!) }
+        }
         // substituted object calls
         var subst: [Int: RHLEModel] = [:]       // call index -> model
         if config.substituteModels && !models.isEmpty {
@@ -440,6 +450,7 @@ public final class RHLERenderer {
                 continue
             }
             var s = drawState(d, sx: sx)
+            if let fog = pixelFog?.params[i] { s.u.fogp = SIMD4(1, fog.x, fog.y, 0) }
             let place = placement(i)
             var xform = SIMD4<Float>(place.scale ?? squeeze, place.offset, 0, 0)
             enc.setVertexBytes(&xform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
@@ -551,6 +562,9 @@ public final class RHLERenderer {
         for p in m.primitives {
             let d = frame.draws[c.firstDraw + min(max(0, p.drawIndex), c.drawCount - 1)]
             var s = drawState(d, sx: sx)
+            if config.highQuality && config.pixelFog && d.geomBits & RHLEPixelFog.geometryFog != 0 {
+                s.u.fogp = SIMD4(1, c.fogMul, c.fogOfs, 0)   // the call's own fog, per pixel
+            }
             g.factor = p.factor
             g.flags = SIMD4(p.hasColor ? 1 : 0, (!p.hasColor && p.hasNormal && d.geomBits & 0x20000 != 0) ? 1 : 0,
                             d.geomBits & 0x10000 != 0 ? 1 : 0, Int32(nl))

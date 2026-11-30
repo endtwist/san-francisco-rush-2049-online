@@ -45,6 +45,7 @@
 "    vec4 misc;              // prim lod frac, prim depth (<0: none), final blend in shader, target px per fb px\n" \
 "    ivec4 ext;              // GL port: x = decal (depth bias)\n" \
 "    vec4 xf;                // GL port: x' = x * xf.x + xf.y * w (4:3 squeeze / widescreen race layout)\n" \
+"    vec4 fogp;              // per-pixel fog (high quality): x > 0.5 on, y mul, z ofs\n" \
 "} u;\n"
 
 static const char *hle_vs_src =
@@ -272,6 +273,7 @@ HLE_DRAWU_BLOCK
 "    vec4 t0, t1; float lodfrac;\n"
 "    rhle_texels(v_st, t0, t1, lodfrac, true, true);\n"
 "    vec4 shade = v_shade;\n"
+"    if (u.fogp.x > 0.5) shade.a = clamp((2.0 * FRAG_Z - 1.0) * u.fogp.y + u.fogp.z, 0.0, 255.0) / 255.0;\n"   /* per-pixel fog */
 "    vec4 cmb;\n"
 "    if (cyc == 2) {\n"
 "        cmb = t0;                                          // copy mode\n"

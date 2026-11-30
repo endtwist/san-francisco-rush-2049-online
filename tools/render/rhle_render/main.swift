@@ -2,7 +2,7 @@
 // (rdl_dump --pack -> FRAMEDIR/frame.rdlf) through Rush2049-Mac/Sources/RenderHLE.
 //
 //   rhle_render FRAMEDIR OUT.png [--size 640x480] [--resources DIR] [--pack DIR] [--upto N] [--hide OBJNAME]...
-//               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F] [--hq] [--race-layout]
+//               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F] [--hq] [--race-layout] [--no-pixel-fog]
 //   --hq: RHLEConfig.highQuality (single-sample target); --race-layout: the widescreen race layout (RHLEWidescreenLayout)
 import Foundation
 
@@ -17,7 +17,7 @@ var texturePack: URL? = nil
 var upto: Int? = nil
 var hide = Set<String>()
 var aspect: Float = 4.0 / 3.0
-var uber = false, noModels = false, hq = false, raceLayout = false
+var uber = false, noModels = false, hq = false, raceLayout = false, pixelFog = true
 var frames = 1
 var statsJSON: String? = nil
 var i = 3
@@ -37,6 +37,7 @@ while i < args.count {
     case "--no-models": noModels = true
     case "--hq": hq = true
     case "--race-layout": raceLayout = true
+    case "--no-pixel-fog": pixelFog = false
     case "--aspect":
         let p = args[i + 1].split(separator: ":").compactMap { Float($0) }
         if p.count == 2 { aspect = p[0] / p[1] }
@@ -60,6 +61,7 @@ do {
     r.config.highQuality = hq
     r.textures.highQuality = hq
     r.config.raceLayout = raceLayout
+    r.config.pixelFog = pixelFog
     let precompiled = r.stats.pipelines
     var px: [UInt8]? = nil
     var ms = 0.0

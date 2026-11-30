@@ -186,7 +186,11 @@ class Game {
         return p.count == 3 ? (p[0], Int32(p[1]), Int32(p[2])) : nil
     }()
     private var devTrimApplied = false
+    /// RUSH_DEV_FOG=<0..3> (dev, fog review frames): the SELECT TRACK screen's fog option, as if set there (held until the race starts,
+    /// which reads it). Review runs only.
+    private lazy var devFog: Int32? = env["RUSH_DEV_FOG"].flatMap { Int32($0) }
     private func devPaintCycle(field: Int) {
+        if let level = devFog, gcb_game_state() & 0x0060_0000 == 0 { gcb_dev_fog_option(level) }
         if devPaint == nil, let t = devTrim, !devTrimApplied, field >= t.field, gcb_game_state() == 0x00400000 {
             devTrimApplied = true
             gcb_dev_paint(0, -1, t.second, t.third)

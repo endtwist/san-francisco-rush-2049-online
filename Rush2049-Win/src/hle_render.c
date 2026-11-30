@@ -62,6 +62,7 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
 {
     memset(r, 0, sizeof *r);
     r->config.aspect = 4.0f / 3.0f;
+    r->config.pixelFog = 1;
     if (!hle_glBindBufferRange) hle_glBindBufferRange = (PFNGLBINDBUFFERRANGEPROC)SDL_GL_GetProcAddress("glBindBufferRange");
     if (!hle_glBindBufferRange) { fprintf(stderr, "[hle] missing entry point glBindBufferRange\n"); return -1; }
     r->prog = hle_shaders_program();
@@ -400,6 +401,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         const HleWidePlacement *wp = placements ? &placements[i] : NULL;
         s.u.xf[0] = wp && wp->hasScale ? wp->scale : squeeze;
         s.u.xf[1] = wp ? wp->offset : 0;
+        if (hq && r->config.pixelFog && d->pixelFog) { s.u.fogp[0] = 1; s.u.fogp[1] = d->fogMul; s.u.fogp[2] = d->fogOfs; }
         if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
         p->first = d->first; p->n = d->n;
         p->blend = s.blend; p->zcmp = s.zcmp; p->zupd = s.zupd; p->alphaToCoverage = s.alphaToCoverage;

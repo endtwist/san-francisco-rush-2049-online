@@ -3,6 +3,7 @@
  * Byte offsets: game/render/rdl_pack.c. Little-endian, all offsets from
  * the blob start. Host code; runs on the HLE worker thread. */
 #include "hle_internal.h"
+#include <math.h>
 #include "gcb.h"
 
 #include <stdlib.h>
@@ -94,6 +95,30 @@ HleFrame *hle_frame_parse(uint8_t *b, size_t len)
         t->src = u32(b, p + 20); t->tlutSrc = u32(b, p + 24); t->riceCRC = u32(b, p + 28);
         t->uses = u32(b, p + 32);
         t->pixelOffset = u32(b, p + 36); t->pixelBytes = u32(b, p + 40);
+    }
+    /* per-pixel fog (RHLEPixelFog.swift): the fog mul / ofs of the draw's object call (or the last call's), kept for a fogged draw
+     * only when they reproduce every vertex's fog alpha, clamp(z/w * mul + ofs, 0, 255), within 1 */
+    int haveFog = 0;
+    float mul = 0, ofs = 0;
+    for (uint32_t i = 0; i < nd; i++) {
+        HleDraw *d = &f->draws[i];
+        if (d->call >= 0 && (uint32_t)d->call < nc) {
+            size_t p = (size_t)oC + (size_t)d->call * CALL;
+            mul = f32(b, p + 168); ofs = f32(b, p + 172); haveFog = 1;
+        }
+        if (d->kind != 0 || !(d->geomBits & 0x10000u) || !haveFog || d->n == 0 || (uint64_t)d->first + d->n > nv) continue;
+        int agrees = 1;
+        for (uint32_t v = d->first; v < d->first + d->n && agrees; v++) {
+            const uint8_t *vp = f->verts + (size_t)v * HLE_VERTEX_STRIDE;
+            float pos[4];
+            memcpy(pos, vp, sizeof pos);
+            if (!(pos[3] > 0)) continue;   /* behind the eye: never on screen */
+            float zw = 2 * pos[2] / pos[3] - 1, e = zw * mul + ofs;
+            if (e < 0) e = 0;
+            if (e > 255) e = 255;
+            if (fabsf(e - (float)vp[39]) > 1.5f) agrees = 0;
+        }
+        if (agrees) { d->pixelFog = 1; d->fogMul = mul; d->fogOfs = ofs; }
     }
     return f;
 bad:
