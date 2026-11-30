@@ -10,7 +10,9 @@ replacement per key, write the pack, and write review sheets. Driven by build_pa
 
 WORK/sources is written by sources.py. The N64 side is the repository's own extracted data: the
 venue texture tables tools/content/meshes/<venue>[_props]_textures.json and the texels
-Rush2049-Mac/Resources/textures/<KEY>.png. Animated keys (the flipbook groups of
+Rush2049-Mac/Resources/textures/<KEY>.png. With --dc, each key's Dreamcast texture is first found through the
+geometry both versions share (geometry.py; WORK/match/<venue>.geometry.json), and that match comes first; the
+image matcher covers the rest and cross-checks it. Animated keys (the flipbook groups of
 tools/content/meshes/<venue>_aliases.json, references/display-lists-and-textures.md "Texture
 animation") are never replaced, and tools/remaster/texpack/rejects.json lists the matches turned
 down by eye.
@@ -26,6 +28,7 @@ N64_TEXTURES = os.path.join(ROOT, 'Rush2049-Mac', 'Resources', 'textures')
 import numpy as np
 from PIL import Image
 import matcher
+import geometry
 
 ACCEPT_CC, ACCEPT_MAE = 0.90, 35.0
 
@@ -196,6 +199,11 @@ def cmd_match(args):
         json.dump(res, open(out_path, 'w'), indent=0, sort_keys=True)
         n = sum(1 for v in res.values() if any(accepted(c) for c in v))
         print('[match] %s: %d keys, %d matched' % (venue, len(targets), n), flush=True)
+    if args.dc:
+        dc_index = json.load(open(os.path.join(args.work, 'sources', 'dc', 'index.json')))
+        for venue in args.venues:
+            if venue in TRACKS or venue in OTHER_LEVELS:
+                match_geometry(args, venue, dc_index)
     for venue in args.venues:
         if venue not in TRACKS and venue not in OTHER_LEVELS:
             continue   # cars: small painted parts, the colour search with the paint check only
@@ -204,11 +212,14 @@ def cmd_match(args):
             print('[match] %s structure: cached' % venue, flush=True)
             continue
         res = json.load(open(os.path.join(args.work, 'match', venue + '.json')))
-        # keys without a higher-resolution colour match, against the venue's own level files
+        geo = geometry_results(args.work, venue)
+        # keys without a geometry match or a higher-resolution colour match, against the venue's own level files
         todo = {}
         for k in sorted(res):
             c = choose(k, res[k])
             if c is not None and texels(c) > n64_texels(venue, k):
+                continue
+            if geo.get(k) and accepted_geometry(geo[k]) and texels(geo[k]) > n64_texels(venue, k):
                 continue
             t = matcher.Target(k, load_rgba(os.path.join(N64_TEXTURES, k + '.png')))
             if not t.flat:
@@ -220,6 +231,71 @@ def cmd_match(args):
         json.dump(found, open(out_path, 'w'), indent=0, sort_keys=True)
         n = sum(1 for v in found.values() if any(accepted_structure(c) for c in v))
         print('[match] %s structure: %d keys searched, %d matched' % (venue, len(todo), n), flush=True)
+
+
+def match_geometry(args, venue, dc_index):
+    """WORK/match/<venue>.geometry.json: each key's Dreamcast texture found through the shared geometry (geometry.py),
+    its offset settled and its replacement cross-checked with the image, recoloured to the N64 mean colour where the
+    colours differ (mean RGB error > ACCEPT_MAE)."""
+    out_path = os.path.join(args.work, 'match', venue + '.geometry.json')
+    if os.path.exists(out_path) and not args.force:
+        print('[match] %s geometry: cached' % venue, flush=True)
+        return
+    import sources
+    dc_set = (TRACKS.get(venue) or OTHER_LEVELS[venue])[0]
+    rows = dc_index.get(dc_set)
+    blob = sources.dc_level_blob(args.dc, rows[0]['build'], dc_set) if rows else None
+    if blob is None:
+        print('[match] %s geometry: no Dreamcast %s' % (venue, dc_set), flush=True)
+        return
+    worlds = sources.dc_level_blob(args.dc, rows[0]['build'], dc_set + 'WORLDS')
+    files = geometry.dc_txhd_files(blob, rows)
+    found, unpaired = geometry.match_venue(venue, blob, lambda i: 'dc/%s/%s' % (dc_set, files[i]) if i in files else None,
+                                           n64_size, worlds)
+    for k in sorted(found):
+        c = found[k]
+        if c is None or not os.path.exists(os.path.join(N64_TEXTURES, k + '.png')):
+            found[k] = None
+            continue
+        n64 = load_rgba(os.path.join(N64_TEXTURES, k + '.png'))
+        src = load_rgba(os.path.join(args.work, 'sources', c['source']))
+        geometry.refine(c, n64, src, c['offsets_voted'])
+        if c['mae'] > ACCEPT_MAE:
+            geometry.colour_transfer(c, n64, src)
+    json.dump(dict(matches=found, unpaired_objects=dict(sorted(unpaired.items()))), open(out_path, 'w'), indent=0,
+              sort_keys=True)
+    n = sum(1 for c in found.values() if c and accepted_geometry(c))
+    print('[match] %s geometry: %d keys, %d mapped, %d accepted' % (venue, len(found), sum(1 for c in found.values() if c), n),
+          flush=True)
+
+
+def n64_size(key, cache={}):
+    if key not in cache:
+        with Image.open(os.path.join(N64_TEXTURES, key + '.png')) as im:
+            cache[key] = im.size
+    return cache[key]
+
+
+# Geometry matches (geometry.py): accepted when at least GEOMETRY_SUPPORT of the key's triangle area voted for the
+# texture and map. The image cross-check (lum_cc) does not gate them: organic textures (grass, dirt) and the redrawn
+# Dreamcast roads correlate poorly with the N64 picture while being the same surface's art. Sky keys (the N64 sky
+# tables) are used only where the picture is the same (lum_cc >= GEOMETRY_SKY_CC).
+GEOMETRY_SUPPORT, GEOMETRY_SKY_CC = 0.5, 0.5
+
+
+def accepted_geometry(c):
+    """Enough of the key's triangles agree, and no axis has fewer texels than the N64 image."""
+    return c['support'] >= GEOMETRY_SUPPORT and min(c['sx'], c['sy']) >= 1
+
+
+def geometry_results(work, venue):
+    p = os.path.join(work, 'match', venue + '.geometry.json')
+    return json.load(open(p))['matches'] if os.path.exists(p) else {}
+
+
+def sky_keys(venue):
+    p = os.path.join(MESHES, venue + '_sky_textures.json')
+    return set(json.load(open(p))) if os.path.exists(p) else set()
 
 
 # ------------------------------------------------------------------ select
@@ -247,10 +323,19 @@ def selections(work, venues, origins=('arcade', 'dc')):
         res = json.load(open(p))
         res = car_filtered(work, venue, res)
         structure = structure_results(work, venue)
+        geo = geometry_results(work, venue) if 'dc' in origins else {}
+        sky = sky_keys(venue)
         sel = {}
-        for k in sorted(res):
-            c = choose(k, res[k], origins)
-            if c is None or texels(c) <= n64_texels(venue, k):
+        for k in sorted(set(res) | set(g for g, c in geo.items() if c and g in sky)):
+            gc = geo.get(k)
+            if gc and accepted_geometry(gc) and texels(gc) > n64_texels(venue, k) and \
+                    (k not in sky or (gc.get('lum_cc') or 0) >= GEOMETRY_SKY_CC):
+                c = gc   # the Dreamcast art of the same faces
+            else:
+                c = choose(k, res.get(k, []), origins)
+            if c is not None and c['kind'] == 'geometry':
+                pass
+            elif c is None or texels(c) <= n64_texels(venue, k):
                 # no higher-resolution colour match: a structure match (recoloured art) may have one
                 sc = choose_structure(structure.get(k, []), origins)
                 if sc is not None and texels(sc) > n64_texels(venue, k):
@@ -261,7 +346,8 @@ def selections(work, venues, origins=('arcade', 'dc')):
                 sel[k] = (c, 'rejected')
             elif k in anim:
                 sel[k] = (c, 'animated')
-            elif texels(c) <= n64_texels(venue, k) and (venue in CARS or not more_colour_depth(work, k, c)):
+            elif texels(c) <= n64_texels(venue, k) and (venue in CARS or c['kind'] == 'geometry' or
+                                                         not more_colour_depth(work, k, c)):
                 sel[k] = (c, 'same resolution')
             elif texels(c) <= n64_texels(venue, k):
                 sel[k] = (dict(c, colour_depth=True), None)
@@ -342,8 +428,9 @@ def replacement_image(work, key, c, cache={}):
     if sid not in cache:
         cache.clear()
         cache[sid] = load_rgba(os.path.join(work, 'sources', sid))
-    img = matcher.extract(cache[sid], c)
     n64 = load_rgba(os.path.join(N64_TEXTURES, key + '.png'))
+    img = geometry.extract(cache[sid], c, (n64.shape[1], n64.shape[0])) if c.get('kind') == 'geometry' else \
+        matcher.extract(cache[sid], c)
     src_has_alpha = (img[..., 3] < 250).any()
     n64_cut = (n64[..., 3] < 255).any()   # cut-out or translucent (water)
     if not n64_cut and src_has_alpha:
@@ -382,14 +469,15 @@ def cmd_build(args):
         ok = [(venue, c) for venue, c, why in uses if why is None]
         if not ok:
             continue
-        venue, c = sorted(ok, key=lambda vc: (-vc[1]['cw'] * vc[1]['ch'], -(vc[1]['cc'] - vc[1]['mae'] / 255.0),
+        venue, c = sorted(ok, key=lambda vc: (vc[1]['kind'] != 'geometry', -vc[1]['cw'] * vc[1]['ch'],
+                                               -(vc[1]['cc'] - vc[1]['mae'] / 255.0),
                                                vc[1]['source'], vc[1]['orient'], vc[0]))[0]
         Image.fromarray(replacement_image(args.work, k, c), 'RGBA').save(os.path.join(tex_dir, k + '.png'))
         written.add(k)
         mapping[k] = dict(venue=venue, **c)
         # the smaller N64 mip tiles of this texture sample the same image in their own texel space
         for v, _, _ in uses:
-            for mk in venue_table(v).get(k, {}).get('mips') or []:
+            for mk in geometry.texture_tables(v).get(k, {}).get('mips') or []:
                 if mk and mk != k and mk not in all_anim and mk not in rej:
                     aliases.setdefault(mk, k + '.png')
     for mk in list(aliases):
@@ -615,6 +703,7 @@ def main():
     ap.add_argument('--origins', default='arcade,dc', help='build: which sources may supply images')
     ap.add_argument('--jobs', type=int, default=0)
     ap.add_argument('--force', action='store_true')
+    ap.add_argument('--dc', help='match: the Dreamcast disc folder (build_pack.sh --dc), for the geometry match')
     ap.add_argument('--area', help='area: the folder of RUSH_TEXAREA tables, <prefix><venue>.tsv')
     ap.add_argument('--prefix', default='', help='area: the tables\' file name prefix')
     ap.add_argument('--pack', help='area: the built pack to check against')

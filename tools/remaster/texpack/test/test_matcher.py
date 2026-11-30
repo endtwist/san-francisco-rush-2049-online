@@ -99,6 +99,34 @@ grad = np.dstack([xx * 7, yy * 9, xx * 3 + yy * 4, np.full((16, 32), 255)]).asty
 check(matcher.match_structure(matcher.Target('G', grad), [matcher.StructureSource('dc/T/011_D.png', art(64, 64))]) == [],
       'structure search: a smooth gradient key is not searched')
 
+# geometry: the replacement is the Dreamcast texture resampled through the N64 -> Dreamcast texel map (2x across with
+# a mirror, 4x along, from offset (40, 96), wrapping), and the image picks the voted offset the key shows
+import geometry
+dc = art(128, 128)
+A = np.array([[-2.0, 0.0], [0.0, 4.0]])
+off = np.array([40.0, 96.0])
+kw, kh = 32, 16
+ys, xs = np.mgrid[0:kh * 4, 0:kw * 2].astype(np.float64)
+u, v = (xs + 0.5) / 2, (ys + 0.5) / 4
+mx = (A[0, 0] * u + off[0] - 0.5) % 128; my = (A[1, 1] * v + off[1] - 0.5) % 128
+expect = dc[np.floor(my).astype(int) % 128, np.floor(mx).astype(int) % 128]
+gc = dict(kind='geometry', affine=A.tolist(), offset=off.tolist(), dc_size=[128, 128], cw=kw * 2, ch=kh * 4, sx=2.0, sy=4.0)
+rep4 = geometry.extract(dc, gc, (kw, kh))
+check(rep4.shape[:2] == (kh * 4, kw * 2) and np.abs(rep4.astype(int) - expect.astype(int)).max() <= 1,
+      'geometry: the map resamples the Dreamcast texture (mirrored, 2x / 4x, wrapping)')
+key4 = down(rep4, kw, kh)
+gc2 = dict(gc, offset=[0.0, 0.0])
+geometry.refine(gc2, key4, dc, [[8, 32], [40, 96], [72, 0]])
+check(gc2['offset'] == [40.0, 96.0] and gc2['lum_cc'] > 0.99, 'geometry: the image picks the voted offset the key shows: %r %r' % (gc2['offset'], gc2['lum_cc']))
+gc3 = dict(gc, offset=[0.0, 0.0])
+geometry.refine(gc3, key4, dc, [[8, 32]])
+check(gc3['offset'] == [40.0, 96.0], 'geometry: an offset no triangle voted for, when the picture fits clearly better: %r' % (gc3['offset'],))
+gc5 = dict(gc, offset=[40.0, 96.0])
+tinted = key4.copy(); tinted[..., :3] = np.clip(key4[..., :3].astype(int) + [40, -30, 10], 0, 255).astype(np.uint8)
+geometry.colour_transfer(gc5, tinted, dc)
+means = down(geometry.extract(dc, gc5, (kw, kh)), kw, kh)[..., :3].reshape(-1, 3).mean(0)
+check(np.abs(means - tinted[..., :3].reshape(-1, 3).mean(0)).max() < 3, 'geometry: colour transfer moves the mean to the N64 colours')
+
 # alpha: an opaque source keeps the N64 cut-out
 import tempfile
 from PIL import Image

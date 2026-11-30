@@ -13,8 +13,9 @@
 # At least one of --arcade / --dc. Needs chdman (for --arcade) and python3 with numpy, Pillow, scipy and opencv-python.
 #
 # Steps:
-#   textures  tools/remaster/texpack: decode the arcade / Dreamcast textures (sources.py), find each N64 texture key
-#             in them (texpack.py match), write OUT/textures/<KEY>.png at the source resolution plus
+#   textures  tools/remaster/texpack: decode the arcade / Dreamcast textures (sources.py), find each N64 texture key's
+#             Dreamcast texture through the geometry both versions share (geometry.py, --dc), and the rest in the
+#             arcade / Dreamcast images (texpack.py match), write OUT/textures/<KEY>.png at the source resolution plus
 #             OUT/textures/aliases.json for the N64 mip tiles (texpack.py build), and the coverage table and review
 #             sheets in WORK (texpack.py survey / review)
 #
@@ -60,7 +61,7 @@ echo "[pack] textures: sources -> $WORK/sources"
 [ -n "$ARCADE" ] && "$PY3" "$HERE/texpack/sources.py" arcade --chd "$ARCADE" --out "$WORK/sources"
 [ -n "$DC" ] && "$PY3" "$HERE/texpack/sources.py" dc --discs "$DC" --out "$WORK/sources"
 echo "[pack] textures: match (cached per venue in $WORK/match; --rematch to redo)"
-"$PY3" "$HERE/texpack/texpack.py" match --work "$WORK" --jobs "$JOBS" $REMATCH
+"$PY3" "$HERE/texpack/texpack.py" match --work "$WORK" --jobs "$JOBS" $REMATCH ${DC:+--dc "$DC"}
 "$PY3" "$HERE/texpack/texpack.py" build --work "$WORK" --out "$OUT"
 "$PY3" "$HERE/texpack/texpack.py" survey --work "$WORK" >/dev/null
 "$PY3" "$HERE/texpack/texpack.py" review --work "$WORK" >/dev/null

@@ -175,6 +175,22 @@ def dreamcast(root, out_dir):
     return index
 
 
+def dc_level_blob(root, build, set_name):
+    """The decompressed level file <set_name>.LZS/.ROM from the disc sources.py took it from (its index row's build,
+    '<date> <version> (<disc folder>)'), under the --dc folder root; None if that disc is not there."""
+    from gdfs import Disc
+    import lzs
+    label = re.search(r'\((.*)\)$', build).group(1)
+    for d in [root] + [os.path.join(root, label)]:
+        if os.path.basename(os.path.normpath(d)) == label and os.path.isdir(d):
+            disc = Disc(d)
+            for name in sorted(disc.files):
+                if name in (set_name + '.LZS', set_name + '.ROM'):
+                    raw = disc.get(name)
+                    return lzs.decode(raw) if name.endswith('.LZS') else raw
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
