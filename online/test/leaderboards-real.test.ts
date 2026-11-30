@@ -24,7 +24,8 @@ const resources = path.resolve(
 );
 const A = 0x8000;
 
-/** A run played by the drone pilot's steering with gas held (the online page's RUSH_ONLINE_AUTOPILOT pad), to its end. */
+/** A run played by the drone pilot's steering with gas held (the online page's RUSH_ONLINE_AUTOPILOT pad), to its end. On a mirrored
+ * track the pilot's stick is negated: it steers by the unmirrored track, and the player's stick is mirrored. */
 async function playRun(setup: RunSetup) {
   const factory = (await import(pathToFileURL(path.resolve(modulePath!)).href)).default as (
     o: object,
@@ -33,7 +34,14 @@ async function playRun(setup: RunSetup) {
   const run = new SoloRun(module, setup, { resources, frameRecording: false });
   const pads: number[] = [];
   while (pads.length < 30000) {
-    const pad = packInput(A, Math.max(-80, Math.min(80, module._gcb_web_autopilot_stick(0))), 0);
+    const pad = packInput(
+      A,
+      Math.max(
+        -80,
+        Math.min(80, (setup.direction === 'mirror' ? -1 : 1) * module._gcb_web_autopilot_stick(0)),
+      ),
+      0,
+    );
     pads.push(pad);
     if (run.advance(pad)) break;
   }
@@ -100,5 +108,70 @@ describe.skipIf(!modulePath)(
       const build = await submit({ buildId: 'ffffffffffffffff' });
       expect([build.status, build.body.error]).toEqual([409, 'build_mismatch']);
     }, 300_000);
+
+    it('verifies a stunt run (score) and races backward and mirrored on boards of their own', async () => {
+      const verifier = new WasmRunVerifier(modulePath!, resources);
+      const ctx = makeContext({ env: {}, store: new MemoryStore(), verifier });
+      let ip = 0;
+      const post = async (setup: RunSetup, pads: number[], claim: Record<string, number>) => {
+        const res = await handle(
+          new Request('http://test/api/leaderboards/submit', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-forwarded-for': `10.8.0.${++ip}` },
+            body: JSON.stringify({
+              secret: 'real-module-test-secret-variants-0123456789',
+              name: 'VARIANT',
+              buildId: await verifier.buildId(),
+              setup,
+              ticks: pads.length,
+              log: await encodeInputLog(pads),
+              claim,
+            }),
+          }),
+          ctx,
+        );
+        return { status: res.status, body: (await res.json()) as Record<string, any> };
+      };
+
+      const stunt: RunSetup = {
+        mode: 'stunt',
+        track: 1,
+        direction: 'forward',
+        car: 4,
+        paint: 0,
+        seed: 31337,
+      };
+      const s = await playRun(stunt);
+      expect(s.result.overTick).toBe(s.pads.length - 1);
+      expect(s.result.stuntScore).toBeGreaterThan(0);
+      const ok = await post(stunt, s.pads, { stuntScore: s.result.stuntScore });
+      expect(ok.status).toBe(201);
+      expect(ok.body.boards).toEqual([
+        expect.objectContaining({ board: 'stunt.a2', value: s.result.stuntScore, improved: true }),
+      ]);
+      console.log(
+        `[leaderboards] stunt: ${s.pads.length} ticks, score ${s.result.stuntScore}, verified in ${ok.body.replayMs} ms`,
+      );
+      const tampered = await post(stunt, s.pads, { stuntScore: s.result.stuntScore + 1 });
+      expect([tampered.status, tampered.body.error]).toEqual([422, 'result_mismatch']);
+
+      for (const direction of ['backward', 'mirror'] as const) {
+        const setup: RunSetup = { mode: 'race', track: 1, direction, car: 2, paint: -1, seed: 4242 };
+        const r = await playRun(setup);
+        expect(r.result.timeMs).toBeGreaterThan(0);
+        const res = await post(setup, r.pads, { timeMs: r.result.timeMs, bestLapMs: r.result.bestLapMs });
+        expect(res.status).toBe(201);
+        expect(res.body.boards.map((b: any) => b.board)).toEqual([
+          `race-time.t2.${direction}`,
+          `race-lap.t2.${direction}`,
+        ]);
+        console.log(
+          `[leaderboards] track 2 ${direction}: ${r.pads.length} ticks, ${r.result.timeMs} ms, verified in ${res.body.replayMs} ms`,
+        );
+      }
+      // the forward boards of that track stayed empty
+      const fwd = await handle(new Request('http://test/api/leaderboards/race-time.t2.forward'), ctx);
+      expect(((await fwd.json()) as { total: number }).total).toBe(0);
+    }, 600_000);
   },
 );

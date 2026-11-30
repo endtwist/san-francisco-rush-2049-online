@@ -213,6 +213,54 @@ Each page is its own browser context. The pages drive the ONLINE screens with ke
 START RACE), race with the drone pilot over WebRTC with a 40 + 0..30 ms link, and must end at ONLINE RESULTS with the same results
 and the same hash at every tick two pages both reported. The test writes `report.json` and the frames (lobby, mid-race, results).
 
+## Leaderboards (`?RUSH_LEADERBOARD=<lobby url>`)
+
+Solo runs for the lobby's boards (online/README.md "Leaderboards"), and ghosts to race. `shell.js` loads `online-page.js`, which runs
+`web/online/src/browser/leaderboard-page.ts`: a panel under the canvas with the player's name, a board (top 10, the player's best and
+rank, a GHOST button per entry) and a run's setup (car, paint; RACE, PRACTICE).
+
+- **A run** is a match instance of one human seat from the board's direct start (`web_match_begin_solo`, `web/src/web_match.c`
+  "leaderboard runs"; driven by `online/lib/leaderboards/solo-run.ts`): single race (6 cars: the player and 5 drones, the game's
+  default laps, drones' difficulty and catch-up), practice (the game's PRACTICE, one car) or stunt (one car until the game's time
+  limit); track 1-6 forward, mirrored or backward, or stunt arena 1-4. One tick per 60 Hz frame (at most 4 to catch up), the local pad
+  (keyboard or gamepad, `local-pad.ts`). Every tick's pad goes into the run's input log.
+- **At the end** of a race (the car finished) or a stunt (its time limit), the page submits the run: the log (run-length coded,
+  deflated: `online/lib/leaderboards/input-log.ts`), seed, setup, the build id (`build/build-id.json`, written by `web/build.sh` for the
+  app and the match module alike) and the claimed result (`web_solo_result`: the race time and best lap in ms, the stunt score). The
+  lobby replays it and answers with the boards it reached. A practice run posts nothing: the game keeps no lap or race time in practice
+  (`game/race/race.c`: game mode 1 counts no laps); practice is for racing a ghost alone on the track.
+- **The name** and a random secret live in the browser's storage (`rush2049.leaderboards`, made on first use;
+  `web/online/src/leaderboard-client.ts`). The lobby ties the name to the secret: another browser cannot post under it.
+- **Ghosts (option A).** GHOST on a board entry downloads its run (setup and input log). RACE then plays the entry's board (its track,
+  direction and mode) with the player's car, and a second, hidden instance of the app replays the entry's log from its own direct start
+  and seed, in lockstep: before each of the player's ticks the ghost instance runs its tick (no frame recorded, no sound), and its car's
+  pose (`web_car_pose`: the rotation and position of the car model's root node, what its own frame would draw) goes to the player's
+  instance (`web_ghost_set`). The player's instance draws its own car model a second time at that pose, translucent: the game's GHOST
+  RACE alpha (128) on the car's prim colour (`game/render/ghost_car.c`, called by `render_view` after the scene's root chain). The ghost
+  has no collision, sound or AI and is not in the player's simulation or input log: drawing it touches only view state, and puts back
+  every node it changes, so the sim hash of a run is the same with or without a ghost, and the lobby verifies the run from its own log. After the
+  ghost's run ends, its car stays at its last pose. The ghost is drawn with the player's car model (the player's race loads no other car
+  model), and only for entries of the page's own build (another build's log would not replay alike).
+
+Not built: the boards in the game's own records screens (RECORDS, the post-race top-5 table). They still show the Controller Pak's
+records; the boards are on this page's panel only.
+
+Page settings: `RUSH_LB_NAME` (a first name), `RUSH_LB_AUTOPILOT=1` (gas and the drone pilot's steering as the local pad: tests),
+`RUSH_LB_TICKS_PER_FRAME=N` (N ticks a frame instead of the 60 Hz clock: a fast test run). `window.rushLeaderboard` is the page's state
+and actions for tests.
+
+Tests:
+
+```sh
+# the ghost's path and the unchanged sim hash, in Node (web/online)
+cd web/online && RUSH_MATCH_MODULE=../build/rush2049_match.mjs RUSH_RESOURCES=../../Rush2049-Mac/Resources npm test -- leaderboard-ghost
+# end to end: page A races and posts, page B cannot take A's name, races A's ghost (frames), posts; the ghost's path against A's run
+web/serve.py --port 8149 &
+(cd online && RUSH_MATCH_MODULE=../web/build/rush2049_match.mjs RUSH_RESOURCES=../Rush2049-Mac/Resources \
+   ONLINE_ALLOWED_ORIGINS=http://localhost:8149 PORT=8887 npm run dev) &
+node web/test/leaderboard_e2e.mjs --url http://localhost:8149/ --lobby http://localhost:8887 --gl metal --baseline 1 --out /tmp/lb-e2e
+```
+
 ## Verified
 
 On this Mac (M3 Max), at the online/final branch:
@@ -226,6 +274,8 @@ On this Mac (M3 Max), at the online/final branch:
 | rollbacks in the browser (`rollback_browser.mjs`) | 1, 2 and 4 players: the same pixels after every tick, the same audio, the same hashes |
 | end to end (`online_e2e.mjs`) | 2 and 4 pages on Metal and on SwiftShader; the host's tab closed (a drone takes its seat, the host term moves); the host's tab frozen 3 s; a forced desync at 2 and 4 pages; 2 pages from the commands in the top-level README (ports 8049 and 8787): every one with equal hashes at every compared tick and equal results |
 | each page its own car | the race frames of 2 and 4 pages: each page's own car, place and radar marker; a shot whose car was wrecked (`shotCar`: crash, wreck, camera 4) shows the wreck camera, as the original does |
+| leaderboards (`online/test/leaderboards*.test.ts`, `web/online/test/leaderboard-*.test.ts`) | submissions accepted, and rejected with a changed time, an edited input or another build; board ordering; name ownership. With the real game: a played 3-minute race (11,216 ticks) accepted and verified in 3.5-4 s, rejected with its time 1 ms off, with a second of its input changed, on another build; a stunt run accepted on `stunt.a2` and rejected with its score 1 off; races on TRACK 2 backward and mirrored accepted on their own boards, the forward board left empty; a run's log replayed by a second instance follows the run's car pose on every one of 2,400 ticks, and a run with a ghost drawn keeps the sim hash of the same run without one at every hash tick |
+| leaderboards end to end (`web/test/leaderboard_e2e.mjs --gl metal --baseline 1`) | page A races TRACK 1 and posts (3:04.398, best lap 1:00.053); page B cannot take A's name, races A's ghost in real time and posts (both runs replayed and accepted by the lobby); the ghost instance's car pose equals A's own run's on all 11,216 ticks; B's run without the ghost ends with the same result; frames: `ghost_250.png`, `ghost_600.png` (the ghost translucent beside B's car) |
 
 ## Memory
 
@@ -245,4 +295,6 @@ starts at 128 MB of linear memory instead of 525 MB.
 | frame work with rollback (`web/test/online_e2e.mjs --gl metal`: every page on this one Mac, 40 + 0..30 ms link, each page on its own seat) | step + draw per display frame, p50 / p95 / p99: 2 pages host 7 / 13.25 / 16.5 ms, client 7.5 / 14.75 / 18.5; 4 pages (two runs) host 7.5-7.75 / 13.75-14.5 / 18.25-19, clients 8.25-9 / 14.75-15.5 / 18.75-20.5 (lane clientperf, before the per-peer view seat: 2 pages host 6.75 / 14.25 / 18, client 7 / 14.5 / 18.25; 4 pages host 7.25 / 13.25 / 17.25, clients 8.5-8.75 / 14 / 17.75-18). The frames over 16.7 ms (1-2%) are the frame's build: a frame-recording tick of those frames costs 15.2 ms against clientperf's 13.8 (4 pages, host), while their saves and restores cost less than before. A client simulates about 1.45 times the host's ticks (41-46% of its rollbacks are 10 deep); a frame-recording tick costs a client about what it costs the host |
 | agreed state | no copy: the hash ticks simulated on canonical inputs are kept ticks, and the ring keeps the agreed one and every kept tick after it (at most 1024 and 64 MB of undo log). Peaks: 4 pages SwiftShader (the slowest verdicts) 54-59 kept ticks, 34-38 MB of undo log, 126-128 MB held by the snapshots in all, renderer RSS 135-171 MB at the end; the host frozen 3 s (4 pages): 108 kept ticks and 66.6 MB on the frozen page, which gave its agreed tick up once (the bound), 32-34 and 18-19 MB on the others; renderer RSS 129-143 MB |
 | forced desync (`online_e2e.mjs --laps 2 --desync-page 1 --desync-at 10000`, a 3.3-minute race, Metal) | one byte of a heap record flipped (ModelNode[0].matrix) at tick 10000; found at the hash tick 10020, back to agreed tick 9990, 60 ticks re-simulated with the view off in 100 ms, the hash then the majority's, the flipped byte named as the first difference |
+| leaderboard verification (Node, the match module, no frame recorded) | a 3-minute race (11,216 ticks) 3.5-4 s: 0.34 ms a tick and 0.3 s for the direct start; a 5-minute stunt (18,760 ticks) 2.8 s; 5-minute races on TRACK 2 backward and mirrored (17,836 and 18,946 ticks) 5.7-8.7 s. With frame recording on, a tick costs 2.8 ms, so the verifier and the ghost instance record none |
+| the ghost instance in the page (`leaderboard_e2e.mjs --gl metal --baseline 1`, page B, 12,358 display frames) | its tick and pose per display frame: mean 0.59 ms, p50 0.5, p95 1.2, p99 1.5, max 13.1. The player's run beside it (its ticks with the drone pilot's steering, and the drawing): mean 5.53, p50 4.0, p95 13.3, p99 16.6; the same run without a ghost: mean 5.65, p50 5.4, p95 13.0, p99 15.7. With the ghost a frame's work is about 14.5 ms at p95 and about 18 ms at p99: inside the 16.7 ms frame at p95, over it at p99. Note that this leaderboard run's own p95 (13 ms, 6 cars and the drone pilot's steering) is higher than the single-player p95 above (about 7 ms) |
 | SwiftShader | the e2e tests' software GL: a page draws no frame for about 11 s after the match's tick 0 (the GPU process, not the page's step or draw: `report.startTimeline` of `web/test/online_e2e.mjs`). On ANGLE/Metal (`--gl metal`) there is no such gap |

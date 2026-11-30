@@ -105,6 +105,12 @@ Open the page in two or more browser windows: each one picks ONLINE, creates or 
 watches its own car. [web/README.md](web/README.md) explains the page, its settings and its tests; [online/README.md](online/README.md)
 the lobby and the peer protocol; [plans/online.md](plans/online.md) the design.
 
+Leaderboards: `open 'http://localhost:8049/?RUSH_LEADERBOARD=http://localhost:8787'`, with the lobby started with
+`RUSH_MATCH_MODULE=../web/build/rush2049_match.mjs RUSH_RESOURCES=../Rush2049-Mac/Resources`. A single race, practice or stunt run is
+played solo in the page; at its end the lobby replays its input log on the same build and posts it to the board of its track and
+direction (race time and best lap) or arena (stunt score). Any board entry can be raced as a ghost: a second, hidden game instance
+replays it beside your run and its car is drawn translucent in your view ([web/README.md](web/README.md) "Leaderboards").
+
 What is verified, on this Mac (the numbers are in web/README.md):
 
 - **Determinism across view seats.** Natively (`tools/rollback/rollback_test`), two runs that watch different seats keep equal sim

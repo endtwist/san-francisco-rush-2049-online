@@ -150,7 +150,7 @@ Solo runs played in the browser (web/README.md "Leaderboards"), verified by repl
   (another build; the body names the lobby's), **422 `result_mismatch`** (the body's `replayed` holds the replay's values), **422
   `run_not_over`** / **`log_after_end`**, **400 `bad_log`** (malformed, or a pad with unknown buttons or a stick past ±90),
   **400 `not_ranked`** (practice), **503 `verifier_not_configured`** / **`verifier_busy`** (more than `maxConcurrentReplays`, 2, at
-  once in an instance). A 3-minute race replays in about 3.5-4 s and a 5-minute stunt in about 3 s on an M3 Max, so a submission is
+  once in an instance). A 3-minute race replays in about 3.5-4 s, a 5-minute stunt in about 3 s and a 5-minute race in 6-9 s on an M3 Max, so a submission is
   verified inside its own request: `api/leaderboards.ts` has a 60 s limit (`vercel.json`), and a run is at most 15 minutes of ticks.
 - **Rate limits:** submissions 6 a minute per IP and per player (`submit`), malformed ones included; name claims share `mutate`.
 - **Identity:** no accounts. The browser keeps a random secret and the name; the player id is a hash of the secret. A name belongs to the
@@ -292,7 +292,7 @@ What the tests cover:
   edited input, another build, a log that ends early or goes on after the end, a practice run or a bad pad; board ordering (lower
   times first, each player's best, ties to the earlier run, stunt scores higher first, directions apart); runs deleted once replaced;
   name ownership; the submission rate limit. A stand-in verifier computes the result from the pads.
-  `test/leaderboards-real.test.ts` does the same round trip with the real game (`RUSH_MATCH_MODULE=../web/build/rush2049_match.mjs
+  `test/leaderboards-real.test.ts` does the same round trip with the real game (a race; a stunt, also with its score tampered; races backward and mirrored) (`RUSH_MATCH_MODULE=../web/build/rush2049_match.mjs
 RUSH_RESOURCES=../Rush2049-Mac/Resources npx vitest run test/leaderboards-real.test.ts`; skipped, saying so, without the variable).
 - **Integration (`test/integration.test.ts`):** runs the API in a local HTTP server, and 16 players with distinct
   IPs go through it:
