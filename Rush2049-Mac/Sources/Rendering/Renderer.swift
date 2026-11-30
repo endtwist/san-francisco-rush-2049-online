@@ -97,8 +97,8 @@ final class HLEView {
     private let perfLog = ProcessInfo.processInfo.environment["RUSH_PERF"] == "1"
     private var perfAcc: Double = 0, perfN = 0, perfLast: Double = 0, perfGapMax: Double = 0, perfT0: Double = 0
     /// RUSH_PERF_LOG=<file> (dev): one line per frame, "encode_ms frame_gap_ms model_build_ms update_ms drawable_wait_ms fields
-    /// texture_misses substitute_ms substituted", for frame-time percentiles (update: Game.update on the main thread; drawable wait:
-    /// MTKView.currentDrawable; fields: VI fields granted; textures made this refresh, the time reading and uploading replacements, how many)
+    /// texture_misses substitute_ms substituted environment_ms", for frame-time percentiles (update: Game.update on the main thread; drawable wait:
+    /// MTKView.currentDrawable; fields: VI fields granted; textures made this refresh, the time reading and uploading replacements, how many; environment: encoding the car reflections' cube face)
     private let perfFrameLog: FileHandle? = ProcessInfo.processInfo.environment["RUSH_PERF_LOG"].flatMap { path in
         FileManager.default.createFile(atPath: path, contents: nil)
         return FileHandle(forWritingAtPath: path)
@@ -255,9 +255,9 @@ final class HLEView {
             let gap = perfFrameLast > 0 ? xt0 - perfFrameLast : 0
             perfFrameLast = xt0
             let ts = rhle.textures.stats
-            log.write(Data(String(format: "%.3f %.3f %.3f %.3f %.3f %d %d %.3f %d\n", (now - xt0) * 1000, gap * 1000, rhle.models.takeBuildTime() * 1000,
+            log.write(Data(String(format: "%.3f %.3f %.3f %.3f %.3f %d %d %.3f %d %.3f\n", (now - xt0) * 1000, gap * 1000, rhle.models.takeBuildTime() * 1000,
                                   times.updateMs, times.drawableWaitMs, times.fields, ts.misses - perfMissesLogged,
-                                  ts.substituteMs - perfSubstituteMsLogged, ts.substituted - perfSubstitutedLogged).utf8))
+                                  ts.substituteMs - perfSubstituteMsLogged, ts.substituted - perfSubstitutedLogged, environmentMs).utf8))
             perfMissesLogged = ts.misses; perfSubstituteMsLogged = ts.substituteMs; perfSubstitutedLogged = ts.substituted
         }
         if perfLog {   // RUSH_PERF=1: CPU time of the frame encode + audio underruns (dev)
@@ -270,6 +270,15 @@ final class HLEView {
             }
         }
     }
+
+    /// Car paint reflections (high quality): one face of the environment around the player's car, before the main pass.
+    func updateEnvironment(_ commandBuffer: MTLCommandBuffer) {
+        guard let f = frame else { return }
+        let t0 = CACurrentMediaTime()
+        rhle.updateEnvironment(f, commandBuffer: commandBuffer)
+        environmentMs = (CACurrentMediaTime() - t0) * 1000
+    }
+    private var environmentMs = 0.0
 
     var label: String {
         if frame == nil { return draws > 0 ? "HLE: building frame from the game DL (texture decode)..." : "HLE: no gfx task started yet" }
@@ -322,6 +331,8 @@ class Renderer {
     /// the view-side LOD / draw-distance scales in the game's view passes. Applied at the next refresh.
     var highQuality = AppSettings.highQuality
     static let highQualitySamples = 4
+    /// Car paint reflections with high quality (RHLEReflections); RUSH_REFLECTIONS=0 turns them off (comparison frames, perf).
+    static let reflections = ProcessInfo.processInfo.environment["RUSH_REFLECTIONS"] != "0"
 
     init() {
         device = MTLCreateSystemDefaultDevice()!
@@ -345,6 +356,7 @@ class Renderer {
         gcb_set_view_detail(highQuality ? 1 : 0)
         if let r = hle?.rhle {
             r.config.highQuality = highQuality
+            r.config.reflections = Renderer.reflections
             r.textures.highQuality = highQuality
             if r.sampleCount != samples { r.sampleCount = samples }
         }
@@ -366,6 +378,7 @@ class Renderer {
             hle?.update(frameNo: frameNo)
         }
         applyQuality(view)
+        if active { hle?.updateEnvironment(commandBuffer) }   // high quality: one face of the car reflections' environment
         guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: rpd) else { return }
         if active {
             hle?.encode(into: enc, width: Int(view.drawableSize.width), height: Int(view.drawableSize.height), presentTick: presentTick, times: frameTimes)

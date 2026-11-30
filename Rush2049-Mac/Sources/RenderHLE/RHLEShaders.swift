@@ -39,6 +39,11 @@ enum RHLEShaders {
         int4 lod;             // TEXLOD on, max level, alpha to coverage (high quality), -
         float4 misc;          // prim lod frac, prim depth (<0: none), final blend in shader, target px per fb px
         float4 fogp;          // per-pixel fog (high quality, RHLEPixelFog): x > 0.5 on, y mul, z ofs
+        float4 refl;          // car paint reflection (high quality, RHLEReflections): x mode (0 off, 1 lit body, 2 N64 SHEEN shell),
+                              // y strength, z Fresnel reflectance at normal incidence, w environment mip level (blur)
+        float4 eye;           // the camera's position in the draw list's world space (xyz)
+        float4 camRight, camUp, camFwd;   // the camera's axes in that space (the SHEEN shell's lookat normal -> world);
+                                          // camRight.w / camUp.w: 1 / (512 * the shell's G_TEXTURE scale s / t)
     };
 
     // st and shade are interpolated at the centroid of the covered samples. On a multisampled target a pixel on a triangle's
@@ -49,6 +54,8 @@ enum RHLEShaders {
         float4 pos [[position]];
         float2 st [[centroid_perspective]];
         float4 shade [[centroid_perspective]];
+        float3 wpos;          // world-space position (the vertex's world; the GLB's MV * position): reflections
+        float3 wnrm;          // world-space normal of a lit GLB vertex (0: none)
     };
 
     // rhle_writes_depth (function constant 0): the fragment writes its depth (prim depth, or its own at the pixel centre).
@@ -70,7 +77,8 @@ enum RHLEShaders {
                             texture2d<float> x6 [[texture(6)]], texture2d<float> x7 [[texture(7)]], \\
                             sampler s0 [[sampler(0)]], sampler s1 [[sampler(1)]], sampler s2 [[sampler(2)]], \\
                             sampler s3 [[sampler(3)]], sampler s4 [[sampler(4)]], sampler s5 [[sampler(5)]], \\
-                            sampler s6 [[sampler(6)]], sampler s7 [[sampler(7)]]
+                            sampler s6 [[sampler(6)]], sampler s7 [[sampler(7)]], \\
+                            texturecube<float> envmap [[texture(8)]], sampler envs [[sampler(8)]]
     #define RHLE_TEX_ARGS texture2d<float> x0, texture2d<float> x1, texture2d<float> x2, texture2d<float> x3, \\
                           texture2d<float> x4, texture2d<float> x5, texture2d<float> x6, texture2d<float> x7, \\
                           sampler s0, sampler s1, sampler s2, sampler s3, sampler s4, sampler s5, sampler s6, sampler s7
@@ -178,6 +186,30 @@ enum RHLEShaders {
         return s;
     }
 
+    // Car paint reflection (high quality, RHLEReflections): the environment cube map around the player's car, mixed in by a
+    // Fresnel term. Mode 1, a lit GLB body: its interpolated world normal. Mode 2, the N64's SHEEN shell (a sphere-mapped layer
+    // over the body, alpha-blended by the game): its texgen st is the normal in the camera's lookat axes; the layer's colour
+    // becomes the reflected environment and its alpha (the game's sheen strength) is kept, raised at grazing angles.
+    static float4 rhle_reflect(float4 cmb, VOut in, constant RHLEDrawU &u, texturecube<float> envmap, sampler envs) {
+        if (u.refl.x < 0.5) return cmb;
+        float3 v = normalize(in.wpos - u.eye.xyz);
+        float3 n;
+        if (u.refl.x < 1.5) {
+            if (dot(in.wnrm, in.wnrm) < 1e-8) return cmb;
+            n = normalize(in.wnrm);
+        } else {
+            float2 l = clamp(in.st * float2(u.camRight.w, u.camUp.w) - 1.0, -1.0, 1.0);   // st = (n.lookat + 1) * 512 * G_TEXTURE scale
+            float nz = sqrt(max(0.0, 1.0 - dot(l, l)));
+            n = normalize(l.x * u.camRight.xyz + l.y * u.camUp.xyz - nz * u.camFwd.xyz);
+        }
+        if (dot(n, v) > 0.0) n = -n;                                     // face the eye
+        float3 r = reflect(v, n);
+        float3 env = envmap.sample(envs, r, level(u.refl.w)).rgb;
+        float f = u.refl.z + (1.0 - u.refl.z) * pow(1.0 - saturate(-dot(n, v)), 5.0);
+        if (u.refl.x < 1.5) return float4(mix(cmb.rgb, env, saturate(f * u.refl.y)), cmb.a);
+        return float4(env, saturate(cmb.a * (1.0 + f * u.refl.y)));
+    }
+
     // fill / copy modes need no combiner
     fragment FOut rhle_fs_fill(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]]) {
         FOut o; o.color = u.fill; if (rhle_writes_depth) o.depth = (u.misc.y >= 0.0) ? u.misc.y : in.pos.z; return o;
@@ -185,7 +217,7 @@ enum RHLEShaders {
     fragment FOut rhle_fs_copy(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lf;
         rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lf, true, false);
-        return rhle_finish(t0, in.shade, in.pos.z, u);
+        return rhle_finish(t0, in.shade, in.pos.z, u);   // copy mode: 2D, never reflective
     }
 
     """
@@ -200,6 +232,20 @@ enum RHLEShaders {
         o.pos.x = o.pos.x * xform.x + xform.y * o.pos.w;
         o.st = float2(v[vid].st);
         o.shade = float4(v[vid].rgba) / 255.0;
+        o.wpos = float3(v[vid].world);
+        o.wnrm = float3(0.0);
+        return o;
+    }
+
+    // Environment cube face (RHLEReflections): the vertex's world position through the face's view-projection.
+    vertex VOut rhle_vs_env(const device RHLEVertexIn *v [[buffer(0)]], constant float4x4 &faceVP [[buffer(1)]],
+                            uint vid [[vertex_id]]) {
+        VOut o;
+        o.pos = faceVP * float4(float3(v[vid].world), 1.0);
+        o.st = float2(v[vid].st);
+        o.shade = float4(v[vid].rgba) / 255.0;
+        o.wpos = float3(v[vid].world);
+        o.wnrm = float3(0.0);
         return o;
     }
 
@@ -215,6 +261,7 @@ enum RHLEShaders {
         float4 lightDir[3];
         int4 flags;           // x: use COLOR_0, y: lit, z: fog, w: nlights
         float4 fog;           // mul, ofs, squeeze (widescreen), x shift in NDC (widescreen race layout)
+        int4 normals;         // x: the model has normals (the world normal goes out for reflections)
     };
     vertex VOut rhle_vs_glb(const device RHLEGlbIn *v [[buffer(0)]], constant RHLEGlbU &g [[buffer(1)]],
                             uint vid [[vertex_id]]) {
@@ -224,6 +271,8 @@ enum RHLEShaders {
         o.pos = clip;
         o.pos.x = o.pos.x * g.fog.z + g.fog.w * o.pos.w;
         o.st = float2(v[vid].uv);
+        o.wpos = (g.mv * p).xyz;
+        o.wnrm = (g.normals.x != 0) ? (g.mv * float4(float3(v[vid].normal), 0.0)).xyz : float3(0.0);
         float4 c = float4(1.0);
         if (g.flags.x != 0) c = float4(v[vid].rgba);
         if (g.flags.y != 0) {
@@ -324,7 +373,7 @@ enum RHLEShaders {
             cmb = combine(u.c0, u.a0, float4(0.0), t0, t1, shade, u, lodfrac);
             if (cyc == 1) cmb = combine(u.c1, u.a1, cmb, t0, t1, shade, u, lodfrac);
         }
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     """

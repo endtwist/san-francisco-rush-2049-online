@@ -54,8 +54,10 @@ public final class RHLEModelPrimitive {
     public let factor: SIMD4<Float>
     public let drawIndex: Int              // k-th draw of the call supplies the render state
     public let hasColor: Bool, hasNormal: Bool
+    public let material: String            // the glTF material's name ("" = none): reflections tell glass from paint by it
     init(vertices: MTLBuffer, vertexCount: Int, indices: MTLBuffer?, indexCount: Int, texture: MTLTexture?, texW: Int, texH: Int,
-         wrapS: Int, wrapT: Int, linear: Bool, factor: SIMD4<Float>, drawIndex: Int, hasColor: Bool, hasNormal: Bool) {
+         wrapS: Int, wrapT: Int, linear: Bool, factor: SIMD4<Float>, drawIndex: Int, hasColor: Bool, hasNormal: Bool, material: String = "") {
+        self.material = material
         self.vertices = vertices; self.vertexCount = vertexCount; self.indices = indices; self.indexCount = indexCount
         self.texture = texture; self.texW = texW; self.texH = texH; self.wrapS = wrapS; self.wrapT = wrapT
         self.linear = linear; self.factor = factor; self.drawIndex = drawIndex; self.hasColor = hasColor; self.hasNormal = hasNormal
@@ -242,7 +244,7 @@ public final class RHLEModelLibrary {
             let p = ps[0]
             out.append(RHLEModelPrimitive(vertices: vb, vertexCount: verts.count, indices: ib, indexCount: idx.count, texture: p.texture,
                                           texW: p.texW, texH: p.texH, wrapS: p.wrapS, wrapT: p.wrapT, linear: p.linear, factor: p.factor,
-                                          drawIndex: p.drawIndex, hasColor: p.hasColor, hasNormal: p.hasNormal))
+                                          drawIndex: p.drawIndex, hasColor: p.hasColor, hasNormal: p.hasNormal, material: p.material))
         }
         return RHLEModel(name: m.name, primitives: out)
     }
@@ -419,8 +421,10 @@ public final class RHLEModelLibrary {
                 var factor = SIMD4<Float>(1, 1, 1, 1)
                 var drawIndex = 0
                 var wrapS = 0, wrapT = 0, linear = true
+                var materialName = ""
                 if let matI = pr["material"] as? NSNumber, matI.intValue < materials.count {
                     let mat = materials[matI.intValue]
+                    materialName = mat["name"] as? String ?? ""
                     if let ex = mat["extras"] as? [String: Any], let k = ex["rhle_draw"] as? NSNumber { drawIndex = k.intValue }
                     let pbr = mat["pbrMetallicRoughness"] as? [String: Any] ?? [:]
                     if let f = pbr["baseColorFactor"] as? [NSNumber], f.count == 4 { factor = SIMD4(f.map { $0.floatValue }) }
@@ -442,7 +446,7 @@ public final class RHLEModelLibrary {
                 prims.append(RHLEModelPrimitive(vertices: vb, vertexCount: verts.count, indices: ib, indexCount: icount,
                                                 texture: tex?.0, texW: tex?.1 ?? 1, texH: tex?.2 ?? 1, wrapS: wrapS, wrapT: wrapT,
                                                 linear: linear, factor: factor, drawIndex: drawIndex,
-                                                hasColor: col != nil, hasNormal: nrm != nil))
+                                                hasColor: col != nil, hasNormal: nrm != nil, material: materialName))
             }
         }
         return RHLEModel(name: name, primitives: prims)

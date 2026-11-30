@@ -53,7 +53,7 @@ enum RHLECombinersGen {
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t1.rgb - t0.rgb) * float3(lodf) + t0.rgb, (t1.a - t0.a) * lodf + t0.a), 0.0, 1.0);
         cmb = clamp(float4((cmb.rgb - float3(0.0)) * shade.rgb + float3(0.0), (0.0 - 0.0) * 0.0 + cmb.a), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // 11FE23 FFFFF3F9 cycle 0
@@ -63,7 +63,7 @@ enum RHLECombinersGen {
         float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * u.prim.rgb + float3(0.0), (0.0 - 0.0) * 0.0 + t0.a), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // 127E03 FF0FF3FF cycle 1
@@ -74,7 +74,7 @@ enum RHLECombinersGen {
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * shade.rgb + float3(0.0), (0.0 - 0.0) * 0.0 + t0.a), 0.0, 1.0);
         cmb = clamp(float4((cmb.rgb - float3(0.0)) * u.prim.rgb + float3(0.0), (cmb.a - 0.0) * u.prim.a + 0.0), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // 119623 FF2FFFFF cycle 0
@@ -84,7 +84,7 @@ enum RHLECombinersGen {
         float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * u.prim.rgb + float3(0.0), (t0.a - 0.0) * u.prim.a + 0.0), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // 127FFF FFFFF238 cycle 1
@@ -95,7 +95,7 @@ enum RHLECombinersGen {
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * shade.rgb + float3(0.0), (0.0 - 0.0) * 0.0 + t0.a), 0.0, 1.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + cmb.rgb, (0.0 - 0.0) * 0.0 + cmb.a), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // 26A003 1F0C93FF cycle 1
@@ -106,7 +106,7 @@ enum RHLECombinersGen {
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t1.rgb - t0.rgb) * float3(lodf) + t0.rgb, (t1.a - t0.a) * lodf + t0.a), 0.0, 1.0);
         cmb = clamp(float4((cmb.rgb - float3(0.0)) * u.prim.rgb + float3(0.0), (cmb.a - 0.0) * u.prim.a + 0.0), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // FFFFFF FFFCF279 cycle 0
@@ -116,7 +116,7 @@ enum RHLECombinersGen {
         float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + t0.rgb, (0.0 - 0.0) * 0.0 + t0.a), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // 1217FF FFFFFE38 cycle 1
@@ -127,7 +127,7 @@ enum RHLECombinersGen {
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * shade.rgb + float3(0.0), (t0.a - 0.0) * u.prim.a + 0.0), 0.0, 1.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + cmb.rgb, (0.0 - 0.0) * 0.0 + cmb.a), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // 121824 FF33FFFF cycle 0
@@ -137,7 +137,7 @@ enum RHLECombinersGen {
         float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((t0.rgb - float3(0.0)) * shade.rgb + float3(0.0), (t0.a - 0.0) * shade.a + 0.0), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // FFFFFF FFFDF6FB cycle 0
@@ -147,7 +147,7 @@ enum RHLECombinersGen {
         float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + u.prim.rgb, (0.0 - 0.0) * 0.0 + u.prim.a), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // 309661 552EFF7F cycle 0
@@ -157,7 +157,7 @@ enum RHLECombinersGen {
         float4 shade = rhle_shade(in, u);
         float4 cmb = float4(0.0);
         cmb = clamp(float4((u.prim.rgb - u.env.rgb) * t0.rgb + u.env.rgb, (t0.a - 0.0) * u.prim.a + 0.0), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // FFFFFF FFFE7C38 cycle 1
@@ -168,7 +168,7 @@ enum RHLECombinersGen {
         float4 cmb = float4(0.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + shade.rgb, (0.0 - 0.0) * 0.0 + 1.0), 0.0, 1.0);
         cmb = clamp(float4((float3(0.0) - float3(0.0)) * float3(0.0) + cmb.rgb, (0.0 - 0.0) * 0.0 + cmb.a), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     // 50FE04 3FFDF3F8 cycle 1
@@ -179,7 +179,7 @@ enum RHLECombinersGen {
         float4 cmb = float4(0.0);
         cmb = clamp(float4((u.env.rgb - u.prim.rgb) * t0.rgb + u.prim.rgb, (0.0 - 0.0) * 0.0 + t0.a), 0.0, 1.0);
         cmb = clamp(float4((cmb.rgb - float3(0.0)) * shade.rgb + float3(0.0), (0.0 - 0.0) * 0.0 + cmb.a), 0.0, 1.0);
-        return rhle_finish(cmb, shade, in.pos.z, u);
+        return rhle_finish(rhle_reflect(cmb, in, u, envmap, envs), shade, in.pos.z, u);
     }
 
     """
