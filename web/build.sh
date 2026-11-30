@@ -5,7 +5,7 @@
 #   web/build.sh runner     the headless runner (tools/playable/run.c) for Node -> web/build/run_bin.js (+ .wasm)
 #   web/build.sh match      the online match module for Node, no renderer (web/online's real-module test) -> web/build/rush2049_match.mjs
 #   web/build.sh page       the online page (web/online/src/browser, bundled with esbuild) -> web/build/online-page.js
-#   web/build.sh all        all three (default)
+#   web/build.sh all        everything: runner, app, match and page (default)
 #   web/build.sh clean ...  drop web/build and the game intermediates first
 #
 # The game code is compiled in place by game/'s own Makefiles, as for the Mac and Windows apps, with the same semantic flags
@@ -244,5 +244,5 @@ case "$what" in
   app) build_app;;
   match) build_match;;
   page) build_page;;
-  all) build_runner; build_app; build_match;;
+  all) build_runner; build_app; build_match; build_page;;
 esac
