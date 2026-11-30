@@ -193,7 +193,7 @@ cache's misses; and `ticksPerFrame`. `heavyFrames` lists the first 400 frames ov
 **The frame.** The web build has one thread, so it builds each frame where the game starts its gfx task, in one pass over the live
 state (`gcb_hle_set_build_on_record`; the native hosts record the pages there, then probe and build on another thread). Decoded
 textures are kept across frames (`RdlParams.tex_cache`, game/render/rdl_tmem.c: keyed by the TMEM bytes and loads a tile samples,
-compared in full; 16384 slots and a 32 MB arena: a 4-page online race looks up about 600 tiles a frame and decodes about 11, with 3-4
+compared in full; 16384 slots and a 16 MB arena (32 MB exhausted the view zone): a 4-page online race looks up about 600 tiles a frame and decodes about 11, with 3-4
 starts over a race; 1024 slots and 8 MB decoded 139 a frame and started over every few seconds), and the page source indexes the
 state by page for the pass (`gfx_page_index_begin`, game/native/page.c: the layout's items, and the heap's active records,
 `heap_flushed_reads_begin`), so a page read walks only what reaches that page. The game starts a gfx
@@ -327,6 +327,13 @@ The program heap's zones are sized from measured peaks (a 1-lap race with two hu
 match) and 22 MB (the screens), the view zone's 14 MB and 8 MB. The view zone (64 MB) lies first and is in memory from the start;
 the sim zone (256 MB of addresses) comes last, and its memory grows only with its top (`game/native/program_heap.c`). An instance
 starts at 128 MB of linear memory instead of 525 MB.
+
+The view zone's last 256 KB are the C library's own arena (the environment and mmap's mappings, before main(): an instance's
+environment differs between peers and must move no block). Measured after the merge of the frame-cost cuts, the texture pack and
+the leaderboards (online/merge2): the view zone's top over whole races reached 40.3-42.5 MB in the match instances (2 and 4 pages on
+Metal, SwiftShader, host close, host stall, forced desync; live peak 30.7-32.3 MB) and 23.6-25.8 MB in the screens instances, of
+the 63.75 MB the blocks may use; a solo race with the full texture pack reached 33.5 MB (32.5 MB without it, `pack_browser.mjs`
+reports it as `zonesMB`).
 
 ## Cost (measured on this Mac)
 

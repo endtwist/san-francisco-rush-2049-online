@@ -56,6 +56,19 @@ async function run(name, withPack) {
   await page.goto(url + '?' + q);
   await page.waitForFunction(() => window.rushRollbackTest && window.rushRollbackTest.done, null, { timeout: 900000 });
   const r = await page.evaluate(() => ({ ...window.rushRollbackTest, audio: window.rushAudio }));
+  // the instance's heap zones at the end (game/native/program_heap.c): MB of each zone's top above its base, and its peak live bytes
+  r.zonesMB = await page.evaluate(() => {
+    const m = window.rushMatchModule;
+    if (!m || !m._web_heap_zone) return null;
+    const at = m._web_malloc(20), zones = {};
+    for (const z of [0, 1]) {
+      m._web_heap_zone(z, at);
+      const v = new Uint32Array(m.HEAPU8.buffer, at, 5);
+      zones[z ? 'view' : 'sim'] = { top: +((v[1] - v[0]) / 1048576).toFixed(1), peak: +(v[4] / 1048576).toFixed(1) };
+    }
+    m._web_free(at);
+    return zones;
+  }).catch(() => null);
   fs.writeFileSync(path.join(out, `${name}.log`), log.join('\n') + '\n');
   if (r.finalFrame) fs.writeFileSync(path.join(out, `${name}_last.png`), Buffer.from(r.finalFrame.split(',')[1], 'base64'));
   await page.context().close();
@@ -77,6 +90,7 @@ const report = {
   audioSame: plain.audio.hash === packed.audio.hash && plain.audio.frames === packed.audio.frames,
   drawMsPerFrame: { plain: plain.drawMs / plain.ticks, pack: packed.drawMs / packed.ticks },
   tickMsPerTick: { plain: plain.tickMs / plain.ticks, pack: packed.tickMs / packed.ticks },
+  zonesMB: { plain: plain.zonesMB, pack: packed.zonesMB },
 };
 report.ok = !plain.error && !packed.error && n === ticks && stateTicks.length > 0 && stateDiffs === 0 && report.audioSame && pixelDiffs > 0 && !!packed.packLine;
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
