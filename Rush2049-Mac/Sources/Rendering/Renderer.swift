@@ -376,6 +376,9 @@ class Renderer {
         if let shot = Screenshotter.shared.pending, let ov = Screenshotter.shared.overlay {
             commandBuffer.waitUntilCompleted()
             Screenshotter.shared.capture(texture: drawable.texture, overlay: ov)
+            if ProcessInfo.processInfo.environment["RUSH_HLE_TRACE"] == "tex", let f = hle?.frame, let r = hle?.rhle {
+                FileHandle.standardError.write(Data((r.textures.replacementReport(f) + "\n").utf8))
+            }
             // dev: RUSH_SHOT_FRAME=1 also writes the shown frame's packed draw list as <shot>.frame/frame.rdlf (tools/render/rhle_render)
             if ProcessInfo.processInfo.environment["RUSH_SHOT_FRAME"] == "1", let f = hle?.frame {
                 let dir = URL(fileURLWithPath: (shot as NSString).deletingPathExtension + ".frame")
