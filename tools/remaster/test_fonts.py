@@ -172,6 +172,110 @@ class Repack(unittest.TestCase):
                         self.assertEqual(edge.max(), 0, '%s %d' % (slot[0], code))
 
 
+class PageScale(unittest.TestCase):
+    """Pages above 2x (PAGE_SCALES) and the 7-point fonts resampled from the Dreamcast's 2.3x (SMALL_SLOTS)."""
+
+    def test_small_slot_keys_match_the_extractors_key(self):
+        keys = []
+        for slot in fonts.SMALL_SLOTS:
+            for page in n64_font(slot)[0]:
+                d = dict(fmt_id=page.tex_type, siz=page.tex_siz, w=page.width, h=page.height, mode_s=2, mode_t=2,
+                         tlut_type=None, bits=4 if page.tex_siz == 0 else 8, vals=[int(v) for v in page.values.ravel()])
+                self.assertEqual(page.key, rdp.texture_key(d), slot)
+                keys.append(page.key)
+        self.assertEqual(len(keys), 3)
+        self.assertIn('D92FA239FEEC134A', keys)    # aero_plain7: the race HUD's MPH, the players screen's small text
+
+    def test_dreamcast_font_at_keeps_one_baseline(self):
+        """Two glyphs of one height on one baseline, resampled by 2 and by 1/2.3: each scaled, bottoms still level."""
+        sheet = np.zeros((40, 40))
+        sheet[10:30, 2:8] = 1.0          # 'A': 20 rows, bottom at 30
+        sheet[20:30, 20:30] = 1.0        # 'B': 10 rows, same bottom
+        glyphs = {65: (0, 2, 10, 7, 29), 66: (0, 20, 20, 29, 29)}
+        for factor in (2, 8 / 2.3, 1 / 1.15):
+            alpha, boxes = fonts.dreamcast_font_at(sheet, glyphs, factor)
+            rows = {}
+            for code in glyphs:
+                _, x0, y0, x1, y1 = boxes[code]
+                rows[code] = fonts.ink_extent(alpha[y0:y1 + 1, x0:x1 + 1], 1, 0.5)
+                rows[code] = (rows[code][0] + y0, rows[code][1] + y0)
+            self.assertEqual(rows[65][1], rows[66][1], factor)
+            self.assertAlmostEqual((rows[65][1] - rows[65][0]) / 20, factor, delta=1.5 / 20)
+        self.assertIs(fonts.dreamcast_font_at(sheet, glyphs, 1)[0], sheet)
+
+    def test_narrow_glyph_keeps_its_width_at_8x(self):
+        """The players screen's '1': a 2-texel N64 box between touching boxes, Dreamcast ink as wide as 2x the box. At 2x
+        the two gutters leave it half its width; at 8x it keeps 7/8 of it (one texel of 8 on each side)."""
+        pages = [fonts.Page('T', 10, 4, fonts.TEX_TYPE_I, 0, np.full((4, 10), 15, np.uint8))]
+        glyphs = {65: (0, 0, 0, 3, 3), 49: (0, 4, 0, 5, 3), 66: (0, 6, 0, 9, 3)}
+        sheet = np.zeros((16, 40))
+        sheet[0:8, 0:8] = 1.0
+        sheet[0:8, 12:16] = 1.0          # the '1': 4 texels at 2x
+        sheet[0:8, 20:28] = 1.0
+        dc = {65: (0, 0, 0, 7, 7), 49: (0, 12, 0, 15, 7), 66: (0, 20, 0, 27, 7)}
+        widths = {}
+        for scale in (2, 8):
+            alpha, boxes = fonts.dreamcast_font_at(sheet, dc, scale / 2)
+            covs, notes = fonts.repack('T', pages, glyphs, alpha, boxes, scale)
+            one = covs[0][:, 4 * scale:6 * scale]
+            self.assertEqual(one[:, 0].max(), 0)       # the gutters stay (the LAP 1/3 tick)
+            self.assertEqual(one[:, -1].max(), 0)
+            cols = fonts.ink_extent(one, 0)
+            widths[scale] = (cols[1] - cols[0]) * 2 / scale
+        self.assertEqual(widths[2], 2)
+        self.assertGreaterEqual(widths[8], 3.5)
+
+    def test_8x_stand_in_comes_back_in_place(self):
+        """The N64 glyphs at 8x as the Dreamcast font repack at 8x: every glyph whose ink clears its gutters is back exactly."""
+        total_back = 0
+        for slot in fonts.SLOTS + fonts.SMALL_SLOTS:
+            if fonts.PAGE_SCALES.get(slot[1]) != 8:
+                continue
+            pages, glyphs = n64_font(slot)
+            sheet, boxes = stand_in_dreamcast_font(pages, glyphs)
+            alpha, boxes = fonts.dreamcast_font_at(sheet, boxes, 1)
+            sheet8 = np.kron(alpha, np.ones((4, 4)))
+            boxes8 = {c: (b, 4 * x0, 4 * y0, 4 * x1 + 3, 4 * y1 + 3) for c, (b, x0, y0, x1, y1) in boxes.items()}
+            covs, notes = fonts.repack(slot[0], pages, glyphs, sheet8, boxes8, 8)
+            self.assertEqual(notes['scale'], 8)
+            back = 0
+            for code, (b, x0, y0, x1, y1) in glyphs.items():
+                want = np.kron(pages[b].alpha[y0:y1 + 1, x0:x1 + 1], np.ones((8, 8)))
+                got = covs[b][8 * y0:8 * y1 + 8, 8 * x0:8 * x1 + 8]
+                if (code in notes['narrowed'] or code in notes['fitted'] or code in notes['faint_trimmed']
+                        or code in notes['realigned'] or notes['baseline_offset']):
+                    continue
+                cols, rows = fonts.ink_extent(want, 0, fonts.COVERED), fonts.ink_extent(want, 1, fonts.COVERED)
+                if not cols:
+                    continue
+                gl, gr, gt, gb = fonts.kept_gutters(glyphs, code, cols[1] - cols[0], rows[1] - rows[0], 8)
+                h, w = got.shape
+                inner = np.zeros_like(want, bool)
+                inner[gt:h - gb, gl:w - gr] = True
+                if not want[~inner].any():      # the ink clear of the gutters: back exactly where it was
+                    np.testing.assert_allclose(got, want, atol=1e-9, err_msg='%s %r' % (slot[0], code))
+                    back += 1
+                else:                           # slid inside them, whole
+                    self.assertFalse(got[~inner].any(), '%s %r' % (slot[0], code))
+                    self.assertAlmostEqual(got.sum(), want.sum(), 6)
+            total_back += back
+        self.assertGreater(total_back, 10)
+
+    def test_larger_than_box(self):
+        glyphs = {65: (0, 0, 0, 3, 3), 66: (0, 4, 0, 7, 3)}
+        sheet = np.zeros((10, 30))
+        sheet[0:8, 0:8] = 1.0            # A: 2x its box
+        sheet[0:8, 10:19] = 1.0          # B: a texel wider
+        dc = {65: (0, 0, 0, 7, 7), 66: (0, 10, 0, 18, 7)}
+        self.assertEqual(fonts.larger_than_box(glyphs, sheet, dc, 2), [66])
+        self.assertEqual(fonts.larger_than_box(glyphs, sheet, dc, 2.3), [])   # 9 / 2.3 * 2 < 8
+
+    def test_cap_height_ratio(self):
+        pages, glyphs = n64_font(fonts.SMALL_SLOTS[1])
+        sheet, boxes = stand_in_dreamcast_font(pages, glyphs)
+        self.assertAlmostEqual(fonts.cap_height_ratio([p.alpha for p in pages], glyphs, sheet, boxes), 2.0)
+
+
 class Texels(unittest.TestCase):
     def test_alpha_scaled_to_the_n64_top_level(self):
         i4 = fonts.Page('I', 2, 1, fonts.TEX_TYPE_I, 0, np.zeros((1, 2), np.uint8))

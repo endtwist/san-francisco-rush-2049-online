@@ -20,7 +20,7 @@
 #             Pak, ONLINE and pause screens, the HUDs and the effects (tools/content/screens, captured by texpack/screens.py),
 #             matched against the arcade and Dreamcast front-end and HUD sets only; a flipbook is replaced whole or not at all
 #
-#   fonts     tools/remaster/fonts.py (--dc only): the game's font pages (menu and HUD text) redrawn at 2x from the
+#   fonts     tools/remaster/fonts.py (--dc only): the game's font pages (menu and HUD text) redrawn at 2x-8x from the
 #             Dreamcast fonts, in the N64 page layout: OUT/textures/<KEY>.png per page, OUT/fonts.json, review sheets in
 #             WORK/review/font_<FONT>.png
 #
