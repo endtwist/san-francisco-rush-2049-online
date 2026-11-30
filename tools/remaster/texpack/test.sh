@@ -2,6 +2,7 @@
 # tools/remaster/texpack/test.sh — checks of the texture pack tools and the renderer's pack overlay (no disc data needed):
 #   1. test/test_matcher.py: orientations, non-integer / non-uniform scales, sub-rectangles, determinism, selection, alpha
 #      test/test_screens.py: the screens set (capture bookkeeping, the committed table, its source sets, the colour bleed)
+#      test/test_byname.py: the screens set by name (N64 records and keys, the animation tables, placement, colour fit)
 #   2. test/pack_layer: RHLETextureCache (Rush2049-Mac RenderHLE) takes a key from the pack before the resources folder
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -17,6 +18,7 @@ OUT=${GC_BUILD_DIR:-/tmp/texpack-test}
 mkdir -p "$OUT"
 "$PY3" "$HERE/test/test_matcher.py"
 "$PY3" "$HERE/test/test_screens.py"
+"$PY3" "$HERE/test/test_byname.py"
 swiftc -O -swift-version 5 -o "$OUT/pack_layer" "$ROOT"/Rush2049-Mac/Sources/RenderHLE/*.swift "$HERE/test/pack_layer/main.swift" \
     -framework Metal -framework CoreGraphics -framework ImageIO 2>/dev/null
 "$OUT/pack_layer"

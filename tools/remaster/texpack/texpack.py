@@ -24,6 +24,7 @@ N64_TEXTURES = os.path.join(ROOT, 'Rush2049-Mac', 'Resources', 'textures')
 
 import numpy as np
 from PIL import Image
+import byname
 import matcher
 import screens
 from sources import FRONT_END_PREFIX
@@ -141,6 +142,9 @@ def venue_sets(venue, index):
 
 
 def accepted(c):
+    """An image match by the thresholds; a name match (byname.py) by its own checks."""
+    if c.get('by') == 'name':
+        return c['ok']
     return c['cc'] >= ACCEPT_CC and c['mae'] <= ACCEPT_MAE
 
 
@@ -151,6 +155,8 @@ def cmd_match(args):
     os.makedirs(os.path.join(args.work, 'match'), exist_ok=True)
     for venue in args.venues:
         out_path = os.path.join(args.work, 'match', venue + '.json')
+        if venue == SCREENS and (args.force or not os.path.exists(names_path(args.work))):
+            match_screens_by_name(args.work, index)
         if os.path.exists(out_path) and not args.force:
             print('[match] %s: cached' % venue, flush=True)
             continue
@@ -175,6 +181,26 @@ def cmd_match(args):
         print('[match] %s: %d keys, %d matched' % (venue, len(targets), n), flush=True)
 
 
+def names_path(work):
+    return os.path.join(work, 'match', SCREENS + '.names.json')
+
+
+def match_screens_by_name(work, index):
+    """WORK/match/screens.names.json: {'keys': {key: name candidate}, 'records': {"resource:record": placement}}
+    (byname.py: each named N64 record placed in the same-name front-end source, the keys cut from it mapped through)."""
+    cache = {}
+
+    def load(sid):
+        if sid not in cache:
+            cache[sid] = load_rgba(os.path.join(work, 'sources', sid))
+        return cache[sid]
+    keys, records = byname.match(screens.table()['textures'], index, load, lambda k: load_rgba(n64_png(k)), FRONT_END_PREFIX)
+    json.dump({'keys': keys, 'records': records}, open(names_path(work), 'w'), indent=0, sort_keys=True)
+    print('[match] screens by name: %d records paired (%d accepted), %d keys (%d accepted)' % (
+        len(records), sum(1 for p in records.values() if p['ok']), len(keys), sum(1 for c in keys.values() if c['ok'])),
+        flush=True)
+
+
 # ------------------------------------------------------------------ select
 
 def choose(key, cands, origins=('arcade', 'dc')):
@@ -183,7 +209,8 @@ def choose(key, cands, origins=('arcade', 'dc')):
     ok = [c for c in cands if accepted(c) and c['source'].split('/')[0] in origins]
     if not ok:
         return None
-    return sorted(ok, key=lambda c: (-round(c['cw'] * c['ch'], 0), -(c['cc'] - c['mae'] / 255.0),
+    # a name match first (the record and the source are the same texture by name and by picture), then resolution
+    return sorted(ok, key=lambda c: (c.get('by') != 'name', -round(c['cw'] * c['ch'], 0), -(c['cc'] - c['mae'] / 255.0),
                                      c['source'], c['orient'], c['x'], c['y']))[0]
 
 
@@ -199,12 +226,15 @@ def selections(work, venues, origins=('arcade', 'dc')):
             continue
         res = json.load(open(p))
         res = car_filtered(work, venue, res)
+        if venue == SCREENS and os.path.exists(names_path(work)):
+            for k, c in json.load(open(names_path(work)))['keys'].items():
+                res[k] = [c] + res.get(k, [])
         sel = {}
         for k in sorted(res):
             c = choose(k, res[k], origins)
             if c is None:
                 sel[k] = (None, 'unmatched')
-            elif k in rej or n64_flat(k):
+            elif k in rej or (n64_flat(k) and c.get('by') != 'name'):   # a flat part of a named picture goes with it
                 sel[k] = (c, 'rejected')
             elif k in anim:
                 sel[k] = (c, 'animated')
@@ -309,7 +339,11 @@ def replacement_image(work, key, c, cache={}):
     if sid not in cache:
         cache.clear()
         cache[sid] = load_rgba(os.path.join(work, 'sources', sid))
-    img = matcher.extract(cache[sid], c)
+    img = byname.recolour(matcher.extract(cache[sid], c), c.get('colour'))
+    if c.get('under'):
+        # a picture the N64 draws without blending (byname.DRAWN_OPAQUE): laid over the N64's see-through colour, whose
+        # texels its see-through ones keep (they are drawn), so no bleed
+        return byname.over_colour(img, c['under'])
     n64 = load_rgba(n64_png(key))
     src_has_alpha = (img[..., 3] < 250).any()
     n64_cut = (n64[..., 3] < 255).any()   # cut-out or translucent (water)
@@ -486,8 +520,12 @@ def cmd_review(args):
                 tag = why or ('%dx%d' % (c['cw'], c['ch']))
                 col = (255, 120, 120) if why else (220, 220, 220)
                 dr.text((gx, gy + C + 1), '%s %s' % (k, tag), fill=col)
-                dr.text((gx, gy + C + 12), '%s %.2f %.0f %s' % (c['source'].split('/')[0] + ':' + c['source'].split('/')[-1][4:18],
-                                                             c['cc'], c['mae'], c['orient']), fill=col)
+                src = c['source'].split('/')[0] + ':' + c['source'].split('/')[-1][4:18]
+                if c.get('by') == 'name':   # record and key correlation, colour error, recoloured or not
+                    dr.text((gx, gy + C + 12), 'name %s r%.2f k%.2f %.0f%s %s' % (
+                        src, c['record_cc'], c['cc'], c['mae'], ' fit' if c.get('colour') else '', c['orient']), fill=col)
+                else:
+                    dr.text((gx, gy + C + 12), '%s %.2f %.0f %s' % (src, c['cc'], c['mae'], c['orient']), fill=col)
             S.save(os.path.join(out_dir, '%s_%02d.png' % (venue, page // per_page)))
         print('[review] %s: %d sheets' % (venue, (len(rows) + per_page - 1) // per_page), flush=True)
 
