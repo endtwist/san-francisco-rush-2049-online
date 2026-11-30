@@ -75,6 +75,7 @@ assets/models/zxside.png
 /online/node_modules/
 /online/.vercel/
 /online/.env*.local
+/online/.env
 
 # rush-rewrite build output (tools/refactor/build.sh)
 tools/refactor/build/

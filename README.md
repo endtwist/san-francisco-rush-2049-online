@@ -138,9 +138,13 @@ your own machine. The web build ships the extracted game data, so it needs no RO
 ```sh
 web/build.sh all                     # emsdk 7.0.0 under /tmp/online-tools/emsdk (web/README.md)
 web/serve.py --port 8049 &           # the web build
-(cd online && npm ci && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 npm run dev) &   # the lobby on :8787, in-memory store
-open 'http://localhost:8049/?RUSH_ONLINE_LOBBY=http://localhost:8787&RUSH_ICE=none'
+CODE=$(node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))")   # the local invite
+(cd online && npm ci && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 ONLINE_DEV_INVITE=$CODE npm run dev) &   # the lobby on :8787, in-memory store
+open "http://localhost:8049/?RUSH_ONLINE_LOBBY=http://localhost:8787&RUSH_ICE=none&invite=$CODE"
 ```
+
+Online play needs an invite link ([online/README.md](online/README.md) "Invites"): the page takes `invite=` once, the lobby keeps a
+cookie for it, and the code leaves the address bar. Without `ONLINE_DEV_INVITE` the lobby picks a random code and prints its link.
 
 Open the page in two or more browser windows: each one picks ONLINE, creates or browses a room, readies up and races. Each page
 watches its own car. [web/README.md](web/README.md) explains the page, its settings and its tests; [online/README.md](online/README.md)

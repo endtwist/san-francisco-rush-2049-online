@@ -137,6 +137,10 @@ export class UpstashStore implements Store {
     return (await this.call<string | null>(cmd)) === 'OK';
   }
 
+  async incrPermanent(key: string) {
+    return Number(await this.call<number>(['INCR', key]));
+  }
+
   async zaddLower(key: string, member: string, score: number) {
     return Number(await this.call<number>(['ZADD', key, 'LT', 'CH', score, member])) === 1;
   }

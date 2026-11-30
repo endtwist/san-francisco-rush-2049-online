@@ -161,6 +161,13 @@ export class MemoryStore implements Store {
     return true;
   }
 
+  async incrPermanent(key: string) {
+    const e = this.live(key);
+    const n = (e && typeof e.value === 'string' ? Number(e.value) : 0) + 1;
+    this.data.set(key, { value: String(n), expiresAt: Number.POSITIVE_INFINITY });
+    return n;
+  }
+
   async zaddLower(key: string, member: string, score: number) {
     const z = this.zset(key, true)!;
     const cur = z.get(member);

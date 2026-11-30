@@ -18,6 +18,7 @@ import { packInput } from '../lib/protocol/types.js';
 import { makeContext, type Ctx } from '../lib/server/context.js';
 import { MemoryStore } from '../lib/server/memory-store.js';
 import { handle } from '../lib/server/router.js';
+import { inviteCookie } from './helpers/client.js';
 import { WasmRunVerifier } from '../lib/server/run-verifier.js';
 
 const moduleA = process.env.RUSH_MATCH_MODULE;
@@ -53,6 +54,7 @@ async function call(ctx: Ctx, method: string, p: string, body?: unknown, ip = '1
         'content-type': 'application/json',
         'x-forwarded-for': ip,
         authorization: `Bearer ${TOKEN}`,
+        cookie: await inviteCookie(ctx),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),

@@ -128,6 +128,7 @@ export class LeaderboardClient {
       method,
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'include', // the invite session cookie: the boards' writes need an invite (online/lib/server/invites.ts)
     });
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok)

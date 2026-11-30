@@ -47,18 +47,22 @@ It follows the owner's decisions (plans/online.md later sections):
 ## Endpoints
 
 All JSON. Errors look like `{ "error": "<code>", "message": "..." }` with a fitting HTTP status. Authenticated calls
-send `Authorization: Bearer <token>`.
+send `Authorization: Bearer <token>`. "invite" in the auth column: **403 `invite_required`** without an invite (see
+"Invites"); every ✓ / member / host call needs one too, through its session.
 
 | method    | path                                                         | auth         | what                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | --------- | ------------------------------------------------------------ | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET       | `/api/health`                                                | –            | `{ok, store, turnConfigured, protocolVersion}`                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| POST      | `/api/session`                                               | –            | `{name, buildHash?, romHash?}` (romHash: legacy, optional) → `{token, playerId, name}` (anonymous; token TTL 12 h, sliding)                                                                                                                                                                                                                                                                                                                                                                    |
+| GET       | `/api/health`                                                | –            | `{ok, store, turnConfigured, invitesRequired, protocolVersion}`                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| GET       | `/i/:code`, `/?invite=:code`                                 | –            | Invite link: sets the invite session cookie and answers 303 to `/` (on failure to `/?invite_status=<reason>`). Rewritten to `/api/invite?code=` (`vercel.json`).                                                                                                                                                                                                                                                                                                                               |
+| POST      | `/api/invite`                                                | –            | `{code}` → `{invited: true}` and the cookie (the page's script takes `?invite=` / `#invite=` links this way). 404 `invite_invalid`, 410 `invite_revoked` / `invite_expired` / `invite_used_up`, 429.                                                                                                                                                                                                                                                                                           |
+| GET       | `/api/invite`                                                | –            | `{required, invited}`: whether online play needs an invite, and whether this browser holds one.                                                                                                                                                                                                                                                                                                                                                                                                |
+| POST      | `/api/session`                                               | invite       | `{name, buildHash?, romHash?}` (romHash: legacy, optional) → `{token, playerId, name}` (anonymous; token TTL 12 h, sliding). Needs the invite cookie (below); the token then carries that invite.                                                                                                                                                                                                                                                                                              |
 | GET / PUT | `/api/session`                                               | ✓            | read, or rename (`{name}`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| GET       | `/api/rooms?mode=&track=&region=&freeSeats=1&compat=&limit=` | –            | Room browser: public rooms active in the last 90 s. Lobby rooms come first, then fuller rooms. Cached by the CDN (`s-maxage=2`) and per instance (1.5 s).                                                                                                                                                                                                                                                                                                                                      |
+| GET       | `/api/rooms?mode=&track=&region=&freeSeats=1&compat=&limit=` | invite       | Room browser: public rooms active in the last 90 s. Lobby rooms come first, then fuller rooms. Needs a session or the invite cookie; cached per instance (1.5 s), and by the CDN (`s-maxage=2`) only when invites are off.                                                                                                                                                                                                                                                                     |
 | POST      | `/api/rooms`                                                 | ✓            | Create: `{name?, visibility: public\|private, region?, settings?}`. Every room gets a 6-character code.                                                                                                                                                                                                                                                                                                                                                                                        |
 | POST      | `/api/rooms/join`                                            | ✓            | Join by code: `{code}`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | POST      | `/api/rooms/quick`                                           | ✓            | Quick match: `{mode?, track?, region?}`. Joins the fullest matching public lobby, or creates one.                                                                                                                                                                                                                                                                                                                                                                                              |
-| GET       | `/api/rooms/:id[?code=]`                                     | optional     | Room state. Private rooms are visible only to members or with the code. A member's read also counts as a heartbeat.                                                                                                                                                                                                                                                                                                                                                                            |
+| GET       | `/api/rooms/:id[?code=]`                                     | invite       | Room state. Needs a session or the invite cookie. Private rooms are visible only to members or with the code. A member's read also counts as a heartbeat.                                                                                                                                                                                                                                                                                                                                      |
 | GET       | `/api/rooms/:id/match`                                       | member       | The current match request and its host term (`hostTerm: {matchId, term, hostSeat}`), or null.                                                                                                                                                                                                                                                                                                                                                                                                  |
 | POST      | `/api/rooms/:id/join`                                        | ✓            | `{code?}` (the code is required for private rooms).                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | POST      | `/api/rooms/:id/leave`                                       | member       | If the host leaves, the next seat in cyclic seat order becomes host. The last player out deletes the room.                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -184,6 +188,57 @@ Solo runs played in the browser (web/README.md "Leaderboards"), verified by repl
 - **Build id:** the match module's own `rush2049_match.build-id.json` (web/build.sh: a hash of the content of the game's sources,
   the build scripts and the resources, written when the module links).
 
+## Invites (private preview, `lib/server/invites.ts`)
+
+The deployment is public, with no Vercel password or deployment protection. Online play is not: a tester gets in with an invite
+link. Opening the link sets a cookie in that browser, and the lobby then lets that browser play online and post to the boards.
+
+**What is public:** the page and the game, offline play, the boards and their ghosts (reads), and `/api/health`. **What needs an
+invite:** a lobby session (`POST /api/session`), and with it everything a session does: rooms, quick match, signalling and TURN
+credentials (the paid resource: never minted without a session); the room list and room reads; the boards' writes (claiming a name,
+submitting a run). Without an invite the ONLINE screens show YOU NEED AN INVITE LINK, and a board post shows the same.
+
+**Links:** `https://<host>/i/<code>`; `https://<host>/?invite=<code>` and `https://<host>/#invite=<code>` work too, through the
+page's script (`web/shell/shell.js`), which also drops the code from the address bar. The `#invite=` form never reaches a server
+log, since browsers do not send the fragment. A code is 24 random bytes (192 bits), 32 URL-safe characters. It is shown once, when
+it is made; Redis keeps only its SHA-256.
+
+**The session:** opening a link makes a server-side session, `isess:<sha256 of the cookie>` in Redis, for 30 days (never past the
+invite's expiry). The cookie is `rush_invite`, `HttpOnly; Secure; SameSite=Lax; Path=/`. The link's response redirects to `/` with
+`Referrer-Policy: no-referrer`. The same browser opening its link again costs no use. A lobby session made with the cookie carries
+its invite, so the bearer token stops working when the invite does.
+
+**An invite** has a label (who it is for), its creation time, optional max uses (browsers), an optional expiry, and a revoked flag.
+Revoking or expiring an invite ends every session made under it: each instance re-reads an invite at most every 10 s
+(`inviteCacheMs`).
+
+**Safety:**
+
+- Redemptions are rate limited per IP (10 in 5 minutes, failures included).
+- Codes and session ids are looked up by their hash, never compared as strings.
+- No code or session id is logged.
+- The room list is `private, no-store` while invites are on, so the CDN never serves it to an uninvited browser.
+
+### Operator note
+
+You make, list and revoke invites with `scripts/invites.mjs`, run from `online/` after `npm install`. It talks to the
+deployment's Redis with the same environment variables as the functions (`KV_REST_API_URL` / `KV_REST_API_TOKEN`, or the
+`UPSTASH_REDIS_REST_*` pair). It reads them from the shell, or from the file `vercel env pull` writes (`.env.local` in `online/`),
+or from `--env-file <path>`. There is no admin web page or admin API.
+
+```sh
+cd online
+vercel env pull .env.local          # once: the project's env vars, Redis included (keep the file out of git)
+node scripts/invites.mjs create --label "ALEX" --host https://<deployment>                    # unlimited, no expiry
+node scripts/invites.mjs create --label "BLAKE" --max-uses 2 --expires 14d --host https://<deployment>
+node scripts/invites.mjs list       # id, status (active, revoked, expired, used up), uses/max, created, expires, label
+node scripts/invites.mjs revoke i2b3c4d5e6f7
+```
+
+`create` prints the link once; send it to the tester. `--expires` takes `14d`, `48h`, `90m` or a date. `INVITE_BASE_URL` can
+stand in for `--host`. Locally, `npm run dev` makes one invite at start and prints its link (`ONLINE_DEV_INVITE=<code>` chooses the
+code). `ONLINE_INVITES=off npm run dev` turns invites off; a Vercel deployment ignores that setting.
+
 ## Peer protocol (`lib/protocol`)
 
 How a game frame drives it is shown at the top of `session.ts`. In short:
@@ -281,6 +336,9 @@ A pad is 19 button bits plus stick x/y as s8. The host rejects unknown bits and 
 | `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_KEY_API_TOKEN` | you add them                               | Cloudflare Realtime TURN key. Unset: `/api/turn` answers 503 `turn_not_configured` (STUN only).                                                                                                                                                                                                                                         |
 | `RUSH_MATCH_MODULE`, `RUSH_RESOURCES`                     | you set them                               | The leaderboards' verifier: the Wasm match module (`web/build/rush2049_match.mjs`, with its `rush2049_match.build-id.json` beside it) and the game's resources folder (`Rush2049-Mac/Resources`). Unset: the boards can be read, and submissions answer 503 `verifier_not_configured`. A deployment has to ship both with the function. |
 | `LEADERBOARD_ADMIN_TOKEN`                                 | you set it                                 | The admin token of the ghost re-validation (`POST /api/leaderboards/revalidate`, `dev/revalidate-ghosts.ts`). Unset: it answers 503 `revalidate_not_configured`.                                                                                                                                                                        |
+| `ONLINE_INVITES`                                          | local only                                 | `off`: no invite needed (`npm run dev`, tests). Ignored on Vercel (`VERCEL` set): a deployment always needs invites.                                                                                                                                                                                                                    |
+| `ONLINE_DEV_INVITE`                                       | local only                                 | The code of the invite the dev server makes at start (32 base64url characters; default random).                                                                                                                                                                                                                                         |
+| `INVITE_BASE_URL`                                         | your shell, for the admin script           | The deployment's URL, used to print invite links (`scripts/invites.mjs create`); `--host` does the same.                                                                                                                                                                                                                                |
 | `ONLINE_ALLOWED_ORIGINS`                                  | optional                                   | Comma-separated origins allowed to call the API cross-origin (CORS). Not needed when the web build is served by the same project.                                                                                                                                                                                                       |
 
 ## Local development and tests
@@ -310,6 +368,12 @@ What the tests cover:
   match, build mismatch, rate limits, signalling (membership, size limits, long-poll cap), TURN (minting, port-53
   filtering, not-configured error), the wire format, the host timeline, prediction, votes, migration order,
   clock sync, and 2-peer sessions (takeover and return, split-brain merge).
+- **Invites (`test/invites.test.ts`):** codes (192 bits, unique, stored only as a hash); the link's cookie and redirect; `?invite=`
+  and `POST /api/invite`; bad links; the per-IP rate limit; max uses; expiry; the gate on sessions, rooms, signalling, TURN (no
+  upstream call without a session) and the boards' writes; revocation ending cookie and token sessions, also on another instance
+  after `inviteCacheMs`; `ONLINE_INVITES=off` and Vercel; CORS with credentials; no code or session id in any log line; and
+  `scripts/invites.mjs` create / list / revoke against a stand-in for Upstash's REST API, with the lobby taking its link. Every
+  other HTTP test opens an invite link first (`test/helpers/client.ts`).
 - **Leaderboards (`test/leaderboards.test.ts`):** the input log codec; a submission accepted, and rejected with a changed time, an
   edited input, another build, a log that ends early or goes on after the end, a practice run or a bad pad; board ordering (lower
   times first, each player's best, ties to the earlier run, stunt scores higher first, directions apart); runs deleted once replaced;
@@ -348,7 +412,9 @@ RUSH_RESOURCES=../Rush2049-Mac/Resources npx vitest run test/leaderboards-real.t
 3. **TURN.** In the Cloudflare dashboard go to Realtime → TURN Server and create a TURN key. Then, in Vercel →
    Settings → Environment Variables, add `CLOUDFLARE_TURN_KEY_ID` and `CLOUDFLARE_TURN_KEY_API_TOKEN` (the key's API
    token) as **Sensitive**, for Production (and Preview if wanted).
-4. Deploy. `GET /api/health` should show `"store":"upstash","turnConfigured":true`.
+4. Deploy. `GET /api/health` should show `"store":"upstash","turnConfigured":true,"invitesRequired":true`. Leave the deployment
+   public (no Vercel password or deployment protection): invites guard online play. Make the testers' links with
+   `scripts/invites.mjs` ("Invites" above).
 5. Optional: Vercel Firewall rate-limit rules for `/api/*` as a second layer, and a spend cap on the Upstash
    database.
 

@@ -70,6 +70,7 @@ const STATUS_OF_CODE: Record<string, string> = {
   too_many_players: 'TOO MANY PLAYERS FOR THAT',
   rate_limited: 'TOO MANY REQUESTS - WAIT A MOMENT',
   unauthorized: 'SESSION EXPIRED',
+  invite_required: 'YOU NEED AN INVITE LINK',
   [NETWORK_ERROR]: 'LOBBY UNREACHABLE',
 };
 

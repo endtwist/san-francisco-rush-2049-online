@@ -143,6 +143,8 @@ export class LobbyClient {
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: opts.signal,
+        // the invite session cookie (online/lib/server/invites.ts), also when the lobby is on another origin
+        credentials: 'include',
       });
     } catch (e) {
       if (opts.signal?.aborted) throw e;
