@@ -164,7 +164,7 @@ class Game {
     }()
     private var devPaintShown = -1
     private func devPaintCycle(field: Int) {
-        guard let p = devPaint, field >= p.start else { return }
+        guard let p = devPaint, field >= p.start, gcb_game_state() == 0x00400000 else { return }   // racing: the car palettes exist
         let k = (field - p.start) / p.every % 32
         if k != devPaintShown {
             devPaintShown = k; gcb_dev_paint(0, Int32(k))
