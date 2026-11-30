@@ -66,7 +66,6 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     if (!hle_glBindBufferRange) { fprintf(stderr, "[hle] missing entry point glBindBufferRange\n"); return -1; }
     r->prog = hle_shaders_program();
     if (!r->prog) { fprintf(stderr, "[hle] shader build failed\n"); return -1; }
-    r->loc_xform = glGetUniformLocation(r->prog, "u_xform");
 
     glGenVertexArrays(1, &r->vao);
     glGenBuffers(1, &r->vbo);
@@ -106,6 +105,7 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
 void hle_renderer_free(HleRenderer *r)
 {
     hle_tex_free(&r->textures);
+    hle_wide_layout_free(&r->layout);
     for (int k = 0; k < HLE_SAMPLER_KEYS; k++) if (r->samplers[k]) glDeleteSamplers(1, &r->samplers[k]);
     if (r->msaaFbo) glDeleteFramebuffers(1, &r->msaaFbo);
     if (r->resolveFbo) glDeleteFramebuffers(1, &r->resolveFbo);
@@ -257,7 +257,8 @@ static void draw_state(const HleRenderer *r, const HleDraw *d, float sx, HleDraw
  * Metal's scissor origin is top-left (y down); GL's is bottom-left: the rect
  * is computed exactly as in the Swift (top-left) and flipped at the end.
  * 0 = nothing visible (skip). */
-static int scissor_rect(const HleDraw *d, int width, int height, float sx, float sy, float squeeze, HlePrepared *p)
+static int scissor_rect(const HleDraw *d, int width, int height, float sx, float sy, float squeeze, const HleWidePlacement *wp,
+                        HlePrepared *p)
 {
     float fbW = (float)width / sx;
     float hw = (float)width / 2;
@@ -271,6 +272,11 @@ static int scissor_rect(const HleDraw *d, int width, int height, float sx, float
         x1 = b < width ? b : width;
     }
 #undef MAPX
+    if (wp && wp->hasScissor) {   /* widescreen race layout: a view's scissor is its widened column range */
+        int a = (int)lroundf(wp->sx0), b = (int)lroundf(wp->sx1);
+        x0 = a > 0 ? a : 0;
+        x1 = b < width ? b : width;
+    }
     int y0 = (int)((float)d->scissor[1] / 4 * sy); if (y0 < 0) y0 = 0;
     int y1 = (int)ceilf((float)d->scissor[3] / 4 * sy); if (y1 > height) y1 = height;
     if (x1 <= x0 || y1 <= y0) return 0;
@@ -316,6 +322,16 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         if (!ns) { hle_tex_end_frame(&r->textures); return; }
         r->ustage = ns; r->ustage_cap = need;
     }
+    const HleWidePlacement *placements = NULL;
+    if (r->config.raceLayout) {
+        HleWideLayout *L = &r->layout;
+        if (!(L->frame == f->serial && L->width == width && L->height == height)) {
+            L->valid = hle_wide_layout(L, f, f->verts, width, height, squeeze);
+            L->frame = f->serial; L->width = width; L->height = height;
+        }
+        if (L->valid) placements = L->p;
+    }
+    r->layoutViewWidening = placements ? r->layout.maxViewWidening : 1;
     int np = 0;
     uint32_t zimg = 0;
     uint32_t lastCimg = f->ndraws ? f->draws[f->ndraws - 1].cimgAddr : 0;
@@ -381,7 +397,10 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         s.u.lod[0] = lodOn ? 1 : 0;
         s.u.lod[1] = d->ntiles - 1 > 0 ? d->ntiles - 1 : 0;
         s.u.lod[3] = 0;   /* lod[2]: alpha to coverage (draw_state) */
-        if (!scissor_rect(d, width, height, sx, sy, squeeze, p)) { r->stats.drawsSkipped++; continue; }
+        const HleWidePlacement *wp = placements ? &placements[i] : NULL;
+        s.u.xf[0] = wp && wp->hasScale ? wp->scale : squeeze;
+        s.u.xf[1] = wp ? wp->offset : 0;
+        if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
         p->first = d->first; p->n = d->n;
         p->blend = s.blend; p->zcmp = s.zcmp; p->zupd = s.zupd; p->alphaToCoverage = s.alphaToCoverage;
         memcpy(r->ustage + (size_t)np * r->ubo_stride, &s.u, sizeof s.u);
@@ -398,7 +417,6 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     glEnable(GL_DEPTH_TEST);              /* always on: GL skips depth writes when the test is off */
     glEnable(GL_SCISSOR_TEST);
     glUseProgram(r->prog);
-    if (r->loc_xform >= 0) glUniform4f(r->loc_xform, squeeze, 0, 0, 0);
     glBindVertexArray(r->vao);
     glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vbytes > 16 ? vbytes : 16), NULL, GL_STREAM_DRAW);   /* orphan */

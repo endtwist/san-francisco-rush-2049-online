@@ -81,7 +81,10 @@ class Game {
         if quickStart {
             let v = allVenues[selectedVenue]
             // RUSH_DEV_CARS=<n> (dev, frame-time checks): a seat match of n cars (gcb_set_seat_match: one human, the rest drones)
-            if let n = env["RUSH_DEV_CARS"].flatMap({ Int32($0) }), n > 0 { gcb_set_seat_match(n, 1, 1, 0) }
+            // RUSH_DEV_VIEWS=<k> (dev, split-screen frames): k local players (1-4), each with a view of its own
+            let views = env["RUSH_DEV_VIEWS"].flatMap({ Int32($0) }).map { max(1, min(4, $0)) } ?? 1
+            if let n = env["RUSH_DEV_CARS"].flatMap({ Int32($0) }), n > 0 { gcb_set_seat_match(max(n, views), views, views, 0) }
+            else if views > 1 { gcb_set_seat_match(6, views, views, 0) }
             gcb_boot_quickstart(Int32(v.index), Int32(selectedCar))
             core.aiEnabled = env["RUSH_AI"] != "0"
             FileHandle.standardError.write(Data("[boot] quick start: \(v.name), car \(selectedCar): the game's own menus driven by pad presses\n".utf8))

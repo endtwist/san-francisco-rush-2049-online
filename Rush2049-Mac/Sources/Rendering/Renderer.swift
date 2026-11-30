@@ -67,6 +67,8 @@ struct LiveBlendClock {
 /// the packed "RDLF" blob on a background queue -> RHLERenderer.encode() into
 /// the MTKView's own render pass every frame (references/display-lists-and-textures.md app API).
 final class HLEView {
+    /// The game states of a race under way (gcb_game_state): its first frame, racing (the pause menu included).
+    static let raceFirstFrameState: UInt32 = 0x0020_0000, racingState: UInt32 = 0x0040_0000
     let rhle: RHLERenderer
     private let queue = DispatchQueue(label: "rush.hle", qos: .userInitiated)
     private var hash: UInt64 = 0
@@ -141,6 +143,7 @@ final class HLEView {
         _ = gcb_hle_build_ex(l.snap, l.task, &blob, &len, &bh)
         let data = blob.map { Data(bytes: $0, count: len) }
         gcb_hle_free(blob)
+        if let p = ProcessInfo.processInfo.environment["RUSH_HLE_RDLF"], let d = data { try? d.write(to: URL(fileURLWithPath: p)) }   // dev: the last frame built
         buildMs = (CACurrentMediaTime() - t0) * 1000
         if let f = data.flatMap({ try? RHLEFrame(packed: $0) }) {
             frame = f; builds += 1
@@ -218,7 +221,11 @@ final class HLEView {
     func encode(into enc: MTLRenderCommandEncoder, width: Int, height: Int, presentTick: Double? = nil, times: FrameTimes = FrameTimes()) {
         guard let f = frame else { return }
         rhle.config.aspect = Float(width) / Float(max(height, 1))   // widescreen: 3D widened, 2D 4:3 centred
-        gcb_hle_set_aspect(rhle.config.aspect)                       // game/render host view (x clip) for the next build
+        // high quality, in a race: the widescreen race layout (HUD at the edges, split-screen views widened); the x clip of the next
+        // build covers its widest view
+        let state = gcb_game_state()
+        rhle.config.raceLayout = rhle.config.highQuality && (state == HLEView.raceFirstFrameState || state == HLEView.racingState)
+        gcb_hle_set_aspect(max(rhle.config.aspect, 4.0 / 3.0 * (rhle.config.raceLayout ? rhle.layoutViewWidening : 1)))   // game/render host view (x clip), next build
         rhle.stats = RHLERenderStats()
         var verts: Data? = nil
         lastFactor = 1

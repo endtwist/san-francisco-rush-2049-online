@@ -31,15 +31,30 @@
  *    texel row in both APIs; no flip. */
 #include "hle_internal.h"
 
+#define HLE_DRAWU_BLOCK \
+"layout(std140) uniform DrawU {\n" \
+"    ivec4 c0; ivec4 c1;     // colour combiner a,b,c,d (cycle 0 / cycle 1)\n" \
+"    ivec4 a0; ivec4 a1;     // alpha combiner\n" \
+"    vec4 prim; vec4 env; vec4 fogc; vec4 blendc; vec4 fill;\n" \
+"    vec4 tile[8];           // per tile: shift factor s,t ; uls, ult (texels)\n" \
+"    vec4 tsize[8];          // per tile: W, H, bilinear, sampled\n" \
+"    ivec4 mode;             // cycle type, kind, alpha compare, cycle-0 blender in shader\n" \
+"    ivec4 bl0;              // blender cycle 0: P, A, M, B\n" \
+"    ivec4 bl1;              // final blender:   P, A, M, B\n" \
+"    ivec4 lod;              // TEXLOD on, max level, alpha to coverage (high quality), -\n" \
+"    vec4 misc;              // prim lod frac, prim depth (<0: none), final blend in shader, target px per fb px\n" \
+"    ivec4 ext;              // GL port: x = decal (depth bias)\n" \
+"    vec4 xf;                // GL port: x' = x * xf.x + xf.y * w (4:3 squeeze / widescreen race layout)\n" \
+"} u;\n"
+
 static const char *hle_vs_src =
 "#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"      /* no GL_DEPTH_CLAMP (WebGL 2 without EXT_depth_clamp): clip z = 0, the depth goes as v_zprime */
 "out float v_zprime;\n"
 "#endif\n"
+HLE_DRAWU_BLOCK
 "layout(location = 0) in vec4 a_pos;\n"     /* RDLF: f32 pos[4] (framebuffer clip, y up, z' = (z+w)/2) */
 "layout(location = 1) in vec2 a_st;\n"      /* f32 st[2] */
 "layout(location = 2) in vec4 a_rgba;\n"    /* u8 rgba[4], normalized */
-"// xform.x: horizontal clip scale (widescreen: (4/3)/(W/H)).\n"
-"uniform vec4 u_xform;\n"
 "// centroid: on a multisampled target a pixel on a triangle's edge is shaded once for the samples it covers and its centre may\n"
 "// lie outside the triangle; interpolated there, st ran past the edge (a clamped texture's clear border) and blended edges came\n"
 "// out as dark specks. Single-sample: the centroid is the pixel centre, as before.\n"
@@ -47,7 +62,7 @@ static const char *hle_vs_src =
 "centroid out vec4 v_shade;\n"
 "void main() {\n"
 "    vec4 p = a_pos;\n"
-"    p.x *= u_xform.x;\n"
+"    p.x = p.x * u.xf.x + u.xf.y * p.w;\n"
 "#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
 "    v_zprime = p.z;\n"                    /* window depth z'/w = v_zprime * gl_FragCoord.w (FRAG_Z); no near / far clipping */
 "    p.z = 0.0;\n"
@@ -66,19 +81,8 @@ static const char *hle_fs_src =
 "#else\n"
 "#define FRAG_Z gl_FragCoord.z\n"
 "#endif\n"
-"layout(std140) uniform DrawU {\n"
-"    ivec4 c0; ivec4 c1;     // colour combiner a,b,c,d (cycle 0 / cycle 1)\n"
-"    ivec4 a0; ivec4 a1;     // alpha combiner\n"
-"    vec4 prim; vec4 env; vec4 fogc; vec4 blendc; vec4 fill;\n"
-"    vec4 tile[8];           // per tile: shift factor s,t ; uls, ult (texels)\n"
-"    vec4 tsize[8];          // per tile: W, H, bilinear, sampled\n"
-"    ivec4 mode;             // cycle type, kind, alpha compare, cycle-0 blender in shader\n"
-"    ivec4 bl0;              // blender cycle 0: P, A, M, B\n"
-"    ivec4 bl1;              // final blender:   P, A, M, B\n"
-"    ivec4 lod;              // TEXLOD on, max level, alpha to coverage (high quality), -\n"
-"    vec4 misc;              // prim lod frac, prim depth (<0: none), final blend in shader, target px per fb px\n"
-"    ivec4 ext;              // GL port: x = decal (depth bias)\n"
-"} u;\n"
+HLE_DRAWU_BLOCK
+
 "uniform sampler2D x0; uniform sampler2D x1; uniform sampler2D x2; uniform sampler2D x3;\n"
 "uniform sampler2D x4; uniform sampler2D x5; uniform sampler2D x6; uniform sampler2D x7;\n"
 "centroid in vec2 v_st;\n"

@@ -182,13 +182,13 @@ enum RHLEShaders {
     """
 
     static let vertex = """
-    // xform.x: horizontal clip scale for this draw (widescreen: 3D draws get
-    // (4/3)/(W/H), screen-space rects keep the 4:3 layout centred).
+    // xform.x: horizontal clip scale for this draw (widescreen: (4/3)/(W/H), the 4:3 picture centred; 1 = across the
+    // whole target); xform.y: then a horizontal shift in NDC (the widescreen race layout, RHLEWidescreenLayout).
     vertex VOut rhle_vs(const device RHLEVertexIn *v [[buffer(0)]], constant float4 &xform [[buffer(1)]],
                         uint vid [[vertex_id]]) {
         VOut o;
         o.pos = float4(v[vid].pos);
-        o.pos.x *= xform.x;
+        o.pos.x = o.pos.x * xform.x + xform.y * o.pos.w;
         o.st = float2(v[vid].st);
         o.shade = float4(v[vid].rgba) / 255.0;
         return o;
@@ -205,7 +205,7 @@ enum RHLEShaders {
         float4 lightCol[3];   // lights then ambient (0..255)
         float4 lightDir[3];
         int4 flags;           // x: use COLOR_0, y: lit, z: fog, w: nlights
-        float4 fog;           // mul, ofs, squeeze (widescreen), -
+        float4 fog;           // mul, ofs, squeeze (widescreen), x shift in NDC (widescreen race layout)
     };
     vertex VOut rhle_vs_glb(const device RHLEGlbIn *v [[buffer(0)]], constant RHLEGlbU &g [[buffer(1)]],
                             uint vid [[vertex_id]]) {
@@ -213,7 +213,7 @@ enum RHLEShaders {
         float4 p = float4(float3(v[vid].pos), 1.0);
         float4 clip = g.mvpf * p;
         o.pos = clip;
-        o.pos.x *= g.fog.z;
+        o.pos.x = o.pos.x * g.fog.z + g.fog.w * o.pos.w;
         o.st = float2(v[vid].uv);
         float4 c = float4(1.0);
         if (g.flags.x != 0) c = float4(v[vid].rgba);

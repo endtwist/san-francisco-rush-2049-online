@@ -448,7 +448,12 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
     if (!h || !h->frame) return;
     HleFrame *f = h->frame;
     h->rhle.config.aspect = (float)width / (float)(height > 1 ? height : 1);   /* widescreen: 3D widened, 2D 4:3 centred */
-    gcb_hle_set_aspect(h->rhle.config.aspect);                                  /* game/render host view (x clip) for the next build */
+    /* high quality, in a race (its first frame, racing; the pause menu included): the widescreen race layout (HUD at the edges,
+     * split-screen views widened, hle_widescreen.c); the x clip of the next build covers its widest view */
+    uint32_t state = gcb_game_state();
+    h->rhle.config.raceLayout = h->rhle.config.highQuality && (state == 0x00200000u || state == 0x00400000u);
+    float clipAspect = 4.0f / 3.0f * (h->rhle.config.raceLayout ? h->rhle.layoutViewWidening : 1);
+    gcb_hle_set_aspect(clipAspect > h->rhle.config.aspect ? clipAspect : h->rhle.config.aspect);   /* game/render host view (x clip) */
     memset(&h->rhle.stats, 0, sizeof h->rhle.stats);
     const uint8_t *verts = NULL;
     h->lastFactor = 1;

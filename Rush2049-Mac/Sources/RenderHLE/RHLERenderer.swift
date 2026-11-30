@@ -74,6 +74,9 @@ public struct RHLEConfig {
     /// substitute of level max(0, n - bias) when there is one. 0 here: this repo scales the game's own switch distances
     /// in the view pass (gcb_set_view_detail); a build that cannot change the game code can set 1 with high quality.
     public var modelLodBias = 0
+    /// Widescreen race layout (high quality; the host sets it in the race states): HUD elements anchored to the screen /
+    /// view edges, split-screen views sharing the extra width (RHLEWidescreenLayout). Off: 2D stays the centred 4:3 picture.
+    public var raceLayout = false
     public init() {}
 }
 
@@ -108,6 +111,10 @@ public final class RHLERenderer {
     let traceModels = ProcessInfo.processInfo.environment["RUSH_HLE_TRACE"] == "models"
     var modelTraceFrames = 0
     let dummy: MTLTexture
+    /// The widescreen race layout of the last frame encoded (RHLEWidescreenLayout), kept while the frame and target size stay.
+    private var layoutCache: (frame: RHLEFrame, width: Int, height: Int, layout: RHLEWidescreenLayout?)?
+    /// The widest view of the last race layout relative to its 4:3 width (1 = none): the host widens the interpreter's x clip to match.
+    public private(set) var layoutViewWidening: Float = 1
 
     /// Single resources folder: textures/<KEY>.png,
     /// textures/aliases.json, models/<OBJ>[_LOD<n>].glb.
@@ -376,6 +383,16 @@ public final class RHLERenderer {
         let fbW = Float(frame.fbW), fbH = Float(frame.fbH)
         let sx = Float(width) / fbW, sy = Float(height) / fbH
         let squeeze = (4.0 / 3.0) / config.aspect
+        var layout: RHLEWidescreenLayout? = nil
+        if config.raceLayout {
+            if let c = layoutCache, c.frame === frame, c.width == width, c.height == height { layout = c.layout }
+            else {
+                layout = RHLEWidescreenLayout(frame: frame, width: width, height: height, squeeze: squeeze)
+                layoutCache = (frame, width, height, layout)
+            }
+        }
+        layoutViewWidening = layout?.maxViewWidening ?? 1
+        func placement(_ i: Int) -> RHLEWidescreenLayout.Placement { layout?.placements[i] ?? RHLEWidescreenLayout.Placement() }
         // substituted object calls
         var subst: [Int: RHLEModel] = [:]       // call index -> model
         if config.substituteModels && !models.isEmpty {
@@ -418,11 +435,13 @@ public final class RHLERenderer {
             if d.kind == 2 && d.cimgAddr == zimg && zimg != 0 { stats.drawsSkipped += 1; continue }   // z clear
             if d.call >= 0, let m = subst[d.call] {
                 let c = frame.calls[d.call]
-                if i == c.firstDraw { drawModel(m, call: c, frame: frame, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze) }
+                if i == c.firstDraw { drawModel(m, call: c, frame: frame, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze,
+                                                placement: placement(i)) }
                 continue
             }
             var s = drawState(d, sx: sx)
-            var xform = SIMD4<Float>(squeeze, 0, 0, 0)
+            let place = placement(i)
+            var xform = SIMD4<Float>(place.scale ?? squeeze, place.offset, 0, 0)
             enc.setVertexBytes(&xform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             if (d.omH >> 17) & 3 != 0 && (d.omH >> 20) & 3 == 1 && d.omH & 0x10000 != 0 { stats.unmodelled += 1 }
             let cyc = Int((d.omH >> 20) & 3)
@@ -474,7 +493,8 @@ public final class RHLERenderer {
             s.u.tile = (tiles[0], tiles[1], tiles[2], tiles[3], tiles[4], tiles[5], tiles[6], tiles[7])
             s.u.tsize = (tsizes[0], tsizes[1], tsizes[2], tsizes[3], tsizes[4], tsizes[5], tsizes[6], tsizes[7])
             s.u.lod = SIMD4(lodOn ? 1 : 0, Int32(max(0, d.tiles.count - 1)), s.u.lod.z, 0)
-            guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false) else { continue }
+            guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false,
+                           scissorX: place.scissorX) else { continue }
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
             stats.drawsSubmitted += 1
@@ -489,7 +509,7 @@ public final class RHLERenderer {
 
     /// Pipeline, depth, bias, scissor. false = nothing visible (skip).
     func setState(_ s: DrawState, d: RHLEDraw, enc: MTLRenderCommandEncoder, width: Int, height: Int, sx: Float, sy: Float,
-                  squeeze: Float, glb: Bool) -> Bool {
+                  squeeze: Float, glb: Bool, scissorX: (Float, Float)? = nil) -> Bool {
         guard let ps = pipeline(fragment: s.fragment, blend: s.blend, glb: glb, alphaToCoverage: s.alphaToCoverage,
                                 writesDepth: s.writesDepth) else { return false }
         enc.setRenderPipelineState(ps)
@@ -500,8 +520,10 @@ public final class RHLERenderer {
         let fbW = Float(width) / sx
         func mapX(_ fbx: Float) -> Float { (Float(width) / 2) + (fbx * sx - Float(width) / 2) * squeeze }
         let fullW = d.scissor[0] == 0 && Float(d.scissor[2]) / 4 >= fbW
-        let x0 = fullW ? 0 : max(0, Int(mapX(Float(d.scissor[0]) / 4))), y0 = max(0, Int(Float(d.scissor[1]) / 4 * sy))
-        let x1 = fullW ? width : min(width, Int(mapX(Float(d.scissor[2]) / 4).rounded(.up)))
+        // widescreen race layout: a view's scissor is its widened column range
+        var x0 = fullW ? 0 : max(0, Int(mapX(Float(d.scissor[0]) / 4))), y0 = max(0, Int(Float(d.scissor[1]) / 4 * sy))
+        var x1 = fullW ? width : min(width, Int(mapX(Float(d.scissor[2]) / 4).rounded(.up)))
+        if let sxr = scissorX { x0 = max(0, Int(sxr.0.rounded())); x1 = min(width, Int(sxr.1.rounded())) }
         let y1 = min(height, Int((Float(d.scissor[3]) / 4 * sy).rounded(.up)))
         if x1 <= x0 || y1 <= y0 { stats.drawsSkipped += 1; return false }
         enc.setScissorRect(MTLScissorRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
@@ -510,7 +532,7 @@ public final class RHLERenderer {
 
     /// GLB substitute for one object call.
     func drawModel(_ m: RHLEModel, call c: RHLEObjCall, frame: RHLEFrame, enc: MTLRenderCommandEncoder, width: Int, height: Int,
-                   sx: Float, sy: Float, squeeze: Float) {
+                   sx: Float, sy: Float, squeeze: Float, placement: RHLEWidescreenLayout.Placement = .init()) {
         guard c.drawCount > 0 else { return }
         stats.callsSubstituted += 1
         // N64 viewport -> framebuffer clip (same mapping as the interpreter's fb_pos)
@@ -525,7 +547,7 @@ public final class RHLERenderer {
         func l4(_ v: SIMD3<Float>) -> SIMD4<Float> { SIMD4(v.x, v.y, v.z, 0) }
         g.lightCol = (l4(c.lightCol[0]), l4(c.lightCol[1]), l4(c.lightCol[2]))
         g.lightDir = (l4(c.lightDir[0]), l4(c.lightDir[1]), l4(c.lightDir[2]))
-        g.fog = SIMD4(c.fogMul, c.fogOfs, squeeze, 0)
+        g.fog = SIMD4(c.fogMul, c.fogOfs, placement.scale ?? squeeze, placement.offset)
         for p in m.primitives {
             let d = frame.draws[c.firstDraw + min(max(0, p.drawIndex), c.drawCount - 1)]
             var s = drawState(d, sx: sx)
@@ -545,7 +567,8 @@ public final class RHLERenderer {
                 enc.setFragmentTexture(k < 2 ? tex : dummy, index: k)
                 enc.setFragmentSamplerState(sampler(modeS: p.wrapS, modeT: p.wrapT, linear: p.linear), index: k)
             }
-            guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: true) else { continue }
+            guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: true,
+                           scissorX: placement.scissorX) else { continue }
             enc.setVertexBuffer(p.vertices, offset: 0, index: 0)
             enc.setVertexBytes(&g, length: MemoryLayout<RHLEGlbU>.stride, index: 1)
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)

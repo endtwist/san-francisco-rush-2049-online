@@ -29,7 +29,9 @@ HleFrame *hle_frame_parse(uint8_t *b, size_t len)
     /* the Swift parser traps on out-of-range reads; here every section is
      * checked against the blob length and a bad blob is rejected */
     if (len < HDR || memcmp(b, "RDLF", 4) != 0 || u32(b, 4) != 1 || u32(b, 88) > len) { gcb_hle_free(b); return NULL; }
+    static uint64_t serials;
     HleFrame *f = calloc(1, sizeof *f);
+    if (f) f->serial = ++serials;
     if (!f) { gcb_hle_free(b); return NULL; }
     f->refs = 1;
     f->blob = b; f->len = len;

@@ -45,6 +45,7 @@ typedef struct {
 } HleTexInfo;
 
 typedef struct HleFrame {
+    uint64_t serial;        /* parse order (caches keyed by frame) */
     int refs;               /* main thread only (frame, prevB, curB) */
     uint8_t *blob;          /* gcb_hle_build_ex blob (gcb_hle_free) */
     size_t len;
@@ -165,13 +166,33 @@ typedef struct {
     int32_t mode[4], bl0[4], bl1[4], lod[4];
     float misc[4];
     int32_t ext[4];         /* GL port only: x = decal (depth bias in the shader) */
+    float xf[4];            /* GL port only: x' = x * xf.x + xf.y * w (the 4:3 squeeze, or the widescreen race layout's placement) */
 } HleDrawU;
 
 typedef struct {
     float aspect;           /* output width/height; 4/3 = original */
     int highQuality;        /* RHLEConfig.highQuality: mip chains, trilinear + anisotropic filtering, per-level replacement
                                keys, alpha-to-coverage cut-outs when the target is multisampled; 0 = today's output exactly */
+    int raceLayout;         /* RHLEConfig.raceLayout: the widescreen race layout (hle_widescreen.c), set by the host in a race */
 } HleConfig;
+
+/* ---- the widescreen race layout (hle_widescreen.c, RHLEWidescreen.swift) ---- */
+typedef struct {
+    int hasScale;           /* 1: x' = x * scale + offset (a stretched fill); 0: the 4:3 squeeze, then + offset (NDC) */
+    float scale, offset;
+    int hasScissor;         /* 1: the draw's scissor x range is sx0..sx1 target px (a widened view) */
+    float sx0, sx1;
+} HleWidePlacement;
+typedef struct {
+    HleWidePlacement *p;    /* per draw */
+    int cap;
+    float maxViewWidening;  /* the widest view relative to its 4:3 width (the interpreter's x clip must cover it) */
+    uint64_t frame;         /* the frame (serial) / target size the placements are for (renderer cache) */
+    int width, height, valid;
+} HleWideLayout;
+/* Lay out frame f (vertex data verts) on a width x height target; 1 = placements made, 0 = none (no 3D view, 4:3 target). */
+int hle_wide_layout(HleWideLayout *L, const HleFrame *f, const uint8_t *verts, int width, int height, float squeeze);
+void hle_wide_layout_free(HleWideLayout *L);
 
 typedef struct {
     uint32_t first, n;
@@ -186,7 +207,6 @@ typedef struct {
 
 typedef struct HleRenderer {
     GLuint prog;
-    GLint loc_xform;
     GLuint vao, vbo, ubo;
     GLuint dummy;
     GLuint samplers[HLE_SAMPLER_KEYS];   /* by sampler key (0 = not made yet) */
@@ -204,6 +224,8 @@ typedef struct HleRenderer {
     HleRenderStats stats;
     HleConfig config;
     HleTexCache textures;
+    HleWideLayout layout;   /* the last race layout (config.raceLayout) */
+    float layoutViewWidening;   /* of the last frame encoded (1 = none): the host widens the interpreter's x clip to match */
 } HleRenderer;
 
 int  hle_renderer_init(HleRenderer *r, const char *resources, const char *texture_pack);
