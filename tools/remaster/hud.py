@@ -730,14 +730,19 @@ def dot_rects(glyph):
 
 
 def digit_pages(dc_files, review=None):
-    """{key: (rgba image, label)} of the three digit pages, and {('notes', font): notes}.
+    """{key: (rgba image, label)} of the three digit pages, {('notes', font): notes} and {('boxes', key): glyph cell
+    records} (the renderers' glyph cells, textures/glyph_boxes.json; fonts.glyph_atlas's format).
 
-    Every glyph the Dreamcast font has is its Dreamcast outline (trace), scaled by one factor per font: the digits as tall
-    as the N64's '8' ink, made smaller as a whole where a digit box is too narrow for the Dreamcast '8' between its gutters
-    (never narrower: the outline keeps its proportions). In its N64 box a digit's ink starts at the digits' left edge (the
-    '8' centred in the box), the '1' ends at their right edge; '.', ':', '-' and '/' are centred on the N64 glyph's ink;
-    all stand on the Dreamcast rows (the same top for every glyph). 'X' (a solid block) is the N64's ink box; a glyph the
-    Dreamcast font lacks or draws empty keeps the N64's."""
+    Every glyph is drawn at one scale per font, the digits as tall as the N64's '8' ink: digits and '-' from the segment
+    design (SegmentDesign, its ends fitted to each Dreamcast digit), '.' and ':' the disc's blocks, '/' the disc outline,
+    'X' (a solid block) the N64's ink box; a glyph the Dreamcast font lacks keeps the N64's. In its N64 box a digit's cell
+    (the Dreamcast '8' ink box) is centred, the '1''s ends at the N64 ink's right edge; '.', ':', '-' and '/' are centred
+    on the N64 glyph's ink; all stand on the same rows.
+
+    Each glyph is drawn twice: clipped into the page layout (scale x the N64 page, its gutters empty: any rectangle that is
+    not a glyph box samples it), and whole in a cell of its own packed below the layout, the N64 box grown as far as the
+    ink runs past it: the renderer draws a glyph box from its cell, so a digit wider than its box keeps the Dreamcast size
+    and overhangs the box instead of being drawn smaller."""
     import fonts
     out = {}
     for dc_stem, font_res, metrics_res in DIGIT_FONTS:
@@ -755,14 +760,11 @@ def digit_pages(dc_files, review=None):
         _, rows8 = fonts.ink_box(page_alpha[b8[0]], b8)
         n64_top, n64_bottom = rows8[0] * s, rows8[1] * s           # in the '8' box
         k = (n64_bottom - n64_top) / font.H
-        for d in '023456789':
-            _, x0, y0, x1, y1 = n64_glyphs[ord(d)]
-            gl, gr, _, _ = fonts.gutters(n64_glyphs, ord(d))
-            k = min(k, ((x1 - x0 + 1) * s - gl - gr) / font.W)
         top = (n64_top + n64_bottom) / 2 - font.H * k / 2           # the '8' ink top in its box, centred on the N64's
         covs = [np.zeros((p.height * s, p.width * s)) for p in pages]
+        cells = [[] for _ in pages]
         notes = {'scale': SCALE, 'dc_digit': [font.W, font.H], 'texels_per_dc_texel': round(k, 3), 'drawn': [], 'n64': [],
-                 'segments': {d: design.lit[d] for d in design.lit},
+                 'overhang': {}, 'segments': {d: design.lit[d] for d in design.lit},
                  'shapes': {d: {(' '.join(key) if isinstance(key, tuple) else key): v for key, v in sh.items()}
                             for d, sh in design.shapes.items()}}
         for code, (b, x0, y0, x1, y1) in sorted(n64_glyphs.items()):
@@ -773,25 +775,14 @@ def digit_pages(dc_files, review=None):
             gl, gr, gt, gb = fonts.gutters(n64_glyphs, code)
             n64_box = page_alpha[b][y0:y1 + 1, x0:x1 + 1]
             n64_ink = fonts.ink_box(page_alpha[b], (b, x0, y0, x1, y1))
-            cov = None
-            if ch == 'X' and n64_ink:
-                (c0, c1), (r0, r1) = n64_ink
-                cov = coverage(bh, bw, polygon_inside([(c0 * s, r0 * s), (c1 * s, r0 * s), (c1 * s, r1 * s), (c0 * s, r1 * s)]))
-            elif (ch.isdigit() or ch == '-') and n64_ink:
-                frame_left = min(max((bw - font.W * k) / 2, gl), bw - gr - font.W * k)
-                lit, shapes = (design.lit[ch], design.shapes[ch]) if ch.isdigit() else ('g', {})
-                cov = coverage(bh, bw, design.inside(lit, frame_left, top, k, shapes))
-            elif code in font.ink and n64_ink:
-                (dc0, dc1), _ = font.ink[code]
-                width = (dc1 - dc0) * k
-                cx = (n64_ink[0][0] + n64_ink[0][1]) / 2 * s
-                left = min(max(cx - width / 2, gl), bw - gr - width)
-                ox, oy = left - dc0 * k, top - font.top * k
-                cov = fill_polygons(bh, bw, [p * k + (ox, oy) for p in font.outline(code)])
-            if cov is None:
-                covs[b][y0 * s:(y1 + 1) * s, x0 * s:(x1 + 1) * s] = np.kron(n64_box, np.ones((s, s)))
+            draw = glyph_drawing(ch, code, font, design, k, top, bw, n64_ink)
+            if draw is None:
+                big = np.kron(n64_box, np.ones((s, s)))
+                covs[b][y0 * s:(y1 + 1) * s, x0 * s:(x1 + 1) * s] = big
+                cells[b].append(((x0, y0, x1, y1), big, (0, 0, 0, 0)))
                 notes['n64'].append(ch)
                 continue
+            cov = draw(bh, bw, 0, 0)
             if gl:
                 cov[:, :gl] = 0
             if gr:
@@ -801,20 +792,91 @@ def digit_pages(dc_files, review=None):
             if gb:
                 cov[bh - gb:] = 0
             covs[b][y0 * s:(y1 + 1) * s, x0 * s:(x1 + 1) * s] = cov
+            # the whole glyph: drawn with room around the box, cut to the box grown to the ink (and the filter's margin)
+            room = 4 * s
+            wide = draw(bh + 2 * room, bw + 2 * room, room, room)
+            cols, rows = np.nonzero(wide.max(0) > 0)[0], np.nonzero(wide.max(1) > 0)[0]
+            m = fonts.CELL_MARGIN
+            cx0 = min(room, cols[0] - m) if len(cols) else room
+            cy0 = min(room, rows[0] - m) if len(rows) else room
+            cx1 = max(room + bw, cols[-1] + 1 + m) if len(cols) else room + bw
+            cy1 = max(room + bh, rows[-1] + 1 + m) if len(rows) else room + bh
+            grow = (room - cx0, room - cy0, cx1 - room - bw, cy1 - room - bh)
+            if any(grow):
+                notes['overhang'][ch] = [v / s for v in grow]
+            cells[b].append(((x0, y0, x1, y1), wide[cy0:cy1, cx0:cx1], grow))
             notes['drawn'].append(ch)
-        for page, cov in zip(pages, covs):
-            out[page.key] = (page_rgba_scaled(page, cov), '%s <- %s' % (font_res, dc_stem))
+        images = []
+        for page, cov, page_cells in zip(pages, covs, cells):
+            image, records = pack_cells(page, cov, page_cells)
+            images.append(image)
+            out[page.key] = (page_rgba_scaled(page, image), '%s <- %s' % (font_res, dc_stem))
+            out[('boxes', page.key)] = {'scale': s, 'glyphs': records}
         notes['keys'] = [p.key for p in pages]
         notes['check'] = glyph_check(font, design)
-        print('[hud] %s <- %s traced: %s drawn, %s kept, %.3f texels per Dreamcast texel, keys %s; outline against the '
-              'disc glyph, worst mean difference %.3f (%s)' % (
-                  font_res, dc_stem, ''.join(notes['drawn']), ''.join(notes['n64']) or 'none', k, ' '.join(notes['keys']),
+        print('[hud] %s <- %s: %s drawn, %s kept, %.3f texels per Dreamcast texel, %d glyph cell(s) past their box (by at '
+              'most %.2f N64 texel), keys %s; against the disc glyphs, worst mean difference %.3f (%s)' % (
+                  font_res, dc_stem, ''.join(notes['drawn']), ''.join(notes['n64']) or 'none', k, len(notes['overhang']),
+                  max((max(v) for v in notes['overhang'].values()), default=0), ' '.join(notes['keys']),
                   max(notes['check'].values()), max(notes['check'], key=notes['check'].get)), flush=True)
         if review:
-            review_page(os.path.join(review, 'hud_%s.png' % dc_stem), pages, covs)
+            review_page(os.path.join(review, 'hud_%s.png' % dc_stem), pages, images)
             glyph_sheet(os.path.join(review, 'hud_%s_glyphs.png' % dc_stem), font, pages, covs, n64_glyphs)
         out[('notes', font_res)] = notes
     return out
+
+
+def glyph_drawing(ch, code, font, design, k, top, bw, n64_ink):
+    """draw(height, width, dx, dy) -> coverage of the glyph with its N64 box's top-left at (dx, dy), or None (no
+    Dreamcast glyph: the N64's stays)."""
+    s = SCALE
+    if not n64_ink:
+        return None
+    if ch == 'X':
+        (c0, c1), (r0, r1) = n64_ink
+        return lambda h, w, dx, dy: coverage(h, w, polygon_inside([(c0 * s + dx, r0 * s + dy), (c1 * s + dx, r0 * s + dy),
+                                                                   (c1 * s + dx, r1 * s + dy), (c0 * s + dx, r1 * s + dy)]))
+    if ch.isdigit() or ch == '-':
+        frame_w = font.W * k
+        frame_left = n64_ink[0][1] * s - frame_w if ch == '1' else (bw - frame_w) / 2
+        lit, shapes = (design.lit[ch], design.shapes[ch]) if ch.isdigit() else ('g', {})
+        return lambda h, w, dx, dy: coverage(h, w, design.inside(lit, frame_left + dx, top + dy, k, shapes))
+    if code in font.ink:
+        (dc0, dc1), _ = font.ink[code]
+        width = (dc1 - dc0) * k
+        left = (n64_ink[0][0] + n64_ink[0][1]) / 2 * s - width / 2
+        ox, oy = left - dc0 * k, top - font.top * k
+        polys = font.outline(code)
+        return lambda h, w, dx, dy: fill_polygons(h, w, [p * k + (ox + dx, oy + dy) for p in polys])
+    return None
+
+
+def pack_cells(page, layout, page_cells):
+    """(image, records): the page layout with the glyph cells packed in rows below it, and per glyph the record
+    [x0, y0, x1, y1, u0, v0, u1, v1, left, top, right, bottom] (fonts.glyph_atlas: the N64 box, its cell in N64 texel
+    units of the image, end exclusive, and how far the cell runs past the box)."""
+    import fonts
+    s, spacing = SCALE, fonts.CELL_SPACING
+    width = page.width * s
+    placed, x, y, row_height = [], spacing, page.height * s + spacing, 0
+    for box, cell, grow in page_cells:
+        h, w = cell.shape
+        if w + 2 * spacing > width:
+            raise ValueError('%s: a glyph cell %d texels wide does not fit the page' % (page.name, w))
+        if x + w + spacing > width:
+            x, y, row_height = spacing, y + row_height + spacing, 0
+        placed.append((box, cell, grow, x, y))
+        x += w + spacing
+        row_height = max(row_height, h)
+    height = -(-(y + row_height + spacing) // s) * s
+    image = np.zeros((height, width))
+    image[:layout.shape[0], :layout.shape[1]] = layout
+    records = []
+    for (x0, y0, x1, y1), cell, (gl, gt, gr, gb), cx, cy in placed:
+        h, w = cell.shape
+        image[cy:cy + h, cx:cx + w] = cell
+        records.append([x0, y0, x1, y1, cx / s, cy / s, (cx + w) / s, (cy + h) / s, gl / s, gt / s, gr / s, gb / s])
+    return image, records
 
 
 def glyph_check(font, design):
@@ -955,11 +1017,20 @@ def build(out_dir, dc=None, review=None):
     if dc:
         import fonts
         pages = digit_pages(fonts.DreamcastFontFiles(dc), review)
+        boxes_path = os.path.join(tex_dir, 'glyph_boxes.json')
+        boxes = {}
+        if os.path.exists(boxes_path):          # fonts.py's pages: this adds the digit pages' cells to them
+            with open(boxes_path) as f:
+                boxes = json.load(f)
         for key, val in pages.items():
-            if isinstance(key, tuple):
+            if isinstance(key, tuple) and key[0] == 'boxes':
+                boxes[key[1]] = val
+            elif isinstance(key, tuple):
                 report['digits ' + key[1]] = val
             else:
                 save(key, val[0], val[1])
+        with open(boxes_path, 'w') as f:
+            json.dump(boxes, f, sort_keys=True, separators=(',', ':'))
     with open(os.path.join(out_dir, 'hud.json'), 'w') as f:
         json.dump(report, f, indent=1, sort_keys=True)
     return report

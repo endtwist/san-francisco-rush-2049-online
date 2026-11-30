@@ -175,23 +175,31 @@ class Digits(unittest.TestCase):
             pages = fonts.n64_pages(font_res)
             for p in pages:
                 img = out[p.key][0]
-                self.assertEqual(img.shape, (p.height * S, p.width * S, 4))
+                self.assertEqual(img.shape[1:], (p.width * S, 4))
+                self.assertGreaterEqual(img.shape[0], p.height * S)
             glyphs = fonts.glyph_records(hud.read_bytes(os.path.join(fonts.RES, metrics_res + '.bin')))
             page = out[pages[0].key][0][..., 3] / 255.0
-            # none squeezed: every drawn digit other than '1' has the stand-in's ink aspect (17:29), to a texel
+            records = {tuple(r[:4]): r for r in out[('boxes', pages[0].key)]['glyphs']}
+            # none shrunk or squeezed: in its cell every digit other than '1' has the stand-in's ink size (17 x 29
+            # Dreamcast texels at the font's one scale), wherever its N64 box is narrower
             k = notes['texels_per_dc_texel']
             for d in '023456789':
                 _, x0, y0, x1, y1 = glyphs[ord(d)]
-                box = page[y0 * S:(y1 + 1) * S, x0 * S:(x1 + 1) * S]
-                cols, rows = fonts.ink_extent(box, 0, 0.5), fonts.ink_extent(box, 1, 0.5)
+                u0, v0, u1, v1 = records[(x0, y0, x1, y1)][4:8]
+                cell = page[int(round(v0 * S)):int(round(v1 * S)), int(round(u0 * S)):int(round(u1 * S))]
+                cols, rows = fonts.ink_extent(cell, 0, 0.5), fonts.ink_extent(cell, 1, 0.5)
                 self.assertAlmostEqual((cols[1] - cols[0]) / k, 17, delta=1.5, msg='%s %s' % (font_res, d))
                 self.assertAlmostEqual((rows[1] - rows[0]) / k, 29, delta=1.5, msg='%s %s' % (font_res, d))
-                # nothing in the gutters
+                # the page layout's box keeps its gutters empty
+                box = page[y0 * S:(y1 + 1) * S, x0 * S:(x1 + 1) * S]
                 gl, gr, gt, gb = fonts.gutters(glyphs, ord(d))
                 if gl:
                     self.assertTrue((box[:, :gl] == 0).all())
                 if gr:
                     self.assertTrue((box[:, box.shape[1] - gr:] == 0).all())
+            # the image keeps the page layout on top, its height a multiple of the scale
+            self.assertEqual(out[pages[0].key][0].shape[1], pages[0].width * S)
+            self.assertEqual(out[pages[0].key][0].shape[0] % S, 0)
             self.assertIn('8', notes['drawn'])
 
 
