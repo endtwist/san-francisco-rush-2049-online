@@ -25,6 +25,8 @@ N64_TEXTURES = os.path.join(ROOT, 'Rush2049-Mac', 'Resources', 'textures')
 import numpy as np
 from PIL import Image
 import matcher
+import screens
+from sources import FRONT_END_PREFIX
 
 ACCEPT_CC, ACCEPT_MAE = 0.90, 35.0
 
@@ -35,7 +37,16 @@ TRACKS = {'track1': ('TRACK1', 'TRACK1'), 'track2': ('TRACK2', 'TRACK2'), 'track
 OTHER_LEVELS = dict([('battle%d' % i, ('DM%d' % i, None)) for i in range(1, 9)] +
                     [('stunt%d' % i, ('STUNT%d' % i, None)) for i in range(1, 5)] + [('obstacle1', ('OBSTACLE1', None))])
 CARS = ['car_%02d' % i for i in range(13)]
-ALL_VENUES = list(TRACKS) + CARS + list(OTHER_LEVELS)
+# the menus, title, attract, Controller Pak and ONLINE screens and the HUDs (screens.py): matched against the arcade and
+# Dreamcast front-end and HUD sets (sources.py FRONT_END_PREFIX)
+SCREENS = 'screens'
+ALL_VENUES = list(TRACKS) + CARS + list(OTHER_LEVELS) + [SCREENS]
+
+
+def n64_png(key):
+    """The N64 texels of a key: the resources folder's, else the screens set's (tools/content/screens/textures)."""
+    p = os.path.join(N64_TEXTURES, key + '.png')
+    return p if os.path.exists(p) else os.path.join(screens.TEXTURES, key + '.png')
 
 
 # ------------------------------------------------------------------ inputs
@@ -46,6 +57,8 @@ def load_rgba(path):
 
 def venue_table(venue):
     """{key: manifest row} for the venue's own and prop textures (the sky is the N64's own art)."""
+    if venue == SCREENS:
+        return screens.table()['textures']
     table = {}
     for part in ('', '_props'):
         p = os.path.join(MESHES, '%s%s_textures.json' % (venue, part))
@@ -57,7 +70,10 @@ def venue_table(venue):
 
 def animated_keys(venue):
     """Every key of a flipbook group: replacing them with one image would stop the animation.
-    (uv_scroll groups keep one key; the scroll moves the tile origin, so they stay replaceable.)"""
+    (uv_scroll groups keep one key; the scroll moves the tile origin, so they stay replaceable.)
+    The screens set: the keys screens.py saw come and go on a screen (flipbook frames, blinking parts)."""
+    if venue == SCREENS:
+        return set(screens.table()['animated'])
     p = os.path.join(MESHES, '%s_aliases.json' % venue)
     out = set()
     if os.path.exists(p):
@@ -110,6 +126,8 @@ def load_sources(work, index, sets):
 def venue_sets(venue, index):
     """(first-pass sets, second-pass sets) for a venue: its own level / car files first, the rest after."""
     all_sets = sorted(set((r['origin'], r['set']) for r in index.values()))
+    if venue == SCREENS:
+        return [s for s in all_sets if s[1].startswith(FRONT_END_PREFIX)], []
     if venue in CARS:
         # the cars' own files first (Dreamcast default paint, arcade first colour), the other paints after
         first = [s for s in all_sets if (s[0] == 'dc' and s[1].startswith('CAR') and 'PJ' not in s[1]) or
@@ -118,7 +136,7 @@ def venue_sets(venue, index):
         return first, rest
     dc_set, arcade_set = TRACKS.get(venue) or OTHER_LEVELS[venue]
     first = [s for s in all_sets if s == ('dc', dc_set) or s == ('arcade', arcade_set)]
-    rest = [s for s in all_sets if s not in first and not s[1].startswith('CAR')]
+    rest = [s for s in all_sets if s not in first and not s[1].startswith('CAR') and not s[1].startswith(FRONT_END_PREFIX)]
     return first, rest
 
 
@@ -137,8 +155,8 @@ def cmd_match(args):
             print('[match] %s: cached' % venue, flush=True)
             continue
         table = venue_table(venue)
-        targets = {k: matcher.Target(k, load_rgba(os.path.join(N64_TEXTURES, k + '.png'))) for k in table
-                   if os.path.exists(os.path.join(N64_TEXTURES, k + '.png'))}
+        targets = {k: matcher.Target(k, load_rgba(n64_png(k))) for k in table
+                   if os.path.exists(n64_png(k))}
         first, rest = venue_sets(venue, index)
         res = matcher.match_all(targets, load_sources(args.work, index, set(first)), jobs=args.jobs)
         # second pass, per origin: keys that origin did not match yet, against its other sets
@@ -235,7 +253,7 @@ CAR_MIN_CC = 0.93          # cars: small, simple shapes correlate easily, so a s
 def same_paint(work, key, c):
     """Whether the replacement has the N64 texture's mean colour (each channel within CAR_PAINT_TOLERANCE over the opaque
     texels): the Dreamcast and arcade cars come in other paints (a silver N64 car matched a blue Dreamcast side panel)."""
-    n64 = load_rgba(os.path.join(N64_TEXTURES, key + '.png')).astype(np.float32)
+    n64 = load_rgba(n64_png(key)).astype(np.float32)
     r = replacement_image(work, key, c)
     r = np.asarray(Image.fromarray(r, 'RGBA').resize((n64.shape[1], n64.shape[0]), Image.BOX)).astype(np.float32)
     m = n64[..., 3] > 127
@@ -248,14 +266,14 @@ def same_paint(work, key, c):
 def n64_flat(key, cache={}):
     """A (nearly) one-colour key: matched by any region of that colour, so never replaced (matcher.Target.flat)."""
     if key not in cache:
-        cache[key] = matcher.Target(key, load_rgba(os.path.join(N64_TEXTURES, key + '.png'))).flat
+        cache[key] = matcher.Target(key, load_rgba(n64_png(key))).flat
     return cache[key]
 
 
 def n64_texels(venue, key, cache={}):
     """Texels of the key's image (the decoded tile, Resources/textures/<KEY>.png)."""
     if key not in cache:
-        with Image.open(os.path.join(N64_TEXTURES, key + '.png')) as im:
+        with Image.open(n64_png(key)) as im:
             cache[key] = im.width * im.height
     return cache[key]
 
@@ -270,7 +288,7 @@ def replacement_image(work, key, c, cache={}):
         cache.clear()
         cache[sid] = load_rgba(os.path.join(work, 'sources', sid))
     img = matcher.extract(cache[sid], c)
-    n64 = load_rgba(os.path.join(N64_TEXTURES, key + '.png'))
+    n64 = load_rgba(n64_png(key))
     src_has_alpha = (img[..., 3] < 250).any()
     n64_cut = (n64[..., 3] < 255).any()   # cut-out or translucent (water)
     if not n64_cut and src_has_alpha:
@@ -283,7 +301,23 @@ def replacement_image(work, key, c, cache={}):
         a = Image.fromarray(n64[..., 3]).resize((img.shape[1], img.shape[0]), Image.NEAREST if binary else Image.BILINEAR)
         img = img.copy()
         img[..., 3] = np.asarray(a)
+    if key in screens.table()['textures']:
+        img = bleed_rgb(img)
     return img
+
+
+def bleed_rgb(img):
+    """img with every see-through texel (alpha 0) given the colour of the nearest texel that is not: the renderer filters
+    the 2x images bilinearly and blends them non-premultiplied, so black there drew dark edges around the HUD's and the
+    menus' cut-outs. Alpha is unchanged."""
+    from scipy import ndimage
+    clear = img[..., 3] == 0
+    if not clear.any() or clear.all():
+        return img
+    _, (iy, ix) = ndimage.distance_transform_edt(clear, return_indices=True)
+    out = img.copy()
+    out[..., :3] = img[iy, ix, :3]
+    return out
 
 
 def cmd_build(args):
@@ -423,7 +457,7 @@ def cmd_review(args):
             dr = ImageDraw.Draw(S)
             for i, (k, c, why) in enumerate(chunk):
                 gx, gy = (i % cols) * (2 * C + 8), (i // cols) * (C + 26)
-                n = Image.open(os.path.join(N64_TEXTURES, k + '.png')).convert('RGBA').resize((C, C), Image.NEAREST)
+                n = Image.open(n64_png(k)).convert('RGBA').resize((C, C), Image.NEAREST)
                 r = Image.fromarray(replacement_image(args.work, k, c), 'RGBA').resize((C, C), Image.BILINEAR)
                 S.paste(on_checker(n), (gx, gy))   # transparent texels show the checker
                 S.paste(on_checker(r), (gx + C + 2, gy))
