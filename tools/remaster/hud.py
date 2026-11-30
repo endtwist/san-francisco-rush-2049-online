@@ -18,8 +18,9 @@ Every replacement keeps its N64 texture's layout, scaled by SCALE: the game samp
   - ODOMETER (resource 64, 16x88, two columns of rolling digit cells): the game draws 16x8 windows of it at every row
     offset as the digits roll, each window its own key; the strip is redrawn whole and every window cut from it (odometer).
   - SPEEDBG, SPEEDBG2, ELAPSEBG, ELAPSEBG2 (the frames), RADAR_LG and RADAR_MD (the progress bars, one to three and four
-    players), RADARBLIP (the bars' markers): their design is their texels, each enlarged to a SCALE x SCALE block of its
-    own colour and alpha (texels), the magenta key fringe at the bars' corners see-through.
+    players): geometry measured from their texels (box): straight edges, the corner staircase a 45-degree chamfer, each
+    band as wide as the N64's on every side, the bars' chevron a line; the magenta key fringe at the bars' corners left
+    out. RADARBLIP (the bars' markers, flat colour cells) is its texels enlarged exactly.
   - MAPDOT (the minimap's player dots): round discs centred in their cells, a numeral centred in each (mapdot).
   - The minimap: the game rasterises the track's road points into MAP_LG (64x64 4-bit; MAP_MD, 32x32, for four
     players) when the race starts (game/hud/AnimateTrackMap.c), so its key depends on the track, the direction (forward
@@ -231,15 +232,95 @@ def key_fringe(rgb):
 
 
 def texels(record):
-    """A record whose design is its texels (the frames, the progress bars, the markers' flat cells): every texel a SCALE x
-    SCALE block of its own colour and alpha, exactly; key-fringe texels (key_fringe) see-through. The frames' stepped
-    corners, one-texel rims and the bars' lines stay as the texels have them."""
+    """A record of flat colour cells (RADARBLIP): every texel a SCALE x SCALE block of its own colour and alpha, exactly
+    (axis-aligned rectangles: nothing to smooth)."""
     rgba = record.rgba().astype(np.float64)
-    fringe = np.array([[rgba[y, x, 3] > 0 and key_fringe(rgba[y, x]) for x in range(record.w)] for y in range(record.h)])
-    rgba[fringe, 3] = 0
     big = np.kron(rgba, np.ones((SCALE, SCALE, 1)))
     big[..., 3] /= 255.0
     return big
+
+
+def box(record):
+    """A frame or progress bar record (SPEEDBG/2, ELAPSEBG/2, RADAR_LG/MD) as geometry measured from its texels: the box's
+    extent (texels neither see-through nor key fringe), its corners cut at 45 degrees as far as the top row's run before
+    the edge colour (the N64's three-texel staircase becomes a straight chamfer), and its bands (the middle row's runs
+    from the left: the light rim, a dark line where there is one, the inside), each band as wide as on the N64 and the
+    same on all four sides and along the chamfers. A progress bar's chevron is redrawn as its line (chevron)."""
+    v = record.values
+    see = np.array([[record.colour(int(i))[3] == 0 or key_fringe(record.colour(int(i))) for i in row] for row in v])
+    used = ~see
+    cols, rows = np.nonzero(used.any(0))[0], np.nonzero(used.any(1))[0]
+    x0, x1, y0, y1 = cols[0], cols[-1] + 1, rows[0], rows[-1] + 1
+    mid = (y0 + y1) // 2
+    runs = []
+    for x in range(x0, x1):
+        i = int(v[mid, x])
+        if runs and runs[-1][0] == i:
+            runs[-1][1] += 1
+        else:
+            runs.append([i, 1])
+    inside = max(runs, key=lambda r: r[1])[0]
+    bands = []
+    for i, width in runs:
+        if i == inside:
+            break
+        bands.append((i, width))
+    edge = bands[0][0] if bands else inside
+    cut = next(x for x in range(x0, x1) if v[y0, x] == edge) - x0
+    s = SCALE
+    img = blank(record.h * s, record.w * s)
+    h, w = img.shape[:2]
+
+    def octagon(d):
+        X0, Y0, X1, Y1 = (x0 + d) * s, (y0 + d) * s, (x1 - d) * s, (y1 - d) * s
+        c = (cut + d * np.sqrt(2)) * s
+
+        def inside_fn(x, y):
+            ok = (x >= X0) & (x <= X1) & (y >= Y0) & (y <= Y1)
+            ok &= (x - x0 * s) + (y - y0 * s) >= c
+            ok &= (x1 * s - x) + (y - y0 * s) >= c
+            ok &= (x - x0 * s) + (y1 * s - y) >= c
+            ok &= (x1 * s - x) + (y1 * s - y) >= c
+            return ok
+        return inside_fn
+
+    depth = 0
+    for index, width in bands + [(inside, None)]:
+        r, g, b, a = record.colour(index)
+        paint(img, coverage(h, w, octagon(depth)), (r, g, b), a)
+        if width is not None:
+            depth += width
+    chevron(record, img, inside, octagon(0), x0, x1, y0, y1)
+    return img
+
+
+def chevron(record, img, inside, clip, x0, x1, y0, y1):
+    """A progress bar's chevron (stored at the record's bottom: the colours other than the inside's on the lower half's
+    interior columns), redrawn as its line: a flat top (the brightest colour's run on its first row) and two arms down to
+    the box's sides, the brightest colour one texel wide over the darkest (its shadow) two texels wide; clipped to the box."""
+    v = record.values
+    s = SCALE
+    h, w = img.shape[:2]
+    mid = (y0 + y1) // 2
+    interior = v[mid:y1 - 2, x0 + 2:x1 - 2]
+    colours = sorted(set(int(i) for i in np.unique(interior)) - {inside, 0})
+    colours = [c for c in colours if not key_fringe(record.colour(c))]
+    if not colours:
+        return
+    light = max(colours, key=lambda i: sum(record.colour(i)[:3]))
+    dark = min(colours, key=lambda i: sum(record.colour(i)[:3]))
+    rows = [y for y in range(mid, y1 - 2) if (v[y, x0 + 2:x1 - 2] == light).any()]
+    top_row = rows[0]
+    flat = [x for x in range(x0 + 2, x1 - 2) if v[top_row, x] == light]
+    foot_row = max(y for y in range(mid, y1 - 1) if v[y, x0 + 1] == light or v[y, x0 + 2] == light or v[y, x0] == light)
+    path = [(x0 * s + 0.5 * s, (foot_row + 0.5) * s), ((flat[0] + 0.5) * s, (top_row + 0.5) * s),
+            ((flat[-1] + 0.5) * s, (top_row + 0.5) * s), (x1 * s - 0.5 * s, (foot_row + 0.5) * s)]
+    ys, xs = np.mgrid[0:h, 0:w] + 0.5
+    inner = clip(xs, ys)
+    pieces = list(zip(path[:-1], path[1:]))
+    for colour_index, half_width in ([(dark, 1.0 * s)] if dark != light else []) + [(light, 0.5 * s)]:
+        r, g, b, a = record.colour(colour_index)
+        paint(img, stroke_coverage(h, w, pieces, half_width) * inner, (r, g, b), a)
 
 
 # ------------------------------------------------------------------ the odometer strip
@@ -947,7 +1028,7 @@ def build(out_dir, dc=None, review=None):
 
     for name in ('SPEEDBG', 'SPEEDBG2', 'ELAPSEBG', 'ELAPSEBG2'):
         r = recs[name]
-        img = to_rgba8(texels(r))
+        img = to_rgba8(box(r))
         save(r.key(), img, name)
         if review:
             review_pair(os.path.join(review, 'hud_%s.png' % name), r.rgba(), img)
@@ -957,7 +1038,7 @@ def build(out_dir, dc=None, review=None):
     if review:
         review_pair(os.path.join(review, 'hud_MAPDOT.png'), r.rgba(), img)
     for r in (recs['RADAR_LG'], hud_records(HUD_MD_RESOURCE)['RADAR_MD']):
-        img = to_rgba8(texels(r))
+        img = to_rgba8(box(r))
         save(r.key(), img, r.name)
         if review:
             review_pair(os.path.join(review, 'hud_%s.png' % r.name), r.rgba(), img)
