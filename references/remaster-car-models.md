@@ -85,6 +85,19 @@ For each Dreamcast car (`CarPaint`):
 `RUSH_DEV_PAINT_TRIM=1100:s:t` also sets the second and third colours). Two runs at the same fields, one N64 and one with the pack
 (`RUSH_UNLOCK_ALL=1` for the locked cars), give side-by-side crops of every car and paint.
 
+Cars 6-12 are locked: the quick start opens them through the CHEATS menu and races from about field 2300, so their review runs start
+the cycle at 2500 (`RUSH_UNLOCK_ALL=1` reorders the car list under the quick start's presses: it raced other cars).
+
+Result (every car, every primary, its own trim): FORMULA 1, 8-BALL, ROCKET ZX, SUPER GT, BRUISER, LOCUST LX, GX-2, MINI XS and
+EURO LX read as the N64's paint jobs in more detail. `REVIEWED_KEEP_N64` in `car_models.py` keeps the N64 body for MAGNUM, VENOM,
+CRUSHER and PANTHER, with the reason for each; `--all-cars` writes them anyway for review.
+
+## Cost
+
+Models build on a background queue in the app (`RHLEModelLibrary.buildsInBackground`): until a car's model is ready the game's
+own body is drawn, so no frame waits for a GLB read or a repaint (43-58 ms per car in the debug app). Race frames with the car
+bodies measure as without them (RUSH_PERF_LOG; 16-car race: encode p99 4.6 against 4.0 ms, frame gap p99 26.2 against 26.0 ms).
+
 ## Not covered
 
 - Web and Windows hosts: they have no GLB substitution, and the web pack picker copies only `textures/`.

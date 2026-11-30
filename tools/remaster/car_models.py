@@ -186,6 +186,16 @@ def write_glb(path, tris, normals, texture_names, texture_uri, alpha_names, pain
             f.write(struct.pack('<II', len(binary), 0x004E4942) + binary)
 
 
+# Dreamcast cars (CAR<n>) that keep the N64 body after the live review of every paint (references/remaster-car-models.md
+# "Review"): their Dreamcast art differs from the N64's where the paint maps cannot change it.
+REVIEWED_KEEP_N64 = {
+    4: "MAGNUM: the Dreamcast's round tail-light pods split the N64's green rear band, where the N64 has red fins",
+    10: "VENOM: the N64's third-colour rear panel lands partly on the Dreamcast's body texture (ragged edge, paint in the lights)",
+    11: "CRUSHER: the Dreamcast's grey bed liner where the N64's truck bed is black",
+    13: "PANTHER: the Dreamcast's tail lights are amber where the N64's are red",
+}
+
+
 def liveries_of(containers):
     """{livery: {base texture name: rgba}}: 'base' (the default textures) and each paint job PJ<k>, whose <NAME>_<COLOUR> textures
     replace <NAME>. Paint jobs with the same textures as another are dropped."""
@@ -259,6 +269,7 @@ def main():
     ap.add_argument('--dc', required=True, help='Dreamcast disc folder (.gdi + tracks), or a folder of them')
     ap.add_argument('--out', required=True, help='pack folder; models/ is written in it')
     ap.add_argument('--cars', default='1-13', help='Dreamcast car numbers (1-13 = N64 cars 0-12)')
+    ap.add_argument('--all-cars', action='store_true', help='also write the cars REVIEWED_KEEP_N64 keeps (for review runs)')
     args = ap.parse_args()
     models_dir = os.path.join(args.out, 'models')
     os.makedirs(models_dir, exist_ok=True)
@@ -271,6 +282,10 @@ def main():
         containers = files.car(n)
         if 'base' not in containers:
             print('CAR%d: not on this disc' % n)
+            continue
+        if n in REVIEWED_KEEP_N64 and not args.all_cars:
+            print('CAR%d: N64 body kept (%s)' % (n, REVIEWED_KEEP_N64[n]))
+            reports.append(dict(car=n, n64_car_index=n - 1, kept_n64=REVIEWED_KEEP_N64[n]))
             continue
         r = build_car(n, containers, models_dir)
         print('CAR%d: body %d triangles, %d texels, design %s, brightness %s' % (n, r['triangles']['FRAME1'], r['texels'], '+'.join(r['main_design']),
