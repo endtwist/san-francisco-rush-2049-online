@@ -8,7 +8,7 @@
  * the leaderboard function's limit (vercel.json), so a submission is verified within its own request.
  *
  * Configured by RUSH_MATCH_MODULE (the module's .mjs) and RUSH_RESOURCES (the game's resources folder,
- * Rush2049-Mac/Resources). The build id is the module's build-id.json (web/build.sh write_build_id).
+ * Rush2049-Mac/Resources). The build id is the module's own rush2049_match.build-id.json (web/build.sh write_build_id).
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -40,10 +40,16 @@ export class WasmRunVerifier implements RunVerifier {
     private readonly resources: string,
   ) {}
 
+  /** The module's own build id (web/build.sh writes <module>.build-id.json when it links the module; build-id.json: older builds). */
   buildId(): Promise<string> {
-    this.id ??= readFile(path.join(path.dirname(this.modulePath), 'build-id.json'), 'utf8').then(
-      (text) => (JSON.parse(text) as { buildId: string }).buildId,
+    const dir = path.dirname(this.modulePath);
+    const own = path.join(
+      dir,
+      `${path.basename(this.modulePath, path.extname(this.modulePath))}.build-id.json`,
     );
+    this.id ??= readFile(own, 'utf8')
+      .catch(() => readFile(path.join(dir, 'build-id.json'), 'utf8'))
+      .then((text) => (JSON.parse(text) as { buildId: string }).buildId);
     return this.id;
   }
 
