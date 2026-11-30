@@ -18,6 +18,10 @@
 #             OUT/textures/aliases.json for the N64 mip tiles (texpack.py build), and the coverage table and review
 #             sheets in WORK (texpack.py survey / review)
 #
+#   fonts     tools/remaster/fonts.py (--dc only): the game's font pages (menu and HUD text) redrawn at 2x from the
+#             Dreamcast fonts, in the N64 page layout: OUT/textures/<KEY>.png per page, OUT/fonts.json, review sheets in
+#             WORK/review/font_<FONT>.png
+#
 #   models    tools/remaster/car_models.py (--dc only): the Dreamcast car bodies with paint maps, repainted by the renderer in
 #             any N64 paint: OUT/models/CAR<n>{FRAME1,HOOD,SHEEN}@paint.glb + OUT/models/textures/, OUT/models/car_paint.json
 #
@@ -43,7 +47,7 @@ while [ $# -gt 0 ]; do
     --work) WORK=$2; shift 2;;
     --jobs) JOBS=$2; shift 2;;
     --rematch) REMATCH=--force; shift;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0;;
     *) echo "unknown option $1 (--help)"; exit 2;;
   esac
 done
@@ -65,6 +69,8 @@ echo "[pack] textures: match (cached per venue in $WORK/match; --rematch to redo
 "$PY3" "$HERE/texpack/texpack.py" survey --work "$WORK" >/dev/null
 "$PY3" "$HERE/texpack/texpack.py" review --work "$WORK" >/dev/null
 if [ -n "$DC" ]; then
+  echo "[pack] fonts: Dreamcast fonts in the N64 font pages -> $OUT/textures"
+  "$PY3" "$HERE/fonts.py" --dc "$DC" --out "$OUT" --review "$WORK/review"
   echo "[pack] models: repaintable Dreamcast car bodies -> $OUT/models"
   "$PY3" "$HERE/car_models.py" --dc "$DC" --out "$OUT"
 fi

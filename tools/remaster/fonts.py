@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Dreamcast fonts for the remaster pack: the game's own font pages redrawn at twice the resolution from the
+Dreamcast fonts, so menu and HUD text draws sharper. Run by build_pack.sh --dc.
+
+  fonts.py --dc DIR --out PACK [--review DIR]   -> PACK/textures/<KEY>.png (+ PACK/fonts.json, review sheets)
+
+How the game draws text (game/frontend/text_glyphs_emit.c): each font page (a texture record of the font
+resource, I4 or IA8, at most 96 x 85 texels) is loaded whole with tex_image_load_emit (clamped in s and t,
+TLUT off, no mips) and every glyph is a texture rectangle over its box [x0..x1] x [y0..y1] (inclusive) of the
+font metrics. So a page is one texture key (rdl_tmem.c tex_decode: fmt, size, w, h, clamp, the texel values),
+the same wherever and whenever it is drawn, and a 2x image under that key is sampled by the same rectangles.
+
+Each replacement page is the N64 page at 2x with every N64 glyph box filled by the Dreamcast glyph of the same
+character code (repack): the Dreamcast boxes are not 2x the N64 boxes (different packing, +-1-3 texels), so the
+glyph's ink is placed in its 2x box horizontally centred on the N64 glyph's ink and vertically on the font's
+baseline (font_fit), inside a one-texel empty gutter where another box touches (gutters), resampled to fit where it
+is wider. MENULG's capitals are 18 texels where 2x the N64's are 22, so that font is stretched to match; glyphs
+drawn at another height (MENUMD's low colon) keep the N64 glyph, enlarged. The N64 metrics (advances, kerning)
+stay the game's, so text lands where the game puts it. Alpha is scaled by 13/15: the N64 I4 fonts top out at 13,
+the Dreamcast ones at 15.
+
+The output is a function of the disc files and the repository's resources only (same bytes on every run).
+
+Fonts replaced (Dreamcast font file -> N64 font resource; the 1ST_READ.BIN table at 0x8C0C4390 lists the
+Dreamcast fonts in the order of N64 font resources 22-37): the ones drawn at 2x the N64 point size. The 7-point
+fonts (2.3x), PAK (another typeface), TEST and the debug font (MONACO9: its Dreamcast glyphs are drawn differently,
+'1', '<' and '>' twice the N64 width) stay the N64's.
+"""
+import argparse, hashlib, json, os, struct, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
+RES = os.path.join(ROOT, 'Rush2049-Mac', 'Resources', 'data', 'res')
+sys.path.insert(0, os.path.join(ROOT, 'tools', 'dc'))
+sys.path.insert(0, os.path.join(ROOT, 'tools', 'census'))
+sys.path.insert(0, os.path.join(HERE, 'texpack'))
+
+import numpy as np
+from PIL import Image
+
+# (Dreamcast font, N64 font resource, N64 metrics resource)
+SLOTS = [
+    ('DIGITLG', '023_font_quiver16', '039_fontmetrics_quiver16'),
+    ('DIGITMD', '024_font_quiver12', '040_fontmetrics_quiver12'),
+    ('DIGITXL', '026_font_quiver20', '042_fontmetrics_quiver20'),
+    ('HUDLG', '027_font_hud_p16', '043_fontmetrics_hud_p16'),
+    ('HUDMD', '028_font_hud_p12', '044_fontmetrics_hud_p12'),
+    ('HUDXL', '030_font_hud_p20', '046_fontmetrics_hud_p20'),
+    ('HUDXXL', '031_font_hud_p24', '047_fontmetrics_hud_p24'),
+    ('MENULG', '032_font_aero_plain12', '048_fontmetrics_aero_plain12'),
+    ('MENUMD', '033_font_aero_plain10', '049_fontmetrics_aero_plain10'),
+    ('MENUTITLE', '035_font_aero_plain16', '051_fontmetrics_aero_plain16'),
+]
+SCALE = 2
+ALPHA_SCALE = 13 / 15
+GUTTER = 1           # empty 2x texels on each side of every glyph box (repack)
+MAX_SQUEEZE = 0.25   # the most (a fraction) a glyph's ink is resampled narrower (shorter) to keep its gutters
+SIZE_TOLERANCE = 0.10  # a font is rescaled when its glyphs are more than this far from 2x the N64's
+SHAPE_TOLERANCE = 3    # 2x texels a glyph's ink top or bottom may sit from 2x the N64's before the N64 glyph is kept
+INK = 0.25           # coverage that counts as ink when measuring a font's size and baseline
+COVERED = 1 / 32     # coverage that counts when cutting out, centring and checking a glyph (its faint edges too)
+KEY_MAGIC = b'R2049TEX1'
+TEX_TYPE_I, TEX_TYPE_IA = 4, 3
+DC_PIXEL = {0x0002: '4444', 0x0102: '565', 0x0202: '1555'}   # Dreamcast TXHD format word -> pvrtex pixel format
+
+
+# ------------------------------------------------------------------ N64 side (the repository's resources)
+
+class Page:
+    """One texture record of an N64 font resource: the texture the game loads for the glyphs of one bank."""
+    def __init__(self, name, width, height, tex_type, tex_siz, values):
+        self.name, self.width, self.height = name, width, height
+        self.tex_type, self.tex_siz = tex_type, tex_siz
+        self.values = values          # (h, w) uint8: the texel values the RDP samples (I4: 0-15, IA8: the byte)
+
+    @property
+    def alpha(self):
+        """Coverage 0..1 per texel, as the game's combiner takes it."""
+        if self.tex_type == TEX_TYPE_I:
+            return self.values / 15.0
+        return (self.values & 15) / 15.0
+
+    @property
+    def key(self):
+        """The texture key of this page as the game loads it (game/render/rdl_tmem.c tex_decode, tools/content/rdp.py
+        key_bytes): clamped in s and t (mode 2), no TLUT, the texel values in row order, one byte each."""
+        head = struct.pack('>BBHHBBB', self.tex_type, self.tex_siz, self.width, self.height, 2, 2, 0)
+        return hashlib.sha256(KEY_MAGIC + head + self.values.tobytes()).hexdigest()[:16].upper()
+
+
+def n64_pages(resource):
+    """The texture records of an N64 font resource (a big-endian OBJS container, tools/census/objs.py):
+    TXHD records of 0x24 bytes {name[16], u16 w, u16 h, u16 format (siz << 8 | type), s16 palette, u32 image offset
+    in IMAG, ...}."""
+    import objs
+    d = open(os.path.join(RES, resource + '.bin'), 'rb').read()
+    e = objs.directory(d)
+    img0 = e['IMAG'][0]
+    o, n = e['TXHD']
+    pages = []
+    for k in range(n):
+        r = d[o + 0x24 * k:o + 0x24 * (k + 1)]
+        name = r[:16].split(b'\0')[0].decode('ascii', 'replace')
+        w, h, fmt, _pal, off = struct.unpack_from('>HHHhI', r, 16)
+        tex_type, tex_siz = fmt & 0xFF, fmt >> 8
+        start = img0 + off
+        if (tex_type, tex_siz) == (TEX_TYPE_I, 0):
+            raw = np.frombuffer(d, np.uint8, w * h // 2, start)
+            values = np.stack([raw >> 4, raw & 15], -1).reshape(h, w)
+        elif (tex_type, tex_siz) == (TEX_TYPE_IA, 1):
+            values = np.frombuffer(d, np.uint8, w * h, start).reshape(h, w)
+        else:
+            raise ValueError('%s: page format type %d size %d' % (resource, tex_type, tex_siz))
+        pages.append(Page(name, w, h, tex_type, tex_siz, values.astype(np.uint8)))
+    return pages
+
+
+def glyph_records(d):
+    """Font metrics (N64 and Dreamcast alike): a 16-byte header, byte 12 the glyph count, then 12-byte records
+    {u32 image, u8 code, u8 bank, u8 x0, y0, x1, y1 (inclusive), u16 0} (native/font.h NlFontGlyph)."""
+    n = d[12]
+    out = {}
+    for i in range(n):
+        code, bank, x0, y0, x1, y1 = d[16 + 12 * i + 4:16 + 12 * i + 10]
+        out[code] = (bank, x0, y0, x1, y1)
+    return out
+
+
+# ------------------------------------------------------------------ Dreamcast side (your own disc)
+
+class DreamcastFontFiles:
+    """<FONT>FONTTEX.LZS / <FONT>FONTDAT.LZS from a disc folder or a folder of disc folders, each from the newest disc that has it."""
+    def __init__(self, root):
+        import gdfs
+        from sources import disc_dirs, ip_bin
+        discs = []
+        for d in disc_dirs(root):
+            disc = gdfs.Disc(d)
+            discs.append((ip_bin(disc), disc))
+        discs.sort(key=lambda x: x[0], reverse=True)
+        self.files = {}
+        for _, disc in discs:
+            for path in disc.files:
+                base = path.split('/')[-1].split(';')[0]
+                self.files.setdefault(base, (disc, path))
+
+    def get(self, name):
+        import lzs
+        if name not in self.files:
+            return None
+        disc, path = self.files[name]
+        return lzs.decode(disc.get(path))
+
+    def font(self, stem):
+        """(coverage (h, w) float 0..1, {code: (bank, x0, y0, x1, y1)}) or None when the disc lacks the font."""
+        import dcobjs, pvrtex
+        tex, dat = self.get(stem + 'FONTTEX.LZS'), self.get(stem + 'FONTDAT.LZS')
+        if tex is None or dat is None:
+            return None
+        (t,) = dcobjs.textures(tex)
+        rgba = pvrtex.decode(tex, t['off'], t['w'], t['h'], DC_PIXEL[t['fmt']], vq=bool(t['w28'] & 0x2000))
+        return rgba[..., 3] / 255.0, glyph_records(dat)
+
+
+# ------------------------------------------------------------------ repacking
+
+def ink_extent(a, axis, threshold=INK):
+    """[first, last + 1) of the rows (axis 1) or columns (axis 0) with coverage of at least threshold, or None."""
+    idx = np.nonzero((a >= threshold).any(axis=axis))[0]
+    return (int(idx[0]), int(idx[-1]) + 1) if len(idx) else None
+
+
+REFERENCE_CODES = [c for c in list(range(ord('0'), ord('9') + 1)) + list(range(ord('A'), ord('Z') + 1))
+                   if c not in (ord('J'), ord('Q'))]   # glyphs without descenders: they set a font's size and baseline
+
+
+def ink_box(alpha, glyph):
+    """(columns, rows) ink extents of a glyph (bank, x0, y0, x1, y1) in a page's coverage, or None."""
+    _, x0, y0, x1, y1 = glyph
+    g = alpha[y0:y1 + 1, x0:x1 + 1]
+    cols, rows = ink_extent(g, 0), ink_extent(g, 1)
+    return (cols, rows) if cols and rows else None
+
+
+def font_fit(n64_page_alpha, n64_glyphs, dc_alpha, dc_glyphs):
+    """(scale_x, scale_y, baseline offset) that take the Dreamcast glyphs to 2x the N64 ones: the scales are 1 unless the
+    median ink width (height) of the reference glyphs differs from 2x the N64's by more than SIZE_TOLERANCE (MENULG's
+    capitals are 18 texels tall where 2x the N64's are 22); the offset (rows, after scaling about the box top) is the
+    median of 2x the N64 ink bottom minus the Dreamcast ink bottom."""
+    pairs = []
+    for code in REFERENCE_CODES:
+        if code in n64_glyphs and code in dc_glyphs:
+            n = ink_box(n64_page_alpha[n64_glyphs[code][0]], n64_glyphs[code])
+            d = ink_box(dc_alpha, dc_glyphs[code])
+            if n and d:
+                pairs.append((n, d))
+    if not pairs:
+        return 1.0, 1.0, 0
+
+    def ratio(axis):
+        r = float(np.median([SCALE * (n[axis][1] - n[axis][0]) / (d[axis][1] - d[axis][0]) for n, d in pairs]))
+        return r if abs(r - 1) > SIZE_TOLERANCE else 1.0
+    sx, sy = ratio(0), ratio(1)
+    dy = int(np.round(np.median([SCALE * n[1][1] - d[1][1] * sy for n, d in pairs])))
+    return sx, sy, dy
+
+
+def resampled(g, width, height):
+    """Coverage g resampled to height x width (Lanczos)."""
+    im = Image.fromarray(np.round(g * 65535).astype(np.int32), 'I')
+    return np.asarray(im.resize((width, height), Image.LANCZOS), np.float64).clip(0, 65535) / 65535
+
+
+def gutters(glyphs, code):
+    """(left, right, top, bottom) empty 2x texels for the glyph's box: GUTTER on each side another box of its page touches.
+
+    The renderer samples the glyph rectangles bilinearly, and at 2x a rectangle's edge pixels blend in the column (row)
+    just outside its box: measured in the Mac app with a probe page (first and last column of every box coloured).
+    The N64 pages pack the boxes edge to edge, so that column is the neighbouring glyph's edge, and the Dreamcast ink
+    there showed as thin lines beside letters. A side with no box against it needs no gutter."""
+    b, x0, y0, x1, y1 = glyphs[code]
+    left = right = top = bottom = 0
+    for other, (b2, u0, v0, u1, v1) in glyphs.items():
+        if other == code or b2 != b:
+            continue
+        if v0 <= y1 and y0 <= v1:
+            left |= u1 == x0 - 1
+            right |= u0 == x1 + 1
+        if u0 <= x1 and x0 <= u1:
+            top |= v1 == y0 - 1
+            bottom |= v0 == y1 + 1
+    return tuple(GUTTER * int(v) for v in (left, right, top, bottom))
+
+
+def trim_faint(ink, axis, limit):
+    """ink less its outer rows (axis 0) or columns (axis 1) of faint coverage (below INK), the fainter side first, until
+    it is at most `limit` long or the next line holds solid ink; and how many lines came off the start."""
+    lines = ink if axis == 0 else ink.T
+    start, end = 0, lines.shape[0]
+    while end - start > limit:
+        faint_start, faint_end = lines[start].max() < INK, lines[end - 1].max() < INK
+        if faint_start and (not faint_end or lines[start].sum() <= lines[end - 1].sum()):
+            start += 1
+        elif faint_end:
+            end -= 1
+        else:
+            break
+    out = lines[start:end]
+    return (out if axis == 0 else out.T), start
+
+
+def kept_gutters(glyphs, code, ink_width, ink_height):
+    """gutters() of the glyph, less those that would squeeze ink of this size by more than MAX_SQUEEZE (a narrow '1'
+    to a hairline): those are left out, per axis."""
+    _, x0, y0, x1, y1 = glyphs[code]
+    bw, bh = (x1 - x0 + 1) * SCALE, (y1 - y0 + 1) * SCALE
+    gl, gr, gt, gb = gutters(glyphs, code)
+    if ink_width - (bw - gl - gr) > MAX_SQUEEZE * ink_width:
+        gl = gr = 0
+    if ink_height - (bh - gt - gb) > MAX_SQUEEZE * ink_height:
+        gt = gb = 0
+    return gl, gr, gt, gb
+
+
+def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs):
+    """The 2x replacement of each page (list of (h*2, w*2) coverage arrays) and per-glyph notes.
+
+    Each Dreamcast glyph's ink is placed in the N64 glyph's 2x box: horizontally centred on the N64 glyph's ink,
+    vertically by the font's baseline offset. Where that ink rectangle runs past the box inside its gutters (gutters()),
+    it is resampled to fit (the Dreamcast boxes are not exactly 2x the N64 ones: a texel or two either way)."""
+    page_alpha = [p.alpha for p in pages]
+    sx, sy, dy = font_fit(page_alpha, n64_glyphs, dc_alpha, dc_glyphs)
+    out = [np.zeros((p.height * SCALE, p.width * SCALE)) for p in pages]
+    notes = {'scale': [round(sx, 3), round(sy, 3)], 'baseline_offset': dy, 'missing': [], 'n64_kept': [], 'faint_trimmed': {}, 'fitted': {}}
+    for code, (b, x0, y0, x1, y1) in sorted(n64_glyphs.items()):
+        if b >= len(pages):
+            continue
+        bw, bh = (x1 - x0 + 1) * SCALE, (y1 - y0 + 1) * SCALE
+        box = np.zeros((bh, bw))
+        n64_box = page_alpha[b][y0:y1 + 1, x0:x1 + 1]
+        g = None
+        if code in dc_glyphs:
+            _, dx0, dy0, dx1, dy1 = dc_glyphs[code]
+            g = dc_alpha[dy0:dy1 + 1, dx0:dx1 + 1]
+        cols, rows = (ink_extent(g, 0, COVERED), ink_extent(g, 1, COVERED)) if g is not None else (None, None)
+        ink = top = None
+        if cols:
+            ink = g[rows[0]:rows[1], cols[0]:cols[1]]
+            if (sx, sy) != (1.0, 1.0):
+                ink = resampled(ink, max(1, round(ink.shape[1] * sx)), max(1, round(ink.shape[0] * sy)))
+            top = int(np.round(rows[0] * sy)) + dy
+            # the solid ink's top and bottom (faint edges aside) against 2x the N64's
+            n_solid, d_solid = ink_extent(n64_box, 1), ink_extent(g, 1)
+            if n_solid and d_solid and max(abs(int(np.round(d_solid[0] * sy)) + dy - SCALE * n_solid[0]),
+                                           abs(int(np.round(d_solid[1] * sy)) + dy - SCALE * n_solid[1])) > SHAPE_TOLERANCE:
+                ink = None   # drawn differently (MENUMD's colon sits low): the N64 glyph reads as the game meant it
+                notes['n64_kept'].append(code)
+        if ink is None:
+            # no Dreamcast glyph (or an empty or differently drawn one): the N64 glyph, enlarged
+            box[:] = np.kron(n64_box, np.ones((SCALE, SCALE)))
+            if g is None:
+                notes['missing'].append(code)
+        else:
+            solid_cols, solid_rows = ink_extent(ink, 0), ink_extent(ink, 1)
+            gl, gr, gt, gb = kept_gutters(n64_glyphs, code, *(
+                (e[1] - e[0]) if e else n for e, n in ((solid_cols, ink.shape[1]), (solid_rows, ink.shape[0]))))
+            # faint edge lines that do not fit go first; only solid ink is resampled to fit
+            size = ink.shape
+            ink, cut_top = trim_faint(ink, 0, bh - gt - gb)
+            top += cut_top
+            ink, _ = trim_faint(ink, 1, bw - gl - gr)
+            if ink.shape != size:
+                notes['faint_trimmed'][code] = size[0] - ink.shape[0] + size[1] - ink.shape[1]
+            n_cols = ink_extent(n64_box, 0, COVERED)
+            centre = SCALE * (n_cols[0] + n_cols[1]) / 2 if n_cols else bw / 2
+            left = int(np.floor(centre - ink.shape[1] / 2 + 0.5))
+            w, h = ink.shape[1], ink.shape[0]
+            # the ink rectangle, slid inside [gl, bw - gr) when it fits, else trimmed to it (and the ink resampled)
+            left = min(max(left, gl), bw - gr - w) if w <= bw - gl - gr else gl
+            top = min(max(top, gt), bh - gb - h) if h <= bh - gt - gb else gt
+            right, bottom = min(left + w, bw - gr), min(top + h, bh - gb)
+            if (right - left, bottom - top) != (w, h):
+                notes['fitted'][code] = max(w - (right - left), h - (bottom - top))
+                ink = resampled(ink, right - left, bottom - top)
+            box[top:bottom, left:right] = ink
+        out[b][y0 * SCALE:y0 * SCALE + bh, x0 * SCALE:x0 * SCALE + bw] = box
+    return out, notes
+
+
+def page_rgba(page, coverage):
+    """The replacement texels as the renderer takes them (RGBA8, like the decode of the page's format):
+    I4: r = g = b = a = intensity; IA8: grey and alpha, the grey following the coverage as the N64 fonts' do."""
+    a = np.clip(coverage * ALPHA_SCALE, 0, 1)
+    v = np.round(a * 255).astype(np.uint8)
+    if page.tex_type == TEX_TYPE_I:
+        return np.stack([v, v, v, v], -1)
+    alpha = np.round(np.clip(coverage, 0, 1) * 255).astype(np.uint8)
+    return np.stack([v, v, v, alpha], -1)
+
+
+def review_sheet(path, rows):
+    """Each page: N64 (nearest 2x) above the replacement, on a dark background."""
+    tiles = []
+    for label, n64_cov, new_cov in rows:
+        a = np.kron(n64_cov, np.ones((SCALE, SCALE)))
+        both = np.concatenate([a, np.full((4, a.shape[1]), 0.3), new_cov], 0)
+        tiles.append(both)
+    width = max(t.shape[1] for t in tiles)
+    sheet = np.concatenate([np.pad(t, ((0, 8), (0, width - t.shape[1]))) for t in tiles], 0)
+    img = (24 + sheet[..., None] * np.array([231, 229, 221])).clip(0, 255).astype(np.uint8)
+    Image.fromarray(np.kron(img, np.ones((2, 2, 1), np.uint8)), 'RGB').save(path)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--dc', required=True, help='Dreamcast GD-ROM folder (.gdi + tracks) or a folder of such folders')
+    ap.add_argument('--out', required=True, help='the pack folder (writes textures/<KEY>.png and fonts.json)')
+    ap.add_argument('--review', help='folder for review sheets (N64 page above its replacement)')
+    args = ap.parse_args()
+    files = DreamcastFontFiles(args.dc)
+    tex_dir = os.path.join(args.out, 'textures')
+    os.makedirs(tex_dir, exist_ok=True)
+    if args.review:
+        os.makedirs(args.review, exist_ok=True)
+    report = {}
+    for dc_stem, font_res, metrics_res in SLOTS:
+        dc = files.font(dc_stem)
+        if dc is None:
+            print('[fonts] %s: not on the disc(s), %s stays the N64\'s' % (dc_stem, font_res), flush=True)
+            continue
+        dc_alpha, dc_glyphs = dc
+        pages = n64_pages(font_res)
+        n64_glyphs = glyph_records(open(os.path.join(RES, metrics_res + '.bin'), 'rb').read())
+        covs, notes = repack(dc_stem, pages, n64_glyphs, dc_alpha, dc_glyphs)
+        keys = []
+        for page, cov in zip(pages, covs):
+            Image.fromarray(page_rgba(page, cov), 'RGBA').save(os.path.join(tex_dir, page.key + '.png'))
+            keys.append(page.key)
+        if args.review:
+            review_sheet(os.path.join(args.review, 'font_%s.png' % dc_stem),
+                         [(p.key, p.alpha, c) for p, c in zip(pages, covs)])
+        report[font_res] = dict(dreamcast=dc_stem, keys=keys, **notes)
+        print('[fonts] %s <- %s: %d page(s) %s, scale %.3f x %.3f, baseline %+d, %d glyph(s) resampled to fit (by at most %d texel(s)), N64 glyph kept for %s%s' % (
+            font_res, dc_stem, len(pages), ' '.join(keys), notes['scale'][0], notes['scale'][1], notes['baseline_offset'],
+            len(notes['fitted']), max(notes['fitted'].values(), default=0),
+            ''.join(chr(c) if c < 128 else bytes([c]).decode('mac_roman') for c in notes['n64_kept']) or 'none',
+            (', no Dreamcast glyph for %s' % notes['missing']) if notes['missing'] else ''), flush=True)
+    with open(os.path.join(args.out, 'fonts.json'), 'w') as f:
+        json.dump(report, f, indent=1, sort_keys=True)
+
+
+if __name__ == '__main__':
+    main()
