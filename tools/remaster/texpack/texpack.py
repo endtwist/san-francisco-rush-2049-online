@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""Texture pack: match the N64 texture keys to the decoded arcade / Dreamcast textures, pick a
+replacement per key, write the pack, and write review sheets. Driven by build_pack.sh.
+
+  texpack.py match  --work WORK [--venues track1,car_00,...]   -> WORK/match/<venue>.json
+  texpack.py build  --work WORK --out PACK                     -> PACK/textures/<KEY>.png + aliases.json
+  texpack.py survey --work WORK                                -> WORK/survey.md (coverage tables)
+  texpack.py review --work WORK --out PACK                     -> WORK/review/<venue>.png
+
+WORK/sources is written by sources.py. The N64 side is the repository's own extracted data: the
+venue texture tables tools/content/meshes/<venue>[_props]_textures.json and the texels
+Rush2049-Mac/Resources/textures/<KEY>.png. Animated keys (the flipbook groups of
+tools/content/meshes/<venue>_aliases.json, references/display-lists-and-textures.md "Texture
+animation") are never replaced, and tools/remaster/texpack/rejects.json lists the matches turned
+down by eye.
+"""
+import argparse, collections, json, os, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+sys.path.insert(0, HERE)
+MESHES = os.path.join(ROOT, 'tools', 'content', 'meshes')
+N64_TEXTURES = os.path.join(ROOT, 'Rush2049-Mac', 'Resources', 'textures')
+
+import numpy as np
+from PIL import Image
+import matcher
+
+ACCEPT_CC, ACCEPT_MAE = 0.90, 35.0
+
+# N64 venue -> (Dreamcast level file, arcade TE slot holding the same course;
+# references/arcade-and-dreamcast-editions.md "Editions and track slots", tools/arcade/match_n64.txt)
+TRACKS = {'track1': ('TRACK1', 'TRACK1'), 'track2': ('TRACK2', 'TRACK2'), 'track3': ('TRACK3', 'TRACK3'),
+          'track4': ('TRACK4', 'TRACK5'), 'track5': ('TRACK5', 'TRACK6'), 'track6': ('TRACK6', 'TRACK7')}
+OTHER_LEVELS = dict([('battle%d' % i, ('DM%d' % i, None)) for i in range(1, 9)] +
+                    [('stunt%d' % i, ('STUNT%d' % i, None)) for i in range(1, 5)] + [('obstacle1', ('OBSTACLE1', None))])
+CARS = ['car_%02d' % i for i in range(13)]
+ALL_VENUES = list(TRACKS) + CARS + list(OTHER_LEVELS)
+
+
+# ------------------------------------------------------------------ inputs
+
+def load_rgba(path):
+    return np.ascontiguousarray(np.asarray(Image.open(path).convert('RGBA')))
+
+
+def venue_table(venue):
+    """{key: manifest row} for the venue's own and prop textures (the sky is the N64's own art)."""
+    table = {}
+    for part in ('', '_props'):
+        p = os.path.join(MESHES, '%s%s_textures.json' % (venue, part))
+        if os.path.exists(p):
+            for k, row in json.load(open(p)).items():
+                table.setdefault(k, row)
+    return table
+
+
+def animated_keys(venue):
+    """Every key of a flipbook group: replacing them with one image would stop the animation.
+    (uv_scroll groups keep one key; the scroll moves the tile origin, so they stay replaceable.)"""
+    p = os.path.join(MESHES, '%s_aliases.json' % venue)
+    out = set()
+    if os.path.exists(p):
+        a = json.load(open(p))
+        for g in a.get('groups', {}).values():
+            if g.get('kind') != 'uv_scroll':
+                out.update(g.get('keys', []))
+        for k, v in a.get('aliases', {}).items():
+            out.update((k, v))
+    return out
+
+
+def rejects():
+    p = os.path.join(HERE, 'rejects.json')
+    return json.load(open(p)) if os.path.exists(p) else {}
+
+
+def source_index(work):
+    """{sid: row} with sid = '<origin>/<set>/<file>'."""
+    out = {}
+    for origin in ('arcade', 'dc'):
+        p = os.path.join(work, 'sources', origin, 'index.json')
+        if not os.path.exists(p):
+            continue
+        for set_name, rows in json.load(open(p)).items():
+            for r in rows:
+                out['%s/%s/%s' % (origin, set_name, r['file'])] = dict(r, origin=origin, set=set_name)
+    return out
+
+
+def load_sources(work, index, sets):
+    """[matcher.Source] for the given (origin, set) pairs, duplicates (same texels) dropped."""
+    import hashlib
+    seen, out = set(), []
+    for sid in sorted(index):
+        r = index[sid]
+        if (r['origin'], r['set']) not in sets:
+            continue
+        a = load_rgba(os.path.join(work, 'sources', sid))
+        h = hashlib.sha1(a.tobytes()).hexdigest()
+        if (r['origin'], h) in seen:
+            continue
+        seen.add((r['origin'], h))
+        out.append(matcher.Source(sid, a))
+    return out
+
+
+def venue_sets(venue, index):
+    """(first-pass sets, second-pass sets) for a venue: its own level / car files first, the rest after."""
+    all_sets = sorted(set((r['origin'], r['set']) for r in index.values()))
+    if venue in CARS:
+        # the cars' own files first (Dreamcast default paint, arcade first colour), the other paints after
+        first = [s for s in all_sets if (s[0] == 'dc' and s[1].startswith('CAR') and 'PJ' not in s[1]) or
+                 (s[0] == 'arcade' and s[1].startswith('CAR') and s[1].endswith('_COL1'))]
+        rest = [s for s in all_sets if s[1].startswith('CAR') and s not in first]
+        return first, rest
+    dc_set, arcade_set = TRACKS.get(venue) or OTHER_LEVELS[venue]
+    first = [s for s in all_sets if s == ('dc', dc_set) or s == ('arcade', arcade_set)]
+    rest = [s for s in all_sets if s not in first and not s[1].startswith('CAR')]
+    return first, rest
+
+
+def accepted(c):
+    return c['cc'] >= ACCEPT_CC and c['mae'] <= ACCEPT_MAE
+
+
+# ------------------------------------------------------------------ match
+
+def cmd_match(args):
+    index = source_index(args.work)
+    os.makedirs(os.path.join(args.work, 'match'), exist_ok=True)
+    for venue in args.venues:
+        out_path = os.path.join(args.work, 'match', venue + '.json')
+        if os.path.exists(out_path) and not args.force:
+            print('[match] %s: cached' % venue, flush=True)
+            continue
+        table = venue_table(venue)
+        targets = {k: matcher.Target(k, load_rgba(os.path.join(N64_TEXTURES, k + '.png'))) for k in table
+                   if os.path.exists(os.path.join(N64_TEXTURES, k + '.png'))}
+        first, rest = venue_sets(venue, index)
+        res = matcher.match_all(targets, load_sources(args.work, index, set(first)), jobs=args.jobs)
+        # second pass, per origin: keys that origin did not match yet, against its other sets
+        for origin in ('dc', 'arcade'):
+            todo = {k: t for k, t in targets.items()
+                    if not any(accepted(c) and c['source'].startswith(origin + '/') for c in res[k])}
+            pool = load_sources(args.work, index, set(s for s in rest if s[0] == origin))
+            if todo and pool:
+                more = matcher.match_all(todo, pool, scales=matcher.SECOND_PASS_SCALES,
+                                         orientations=['id', 'fy', 'fx', 'r180'], jobs=args.jobs)
+                for k, cands in more.items():
+                    res[k] = sorted(res[k] + cands, key=lambda c: (-(c['cc'] - c['mae'] / 255.0), c['source'],
+                                                                     c['orient'], c['x'], c['y']))
+        json.dump(res, open(out_path, 'w'), indent=0, sort_keys=True)
+        n = sum(1 for v in res.values() if any(accepted(c) for c in v))
+        print('[match] %s: %d keys, %d matched' % (venue, len(targets), n), flush=True)
+
+
+# ------------------------------------------------------------------ select
+
+def choose(key, cands, origins=('arcade', 'dc')):
+    """The replacement for a key: among the accepted candidates, the most source texels per key
+    texel (the highest resolution), then the better match (cc - mae/255), then a fixed order."""
+    ok = [c for c in cands if accepted(c) and c['source'].split('/')[0] in origins]
+    if not ok:
+        return None
+    return sorted(ok, key=lambda c: (-round(c['cw'] * c['ch'], 0), -(c['cc'] - c['mae'] / 255.0),
+                                     c['source'], c['orient'], c['x'], c['y']))[0]
+
+
+def selections(work, venues, origins=('arcade', 'dc')):
+    """{venue: {key: (candidate, reason)}} where reason is None (used) or why it is not."""
+    rej = rejects()
+    out = {}
+    for venue in venues:
+        p = os.path.join(work, 'match', venue + '.json')
+        if not os.path.exists(p):
+            continue
+        res = json.load(open(p))
+        anim = animated_keys(venue)
+        bad = rej.get(venue, {})
+        sel = {}
+        for k in sorted(res):
+            cands = [c for c in res[k] if '%s %s' % (c['source'], c['orient']) not in bad.get(k, []) and
+                     bad.get(k) != 'all']
+            c = choose(k, cands, origins)
+            if c is None:
+                sel[k] = (choose(k, res[k], origins), 'rejected' if choose(k, res[k], origins) else 'unmatched')
+            elif k in anim:
+                sel[k] = (c, 'animated')
+            elif texels(c) <= n64_texels(venue, k):
+                sel[k] = (c, 'same resolution')
+            else:
+                sel[k] = (c, None)
+        out[venue] = sel
+    return out
+
+
+def n64_texels(venue, key, tables={}):
+    if venue not in tables:
+        tables[venue] = venue_table(venue)
+    r = tables[venue][key]
+    return r['w'] * r['h']
+
+
+def texels(c):
+    return c['cw'] * c['ch']
+
+
+def replacement_image(work, key, c, cache={}):
+    sid = c['source']
+    if sid not in cache:
+        cache.clear()
+        cache[sid] = load_rgba(os.path.join(work, 'sources', sid))
+    img = matcher.extract(cache[sid], c)
+    n64 = load_rgba(os.path.join(N64_TEXTURES, key + '.png'))
+    src_has_alpha = (img[..., 3] < 250).any()
+    n64_cut = (n64[..., 3] < 128).any()
+    if n64_cut and not src_has_alpha:
+        # keep the N64 cut-out: its alpha, nearest-upsampled to the replacement's size
+        a = Image.fromarray(n64[..., 3]).resize((img.shape[1], img.shape[0]), Image.NEAREST)
+        img = img.copy()
+        img[..., 3] = np.asarray(a)
+    return img
+
+
+def cmd_build(args):
+    sel = selections(args.work, args.venues, tuple(args.origins.split(',')))
+    tex_dir = os.path.join(args.out, 'textures')
+    os.makedirs(tex_dir, exist_ok=True)
+    for f in os.listdir(tex_dir):   # a rebuild replaces the whole pack
+        if f.endswith('.png') or f == 'aliases.json':
+            os.remove(os.path.join(tex_dir, f))
+    aliases, written, mapping = {}, set(), {}
+    all_anim = set()
+    for venue in sel:
+        all_anim |= animated_keys(venue)
+    for venue in sorted(sel):
+        table = venue_table(venue)
+        for k, (c, why) in sorted(sel[venue].items()):
+            if why or k in written:
+                continue
+            Image.fromarray(replacement_image(args.work, k, c), 'RGBA').save(os.path.join(tex_dir, k + '.png'))
+            written.add(k)
+            mapping[k] = dict(venue=venue, **c)
+            # the smaller N64 mip tiles of this texture sample the same image in their own texel space
+            for mk in table.get(k, {}).get('mips') or []:
+                if mk and mk != k and mk not in table and mk not in all_anim:
+                    aliases.setdefault(mk, k + '.png')
+    for mk in list(aliases):
+        if mk in written:
+            del aliases[mk]
+    json.dump(dict(sorted(aliases.items())), open(os.path.join(tex_dir, 'aliases.json'), 'w'), indent=1)
+    json.dump(mapping, open(os.path.join(args.out, 'mapping.json'), 'w'), indent=1, sort_keys=True)
+    with open(os.path.join(args.out, 'README.txt'), 'w') as f:
+        f.write('Rush 2049 texture pack, built locally by tools/remaster/build_pack.sh from your own\n'
+                'arcade / Dreamcast disc images. Derived from those discs: do not distribute it.\n'
+                'textures/<KEY>.png replace the N64 textures with that key; textures/aliases.json maps the\n'
+                'smaller mip tiles to the same images. mapping.json says where each image came from.\n')
+    print('[build] %s: %d textures, %d mip aliases' % (args.out, len(written), len(aliases)), flush=True)
+
+
+# ------------------------------------------------------------------ survey
+
+
+def cmd_survey(args):
+    index = source_index(args.work)
+    lines = ['# Texture pack coverage', '',
+             'Accepted match: correlation >= %.2f and mean RGB error <= %.0f. "higher res" = the source crop has '
+             'more texels than the N64 key. "fills" = DC matches for keys the arcade did not match. Animated keys '
+             '(flipbooks), rejected matches and matches at the N64 resolution are counted as matched here but left out of the '
+             'pack ("used in pack" = higher res, not animated, not rejected).' %
+             (ACCEPT_CC, ACCEPT_MAE), '',
+             '| venue | N64 keys | arcade | arcade higher res | DC | DC higher res | DC fills | combined | combined higher res | used in pack | animated | rejected |',
+             '|---|---|---|---|---|---|---|---|---|---|---|---|']
+    total = collections.Counter()
+    sel_all = selections(args.work, args.venues)
+    for venue in args.venues:
+        p = os.path.join(args.work, 'match', venue + '.json')
+        if not os.path.exists(p):
+            continue
+        res = json.load(open(p))
+        row = collections.Counter(keys=len(res))
+        for k, cands in res.items():
+            a = choose(k, cands, ('arcade',)); d = choose(k, cands, ('dc',)); b = choose(k, cands)
+            tex = venue_table(venue)[k]
+            n64 = tex['w'] * tex['h']
+            row['arcade'] += a is not None; row['arcade_hi'] += bool(a and texels(a) > n64)
+            row['dc'] += d is not None; row['dc_hi'] += bool(d and texels(d) > n64)
+            row['dc_fill'] += bool(d and not a)
+            row['both'] += b is not None; row['both_hi'] += bool(b and texels(b) > n64)
+            c, why = sel_all[venue][k]
+            row['used'] += why is None; row['anim'] += why == 'animated'; row['rej'] += why == 'rejected'
+        total.update(row)
+        lines.append(fmt_row(venue, row))
+    lines.append(fmt_row('**all**', total))
+    # source sizes
+    lines += ['', '## Source texture sizes', '', '| set | textures | median size | max size | mean texels |', '|---|---|---|---|---|']
+    by = collections.defaultdict(list)
+    for r in index.values():
+        by['%s %s' % (r['origin'], r['set'])].append((r['w'], r['h']))
+    for venue in args.venues:
+        t = venue_table(venue)
+        by['n64 ' + venue] = [(r['w'], r['h']) for r in t.values()]
+    for name in sorted(by):
+        s = by[name]
+        if not s:
+            continue
+        area = sorted(w * h for w, h in s)
+        med = sorted(s, key=lambda x: x[0] * x[1])[len(s) // 2]
+        mx = max(s, key=lambda x: x[0] * x[1])
+        lines.append('| %s | %d | %dx%d | %dx%d | %.0f |' % (name, len(s), med[0], med[1], mx[0], mx[1], sum(area) / len(area)))
+    open(os.path.join(args.work, 'survey.md'), 'w').write('\n'.join(lines) + '\n')
+    print('\n'.join(lines[:len(args.venues) + 8]))
+
+
+def fmt_row(name, r):
+    k = max(1, r['keys'])
+    pct = lambda n: '%d (%d%%)' % (n, round(100 * n / k))
+    return '| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s | %d | %d |' % (
+        name, r['keys'], pct(r['arcade']), pct(r['arcade_hi']), pct(r['dc']), pct(r['dc_hi']), pct(r['dc_fill']),
+        pct(r['both']), pct(r['both_hi']), pct(r['used']), r['anim'], r['rej'])
+
+
+# ------------------------------------------------------------------ review sheets
+
+def cmd_review(args):
+    from PIL import ImageDraw
+    sel = selections(args.work, args.venues)
+    out_dir = os.path.join(args.work, 'review')
+    os.makedirs(out_dir, exist_ok=True)
+    C = 120
+    for venue, s in sel.items():
+        rows = [(k, c, why) for k, (c, why) in sorted(s.items()) if c is not None]
+        if not rows:
+            continue
+        cols = 6
+        per_page = cols * 8
+        for page in range(0, len(rows), per_page):
+            chunk = rows[page:page + per_page]
+            nrows = (len(chunk) + cols - 1) // cols
+            S = Image.new('RGB', (cols * (2 * C + 8), nrows * (C + 26)), (24, 24, 30))
+            dr = ImageDraw.Draw(S)
+            for i, (k, c, why) in enumerate(chunk):
+                gx, gy = (i % cols) * (2 * C + 8), (i // cols) * (C + 26)
+                n = Image.open(os.path.join(N64_TEXTURES, k + '.png')).convert('RGB')
+                r = Image.fromarray(replacement_image(args.work, k, c), 'RGBA').convert('RGB')
+                S.paste(n.resize((C, C), Image.NEAREST), (gx, gy))
+                S.paste(r.resize((C, C), Image.BILINEAR), (gx + C + 2, gy))
+                tag = why or ('%dx%d' % (c['cw'], c['ch']))
+                col = (255, 120, 120) if why else (220, 220, 220)
+                dr.text((gx, gy + C + 1), '%s %s' % (k[:8], tag), fill=col)
+                dr.text((gx, gy + C + 12), '%s %.2f %.0f %s' % (c['source'].split('/')[0] + ':' + c['source'].split('/')[-1][4:18],
+                                                             c['cc'], c['mae'], c['orient']), fill=col)
+            S.save(os.path.join(out_dir, '%s_%02d.png' % (venue, page // per_page)))
+        print('[review] %s: %d sheets' % (venue, (len(rows) + per_page - 1) // per_page), flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('cmd', choices=['match', 'build', 'survey', 'review'])
+    ap.add_argument('--work', required=True)
+    ap.add_argument('--out')
+    ap.add_argument('--venues', default=','.join(ALL_VENUES))
+    ap.add_argument('--origins', default='arcade,dc', help='build: which sources may supply images')
+    ap.add_argument('--jobs', type=int, default=0)
+    ap.add_argument('--force', action='store_true')
+    args = ap.parse_args()
+    args.venues = [v for v in args.venues.split(',') if v]
+    {'match': cmd_match, 'build': cmd_build, 'survey': cmd_survey, 'review': cmd_review}[args.cmd](args)
+
+
+if __name__ == '__main__':
+    main()

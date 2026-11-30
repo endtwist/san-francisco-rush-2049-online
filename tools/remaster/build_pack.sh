@@ -1,0 +1,65 @@
+#!/bin/sh
+# tools/remaster/build_pack.sh — build the remaster pack from YOUR OWN disc images, on your machine.
+#
+#   tools/remaster/build_pack.sh [--arcade CHD] [--dc DIR] [--out DIR] [--work DIR] [--jobs N] [--rematch]
+#
+#   --arcade CHD  an arcade hard-disk image (MAME CHD; the Tournament Edition sf2049te.chd matches best)
+#   --dc DIR      a Dreamcast GD-ROM folder (.gdi + tracks), or a folder of such folders; per level the newest
+#                 disc (IP.BIN date) that has it is used, so the Aug 2000 v1.000 comes before the prototypes
+#   --out DIR     where the pack goes (default: ~/Library/Application Support/Rush2049/Pack on macOS,
+#                 ${XDG_DATA_HOME:-~/.local/share}/rush2049/pack elsewhere)
+#   --work DIR    decoded sources, match results and review sheets (default: OUT/../PackWork)
+#   --rematch     match again even where WORK/match/<venue>.json exists
+# At least one of --arcade / --dc. Needs chdman (for --arcade) and python3 with numpy, Pillow and opencv-python.
+#
+# Steps:
+#   textures  tools/remaster/texpack: decode the arcade / Dreamcast textures (sources.py), find each N64 texture key
+#             in them (texpack.py match), write OUT/textures/<KEY>.png at the source resolution plus
+#             OUT/textures/aliases.json for the N64 mip tiles (texpack.py build), and the coverage table and review
+#             sheets in WORK (texpack.py survey / review)
+#
+# Use: RUSH_PACK=OUT (Mac app, Windows app), or the user default `defaults write Rush2049 Pack OUT` (Mac);
+# the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
+#
+# Everything this writes is derived from the discs. It stays on your machine: never commit or share it.
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+# the first python3 with numpy, Pillow and opencv-python (or $PY3)
+if [ -z "${PY3:-}" ]; then
+  for p in python3.13 /opt/homebrew/bin/python3.13 python3 /opt/homebrew/bin/python3; do
+    if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import numpy, PIL, cv2' 2>/dev/null; then PY3=$(command -v "$p"); break; fi
+  done
+fi
+[ -n "${PY3:-}" ] || { echo "error: no python3 with numpy, Pillow and opencv-python (set PY3)"; exit 2; }
+ARCADE= DC= OUT= WORK= JOBS=0 REMATCH=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --arcade) ARCADE=$2; shift 2;;
+    --dc) DC=$2; shift 2;;
+    --out) OUT=$2; shift 2;;
+    --work) WORK=$2; shift 2;;
+    --jobs) JOBS=$2; shift 2;;
+    --rematch) REMATCH=--force; shift;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0;;
+    *) echo "unknown option $1 (--help)"; exit 2;;
+  esac
+done
+[ -n "$ARCADE$DC" ] || { echo "error: give --arcade CHD and/or --dc DIR (your own disc images)"; exit 2; }
+if [ -z "$OUT" ]; then
+  if [ "$(uname)" = Darwin ]; then OUT="$HOME/Library/Application Support/Rush2049/Pack"
+  else OUT="${XDG_DATA_HOME:-$HOME/.local/share}/rush2049/pack"; fi
+fi
+WORK=${WORK:-$(dirname "$OUT")/PackWork}
+mkdir -p "$OUT" "$WORK"
+case "$(cd "$OUT" && pwd)/" in "$(cd "$HERE/../.." && pwd)"/*) echo "error: --out is inside the repository; the pack must not be committed"; exit 2;; esac
+
+echo "[pack] textures: sources -> $WORK/sources"
+[ -n "$ARCADE" ] && "$PY3" "$HERE/texpack/sources.py" arcade --chd "$ARCADE" --out "$WORK/sources"
+[ -n "$DC" ] && "$PY3" "$HERE/texpack/sources.py" dc --discs "$DC" --out "$WORK/sources"
+echo "[pack] textures: match (cached per venue in $WORK/match; --rematch to redo)"
+"$PY3" "$HERE/texpack/texpack.py" match --work "$WORK" --jobs "$JOBS" $REMATCH
+"$PY3" "$HERE/texpack/texpack.py" build --work "$WORK" --out "$OUT"
+"$PY3" "$HERE/texpack/texpack.py" survey --work "$WORK" >/dev/null
+"$PY3" "$HERE/texpack/texpack.py" review --work "$WORK" >/dev/null
+echo "[pack] done: $OUT (coverage: $WORK/survey.md, review sheets: $WORK/review)"
+echo "[pack] use it: RUSH_PACK=\"$OUT\" (or: defaults write Rush2049 Pack \"$OUT\")"
