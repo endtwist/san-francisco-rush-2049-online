@@ -26,7 +26,7 @@ The output is a function of the disc files and the repository's resources only (
 Fonts replaced (Dreamcast font file -> N64 font resource; the 1ST_READ.BIN table at 0x8C0C4390 lists the
 Dreamcast fonts in the order of N64 font resources 22-37): the ones drawn at 2x the N64 point size (SLOTS), and the
 7-point fonts the Dreamcast draws at about 2.3x (SMALL_SLOTS: HUDSM for hud_p7, MENUSM for aero_plain7 and
-aero_plain7b), their ink resampled to the N64 cap height first (dreamcast_font_at). Most pages are drawn at 8x
+aero_plain7b), their ink resampled from that size to 2x first (size_ratio, dreamcast_font_at). Most pages are drawn at 8x
 (PAGE_SCALES): the glyph rectangles are the N64 boxes, the Dreamcast ink fills about 2x of them, and the one-texel
 gutters cost a quarter of a 2x texel there instead of a whole one (at 2x a 4-texel '1' kept 2). A glyph whose ink is
 larger than 2x its N64 box cannot keep its size at any scale (larger_than_box; fonts.json lists them).
@@ -61,8 +61,7 @@ SLOTS = [
     ('MENUTITLE', '035_font_aero_plain16', '051_fontmetrics_aero_plain16'),
 ]
 # The 7-point fonts and the second 7-point menu font (Dreamcast font, N64 font resource, N64 metrics resource): the Dreamcast
-# draws them at about 2.3x the N64 point size (cap height 2.2x for HUDSM, 2.4x for MENUSM), so their ink is first resampled
-# to the N64 cap height at the page's scale (cap_height_ratio, dreamcast_font_at). aero_plain7b is aero_plain7 with 16
+# draws them at about 2.3x the N64 point size, so their ink is first resampled from that size to the page's scale (size_ratio, dreamcast_font_at). aero_plain7b is aero_plain7 with 16
 # punctuation glyphs drawn differently (same metrics, same design); the Dreamcast lists TESTFONT, a grey test pattern, in its
 # place, so it takes MENUSM too.
 SMALL_SLOTS = [
@@ -243,37 +242,40 @@ STRIP_PAD = 4   # empty texels around each glyph when it is resampled on its own
 def dreamcast_font_at(dc_alpha, dc_glyphs, factor):
     """The Dreamcast font resampled by `factor` (Lanczos: area-weighted when shrinking), as (coverage, {code: box}).
 
-    Each glyph is resampled on its own, in a strip of the sheet's full height with STRIP_PAD empty texels either side, so
-    no neighbour's ink bleeds into it and every glyph shares one vertical grid (the baseline stays one line). The strips
-    are laid side by side in a new sheet with their boxes."""
+    Each glyph box is resampled on its own, padded with STRIP_PAD empty texels on every side, so no neighbour's ink bleeds
+    into it and every glyph is sampled on the same grid relative to its box: the Dreamcast boxes are line cells (the
+    capitals' ink ends on the cells' last row), and the repack places ink by its rows in the box, so all glyphs keep one
+    baseline. The padded boxes are laid side by side in a new sheet."""
     if factor == 1:
         return dc_alpha, dc_glyphs
-    height = dc_alpha.shape[0]
-    out_height = int(round(height * factor))
-    strips, boxes, x = [], {}, 0
+    cells, x = [], 0
     for code, (_, x0, y0, x1, y1) in sorted(dc_glyphs.items()):
-        width = x1 - x0 + 1 + 2 * STRIP_PAD
-        strip = np.zeros((height, width))
-        strip[y0:y1 + 1, STRIP_PAD:STRIP_PAD + x1 - x0 + 1] = dc_alpha[y0:y1 + 1, x0:x1 + 1]
-        out_width = int(round(width * factor))
-        strips.append(resampled(strip, out_width, out_height))
-        top = max(0, int(np.floor(y0 * factor)) - STRIP_PAD)
-        bottom = min(out_height - 1, int(np.ceil((y1 + 1) * factor)) + STRIP_PAD)
-        boxes[code] = (0, x, top, x + out_width - 1, bottom)
-        x += out_width
-    return np.concatenate(strips, 1), boxes
+        width, height = x1 - x0 + 1 + 2 * STRIP_PAD, y1 - y0 + 1 + 2 * STRIP_PAD
+        cell = np.zeros((height, width))
+        cell[STRIP_PAD:height - STRIP_PAD, STRIP_PAD:width - STRIP_PAD] = dc_alpha[y0:y1 + 1, x0:x1 + 1]
+        cells.append((code, x, resampled(cell, int(round(width * factor)), int(round(height * factor)))))
+        x += cells[-1][2].shape[1]
+    sheet = np.zeros((max(c.shape[0] for _, _, c in cells), x))
+    boxes = {}
+    for code, left, cell in cells:
+        sheet[:cell.shape[0], left:left + cell.shape[1]] = cell
+        boxes[code] = (0, left, 0, left + cell.shape[1] - 1, cell.shape[0] - 1)
+    return sheet, boxes
 
 
-def cap_height_ratio(n64_page_alpha, n64_glyphs, dc_alpha, dc_glyphs):
-    """Median ink height of the Dreamcast reference glyphs over the N64's (the Dreamcast's 7-point fonts: about 2.3)."""
-    ratios = []
+def size_ratio(n64_page_alpha, n64_glyphs, dc_alpha, dc_glyphs):
+    """The Dreamcast glyphs' size over the N64's: the geometric mean of the median ink height and median ink width ratios
+    of the reference glyphs (the Dreamcast's 7-point fonts: 2.29 for MENUSM, its capitals 2.40x as tall and 2.18x as
+    wide; 2.32 for HUDSM). One factor for both axes keeps the Dreamcast glyphs' proportions."""
+    heights, widths = [], []
     for code in REFERENCE_CODES:
         if code in n64_glyphs and code in dc_glyphs:
             n = ink_box(n64_page_alpha[n64_glyphs[code][0]], n64_glyphs[code])
             d = ink_box(dc_alpha, dc_glyphs[code])
             if n and d:
-                ratios.append((d[1][1] - d[1][0]) / (n[1][1] - n[1][0]))
-    return float(np.median(ratios))
+                heights.append((d[1][1] - d[1][0]) / (n[1][1] - n[1][0]))
+                widths.append((d[0][1] - d[0][0]) / (n[0][1] - n[0][0]))
+    return float(np.sqrt(np.median(heights) * np.median(widths)))
 
 
 def larger_than_box(n64_glyphs, dc_alpha, dc_glyphs, dc_scale):
@@ -522,7 +524,7 @@ def main():
         pages = n64_pages(font_res)
         n64_glyphs = glyph_records(open(os.path.join(RES, metrics_res + '.bin'), 'rb').read())
         scale = PAGE_SCALES.get(font_res, SCALE)
-        dc_scale = (cap_height_ratio([p.alpha for p in pages], n64_glyphs, dc_alpha, dc_glyphs)
+        dc_scale = (size_ratio([p.alpha for p in pages], n64_glyphs, dc_alpha, dc_glyphs)
                     if (dc_stem, font_res, metrics_res) in SMALL_SLOTS else SCALE)
         too_large = larger_than_box(n64_glyphs, dc_alpha, dc_glyphs, dc_scale)
         dc_alpha, dc_glyphs = dreamcast_font_at(dc_alpha, dc_glyphs, scale / dc_scale)

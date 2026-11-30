@@ -187,20 +187,21 @@ class PageScale(unittest.TestCase):
         self.assertIn('D92FA239FEEC134A', keys)    # aero_plain7: the race HUD's MPH, the players screen's small text
 
     def test_dreamcast_font_at_keeps_one_baseline(self):
-        """Two glyphs of one height on one baseline, resampled by 2 and by 1/2.3: each scaled, bottoms still level."""
-        sheet = np.zeros((40, 40))
-        sheet[10:30, 2:8] = 1.0          # 'A': 20 rows, bottom at 30
-        sheet[20:30, 20:30] = 1.0        # 'B': 10 rows, same bottom
-        glyphs = {65: (0, 2, 10, 7, 29), 66: (0, 20, 20, 29, 29)}
+        """Line cells (the Dreamcast boxes): two glyphs of different heights ending on their cells' last row, one cell on the
+        sheet's first row (where a clipped pad once raised the menus' A, V and W by 5 texels at 8x). Resampled by 2, 8/2.3
+        and 1/1.15, their ink bottoms stay level in their boxes, and the glyphs scale by the factor."""
+        sheet = np.zeros((60, 40))
+        sheet[4:16, 2:8] = 1.0           # 'A': cell rows 0..15, ink rows 4..15
+        sheet[40:48, 20:30] = 1.0        # 'B': cell rows 32..47, ink rows 8..15 of its cell
+        glyphs = {65: (0, 2, 0, 7, 15), 66: (0, 20, 32, 29, 47)}
         for factor in (2, 8 / 2.3, 1 / 1.15):
             alpha, boxes = fonts.dreamcast_font_at(sheet, glyphs, factor)
             rows = {}
             for code in glyphs:
                 _, x0, y0, x1, y1 = boxes[code]
                 rows[code] = fonts.ink_extent(alpha[y0:y1 + 1, x0:x1 + 1], 1, 0.5)
-                rows[code] = (rows[code][0] + y0, rows[code][1] + y0)
             self.assertEqual(rows[65][1], rows[66][1], factor)
-            self.assertAlmostEqual((rows[65][1] - rows[65][0]) / 20, factor, delta=1.5 / 20)
+            self.assertAlmostEqual((rows[65][1] - rows[65][0]) / 12, factor, delta=1.5 / 12)
         self.assertIs(fonts.dreamcast_font_at(sheet, glyphs, 1)[0], sheet)
 
     def test_narrow_glyph_keeps_its_width_at_8x(self):
@@ -270,10 +271,10 @@ class PageScale(unittest.TestCase):
         self.assertEqual(fonts.larger_than_box(glyphs, sheet, dc, 2), [66])
         self.assertEqual(fonts.larger_than_box(glyphs, sheet, dc, 2.3), [])   # 9 / 2.3 * 2 < 8
 
-    def test_cap_height_ratio(self):
+    def test_size_ratio(self):
         pages, glyphs = n64_font(fonts.SMALL_SLOTS[1])
         sheet, boxes = stand_in_dreamcast_font(pages, glyphs)
-        self.assertAlmostEqual(fonts.cap_height_ratio([p.alpha for p in pages], glyphs, sheet, boxes), 2.0)
+        self.assertAlmostEqual(fonts.size_ratio([p.alpha for p in pages], glyphs, sheet, boxes), 2.0)
 
 
 class Texels(unittest.TestCase):
