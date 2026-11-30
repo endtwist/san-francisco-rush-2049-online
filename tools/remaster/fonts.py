@@ -197,6 +197,26 @@ def ink_extent(a, axis, threshold=INK):
     return (int(idx[0]), int(idx[-1]) + 1) if len(idx) else None
 
 
+def glyph_extent(a, axis):
+    """[first, last + 1) of the rows (axis 1) or columns (axis 0) of a glyph's ink, faint edges included (COVERED), less
+    the specks: a run of covered lines with no solid texel (INK), set apart from the rest by an empty line, is another
+    glyph's stray texel in the Dreamcast sheet (MENUTITLE's 'E' has one 7 rows above it), not part of this glyph. Parts
+    with solid ink (a colon's dots, an accent) all count. None when nothing is covered."""
+    covered = (a >= COVERED).any(axis=axis)
+    solid = (a >= INK).any(axis=axis)
+    keep, start = [], None
+    for i, c in enumerate(list(covered) + [False]):
+        if c and start is None:
+            start = i
+        elif not c and start is not None:
+            if solid[start:i].any():
+                keep.append((start, i))
+            start = None
+    if not keep:
+        return ink_extent(a, axis, COVERED)
+    return keep[0][0], keep[-1][1]
+
+
 REFERENCE_CODES = [c for c in list(range(ord('0'), ord('9') + 1)) + list(range(ord('A'), ord('Z') + 1))
                    if c not in (ord('J'), ord('Q'))]   # glyphs without descenders: they set a font's size and baseline
 
@@ -361,7 +381,7 @@ def baseline_raise(n64_glyphs, dc_alpha, dc_glyphs, dy, scale=None):
             continue
         _, dx0, dy0, dx1, dy1 = dc_glyphs[code]
         g = dc_alpha[dy0:dy1 + 1, dx0:dx1 + 1]
-        cols, rows = ink_extent(g, 0, COVERED), ink_extent(g, 1, COVERED)
+        cols, rows = glyph_extent(g, 0), glyph_extent(g, 1)
         solid_cols, solid_rows = ink_extent(g, 0), ink_extent(g, 1)
         if not (cols and rows and solid_cols and solid_rows):
             continue
@@ -402,7 +422,7 @@ def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs, scale=None):
         if code in dc_glyphs:
             _, dx0, dy0, dx1, dy1 = dc_glyphs[code]
             g = dc_alpha[dy0:dy1 + 1, dx0:dx1 + 1]
-        cols, rows = (ink_extent(g, 0, COVERED), ink_extent(g, 1, COVERED)) if g is not None else (None, None)
+        cols, rows = (glyph_extent(g, 0), glyph_extent(g, 1)) if g is not None else (None, None)
         ink = top = None
         if cols:
             ink = g[rows[0]:rows[1], cols[0]:cols[1]]

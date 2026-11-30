@@ -262,6 +262,16 @@ class PageScale(unittest.TestCase):
             total_back += back
         self.assertGreater(total_back, 10)
 
+    def test_stray_speck_is_not_part_of_the_glyph(self):
+        g = np.zeros((20, 6))
+        g[0, 3] = 0.07                   # a neighbour's faint texel, apart from the glyph
+        g[7:20, 1:5] = 1.0
+        g[3:5, 2] = 0.6                  # an accent with solid ink, apart from the glyph: kept
+        self.assertEqual(fonts.glyph_extent(g, 1), (3, 20))
+        g[3:5, 2] = 0
+        self.assertEqual(fonts.glyph_extent(g, 1), (7, 20))
+        self.assertEqual(fonts.glyph_extent(g, 0), (1, 5))
+
     def test_larger_than_box(self):
         glyphs = {65: (0, 0, 0, 3, 3), 66: (0, 4, 0, 7, 3)}
         sheet = np.zeros((10, 30))
