@@ -348,11 +348,17 @@ try {
     say(`page${stallPage}: running again`);
   }
   const live = pages.filter((p) => !p.closed);
-  // mid-race frames
+  // mid-race frames: at tick 900 (page<i>_race.png), and at every tick of --race-shots T1,T2,.. (page<i>_race_<T>.png)
+  const shotTicks = args['race-shots'] ? String(args['race-shots']).split(',').map(Number) : [];
   await Promise.all(live.map(async (p) => {
     await waitFor(p, 'tick 900', (s) => s.last && s.last.ticks >= 900, 300000);
     await capture(p, 'race');
   }));
+  for (const t of shotTicks)
+    await Promise.all(live.map(async (p) => {
+      await waitFor(p, `tick ${t}`, (s) => s.last && s.last.ticks >= t, 600000);
+      await capture(p, `race_${t}`);
+    }));
   say('mid-race frames captured');
   report.midRaceMemory = await memoryProbe(live);
   say(`mid-race memory: ${JSON.stringify(report.midRaceMemory)}`);
