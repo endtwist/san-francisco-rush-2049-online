@@ -92,6 +92,10 @@ void heap_read(const void *place, u8 *dst, u32 n);
 /* the bytes heap_read gives, without writing the active records back into the arena: a view pass (the renderer's page source) reads the
  * state and never changes it, so the simulation's bytes never depend on whether this machine drew a frame (plans/online.md sim and view) */
 void heap_read_view(const void *place, u8 *dst, u32 n);
+/* between these, the reads of a state that does not change (a frame build's pages: gfx_page_index_begin) find the active records over their
+ * bytes by a search instead of a walk of the list; the bytes they read are the same */
+void heap_flushed_reads_begin(void);
+void heap_flushed_reads_end(void);
 void heap_write(void *place, const u8 *src, u32 n);
 
 /* Typed allocation: the payload as host memory the caller indexes directly (no address). */

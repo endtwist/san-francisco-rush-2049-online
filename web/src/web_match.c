@@ -24,6 +24,8 @@
 #include "native/view_pass.h"      /* heap_record_index_drop */
 #include "native/types.h"          /* game_car (web_view_car_state) */
 #include "race/race_seats.h"       /* race_view_car */
+#include "native/address_sort.h"   /* the holes in address order */
+#include <stddef.h>
 
 /* the module's imports (web/src/match_library.js -> Module.rushSnapshotImports, LinearMemorySnapshots.imports()) */
 extern void rush_snapshot_save(int tick);
@@ -64,11 +66,6 @@ static void region_overflow(const char *what, int count, int max)
 extern int gcb_view_state_regions(GcbRegion *out, int max) __attribute__((weak));
 
 typedef struct { uintptr_t lo, hi; } HashHole;
-static int hash_hole_cmp(const void *a, const void *b)
-{
-    const HashHole *x = a, *y = b;
-    return x->lo < y->lo ? -1 : x->lo > y->lo;
-}
 
 #define FNV_PRIME 0x100000001b3ull
 #define FNV_OFFSET 0xcbf29ce484222325ull
@@ -121,7 +118,8 @@ static int hash_holes(HashHole *out, int max, int stacks)
         if (got > nstacks) region_overflow("kernel_fiber_stacks", got, nstacks);
         for (int i = 0; i < got; i++) out[n++] = (HashHole){ (uintptr_t)stacks[i].base, (uintptr_t)stacks[i].high };
     }
-    qsort(out, (size_t)n, sizeof out[0], hash_hole_cmp);
+    HashHole scratch[n > 0 ? n : 1];
+    address_sort(out, (size_t)n, sizeof out[0], offsetof(HashHole, lo), scratch);
     return n;
 }
 
@@ -276,7 +274,10 @@ EMSCRIPTEN_KEEPALIVE int gcb_web_snapshot_ranges(unsigned out_address, int max)
     fiber_emscripten_main_buffers(&p, &bytes);
     if (p) holes[nholes++] = (Hole){ (uintptr_t)p, (uintptr_t)p + bytes };
     for (int i = 0; i < g_host_statics_count; i++) holes[nholes++] = g_host_statics[i];
-    qsort(holes, (size_t)nholes, sizeof holes[0], hole_cmp);
+    {
+        Hole scratch[nholes > 0 ? nholes : 1];
+        address_sort(holes, (size_t)nholes, sizeof holes[0], offsetof(Hole, lo), scratch);
+    }
     /* the sim zone less the dead bytes of the suspended fibers' stacks (fiber_emscripten_dead_ranges) */
     uintptr_t dead[128][2];
     int ndead = fiber_emscripten_dead_ranges(dead, 128);

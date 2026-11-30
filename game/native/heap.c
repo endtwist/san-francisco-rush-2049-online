@@ -3,6 +3,8 @@
  */
 #include "native/heap.h"
 #include "native/view_pass.h"
+#include "native/address_sort.h"
+#include <stddef.h>
 #include <stdio.h>
 
 static void view_pass_sim_alloc_begin(s32 sid, u32 pos);
@@ -101,6 +103,7 @@ static Rec *by_host[REC_HASH];
 static const Rec *last_holding;   /* the record the last host lookup found */
 
 static unsigned records_generation;   /* changes whenever a record joins or leaves the list (the host index below is rebuilt) */
+static void flushed_reads_stale(void);
 
 const HeapRecordEntry *heap_record_nth(unsigned i) { return i < nrecords ? &recs[i]->r : NULL; }
 
@@ -113,11 +116,17 @@ static size_t host_bytes(const HeapRecordEntry *r) { return (size_t)(r->count ? 
 typedef struct HostSpan { const u8 *lo, *hi; const u8 *max_hi; unsigned slot; const Rec *rec; } HostSpan;
 /* NEW (the online version): the index is a cache. Who asks first in a field (a view pass's lookup may) decides when it is rebuilt, so in an
  * online match its memory is the view zone's and its statics a view region (heap_record_index_region): they stay out of snapshots and the sim
- * hash, and a restore drops the index (heap_record_index_drop). */
+ * hash, and a restore drops the index (heap_record_index_drop). A dropped index (or one whose generation differs) is still used when the list
+ * is the one it was built from, entry by entry (`listed`: each slot's record and host bytes at the build), which a rollback to a state of the
+ * same records finds without the sort. */
+typedef struct ListedRec { const Rec *rec; const u8 *lo, *hi; } ListedRec;
 static struct {
     HostSpan *spans;
+    HostSpan *sort_scratch;
+    ListedRec *listed;   /* the record list the spans were built from, in list order */
     unsigned nspans, spans_cap, spans_generation;
-} record_index = { NULL, 0, 0, ~0u };
+    int dropped;
+} record_index = { NULL, NULL, NULL, 0, 0, ~0u, 1 };
 #define spans record_index.spans
 #define nspans record_index.nspans
 #define spans_cap record_index.spans_cap
@@ -131,13 +140,18 @@ void heap_record_index_region(const void **p, size_t *n)
 
 void heap_record_index_drop(void)
 {
-    spans_generation = ~0u;
+    record_index.dropped = 1;
 }
 
-static int span_cmp(const void *a, const void *b)
+/* the index holds the list as it is now: the same records in the same slots over the same host bytes */
+static int spans_match_list(void)
 {
-    const HostSpan *x = a, *y = b;
-    return x->lo < y->lo ? -1 : x->lo > y->lo;
+    if (record_index.listed == NULL || nspans != nrecords) return 0;
+    for (unsigned i = 0; i < nrecords; i++) {
+        const ListedRec *l = &record_index.listed[i];
+        if (l->rec != recs[i] || l->lo != (const u8 *)recs[i]->r.host || l->hi != l->lo + host_bytes(&recs[i]->r)) return 0;
+    }
+    return 1;
 }
 
 static void spans_rebuild(void)
@@ -146,19 +160,30 @@ static void spans_rebuild(void)
         spans_cap = nrecords + 256;
         view_alloc_enter();
         spans = realloc(spans, spans_cap * sizeof *spans);
+        record_index.sort_scratch = realloc(record_index.sort_scratch, spans_cap * sizeof *record_index.sort_scratch);
+        record_index.listed = realloc(record_index.listed, spans_cap * sizeof *record_index.listed);
         view_alloc_leave();
-        if (spans == NULL) pp_fault("heap: out of host memory for the record index", spans_cap);
+        if (spans == NULL || record_index.sort_scratch == NULL || record_index.listed == NULL)
+            pp_fault("heap: out of host memory for the record index", spans_cap);
     }
     nspans = nrecords;
     for (unsigned i = 0; i < nrecords; i++) {
         spans[i].lo = recs[i]->r.host;
         spans[i].hi = spans[i].lo + host_bytes(&recs[i]->r);
         spans[i].rec = recs[i];
+        record_index.listed[i] = (ListedRec){ recs[i], spans[i].lo, spans[i].hi };
     }
-    qsort(spans, nspans, sizeof *spans, span_cmp);
+    address_sort(spans, nspans, sizeof *spans, offsetof(HostSpan, lo), record_index.sort_scratch);
     for (unsigned i = 0; i < nspans; i++)
         spans[i].max_hi = i > 0 && spans[i - 1].max_hi > spans[i].hi ? spans[i - 1].max_hi : spans[i].hi;
+}
+
+static void spans_ready(void)
+{
+    if (spans_generation == records_generation && !record_index.dropped) return;
+    if (!spans_match_list()) spans_rebuild();
     spans_generation = records_generation;
+    record_index.dropped = 0;
 }
 
 const HeapRecordEntry *heap_record_containing(const void *p)
@@ -167,7 +192,7 @@ const HeapRecordEntry *heap_record_containing(const void *p)
     const Rec *best = NULL;
     unsigned lo = 0, hi;
 
-    if (spans_generation != records_generation) spans_rebuild();
+    spans_ready();
     hi = nspans;
     while (lo < hi) {   /* the first span starting past q */
         unsigned mid = (lo + hi) / 2;
@@ -217,6 +242,7 @@ static void views_deactivate(Heap *h, u32 pos, u32 len, const Rec *keep)
         records_encode(r->sid, r->host, r->count, r->stride, h->origin + r->pos, h->arena + r->pos);
         rec_unregister(e);
         r->active = 0;
+        flushed_reads_stale();
     }
 }
 
@@ -250,6 +276,7 @@ static Rec *record_entry(Heap *h, u32 pos, s32 sid, u32 count, u32 stride, u32 b
     e->slot = nrecords;
     recs[nrecords++] = e;
     records_generation++;
+    flushed_reads_stale();
     e->pos_next = by_pos[pos_hash(h, pos)];
     by_pos[pos_hash(h, pos)] = e;
     e->host_next = by_host[host_hash(host)];
@@ -282,6 +309,7 @@ static void record_drop(Rec *e)
     recs[slot] = recs[--nrecords];
     recs[slot]->slot = slot;
     records_generation++;
+    flushed_reads_stale();
     if (last_holding == e) last_holding = NULL;
     free(e);
 }
@@ -710,14 +738,100 @@ void heap_read(const void *place, u8 *dst, u32 n)
     memcpy(dst, h->arena + pos, n);
 }
 
+/* ---- the active records by page, for the reads of a frame build (heap_flushed_reads_begin) ----
+ * A frame build reads a few hundred pages of a state that does not change while it runs, and every read of arena bytes walked the whole record
+ * list for the active records over them. Between begin and end each 4 KB page of the low 8 MB of the original's memory lists the active records
+ * whose bytes reach it, in list order, so a read takes the ones over its bytes from the lists of its pages and applies them in list order, as the
+ * walk does. A record that joins, leaves, goes dormant or active in between ends the lists (the reads walk the list again), and so does an
+ * active record past the 8 MB. The lists are the view side's (heap_view_cache_regions). */
+#define ACTIVE_PAGE_SHIFT 12u
+#define ACTIVE_PAGES (0x800000u >> ACTIVE_PAGE_SHIFT)
+#define ACTIVE_PHYS(a) ((a) & 0x1FFFFFFFu)
+static struct {
+    int on;
+    u32 start[ACTIVE_PAGES + 1];   /* page p's records: item[start[p] .. start[p + 1]) */
+    u32 fill[ACTIVE_PAGES];
+    const Rec **item;
+    unsigned cap;
+} active_pages;
+
+static void flushed_reads_stale(void) { active_pages.on = 0; }
+
+/* the pages an active record's bytes (as overlaps() tests them) reach; 0: past the indexed pages */
+static int active_page_span(const HeapRecordEntry *r, u32 *first, u32 *last)
+{
+    u32 lo = ACTIVE_PHYS(r->heap->origin + r->pos), hi = lo + (r->bytes ? r->bytes : 1);
+    if (hi > 0x800000u || hi <= lo) return 0;
+    *first = lo >> ACTIVE_PAGE_SHIFT;
+    *last = (hi - 1) >> ACTIVE_PAGE_SHIFT;
+    return 1;
+}
+
+void heap_flushed_reads_begin(void)
+{
+    u32 total = 0, first, last;
+
+    active_pages.on = 0;
+    memset(active_pages.start, 0, sizeof active_pages.start);
+    for (unsigned i = 0; i < nrecords; i++) {
+        const HeapRecordEntry *r = &recs[i]->r;
+        if (!r->active) continue;
+        if (!active_page_span(r, &first, &last)) return;   /* the reads walk the list */
+        for (u32 p = first; p <= last; p++) active_pages.start[p]++;
+        total += last - first + 1;
+    }
+    if (active_pages.cap < total) {
+        active_pages.cap = total + 1024;
+        view_alloc_enter();
+        active_pages.item = realloc(active_pages.item, active_pages.cap * sizeof *active_pages.item);
+        view_alloc_leave();
+        if (active_pages.item == NULL) { active_pages.cap = 0; return; }
+    }
+    for (u32 p = 0, at = 0; p <= ACTIVE_PAGES; p++) { u32 c = active_pages.start[p]; active_pages.start[p] = at; at += c; }
+    memset(active_pages.fill, 0, sizeof active_pages.fill);
+    for (unsigned i = 0; i < nrecords; i++) {   /* in list order: each page's list is in list order */
+        const HeapRecordEntry *r = &recs[i]->r;
+        if (!r->active) continue;
+        active_page_span(r, &first, &last);
+        for (u32 p = first; p <= last; p++) active_pages.item[active_pages.start[p] + active_pages.fill[p]++] = recs[i];
+    }
+    active_pages.on = 1;
+}
+
+void heap_flushed_reads_end(void) { active_pages.on = 0; }
+
+/* the active records of h over [pos, pos + n), in list order, into out (at most max); the count, or ~0u: not from the lists (walk the list) */
+static unsigned active_over(const Heap *h, u32 pos, u32 n, const Rec **out, unsigned max)
+{
+    u32 lo = ACTIVE_PHYS(h->origin + pos), hi = lo + n, k = 0;
+    if (!active_pages.on || n == 0 || hi > 0x800000u || hi <= lo) return ~0u;
+    for (u32 p = lo >> ACTIVE_PAGE_SHIFT; p <= (hi - 1) >> ACTIVE_PAGE_SHIFT; p++)
+        for (u32 j = active_pages.start[p]; j < active_pages.start[p + 1]; j++) {
+            const Rec *e = active_pages.item[j];
+            unsigned at;
+            if (!overlaps(&e->r, h, pos, n)) continue;
+            for (at = k; at > 0 && out[at - 1]->slot > e->slot; at--) {}   /* in list order */
+            if (at > 0 && out[at - 1] == e) continue;                         /* a record of several pages: once */
+            if (k == max) return ~0u;
+            memmove(&out[at + 1], &out[at], (k - at) * sizeof *out);
+            out[at] = e;
+            k++;
+        }
+    return k;
+}
+
 /* bytes [pos, pos + n) of h as a flush of the active records would leave them, without the flush */
+#define ACTIVE_OVER_MAX 64
 static void arena_bytes_flushed(Heap *h, u32 pos, u8 *dst, u32 n)
 {
     u8 *tmp = NULL;
     u32 tmp_size = 0;
+    const Rec *over[ACTIVE_OVER_MAX];
+    unsigned nover = active_over(h, pos, n, over, ACTIVE_OVER_MAX);
+    int indexed = nover != ~0u;
     memcpy(dst, h->arena + pos, n);
-    for (unsigned i = 0; i < nrecords; i++) {   /* each active record over the range: its arena bytes as a flush would leave them */
-        HeapRecordEntry *r = &recs[i]->r;
+    for (unsigned i = 0; i < (indexed ? nover : nrecords); i++) {   /* each active record over the range: its arena bytes as a flush would leave them */
+        HeapRecordEntry *r = indexed ? (HeapRecordEntry *)&over[i]->r : &recs[i]->r;
         if (!r->active || !overlaps(r, h, pos, n)) continue;
         u32 rn = r->bytes ? r->bytes : 1;
         u32 encoded = r->count > 1 ? r->count * r->stride : layout_structs[r->sid].n64_size;   /* what records_encode writes */
@@ -888,6 +1002,7 @@ static void view_cache_ready(void)
 void heap_view_cache_regions(void (*add)(void *user, const void *p, size_t n), void *user)
 {
     view_cache_ready();
+    add(user, &active_pages, sizeof active_pages);   /* the active records by page of a frame build's reads */
     add(user, view_cache, sizeof *view_cache);
     add(user, &view_cache, sizeof view_cache);
     add(user, &view_pass_depth, sizeof view_pass_depth);
@@ -1061,6 +1176,7 @@ static void *view_at(Heap *h, u32 pos, s32 sid, u32 bytes, int zero)
         if (zero) memset(e->r.host, 0, native_size_of(sid));
         if (!e->r.active) {
             e->r.active = 1;
+            flushed_reads_stale();
             rec_register(e);
         }
         if (zero) return e->r.host;
