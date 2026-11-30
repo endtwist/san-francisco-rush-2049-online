@@ -309,6 +309,17 @@ function blankOf(t: FieldType): unknown {
   return undefined;
 }
 
+/** Write `value` as the C struct `def` into `out` at `offset` (other contracts' layouts: records-layout.ts). */
+export function writeStruct(def: StructDef, value: unknown, out: Uint8Array, offset: number, path = def.name): void {
+  const size = sizeOf(struct(def));
+  write(new DataView(out.buffer, out.byteOffset + offset, size), 0, struct(def), value, path);
+}
+
+/** Read the C struct `def` from `bytes` at `offset`. */
+export function readStruct(def: StructDef, bytes: Uint8Array, offset: number): unknown {
+  return read(new DataView(bytes.buffer, bytes.byteOffset + offset, sizeOf(struct(def))), 0, struct(def));
+}
+
 /** Write `state` into `out` at `offset` in the C layout of OnlineState (STATE_SIZE bytes). */
 export function encodeState(state: OnlineState, out = new Uint8Array(STATE_SIZE), offset = 0): Uint8Array {
   const view = new DataView(out.buffer, out.byteOffset + offset, STATE_SIZE);
