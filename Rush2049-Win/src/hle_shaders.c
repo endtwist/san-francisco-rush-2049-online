@@ -6,8 +6,8 @@
  * per-key functions are a Metal performance optimisation that computes the
  * same (A-B)*C+D. rhle_fs_fill / rhle_fs_copy are covered by the uber
  * function's cycle-type branches (cyc 3 / cyc 2), exactly as in the Swift.
- * The GLB-substitute vertex shader (rhle_vs_glb) is not ported (RHLEModels
- * is not ported: Resources/models is empty).
+ * The GLB-substitute vertex shader (rhle_vs_glb) is a second program with the
+ * same fragment shader (hle_shaders_glb_program).
  *
  * Metal -> GL notes:
  *  - Metal clip z is 0..w (NDC 0..1); the RDLF vertex already holds
@@ -62,6 +62,58 @@ static const char *hle_vs_src =
 "    v_st = a_st;\n"
 "    v_st_center = a_st;\n"
 "    v_shade = a_rgba;\n"
+"}\n";
+
+/* GLB substitute (RHLEShaders.swift rhle_vs_glb): object-space vertex through the call's MV * P * framebuffer viewport (one
+ * composite), shade = COLOR_0, or lit by the call's lights (same model as the interpreter), fog alpha like the RSP. The output
+ * position follows the draw-list shader's conventions (Metal 0..w clip z, widescreen squeeze). */
+static const char *hle_vs_glb_src =
+"#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
+"out float v_zprime;\n"
+"#endif\n"
+"layout(location = 0) in vec3 a_pos;\n"
+"layout(location = 1) in vec2 a_uv;\n"
+"layout(location = 2) in vec4 a_rgba;\n"
+"layout(location = 3) in vec3 a_normal;\n"
+"uniform mat4 u_mvpf;          // object -> framebuffer clip\n"
+"uniform mat4 u_mv;            // object -> world (normals: upper 3x3)\n"
+"uniform vec4 u_factor;        // baseColorFactor\n"
+"uniform vec4 u_lightCol[3];   // lights then ambient (0..255)\n"
+"uniform vec4 u_lightDir[3];\n"
+"uniform ivec4 u_flags;        // x: use COLOR_0, y: lit, z: fog, w: nlights\n"
+"uniform vec4 u_fog;           // mul, ofs, squeeze (widescreen), -\n"
+"centroid out vec2 v_st;\n"
+"centroid out vec4 v_shade;\n"
+"out vec2 v_st_center;\n"
+"void main() {\n"
+"    vec4 clip = u_mvpf * vec4(a_pos, 1.0);\n"
+"    vec4 p = clip;\n"
+"    p.x *= u_fog.z;\n"
+"#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
+"    v_zprime = p.z;\n"
+"    p.z = 0.0;\n"
+"#else\n"
+"    p.z = 2.0 * p.z - p.w;\n"
+"#endif\n"
+"    gl_Position = p;\n"
+"    v_st = a_uv;\n"
+"    v_st_center = a_uv;\n"
+"    vec4 c = vec4(1.0);\n"
+"    if (u_flags.x != 0) c = a_rgba;\n"
+"    if (u_flags.y != 0) {\n"
+"        vec3 nw = normalize((u_mv * vec4(a_normal, 0.0)).xyz);\n"
+"        vec3 col = u_lightCol[min(u_flags.w, 2)].rgb;\n"
+"        for (int l = 0; l < 2; l++) if (l < u_flags.w) col += max(dot(nw, u_lightDir[l].xyz), 0.0) * u_lightCol[l].rgb;\n"
+"        c.rgb = clamp(col / 255.0, 0.0, 1.0);\n"
+"    }\n"
+"    c *= u_factor;\n"
+"    if (u_flags.z != 0 && clip.w != 0.0) {\n"
+"        // the RSP fog uses the N64 clip z/w (before the framebuffer z remap)\n"
+"        float zw = (2.0 * clip.z - clip.w) / clip.w;\n"
+"        if (clip.w < 0.0) zw = -zw;\n"
+"        c.a = clamp(zw * u_fog.x + u_fog.y, 0.0, 255.0) / 255.0;\n"
+"    }\n"
+"    v_shade = c;\n"
 "}\n";
 
 static const char *hle_fs_src =
@@ -285,9 +337,9 @@ static const char *hle_fs_src =
 "    rhle_finish(cmb, shade, FRAG_Z);\n"
 "}\n";
 
-GLuint hle_shaders_program(void)
+static GLuint program_with(const char *what, const char *vs)
 {
-    GLuint p = gl_program("hle", hle_vs_src, hle_fs_src);
+    GLuint p = gl_program(what, vs, hle_fs_src);
     if (!p) return 0;
     glUseProgram(p);
     static const char *names[8] = { "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7" };
@@ -300,3 +352,6 @@ GLuint hle_shaders_program(void)
     glUseProgram(0);
     return p;
 }
+
+GLuint hle_shaders_program(void) { return program_with("hle", hle_vs_src); }
+GLuint hle_shaders_glb_program(void) { return program_with("hle glb", hle_vs_glb_src); }

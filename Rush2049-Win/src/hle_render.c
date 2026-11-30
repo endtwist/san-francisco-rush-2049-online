@@ -8,8 +8,10 @@
  * hi-res (framebuffer-normalized positions, N64 mip selection at native
  * resolution).
  *
- * Not ported: GLB object substitution (RHLEModels.swift / drawModel;
- * Resources/models is empty), the generated per-key combiner functions
+ * Object calls with a GLB substitute (hle_models.c, RHLEModels.swift) are
+ * drawn from it with the GLB program; with high quality the allowlisted N64
+ * car bodies are drawn as PN-triangle patches (hle_smooth.c).
+ * Not ported: the generated per-key combiner functions
  * (RHLECombinersGen.swift; the uber function computes the same), the
  * hiddenObjects config (empty by default in the app), onlyDraw (tools).
  *
@@ -58,6 +60,8 @@ static int has_extension(const char *name)
 #endif
 }
 
+static void frame_attributes(size_t base);
+
 int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture_pack)
 {
     memset(r, 0, sizeof *r);
@@ -67,6 +71,15 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     r->prog = hle_shaders_program();
     if (!r->prog) { fprintf(stderr, "[hle] shader build failed\n"); return -1; }
     r->loc_xform = glGetUniformLocation(r->prog, "u_xform");
+    r->glbProg = hle_shaders_glb_program();
+    if (!r->glbProg) { fprintf(stderr, "[hle] GLB shader build failed\n"); return -1; }
+    r->loc_glb_mvpf = glGetUniformLocation(r->glbProg, "u_mvpf");
+    r->loc_glb_mv = glGetUniformLocation(r->glbProg, "u_mv");
+    r->loc_glb_factor = glGetUniformLocation(r->glbProg, "u_factor");
+    r->loc_glb_lightCol = glGetUniformLocation(r->glbProg, "u_lightCol");
+    r->loc_glb_lightDir = glGetUniformLocation(r->glbProg, "u_lightDir");
+    r->loc_glb_flags = glGetUniformLocation(r->glbProg, "u_flags");
+    r->loc_glb_fog = glGetUniformLocation(r->glbProg, "u_fog");
 
     glGenVertexArrays(1, &r->vao);
     glGenBuffers(1, &r->vbo);
@@ -83,6 +96,20 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
+    /* smoothed bodies: their own vertex buffer (the RDLF layout) and the repeated pattern's index buffer */
+    glGenVertexArrays(1, &r->smoothVao);
+    glGenBuffers(1, &r->smoothVbo);
+    glGenBuffers(1, &r->smoothIbo);
+    glBindVertexArray(r->smoothVao);
+    glBindBuffer(GL_ARRAY_BUFFER, r->smoothVbo);
+    glBufferData(GL_ARRAY_BUFFER, 16, NULL, GL_STREAM_DRAW);
+    for (int a = 0; a < 3; a++) glEnableVertexAttribArray((GLuint)a);
+    frame_attributes(0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, r->smoothIbo);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+
     glGenBuffers(1, &r->ubo);
     r->ubo_align = 256;
     glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &r->ubo_align);
@@ -94,6 +121,10 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     glBindTexture(GL_TEXTURE_2D, 0);
 
     hle_tex_init(&r->textures, resources, texture_pack);
+    hle_models_init(&r->models, resources, texture_pack);
+    hle_smooth_init(&r->smoothing, resources, texture_pack, 4);
+    r->config.substituteModels = 1;
+    r->config.smoothBodies = 1;
     r->samples = 1;
     if (has_extension("GL_EXT_texture_filter_anisotropic")) {
         GLfloat most = 0;
@@ -106,6 +137,18 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
 void hle_renderer_free(HleRenderer *r)
 {
     hle_tex_free(&r->textures);
+    hle_models_free(&r->models);
+    hle_smooth_free(&r->smoothing);
+    if (r->smoothVao) glDeleteVertexArrays(1, &r->smoothVao);
+    if (r->smoothVbo) glDeleteBuffers(1, &r->smoothVbo);
+    if (r->smoothIbo) glDeleteBuffers(1, &r->smoothIbo);
+    if (r->glbProg) glDeleteProgram(r->glbProg);
+    free(r->callModel);
+    free(r->glbU);
+    free(r->smoothVerts);
+    free(r->drawSmooth);
+    free(r->smoothFirst);
+    free(r->smoothTris);
     for (int k = 0; k < HLE_SAMPLER_KEYS; k++) if (r->samplers[k]) glDeleteSamplers(1, &r->samplers[k]);
     if (r->msaaFbo) glDeleteFramebuffers(1, &r->msaaFbo);
     if (r->resolveFbo) glDeleteFramebuffers(1, &r->resolveFbo);
@@ -281,10 +324,339 @@ static void set_blend(int kind)
     }
 }
 
+/* the tiles of a draw as the draw list's own triangles sample them: textures, samplers and the tile uniforms (RHLERenderer.bindTiles) */
+static void bind_tiles(HleRenderer *r, const HleDraw *d, HleFrame *f, HleDrawState *s, HlePrepared *p)
+{
+    int cyc = (int)((d->omH >> 20) & 3);
+    int lodOn = cyc == 1 && (d->omH & 0x10000) != 0 && d->kind == 0;
+    int hq = r->config.highQuality;
+    for (int k = 0; k < 8; k++) {
+        if (k >= d->ntiles) {
+            p->tex[k] = r->dummy;
+            p->samp[k] = sampler(r, 2, 2, 0, 0, 0);
+            memset(s->u.tile[k], 0, sizeof s->u.tile[k]);
+            memset(s->u.tsize[k], 0, sizeof s->u.tsize[k]);
+            continue;
+        }
+        const HleTile *t = &d->tiles[k];
+        float tile[4] = { shift_factor(t->shifts), shift_factor(t->shiftt), (float)t->uls / 4, (float)t->ult / 4 };
+        if (d->kind == 1) { tile[0] = 1; tile[1] = 1; }   /* rects: st already per-pixel texel coords */
+        float tsize[4] = { 1, 1, s->linear ? 1.0f : 0.0f, 0 };
+        GLuint tex = r->dummy;
+        int modeS = ((t->cms & 2) != 0 || t->masks == 0) ? 2 : (t->cms & 1);
+        int modeT = ((t->cmt & 2) != 0 || t->maskt == 0) ? 2 : (t->cmt & 1);
+        int mip = 0;
+        const HleTexEntry *e = d->tex[k] >= 0 ? hle_tex_get(&r->textures, d->tex[k], f) : NULL;
+        if (e) {
+            tex = e->tex;
+            /* high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
+             * only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
+             * blended by the LOD fraction (a chain inside each level let the road's alpha test through as dark specks). A larger
+             * replacement is mipmapped in TEXLOD draws too: every N64 level's key resolves to the one shared image, the sample
+             * (tc / tsize) is at the same place in it whichever tile, and its own chain picks the level from the derivatives in
+             * the replacement's texel space. Holding tile k at chain level k (as the N64 level would be) only blurred it: level k
+             * of a 4x replacement is still 4x that N64 level, and the hardware already goes there when the surface is that far. */
+            mip = e->mipmapped && (!hq || e->upscaled || (d->kind == 0 && !lodOn));
+            r->stats.texturesBound++;
+            if (e->substituted) r->stats.texturesSubstituted++;
+            /* sample in the ORIGINAL texel space even when substituted */
+            const HleTexInfo *info = &f->tex[d->tex[k]];
+            tsize[0] = (float)info->w; tsize[1] = (float)info->h; tsize[2] = s->linear ? 1.0f : 0.0f; tsize[3] = 1;
+            modeS = info->modeS; modeT = info->modeT;
+        }
+        memcpy(s->u.tile[k], tile, sizeof tile);
+        memcpy(s->u.tsize[k], tsize, sizeof tsize);
+        p->tex[k] = tex;
+        p->samp[k] = sampler(r, modeS, modeT, s->linear || mip, mip, hq && mip && d->kind == 0);
+    }
+    s->u.lod[0] = lodOn ? 1 : 0;
+    s->u.lod[1] = d->ntiles - 1 > 0 ? d->ntiles - 1 : 0;
+    s->u.lod[3] = 0;   /* lod[2]: alpha to coverage (draw_state) */
+}
+
+/* column-major 4x4 product a * b */
+static void mat4_mul(const float a[16], const float b[16], float out[16])
+{
+    float t[16];
+    for (int c = 0; c < 4; c++)
+        for (int row = 0; row < 4; row++) {
+            float v = 0;
+            for (int k = 0; k < 4; k++) v += a[k * 4 + row] * b[c * 4 + k];
+            t[c * 4 + row] = v;
+        }
+    memcpy(out, t, sizeof t);
+}
+
+/* N64 viewport -> framebuffer clip (the interpreter's fb_pos), times the call's projection and model-view: model -> fb clip
+ * (RHLERenderer.callClipMatrix) */
+static void call_clip_matrix(const HleCall *c, const HleFrame *f, float out[16])
+{
+    float W = (float)f->fbW, H = (float)f->fbH;
+    float vsx = (float)c->vpScale[0] / 4, vsy = (float)c->vpScale[1] / 4, vtx = (float)c->vpTrans[0] / 4, vty = (float)c->vpTrans[1] / 4;
+    float F[16] = { 2 * vsx / W, 0, 0, 0,  0, 2 * vsy / H, 0, 0,  0, 0, 0.5f, 0,  2 * vtx / W - 1, 1 - 2 * vty / H, 0.5f, 1 };
+    float fp[16];
+    mat4_mul(F, c->proj, fp);
+    mat4_mul(fp, c->mv, out);
+}
+
+/* the draw list's capacity for `n` prepared draws: uniform staging and the prepared list. They grow by half again at a time: the
+ * host's memory is the view zone (web: 64 MB, game/native/program_heap.c), where a buffer reallocated a little larger every frame
+ * leaves a trail of holes behind it. */
+static int reserve_prepared(HleRenderer *r, int n)
+{
+    if (n < 1) n = 1;
+    if (r->prep_cap < n) n += n / 2;
+    if (r->prep_cap < n) {
+        HlePrepared *np = realloc(r->prep, sizeof *np * (size_t)n);
+        if (!np) return 0;
+        r->prep = np; r->prep_cap = n;
+    }
+    size_t need = (size_t)n * r->ubo_stride;
+    if (r->ustage_cap < need) {
+        uint8_t *ns = realloc(r->ustage, need);
+        if (!ns) return 0;
+        r->ustage = ns; r->ustage_cap = need;
+    }
+    if (r->glbUCap < n) {
+        HleGlbU *g = realloc(r->glbU, sizeof *g * (size_t)n);
+        if (!g) return 0;
+        r->glbU = g; r->glbUCap = n;
+    }
+    return 1;
+}
+
+/* Paint of a call: its colour indices and colours (RHLERenderer.encode: a car's SHEEN shell takes the paint of its body call) */
+typedef struct { int primary, second, third, hasColors; uint16_t colors[3]; } CallPaint;
+typedef struct { char prefix[16]; CallPaint paint; int substituted; } BodyOfCar;
+
+static int car_prefix(const char *name, const char **suffix, size_t *len)
+{
+    if (strncmp(name, "CAR", 3) != 0) return 0;
+    const char *frame = strstr(name, "FRAME1");
+    size_t L = strlen(name);
+    if (frame) { *suffix = "FRAME1"; *len = (size_t)(frame - name); return *len < 16; }
+    if (L >= 5 && !strcmp(name + L - 5, "SHEEN")) { *suffix = "SHEEN"; *len = L - 5; return *len < 16; }
+    *suffix = ""; *len = 0;
+    return 1;
+}
+
+static BodyOfCar *body_of_car(BodyOfCar *list, int *n, int cap, const char *name, size_t len, int add)
+{
+    for (int i = 0; i < *n; i++) if (strlen(list[i].prefix) == len && !strncmp(list[i].prefix, name, len)) return &list[i];
+    if (!add || *n >= cap) return NULL;
+    BodyOfCar *b = &list[(*n)++];
+    memset(b, 0, sizeof *b);
+    memcpy(b->prefix, name, len);
+    b->paint.primary = b->paint.second = b->paint.third = -1;
+    return b;
+}
+
+static const HleModel *call_model(HleRenderer *r, const char *name, int lod, const CallPaint *p)
+{
+    const uint16_t *colors = p->hasColors ? p->colors : NULL;
+    int biased = lod - r->config.modelLodBias;
+    if (biased < 0) biased = 0;
+    const HleModel *m = NULL;
+    if (biased != lod) m = hle_models_get(&r->models, name, biased, p->primary, p->second, p->third, colors);
+    if (m && (r->config.highQuality || !m->highQualityOnly)) return m;
+    m = hle_models_get(&r->models, name, lod, p->primary, p->second, p->third, colors);
+    return m && (r->config.highQuality || !m->highQualityOnly) ? m : NULL;
+}
+
+/* the substitute of every object call this frame (r->callModel); returns the primitives they draw */
+static int substitute_calls(HleRenderer *r, const HleFrame *f)
+{
+    if (r->callModelCap < f->ncalls) {
+        int cap = f->ncalls + f->ncalls / 2;
+        const HleModel **g = realloc(r->callModel, sizeof *g * (size_t)cap);
+        if (!g) return -1;
+        r->callModel = g; r->callModelCap = cap;
+    }
+    for (int i = 0; i < f->ncalls; i++) r->callModel[i] = NULL;
+    if (!r->config.substituteModels || r->models.nfiles == 0) return 0;
+    enum { CARS = 64 };
+    BodyOfCar cars[CARS];
+    int ncars = 0, primitives = 0;
+    for (int ci = 0; ci < f->ncalls; ci++) {
+        const HleCall *c = &f->calls[ci];
+        if (c->objectIndex < 0 || c->objectIndex >= f->nobjs) continue;
+        const char *name = f->objects[c->objectIndex].name;
+        CallPaint paint;
+        memset(&paint, 0, sizeof paint);
+        paint.primary = r->paintIndex ? r->paintIndex(c->paintColor[0]) : -1;
+        paint.second = paint.third = -1;
+        if (r->paintIndex) {
+            int k2 = r->paintIndex(c->paintColor[1]), k3 = r->paintIndex(c->paintColor[2]);
+            if (k2 >= 0 && k3 >= 0) { paint.second = k2; paint.third = k3; }
+        }
+        const char *part = NULL;
+        size_t plen = 0;
+        int isCar = car_prefix(name, &part, &plen);
+        BodyOfCar *body = NULL;
+        if (isCar) { paint.hasColors = 1; memcpy(paint.colors, c->paintColor, sizeof paint.colors); }
+        if (isCar && !strcmp(part, "FRAME1")) {
+            body = body_of_car(cars, &ncars, CARS, name, plen, 1);
+            if (body) { body->paint = paint; body->substituted = 0; }
+        } else if (isCar && !strcmp(part, "SHEEN")) {
+            BodyOfCar *b = body_of_car(cars, &ncars, CARS, name, plen, 0);
+            if (b) paint = b->paint;
+            else { memset(&paint, 0, sizeof paint); paint.primary = paint.second = paint.third = -1; }
+            /* the SHEEN shell has the N64 body's shape: it follows its body, replaced (a pack's empty shell: hidden) only in a
+             * frame whose body call was replaced, so a body still building keeps its own shell */
+            if (!b || !b->substituted) continue;
+        }
+        const HleModel *m = call_model(r, name, c->lod, &paint);
+        if (!m) continue;
+        r->callModel[ci] = m;
+        primitives += m->nprimitives;
+        if (body) body->substituted = 1;
+    }
+    return primitives;
+}
+
+/* tessellate the draws of every smoothed body call (allowlisted, the game's own model) into the frame's smoothing buffer */
+static void smooth_bodies(HleRenderer *r, const HleFrame *f)
+{
+    r->nsmooth = 0;
+    r->smoothLen = 0;
+    if (r->drawSmoothCap < f->ndraws) {
+        int cap = f->ndraws + f->ndraws / 2;
+        int *g = realloc(r->drawSmooth, sizeof *g * (size_t)cap);
+        if (!g) return;
+        r->drawSmooth = g; r->drawSmoothCap = cap;
+    }
+    memset(r->drawSmooth, 0, sizeof *r->drawSmooth * (size_t)f->ndraws);
+    if (!r->config.highQuality || !r->config.smoothBodies || hle_smooth_empty(&r->smoothing)) return;
+    double t0 = now_s();
+    for (int ci = 0; ci < f->ncalls; ci++) {
+        const HleCall *c = &f->calls[ci];
+        if (r->callModel[ci] || c->objectIndex < 0 || c->objectIndex >= f->nobjs) continue;
+        int body = hle_smooth_body(&r->smoothing, f->objects[c->objectIndex].name, c->lod);
+        if (body < 0) continue;
+        float mvpf[16];
+        call_clip_matrix(c, f, mvpf);
+        for (int di = c->firstDraw; di < c->firstDraw + c->drawCount; di++) {
+            const HleDraw *d = &f->draws[di];
+            if (d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
+            if (r->nsmooth == r->smoothDrawCap) {
+                int nc = r->smoothDrawCap ? r->smoothDrawCap * 2 : 64;
+                uint32_t *a = realloc(r->smoothFirst, sizeof *a * (size_t)nc);
+                if (a) r->smoothFirst = a;
+                uint32_t *b = a ? realloc(r->smoothTris, sizeof *b * (size_t)nc) : NULL;
+                if (!a || !b) return;
+                r->smoothTris = b; r->smoothDrawCap = nc;
+            }
+            uint32_t first = (uint32_t)(r->smoothLen / HLE_VERTEX_STRIDE);
+            int n = hle_smooth_tessellate(&r->smoothing, body, f->verts, (int)d->first, (int)(d->n / 3), c->mv, mvpf,
+                                          &r->smoothVerts, &r->smoothLen, &r->smoothCap);
+            if (n <= 0) continue;
+            r->smoothFirst[r->nsmooth] = first;
+            r->smoothTris[r->nsmooth] = (uint32_t)n;
+            r->drawSmooth[di] = ++r->nsmooth;
+        }
+    }
+    r->stats.smoothMs += (now_s() - t0) * 1000;
+}
+
+/* the smoothing index buffer: the pattern repeated, triangle t's vertices at t * verticesPerTriangle */
+static void smooth_indices(HleRenderer *r, int triangles)
+{
+    if (triangles <= r->smoothIboTriangles && r->smoothIbo) return;
+    int n = triangles > 512 ? triangles : 512;
+    const HleBodySmoothing *s = &r->smoothing;
+    uint32_t *idx = malloc(sizeof *idx * (size_t)n * (size_t)s->indicesPerTriangle);
+    if (!idx) return;
+    for (int t = 0; t < n; t++)
+        for (int k = 0; k < s->indicesPerTriangle; k++)
+            idx[(size_t)t * (size_t)s->indicesPerTriangle + (size_t)k] = s->pattern[k] + (uint32_t)(t * s->verticesPerTriangle);
+    glBindVertexArray(r->smoothVao);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, r->smoothIbo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(sizeof *idx * (size_t)n * (size_t)s->indicesPerTriangle), idx, GL_STATIC_DRAW);
+    glBindVertexArray(0);
+    free(idx);
+    r->smoothIboTriangles = n;
+}
+
+/* RDLF vertex attributes (40 B) at byte `base` of the bound array buffer: f32 pos[4] @0, f32 st[2] @16, u8 rgba[4] @36 */
+static void frame_attributes(size_t base)
+{
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)(base));
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)(base + 16));
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, HLE_VERTEX_STRIDE, (const void *)(base + 36));
+}
+
+/* The GLB substitute of one object call (RHLERenderer.drawModel): one prepared draw per primitive, each with the render state of
+ * one of the call's own draws. Returns the prepared count after it. */
+static int prepare_model(HleRenderer *r, const HleModel *m, const HleCall *c, HleFrame *f, int width, int height, float sx, float sy,
+                         float squeeze, int np)
+{
+    if (c->drawCount <= 0) return np;
+    r->stats.callsSubstituted++;
+    HleGlbU g;
+    memset(&g, 0, sizeof g);
+    call_clip_matrix(c, f, g.mvpf);
+    memcpy(g.mv, c->mv, sizeof g.mv);
+    int nl = c->nlights < 2 ? c->nlights : 2;
+    for (int l = 0; l < 3; l++)
+        for (int k = 0; k < 3; k++) { g.lightCol[l][k] = c->lightCol[l][k]; g.lightDir[l][k] = c->lightDir[l][k]; }
+    g.fog[0] = c->fogMul; g.fog[1] = c->fogOfs; g.fog[2] = squeeze;
+    for (int pi = 0; pi < m->nprimitives; pi++) {
+        const HleModelPrimitive *mp = &m->primitives[pi];
+        const HleDraw *d = NULL;
+        if (mp->n64Tile >= 0) {   /* game-textured: the call's draw on that tile, as it is (none this frame: nothing to draw) */
+            for (int k = c->firstDraw; k < c->firstDraw + c->drawCount && !d; k++)
+                if (f->draws[k].texTile == mp->n64Tile && f->draws[k].kind == 0) d = &f->draws[k];
+            if (!d) continue;
+        } else {
+            int k = mp->drawIndex < 0 ? 0 : mp->drawIndex;
+            if (k > c->drawCount - 1) k = c->drawCount - 1;
+            d = &f->draws[c->firstDraw + k];
+        }
+        HleDrawState s;
+        draw_state(r, d, sx, &s);
+        HlePrepared *p = &r->prep[np];
+        memset(p, 0, sizeof *p);
+        if (mp->n64Tile >= 0) {
+            bind_tiles(r, d, f, &s, p);   /* TEXCOORD_0 are the N64's s, t: the draw's own tiles sample them */
+        } else {
+            /* TEXEL0/1 = the GLB texture in its own normalized space: tc = uv*W - 0.5*bilinear (+0.5 in sample_tile) -> uv */
+            float lin = mp->linear ? 1.0f : 0.0f, tw = (float)mp->texW, th = (float)mp->texH;
+            float tile[4] = { tw, th, 0.5f * lin, 0.5f * lin }, tsize[4] = { tw, th, lin, 1 };
+            memset(s.u.tile, 0, sizeof s.u.tile);
+            memset(s.u.tsize, 0, sizeof s.u.tsize);
+            for (int k = 0; k < 2; k++) { memcpy(s.u.tile[k], tile, sizeof tile); memcpy(s.u.tsize[k], tsize, sizeof tsize); }
+            s.u.lod[0] = 0; s.u.lod[1] = 0;
+            GLuint smp = sampler(r, mp->wrapS, mp->wrapT, mp->linear, 0, 0);
+            for (int k = 0; k < 8; k++) { p->tex[k] = k < 2 && mp->texture ? mp->texture : r->dummy; p->samp[k] = smp; }
+        }
+        if (!scissor_rect(d, width, height, sx, sy, squeeze, p)) { r->stats.drawsSkipped++; continue; }
+        g.factor[0] = mp->factor[0]; g.factor[1] = mp->factor[1]; g.factor[2] = mp->factor[2]; g.factor[3] = mp->factor[3];
+        g.flags[0] = mp->hasColor;
+        g.flags[1] = !mp->hasColor && mp->hasNormal && (d->geomBits & 0x20000) != 0;
+        g.flags[2] = (d->geomBits & 0x10000) != 0;
+        g.flags[3] = nl;
+        r->glbU[np] = g;
+        p->source = HLE_SOURCE_MODEL;
+        p->primitive = mp;
+        p->glb = np;
+        p->blend = s.blend; p->zcmp = s.zcmp; p->zupd = s.zupd; p->alphaToCoverage = s.alphaToCoverage;
+        memcpy(r->ustage + (size_t)np * r->ubo_stride, &s.u, sizeof s.u);
+        np++;
+        r->stats.drawsSubmitted++;
+        r->stats.triangles += (mp->indexCount ? mp->indexCount : mp->vertexCount) / 3;
+        r->stats.uberDraws++;
+    }
+    return np;
+}
+
+/* the time each frame may spend building models (hle_models.c): about a quarter of a 60 Hz frame */
+#define HLE_MODEL_BUILD_MS 4.0
+
 void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts)
 {
     if (!f || width <= 0 || height <= 0 || f->fbW <= 0 || f->fbH <= 0) return;
     hle_tex_begin_frame(&r->textures);
+    hle_models_pump(&r->models, HLE_MODEL_BUILD_MS);
     const uint8_t *vdata = verts ? verts : f->verts;
     size_t vbytes = (size_t)f->nverts * HLE_VERTEX_STRIDE;
 
@@ -292,87 +664,56 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     float sx = (float)width / fbW, sy = (float)height / fbH;
     float squeeze = (4.0f / 3.0f) / r->config.aspect;
 
+    /* substituted object calls, smoothed bodies */
+    int modelPrimitives = substitute_calls(r, f);
+    if (modelPrimitives < 0) modelPrimitives = 0;
+    smooth_bodies(r, f);
+
     /* prepare pass: states, textures, scissor, uniforms (staged for one UBO upload) */
-    if (r->prep_cap < f->ndraws) {
-        HlePrepared *np = realloc(r->prep, sizeof *np * (size_t)f->ndraws);
-        if (!np) { hle_tex_end_frame(&r->textures); return; }
-        r->prep = np; r->prep_cap = f->ndraws;
-    }
-    size_t need = (size_t)(f->ndraws ? f->ndraws : 1) * r->ubo_stride;
-    if (r->ustage_cap < need) {
-        uint8_t *ns = realloc(r->ustage, need);
-        if (!ns) { hle_tex_end_frame(&r->textures); return; }
-        r->ustage = ns; r->ustage_cap = need;
-    }
+    if (!reserve_prepared(r, f->ndraws + modelPrimitives)) { hle_tex_end_frame(&r->textures); return; }
+    size_t need = (size_t)(f->ndraws + modelPrimitives > 0 ? f->ndraws + modelPrimitives : 1) * r->ubo_stride;
     int np = 0;
     uint32_t zimg = 0;
     uint32_t lastCimg = f->ndraws ? f->draws[f->ndraws - 1].cimgAddr : 0;
+    int smoothMost = 0;
     for (int i = 0; i < f->ndraws; i++) {
         const HleDraw *d = &f->draws[i];
         if (d->n == 0) { r->stats.drawsSkipped++; continue; }
         /* (config.hiddenObjects: empty in the app, not ported) */
         if (d->kind == 2 && i + 1 < f->ndraws && zimg == 0 && d->cimgAddr != lastCimg) zimg = d->cimgAddr;
         if (d->kind == 2 && d->cimgAddr == zimg && zimg != 0) { r->stats.drawsSkipped++; continue; }   /* z clear */
-        /* (object calls with a GLB substitute: RHLEModels not ported) */
+        if (d->call >= 0 && d->call < f->ncalls && r->callModel[d->call]) {   /* an object call drawn from its GLB */
+            const HleCall *c = &f->calls[d->call];
+            if (i == c->firstDraw) np = prepare_model(r, r->callModel[d->call], c, f, width, height, sx, sy, squeeze, np);
+            continue;
+        }
         /* GL port: a draw reading past the vertex section would read outside
          * the VBO (Metal: past the buffer); skipped. */
         if ((uint64_t)d->first + d->n > (uint64_t)f->nverts) { r->stats.drawsSkipped++; continue; }
         HleDrawState s;
         draw_state(r, d, sx, &s);
         if (((d->omH >> 17) & 3) != 0 && ((d->omH >> 20) & 3) == 1 && (d->omH & 0x10000) != 0) r->stats.unmodelled++;
-        int cyc = (int)((d->omH >> 20) & 3);
-        int lodOn = cyc == 1 && (d->omH & 0x10000) != 0 && d->kind == 0;
-        int hq = r->config.highQuality;
         HlePrepared *p = &r->prep[np];
-        for (int k = 0; k < 8; k++) {
-            if (k >= d->ntiles) {
-                p->tex[k] = r->dummy;
-                p->samp[k] = sampler(r, 2, 2, 0, 0, 0);
-                memset(s.u.tile[k], 0, sizeof s.u.tile[k]);
-                memset(s.u.tsize[k], 0, sizeof s.u.tsize[k]);
-                continue;
-            }
-            const HleTile *t = &d->tiles[k];
-            float tile[4] = { shift_factor(t->shifts), shift_factor(t->shiftt), (float)t->uls / 4, (float)t->ult / 4 };
-            if (d->kind == 1) { tile[0] = 1; tile[1] = 1; }   /* rects: st already per-pixel texel coords */
-            float tsize[4] = { 1, 1, s.linear ? 1.0f : 0.0f, 0 };
-            GLuint tex = r->dummy;
-            int modeS = ((t->cms & 2) != 0 || t->masks == 0) ? 2 : (t->cms & 1);
-            int modeT = ((t->cmt & 2) != 0 || t->maskt == 0) ? 2 : (t->cmt & 1);
-            int mip = 0;
-            const HleTexEntry *e = d->tex[k] >= 0 ? hle_tex_get(&r->textures, d->tex[k], f) : NULL;
-            if (e) {
-                tex = e->tex;
-                /* high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
-                 * only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
-                 * blended by the LOD fraction (a chain inside each level let the road's alpha test through as dark specks). A larger
-                 * replacement is mipmapped in TEXLOD draws too: every N64 level's key resolves to the one shared image, the sample
-                 * (tc / tsize) is at the same place in it whichever tile, and its own chain picks the level from the derivatives in
-                 * the replacement's texel space. Holding tile k at chain level k (as the N64 level would be) only blurred it: level k
-                 * of a 4x replacement is still 4x that N64 level, and the hardware already goes there when the surface is that far. */
-                mip = e->mipmapped && (!hq || e->upscaled || (d->kind == 0 && !lodOn));
-                r->stats.texturesBound++;
-                if (e->substituted) r->stats.texturesSubstituted++;
-                /* sample in the ORIGINAL texel space even when substituted */
-                const HleTexInfo *info = &f->tex[d->tex[k]];
-                tsize[0] = (float)info->w; tsize[1] = (float)info->h; tsize[2] = s.linear ? 1.0f : 0.0f; tsize[3] = 1;
-                modeS = info->modeS; modeT = info->modeT;
-            }
-            memcpy(s.u.tile[k], tile, sizeof tile);
-            memcpy(s.u.tsize[k], tsize, sizeof tsize);
-            p->tex[k] = tex;
-            p->samp[k] = sampler(r, modeS, modeT, s.linear || mip, mip, hq && mip && d->kind == 0);
-        }
-        s.u.lod[0] = lodOn ? 1 : 0;
-        s.u.lod[1] = d->ntiles - 1 > 0 ? d->ntiles - 1 : 0;
-        s.u.lod[3] = 0;   /* lod[2]: alpha to coverage (draw_state) */
+        memset(p, 0, sizeof *p);
+        bind_tiles(r, d, f, &s, p);
         if (!scissor_rect(d, width, height, sx, sy, squeeze, p)) { r->stats.drawsSkipped++; continue; }
-        p->first = d->first; p->n = d->n;
+        int sm = r->drawSmooth ? r->drawSmooth[i] : 0;
+        if (sm) {   /* a smoothed body draw: its sub-triangles */
+            p->source = HLE_SOURCE_SMOOTH;
+            p->first = r->smoothFirst[sm - 1];
+            p->n = r->smoothTris[sm - 1];
+            if ((int)p->n > smoothMost) smoothMost = (int)p->n;
+            r->stats.trianglesSmoothed += (int)p->n;
+            r->stats.triangles += (int)p->n * r->smoothing.indicesPerTriangle / 3;
+        } else {
+            p->source = HLE_SOURCE_FRAME;
+            p->first = d->first; p->n = d->n;
+            r->stats.triangles += (int)(d->n / 3);
+        }
         p->blend = s.blend; p->zcmp = s.zcmp; p->zupd = s.zupd; p->alphaToCoverage = s.alphaToCoverage;
         memcpy(r->ustage + (size_t)np * r->ubo_stride, &s.u, sizeof s.u);
         np++;
         r->stats.drawsSubmitted++;
-        r->stats.triangles += (int)(d->n / 3);
         r->stats.uberDraws++;   /* every draw uses the uber combiner in this port */
     }
 
@@ -382,6 +723,11 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     glEnable(GL_DEPTH_CLAMP);             /* Metal setDepthClipMode(.clamp): F3DEX2.NoN, the RDP clamps z */
     glEnable(GL_DEPTH_TEST);              /* always on: GL skips depth writes when the test is off */
     glEnable(GL_SCISSOR_TEST);
+    if (r->smoothLen && r->smoothVao) {
+        smooth_indices(r, smoothMost);
+        glBindBuffer(GL_ARRAY_BUFFER, r->smoothVbo);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)r->smoothLen, r->smoothVerts, GL_STREAM_DRAW);
+    }
     glUseProgram(r->prog);
     if (r->loc_xform >= 0) glUniform4f(r->loc_xform, squeeze, 0, 0, 0);
     glBindVertexArray(r->vao);
@@ -393,6 +739,8 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     if (np) glBufferSubData(GL_UNIFORM_BUFFER, 0, (GLsizeiptr)((size_t)np * r->ubo_stride), r->ustage);
 
     int curBlend = -1, curZc = -1, curZu = -1, curA2c = 0;
+    int curSource = HLE_SOURCE_FRAME;
+    const HleModelPrimitive *curPrimitive = NULL;
     GLuint curTex[8] = { 0 }, curSamp[8] = { 0 };
     int texValid = 0;
     for (int j = 0; j < np; j++) {
@@ -415,7 +763,34 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         }
         texValid = 1;
         hle_glBindBufferRange(GL_UNIFORM_BUFFER, 0, r->ubo, (GLintptr)((size_t)j * r->ubo_stride), (GLsizeiptr)sizeof(HleDrawU));
-        glDrawArrays(GL_TRIANGLES, (GLint)p->first, (GLsizei)p->n);
+        if (p->source != curSource) {
+            if (p->source == HLE_SOURCE_MODEL) glUseProgram(r->glbProg);
+            else if (curSource == HLE_SOURCE_MODEL) glUseProgram(r->prog);
+            if (p->source == HLE_SOURCE_FRAME) { glBindVertexArray(r->vao); glBindBuffer(GL_ARRAY_BUFFER, r->vbo); }
+            else if (p->source == HLE_SOURCE_SMOOTH) { glBindVertexArray(r->smoothVao); glBindBuffer(GL_ARRAY_BUFFER, r->smoothVbo); }
+            curSource = p->source;
+            curPrimitive = NULL;
+        }
+        if (p->source == HLE_SOURCE_FRAME) {
+            glDrawArrays(GL_TRIANGLES, (GLint)p->first, (GLsizei)p->n);
+        } else if (p->source == HLE_SOURCE_SMOOTH) {
+            /* (no base vertex in WebGL 2 / GLES 3.0: the attributes start at the draw's first vertex instead) */
+            frame_attributes((size_t)p->first * HLE_VERTEX_STRIDE);
+            glDrawElements(GL_TRIANGLES, (GLsizei)(p->n * (uint32_t)r->smoothing.indicesPerTriangle), GL_UNSIGNED_INT, (const void *)0);
+        } else {
+            const HleGlbU *g = &r->glbU[p->glb];
+            const HleModelPrimitive *mp = p->primitive;
+            glUniformMatrix4fv(r->loc_glb_mvpf, 1, GL_FALSE, g->mvpf);
+            glUniformMatrix4fv(r->loc_glb_mv, 1, GL_FALSE, g->mv);
+            glUniform4fv(r->loc_glb_factor, 1, g->factor);
+            glUniform4fv(r->loc_glb_lightCol, 3, &g->lightCol[0][0]);
+            glUniform4fv(r->loc_glb_lightDir, 3, &g->lightDir[0][0]);
+            glUniform4iv(r->loc_glb_flags, 1, g->flags);
+            glUniform4fv(r->loc_glb_fog, 1, g->fog);
+            if (mp != curPrimitive) { glBindVertexArray(mp->vao); curPrimitive = mp; }
+            if (mp->ibo) glDrawElements(GL_TRIANGLES, (GLsizei)mp->indexCount, GL_UNSIGNED_INT, (const void *)0);
+            else glDrawArrays(GL_TRIANGLES, 0, (GLsizei)mp->vertexCount);
+        }
     }
 
     /* restore: depth test / blend / scissor / depth clamp off, depth writes on

@@ -12,6 +12,7 @@ static uint8_t  u8(const uint8_t *b, size_t o) { return b[o]; }
 static uint16_t u16(const uint8_t *b, size_t o) { return (uint16_t)(b[o] | b[o + 1] << 8); }
 static uint32_t u32(const uint8_t *b, size_t o) { return (uint32_t)u16(b, o) | (uint32_t)u16(b, o + 2) << 16; }
 static int32_t  s32(const uint8_t *b, size_t o) { return (int32_t)u32(b, o); }
+static int16_t  s16(const uint8_t *b, size_t o) { return (int16_t)u16(b, o); }
 static float    f32(const uint8_t *b, size_t o) { uint32_t v = u32(b, o); float f; memcpy(&f, &v, 4); return f; }
 
 enum { HDR = 96, DRW = 336, TEX = 48, OBJ = 96, CALL = 288 };
@@ -44,9 +45,18 @@ HleFrame *hle_frame_parse(uint8_t *b, size_t len)
     f->nverts = (int)nv; f->ndraws = (int)nd; f->ntex = (int)nt; f->nobjs = (int)no; f->ncalls = (int)nc;
     f->verts = b + oV;
 
-    f->draws = calloc(nd ? nd : 1, sizeof *f->draws);
-    f->tex = calloc(nt ? nt : 1, sizeof *f->tex);
-    if (!f->draws || !f->tex) goto bad;
+    /* the parsed arrays in one block (the host's memory is the web build's view zone: one block per frame, not four, keeps its free
+     * space in large pieces) */
+#define ALIGN16(n) (((n) + 15) & ~(size_t)15)
+    size_t drawBytes = ALIGN16(sizeof *f->draws * (nd ? nd : 1)), texBytes = ALIGN16(sizeof *f->tex * (nt ? nt : 1));
+    size_t objBytes = ALIGN16(sizeof *f->objects * (no ? no : 1)), callBytes = sizeof *f->calls * (nc ? nc : 1);
+#undef ALIGN16
+    uint8_t *arrays = calloc(1, drawBytes + texBytes + objBytes + callBytes);
+    if (!arrays) goto bad;
+    f->draws = (HleDraw *)arrays;                                              /* each array at a 16-byte boundary */
+    f->tex = (HleTexInfo *)(arrays + drawBytes);
+    f->objects = (HleObject *)(arrays + drawBytes + texBytes);
+    f->calls = (HleCall *)(arrays + drawBytes + texBytes + objBytes);
     for (uint32_t i = 0; i < nd; i++) {
         size_t p = (size_t)oD + (size_t)i * DRW;
         HleDraw *d = &f->draws[i];
@@ -93,10 +103,36 @@ HleFrame *hle_frame_parse(uint8_t *b, size_t len)
         t->uses = u32(b, p + 32);
         t->pixelOffset = u32(b, p + 36); t->pixelBytes = u32(b, p + 40);
     }
+    for (uint32_t i = 0; i < no; i++) {
+        size_t p = (size_t)oO + (size_t)i * OBJ;
+        HleObject *o = &f->objects[i];
+        memcpy(o->name, b + p, 16);   /* NUL-terminated within 16 bytes, or 16 characters (name[16] stays 0) */
+        o->entry = u32(b, p + 16);
+        o->draws = (int)u32(b, p + 20);
+        o->source = u8(b, p + 24);
+    }
+    for (uint32_t i = 0; i < nc; i++) {
+        size_t p = (size_t)oC + (size_t)i * CALL;
+        HleCall *c = &f->calls[i];
+        c->objectIndex = s32(b, p); c->lod = s32(b, p + 4); c->stream = u32(b, p + 8);
+        c->firstDraw = (int)u32(b, p + 16); c->drawCount = (int)u32(b, p + 20);
+        for (int k = 0; k < 16; k++) { c->mv[k] = f32(b, p + 24 + 4 * (size_t)k); c->proj[k] = f32(b, p + 88 + 4 * (size_t)k); }
+        for (int k = 0; k < 4; k++) { c->vpScale[k] = s16(b, p + 152 + 2 * (size_t)k); c->vpTrans[k] = s16(b, p + 160 + 2 * (size_t)k); }
+        c->fogMul = f32(b, p + 168); c->fogOfs = f32(b, p + 172);
+        c->geom = u32(b, p + 176);
+        c->nlights = u8(b, p + 180);
+        for (int l = 0; l < 3; l++)
+            for (int k = 0; k < 3; k++) {
+                c->lightCol[l][k] = f32(b, p + 184 + 12 * (size_t)l + 4 * (size_t)k);
+                c->lightDir[l][k] = f32(b, p + 220 + 12 * (size_t)l + 4 * (size_t)k);
+            }
+        c->paintColor[0] = u16(b, p + 182); c->paintColor[1] = u16(b, p + 280); c->paintColor[2] = u16(b, p + 282);
+        /* a call whose draws lie outside the draw list is kept, with no draws (the renderer reads draws[firstDraw ..]) */
+        if (c->firstDraw < 0 || c->drawCount < 0 || (int64_t)c->firstDraw + c->drawCount > (int64_t)nd) { c->firstDraw = 0; c->drawCount = 0; }
+    }
     return f;
 bad:
-    free(f->draws);
-    free(f->tex);
+    free(f->draws);   /* the block of every parsed array */
     gcb_hle_free(f->blob);
     free(f);
     return NULL;
@@ -107,8 +143,7 @@ void hle_frame_retain(HleFrame *f) { if (f) f->refs++; }
 void hle_frame_release(HleFrame *f)
 {
     if (!f || --f->refs > 0) return;
-    free(f->draws);
-    free(f->tex);
+    free(f->draws);   /* the block of every parsed array */
     gcb_hle_free(f->blob);
     free(f);
 }

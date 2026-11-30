@@ -128,19 +128,24 @@ static void parse_shots(void)
 
 static void capture(const char *path, int w, int h, int frame, long field)
 {
-    unsigned char *px = (unsigned char *)malloc((size_t)w * h * 4), *flip = (unsigned char *)malloc((size_t)w * h * 4);
-    if (!px || !flip) { free(px); free(flip); return; }
+    /* flipped in place, a row at a time: the view zone holds the image once besides what png_write needs */
+    size_t row = (size_t)w * 4;
+    unsigned char *px = (unsigned char *)malloc(row * (size_t)h), *line = (unsigned char *)malloc(row);
+    if (!px || !line) { free(px); free(line); return; }
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
-    for (int y = 0; y < h; y++) memcpy(flip + (size_t)y * w * 4, px + (size_t)(h - 1 - y) * w * 4, (size_t)w * 4);
-    for (size_t i = 3; i < (size_t)w * h * 4; i += 4) flip[i] = 255;
-    if (png_write(path, w, h, flip) == 0) {
+    for (int y = 0; y < h / 2; y++) {
+        unsigned char *a = px + (size_t)y * row, *b = px + (size_t)(h - 1 - y) * row;
+        memcpy(line, a, row); memcpy(a, b, row); memcpy(b, line, row);
+    }
+    for (size_t i = 3; i < row * (size_t)h; i += 4) px[i] = 255;
+    if (png_write(path, w, h, px) == 0) {
         fprintf(stderr, "[shot] %s frame %d game field %ld\n", path, frame, field);
         EM_ASM({ if (Module.webShot) Module.webShot(UTF8ToString($0), $1, $2); }, path, frame, (int)field);
     } else {
         fprintf(stderr, "[shot] FAILED %s\n", path);
     }
-    free(px); free(flip);
+    free(px); free(line);
 }
 
 /* ------------------------------------------------------------------ the heap's zones (game/native/program_heap.h)

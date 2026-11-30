@@ -222,6 +222,9 @@ HleView *hle_create(void)
     HleView *h = calloc(1, sizeof *h);
     if (!h) return NULL;
     if (hle_renderer_init(&h->rhle, res_dir(), remaster_pack_dir()) != 0) { hle_renderer_free(&h->rhle); free(h); return NULL; }
+    h->rhle.paintIndex = gcb_paint_index;   /* a call's paint colours -> the N64 paint indices (reads the paint table only) */
+    if (remaster_pack_dir())
+        fprintf(stderr, "[pack] %s: %d models\n", remaster_pack_dir(), h->rhle.models.packCount);
     const char *e = getenv("RUSH_HLE_INTERP");
     h->interpEnabled = !(e && strcmp(e, "0") == 0);
     e = getenv("RUSH_HLE_TRACE");
