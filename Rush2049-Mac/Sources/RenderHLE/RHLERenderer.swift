@@ -329,15 +329,16 @@ public final class RHLERenderer {
         var subst: [Int: RHLEModel] = [:]       // call index -> model
         if config.substituteModels && !models.isEmpty {
             // a car's SHEEN shell is drawn right after its body with the sheen's own palette: it takes the paint of that body call
-            typealias Paint = (primary: Int?, trim: (second: Int, third: Int)?)
+            typealias Paint = (primary: Int?, trim: (second: Int, third: Int)?, colors: (UInt16, UInt16, UInt16)?)
             var bodyPaint: [Substring: Paint] = [:]   // "CAR<n>" -> the paint of its last FRAME1 call
             for (ci, c) in frame.calls.enumerated() where c.objectIndex >= 0 && c.objectIndex < frame.objects.count {
                 let name = frame.objects[c.objectIndex].name
-                var paint: Paint = (paintIndex?(c.paintColor), nil)
+                var paint: Paint = (paintIndex?(c.paintColor), nil, nil)
                 if let k2 = paintIndex?(c.paintColor2), let k3 = paintIndex?(c.paintColor3) { paint.trim = (k2, k3) }
+                if name.hasPrefix("CAR") { paint.colors = (c.paintColor, c.paintColor2, c.paintColor3) }
                 if name.hasPrefix("CAR"), let r = name.range(of: "FRAME1") { bodyPaint[name[..<r.lowerBound]] = paint }
-                else if name.hasPrefix("CAR"), name.hasSuffix("SHEEN") { paint = bodyPaint[name.dropLast(5)] ?? (nil, nil) }
-                if let m = models.model(name: name, lod: c.lod, paint: paint.primary, trim: paint.trim) { subst[ci] = m }
+                else if name.hasPrefix("CAR"), name.hasSuffix("SHEEN") { paint = bodyPaint[name.dropLast(5)] ?? (nil, nil, nil) }
+                if let m = models.model(name: name, lod: c.lod, paint: paint.primary, trim: paint.trim, colors: paint.colors) { subst[ci] = m }
             }
         }
         if traceModels {   // RUSH_HLE_TRACE=models: which car objects the frame calls and how many calls have a substitute
