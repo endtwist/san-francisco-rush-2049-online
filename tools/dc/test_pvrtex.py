@@ -199,7 +199,7 @@ def disc_checks(root):
           % (matched, total, '' if not mismatched else ' (differ: %s)' % ', '.join(mismatched[:5])))
 
     def find(set_name, texture):
-        """The texture from the newest disc that has the set (the one sources.py uses)."""
+        """The texture from the newest disc that has the set: the Aug 2000 v1.000, else the Aug 1 2000 prototype."""
         for date in ('20000807', '20000630'):
             entry = by_set.get((date, set_name), {}).get(texture)
             if entry:
