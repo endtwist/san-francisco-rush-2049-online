@@ -2,7 +2,10 @@
 """Synthetic checks of the texture matcher and the pack selection (no disc data needed):
 every orientation round-trips, a key is found as a whole source at a non-integer and non-uniform
 scale and as a sub-rectangle at a non-integer scale, the replacement crop reproduces the key, the
-search is deterministic, the highest-resolution accepted source wins, and an N64 cut-out keeps its alpha."""
+search is deterministic, the highest-resolution accepted source wins, and an N64 cut-out keeps its alpha.
+Structure search: a recoloured key (other palette, channels mixed) is found by luminance at another scale per
+axis and with a crop that wraps past the source edge, its replacement takes the N64 colours, and a smooth
+gradient key is not searched."""
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -69,6 +72,32 @@ cands = [dict(cc=0.99, mae=3, source='arcade/T/a', orient='id', x=0, y=0, cw=64,
 s = texpack.choose('K', cands)
 check(s['source'] == 'dc/T/b', 'choose: the 128x128 accepted match over the better 64x64 one; the 512x512 below threshold is not used')
 check(texpack.choose('K', cands, ('arcade',))['source'] == 'arcade/T/a', 'choose: per origin')
+
+# structure search: the key is a recoloured (channels mixed and shifted), 4x across / 2x along downscale of a crop
+# that runs off the right edge of a repeating source and continues at its left
+src3 = art(128, 64)
+wide = np.concatenate([src3, src3], 1)
+win3 = wide[8:8 + 32, 112:112 + 64]                     # 64 wide from x=112: wraps at x=128
+small = down(win3, 16, 16)
+mix = np.array([[0.2, 0.5, 0.6], [0.6, 0.3, 0.2], [0.2, 0.2, 0.1]], np.float32)
+key3 = small.copy(); key3[..., :3] = np.clip(small[..., :3].astype(np.float32) @ mix + 20, 0, 255).astype(np.uint8)
+t3 = matcher.Target('K3', key3)
+plain = matcher.match_target(t3, [matcher.Source('dc/T/010_C.png', src3)])
+check(not any(texpack.accepted(c) for c in plain), 'recoloured key: the colour search does not accept it')
+cs = matcher.match_structure(t3, [matcher.StructureSource('dc/T/010_C.png', src3)], keep=1)
+c3 = cs[0] if cs else None
+ok = c3 is not None and (c3['sx'], c3['sy']) == (4.0, 2.0) and abs(c3['x'] - 112) <= 4 and abs(c3['y'] - 8) <= 2 and texpack.accepted_structure(c3)
+check(ok, 'structure search: 4x / 2x, wrapping crop: %r' % ((c3 and (c3['sx'], c3['sy'], c3['x'], c3['y'], c3['cc'], c3['fit_mae'])),))
+if c3:
+    rep3 = matcher.extract(src3, c3)
+    back3 = down(rep3, 16, 16)
+    err3 = np.abs(back3[..., :3].astype(int) - key3[..., :3].astype(int)).mean()
+    check(rep3.shape[:2] == (32, 64) and err3 < 8, 'structure replacement (%dx%d) is in the N64 colours (mean error %.1f)' % (rep3.shape[1], rep3.shape[0], err3))
+    check(matcher.match_structure(t3, [matcher.StructureSource('dc/T/010_C.png', src3)], keep=1) == cs, 'structure search is deterministic')
+yy, xx = np.mgrid[0:16, 0:32]
+grad = np.dstack([xx * 7, yy * 9, xx * 3 + yy * 4, np.full((16, 32), 255)]).astype(np.uint8)
+check(matcher.match_structure(matcher.Target('G', grad), [matcher.StructureSource('dc/T/011_D.png', art(64, 64))]) == [],
+      'structure search: a smooth gradient key is not searched')
 
 # alpha: an opaque source keeps the N64 cut-out
 import tempfile
