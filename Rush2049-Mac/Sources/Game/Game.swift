@@ -40,6 +40,10 @@ class Game {
     let env = ProcessInfo.processInfo.environment
     var tickAccum: Double = 0
     var lastTick: CFTimeInterval = 0
+    /// When the refresh being drawn reaches the screen (the display link's target timestamp; nil: the callback's own time)
+    var refreshTime: CFTimeInterval?
+    /// VI fields granted at the last display refresh (RUSH_PERF_LOG)
+    private(set) var fieldsThisFrame = 0
     lazy var fixedStep: Bool = env["RUSH_FIXEDSTEP"] == "1" || env["RUSH_SHOT"] != nil || env["RUSH_AUTOPILOT"] == "1"
 
     /// RUSH_VENUE=<venue key (track1..6, battle1..8, stunt1..4, obstacle1) or index> [RUSH_CAR=<0..12>]: developer quick start
@@ -73,7 +77,7 @@ class Game {
         state = .boot
         renderer.active = true
         renderer.syncBuild = fixedStep
-        lastTick = CACurrentMediaTime()
+        lastTick = refreshTime ?? CACurrentMediaTime()
         if quickStart {
             let v = allVenues[selectedVenue]
             // RUSH_DEV_CARS=<n> (dev, frame-time checks): a seat match of n cars (gcb_set_seat_match: one human, the rest drones)
@@ -127,12 +131,15 @@ class Game {
         }
         var ticks = 1
         if !fixedStep {
-            let now = CACurrentMediaTime()
-            tickAccum += min(now - lastTick, 0.25)
+            // fields owed by wall time, rounded: the display callback lands a few ms early or late around each refresh, and truncating
+            // turned that jitter into refreshes with no field and the next with two (the accumulator may run half a field ahead)
+            let now = refreshTime ?? CACurrentMediaTime()
+            tickAccum += min(max(now - lastTick, 0), 0.25)
             lastTick = now
-            ticks = Int(tickAccum * 60)
+            ticks = max(0, Int((tickAccum * 60).rounded()))
             tickAccum -= Double(ticks) / 60
         }
+        fieldsThisFrame = ticks
         for _ in 0..<ticks {
             var pad = PadInput.shared.poll(keys: held, racing: gameIsRacing())
             var bi = GcbBootInfo(); gcb_boot_info(&bi)

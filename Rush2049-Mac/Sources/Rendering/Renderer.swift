@@ -94,7 +94,8 @@ final class HLEView {
     private var encodes = 0, blendedEncodes = 0
     private let perfLog = ProcessInfo.processInfo.environment["RUSH_PERF"] == "1"
     private var perfAcc: Double = 0, perfN = 0, perfLast: Double = 0, perfGapMax: Double = 0, perfT0: Double = 0
-    /// RUSH_PERF_LOG=<file> (dev): one line per frame, "encode_ms frame_gap_ms model_build_ms", for frame-time percentiles
+    /// RUSH_PERF_LOG=<file> (dev): one line per frame, "encode_ms frame_gap_ms model_build_ms update_ms drawable_wait_ms fields", for
+    /// frame-time percentiles (update: Game.update on the main thread; drawable wait: MTKView.currentDrawable; fields: VI fields granted)
     private let perfFrameLog: FileHandle? = ProcessInfo.processInfo.environment["RUSH_PERF_LOG"].flatMap { path in
         FileManager.default.createFile(atPath: path, contents: nil)
         return FileHandle(forWritingAtPath: path)
@@ -212,7 +213,7 @@ final class HLEView {
 
     /// Draw into the app's render pass (colour bgra8 + depth32F, drawable size).
     /// `presentTick`: gcb ticks + fraction at this display refresh (nil = no blend).
-    func encode(into enc: MTLRenderCommandEncoder, width: Int, height: Int, presentTick: Double? = nil) {
+    func encode(into enc: MTLRenderCommandEncoder, width: Int, height: Int, presentTick: Double? = nil, times: FrameTimes = FrameTimes()) {
         guard let f = frame else { return }
         rhle.config.aspect = Float(width) / Float(max(height, 1))   // widescreen: 3D widened, 2D 4:3 centred
         gcb_hle_set_aspect(rhle.config.aspect)                       // game/render host view (x clip) for the next build
@@ -244,7 +245,8 @@ final class HLEView {
             let now = CACurrentMediaTime()
             let gap = perfFrameLast > 0 ? xt0 - perfFrameLast : 0
             perfFrameLast = xt0
-            log.write(Data(String(format: "%.3f %.3f %.3f\n", (now - xt0) * 1000, gap * 1000, rhle.models.takeBuildTime() * 1000).utf8))
+            log.write(Data(String(format: "%.3f %.3f %.3f %.3f %.3f %d\n", (now - xt0) * 1000, gap * 1000, rhle.models.takeBuildTime() * 1000,
+                                  times.updateMs, times.drawableWaitMs, times.fields).utf8))
         }
         if perfLog {   // RUSH_PERF=1: CPU time of the frame encode + audio underruns (dev)
             perfAcc += CACurrentMediaTime() - xt0; perfN += 1
@@ -269,7 +271,25 @@ final class HLEView {
 }
 
 
+/// Where a display refresh's main-thread time went (RUSH_PERF_LOG columns 4-6).
+struct FrameTimes {
+    var updateMs = 0.0
+    var drawableWaitMs = 0.0
+    var fields = 0
+}
+
 class Renderer {
+    var frameTimes = FrameTimes()
+    /// RUSH_PRESENT_LOG=<file> (dev): when each drawable reached the screen (MTLDrawable.presentedTime, seconds; 0 = not shown), one
+    /// line per refresh, written at exit (the on-glass cadence; RUSH_PERF_LOG's gaps are the main thread's)
+    private let presentLogPath = ProcessInfo.processInfo.environment["RUSH_PRESENT_LOG"]
+    private var presentTimes: [Double] = []
+    private let presentLock = NSLock()
+    func writePresentLog() {
+        guard let path = presentLogPath else { return }
+        presentLock.lock(); let t = presentTimes; presentLock.unlock()
+        try? t.map { String(format: "%.6f", $0) }.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    }
     let device: MTLDevice
     let commandQueue: MTLCommandQueue
 
@@ -304,7 +324,10 @@ class Renderer {
 
     func render(_ view: MTKView) {
         frameNo += 1
-        guard let drawable = view.currentDrawable, let commandBuffer = commandQueue.makeCommandBuffer(),
+        let waitStart = CACurrentMediaTime()
+        let drawableNow = view.currentDrawable
+        frameTimes.drawableWaitMs = (CACurrentMediaTime() - waitStart) * 1000
+        guard let drawable = drawableNow, let commandBuffer = commandQueue.makeCommandBuffer(),
               let rpd = view.currentRenderPassDescriptor else { return }
         view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         rpd.colorAttachments[0].clearColor = view.clearColor
@@ -314,10 +337,16 @@ class Renderer {
         }
         guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: rpd) else { return }
         if active {
-            hle?.encode(into: enc, width: Int(view.drawableSize.width), height: Int(view.drawableSize.height), presentTick: presentTick)
+            hle?.encode(into: enc, width: Int(view.drawableSize.width), height: Int(view.drawableSize.height), presentTick: presentTick, times: frameTimes)
         }
         // (menus: the overlay draws the ROM front end over a clear frame)
         enc.endEncoding()
+        if presentLogPath != nil {
+            drawable.addPresentedHandler { [weak self] d in
+                guard let self = self else { return }
+                self.presentLock.lock(); self.presentTimes.append(d.presentedTime); self.presentLock.unlock()
+            }
+        }
         commandBuffer.present(drawable)
         commandBuffer.commit()
         if Screenshotter.shared.pending != nil, let ov = Screenshotter.shared.overlay {

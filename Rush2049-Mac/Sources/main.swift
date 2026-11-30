@@ -43,6 +43,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // display rate = the screen's (ProMotion 120 Hz): ticks are scheduled by wall time
         // (Game.update, 60 Hz sim) and the game frames are drawn blended (HLEView draw-time interpolation)
         mtkView.preferredFramesPerSecond = max(60, screen.maximumFramesPerSecond)
+        // macOS 14+: the view is drawn from a display link of its own, whose target timestamp (when this refresh reaches the screen)
+        // is the game's clock (Game.refreshTime): the fields granted follow the refreshes one for one. The main thread's callback time
+        // wanders by a few ms around each refresh, and a field count from it gave some refreshes no field and the next two.
+        if #available(macOS 14.0, *) {
+            mtkView.isPaused = true
+            mtkView.enableSetNeedsDisplay = false
+            let link = mtkView.displayLink(target: self, selector: #selector(refresh(_:)))
+            let fps = Float(max(60, screen.maximumFramesPerSecond))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: fps, preferred: fps)
+            link.add(to: .main, forMode: .common)
+        }
         Screenshotter.shared.view = mtkView
         
         window.contentView = mtkView
@@ -63,6 +74,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         window.orderFront(nil)
         window.makeKey()
         NSApp.activate(ignoringOtherApps: true)
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        if AppSettings.fullScreen { window.toggleFullScreen(nil) }
         
         // Audio: decompiled MusyX engine (driven per tick by gcb) -> gamecore
         // high-level mixer -> CoreAudio (references/audio-musyx.md,  P5).
@@ -100,14 +113,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ aNotification: Notification) {
         AudioOutput.shared.saveRecording()
+        game.renderer.writePresentLog()
         game.quit()
     }
 }
 
 extension AppDelegate: MTKViewDelegate {
+    @available(macOS 14.0, *)
+    @objc func refresh(_ link: CADisplayLink) {
+        game.refreshTime = link.targetTimestamp
+        mtkView.draw()
+    }
+
     func draw(in view: MTKView) {
+        let t0 = CACurrentMediaTime()
         game.update()                       // reads held keys + key-down edges since the last frame
         input.update()                      // then clear the edges
+        game.renderer.frameTimes.updateMs = (CACurrentMediaTime() - t0) * 1000
+        game.renderer.frameTimes.fields = game.fieldsThisFrame
         game.renderer.render(view)
     }
     

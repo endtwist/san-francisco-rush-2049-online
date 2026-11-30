@@ -47,4 +47,8 @@ enum AppSettings {
         return url
     }
 
+    /// "Full screen": the window starts in full screen (Cmd-Ctrl-F toggles it at any time). In a window the system's compositor
+    /// drops a refresh now and then (measured: a window that only clears missed 17 refreshes a minute on a 60 Hz display, the game
+    /// as many; in full screen 0-2). RUSH_FULLSCREEN=1, or the user default FullScreen.
+    static var fullScreen: Bool { flag(env: "RUSH_FULLSCREEN", key: "FullScreen") }
 }
