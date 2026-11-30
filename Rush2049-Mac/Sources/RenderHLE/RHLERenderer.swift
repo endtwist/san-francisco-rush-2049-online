@@ -317,7 +317,9 @@ public final class RHLERenderer {
     public func encode(_ frame: RHLEFrame, into enc: MTLRenderCommandEncoder, width: Int, height: Int, onlyDraw: Int? = nil,
                        vertices: Data? = nil) {
         textures.beginFrame()
-        let vdata = (vertices?.count == frame.vertexData.count) ? vertices! : frame.vertexData
+        var vdata = (vertices?.count == frame.vertexData.count) ? vertices! : frame.vertexData
+        // glyphs of font pages with glyph cells drawn from their cells (RHLEGlyphCells.swift)
+        if let fitted = RHLEGlyphCells.fitted(frame, vertices: vdata, page: { self.textures.glyphPage($0) }) { vdata = fitted }
         guard let vbuf = vertexBuffer(vdata) else { return }
         enc.setVertexBuffer(vbuf, offset: 0, index: 0)
         enc.setCullMode(.none)    // face culling was done by the interpreter (ucode semantics)
@@ -396,6 +398,11 @@ public final class RHLERenderer {
                     // sample in the ORIGINAL texel space even when substituted
                     let info = frame.textures[d.tex[k]]
                     tsize = SIMD4(Float(info.w), Float(info.h), s.linear ? 1 : 0, 1)
+                    // a page with glyph cells: the page layout at the top, the cells below it
+                    if e.substituted, let glyphs = textures.glyphPage(info.key) {
+                        let (w, h) = glyphs.sampleSize(width: e.texture.width, height: e.texture.height)
+                        tsize.x = w; tsize.y = h
+                    }
                     modeS = info.modeS; modeT = info.modeT
                 }
                 tiles[k] = tile; tsizes[k] = tsize

@@ -59,7 +59,7 @@
     })).catch(() => null);
   }
   function storeTexturePack(fileList) {
-    // keep <anything>/textures/<KEY>.png and <anything>/textures/aliases.json
+    // keep <anything>/textures/<KEY>.png, <anything>/textures/aliases.json and glyph_boxes.json
     const picked = [];
     for (const f of fileList) {
       const m = /(?:^|\/)textures\/([^/]+\.(?:png|json))$/i.exec(f.webkitRelativePath || f.name);

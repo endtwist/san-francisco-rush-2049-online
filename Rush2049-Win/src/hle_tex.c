@@ -8,6 +8,7 @@
  *   2. <resources>/textures/<KEY>.png          (any resolution: hi-res packs)
  *   3. <resources>/textures/aliases.json       {"KEY": "OTHERKEY" | "file.png"}
  *   4. the texels the interpreter decoded from TMEM for this frame
+ * A folder's textures/glyph_boxes.json lists the glyph cells of its font pages (hle_glyph.c).
  * A replacement is sampled in the ORIGINAL texel space (the shader divides by
  * the decoded (w, h) of the key). Replacements larger than the original get a
  * GL mip chain (glGenerateMipmap) so minification does not alias. Main thread
@@ -61,6 +62,7 @@ static void folder_free(HleTexFolder *f)
     free(f->available);
     for (int i = 0; i < f->naliases; i++) free(f->aliases[i].file);
     free(f->aliases);
+    hle_glyph_pages_free(f->glyph_pages, f->nglyph_pages);
     free(f->root);
     memset(f, 0, sizeof *f);
 }
@@ -121,6 +123,12 @@ static void folder_index(HleTexFolder *f, const char *root)
         json_free(j);
         free(txt);
     }
+    snprintf(path, sizeof path, "%s/glyph_boxes.json", dir);
+    txt = read_file(path, &len);
+    if (txt) {
+        f->nglyph_pages = hle_glyph_pages_parse((const char *)txt, &f->glyph_pages);
+        free(txt);
+    }
 }
 
 /* The path of the file replacing `key` in folder f (directly or by alias), or NULL. */
@@ -139,6 +147,21 @@ static const char *folder_file(const HleTexFolder *f, uint64_t key, char *path, 
     if (!file) return NULL;
     snprintf(path, size, "%s/textures/%s", f->root, file);
     return path;
+}
+
+/* Whether folder f replaces `key` (directly or by alias). */
+static int folder_has(const HleTexFolder *f, uint64_t key)
+{
+    if (!f->root) return 0;
+    if (f->navailable && bsearch(&key, f->available, (size_t)f->navailable, sizeof *f->available, cmp_u64)) return 1;
+    return f->naliases && bsearch(&key, f->aliases, (size_t)f->naliases, sizeof *f->aliases, cmp_alias);
+}
+
+const HleGlyphPage *hle_tex_glyph_page(const HleTexCache *c, uint64_t key)
+{
+    if (folder_has(&c->pack, key)) return hle_glyph_page_find(c->pack.glyph_pages, c->pack.nglyph_pages, key);
+    if (folder_has(&c->resources, key)) return hle_glyph_page_find(c->resources.glyph_pages, c->resources.nglyph_pages, key);
+    return NULL;
 }
 
 void hle_tex_init(HleTexCache *c, const char *resources, const char *texture_pack)
@@ -288,7 +311,7 @@ const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f)
             int big = w > info->w || h > info->h;
             e.tex = upload(w, h, img, big);
             if (e.tex) {
-                e.substituted = 1; e.mipmapped = big;
+                e.substituted = 1; e.mipmapped = big; e.w = w; e.h = h;
                 c->stats.substituted++;
                 c->stats.substitutedBytes += (long long)w * h * 4;
             }
@@ -301,6 +324,7 @@ const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f)
         const uint8_t *px = hle_frame_pixels(f, i, &nb);
         if (px && nb >= (uint32_t)info->w * (uint32_t)info->h * 4u) {
             e.tex = upload(info->w, info->h, px, 0);
+            e.w = info->w; e.h = info->h;
         }
     }
     if (!e.tex) return NULL;

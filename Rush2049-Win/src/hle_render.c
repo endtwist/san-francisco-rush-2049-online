@@ -72,6 +72,7 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
 void hle_renderer_free(HleRenderer *r)
 {
     hle_tex_free(&r->textures);
+    free(r->glyph_verts);
     for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) for (int c = 0; c < 2; c++) for (int d = 0; d < 2; d++)
         if (r->samplers[a][b][c][d]) glDeleteSamplers(1, &r->samplers[a][b][c][d]);
     if (r->dummy) glDeleteTextures(1, &r->dummy);
@@ -240,6 +241,9 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     hle_tex_begin_frame(&r->textures);
     const uint8_t *vdata = verts ? verts : f->verts;
     size_t vbytes = (size_t)f->nverts * HLE_VERTEX_STRIDE;
+    /* glyphs of font pages with glyph cells drawn from their cells (hle_glyph.c) */
+    const uint8_t *fitted = hle_glyph_fit(f, vdata, &r->textures, &r->glyph_verts, &r->glyph_verts_cap);
+    if (fitted) vdata = fitted;
 
     float fbW = (float)f->fbW, fbH = (float)f->fbH;
     float sx = (float)width / fbW, sy = (float)height / fbH;
@@ -301,6 +305,9 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
                 /* sample in the ORIGINAL texel space even when substituted */
                 const HleTexInfo *info = &f->tex[d->tex[k]];
                 tsize[0] = (float)info->w; tsize[1] = (float)info->h; tsize[2] = s.linear ? 1.0f : 0.0f; tsize[3] = 1;
+                /* a page with glyph cells: the page layout at the top, the cells below it */
+                const HleGlyphPage *glyphs = e->substituted ? hle_tex_glyph_page(&r->textures, info->key) : NULL;
+                if (glyphs) { tsize[0] = (float)e->w / glyphs->scale; tsize[1] = (float)e->h / glyphs->scale; }
                 modeS = info->modeS; modeT = info->modeT;
             }
             memcpy(s.u.tile[k], tile, sizeof tile);
