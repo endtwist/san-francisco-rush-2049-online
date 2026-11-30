@@ -67,7 +67,7 @@ public struct RHLEConfig {
     /// Validation: false forces the uber combiner for every draw.
     public var useGenerated = true
     /// High quality (NOT the N64's look; off = today's output exactly): every texture with a mip chain (RHLETextureCache.highQuality),
-    /// trilinear + 16x anisotropic filtering on 3D surfaces, replacement mip keys sampled from their own level of the shared chain,
+    /// trilinear + 16x anisotropic filtering on 3D surfaces, replacement mip keys sharing one chain, explicit pixel-centre gradients,
     /// and alpha-to-coverage for alpha-tested cut-outs when the target is multisampled (sampleCount > 1). The app pairs it with 4x MSAA.
     public var highQuality = false
     /// Host-only level-of-detail bias for GLB-substituted objects: a call the game drew at level n is drawn with the
@@ -225,11 +225,10 @@ public final class RHLERenderer {
     /// Address modes follow the references/display-lists-and-textures.md effective mode of the decoded image:
     /// a clamped axis was decoded at tile size (mask repeats inside baked in),
     /// a wrapped/mirrored axis at its 2^mask period.
-    /// High quality: `anisotropic` (16x) on mipmapped 3D surfaces; `minLevel` > 0 keeps the sample at or below mip
-    /// level `minLevel` (the N64 mip key of that level sampling a shared replacement chain).
-    func sampler(modeS: Int, modeT: Int, linear: Bool, mip: Bool = false, anisotropic: Bool = false, minLevel: Int = 0) -> MTLSamplerState? {
+    /// High quality: `anisotropic` (16x) on mipmapped 3D surfaces.
+    func sampler(modeS: Int, modeT: Int, linear: Bool, mip: Bool = false, anisotropic: Bool = false) -> MTLSamplerState? {
         func mode(_ m: Int) -> MTLSamplerAddressMode { m == 2 ? .clampToEdge : (m == 1 ? .mirrorRepeat : .repeat) }
-        let key = "\(modeS)\(modeT)\(linear)\(mip)" + (anisotropic || minLevel > 0 ? "a\(anisotropic ? 1 : 0)l\(minLevel)" : "")
+        let key = "\(modeS)\(modeT)\(linear)\(mip)" + (anisotropic ? "a" : "")
         if let s = samplers[key] { return s }
         let d = MTLSamplerDescriptor()
         d.sAddressMode = mode(modeS); d.tAddressMode = mode(modeT)
@@ -237,17 +236,10 @@ public final class RHLERenderer {
         d.magFilter = linear ? .linear : .nearest
         if mip { d.mipFilter = .linear }
         if mip && anisotropic { d.maxAnisotropy = RHLERenderer.maxAnisotropy }
-        if mip && minLevel > 0 { d.lodMinClamp = Float(minLevel) }
         d.normalizedCoordinates = true
         let s = device.makeSamplerState(descriptor: d)
         samplers[key] = s
         return s
-    }
-
-    /// The N64 mip level of a w x h tile in a chain whose level 0 is baseW x baseH (0...15).
-    static func mipLevel(baseW: Int, baseH: Int, w: Int, h: Int) -> Int {
-        let ratio = max(Float(baseW) / Float(max(1, w)), Float(baseH) / Float(max(1, h)))
-        return min(15, max(0, Int(log2(ratio).rounded())))
     }
 
     static func shiftFactor(_ sh: Int) -> Float {
@@ -345,6 +337,8 @@ public final class RHLERenderer {
             s.alphaToCoverage = true
             s.u.lod.z = 1
         }
+        // high quality: sample with the pixel-centre derivatives (RHLEShaders VOut.stCenter, rhle_texels)
+        if config.highQuality { s.u.lod.w = 1 }
         return s
     }
 
@@ -429,7 +423,6 @@ public final class RHLERenderer {
             var tiles = [SIMD4<Float>](repeating: .zero, count: 8), tsizes = [SIMD4<Float>](repeating: .zero, count: 8)
             let lodOn = cyc == 1 && (d.omH & 0x10000) != 0 && d.kind == 0
             let hq = config.highQuality
-            var tile0: (file: String, w: Int, h: Int)?   // high quality: tile 0's shared replacement file and N64 size
             for k in 0..<8 {
                 guard k < d.tiles.count else {
                     enc.setFragmentTexture(dummy, index: k)
@@ -443,14 +436,18 @@ public final class RHLERenderer {
                 var tsize = SIMD4<Float>(1, 1, s.linear ? 1 : 0, 0)
                 var tex: MTLTexture = dummy
                 var modeS = (t.cms & 2 != 0 || t.masks == 0) ? 2 : (t.cms & 1), modeT = (t.cmt & 2 != 0 || t.maskt == 0) ? 2 : (t.cmt & 1)
-                var mip = false, minLevel = 0
+                var mip = false
                 if k < d.tex.count, d.tex[k] >= 0, let e = textures.texture(d.tex[k], of: frame) {
                     tex = e.texture
                     // high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
                     // only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
                     // blended by the LOD fraction: a hardware chain inside each level averaged the road's alpha-0 texels into their
                     // neighbours, and its alpha test (ALPHA_CVG_SEL) let the black clear through as dark specks. A larger
-                    // replacement samples its own shared chain from the tile's level (minLevel below).
+                    // replacement is mipmapped in TEXLOD draws too: every N64 level's key resolves to the one shared image, the
+                    // sample (tc / tsize) is at the same place in it whichever tile, and its own chain picks the level from the
+                    // derivatives in the replacement's texel space. Holding tile k at chain level k (as the N64 level would be)
+                    // only blurred it: level k of a 4x replacement is still 4x that N64 level, and the hardware already goes there
+                    // when the surface is that far away.
                     mip = e.mipmapped && (!hq || e.upscaled || (d.kind == 0 && !lodOn))
                     stats.texturesBound += 1
                     if e.substituted { stats.texturesSubstituted += 1 }
@@ -458,22 +455,15 @@ public final class RHLERenderer {
                     let info = frame.textures[d.tex[k]]
                     tsize = SIMD4(Float(info.w), Float(info.h), s.linear ? 1 : 0, 1)
                     modeS = info.modeS; modeT = info.modeT
-                    // TEXLOD with N64 mip keys sharing one replacement: tile k is N64 level log2(tile 0 size / tile k size)
-                    if lodOn, e.upscaled, let f = e.sharedFile {
-                        if k == 0 { tile0 = (f, info.w, info.h) }
-                        else if let t0 = tile0, t0.file == f, info.w > 0, info.h > 0 {
-                            minLevel = RHLERenderer.mipLevel(baseW: t0.w, baseH: t0.h, w: info.w, h: info.h)
-                        }
-                    }
                 }
                 tiles[k] = tile; tsizes[k] = tsize
                 enc.setFragmentTexture(tex, index: k)
                 enc.setFragmentSamplerState(sampler(modeS: modeS, modeT: modeT, linear: s.linear || mip, mip: mip,
-                                                    anisotropic: hq && mip && d.kind == 0, minLevel: minLevel), index: k)
+                                                    anisotropic: hq && mip && d.kind == 0), index: k)
             }
             s.u.tile = (tiles[0], tiles[1], tiles[2], tiles[3], tiles[4], tiles[5], tiles[6], tiles[7])
             s.u.tsize = (tsizes[0], tsizes[1], tsizes[2], tsizes[3], tsizes[4], tsizes[5], tsizes[6], tsizes[7])
-            s.u.lod = SIMD4(lodOn ? 1 : 0, Int32(max(0, d.tiles.count - 1)), s.u.lod.z, 0)
+            s.u.lod = SIMD4(lodOn ? 1 : 0, Int32(max(0, d.tiles.count - 1)), s.u.lod.z, s.u.lod.w)
             guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false) else { continue }
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
@@ -539,7 +529,7 @@ public final class RHLERenderer {
             let tile = SIMD4<Float>(tw, th, 0.5 * lin, 0.5 * lin), tsize = SIMD4<Float>(tw, th, lin, 1)
             s.u.tile = (tile, tile, .zero, .zero, .zero, .zero, .zero, .zero)
             s.u.tsize = (tsize, tsize, .zero, .zero, .zero, .zero, .zero, .zero)
-            s.u.lod = SIMD4(0, 0, s.u.lod.z, 0)
+            s.u.lod = SIMD4(0, 0, s.u.lod.z, s.u.lod.w)
             let tex = p.texture ?? dummy
             for k in 0..<8 {
                 enc.setFragmentTexture(k < 2 ? tex : dummy, index: k)

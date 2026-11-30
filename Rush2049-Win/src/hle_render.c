@@ -123,16 +123,13 @@ void hle_renderer_free(HleRenderer *r)
 }
 
 /* Address modes follow the references/display-lists-and-textures.md effective mode of the decoded image.
- * High quality: anisotropic (up to 16x) on mipmapped 3D surfaces; min_level > 0 keeps the sample at or below mip min_level
- * (the N64 mip key of that level sampling a shared replacement chain). */
-static GLuint sampler(HleRenderer *r, int modeS, int modeT, int linear, int mip, int anisotropic, int min_level)
+ * High quality: anisotropic (up to 16x) on mipmapped 3D surfaces. */
+static GLuint sampler(HleRenderer *r, int modeS, int modeT, int linear, int mip, int anisotropic)
 {
     int s = modeS == 2 ? 2 : (modeS == 1 ? 1 : 0), t = modeT == 2 ? 2 : (modeT == 1 ? 1 : 0);
     linear = linear != 0; mip = mip != 0;
     anisotropic = anisotropic && mip && r->maxAnisotropy > 1.0f;
-    if (!mip || min_level < 0) min_level = 0;
-    if (min_level > 15) min_level = 15;
-    int key = s | t << 2 | linear << 4 | mip << 5 | anisotropic << 6 | min_level << 7;
+    int key = s | t << 2 | linear << 4 | mip << 5 | anisotropic << 6;
     GLuint *slot = &r->samplers[key];
     if (*slot) return *slot;
     static const GLint wrap[3] = { GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE };
@@ -145,17 +142,8 @@ static GLuint sampler(HleRenderer *r, int modeS, int modeT, int linear, int mip,
                                                        : (linear ? GL_LINEAR : GL_NEAREST));
     glSamplerParameteri(sm, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
     if (anisotropic) glSamplerParameterf(sm, GL_TEXTURE_MAX_ANISOTROPY_EXT, r->maxAnisotropy);
-    if (min_level) glSamplerParameterf(sm, GL_TEXTURE_MIN_LOD, (float)min_level);
     *slot = sm;
     return sm;
-}
-
-/* the N64 mip level of a w x h tile in a chain whose level 0 is base_w x base_h (0..15) */
-static int mip_level(int base_w, int base_h, int w, int h)
-{
-    float rw = (float)base_w / (float)(w > 0 ? w : 1), rh = (float)base_h / (float)(h > 0 ? h : 1);
-    int k = (int)lroundf(log2f(rw > rh ? rw : rh));
-    return k < 0 ? 0 : (k > 15 ? 15 : k);
 }
 
 static float shift_factor(int sh)
@@ -335,12 +323,11 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         int cyc = (int)((d->omH >> 20) & 3);
         int lodOn = cyc == 1 && (d->omH & 0x10000) != 0 && d->kind == 0;
         int hq = r->config.highQuality;
-        int tile0File = 0, tile0W = 0, tile0H = 0;   /* high quality: tile 0's shared replacement file and N64 size */
         HlePrepared *p = &r->prep[np];
         for (int k = 0; k < 8; k++) {
             if (k >= d->ntiles) {
                 p->tex[k] = r->dummy;
-                p->samp[k] = sampler(r, 2, 2, 0, 0, 0, 0);
+                p->samp[k] = sampler(r, 2, 2, 0, 0, 0);
                 memset(s.u.tile[k], 0, sizeof s.u.tile[k]);
                 memset(s.u.tsize[k], 0, sizeof s.u.tsize[k]);
                 continue;
@@ -352,14 +339,17 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
             GLuint tex = r->dummy;
             int modeS = ((t->cms & 2) != 0 || t->masks == 0) ? 2 : (t->cms & 1);
             int modeT = ((t->cmt & 2) != 0 || t->maskt == 0) ? 2 : (t->cmt & 1);
-            int mip = 0, minLevel = 0;
+            int mip = 0;
             const HleTexEntry *e = d->tex[k] >= 0 ? hle_tex_get(&r->textures, d->tex[k], f) : NULL;
             if (e) {
                 tex = e->tex;
                 /* high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
                  * only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
                  * blended by the LOD fraction (a chain inside each level let the road's alpha test through as dark specks). A larger
-                 * replacement samples its own shared chain from the tile's level (min_level below). */
+                 * replacement is mipmapped in TEXLOD draws too: every N64 level's key resolves to the one shared image, the sample
+                 * (tc / tsize) is at the same place in it whichever tile, and its own chain picks the level from the derivatives in
+                 * the replacement's texel space. Holding tile k at chain level k (as the N64 level would be) only blurred it: level k
+                 * of a 4x replacement is still 4x that N64 level, and the hardware already goes there when the surface is that far. */
                 mip = e->mipmapped && (!hq || e->upscaled || (d->kind == 0 && !lodOn));
                 r->stats.texturesBound++;
                 if (e->substituted) r->stats.texturesSubstituted++;
@@ -367,16 +357,11 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
                 const HleTexInfo *info = &f->tex[d->tex[k]];
                 tsize[0] = (float)info->w; tsize[1] = (float)info->h; tsize[2] = s.linear ? 1.0f : 0.0f; tsize[3] = 1;
                 modeS = info->modeS; modeT = info->modeT;
-                /* TEXLOD with N64 mip keys sharing one replacement: tile k is N64 level log2(tile 0 size / tile k size) */
-                if (lodOn && e->upscaled && e->sharedFile) {
-                    if (k == 0) { tile0File = e->sharedFile; tile0W = info->w; tile0H = info->h; }
-                    else if (tile0File == e->sharedFile) minLevel = mip_level(tile0W, tile0H, info->w, info->h);
-                }
             }
             memcpy(s.u.tile[k], tile, sizeof tile);
             memcpy(s.u.tsize[k], tsize, sizeof tsize);
             p->tex[k] = tex;
-            p->samp[k] = sampler(r, modeS, modeT, s.linear || mip, mip, hq && mip && d->kind == 0, minLevel);
+            p->samp[k] = sampler(r, modeS, modeT, s.linear || mip, mip, hq && mip && d->kind == 0);
         }
         s.u.lod[0] = lodOn ? 1 : 0;
         s.u.lod[1] = d->ntiles - 1 > 0 ? d->ntiles - 1 : 0;

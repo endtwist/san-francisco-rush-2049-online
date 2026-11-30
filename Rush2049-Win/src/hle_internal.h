@@ -181,8 +181,8 @@ typedef struct {
     int alphaToCoverage;
 } HlePrepared;
 
-/* sampler key bits: modeS (2) | modeT (2) | linear | mip | anisotropic | min mip level (4) */
-#define HLE_SAMPLER_KEYS 1024
+/* sampler key bits: modeS (2) | modeT (2) | linear | mip | anisotropic */
+#define HLE_SAMPLER_KEYS 128
 
 typedef struct HleRenderer {
     GLuint prog;

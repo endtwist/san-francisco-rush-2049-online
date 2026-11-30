@@ -15,7 +15,8 @@
  *
  * High quality (hle_tex_set_high_quality): every texture gets a mip chain built on the CPU (hle_mip.c). A replacement file is
  * uploaded once and shared by every key that resolves to it (a pack points all the N64 mip-level keys of a texture at one image);
- * the renderer samples the key of N64 level k from mip k of the shared chain (a sampler with GL_TEXTURE_MIN_LOD k). */
+ * every N64 level's key samples the same place of the shared image, and its chain picks the level from the derivatives in the
+ * replacement's own texel space. */
 #include "hle_internal.h"
 #include "util.h"
 

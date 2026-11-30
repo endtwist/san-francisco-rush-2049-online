@@ -22,8 +22,8 @@
 // High quality (highQuality, RHLEConfig.highQuality): every texture gets a mip chain built on the CPU (RHLEMipChain: alpha-
 // weighted box, cut-out coverage kept), the replacements' on the background decode. A replacement file is uploaded once and
 // shared by every key that resolves to it (a pack points all the N64 mip-level keys of a texture at one image): the entry
-// carries the file's path, and the renderer samples the key of N64 level k from mip k of the shared chain (RHLERenderer,
-// lodMinClamp), so each level is the replacement downscaled to that level and the two-cycle LOD blend mixes real levels.
+// carries the file's path. Every N64 level's key samples the same place of the shared image (RHLERenderer), and its chain
+// picks the level from the derivatives in the replacement's own texel space.
 
 import Foundation
 import Metal

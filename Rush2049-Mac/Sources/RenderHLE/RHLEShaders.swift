@@ -36,7 +36,7 @@ enum RHLEShaders {
         int4 mode;            // cycle type, kind, alpha compare, cycle-0 blender in shader
         int4 bl0;             // blender cycle 0: P, A, M, B
         int4 bl1;             // final blender:   P, A, M, B
-        int4 lod;             // TEXLOD on, max level, alpha to coverage (high quality), -
+        int4 lod;             // TEXLOD on, max level, alpha to coverage (high quality), explicit gradients (high quality)
         float4 misc;          // prim lod frac, prim depth (<0: none), final blend in shader, target px per fb px
     };
 
@@ -44,10 +44,15 @@ enum RHLEShaders {
     // edge is shaded once for the samples it covers, and its centre may lie outside the triangle: interpolated there, st runs
     // past the edge (a clamped texture's transparent border) and shade past its range, and blended edges came out as dark
     // specks. On a single-sample target the centroid is the pixel centre, as before.
+    // stCenter is st at the pixel centre, for the derivatives (rhle_texels). Derivatives of the centroid st are wrong in the
+    // quads on a triangle's edge (each pixel's st is taken at a different point of it), the level of detail spikes there, and a
+    // mipmapped texture was sampled from a tiny level along every edge: a dark line along the diagonal of a quad and dots
+    // along its sides.
     struct VOut {
         float4 pos [[position]];
         float2 st [[centroid_perspective]];
         float4 shade [[centroid_perspective]];
+        float2 stCenter;
     };
 
     // rhle_writes_depth (function constant 0): the fragment writes its depth (prim depth, or its own at the pixel centre).
@@ -56,10 +61,18 @@ enum RHLEShaders {
     constant bool rhle_writes_depth [[function_constant(0)]];
     struct FOut { float4 color [[color(0)]]; float depth [[depth(any), function_constant(rhle_writes_depth)]]; };
 
-    static float4 sample_tile(texture2d<float> t, sampler s, float2 st, float4 tile, float4 tsize) {
+    // The derivatives of st at the pixel centre, and whether to sample with them (high quality: u.lod.w) or with the
+    // hardware's own (the derivatives of the interpolated coordinate; single-sample targets, output unchanged).
+    struct RHLEGrad { float2 dx, dy; bool use; };
+
+    static float4 sample_tile(texture2d<float> t, sampler s, float2 st, float4 tile, float4 tsize, RHLEGrad g) {
         if (tsize.w < 0.5) return float4(0.0);
         float2 tc = st * tile.xy - tile.zw;            // shifted, minus uls/ult
         if (tsize.z > 0.5) tc += 0.5;                  // bilinear: N64 texel centres at integers
+        if (g.use) {
+            float2 scale = tile.xy / tsize.xy;          // d(uv)/d(st)
+            return t.sample(s, tc / tsize.xy, gradient2d(g.dx * scale, g.dy * scale));
+        }
         return t.sample(s, tc / tsize.xy);
     }
 
@@ -75,16 +88,16 @@ enum RHLEShaders {
                           sampler s0, sampler s1, sampler s2, sampler s3, sampler s4, sampler s5, sampler s6, sampler s7
     #define RHLE_TEX_PASS x0, x1, x2, x3, x4, x5, x6, x7, s0, s1, s2, s3, s4, s5, s6, s7
 
-    static float4 tile_k(int k, float2 st, constant RHLEDrawU &u, RHLE_TEX_ARGS) {
+    static float4 tile_k(int k, float2 st, RHLEGrad g, constant RHLEDrawU &u, RHLE_TEX_ARGS) {
         switch (k) {
-            case 0: return sample_tile(x0, s0, st, u.tile[0], u.tsize[0]);
-            case 1: return sample_tile(x1, s1, st, u.tile[1], u.tsize[1]);
-            case 2: return sample_tile(x2, s2, st, u.tile[2], u.tsize[2]);
-            case 3: return sample_tile(x3, s3, st, u.tile[3], u.tsize[3]);
-            case 4: return sample_tile(x4, s4, st, u.tile[4], u.tsize[4]);
-            case 5: return sample_tile(x5, s5, st, u.tile[5], u.tsize[5]);
-            case 6: return sample_tile(x6, s6, st, u.tile[6], u.tsize[6]);
-            default: return sample_tile(x7, s7, st, u.tile[7], u.tsize[7]);
+            case 0: return sample_tile(x0, s0, st, u.tile[0], u.tsize[0], g);
+            case 1: return sample_tile(x1, s1, st, u.tile[1], u.tsize[1], g);
+            case 2: return sample_tile(x2, s2, st, u.tile[2], u.tsize[2], g);
+            case 3: return sample_tile(x3, s3, st, u.tile[3], u.tsize[3], g);
+            case 4: return sample_tile(x4, s4, st, u.tile[4], u.tsize[4], g);
+            case 5: return sample_tile(x5, s5, st, u.tile[5], u.tsize[5], g);
+            case 6: return sample_tile(x6, s6, st, u.tile[6], u.tsize[6], g);
+            default: return sample_tile(x7, s7, st, u.tile[7], u.tsize[7], g);
         }
     }
 
@@ -93,11 +106,15 @@ enum RHLEShaders {
     // (misc.w = target px per fb px; dfdx is per target px), tile = floor(log2),
     // frac = fraction. Detail/sharpen texture LOD is not used by the game
     // (census: 0 draws) and is not modelled (RHLERenderStats.unmodelled).
-    static void rhle_texels(float2 st, constant RHLEDrawU &u, RHLE_TEX_ARGS, thread float4 &t0, thread float4 &t1,
+    // Samples at the centroid st with the pixel-centre derivatives (VOut.stCenter), taken here in uniform control flow: the
+    // TEXLOD tile is chosen per pixel, and implicit derivatives inside that switch are undefined where a quad's pixels differ.
+    static void rhle_texels(VOut in, constant RHLEDrawU &u, RHLE_TEX_ARGS, thread float4 &t0, thread float4 &t1,
                             thread float &lodfrac, bool need0, bool need1) {
+        float2 st = in.st;
+        RHLEGrad g = { dfdx(in.stCenter), dfdy(in.stCenter), u.lod.w != 0 };
         lodfrac = 1.0;
         if (u.lod.x != 0) {
-            float2 dx = dfdx(st) * u.misc.w, dy = dfdy(st) * u.misc.w;   // texels per native px
+            float2 dx = (g.use ? g.dx : dfdx(st)) * u.misc.w, dy = (g.use ? g.dy : dfdy(st)) * u.misc.w;   // texels per native px
             float l = max(max(length(dx), length(dy)), 1e-6);
             int lvl = 0;
             float frac = 0.0;
@@ -107,12 +124,12 @@ enum RHLEShaders {
                 frac = (lvl >= u.lod.y) ? 1.0 : clamp(l / exp2(float(lvl)) - 1.0, 0.0, 1.0);
             }
             int l1 = min(lvl + 1, u.lod.y);
-            t0 = tile_k(lvl, st, u, RHLE_TEX_PASS);
-            t1 = tile_k(l1, st, u, RHLE_TEX_PASS);
+            t0 = tile_k(lvl, st, g, u, RHLE_TEX_PASS);
+            t1 = tile_k(l1, st, g, u, RHLE_TEX_PASS);
             lodfrac = frac;
         } else {
-            t0 = need0 ? sample_tile(x0, s0, st, u.tile[0], u.tsize[0]) : float4(0.0);
-            t1 = need1 ? sample_tile(x1, s1, st, u.tile[1], u.tsize[1]) : float4(0.0);
+            t0 = need0 ? sample_tile(x0, s0, st, u.tile[0], u.tsize[0], g) : float4(0.0);
+            t1 = need1 ? sample_tile(x1, s1, st, u.tile[1], u.tsize[1], g) : float4(0.0);
         }
     }
 
@@ -175,7 +192,7 @@ enum RHLEShaders {
     }
     fragment FOut rhle_fs_copy(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], RHLE_TEX_PARAMS) {
         float4 t0, t1; float lf;
-        rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lf, true, false);
+        rhle_texels(in, u, RHLE_TEX_PASS, t0, t1, lf, true, false);
         return rhle_finish(t0, in.shade, in.pos.z, u);
     }
 
@@ -190,6 +207,7 @@ enum RHLEShaders {
         o.pos = float4(v[vid].pos);
         o.pos.x *= xform.x;
         o.st = float2(v[vid].st);
+        o.stCenter = o.st;
         o.shade = float4(v[vid].rgba) / 255.0;
         return o;
     }
@@ -215,6 +233,7 @@ enum RHLEShaders {
         o.pos = clip;
         o.pos.x *= g.fog.z;
         o.st = float2(v[vid].uv);
+        o.stCenter = o.st;
         float4 c = float4(1.0);
         if (g.flags.x != 0) c = float4(v[vid].rgba);
         if (g.flags.y != 0) {
@@ -306,7 +325,7 @@ enum RHLEShaders {
         int cyc = u.mode.x;
         if (cyc == 3) { FOut o; o.color = u.fill; if (rhle_writes_depth) o.depth = (u.misc.y >= 0.0) ? u.misc.y : in.pos.z; return o; }
         float4 t0, t1; float lodfrac;
-        rhle_texels(in.st, u, RHLE_TEX_PASS, t0, t1, lodfrac, true, true);
+        rhle_texels(in, u, RHLE_TEX_PASS, t0, t1, lodfrac, true, true);
         float4 shade = in.shade;
         float4 cmb;
         if (cyc == 2) {
