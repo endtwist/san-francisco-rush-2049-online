@@ -147,12 +147,28 @@ class Game {
                 _ = gcb_boot_wait_field(Int(bi.granted), 2000)
                 renderer.latchFrame()
             }
+            devPaintCycle(field: f)
             gcb_boot_tick()
             Rumble.shared.update(gcb_rumble(0) != 0)   // Rumble Pak motor -> controller haptics
             if quickStart && !lapsApplied && gcb_game_state() == 0x00200000 {
                 lapsApplied = true
                 if let l = env["RUSH_LAPS"], let n = Int(l), n > 0 { core.setLapsToWin(n) }   // the game's own laps option
             }
+        }
+    }
+    /// Dev review of the paint-keyed car models (RUSH_DEV_PAINT_CYCLE=<first field>:<fields per paint>): from that field, car 0 is
+    /// repainted with N64 paint colour 0, 1, ... 31 in turn (gcb_dev_paint). It changes game state: review runs with RUSH_SHOT only.
+    private lazy var devPaint: (start: Int, every: Int)? = {
+        let p = (env["RUSH_DEV_PAINT_CYCLE"] ?? "").split(separator: ":").compactMap { Int($0) }
+        return p.count == 2 && p[1] > 0 ? (p[0], p[1]) : nil
+    }()
+    private var devPaintShown = -1
+    private func devPaintCycle(field: Int) {
+        guard let p = devPaint, field >= p.start else { return }
+        let k = (field - p.start) / p.every % 32
+        if k != devPaintShown {
+            devPaintShown = k; gcb_dev_paint(0, Int32(k))
+            FileHandle.standardError.write(Data(String(format: "[paint] field %d: car 0 paint %d (state %08x)\n", field, k, gcb_game_state()).utf8))
         }
     }
     func quit() { running = false }

@@ -77,6 +77,7 @@ void app_set_random_seed(uint32_t state);   /* the game's generator (seed.state,
 int app_num_checkpoints(void);
 void app_checkpoint(int i, float p[3]);
 int app_car_body(int slot);                      /* the car model of a player slot */
+void app_car_paint_set(int car, int first);      /* dev review only: repaint a car with primary paint colour `first` (game state) */
 int app_track_id(void);
 uint32_t app_game_state(void);
 uint32_t app_race_panel(void);                   /* the walk-disable word the race panel code reads */

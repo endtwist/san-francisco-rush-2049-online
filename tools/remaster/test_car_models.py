@@ -25,9 +25,15 @@ class PaintMatching(unittest.TestCase):
         self.assertLess(car_models.colour_distance([230, 0, 20], [230, 20, 0]), 15)
 
     def test_grey_matches_only_grey(self):
-        self.assertEqual(car_models.colour_distance([170, 170, 170], [24, 16, 16]), 0.0)
+        self.assertEqual(car_models.colour_distance([170, 170, 170], [150, 140, 140]), 0.0)
+        self.assertIsNone(car_models.colour_distance([240, 240, 240], [24, 16, 16]))     # white is not chrome-black
         self.assertIsNone(car_models.colour_distance([170, 170, 170], [230, 0, 0]))
         self.assertIsNone(car_models.colour_distance([230, 0, 0], [90, 90, 90]))
+
+    def test_dark_and_dull_paints_keep_the_n64_body(self):
+        self.assertIsNone(car_models.colour_distance([0x24, 0, 0], [230, 32, 16]))           # maroon
+        self.assertIsNone(car_models.colour_distance([0x8a, 0x64, 0x49], [238, 105, 16]))    # brown
+        self.assertIsNotNone(car_models.colour_distance([0xe0, 0x8e, 0x1a], [238, 105, 16]))  # orange
 
     def test_dominant_colour_ignores_dark_and_grey_texels(self):
         img = np.zeros((4, 4, 4), np.uint8)

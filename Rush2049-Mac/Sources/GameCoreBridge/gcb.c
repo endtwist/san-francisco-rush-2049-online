@@ -958,6 +958,8 @@ int gcb_hle_blend_verts(void *prev, void *cur, float t, uint8_t *out, size_t cap
 
 /* Host view: output aspect of the MTKView drawable. 4/3
  * reproduces the ROM; wider widens the RSP x clip for the next build. */
+void gcb_dev_paint(int car, int first) { app_car_paint_set(car, first); }
+
 int gcb_paint_index(uint16_t color)
 {
     for (int k = 0; k < 32; k++)

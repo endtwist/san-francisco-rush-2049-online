@@ -18,8 +18,9 @@ Paint. The N64 paints a car with a 256-colour palette whose ramps 32, 64 and 96 
 paint colours (car_paint_palette_build). A Dreamcast car has its default livery and paint jobs
 CAR<n>PJ1..8 (PJ9..12 repeat PJ5), each replacing the body textures by recoloured copies (<NAME>_<COLOUR>).
 For each N64 paint colour k (the body's primary colour, the palette's entry 32) the livery with the
-nearest hue is chosen; a saturated paint more than --max-hue degrees from every livery, and a grey paint
-with no grey livery, keep the N64 body (no file is written for that paint).
+nearest hue is chosen (colour_distance); a paint more than --max-hue degrees from every livery, a dark, dull or pastel paint, a grey
+paint with no grey livery of its brightness, and the liveries the review found to read as another colour (REVIEWED_MISMATCH) keep
+the N64 body (no file is written for that paint).
 
 Output, PACK_DIR/models/ (the renderer's model library, RHLEModels.swift):
   CAR<n>FRAME1@paint<k>.glb   the Dreamcast body in livery chosen for paint k (both N64 LODs)
@@ -176,14 +177,27 @@ def hsv(rgb):
 
 
 def colour_distance(paint_rgb, livery_rgb):
-    """Hue distance in degrees between two saturated colours; 0 between two greys; None (no match) otherwise."""
+    """Hue distance in degrees between a paint and a livery, or None when the livery cannot stand for the paint.
+
+    The Dreamcast liveries are vivid, so a chromatic paint takes one only when it is vivid too (saturation >= 0.6 and value >= 0.5:
+    the dark, dull and pastel N64 paints read as another colour next to them, by eye in the review sheets). A grey paint takes a grey
+    livery of about the same brightness (value within 0.25: white is not chrome-black)."""
     ph, ps, pv = hsv(paint_rgb)
     lh, ls, lv = hsv(livery_rgb)
     paint_grey, livery_grey = ps < 0.25 or pv < 0.12, ls < 0.25 or lv < 0.12
     if paint_grey or livery_grey:
-        return 0.0 if paint_grey and livery_grey else None
+        return 0.0 if paint_grey and livery_grey and abs(pv - lv) <= 0.25 else None
+    if ps < 0.6 or pv < 0.5:
+        return None
     d = abs(ph - lh) * 360.0
     return min(d, 360.0 - d)
+
+
+# (Dreamcast car, livery) pairs that read as another colour than the N64 paint in the live review sheets although the hue matches:
+# the livery paints only stripes or trim and leaves the body white or black.
+REVIEWED_MISMATCH = {
+    (1, 'PJ5'), (1, 'base'),
+}
 
 
 def build_car(n, containers, models_dir, max_hue):
@@ -231,7 +245,8 @@ def build_car(n, containers, models_dir, max_hue):
                   liveries={k: '#%02x%02x%02x' % tuple(int(c) for c in colour[k]) for k in unique}, paints={})
     for k, hexrgb in enumerate(N64_PAINT):
         rgb = [int(hexrgb[i:i + 2], 16) for i in (0, 2, 4)]
-        scored = [(d, key) for key in unique for d in [colour_distance(rgb, colour[key])] if d is not None]
+        scored = [(d, key) for key in unique if (n, key) not in REVIEWED_MISMATCH
+                  for d in [colour_distance(rgb, colour[key])] if d is not None]
         best = min(scored) if scored else None
         if best is None or best[0] > max_hue:
             report['paints'][k] = dict(n64='#' + hexrgb, livery=None,
