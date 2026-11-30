@@ -362,21 +362,23 @@ def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs):
 
 
 def page_rgba(page, coverage):
-    """The replacement texels as the renderer takes them (RGBA8, straight alpha): alpha the coverage (I4: scaled to the
-    N64's top level, like its intensity), and every texel's grey the ink's, taken from the nearest solid ink texel
-    (bleed_grey). The N64 pages carry grey = coverage, which at 2x, bilinearly filtered, pulls a glyph's edges toward
-    black: a dark stripe beside a narrow glyph (an 'I')."""
+    """The replacement texels as the renderer takes them (RGBA8, like the decode of the page's format): I4: r = g = b =
+    a = intensity; IA8: grey and alpha, the grey following the coverage as the N64 fonts' do. The game's combiner
+    multiplies the texel grey by its text colour and blends by the alpha (non-premultiplied), so a partly covered texel
+    draws darker: that is the letters' contrast on a button of their own colour (the highlighted row's yellow on yellow),
+    and it is kept. Only the empty texels (alpha 0) take the grey of the nearest solid ink texel (bleed_grey): at 2x the
+    bilinear filter samples them beside every glyph edge, and black there drew a dark stripe beside a narrow 'I'."""
     a = np.clip(coverage * ALPHA_SCALE, 0, 1)
-    v = bleed_grey(np.round(a * 255).astype(np.uint8), coverage)
+    v = np.round(a * 255).astype(np.uint8)
+    grey = np.where(coverage > 0, v, bleed_grey(v, coverage))
     if page.tex_type == TEX_TYPE_I:
-        return np.stack([v, v, v, np.round(a * 255).astype(np.uint8)], -1)
+        return np.stack([grey, grey, grey, v], -1)
     alpha = np.round(np.clip(coverage, 0, 1) * 255).astype(np.uint8)
-    return np.stack([v, v, v, alpha], -1)
+    return np.stack([grey, grey, grey, alpha], -1)
 
 
 def bleed_grey(grey, coverage):
-    """grey with every texel below full coverage given the grey of the nearest fully covered texel (alpha unchanged), so
-    filtering across a glyph edge or a gutter mixes ink with ink, never with black."""
+    """grey with every texel given the grey of the nearest fully covered texel (SOLID)."""
     from scipy import ndimage
     solid = coverage >= SOLID
     if not solid.any():
