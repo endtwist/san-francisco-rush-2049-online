@@ -90,6 +90,10 @@ public struct RHLEConfig {
     public var pixelFog = true
     /// Car paint reflections with high quality (RHLEReflections; the host renders the environment with updateEnvironment).
     public var reflections = true
+    /// The sky drawn round with high quality (RHLESkyDome); false keeps the game's flat panels (comparison frames).
+    public var roundSky = true
+    /// With the round sky, each clamped panel from a padded texture that continues across its edges (RHLESkySeams).
+    public var skySeams = true
     public init() {}
 }
 
@@ -143,6 +147,8 @@ public final class RHLERenderer {
         sceneCache = (frame, s)
         return s
     }
+    /// The round sky's axis in the sky model's space (RHLESkyDome), kept across frames.
+    let skyAxis = RHLESkyAxis()
     /// Per-pixel fog parameters of the last frame encoded (high quality; RHLEPixelFog), kept while the frame stays.
     private var fogCache: (frame: RHLEFrame, fog: RHLEPixelFog)?
     /// The widescreen race layout of the last frame encoded (RHLEWidescreenLayout), kept while the frame and target size stay.
@@ -453,6 +459,9 @@ public final class RHLERenderer {
         var vdata = (vertices?.count == frame.vertexData.count) ? vertices! : frame.vertexData
         // glyphs of font pages with glyph cells drawn from their cells (RHLEGlyphCells.swift)
         if let fitted = RHLEGlyphCells.fitted(frame, vertices: vdata, page: { self.textures.glyphPage($0) }) { vdata = fitted }
+        // high quality: the sky's panels on their surface of revolution, after the frame's vertices
+        let sky = config.highQuality && config.roundSky ? RHLESkyDome(frame: frame, vertices: vdata, axis: skyAxis) : nil
+        if let sky = sky { vdata.append(sky.vertexData) }
         guard let vbuf = vertexBuffer(vdata) else { return }
         // car paint reflections: the environment (texture 8) and this frame's camera / body calls
         let scene = reflecting && environment?.ready == true ? environmentScene(frame) : nil
@@ -550,6 +559,26 @@ public final class RHLERenderer {
                 enc.setVertexBuffer(ring[ringIndex], offset: 0, index: 0)
                 stats.trianglesSmoothed += sm.triangles
                 stats.triangles += sm.triangles * bodySmoothing.indicesPerTriangle / 3
+            } else if let dome = sky, let spans = dome.spans[i] {   // the round sky: the draw's panels, each from its padded texture
+                var rebind = false
+                for span in spans {
+                    if config.skySeams, let p = span.panel, let plan = RHLESkySeams.plan(panel: p, dome: dome, frame: frame),
+                       let padded = textures.skyPanelTexture(plan, dome: dome, frame: frame) {
+                        var u = s.u
+                        let pad = Float(RHLESkySeams.paddingTexels)
+                        u.tile.0.z -= pad; u.tile.0.w -= pad; u.tsize.0.x += 2 * pad; u.tsize.0.y += 2 * pad
+                        enc.setFragmentTexture(padded, index: 0)
+                        enc.setFragmentSamplerState(sampler(modeS: 2, modeT: 2, linear: true, mip: true, anisotropic: true), index: 0)
+                        enc.setFragmentBytes(&u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
+                        rebind = true
+                    } else if rebind {
+                        bindTiles(d, state: &s, frame: frame, enc: enc)
+                        enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
+                        rebind = false
+                    }
+                    enc.drawPrimitives(type: .triangle, vertexStart: frame.vertexCount + span.first, vertexCount: span.count)
+                    stats.triangles += span.count / 3
+                }
             } else {
                 enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
                 stats.triangles += d.n / 3
@@ -885,6 +914,9 @@ public final class RHLERenderer {
         rp.depthAttachment.clearDepth = 1.0
         rp.depthAttachment.storeAction = .dontCare
         updateEnvironment(frame, commandBuffer: cb, faces: 6, vertices: vertices)
+        let inline = textures.padSkyPanelsInline
+        textures.padSkyPanelsInline = true    // the one frame drawn has the round sky's padded panels
+        defer { textures.padSkyPanelsInline = inline }
         guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return nil }
         encode(frame, into: enc, width: width, height: height, onlyDraw: onlyDraw, vertices: vertices)
         enc.endEncoding()

@@ -234,6 +234,16 @@ matrix is `(local / 16 + (camera.x, 0, camera.z)) * C`: it follows the camera ho
 at its authored height. Most skies switch depth test and write off (render mode 0x0F0A4000). STUNT1's
 sky uses 0xC8112230 (depth test and write on).
 
+The sky is a low-poly surface of revolution about the eye's vertical, drawn from flat panels. On TRACK1 (and TRACK5, the same
+model): a 10-sided prism of radius 28,800 from 9,000 units below its top, a cone-frustum band above it (radius 28,800 to
+19,074) and a cone lid to an apex, so 36 degrees per panel. Each wall and band panel has one 64 x 32 CI8 texture, clamped,
+covering it edge to edge (s across the panel, t upwards); the ten panels use five textures, each twice, the second time
+mirrored, so the picture is a 180-degree strip reflected at two opposite corners. The lid has a 4 x 4 wrapped texture. TRACK2,
+TRACK3 and STUNT3 are built the same way; DM1, STUNT1 and STUNT2 use a 64 x 64 wrapped texture. TRACK4 and TRACK6 (24-degree
+panels, four bands and a floor disk) have their rings' centre 700-900 units off the model's origin and their lid and floor
+centres another 1,000 off that. Bilinear filtering stops at every panel edge (each panel's own clamped texture), and the
+picture's lines bend at every corner (flat panels).
+
 | levels | sky |
 |---|---|
 | TRACK1-6, DM1, STUNT1-3 | drawn |

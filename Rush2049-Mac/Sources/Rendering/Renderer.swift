@@ -333,6 +333,8 @@ class Renderer {
     static let highQualitySamples = 4
     /// Car paint reflections with high quality (RHLEReflections); RUSH_REFLECTIONS=0 turns them off (comparison frames, perf).
     static let reflections = ProcessInfo.processInfo.environment["RUSH_REFLECTIONS"] != "0"
+    /// The round sky with high quality (RHLESkyDome); RUSH_ROUND_SKY=0 keeps the game's flat panels (comparison frames).
+    static let roundSky = ProcessInfo.processInfo.environment["RUSH_ROUND_SKY"] != "0"
 
     init() {
         device = MTLCreateSystemDefaultDevice()!
@@ -357,6 +359,7 @@ class Renderer {
         if let r = hle?.rhle {
             r.config.highQuality = highQuality
             r.config.reflections = Renderer.reflections
+            r.config.roundSky = Renderer.roundSky
             r.textures.highQuality = highQuality
             if r.sampleCount != samples { r.sampleCount = samples }
         }

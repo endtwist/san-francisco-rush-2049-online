@@ -21,6 +21,7 @@
  "3D79007D25BB86C6": "track1: structure match to TM_BUILD3C, a smooth gradient where the N64 panel is noisy",
  "41EF312C6B344F6C": "geometry: RK_SCRAPER_02A, a different picture",
  "45F059155103F927": "track6: the grey road (96x96) matched to a brown 4LNROADG, a different surface colour",
+ "467976B9F6BC44A2": "track1 / track5: one of the sky's ten cap-band panels (SKYSKY) matched to a pale grainy gradient; its neighbours stay N64, so it shows as a patch",
  "4E49A34519688887": "car_01: the Dreamcast window is blue and white where the N64 one is black",
  "5ABDD931EFA4DFAB": "geometry: AL_ENTBRT4 crop (cc 0.42) is mostly white where the N64 panel is cyan (battle 1 overhang, seen close up)",
  "611DE970D924C7EF": "track1: AL_SCULPT crop, the N64 brown building strips are a different picture",
