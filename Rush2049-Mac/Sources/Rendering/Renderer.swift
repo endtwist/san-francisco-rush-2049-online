@@ -99,6 +99,7 @@ final class HLEView {
         guard let r = RHLERenderer(device: device, colorFormat: .bgra8Unorm, depthFormat: .depth32Float,
                                    resources: ResourceFolder.url) else { return nil }
         rhle = r
+        rhle.paintIndex = { color in let k = Int(gcb_paint_index(color)); return k >= 0 ? k : nil }
     }
     deinit { if let b = prevB?.blend { gcb_hle_blend_free(b) }; if let b = curB?.blend { gcb_hle_blend_free(b) } }
 

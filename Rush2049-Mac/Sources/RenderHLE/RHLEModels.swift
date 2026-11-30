@@ -4,6 +4,8 @@
 // is one object call (RHLEObjCall: OBJS name + LOD, from the decompiled draw
 // driver's tables). When the single resources folder holds
 //   models/<OBJNAME>_LOD<n>.glb   or   models/<OBJNAME>.glb
+// (or, with RUSH_PACK=<dir>, <dir>/models/...; per car paint <OBJ>_LOD<n>@paint<k>.glb, k = the N64 paint
+// colour index of the body's primary colour, RHLEObjCall.paintColor)
 // the renderer skips the game's triangles for that call and draws the GLB
 // instead, with the SAME MV / P / viewport the game set up for the call, so
 // the game's transforms, culling, LOD choice and far-object scaling are kept.
@@ -63,39 +65,47 @@ public enum RHLEGLBError: Error { case notGLB, badJSON, badAccessor(String) }
 public final class RHLEModelLibrary {
     let device: MTLDevice
     public private(set) var resources: URL?
-    var files: Set<String> = []                 // file names in models/
+    /// The optional pack (RUSH_PACK=<dir>): its models/ folder is searched before the resources folder's.
+    public let pack: URL?
+    var files: [String: URL] = [:]              // file name in a models/ folder -> its path (the pack's win)
     var cache: [String: RHLEModel?] = [:]
     public private(set) var loadErrors: [String: String] = [:]
 
-    public init(device: MTLDevice, resources: URL?) {
+    public init(device: MTLDevice, resources: URL?,
+                pack: URL? = ProcessInfo.processInfo.environment["RUSH_PACK"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }) {
         self.device = device
+        self.pack = pack
         setResources(resources)
     }
 
     public func setResources(_ url: URL?) {
         resources = url
-        files = []
+        files = [:]
         cache = [:]
-        guard let dir = url?.appendingPathComponent("models"),
-              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
-        files = Set(names.filter { $0.lowercased().hasSuffix(".glb") })
+        for base in [url, pack] {           // later folders replace earlier names: the pack wins
+            guard let dir = base?.appendingPathComponent("models"),
+                  let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { continue }
+            for n in names where n.lowercased().hasSuffix(".glb") { files[n] = dir.appendingPathComponent(n) }
+        }
     }
 
     public var isEmpty: Bool { files.isEmpty }
 
-    /// The substitute for (object name, LOD), or nil.
-    public func model(name: String, lod: Int) -> RHLEModel? {
+    /// The substitute for (object name, LOD, paint), or nil. `paint` is the N64 paint colour index (0..31) of a car body's
+    /// primary colour, or nil. Files, first that exists: <OBJ>_LOD<n>@paint<k>.glb, <OBJ>@paint<k>.glb, <OBJ>_LOD<n>.glb, <OBJ>.glb.
+    /// An object that has paint variants but none for this paint keeps the game's own geometry, unless an unpainted file exists.
+    public func model(name: String, lod: Int, paint: Int? = nil) -> RHLEModel? {
         if files.isEmpty || name.isEmpty { return nil }
-        let key = "\(name)_LOD\(lod)"
-        if let m = cache[key] { return m }
-        var file: String?
-        if files.contains(key + ".glb") { file = key + ".glb" } else if files.contains(name + ".glb") { file = name + ".glb" }
+        let lodName = "\(name)_LOD\(lod)"
+        var candidates: [String] = []
+        if let k = paint { candidates += ["\(lodName)@paint\(k)", "\(name)@paint\(k)"] }
+        candidates += [lodName, name]
+        guard let file = candidates.first(where: { files[$0 + ".glb"] != nil }) else { return nil }
+        if let m = cache[file] { return m }
         var m: RHLEModel?
-        if let f = file, let dir = resources?.appendingPathComponent("models") {
-            do { m = try RHLEModelLibrary.loadGLB(url: dir.appendingPathComponent(f), device: device, name: name) }
-            catch { loadErrors[f] = "\(error)" }
-        }
-        cache[key] = m
+        do { m = try RHLEModelLibrary.loadGLB(url: files[file + ".glb"]!, device: device, name: name) }
+        catch { loadErrors[file] = "\(error)" }
+        cache[file] = m
         return m
     }
 

@@ -98,6 +98,8 @@ public struct RHLEObjCall {
     public var nlights: Int
     public var lightCol: [SIMD3<Float>]   // nlights lights, then ambient
     public var lightDir: [SIMD3<Float>]
+    /// TLUT entry 32 at the call (RGBA5551): for a car body, the primary colour of its paint palette
+    public var paintColor: UInt16 = 0
 }
 
 public enum RHLEFrameError: Error { case badMagic, badVersion, truncated, io(String) }
@@ -210,7 +212,7 @@ public final class RHLEFrame {
                                   vpScale: SIMD4(s16(p + 152), s16(p + 154), s16(p + 156), s16(p + 158)),
                                   vpTrans: SIMD4(s16(p + 160), s16(p + 162), s16(p + 164), s16(p + 166)),
                                   fogMul: f32(p + 168), fogOfs: f32(p + 172), geom: u32(p + 176), nlights: nl,
-                                  lightCol: lc, lightDir: ld))
+                                  lightCol: lc, lightDir: ld, paintColor: u16(p + 182)))
         }
         calls = cs
     }

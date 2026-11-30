@@ -16,6 +16,7 @@ void gcb_online_handoff_regions(void (*add)(void *user, const void *p, size_t n)
 #include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
 #include "render/rdl.h"
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
+extern u32 paint_colors_rgba5551[32];   /* car_model_tables_init: the 32 paint colours (gcb_paint_index) */
 #include "audio/audio_thread.h"
 #include "audio/audio_out.h"
 /* game/render/render_view.c: host decision for the scenery-mask
@@ -957,6 +958,13 @@ int gcb_hle_blend_verts(void *prev, void *cur, float t, uint8_t *out, size_t cap
 
 /* Host view: output aspect of the MTKView drawable. 4/3
  * reproduces the ROM; wider widens the RSP x clip for the next build. */
+int gcb_paint_index(uint16_t color)
+{
+    for (int k = 0; k < 32; k++)
+        if ((uint16_t)paint_colors_rgba5551[k] == color) return k;
+    return -1;
+}
+
 void gcb_hle_set_aspect(float aspect)
 {
     RdlHostView v = *rdl_host_view();

@@ -85,6 +85,9 @@ public final class RHLERenderer {
     public let models: RHLEModelLibrary
     var ring: [MTLBuffer] = []
     var ringIndex = 0
+    /// The N64 paint colour index of an RGBA5551 colour (the host's game state: paint_colors_rgba5551), nil = none; selects
+    /// models/<OBJ>_LOD<n>@paint<k>.glb by a call's paint colour.
+    public var paintIndex: ((UInt16) -> Int?)?
     let traceModels = ProcessInfo.processInfo.environment["RUSH_HLE_TRACE"] == "models"
     var modelTraceFrames = 0
     let dummy: MTLTexture
@@ -319,7 +322,7 @@ public final class RHLERenderer {
         var subst: [Int: RHLEModel] = [:]       // call index -> model
         if config.substituteModels && !models.isEmpty {
             for (ci, c) in frame.calls.enumerated() where c.objectIndex >= 0 && c.objectIndex < frame.objects.count {
-                if let m = models.model(name: frame.objects[c.objectIndex].name, lod: c.lod) { subst[ci] = m }
+                if let m = models.model(name: frame.objects[c.objectIndex].name, lod: c.lod, paint: paintIndex?(c.paintColor)) { subst[ci] = m }
             }
         }
         if traceModels {   // RUSH_HLE_TRACE=models: which car objects the frame calls and how many calls have a substitute
@@ -328,7 +331,7 @@ public final class RHLERenderer {
                 let carCalls = Set(frame.calls.compactMap { c -> String? in
                     guard c.objectIndex >= 0, c.objectIndex < frame.objects.count else { return nil }
                     let name = frame.objects[c.objectIndex].name
-                    return name.hasPrefix("CAR") ? "\(name)_LOD\(c.lod)" : nil
+                    return name.hasPrefix("CAR") ? "\(name)_LOD\(c.lod) paint \(String(c.paintColor, radix: 16)) -> \(paintIndex?(c.paintColor).map(String.init) ?? "-")" : nil
                 }).sorted()
                 FileHandle.standardError.write(Data("[models] \(models.resources?.path ?? "no resources"): \(models.files.count) files, \(frame.calls.count) object calls, \(subst.count) substituted; car calls \(carCalls)\n".utf8))
             }
