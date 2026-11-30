@@ -19,7 +19,10 @@ export interface ServerConfig {
   /** Leaderboard runs replayed at once by one instance (a replay costs seconds of CPU); more answer 503 verifier_busy. */
   maxConcurrentReplays: number;
   /** Rate limits: [max requests, window seconds]. */
-  limits: Record<'ip' | 'session' | 'mutate' | 'create' | 'signal' | 'turn' | 'submit', [number, number]>;
+  limits: Record<
+    'ip' | 'session' | 'mutate' | 'create' | 'signal' | 'turn' | 'submit' | 'revalidate',
+    [number, number]
+  >;
 }
 
 export const DEFAULT_SERVER_CONFIG: ServerConfig = {
@@ -42,6 +45,8 @@ export const DEFAULT_SERVER_CONFIG: ServerConfig = {
     turn: [10, 60],
     // leaderboard submissions, per IP and per player: each one is a replay of the whole run
     submit: [6, 60],
+    // ghost re-validation steps (revalidate.ts): an admin's deploy step, each step replays runs for up to 40 s
+    revalidate: [12, 60],
   },
 };
 

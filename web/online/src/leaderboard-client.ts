@@ -59,8 +59,17 @@ export interface BoardRow {
   runId: string;
   car: number;
   paint: number;
+  /** The build that played the run. */
   buildId: string;
+  /** The builds its ghost replays on alike (the lobby's re-validation, online/lib/server/revalidate.ts). */
+  validBuilds?: string[];
   at: number;
+}
+
+/** Whether an entry's (or a stored run's) ghost replays on `buildId`. */
+export function ghostReplaysOn(e: { buildId: string; validBuilds?: string[] }, buildId: string | null): boolean {
+  if (!buildId) return false;
+  return (e.validBuilds && e.validBuilds.length > 0 ? e.validBuilds : [e.buildId]).includes(buildId);
 }
 
 export interface BoardView {
@@ -90,6 +99,7 @@ export interface StoredRun {
   log: string;
   result: RunResult;
   buildId: string;
+  validBuilds?: string[];
   at: number;
 }
 

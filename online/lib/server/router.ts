@@ -16,6 +16,7 @@ import {
   readJson,
 } from './http.js';
 import { listBoards, readBoard, readRun, setPlayer, submitRun } from './leaderboards.js';
+import { revalidateRequest } from './revalidate-api.js';
 import { rateLimit } from './ratelimit.js';
 import {
   createRoom,
@@ -208,6 +209,8 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
     if (a === 'submit' && b === undefined && m === 'POST')
       return json(await submitRun(ctx, req, await readJson(req, MAX_SUBMISSION_BODY)), 201);
     if (a === 'run' && b !== undefined && m === 'GET') return json(await readRun(ctx, b));
+    if (a === 'revalidate' && b === undefined && (m === 'POST' || m === 'GET'))
+      return json(await revalidateRequest(ctx, req, m === 'POST' ? await body() : {}));
     if (a !== undefined && b === undefined && m === 'GET')
       return json(await readBoard(ctx, a, url.searchParams), 200, {
         'cache-control': 'public, max-age=0, s-maxage=2, stale-while-revalidate=5',

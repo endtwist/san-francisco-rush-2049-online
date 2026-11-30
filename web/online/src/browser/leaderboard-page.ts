@@ -36,6 +36,7 @@ import { SoloRun, type SoloModuleExports } from '../../../../online/lib/leaderbo
 import {
   LeaderboardClient,
   LeaderboardError,
+  ghostReplaysOn,
   loadIdentity,
   saveIdentity,
   type BoardView,
@@ -238,13 +239,13 @@ export async function startLeaderboardPage(app: RushApp): Promise<void> {
     const line = (e: BoardView['entries'][number], you: boolean) => {
       const tr = document.createElement('tr');
       if (you) tr.className = 'you';
-      const ghostOk = e.buildId === page.buildId;
+      const ghostOk = ghostReplaysOn(e, page.buildId);
       tr.innerHTML = `<td>${e.rank}</td><td></td><td>${formatValue(b, e.value)}</td><td>${CAR_NAMES[e.car] ?? e.car}</td><td></td>`;
       tr.children[1].textContent = e.name;
       const btn = document.createElement('button');
       btn.textContent = 'Ghost';
       btn.disabled = !ghostOk;
-      btn.title = ghostOk ? 'Race this run as a ghost' : 'played on another build: its ghost would not replay';
+      btn.title = ghostOk ? 'Race this run as a ghost' : 'played on another build, and not re-validated on this one: its ghost would not replay';
       btn.dataset.runId = e.runId;
       btn.onclick = () => void pickGhost(e.runId);
       tr.children[4].append(btn);
@@ -353,7 +354,7 @@ export async function startLeaderboardPage(app: RushApp): Promise<void> {
       let ghost: { run: SoloRun; pads: Uint32Array; t: number } | null = null;
       if (ghostRunId) {
         const { run: stored } = await client.run(ghostRunId);
-        if (stored.buildId !== page.buildId) throw new Error(`the ghost was played on build ${stored.buildId}, this page is ${page.buildId}`);
+        if (!ghostReplaysOn(stored, page.buildId)) throw new Error(`the ghost was played on build ${stored.buildId} and is not valid on this page's build ${page.buildId}`);
         const pads = await decodeInputLog(stored.log);
         ghostCanvas.width = 64;
         ghostCanvas.height = 48;

@@ -13,6 +13,10 @@
  *   lbplayer:<id>     the player's name;  lbname:<NAME>  the player id that holds the name
  *   lbrun:<runId>     a kept run: its setup, its input log (lib/leaderboards/input-log.ts), its result, its build. Only runs that
  *                     are some board's entry are kept; a run that an improvement replaced on every board is deleted.
+ *
+ * Builds: a run is played on one build (buildId), and its ghost replays alike on every build in validBuilds: that one, and each
+ * later build whose re-validation (revalidate.ts) replayed its log to exactly the same end tick and result. An entry keeps its
+ * place on the board on every build; the pages offer its ghost on the builds in its validBuilds only.
  */
 import {
   MAX_RUN_TICKS,
@@ -51,11 +55,14 @@ export interface BoardEntryRecord {
   runId: string;
   car: number;
   paint: number;
+  /** The build that played the run. */
   buildId: string;
+  /** The builds its ghost replays on alike (absent in records from before re-validation: [buildId]). */
+  validBuilds?: string[];
   at: number;
 }
 
-interface RunRecord {
+export interface RunRecord {
   runId: string;
   playerId: string;
   setup: RunSetup;
@@ -63,10 +70,16 @@ interface RunRecord {
   log: string;
   result: RunResult;
   buildId: string;
+  validBuilds?: string[];
   at: number;
 }
 
-const key = {
+/** The builds a run's (or an entry's) ghost replays on. */
+export function validBuildsOf(r: { buildId: string; validBuilds?: string[] }): string[] {
+  return r.validBuilds && r.validBuilds.length > 0 ? r.validBuilds : [r.buildId];
+}
+
+export const key = {
   board: (id: string) => `lb:${id}`,
   entries: (id: string) => `lbent:${id}`,
   player: (id: string) => `lbplayer:${id}`,
@@ -155,8 +168,22 @@ function parseClaim(raw: unknown): { timeMs: number; bestLapMs: number; stuntSco
   };
 }
 
-/** Replays running now in this instance (each one costs seconds of CPU). */
+/** Replays running now in this instance (each one costs seconds of CPU): submissions and re-validation share them. */
 let replaysRunning = 0;
+
+/** Take a replay slot, or answer 503 verifier_busy when this instance runs maxConcurrentReplays already. */
+export function takeReplaySlot(ctx: Ctx): () => void {
+  if (replaysRunning >= ctx.config.maxConcurrentReplays)
+    throw new HttpError(503, 'verifier_busy', 'runs are being verified; retry shortly', {
+      'retry-after': '5',
+    });
+  replaysRunning++;
+  let released = false;
+  return () => {
+    if (!released) replaysRunning--;
+    released = true;
+  };
+}
 
 export interface SubmitResponse {
   accepted: true;
@@ -223,16 +250,12 @@ export async function submitRun(
     if (!isValidInput(pads[t]) || pads[t] > 0xffffffff) throw bad('bad_log', `tick ${t}: not a pad`);
   const name = await claimName(ctx, playerId, body.name);
 
-  if (replaysRunning >= ctx.config.maxConcurrentReplays)
-    throw new HttpError(503, 'verifier_busy', 'runs are being verified; retry shortly', {
-      'retry-after': '5',
-    });
-  replaysRunning++;
+  const release = takeReplaySlot(ctx);
   let outcome;
   try {
     outcome = await verifier.replay(setup, pads);
   } finally {
-    replaysRunning--;
+    release();
   }
   const replayed: RunResult = {
     overTick: outcome.overTick,
@@ -278,7 +301,15 @@ export async function submitRun(
     if (improved) {
       const [old] = await ctx.store.hmget(key.entries(board.id), [playerId]);
       if (old) replaced.add((JSON.parse(old) as BoardEntryRecord).runId);
-      const entry: BoardEntryRecord = { value, runId: id, car: setup.car, paint: setup.paint, buildId, at };
+      const entry: BoardEntryRecord = {
+        value,
+        runId: id,
+        car: setup.car,
+        paint: setup.paint,
+        buildId,
+        validBuilds: [buildId],
+        at,
+      };
       await ctx.store.hset(key.entries(board.id), playerId, JSON.stringify(entry));
     }
     const best = await ctx.store.zscore(key.board(board.id), playerId);
@@ -300,6 +331,7 @@ export async function submitRun(
       log: body.log,
       result: replayed,
       buildId,
+      validBuilds: [buildId],
       at,
     };
     await ctx.store.setPermanent(key.run(id), JSON.stringify(record));
@@ -335,6 +367,8 @@ export interface BoardRow {
   car: number;
   paint: number;
   buildId: string;
+  /** The builds the entry's ghost replays on (re-validation, revalidate.ts). */
+  validBuilds: string[];
   at: number;
 }
 
@@ -354,7 +388,7 @@ async function rowsOf(
     if (!entries[i]) return;
     const e = JSON.parse(entries[i]) as BoardEntryRecord;
     const name = players[i] ? (JSON.parse(players[i]) as { name: string }).name : '?';
-    rows.push({ rank: m.rank, playerId: m.member, name, ...e });
+    rows.push({ rank: m.rank, playerId: m.member, name, ...e, validBuilds: validBuildsOf(e) });
   });
   return rows;
 }
@@ -391,5 +425,5 @@ export async function readRun(ctx: Ctx, id: string) {
   const raw = await ctx.store.get(key.run(id));
   if (!raw) throw notFound('no_run', `no run ${id}`);
   const r = JSON.parse(raw) as RunRecord;
-  return { run: { ...r, name: (await nameOf(ctx, r.playerId)) ?? '?' } };
+  return { run: { ...r, validBuilds: validBuildsOf(r), name: (await nameOf(ctx, r.playerId)) ?? '?' } };
 }
