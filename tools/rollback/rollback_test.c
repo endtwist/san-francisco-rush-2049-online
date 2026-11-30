@@ -24,6 +24,8 @@
  *   --view-seat  the seat this machine watches (gcb_set_view_seat): two runs on different seats must hash alike (run them without ASLR)
  *   --view-detail  the high-quality view detail (gcb_set_view_detail: longer LOD switch and draw distances in the view passes): with --view,
  *                a run with it must hash as a run without it
+ *   --view-margin  the high-quality look's wider clip (gcb_hle_set_view_margin(1.15): the interpreter's x / y clip for the FOV kick):
+ *                with --view, a run with it must hash as a run without it
  *   --view-state-out DIR / --view-state-in DIR   the view state before every reference field, written / put in from another run
  *                (view_state_swap: the simulation never reads it)
  * Every run first checks the region lists' contract: gcb_view_regions(NULL, 0) and the others return the count a full call writes ("REGIONS").
@@ -88,6 +90,7 @@ typedef struct Options {
     int force_around_events;                      /* --force-around-events D: a rollback from D ticks after each event to D ticks before it */
     int view_seat;                                /* --view-seat S: the seat this machine watches (gcb_set_view_seat) */
     int view_detail;                              /* --view-detail: gcb_set_view_detail(1) */
+    int view_margin;                              /* --view-margin: gcb_hle_set_view_margin(1.15) */
     const char *dump_dir;                         /* --dump-dir DIR --dump-from F: the hashed bytes after reference fields F .. F+3, DIR/FIELD.bin */
     long dump_from;
     const char *view_state_out;                   /* --view-state-out DIR: the view state (gcb_view_state_regions) before every reference field */
@@ -371,6 +374,7 @@ static int parse(int argc, char **argv, Options *o)
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--view")) { o->view = 1; continue; }
         if (!strcmp(a, "--view-detail")) { o->view_detail = 1; continue; }
+        if (!strcmp(a, "--view-margin")) { o->view_margin = 1; continue; }
         if (!strcmp(a, "--diagnose")) { o->diagnose = 1; continue; }
         if (!strcmp(a, "--direct")) { o->direct = 1; continue; }
         if (!v) return -1;
@@ -548,6 +552,7 @@ int main(int argc, char **argv)
     }
     gcb_set_view_seat(o->view_seat);
     gcb_set_view_detail(o->view_detail);
+    gcb_hle_set_view_margin(o->view_margin ? 1.15f : 1.0f);
     machine_snapshot_ring_ops(&T->ring, RING);
     GcbSnapshotOps ops = { T->ring.user, timed_save, timed_restore, ops_hash };
     if (gcb_match_begin(o->resources, &config, &ops) != 0) { fprintf(stderr, "rollback_test: the match start failed\n"); return 1; }
