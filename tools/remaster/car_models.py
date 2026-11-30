@@ -192,6 +192,7 @@ REVIEWED_KEEP_N64 = {
     4: "MAGNUM: the Dreamcast's round tail-light pods split the N64's green rear band, where the N64 has red fins",
     10: "VENOM: the N64's third-colour rear panel lands partly on the Dreamcast's body texture (ragged edge, paint in the lights)",
     11: "CRUSHER: the Dreamcast's grey bed liner where the N64's truck bed is black",
+    12: "EURO LX: the Dreamcast's dotted rear decal and bumper edge take the N64's second colour (specks in a yellow trim)",
     13: "PANTHER: the Dreamcast's tail lights are amber where the N64's are red",
 }
 

@@ -88,9 +88,9 @@ For each Dreamcast car (`CarPaint`):
 Cars 6-12 are locked: the quick start opens them through the CHEATS menu and races from about field 2300, so their review runs start
 the cycle at 2500 (`RUSH_UNLOCK_ALL=1` reorders the car list under the quick start's presses: it raced other cars).
 
-Result (every car, every primary, its own trim): FORMULA 1, 8-BALL, ROCKET ZX, SUPER GT, BRUISER, LOCUST LX, GX-2, MINI XS and
-EURO LX read as the N64's paint jobs in more detail. `REVIEWED_KEEP_N64` in `car_models.py` keeps the N64 body for MAGNUM, VENOM,
-CRUSHER and PANTHER, with the reason for each; `--all-cars` writes them anyway for review.
+Result (every car, every primary, with its own trim and with second/third = yellow/magenta): FORMULA 1, 8-BALL, ROCKET ZX, SUPER GT,
+BRUISER, LOCUST LX, GX-2 and MINI XS read as the N64's paint jobs in more detail. `REVIEWED_KEEP_N64` in `car_models.py` keeps the
+N64 body for MAGNUM, VENOM, CRUSHER, EURO LX and PANTHER, with the reason for each; `--all-cars` writes them anyway for review.
 
 ## Cost
 
