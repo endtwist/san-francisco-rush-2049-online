@@ -76,6 +76,8 @@ class Game {
         lastTick = CACurrentMediaTime()
         if quickStart {
             let v = allVenues[selectedVenue]
+            // RUSH_DEV_CARS=<n> (dev, frame-time checks): a seat match of n cars (gcb_set_seat_match: one human, the rest drones)
+            if let n = env["RUSH_DEV_CARS"].flatMap({ Int32($0) }), n > 0 { gcb_set_seat_match(n, 1, 1, 0) }
             gcb_boot_quickstart(Int32(v.index), Int32(selectedCar))
             core.aiEnabled = env["RUSH_AI"] != "0"
             FileHandle.standardError.write(Data("[boot] quick start: \(v.name), car \(selectedCar): the game's own menus driven by pad presses\n".utf8))

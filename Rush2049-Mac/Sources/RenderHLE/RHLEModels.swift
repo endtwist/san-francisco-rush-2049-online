@@ -23,7 +23,8 @@
 // has a paint map beside its base colour texture: its red, green and blue are the weights w1, w2, w3 of the
 // primary, second and third paint colours C1..C3 of the call (TLUT entries 32, 64, 96: the colours
 // car_paint_palette_build wrote). The texture drawn is  base.rgb + w1 C1 + w2 C2 + w3 C3  (clamped), base alpha.
-// The model is built once per colour triple and kept.
+// The model is built once per colour triple and kept; in the app on a background queue (buildsInBackground), the
+// game's own geometry being drawn until it is ready.
 //
 // Minimal glTF 2.0 binary reader: meshes/primitives (triangles), node
 // hierarchy with matrix or TRS, float/normalized-integer accessors, u8/u16/u32
@@ -79,6 +80,17 @@ public final class RHLEModelLibrary {
     var cache: [String: RHLEModel?] = [:]
     var decodedImages: [URL: (w: Int, h: Int, rgba: [UInt8])] = [:]   // base and paint-map PNGs of repaintable models
     public private(set) var loadErrors: [String: String] = [:]
+    /// Time spent reading and building models (GLB parse, repaint, upload) since the last `takeBuildTime()` (RUSH_PERF_LOG).
+    public private(set) var buildSeconds: Double = 0
+    public func takeBuildTime() -> Double { lock.lock(); defer { buildSeconds = 0; lock.unlock() }; return buildSeconds }
+    /// Build models on a background queue (the app's renderer): a model not built yet is nil for the frames until it is
+    /// ready, so the game's own geometry is drawn meanwhile and no frame waits for a GLB read or a repaint. Off (built
+    /// in the call) for tools and tests.
+    public var buildsInBackground = false
+    let buildQueue = DispatchQueue(label: "RHLEModelLibrary.build", qos: .userInitiated)
+    let lock = NSLock()                         // cache, pending, decodedImages, loadErrors, buildSeconds, generation
+    var pending: Set<String> = []
+    var generation = 0                          // reload() drops the builds started before it
 
     public init(device: MTLDevice, resources: URL?) {
         self.device = device
@@ -96,9 +108,13 @@ public final class RHLEModelLibrary {
     }
 
     func reload() {
-        files = [:]
+        lock.lock()
+        generation += 1
+        pending = []
         cache = [:]
         decodedImages = [:]
+        lock.unlock()
+        files = [:]
         packCount = 0
         for base in [resources, pack] {     // later folders replace earlier names: the pack wins
             guard let dir = base?.appendingPathComponent("models"),
@@ -131,21 +147,43 @@ public final class RHLEModelLibrary {
         guard let file = candidates.first(where: { files[$0 + ".glb"] != nil }) else { return nil }
         let repaint = file.hasSuffix("@paint") ? colors : nil
         let key = repaint.map { "\(file)#\($0.0)-\($0.1)-\($0.2)" } ?? file
-        if let m = cache[key] { return m }
-        var m: RHLEModel?
-        do {
-            m = try RHLEModelLibrary.loadGLB(url: files[file + ".glb"]!, device: device, name: name,
-                                              paint: repaint.map { [$0.0, $0.1, $0.2].map(RHLEModelLibrary.rgb5551) },
-                                              decoded: { url in
-                                                  if let d = self.decodedImages[url] { return d }
-                                                  let d = RHLEImage.loadPNG(url)
-                                                  if let d = d { self.decodedImages[url] = d }
-                                                  return d
-                                              })
+        lock.lock()
+        if let m = cache[key] { lock.unlock(); return m }
+        if pending.contains(key) { lock.unlock(); return nil }
+        pending.insert(key)
+        let started = generation
+        lock.unlock()
+        let url = files[file + ".glb"]!
+        let colors = repaint.map { [$0.0, $0.1, $0.2].map(RHLEModelLibrary.rgb5551) }
+        let build = { [self] in
+            let t0 = CFAbsoluteTimeGetCurrent()
+            var m: RHLEModel?
+            var failure: String?
+            do {
+                m = try RHLEModelLibrary.loadGLB(url: url, device: device, name: name, paint: colors, decoded: { url in
+                    self.lock.lock(); let known = self.decodedImages[url]; self.lock.unlock()
+                    if let d = known { return d }
+                    let d = RHLEImage.loadPNG(url)
+                    if let d = d { self.lock.lock(); self.decodedImages[url] = d; self.lock.unlock() }
+                    return d
+                })
+            } catch { failure = "\(error)" }
+            lock.lock()
+            if generation == started {
+                cache[key] = m
+                if let f = failure { loadErrors[key] = f }
+                pending.remove(key)
+                buildSeconds += CFAbsoluteTimeGetCurrent() - t0
+            }
+            lock.unlock()
         }
-        catch { loadErrors[key] = "\(error)" }
-        cache[key] = m
-        return m
+        if buildsInBackground {
+            buildQueue.async(execute: build)
+            return nil
+        }
+        build()
+        lock.lock(); defer { lock.unlock() }
+        return cache[key] ?? nil
     }
 
     /// An RGBA5551 colour as 0..1 RGB (each 5-bit field / 31, as the renderer reads TLUT colours).

@@ -43,4 +43,16 @@ let other = library.model(name: "CAR3FRAME1", lod: 0, paint: nil, trim: nil, col
 check(other !== m && other?.primitives.first?.texture.map { Array(texels($0)[0..<4]) } == [0, 0, 255, 255], "another triple is built with its own colours")
 check(library.model(name: "CAR3FRAME1", lod: 0, paint: 7) == nil, "without colours there is no repaint")
 check(library.model(name: "CAR3SHEEN", lod: 0, colors: (red, grey, blue))?.primitives.isEmpty == true, "the SHEEN shell is empty")
+// in the app the models build on a background queue: nil until ready, then the model
+let background = RHLEModelLibrary(device: device, resources: nil)
+background.buildsInBackground = true
+background.setPack(fixture)
+let first = background.model(name: "CAR3FRAME1", lod: 0, colors: (red, grey, blue))
+var later: RHLEModel?
+for _ in 0..<200 where later == nil {
+    Thread.sleep(forTimeInterval: 0.01)
+    later = background.model(name: "CAR3FRAME1", lod: 0, colors: (red, grey, blue))
+}
+check(first == nil && later?.primitives.first?.texture.map { Array(texels($0)[0..<4]) } == [255, 0, 0, 255],
+      "a background build returns nil at first, then the repainted model")
 exit(failures == 0 ? 0 : 1)
