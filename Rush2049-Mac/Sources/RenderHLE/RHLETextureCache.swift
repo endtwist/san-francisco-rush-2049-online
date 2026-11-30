@@ -286,6 +286,8 @@ public final class RHLETextureCache {
         }
         return "[tex] highQuality \(highQuality): \(replaced) replaced keys in the frame, \(resident) resident as replacements, "
             + "\(lines.count) with the game's texels\n" + lines.joined(separator: "\n")
+    }
+
     /// Texture-table entry `i` of `frame` as an image, resolved as texture(_:of:) resolves it (the replacement, else the decoded
     /// texels), with its N64 size and address modes: the round sky's seams (RHLESkySeams) sample it on the CPU.
     func image(_ i: Int, of frame: RHLEFrame) -> RHLESkyImage? {
