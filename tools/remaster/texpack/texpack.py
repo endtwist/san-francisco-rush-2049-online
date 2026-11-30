@@ -71,9 +71,9 @@ def venue_table(venue):
 def animated_keys(venue):
     """Every key of a flipbook group: replacing them with one image would stop the animation.
     (uv_scroll groups keep one key; the scroll moves the tile origin, so they stay replaceable.)
-    The screens set: the keys screens.py saw come and go on a screen (flipbook frames, blinking parts)."""
+    The screens set has none here: its flipbooks are mapped whole or left alone after matching (whole_flipbooks)."""
     if venue == SCREENS:
-        return set(screens.table()['animated'])
+        return set()
     p = os.path.join(MESHES, '%s_aliases.json' % venue)
     out = set()
     if os.path.exists(p):
@@ -212,8 +212,30 @@ def selections(work, venues, origins=('arcade', 'dc')):
                 sel[k] = (c, 'same resolution')
             else:
                 sel[k] = (c, None)
+        if venue == SCREENS:
+            whole_flipbooks(sel)
         out[venue] = sel
     return out
+
+
+def whole_flipbooks(sel):
+    """The screens set's flipbooks (screens.py flipbooks()) mapped whole or not at all: a flipbook whose every frame is
+    used and whose frames seen leave no gap keeps them; any other has all its frames marked 'animated' (left alone).
+    Returns [(keys, mapped, why)] for the survey."""
+    report = []
+    for book in screens.table().get('flipbooks', []):
+        keys = [k for k in book['keys'] if k in sel]
+        unmatched = [k for k in keys if sel[k][1] is not None]
+        if book['complete'] and not unmatched and len(keys) == len(book['keys']):
+            report.append((book['keys'], True, 'every frame matched'))
+            continue
+        why = 'frames missing between those seen' if not book['complete'] else \
+            '%d of %d frames not usable (%s)' % (len(unmatched), len(book['keys']),
+                                                 ', '.join(sorted(set(sel[k][1] for k in unmatched))))
+        for k in keys:
+            sel[k] = (sel[k][0], 'animated')
+        report.append((book['keys'], False, why))
+    return report
 
 
 def car_family(source):

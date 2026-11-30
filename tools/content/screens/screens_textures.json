@@ -1,106 +1,485 @@
 {
- "animated": [
-  "06474A2F68472B0D",
-  "0BE50395E6A913CF",
-  "0E2DC591E90FA605",
-  "0EB4770860267519",
-  "161A672212D63B64",
-  "16AD4E0882D5DCFD",
-  "1730BA354555109A",
-  "177C34830FAC245C",
-  "1866BBBB5705F933",
-  "1F4889EFB330721D",
-  "1F9B166486A7DB03",
-  "25B619C65A47480B",
-  "2FBA6B59861883C3",
-  "2FC352AA1A9CCFCB",
-  "30A9687D2CB80C93",
-  "349C0404F0A86DAE",
-  "36EE6301C960D9E6",
-  "3782741AF5FF90D5",
-  "3B2CB9E560AF270E",
-  "3DA24B194FD32CFC",
-  "464ED3C5B3ED9413",
-  "4781F7007BA680B8",
-  "4C9B6D2CD3C63D72",
-  "531D1E8C375DE521",
-  "533B6BE775CF07AB",
-  "580C870C6B386A7D",
-  "5C15C115AC98E63A",
-  "5D8A4FA3B9493EB4",
-  "5F3B237192BF9032",
-  "60B7CA2E9FDE38F1",
-  "66865C149DE7F435",
-  "6A60EBA0B9F06580",
-  "6A6135140A7747AA",
-  "70C7C6E53BED2EDD",
-  "70D0C7736F0C7B8B",
-  "72403E8EB801648F",
-  "75A9858651BDF115",
-  "761993C68C8128C2",
-  "76BB08AE37713863",
-  "774FF0289B6BBF45",
-  "7823BE0FC6A9BEBD",
-  "78E77C7650458D52",
-  "7A3C9F29A11758E5",
-  "7C49301C924B1869",
-  "7D59165EF623FC9E",
-  "7DDA3082A7839319",
-  "81C7BA438F9F6238",
-  "83C5F3EB0D1430B5",
-  "85749899FBC693D2",
-  "86FFE83E96E84E0C",
-  "8773E18D1A054144",
-  "8992524D3EC1B125",
-  "8E2388D18788BEB8",
-  "9273C9CBBBA87442",
-  "92E5AB90E56FC726",
-  "931FAFDE5320753A",
-  "93A2241F7A31BE95",
-  "9DC929499A3B37BE",
-  "9ED11BDF89428A57",
-  "A2133A2E58BEFD99",
-  "A97B9C82B205A24E",
-  "ADE1C708F05791FE",
-  "AE4B0B5DDFE88F0D",
-  "BADD0D27C3CA124A",
-  "BE944F13252098C2",
-  "C86BA50EF654DCCE",
-  "C957392CBB66DCA3",
-  "CC2AF8677D665C5F",
-  "CC632E81B6A9E436",
-  "CD4E4268121A7A6C",
-  "CD6363D15A831F1C",
-  "CDB2D20589BC3164",
-  "CE1D18C385CB6FD0",
-  "CE65D712D7BEF353",
-  "CE8187083740BFF4",
-  "CE866681206CE0A1",
-  "D0842764D7C63841",
-  "D2286FC1BBFD4FDD",
-  "D30286666AF1A748",
-  "D3E0B1DD0C4C96B6",
-  "D60338A4CF59361A",
-  "D6D44926E62729CA",
-  "D71A4F382B09D501",
-  "D75F9FE27CEDF46A",
-  "D83509E6632E447D",
-  "DBF79296349F7720",
-  "E1727CF5AE0777ED",
-  "E3DBCD2A63D0F217",
-  "E6A905E035234A25",
-  "E6B13FB176AC46AE",
-  "E751C87576B9A53D",
-  "E82DBBC705C942EC",
-  "E8D58DF3BFF99CFF",
-  "EA5C9D47D8C19B8B",
-  "EEBD568CD41FECBA",
-  "EF55F7E99FEACB06",
-  "F8BFAF61D320021C",
-  "F9A86CE542251C49",
-  "F9F9CB24C8CA61E3",
-  "FA83B27157AD73CE",
-  "FC9D84551FADF5A0"
+ "flipbooks": [
+  {
+   "complete": false,
+   "keys": [
+    "3B2CB9E560AF270E"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "931FAFDE5320753A"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "3782741AF5FF90D5"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "EEBD568CD41FECBA"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "7823BE0FC6A9BEBD"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "75A9858651BDF115"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "D83509E6632E447D"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "161A672212D63B64"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "F9F9CB24C8CA61E3"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "83C5F3EB0D1430B5"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "5C15C115AC98E63A"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "9273C9CBBBA87442"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "6A60EBA0B9F06580"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "85749899FBC693D2"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "E68F54A0B9B36B64"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "0EB4770860267519"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "8E2388D18788BEB8"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "70D0C7736F0C7B8B"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "57E34AD2E0092301",
+    "8CDAD359BC5CBD57",
+    "1C6883F2D227C24B",
+    "70EB43F14499B909",
+    "C86BA50EF654DCCE"
+   ],
+   "stride": 8
+  },
+  {
+   "complete": false,
+   "keys": [
+    "ADE1C708F05791FE"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": true,
+   "keys": [
+    "30A9687D2CB80C93",
+    "86FFE83E96E84E0C"
+   ],
+   "stride": 3648
+  },
+  {
+   "complete": false,
+   "keys": [
+    "EA5C9D47D8C19B8B"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": true,
+   "keys": [
+    "B0D4C42688DC0FCF",
+    "CD4E4268121A7A6C"
+   ],
+   "stride": 1760
+  },
+  {
+   "complete": true,
+   "keys": [
+    "CE866681206CE0A1",
+    "761993C68C8128C2"
+   ],
+   "stride": 7680
+  },
+  {
+   "complete": false,
+   "keys": [
+    "531D1E8C375DE521"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": true,
+   "keys": [
+    "E3DBCD2A63D0F217",
+    "B2237D8BE1ED7476",
+    "F63742835F0597A4",
+    "CC2AF8677D665C5F",
+    "8773E18D1A054144",
+    "F09C55918E63AC89",
+    "880D65703518C2C1",
+    "1730BA354555109A"
+   ],
+   "stride": 256
+  },
+  {
+   "complete": false,
+   "keys": [
+    "18104563321B19ED"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "4CC3818A1F8D62A9"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "6A6135140A7747AA",
+    "9DC929499A3B37BE",
+    "3DA24B194FD32CFC",
+    "70C7C6E53BED2EDD",
+    "76BB08AE37713863",
+    "F8BFAF61D320021C",
+    "FC9D84551FADF5A0",
+    "4781F7007BA680B8",
+    "E1727CF5AE0777ED",
+    "D75F9FE27CEDF46A"
+   ],
+   "stride": 512
+  },
+  {
+   "complete": false,
+   "keys": [
+    "CA2B2CADBEF474AE"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": true,
+   "keys": [
+    "7A3C9F29A11758E5",
+    "92E5AB90E56FC726"
+   ],
+   "stride": 36032
+  },
+  {
+   "complete": true,
+   "keys": [
+    "1DC520157B154AC9",
+    "BF48D77A5C9392C4"
+   ],
+   "stride": 2592
+  },
+  {
+   "complete": false,
+   "keys": [
+    "AE4B0B5DDFE88F0D"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "CC632E81B6A9E436"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "16AD4E0882D5DCFD"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "EF55F7E99FEACB06"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "C957392CBB66DCA3"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "A811D7C45F0CA659"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "196DDFBF1DB53583",
+    "2637A94524FA28F4",
+    "FC372686F3FC9FCB",
+    "177C34830FAC245C",
+    "349C0404F0A86DAE",
+    "4CBD0EA788247643"
+   ],
+   "stride": 1248
+  },
+  {
+   "complete": false,
+   "keys": [
+    "7DDA3082A7839319",
+    "1F4889EFB330721D",
+    "5F3B237192BF9032",
+    "D30286666AF1A748",
+    "25B619C65A47480B",
+    "2FBA6B59861883C3",
+    "BE944F13252098C2",
+    "4C9B6D2CD3C63D72",
+    "93A2241F7A31BE95",
+    "CE1D18C385CB6FD0",
+    "774FF0289B6BBF45",
+    "72403E8EB801648F",
+    "CD6363D15A831F1C",
+    "81C7BA438F9F6238",
+    "1866BBBB5705F933",
+    "CE8187083740BFF4",
+    "FA83B27157AD73CE",
+    "1F9B166486A7DB03",
+    "E8D58DF3BFF99CFF",
+    "9ED11BDF89428A57",
+    "E6B13FB176AC46AE",
+    "2FC352AA1A9CCFCB",
+    "580C870C6B386A7D",
+    "36EE6301C960D9E6",
+    "464ED3C5B3ED9413",
+    "D6D44926E62729CA",
+    "D2286FC1BBFD4FDD",
+    "DBF79296349F7720",
+    "CDB2D20589BC3164",
+    "66865C149DE7F435",
+    "8992524D3EC1B125",
+    "F9A86CE542251C49",
+    "CE65D712D7BEF353",
+    "D0842764D7C63841",
+    "5D8A4FA3B9493EB4",
+    "A97B9C82B205A24E",
+    "E6A905E035234A25",
+    "A2133A2E58BEFD99",
+    "78E77C7650458D52"
+   ],
+   "stride": 512
+  },
+  {
+   "complete": false,
+   "keys": [
+    "0BE50395E6A913CF"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "E9B65CD82CB0F634"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "4BA9369D9D5172A8",
+    "E1F124016E20DD85",
+    "F0FA67A0A5CAF86F",
+    "53F5EF6EFBB1178A",
+    "678A41E858C42DE1",
+    "0BA4CB46F3B89AAA",
+    "783A1193158F1D90",
+    "6CE51CFBB25D9FFF",
+    "9FFD7CB31C4A9712",
+    "D73E9A846B784742",
+    "5D12BD81EC56382E",
+    "0221721157BE44A2",
+    "DFD224FBBC5A9983"
+   ],
+   "stride": 8192
+  },
+  {
+   "complete": true,
+   "keys": [
+    "E82DBBC705C942EC",
+    "D3E0B1DD0C4C96B6"
+   ],
+   "stride": 47648
+  },
+  {
+   "complete": true,
+   "keys": [
+    "8B765B77CA29A316",
+    "E751C87576B9A53D"
+   ],
+   "stride": 1760
+  },
+  {
+   "complete": false,
+   "keys": [
+    "D60338A4CF59361A"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "3ABCBD4224D3B693"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": true,
+   "keys": [
+    "60B7CA2E9FDE38F1",
+    "06474A2F68472B0D"
+   ],
+   "stride": 21248
+  },
+  {
+   "complete": false,
+   "keys": [
+    "533B6BE775CF07AB"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "E214D99732B1998F"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "D71A4F382B09D501"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "7D59165EF623FC9E"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": false,
+   "keys": [
+    "BADD0D27C3CA124A"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": true,
+   "keys": [
+    "7C49301C924B1869",
+    "0E2DC591E90FA605"
+   ],
+   "stride": 1056
+  },
+  {
+   "complete": false,
+   "keys": [
+    "63AD8B2F991FFEC4"
+   ],
+   "stride": 0
+  },
+  {
+   "complete": true,
+   "keys": [
+    "AE0FC336AB6862EB",
+    "C2C7598AF9A367E1",
+    "A4569794CCDAF948",
+    "66CC63D0BD17E6D1",
+    "34780B2FF6A40EA9"
+   ],
+   "stride": 2080
+  }
  ],
  "screens": [
   "startup",
@@ -153,7 +532,22 @@
   "online_browse_rooms",
   "online_room_lobby",
   "online_lobby_ready",
-  "online_results"
+  "online_results",
+  "fx_battle_weapons_a",
+  "fx_battle_weapons_b",
+  "fx_battle_weapons_c",
+  "fx_battle_kills_a",
+  "fx_battle_kills_b",
+  "fx_battle_scorch",
+  "fx_battle_pickups_a",
+  "fx_battle_pickups_b",
+  "fx_battle_sonic",
+  "fx_battle_lob",
+  "fx_battle_mines",
+  "fx_cone_hit",
+  "fx_stunt_a",
+  "fx_stunt_b",
+  "fx_race_long"
  ],
  "textures": {
   "0058999DCD82A46D": {
@@ -175,7 +569,17 @@
     "battle2p_hud",
     "battle_results",
     "race2p_hud",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob"
    ],
    "w": 80
   },
@@ -188,6 +592,16 @@
     "select_track"
    ],
    "w": 256
+  },
+  "0221721157BE44A2": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
   },
   "033B50270590DD95": {
    "h": 32,
@@ -207,7 +621,18 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -222,13 +647,26 @@
    ],
    "w": 16
   },
+  "05C95DA2B671A0CD": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_mines"
+   ],
+   "w": 16
+  },
   "06474A2F68472B0D": {
    "h": 64,
    "kinds": [
     0
    ],
    "screens": [
-    "race2p_hud"
+    "race2p_hud",
+    "stunt4p_hud"
    ],
    "w": 32
   },
@@ -337,7 +775,28 @@
    ],
    "screens": [
     "countdown",
-    "race_hud"
+    "race_hud",
+    "fx_race_long"
+   ],
+   "w": 32
+  },
+  "0BA4CB46F3B89AAA": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
+  },
+  "0BE50395E6A913CF": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "countdown"
    ],
    "w": 32
   },
@@ -360,7 +819,17 @@
     "battle2p_hud",
     "battle_results",
     "race2p_hud",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob"
    ],
    "w": 80
   },
@@ -401,6 +870,7 @@
     0
    ],
    "screens": [
+    "attract",
     "practice_results"
    ],
    "w": 64
@@ -445,8 +915,10 @@
     0
    ],
    "screens": [
+    "attract",
     "practice_results",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 16
   },
@@ -466,7 +938,11 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 32
   },
@@ -498,7 +974,17 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -531,6 +1017,17 @@
     "title"
    ],
    "w": 256
+  },
+  "125A6FFA250E18D2": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_kills_a",
+    "fx_battle_kills_b"
+   ],
+   "w": 32
   },
   "12FD734CF7E933A3": {
    "h": 32,
@@ -568,7 +1065,21 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
+   ],
+   "w": 32
+  },
+  "14638B7A0FDB7E94": {
+   "h": 64,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_weapons_b"
    ],
    "w": 32
   },
@@ -648,7 +1159,9 @@
     0
    ],
    "screens": [
-    "stunt_hud"
+    "stunt_hud",
+    "fx_stunt_a",
+    "fx_stunt_b"
    ],
    "w": 128
   },
@@ -658,10 +1171,23 @@
     0
    ],
    "screens": [
+    "attract",
     "practice_results",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 8
+  },
+  "16AD4E0882D5DCFD": {
+   "h": 8,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract",
+    "fx_race_long"
+   ],
+   "w": 32
   },
   "16C9C5A9399242CE": {
    "h": 8,
@@ -683,9 +1209,25 @@
     "pause_audio",
     "pause_video",
     "pause_rumble",
-    "race2p_results"
+    "race2p_results",
+    "stunt4p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
+  },
+  "177C34830FAC245C": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "battle4p_hud",
+    "fx_battle_kills_a"
+   ],
+   "w": 32
   },
   "18104563321B19ED": {
    "h": 16,
@@ -695,9 +1237,47 @@
    "screens": [
     "race_hud",
     "pause_audio",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
+  },
+  "1866BBBB5705F933": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
+  "196DDFBF1DB53583": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_scorch"
+   ],
+   "w": 32
+  },
+  "1B074EEBF6A0C54C": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "1B55FF77893EB6CC": {
    "h": 16,
@@ -706,7 +1286,9 @@
    ],
    "screens": [
     "pause_audio",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -720,6 +1302,17 @@
    ],
    "w": 32
   },
+  "1C6883F2D227C24B": {
+   "h": 8,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_cone_hit",
+    "fx_race_long"
+   ],
+   "w": 16
+  },
   "1CFB3A0A06569F04": {
    "h": 4,
    "kinds": [
@@ -727,9 +1320,40 @@
    ],
    "screens": [
     "battle2p_hud",
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 64
+  },
+  "1DC520157B154AC9": {
+   "h": 64,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_cone_hit"
+   ],
+   "w": 16
+  },
+  "1F3F2951CC7049AD": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "1F4889EFB330721D": {
    "h": 16,
@@ -737,8 +1361,29 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
+   ],
+   "w": 32
+  },
+  "1F9B166486A7DB03": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
+  "203293D17B97AAF6": {
+   "h": 64,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_cone_hit"
    ],
    "w": 32
   },
@@ -909,6 +1554,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
    ],
@@ -954,7 +1600,8 @@
     0
    ],
    "screens": [
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit"
    ],
    "w": 32
   },
@@ -1009,7 +1656,18 @@
    ],
    "screens": [
     "battle2p_hud",
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -1021,7 +1679,8 @@
    "screens": [
     "pause_controls",
     "pause_audio",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 64
   },
@@ -1043,7 +1702,18 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -1056,6 +1726,16 @@
     "car_select"
    ],
    "w": 16
+  },
+  "28E4A72566B31A2D": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "29AF1C15872ECD7C": {
    "h": 32,
@@ -1077,13 +1757,24 @@
    ],
    "w": 64
   },
+  "2B53FE7BDAC90CCE": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
   "2BF5E65C59141296": {
    "h": 32,
    "kinds": [
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -1105,7 +1796,16 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -1117,7 +1817,18 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -1137,7 +1848,8 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -1188,8 +1900,19 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
+   ],
+   "w": 32
+  },
+  "2FC352AA1A9CCFCB": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
    ],
    "w": 32
   },
@@ -1202,7 +1925,17 @@
     "battle2p_hud",
     "battle_results",
     "race2p_hud",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob"
    ],
    "w": 80
   },
@@ -1212,6 +1945,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
    ],
@@ -1225,7 +1959,18 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -1249,6 +1994,16 @@
    ],
    "w": 256
   },
+  "32F460B98E22F256": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
   "331EFCCB099E3E83": {
    "h": 8,
    "kinds": [
@@ -1258,6 +2013,26 @@
     "car_select"
    ],
    "w": 64
+  },
+  "334FF74848FBFF57": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
+  "33723A5C39CF0E0C": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_race_long"
+   ],
+   "w": 32
   },
   "33BE679471657618": {
    "h": 8,
@@ -1277,9 +2052,42 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
+  },
+  "34780B2FF6A40EA9": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_weapons_a",
+    "fx_battle_pickups_a",
+    "fx_race_long"
+   ],
+   "w": 128
+  },
+  "349C0404F0A86DAE": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "battle4p_hud"
+   ],
+   "w": 32
   },
   "35A9644756C6C914": {
    "h": 8,
@@ -1311,16 +2119,38 @@
    ],
    "w": 16
   },
+  "36EE6301C960D9E6": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
   "3782741AF5FF90D5": {
    "h": 1,
    "kinds": [
     0
    ],
    "screens": [
+    "attract",
     "practice_results",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 2
+  },
+  "37FBE4177D5B4CEB": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "38D5568878050024": {
    "h": 16,
@@ -1330,7 +2160,15 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -1341,9 +2179,20 @@
    ],
    "screens": [
     "pause_controls",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 64
+  },
+  "38F97BC6BCB2B52E": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_scorch"
+   ],
+   "w": 32
   },
   "3A96B9A190B83FCB": {
    "h": 16,
@@ -1356,6 +2205,33 @@
    ],
    "w": 48
   },
+  "3ABCBD4224D3B693": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
+  },
+  "3B2CB9E560AF270E": {
+   "h": 4,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "obstacle_hud",
+    "race2p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_pickups_b",
+    "fx_battle_lob",
+    "fx_cone_hit"
+   ],
+   "w": 1
+  },
   "3B39C31D8CBDACBC": {
    "h": 32,
    "kinds": [
@@ -1364,7 +2240,18 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -1432,6 +2319,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_menu",
     "pause_options",
     "pause_audio",
@@ -1514,9 +2402,20 @@
    ],
    "screens": [
     "pause_controls",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 32
+  },
+  "4271D3858B354D7A": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "4368F9920FB0916F": {
    "h": 16,
@@ -1528,6 +2427,16 @@
    ],
    "w": 32
   },
+  "44130B19CBEF7264": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
   "44C6A72341E8AE77": {
    "h": 8,
    "kinds": [
@@ -1537,6 +2446,16 @@
     "car_select"
    ],
    "w": 64
+  },
+  "45624ACC96028BB8": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "458F3F04AE8680A6": {
    "h": 8,
@@ -1582,6 +2501,16 @@
    ],
    "w": 128
   },
+  "464ED3C5B3ED9413": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
   "46643F739B0924C1": {
    "h": 16,
    "kinds": [
@@ -1605,9 +2534,21 @@
     "pause_controls",
     "pause_audio",
     "pause_video",
-    "pause_rumble"
+    "pause_rumble",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 64
+  },
+  "4781F7007BA680B8": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
   },
   "4A5EB818992068D0": {
    "h": 16,
@@ -1617,7 +2558,16 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -1641,12 +2591,23 @@
    ],
    "w": 128
   },
+  "4BA9369D9D5172A8": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
+  },
   "4C9B6D2CD3C63D72": {
    "h": 16,
    "kinds": [
     0
    ],
    "screens": [
+    "attract",
     "pause_menu",
     "pause_options",
     "pause_audio",
@@ -1660,9 +2621,20 @@
     0
    ],
    "screens": [
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit"
    ],
    "w": 32
+  },
+  "4CC3818A1F8D62A9": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_scorch"
+   ],
+   "w": 16
   },
   "4CD58A2575BE788B": {
    "h": 16,
@@ -1680,7 +2652,11 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 32
   },
@@ -1690,7 +2666,8 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -1724,7 +2701,15 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -1758,6 +2743,26 @@
    ],
    "w": 256
   },
+  "531D1E8C375DE521": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
+  },
+  "533B6BE775CF07AB": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "stunt4p_hud"
+   ],
+   "w": 64
+  },
   "53A49457F98E9ADF": {
    "h": 32,
    "kinds": [
@@ -1768,6 +2773,16 @@
    ],
    "w": 64
   },
+  "53AA2D95CBA7EC92": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
   "53EC7D8B88917397": {
    "h": 8,
    "kinds": [
@@ -1777,6 +2792,16 @@
     "pause_audio"
    ],
    "w": 16
+  },
+  "53F5EF6EFBB1178A": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
   },
   "5571EE9CFE7629C4": {
    "h": 8,
@@ -1866,9 +2891,31 @@
     "pause_audio",
     "pause_video",
     "pause_rumble",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 64
+  },
+  "57E34AD2E0092301": {
+   "h": 8,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_race_long"
+   ],
+   "w": 16
+  },
+  "580C870C6B386A7D": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
   },
   "587E3E04095469DD": {
    "h": 16,
@@ -1886,9 +2933,23 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 32
+  },
+  "5B759E9B37F1AD67": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "5BBD1371914D6D16": {
    "h": 32,
@@ -1906,7 +2967,11 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -1919,6 +2984,36 @@
     "title"
    ],
    "w": 256
+  },
+  "5C15C115AC98E63A": {
+   "h": 8,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "stunt4p_hud"
+   ],
+   "w": 8
+  },
+  "5D12BD81EC56382E": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
+  },
+  "5D8A4FA3B9493EB4": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
   },
   "5E86CA8CD2A1DAB2": {
    "h": 8,
@@ -1970,6 +3065,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
    ],
@@ -2019,6 +3115,16 @@
    ],
    "w": 32
   },
+  "60B7CA2E9FDE38F1": {
+   "h": 64,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "countdown"
+   ],
+   "w": 32
+  },
   "619E4AC5B40FFADD": {
    "h": 32,
    "kinds": [
@@ -2026,7 +3132,9 @@
    ],
    "screens": [
     "pause_audio",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 32
   },
@@ -2056,7 +3164,9 @@
     "pause_audio",
     "pause_video",
     "pause_rumble",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -2103,6 +3213,16 @@
     "select_track"
    ],
    "w": 256
+  },
+  "63AD8B2F991FFEC4": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_cone_hit"
+   ],
+   "w": 64
   },
   "63E0A6400929B400": {
    "h": 32,
@@ -2182,6 +3302,58 @@
    ],
    "w": 32
   },
+  "665EB67B5CE32880": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
+  "66865C149DE7F435": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
+  "66CC63D0BD17E6D1": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_weapons_a",
+    "fx_battle_pickups_a",
+    "fx_race_long"
+   ],
+   "w": 128
+  },
+  "66EC8CC1520172DC": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
+  "678A41E858C42DE1": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
+  },
   "68335E643A83DF87": {
    "h": 16,
    "kinds": [
@@ -2198,7 +3370,11 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 32
   },
@@ -2225,7 +3401,9 @@
     "pause_audio",
     "pause_video",
     "pause_rumble",
-    "obstacle_hud"
+    "obstacle_hud",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 80
   },
@@ -2269,6 +3447,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_menu",
     "pause_options",
     "pause_audio",
@@ -2282,6 +3461,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_menu",
     "pause_options",
     "pause_controls"
@@ -2306,7 +3486,16 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -2343,6 +3532,16 @@
     "online_results"
    ],
    "w": 256
+  },
+  "6CE51CFBB25D9FFF": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
   },
   "6E5DC4A271DCFC36": {
    "h": 32,
@@ -2408,13 +3607,36 @@
    ],
    "w": 64
   },
+  "70C7C6E53BED2EDD": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
+  },
   "70D0C7736F0C7B8B": {
    "h": 8,
    "kinds": [
     0
    ],
    "screens": [
-    "race2p_hud"
+    "attract",
+    "race2p_hud",
+    "fx_cone_hit"
+   ],
+   "w": 16
+  },
+  "70EB43F14499B909": {
+   "h": 8,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -2426,7 +3648,15 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -2446,6 +3676,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
    ],
@@ -2457,7 +3688,9 @@
     0
    ],
    "screens": [
-    "race2p_hud"
+    "attract",
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 4
   },
@@ -2467,6 +3700,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
    ],
@@ -2488,7 +3722,11 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -2502,12 +3740,23 @@
    ],
    "w": 128
   },
+  "76BB08AE37713863": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
+  },
   "774FF0289B6BBF45": {
    "h": 16,
    "kinds": [
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
    ],
@@ -2527,7 +3776,9 @@
     "pause_audio",
     "pause_video",
     "pause_rumble",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -2541,13 +3792,24 @@
    ],
    "w": 256
   },
+  "77D4CDFDB361AAFC": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
   "77E9CF9D00E8BF0A": {
    "h": 16,
    "kinds": [
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -2557,10 +3819,22 @@
     0
    ],
    "screens": [
+    "attract",
     "practice_results",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 4
+  },
+  "783A1193158F1D90": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
   },
   "784280EBFDDEAE40": {
    "h": 8,
@@ -2596,6 +3870,16 @@
    ],
    "w": 256
   },
+  "78E77C7650458D52": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
   "7978CC24A552551C": {
    "h": 32,
    "kinds": [
@@ -2619,6 +3903,16 @@
     "car_select"
    ],
    "w": 32
+  },
+  "7A3C9F29A11758E5": {
+   "h": 64,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
   },
   "7A49FC77A135C42C": {
    "h": 8,
@@ -2660,6 +3954,7 @@
     0
    ],
    "screens": [
+    "attract",
     "practice_results"
    ],
    "w": 64
@@ -2673,6 +3968,16 @@
     "countdown"
    ],
    "w": 32
+  },
+  "7D59165EF623FC9E": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 64
   },
   "7D7FFAB5F5C5E9E1": {
    "h": 8,
@@ -2700,6 +4005,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
    ],
@@ -2712,7 +4018,18 @@
    ],
    "screens": [
     "battle2p_hud",
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -2796,9 +4113,23 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 16
+  },
+  "81C7BA438F9F6238": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
   },
   "83305B308780E9FD": {
    "h": 8,
@@ -2819,7 +4150,17 @@
     "battle2p_hud",
     "battle_results",
     "race2p_hud",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob"
    ],
    "w": 80
   },
@@ -2829,7 +4170,9 @@
     0
    ],
    "screens": [
-    "race2p_hud"
+    "attract",
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 8
   },
@@ -2839,7 +4182,8 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -2853,6 +4197,32 @@
    ],
    "w": 256
   },
+  "85749899FBC693D2": {
+   "h": 64,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "obstacle_hud",
+    "race2p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_pickups_b",
+    "fx_battle_lob",
+    "fx_cone_hit"
+   ],
+   "w": 8
+  },
+  "86FFE83E96E84E0C": {
+   "h": 8,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
+  },
   "8773E18D1A054144": {
    "h": 16,
    "kinds": [
@@ -2862,7 +4232,12 @@
     "race_hud",
     "pause_audio",
     "pause_video",
-    "pause_rumble"
+    "pause_rumble",
+    "stunt4p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -2886,7 +4261,11 @@
     "pause_audio",
     "pause_video",
     "pause_rumble",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -2915,9 +4294,23 @@
     "pause_video",
     "pause_rumble",
     "stunt_hud",
-    "obstacle_hud"
+    "obstacle_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 48
+  },
+  "8992524D3EC1B125": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
   },
   "89C5EACF33C1BF88": {
    "h": 8,
@@ -2937,7 +4330,17 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -2947,7 +4350,8 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -2975,9 +4379,35 @@
     "pause_video",
     "practice_results",
     "battle4p_hud",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_battle_weapons_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 32
+  },
+  "8CDAD359BC5CBD57": {
+   "h": 8,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_cone_hit",
+    "fx_race_long"
+   ],
+   "w": 16
+  },
+  "8CFF5563BC578155": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "8D9F2ADD3E6664AA": {
    "h": 16,
@@ -2995,14 +4425,27 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_menu",
     "pause_options",
     "pause_controls",
     "pause_audio",
     "pause_video",
-    "practice_results"
+    "practice_results",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
+  },
+  "8E8C8C6E6EF576CA": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_race_long"
+   ],
+   "w": 64
   },
   "8F6AB3E4AF51941B": {
    "h": 8,
@@ -3040,7 +4483,8 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -3100,6 +4544,16 @@
    ],
    "w": 32
   },
+  "9273C9CBBBA87442": {
+   "h": 8,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 8
+  },
   "92AF9DDCDBDA3FD1": {
    "h": 8,
    "kinds": [
@@ -3110,15 +4564,44 @@
    ],
    "w": 256
   },
+  "92E5AB90E56FC726": {
+   "h": 64,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract",
+    "fx_race_long"
+   ],
+   "w": 16
+  },
+  "931FAFDE5320753A": {
+   "h": 8,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "obstacle_hud",
+    "race2p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_pickups_b",
+    "fx_battle_lob",
+    "fx_cone_hit"
+   ],
+   "w": 1
+  },
   "93A2241F7A31BE95": {
    "h": 16,
    "kinds": [
     0
    ],
    "screens": [
+    "attract",
     "pause_menu",
     "pause_options",
-    "pause_audio"
+    "pause_audio",
+    "race2p_hud"
    ],
    "w": 32
   },
@@ -3131,7 +4614,17 @@
     "battle2p_hud",
     "battle_results",
     "race2p_hud",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob"
    ],
    "w": 80
   },
@@ -3165,7 +4658,8 @@
     "pause_options",
     "pause_controls",
     "pause_audio",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 32
   },
@@ -3185,7 +4679,8 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -3209,6 +4704,16 @@
    ],
    "w": 32
   },
+  "98476308E6663E3F": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
   "985BAA9B85898360": {
    "h": 16,
    "kinds": [
@@ -3217,7 +4722,16 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -3270,7 +4784,17 @@
     "battle2p_hud",
     "battle_results",
     "race2p_hud",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob"
    ],
    "w": 80
   },
@@ -3282,7 +4806,38 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
+   ],
+   "w": 32
+  },
+  "9A9AA948188E1D65": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
+  "9AE6AC46509DB720": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_lob"
    ],
    "w": 32
   },
@@ -3312,6 +4867,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_menu",
     "pause_options",
     "pause_audio",
@@ -3353,13 +4909,24 @@
    ],
    "w": 256
   },
+  "9ED11BDF89428A57": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
   "9FC4AC2CBFBEDA01": {
    "h": 32,
    "kinds": [
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -3374,6 +4941,16 @@
     "pause_options",
     "pause_controls",
     "race2p_hud"
+   ],
+   "w": 32
+  },
+  "9FFD7CB31C4A9712": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
    ],
    "w": 32
   },
@@ -3399,6 +4976,16 @@
    ],
    "w": 32
   },
+  "A2133A2E58BEFD99": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
   "A358E4CBD71FF241": {
    "h": 25,
    "kinds": [
@@ -3408,7 +4995,17 @@
     "battle2p_hud",
     "battle_results",
     "race2p_hud",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob"
    ],
    "w": 80
   },
@@ -3421,6 +5018,18 @@
     "race2p_hud"
    ],
    "w": 32
+  },
+  "A4569794CCDAF948": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_weapons_a",
+    "fx_battle_pickups_a",
+    "fx_race_long"
+   ],
+   "w": 128
   },
   "A49778F330F7018A": {
    "h": 8,
@@ -3528,7 +5137,18 @@
    "screens": [
     "name_entry",
     "best_laps",
-    "results"
+    "results",
+    "fx_cone_hit"
+   ],
+   "w": 32
+  },
+  "A97B9C82B205A24E": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
    ],
    "w": 32
   },
@@ -3568,9 +5188,34 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 32
+  },
+  "ADE1C708F05791FE": {
+   "h": 8,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "race2p_hud"
+   ],
+   "w": 16
+  },
+  "AE0FC336AB6862EB": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_scorch",
+    "fx_cone_hit"
+   ],
+   "w": 128
   },
   "AE4B0B5DDFE88F0D": {
    "h": 8,
@@ -3578,8 +5223,10 @@
     0
    ],
    "screens": [
+    "attract",
     "practice_results",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 32
   },
@@ -3651,7 +5298,12 @@
     "pause_video",
     "practice_results",
     "battle4p_hud",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_battle_weapons_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -3689,6 +5341,16 @@
    ],
    "w": 256
   },
+  "B19B4562E599BBE0": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
   "B2237D8BE1ED7476": {
    "h": 16,
    "kinds": [
@@ -3699,7 +5361,11 @@
     "pause_audio",
     "pause_video",
     "race2p_results",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -3754,7 +5420,9 @@
    ],
    "screens": [
     "pause_controls",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -3794,7 +5462,11 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -3806,9 +5478,28 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 32
+  },
+  "B7FB28A6470E31DA": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "B82368EC3302D0AF": {
    "h": 64,
@@ -3876,7 +5567,9 @@
     0
    ],
    "screens": [
-    "race2p_hud"
+    "attract",
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 64
   },
@@ -3886,7 +5579,8 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -3926,7 +5620,9 @@
     0
    ],
    "screens": [
-    "pause_audio"
+    "attract",
+    "pause_audio",
+    "race2p_hud"
    ],
    "w": 32
   },
@@ -3938,7 +5634,16 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -3960,7 +5665,8 @@
    "screens": [
     "name_entry",
     "best_laps",
-    "results"
+    "results",
+    "fx_cone_hit"
    ],
    "w": 16
   },
@@ -3973,9 +5679,39 @@
     "battle2p_hud",
     "battle_results",
     "race2p_hud",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob"
    ],
    "w": 80
+  },
+  "C0B2A8B225CDE22E": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 32
+  },
+  "C138CC91FB3DEF62": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_scorch"
+   ],
+   "w": 32
   },
   "C22C4BAF1D199D3C": {
    "h": 64,
@@ -3986,6 +5722,18 @@
     "car_select"
    ],
    "w": 32
+  },
+  "C2C7598AF9A367E1": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_weapons_a",
+    "fx_battle_pickups_a",
+    "fx_race_long"
+   ],
+   "w": 128
   },
   "C2DE89A76448BDB6": {
    "h": 8,
@@ -4066,7 +5814,16 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -4090,13 +5847,33 @@
    ],
    "w": 64
   },
+  "C84AD7446FA51441": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
   "C85C579BE4FBBBC6": {
    "h": 64,
    "kinds": [
     0
    ],
    "screens": [
-    "battle2p_hud"
+    "battle2p_hud",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob"
    ],
    "w": 128
   },
@@ -4106,7 +5883,9 @@
     1
    ],
    "screens": [
-    "pause_video"
+    "pause_video",
+    "race2p_hud",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -4116,9 +5895,20 @@
     0
    ],
    "screens": [
+    "attract",
     "practice_results"
    ],
    "w": 32
+  },
+  "C9EFF5958B4DFBD9": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "CA1324AC0D386FFD": {
    "h": 16,
@@ -4126,9 +5916,21 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 32
+  },
+  "CA2B2CADBEF474AE": {
+   "h": 64,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_scorch",
+    "fx_battle_pickups_b"
+   ],
+   "w": 16
   },
   "CA8509920F14C2B7": {
    "h": 64,
@@ -4137,9 +5939,20 @@
    ],
    "screens": [
     "pause_controls",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 16
+  },
+  "CA95ADDDB3B131FE": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "CB57F4E4860B441A": {
    "h": 8,
@@ -4148,7 +5961,18 @@
    ],
    "screens": [
     "battle2p_hud",
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 64
   },
@@ -4158,7 +5982,8 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -4181,7 +6006,12 @@
     "race_hud",
     "pause_audio",
     "pause_video",
-    "pause_rumble"
+    "pause_rumble",
+    "stunt4p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -4191,12 +6021,36 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_menu",
     "pause_options",
     "pause_controls",
     "pause_audio",
     "pause_video",
-    "practice_results"
+    "practice_results",
+    "fx_cone_hit",
+    "fx_race_long"
+   ],
+   "w": 32
+  },
+  "CD4E4268121A7A6C": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
+  },
+  "CD6363D15A831F1C": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract",
+    "fx_race_long"
    ],
    "w": 32
   },
@@ -4235,13 +6089,24 @@
    ],
    "w": 64
   },
+  "CDB2D20589BC3164": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
   "CE02A3BB19332AC1": {
    "h": 16,
    "kinds": [
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -4251,9 +6116,11 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_menu",
     "pause_options",
-    "pause_audio"
+    "pause_audio",
+    "race2p_hud"
    ],
    "w": 32
   },
@@ -4267,12 +6134,33 @@
    ],
    "w": 32
   },
+  "CE65D712D7BEF353": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
+  "CE8187083740BFF4": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
   "CE866681206CE0A1": {
    "h": 16,
    "kinds": [
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
    ],
@@ -4309,6 +6197,16 @@
    ],
    "w": 48
   },
+  "D0842764D7C63841": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
   "D10BF647D065617C": {
    "h": 16,
    "kinds": [
@@ -4317,7 +6215,16 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -4329,7 +6236,18 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -4343,9 +6261,40 @@
     "pause_options",
     "pause_controls",
     "pause_audio",
-    "race2p_hud"
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 16
+  },
+  "D1FE90B0B35B9E4C": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
+  "D2286FC1BBFD4FDD": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
+  "D2BBD52D1DC3C29E": {
+   "h": 64,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_race_long"
+   ],
+   "w": 32
   },
   "D30286666AF1A748": {
    "h": 16,
@@ -4353,6 +6302,7 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_audio",
     "race2p_hud"
    ],
@@ -4365,6 +6315,16 @@
    ],
    "screens": [
     "practice_results"
+   ],
+   "w": 32
+  },
+  "D3E0B1DD0C4C96B6": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "stunt4p_hud"
    ],
    "w": 32
   },
@@ -4381,7 +6341,9 @@
     "pause_controls",
     "pause_audio",
     "pause_video",
-    "pause_rumble"
+    "pause_rumble",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 32
   },
@@ -4429,6 +6391,16 @@
    ],
    "w": 256
   },
+  "D60338A4CF59361A": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
   "D6BDCFBA7D823DCA": {
    "h": 28,
    "kinds": [
@@ -4460,6 +6432,26 @@
     "online_room_lobby",
     "online_lobby_ready",
     "online_results"
+   ],
+   "w": 64
+  },
+  "D6D44926E62729CA": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
+  "D71A4F382B09D501": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
    ],
    "w": 64
   },
@@ -4497,6 +6489,36 @@
    ],
    "w": 256
   },
+  "D73E9A846B784742": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
+  },
+  "D752221C235731A7": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
+  "D75F9FE27CEDF46A": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
+  },
   "D7F2916FA57CBC14": {
    "h": 16,
    "kinds": [
@@ -4505,9 +6527,33 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_mines"
    ],
    "w": 32
+  },
+  "D83509E6632E447D": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "obstacle_hud",
+    "race2p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_pickups_b",
+    "fx_battle_lob",
+    "fx_cone_hit"
+   ],
+   "w": 4
   },
   "D838DDA1F3CDEF72": {
    "h": 8,
@@ -4537,7 +6583,15 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -4568,7 +6622,11 @@
     "online_browse_rooms",
     "online_room_lobby",
     "online_lobby_ready",
-    "online_results"
+    "online_results",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 64
   },
@@ -4642,7 +6700,11 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 32
   },
@@ -4689,6 +6751,16 @@
     "online_results"
    ],
    "w": 256
+  },
+  "DBF79296349F7720": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
   },
   "DD6E315C444F798D": {
    "h": 8,
@@ -4737,9 +6809,47 @@
     "battle_results",
     "race2p_hud",
     "race2p_results",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 16
+  },
+  "DFD224FBBC5A9983": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
+  },
+  "E0B8F9403C56C76D": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_lob",
+    "fx_battle_mines"
+   ],
+   "w": 64
   },
   "E0BF959024C4903F": {
    "h": 8,
@@ -4761,6 +6871,36 @@
    ],
    "w": 16
   },
+  "E1727CF5AE0777ED": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
+  },
+  "E1F124016E20DD85": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
+  },
+  "E214D99732B1998F": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_scorch"
+   ],
+   "w": 64
+  },
   "E3DBCD2A63D0F217": {
    "h": 16,
    "kinds": [
@@ -4770,7 +6910,12 @@
     "race_hud",
     "pause_audio",
     "pause_rumble",
-    "race2p_results"
+    "race2p_results",
+    "stunt4p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -4838,6 +6983,66 @@
    ],
    "w": 32
   },
+  "E68F54A0B9B36B64": {
+   "h": 64,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_cone_hit"
+   ],
+   "w": 8
+  },
+  "E6A905E035234A25": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
+  "E6B13FB176AC46AE": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
+  "E751C87576B9A53D": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
+  "E8263522D3C4454E": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 32
+  },
+  "E82DBBC705C942EC": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "stunt4p_hud"
+   ],
+   "w": 32
+  },
   "E8C87505967835A4": {
    "h": 32,
    "kinds": [
@@ -4845,6 +7050,47 @@
    ],
    "screens": [
     "car_select"
+   ],
+   "w": 16
+  },
+  "E8D58DF3BFF99CFF": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
+  "E9B65CD82CB0F634": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
+  },
+  "EA4C0A4233B1B6F9": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
+  },
+  "EA5C9D47D8C19B8B": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "stunt4p_hud"
    ],
    "w": 16
   },
@@ -4937,7 +7183,11 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 32
   },
@@ -4981,6 +7231,22 @@
    ],
    "w": 128
   },
+  "EEBD568CD41FECBA": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "obstacle_hud",
+    "race2p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_pickups_b",
+    "fx_battle_lob",
+    "fx_cone_hit"
+   ],
+   "w": 2
+  },
   "EF54BB5B04D39DFD": {
    "h": 25,
    "kinds": [
@@ -4990,7 +7256,17 @@
     "battle2p_hud",
     "battle_results",
     "race2p_hud",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob"
    ],
    "w": 80
   },
@@ -5000,9 +7276,21 @@
     0
    ],
    "screens": [
-    "race2p_hud"
+    "attract",
+    "race2p_hud",
+    "fx_cone_hit"
    ],
    "w": 32
+  },
+  "EFF013F14F3089F1": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "F042C622765A14FB": {
    "h": 32,
@@ -5048,9 +7336,23 @@
     "pause_video",
     "pause_rumble",
     "race2p_results",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
+  },
+  "F0FA67A0A5CAF86F": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_pickups_b"
+   ],
+   "w": 32
   },
   "F1A507B76D8C5241": {
    "h": 32,
@@ -5101,7 +7403,18 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_b",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_kills_b",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_lob",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -5169,7 +7482,11 @@
     "pause_audio",
     "pause_video",
     "pause_rumble",
-    "race2p_results"
+    "race2p_results",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -5181,7 +7498,15 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -5193,7 +7518,15 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -5207,6 +7540,26 @@
    ],
    "w": 256
   },
+  "F8BFAF61D320021C": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
+  },
+  "F9A86CE542251C49": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
+  },
   "F9D60F040E5F54C0": {
    "h": 16,
    "kinds": [
@@ -5215,7 +7568,15 @@
    "screens": [
     "battle2p_hud",
     "battle4p_hud",
-    "battle_results"
+    "battle_results",
+    "fx_battle_weapons_a",
+    "fx_battle_weapons_c",
+    "fx_battle_kills_a",
+    "fx_battle_scorch",
+    "fx_battle_pickups_a",
+    "fx_battle_pickups_b",
+    "fx_battle_sonic",
+    "fx_battle_mines"
    ],
    "w": 32
   },
@@ -5225,12 +7586,15 @@
     0
    ],
    "screens": [
+    "attract",
     "pause_menu",
     "pause_options",
     "pause_controls",
     "pause_audio",
     "pause_video",
-    "practice_results"
+    "practice_results",
+    "fx_cone_hit",
+    "fx_race_long"
    ],
    "w": 8
   },
@@ -5240,7 +7604,8 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_mines"
    ],
    "w": 16
   },
@@ -5253,6 +7618,16 @@
     "title"
    ],
    "w": 256
+  },
+  "FA83B27157AD73CE": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 32
   },
   "FA8C33C5889A71A1": {
    "h": 16,
@@ -5320,7 +7695,28 @@
     0
    ],
    "screens": [
-    "battle4p_hud"
+    "battle4p_hud",
+    "fx_battle_kills_a"
+   ],
+   "w": 32
+  },
+  "FC9D84551FADF5A0": {
+   "h": 32,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "attract"
+   ],
+   "w": 16
+  },
+  "FCF2E59BDFFEA10F": {
+   "h": 16,
+   "kinds": [
+    0
+   ],
+   "screens": [
+    "fx_battle_scorch"
    ],
    "w": 32
   },
@@ -5340,7 +7736,11 @@
     "practice_results",
     "stunt_hud",
     "race2p_hud",
-    "stunt4p_hud"
+    "stunt4p_hud",
+    "fx_cone_hit",
+    "fx_stunt_a",
+    "fx_stunt_b",
+    "fx_race_long"
    ],
    "w": 16
   },
@@ -5384,6 +7784,16 @@
     "battle4p_hud"
    ],
    "w": 16
+  },
+  "FF02DEC918E35E45": {
+   "h": 4,
+   "kinds": [
+    1
+   ],
+   "screens": [
+    "fx_battle_mines"
+   ],
+   "w": 160
   },
   "FF4A88A2163AEA5E": {
    "h": 8,

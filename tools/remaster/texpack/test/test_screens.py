@@ -34,6 +34,31 @@ class Capture(unittest.TestCase):
         self.assertFalse(set(t['textures']) & screens.venue_keys())
 
 
+class Flipbooks(unittest.TestCase):
+    def test_frames_in_memory_order_with_gaps(self):
+        info = {'A': (32, 32, 0, 2, 0x1000), 'B': (32, 32, 0, 2, 0x1800), 'C': (32, 32, 0, 2, 0x2000),
+                'D': (16, 16, 0, 2, 0x5000), 'E': (16, 16, 0, 2, 0x5400), 'F': (16, 16, 0, 2, 0x5C00),
+                'G': (64, 8, 0, 2, 0x9000)}
+        books = {tuple(b['keys']): b['complete'] for b in screens.flipbooks(set(info), info)}
+        self.assertEqual(books[('A', 'B', 'C')], True)
+        self.assertEqual(books[('D', 'E', 'F')], False)     # a frame at 0x5800 was not seen
+        self.assertEqual(books[('G',)], False)              # one frame alone: its neighbours unknown
+
+    def test_whole_or_nothing(self):
+        t = {'flipbooks': [{'keys': ['A', 'B'], 'stride': 1, 'complete': True},
+                           {'keys': ['C', 'D'], 'stride': 1, 'complete': True}]}
+        orig = screens.table
+        screens.table = lambda: t
+        try:
+            sel = {'A': ('a', None), 'B': ('b', None), 'C': ('c', None), 'D': (None, 'unmatched')}
+            report = texpack.whole_flipbooks(sel)
+        finally:
+            screens.table = orig
+        self.assertEqual(sel['A'][1], None)
+        self.assertEqual(sel['C'][1], 'animated')
+        self.assertEqual([r[1] for r in report], [True, False])
+
+
 class ScreensVenue(unittest.TestCase):
     def test_only_front_end_sets(self):
         index = {'dc/TRACK1/a.png': dict(origin='dc', set='TRACK1'), 'dc/FE_HUD/b.png': dict(origin='dc', set='FE_HUD'),

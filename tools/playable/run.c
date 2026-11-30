@@ -112,7 +112,7 @@ static u32 g_nat_fields, g_nat_mismatch, g_nat_first_field, g_nat_first_addr; st
 static u64 g_nat_ptr_fields, g_nat_ptr_tokens, g_nat_ptr_members, g_nat_ptr_null;
 #include "native/app.h"
 /* --frame-dump-at FIELD FILE, repeatable: one frame image per field */
-enum { FRAMEDUMPS_MAX = 64 };
+enum { FRAMEDUMPS_MAX = 256 };
 static const char *g_framedump_files[FRAMEDUMPS_MAX]; static u32 g_framedump_fields[FRAMEDUMPS_MAX]; static int g_nframedumps;
 static void frame_dump(const char *file)
 {

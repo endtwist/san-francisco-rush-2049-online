@@ -58,3 +58,19 @@ online_browse_rooms online/04_browse_rooms.txt        780    --online
 online_room_lobby   online/05_room_lobby.txt          760    --online
 online_lobby_ready  online/05b_room_lobby_ready.txt   800    --online
 online_results      online/06_online_results.txt      1000   --online
+# effects (@dense: every other field for 1.5 s): weapons, explosions, scorch marks, pickups, sparks, smoke, the stunt wings
+fx_battle_weapons_a coverage/battle_weapons.txt       3000   @dense
+fx_battle_weapons_b coverage/battle_weapons.txt       9000   @dense
+fx_battle_weapons_c coverage/battle_weapons.txt       20000  @dense
+fx_battle_kills_a   coverage/battle_kills.txt         5000   @dense
+fx_battle_kills_b   coverage/battle_kills.txt         12000  @dense
+fx_battle_scorch    coverage/battle_scorch_recycle.txt 3000  @dense
+fx_battle_pickups_a coverage/battle_pickups.txt       4000   @dense
+fx_battle_pickups_b coverage/battle_pickups.txt       20000  @dense
+fx_battle_sonic     coverage/battle_sonic.txt         4000   @dense
+fx_battle_lob       coverage/battle_lob.txt           4000   @dense
+fx_battle_mines     coverage/battle3p_mines.txt       4000   @dense
+fx_cone_hit         cone_hit.txt                      1800   @dense
+fx_stunt_a          stunt.txt                         1800   @dense
+fx_stunt_b          stunt.txt                         2300   @dense
+fx_race_long        features/cheats_race.txt          8000   @dense
