@@ -373,9 +373,15 @@ class Renderer {
         }
         commandBuffer.present(drawable)
         commandBuffer.commit()
-        if Screenshotter.shared.pending != nil, let ov = Screenshotter.shared.overlay {
+        if let shot = Screenshotter.shared.pending, let ov = Screenshotter.shared.overlay {
             commandBuffer.waitUntilCompleted()
             Screenshotter.shared.capture(texture: drawable.texture, overlay: ov)
+            // dev: RUSH_SHOT_FRAME=1 also writes the shown frame's packed draw list as <shot>.frame/frame.rdlf (tools/render/rhle_render)
+            if ProcessInfo.processInfo.environment["RUSH_SHOT_FRAME"] == "1", let f = hle?.frame {
+                let dir = URL(fileURLWithPath: (shot as NSString).deletingPathExtension + ".frame")
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? f.blob.write(to: dir.appendingPathComponent("frame.rdlf"))
+            }
         }
     }
 }

@@ -26,6 +26,14 @@
 // The model is built once per colour triple and kept; in the app on a background queue (buildsInBackground), the
 // game's own geometry being drawn until it is ready.
 //
+// Game-textured models. A material whose extras hold "rhle_n64_tile": k keeps the game's textures: its primitive is drawn
+// with the render state, tiles and textures of the call's first draw that samples tile k (RHLEDraw.texTile), exactly as
+// that draw is, and its TEXCOORD_0 are N64 s, t in texels (after G_TEXTURE scale, before the tile shift), like the
+// draw list's own vertices. A call with no draw on that tile this frame (every triangle of it culled) draws nothing of the
+// primitive. tools/remaster/smooth_wheel.py writes the round wheel this way: whichever hubcap the game loads is drawn on it.
+// "rhle_high_quality_only": true in the asset's extras: the renderer substitutes the model only with high quality on
+// (RHLEConfig.highQuality), so a resources folder can hold it while the N64 look stays the game's own.
+//
 // Minimal glTF 2.0 binary reader: meshes/primitives (triangles), node
 // hierarchy with matrix or TRS, float/normalized-integer accessors, u8/u16/u32
 // indices, embedded (bufferView) or sibling-file PNG images, samplers.
@@ -54,18 +62,25 @@ public final class RHLEModelPrimitive {
     public let factor: SIMD4<Float>
     public let drawIndex: Int              // k-th draw of the call supplies the render state
     public let hasColor: Bool, hasNormal: Bool
+    /// Game-textured: drawn as the call's draw that samples this tile (extras.rhle_n64_tile), TEXCOORD_0 in N64 texels; nil = own texture
+    public let n64Tile: Int?
     init(vertices: MTLBuffer, vertexCount: Int, indices: MTLBuffer?, indexCount: Int, texture: MTLTexture?, texW: Int, texH: Int,
-         wrapS: Int, wrapT: Int, linear: Bool, factor: SIMD4<Float>, drawIndex: Int, hasColor: Bool, hasNormal: Bool) {
+         wrapS: Int, wrapT: Int, linear: Bool, factor: SIMD4<Float>, drawIndex: Int, hasColor: Bool, hasNormal: Bool, n64Tile: Int? = nil) {
         self.vertices = vertices; self.vertexCount = vertexCount; self.indices = indices; self.indexCount = indexCount
         self.texture = texture; self.texW = texW; self.texH = texH; self.wrapS = wrapS; self.wrapT = wrapT
         self.linear = linear; self.factor = factor; self.drawIndex = drawIndex; self.hasColor = hasColor; self.hasNormal = hasNormal
+        self.n64Tile = n64Tile
     }
 }
 
 public final class RHLEModel {
     public let name: String
     public let primitives: [RHLEModelPrimitive]
-    init(name: String, primitives: [RHLEModelPrimitive]) { self.name = name; self.primitives = primitives }
+    /// asset extras.rhle_high_quality_only: substituted only with high quality on
+    public let highQualityOnly: Bool
+    init(name: String, primitives: [RHLEModelPrimitive], highQualityOnly: Bool = false) {
+        self.name = name; self.primitives = primitives; self.highQualityOnly = highQualityOnly
+    }
 }
 
 public enum RHLEGLBError: Error { case notGLB, badJSON, badAccessor(String) }
@@ -220,7 +235,7 @@ public final class RHLEModelLibrary {
         var order: [String] = []
         for p in m.primitives {
             let t = p.texture.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue)) } ?? "-"
-            let key = "\(t)|\(p.wrapS)|\(p.wrapT)|\(p.linear)|\(p.factor)|\(p.drawIndex)|\(p.hasColor)|\(p.hasNormal)"
+            let key = "\(t)|\(p.wrapS)|\(p.wrapT)|\(p.linear)|\(p.factor)|\(p.drawIndex)|\(p.hasColor)|\(p.hasNormal)|\(p.n64Tile ?? -1)"
             if groups[key] == nil { order.append(key) }
             groups[key, default: []].append(p)
         }
@@ -242,9 +257,9 @@ public final class RHLEModelLibrary {
             let p = ps[0]
             out.append(RHLEModelPrimitive(vertices: vb, vertexCount: verts.count, indices: ib, indexCount: idx.count, texture: p.texture,
                                           texW: p.texW, texH: p.texH, wrapS: p.wrapS, wrapT: p.wrapT, linear: p.linear, factor: p.factor,
-                                          drawIndex: p.drawIndex, hasColor: p.hasColor, hasNormal: p.hasNormal))
+                                          drawIndex: p.drawIndex, hasColor: p.hasColor, hasNormal: p.hasNormal, n64Tile: p.n64Tile))
         }
-        return RHLEModel(name: m.name, primitives: out)
+        return RHLEModel(name: m.name, primitives: out, highQualityOnly: m.highQualityOnly)
     }
 
     // MARK: glTF binary
@@ -418,10 +433,12 @@ public final class RHLEModelLibrary {
                 var tex: (MTLTexture, Int, Int)?
                 var factor = SIMD4<Float>(1, 1, 1, 1)
                 var drawIndex = 0
+                var n64Tile: Int?
                 var wrapS = 0, wrapT = 0, linear = true
                 if let matI = pr["material"] as? NSNumber, matI.intValue < materials.count {
                     let mat = materials[matI.intValue]
                     if let ex = mat["extras"] as? [String: Any], let k = ex["rhle_draw"] as? NSNumber { drawIndex = k.intValue }
+                    if let ex = mat["extras"] as? [String: Any], let k = ex["rhle_n64_tile"] as? NSNumber { n64Tile = k.intValue }
                     let pbr = mat["pbrMetallicRoughness"] as? [String: Any] ?? [:]
                     if let f = pbr["baseColorFactor"] as? [NSNumber], f.count == 4 { factor = SIMD4(f.map { $0.floatValue }) }
                     if let bct = pbr["baseColorTexture"] as? [String: Any], let ti = bct["index"] as? NSNumber, ti.intValue < textures.count {
@@ -442,9 +459,10 @@ public final class RHLEModelLibrary {
                 prims.append(RHLEModelPrimitive(vertices: vb, vertexCount: verts.count, indices: ib, indexCount: icount,
                                                 texture: tex?.0, texW: tex?.1 ?? 1, texH: tex?.2 ?? 1, wrapS: wrapS, wrapT: wrapT,
                                                 linear: linear, factor: factor, drawIndex: drawIndex,
-                                                hasColor: col != nil, hasNormal: nrm != nil))
+                                                hasColor: col != nil, hasNormal: nrm != nil, n64Tile: n64Tile))
             }
         }
-        return RHLEModel(name: name, primitives: prims)
+        let assetExtras = (json["asset"] as? [String: Any])?["extras"] as? [String: Any]
+        return RHLEModel(name: name, primitives: prims, highQualityOnly: (assetExtras?["rhle_high_quality_only"] as? Bool) ?? false)
     }
 }

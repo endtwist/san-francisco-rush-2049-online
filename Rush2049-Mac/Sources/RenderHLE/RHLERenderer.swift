@@ -384,9 +384,11 @@ public final class RHLERenderer {
                 if name.hasPrefix("CAR"), let r = name.range(of: "FRAME1") { bodyPaint[name[..<r.lowerBound]] = paint }
                 else if name.hasPrefix("CAR"), name.hasSuffix("SHEEN") { paint = bodyPaint[name.dropLast(5)] ?? (nil, nil, nil) }
                 let biased = max(0, c.lod - config.modelLodBias)
-                if biased != c.lod, let m = models.model(name: name, lod: biased, paint: paint.primary, trim: paint.trim, colors: paint.colors) {
+                if biased != c.lod, let m = models.model(name: name, lod: biased, paint: paint.primary, trim: paint.trim, colors: paint.colors),
+                   config.highQuality || !m.highQualityOnly {
                     subst[ci] = m
-                } else if let m = models.model(name: name, lod: c.lod, paint: paint.primary, trim: paint.trim, colors: paint.colors) { subst[ci] = m }
+                } else if let m = models.model(name: name, lod: c.lod, paint: paint.primary, trim: paint.trim, colors: paint.colors),
+                          config.highQuality || !m.highQualityOnly { subst[ci] = m }
             }
         }
         if traceModels {   // RUSH_HLE_TRACE=models: which car objects the frame calls and how many calls have a substitute
@@ -420,50 +422,7 @@ public final class RHLERenderer {
             enc.setVertexBytes(&xform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             if (d.omH >> 17) & 3 != 0 && (d.omH >> 20) & 3 == 1 && d.omH & 0x10000 != 0 { stats.unmodelled += 1 }
             let cyc = Int((d.omH >> 20) & 3)
-            var tiles = [SIMD4<Float>](repeating: .zero, count: 8), tsizes = [SIMD4<Float>](repeating: .zero, count: 8)
-            let lodOn = cyc == 1 && (d.omH & 0x10000) != 0 && d.kind == 0
-            let hq = config.highQuality
-            for k in 0..<8 {
-                guard k < d.tiles.count else {
-                    enc.setFragmentTexture(dummy, index: k)
-                    enc.setFragmentSamplerState(sampler(modeS: 2, modeT: 2, linear: false), index: k)
-                    continue
-                }
-                let t = d.tiles[k]
-                var tile = SIMD4<Float>(RHLERenderer.shiftFactor(t.shifts), RHLERenderer.shiftFactor(t.shiftt),
-                                        Float(t.uls) / 4, Float(t.ult) / 4)
-                if d.kind == 1 { tile.x = 1; tile.y = 1 }   // rects: st already per-pixel texel coords
-                var tsize = SIMD4<Float>(1, 1, s.linear ? 1 : 0, 0)
-                var tex: MTLTexture = dummy
-                var modeS = (t.cms & 2 != 0 || t.masks == 0) ? 2 : (t.cms & 1), modeT = (t.cmt & 2 != 0 || t.maskt == 0) ? 2 : (t.cmt & 1)
-                var mip = false
-                if k < d.tex.count, d.tex[k] >= 0, let e = textures.texture(d.tex[k], of: frame) {
-                    tex = e.texture
-                    // high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
-                    // only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
-                    // blended by the LOD fraction: a hardware chain inside each level averaged the road's alpha-0 texels into their
-                    // neighbours, and its alpha test (ALPHA_CVG_SEL) let the black clear through as dark specks. A larger
-                    // replacement is mipmapped in TEXLOD draws too: every N64 level's key resolves to the one shared image, the
-                    // sample (tc / tsize) is at the same place in it whichever tile, and its own chain picks the level from the
-                    // derivatives in the replacement's texel space. Holding tile k at chain level k (as the N64 level would be)
-                    // only blurred it: level k of a 4x replacement is still 4x that N64 level, and the hardware already goes there
-                    // when the surface is that far away.
-                    mip = e.mipmapped && (!hq || e.upscaled || (d.kind == 0 && !lodOn))
-                    stats.texturesBound += 1
-                    if e.substituted { stats.texturesSubstituted += 1 }
-                    // sample in the ORIGINAL texel space even when substituted
-                    let info = frame.textures[d.tex[k]]
-                    tsize = SIMD4(Float(info.w), Float(info.h), s.linear ? 1 : 0, 1)
-                    modeS = info.modeS; modeT = info.modeT
-                }
-                tiles[k] = tile; tsizes[k] = tsize
-                enc.setFragmentTexture(tex, index: k)
-                enc.setFragmentSamplerState(sampler(modeS: modeS, modeT: modeT, linear: s.linear || mip, mip: mip,
-                                                    anisotropic: hq && mip && d.kind == 0), index: k)
-            }
-            s.u.tile = (tiles[0], tiles[1], tiles[2], tiles[3], tiles[4], tiles[5], tiles[6], tiles[7])
-            s.u.tsize = (tsizes[0], tsizes[1], tsizes[2], tsizes[3], tsizes[4], tsizes[5], tsizes[6], tsizes[7])
-            s.u.lod = SIMD4(lodOn ? 1 : 0, Int32(max(0, d.tiles.count - 1)), s.u.lod.z, s.u.lod.w)
+            bindTiles(d, state: &s, frame: frame, enc: enc)
             guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false) else { continue }
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
@@ -475,6 +434,55 @@ public final class RHLERenderer {
             }
         }
         textures.endFrame()
+    }
+
+    /// Bind a draw's tiles (textures and samplers 0..7) and set its tile uniforms, as the draw list's own triangles sample them.
+    func bindTiles(_ d: RHLEDraw, state s: inout DrawState, frame: RHLEFrame, enc: MTLRenderCommandEncoder) {
+        let cyc = Int((d.omH >> 20) & 3)
+        var tiles = [SIMD4<Float>](repeating: .zero, count: 8), tsizes = [SIMD4<Float>](repeating: .zero, count: 8)
+        let lodOn = cyc == 1 && (d.omH & 0x10000) != 0 && d.kind == 0
+        let hq = config.highQuality
+        for k in 0..<8 {
+            guard k < d.tiles.count else {
+                enc.setFragmentTexture(dummy, index: k)
+                enc.setFragmentSamplerState(sampler(modeS: 2, modeT: 2, linear: false), index: k)
+                continue
+            }
+            let t = d.tiles[k]
+            var tile = SIMD4<Float>(RHLERenderer.shiftFactor(t.shifts), RHLERenderer.shiftFactor(t.shiftt),
+                                    Float(t.uls) / 4, Float(t.ult) / 4)
+            if d.kind == 1 { tile.x = 1; tile.y = 1 }   // rects: st already per-pixel texel coords
+            var tsize = SIMD4<Float>(1, 1, s.linear ? 1 : 0, 0)
+            var tex: MTLTexture = dummy
+            var modeS = (t.cms & 2 != 0 || t.masks == 0) ? 2 : (t.cms & 1), modeT = (t.cmt & 2 != 0 || t.maskt == 0) ? 2 : (t.cmt & 1)
+            var mip = false
+            if k < d.tex.count, d.tex[k] >= 0, let e = textures.texture(d.tex[k], of: frame) {
+                tex = e.texture
+                // high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
+                // only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
+                // blended by the LOD fraction: a hardware chain inside each level averaged the road's alpha-0 texels into their
+                // neighbours, and its alpha test (ALPHA_CVG_SEL) let the black clear through as dark specks. A larger
+                // replacement is mipmapped in TEXLOD draws too: every N64 level's key resolves to the one shared image, the
+                // sample (tc / tsize) is at the same place in it whichever tile, and its own chain picks the level from the
+                // derivatives in the replacement's texel space. Holding tile k at chain level k (as the N64 level would be)
+                // only blurred it: level k of a 4x replacement is still 4x that N64 level, and the hardware already goes there
+                // when the surface is that far away.
+                mip = e.mipmapped && (!hq || e.upscaled || (d.kind == 0 && !lodOn))
+                stats.texturesBound += 1
+                if e.substituted { stats.texturesSubstituted += 1 }
+                // sample in the ORIGINAL texel space even when substituted
+                let info = frame.textures[d.tex[k]]
+                tsize = SIMD4(Float(info.w), Float(info.h), s.linear ? 1 : 0, 1)
+                modeS = info.modeS; modeT = info.modeT
+            }
+            tiles[k] = tile; tsizes[k] = tsize
+            enc.setFragmentTexture(tex, index: k)
+            enc.setFragmentSamplerState(sampler(modeS: modeS, modeT: modeT, linear: s.linear || mip, mip: mip,
+                                                anisotropic: hq && mip && d.kind == 0), index: k)
+        }
+        s.u.tile = (tiles[0], tiles[1], tiles[2], tiles[3], tiles[4], tiles[5], tiles[6], tiles[7])
+        s.u.tsize = (tsizes[0], tsizes[1], tsizes[2], tsizes[3], tsizes[4], tsizes[5], tsizes[6], tsizes[7])
+        s.u.lod = SIMD4(lodOn ? 1 : 0, Int32(max(0, d.tiles.count - 1)), s.u.lod.z, s.u.lod.w)
     }
 
     /// Pipeline, depth, bias, scissor. false = nothing visible (skip).
@@ -517,23 +525,34 @@ public final class RHLERenderer {
         g.lightDir = (l4(c.lightDir[0]), l4(c.lightDir[1]), l4(c.lightDir[2]))
         g.fog = SIMD4(c.fogMul, c.fogOfs, squeeze, 0)
         for p in m.primitives {
-            let d = frame.draws[c.firstDraw + min(max(0, p.drawIndex), c.drawCount - 1)]
+            let d: RHLEDraw
+            if let tile = p.n64Tile {   // game-textured: the call's draw on that tile, as it is (none this frame: nothing to draw)
+                guard let k = (c.firstDraw..<(c.firstDraw + c.drawCount)).first(where: { frame.draws[$0].texTile == tile && frame.draws[$0].kind == 0 })
+                else { continue }
+                d = frame.draws[k]
+            } else {
+                d = frame.draws[c.firstDraw + min(max(0, p.drawIndex), c.drawCount - 1)]
+            }
             var s = drawState(d, sx: sx)
             g.factor = p.factor
             g.flags = SIMD4(p.hasColor ? 1 : 0, (!p.hasColor && p.hasNormal && d.geomBits & 0x20000 != 0) ? 1 : 0,
                             d.geomBits & 0x10000 != 0 ? 1 : 0, Int32(nl))
-            // TEXEL0/1 = the GLB texture in its own normalized space:
-            // tc = uv*W - 0.5*bilinear (+0.5 in sample_tile) -> uv
-            let lin: Float = p.linear ? 1 : 0
-            let tw = Float(p.texW), th = Float(p.texH)
-            let tile = SIMD4<Float>(tw, th, 0.5 * lin, 0.5 * lin), tsize = SIMD4<Float>(tw, th, lin, 1)
-            s.u.tile = (tile, tile, .zero, .zero, .zero, .zero, .zero, .zero)
-            s.u.tsize = (tsize, tsize, .zero, .zero, .zero, .zero, .zero, .zero)
-            s.u.lod = SIMD4(0, 0, s.u.lod.z, s.u.lod.w)
-            let tex = p.texture ?? dummy
-            for k in 0..<8 {
-                enc.setFragmentTexture(k < 2 ? tex : dummy, index: k)
-                enc.setFragmentSamplerState(sampler(modeS: p.wrapS, modeT: p.wrapT, linear: p.linear), index: k)
+            if p.n64Tile != nil {
+                bindTiles(d, state: &s, frame: frame, enc: enc)   // TEXCOORD_0 are the N64's s, t: the draw's own tiles sample them
+            } else {
+                // TEXEL0/1 = the GLB texture in its own normalized space:
+                // tc = uv*W - 0.5*bilinear (+0.5 in sample_tile) -> uv
+                let lin: Float = p.linear ? 1 : 0
+                let tw = Float(p.texW), th = Float(p.texH)
+                let tile = SIMD4<Float>(tw, th, 0.5 * lin, 0.5 * lin), tsize = SIMD4<Float>(tw, th, lin, 1)
+                s.u.tile = (tile, tile, .zero, .zero, .zero, .zero, .zero, .zero)
+                s.u.tsize = (tsize, tsize, .zero, .zero, .zero, .zero, .zero, .zero)
+                s.u.lod = SIMD4(0, 0, s.u.lod.z, s.u.lod.w)
+                let tex = p.texture ?? dummy
+                for k in 0..<8 {
+                    enc.setFragmentTexture(k < 2 ? tex : dummy, index: k)
+                    enc.setFragmentSamplerState(sampler(modeS: p.wrapS, modeT: p.wrapT, linear: p.linear), index: k)
+                }
             }
             guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: true) else { continue }
             enc.setVertexBuffer(p.vertices, offset: 0, index: 0)

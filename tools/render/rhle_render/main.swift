@@ -2,12 +2,13 @@
 // (rdl_dump --pack -> FRAMEDIR/frame.rdlf) through Rush2049-Mac/Sources/RenderHLE.
 //
 //   rhle_render FRAMEDIR OUT.png [--size 640x480] [--resources DIR] [--pack DIR] [--upto N] [--hide OBJNAME]...
-//               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F]
+//               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F] [--hq]
+//   --hq: high quality (RHLEConfig.highQuality, mipmapped textures, 4x MSAA), as the app's View > High Quality
 import Foundation
 
 let args = CommandLine.arguments
 guard args.count >= 3 else {
-    print("usage: rhle_render FRAMEDIR OUT.png [--size WxH] [--resources DIR] [--pack DIR] [--upto N] [--hide OBJ]... [--aspect W:H] [--uber] [--no-models] [--frames N] [--stats-json F]")
+    print("usage: rhle_render FRAMEDIR OUT.png [--size WxH] [--resources DIR] [--pack DIR] [--upto N] [--hide OBJ]... [--aspect W:H] [--uber] [--no-models] [--frames N] [--stats-json F] [--hq]")
     exit(2)
 }
 var w = 640, h = 480
@@ -16,7 +17,7 @@ var texturePack: URL? = nil
 var upto: Int? = nil
 var hide = Set<String>()
 var aspect: Float = 4.0 / 3.0
-var uber = false, noModels = false
+var uber = false, noModels = false, highQuality = false
 var frames = 1
 var statsJSON: String? = nil
 var i = 3
@@ -34,6 +35,7 @@ while i < args.count {
     case "--stats-json": statsJSON = args[i + 1]; i += 1
     case "--uber": uber = true
     case "--no-models": noModels = true
+    case "--hq": highQuality = true
     case "--aspect":
         let p = args[i + 1].split(separator: ":").compactMap { Float($0) }
         if p.count == 2 { aspect = p[0] / p[1] }
@@ -54,6 +56,9 @@ do {
     r.config.aspect = aspect
     r.config.useGenerated = !uber
     r.config.substituteModels = !noModels
+    r.config.highQuality = highQuality
+    r.textures.highQuality = highQuality
+    if highQuality { r.sampleCount = 4 }
     let precompiled = r.stats.pipelines
     var px: [UInt8]? = nil
     var ms = 0.0
