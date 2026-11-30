@@ -32,7 +32,6 @@ import {
   type RunSetup,
 } from '../../../../online/lib/leaderboards/boards.js';
 import { decodeInputLog, encodeInputLog } from '../../../../online/lib/leaderboards/input-log.js';
-import { SoloRun, type SoloModuleExports } from '../../../../online/lib/leaderboards/solo-run.js';
 import {
   LeaderboardClient,
   LeaderboardError,
@@ -44,33 +43,11 @@ import {
   type SubmitResult,
 } from '../leaderboard-client.js';
 import { LocalPad, autopilotPad } from './local-pad.js';
-
-type RunModule = SoloModuleExports & {
-  canvas: HTMLCanvasElement;
-  _web_match_frame(wantHash: number): number;
-  _web_capture_next(namePtr: number): void;
-  _gcb_web_autopilot_stick(port: number): number;
-  _gcb_web_ghost_models_drawn(): number;
-};
+import { runSoloSession, type SoloApp, type SoloGhost } from './solo-session.js';
 
 /** web/shell/shell.js window.RushApp */
-interface RushApp {
+interface RushApp extends SoloApp {
   settings: Record<string, string>;
-  status(text: string): void;
-  sizeCanvas(canvas: HTMLCanvasElement): void;
-  firstCanvas: HTMLCanvasElement;
-  createInstance(opts: {
-    canvas: HTMLCanvasElement;
-    env?: Record<string, string>;
-    label?: string;
-    pak?: boolean;
-    inheritSettings?: boolean;
-  }): Promise<RunModule>;
-  destroyInstance(m: RunModule): void;
-  pollGamepad(m: RunModule): void;
-  audioAttach(m: RunModule | null): void;
-  audioPump(m: RunModule): void;
-  audioContextStart(): Promise<void>;
 }
 
 /** Percentiles of a list of per-frame times (ms). */
@@ -331,113 +308,51 @@ export async function startLeaderboardPage(app: RushApp): Promise<void> {
       captures: [],
     };
     page.runs.push(log);
-    let module: RunModule | null = null;
-    let lastFrame: HTMLCanvasElement | null = null;
-    let ghostModule: RunModule | null = null;
-    const ghostCanvas = document.createElement('canvas');
-    // every run draws on a canvas of its own: a dropped instance loses its WebGL context, and a canvas keeps a lost context
-    const canvas = document.createElement('canvas');
-    canvas.className = app.firstCanvas.className;
-    canvas.tabIndex = 0;
-    canvas.width = app.firstCanvas.width;
-    canvas.height = app.firstCanvas.height;
-    app.sizeCanvas(canvas);
-    canvas.oncontextmenu = (e) => e.preventDefault();
     runCanvas?.remove();
-    runCanvas = canvas;
-    app.firstCanvas.style.display = 'none';
-    app.firstCanvas.after(canvas);
+    runCanvas = null;
     try {
       msg('starting the run…');
-      module = await app.createInstance({ canvas, env: { RUSH_MATCH_INSTANCE: '1' }, label: 'run', pak: false, inheritSettings: false });
-      const run = new SoloRun(module, setup, { resources: '/res' });
-      let ghost: { run: SoloRun; pads: Uint32Array; t: number } | null = null;
+      let ghost: SoloGhost | null = null;
       if (ghostRunId) {
         const { run: stored } = await client.run(ghostRunId);
         if (!ghostReplaysOn(stored, page.buildId)) throw new Error(`the ghost was played on build ${stored.buildId} and is not valid on this page's build ${page.buildId}`);
-        const pads = await decodeInputLog(stored.log);
-        ghostCanvas.width = 64;
-        ghostCanvas.height = 48;
-        ghostCanvas.style.display = 'none';
-        document.body.append(ghostCanvas);
-        ghostModule = await app.createInstance({ canvas: ghostCanvas, env: { RUSH_MATCH_INSTANCE: '1' }, label: 'ghost', pak: false, inheritSettings: false });
-        ghost = { run: new SoloRun(ghostModule, stored.setup, { resources: '/res', frameRecording: false }), pads, t: 0 };
+        ghost = { setup: stored.setup, pads: await decodeInputLog(stored.log) };
         msg(`racing ${stored.name}'s ghost (${formatValue(boardInfo({ metric: stored.setup.mode === 'stunt' ? 'stunt' : 'time', track: stored.setup.track, direction: stored.setup.direction }), stored.setup.mode === 'stunt' ? stored.result.stuntScore : stored.result.timeMs)})`);
       } else msg(setup.mode === 'practice' ? 'practice: no time is posted' : 'racing');
-      app.audioAttach(module);
-      void app.audioContextStart();
-      canvas.focus();
-      const pads: number[] = [];
       page.phase = 'running';
-      const t0 = performance.now();
-      const nameBuf = module._malloc(256);
-      await new Promise<void>((resolve, reject) => {
-        const frame = () => {
-          try {
-            const m = module!;
-            app.pollGamepad(m);
-            const f0 = performance.now();
-            const due = Math.floor(((f0 - t0) * 60) / 1000) + 1;
-            const want = fastTicks > 0 ? fastTicks : Math.max(0, Math.min(4, due - pads.length));
-            let ghostMs = 0;
-            let over = false;
-            for (let k = 0; k < want && !over; k++) {
-              const t = pads.length;
-              if (ghost) {
-                const g0 = performance.now();
-                if (ghost.t < ghost.pads.length) ghost.run.advance(ghost.pads[ghost.t++]);
-                const gp = ghost.run.pose();
-                run.setGhost(gp);
-                log.ghostPoses[t] = gp ? Array.from(gp) : null;
-                ghostMs += performance.now() - g0;
-              }
-              m._gcb_web_frame_recording(k >= want - 2 ? 1 : 0);   // only the frame shown is built
-              const p = autopilot ? autopilotPad(m._gcb_web_autopilot_stick(0)) : pad.read();
-              pads.push(p);
-              over = run.advance(p);
-              const pose = run.pose();
-              log.poses[t] = pose ? Array.from(pose) : null;
-              const shot = captureRequests.get(t);
-              if (shot) {
-                const bytes = new TextEncoder().encode(shot);
-                new Uint8Array(m.memory.buffer).set([...bytes, 0], nameBuf);
-                m._web_capture_next(nameBuf);
-                log.captures.push(shot);
-                captureRequests.delete(t);
-              }
-            }
-            m._web_match_frame(0);
-            app.audioPump(m);
-            if (want > 0) {
-              log.frameWorkMs.push(performance.now() - f0 - ghostMs);
-              if (ghost) log.ghostMs.push(ghostMs);
-            }
-            log.ticks = pads.length;
-            if (pads.length % 60 === 0) app.status(`run: tick ${pads.length}${ghost ? `, ghost tick ${ghost.t}` : ''}`);
-            if (over || quit) {
-              // the last frame, kept on screen once the instance (and its WebGL context) is gone
-              const still = document.createElement('canvas');
-              still.width = canvas.width;
-              still.height = canvas.height;
-              still.className = canvas.className;
-              app.sizeCanvas(still);
-              still.getContext('2d')?.drawImage(canvas, 0, 0);
-              lastFrame = still;
-              log.result = run.result();
-              log.ghostModelsDrawn = m._gcb_web_ghost_models_drawn();
-              resolve();
-              return;
-            }
-          } catch (e) {
-            reject(e instanceof Error ? e : new Error(String(e)));
-            return;
+      let nameBuf = 0;
+      const session = await runSoloSession(app, {
+        setup,
+        ghost,
+        fastTicks,
+        keepLastFrame: true,
+        quit: () => quit,
+        pad: (m) => (autopilot ? autopilotPad(m._gcb_web_autopilot_stick(0)) : pad.read()),
+        onInstance: (m) => (nameBuf = m._malloc(256)),
+        onTick: (t, m, run, ghostPose) => {
+          if (ghost) log.ghostPoses[t] = ghostPose ? Array.from(ghostPose) : null;
+          const pose = run.pose();
+          log.poses[t] = pose ? Array.from(pose) : null;
+          log.ticks = t + 1;
+          const shot = captureRequests.get(t);
+          if (shot) {
+            const bytes = new TextEncoder().encode(shot);
+            new Uint8Array(m.memory.buffer).set([...bytes, 0], nameBuf);
+            m._web_capture_next(nameBuf);
+            log.captures.push(shot);
+            captureRequests.delete(t);
           }
-          requestAnimationFrame(frame);
-        };
-        requestAnimationFrame(frame);
+        },
       });
-      const result = log.result!;
-      const qualifies = !quit && setup.mode !== 'practice' && boardsOfRun(setup, result).length > 0 && result.overTick !== null;
+      runCanvas = session.lastFrame;
+      log.frameWorkMs = session.frameWorkMs;
+      log.ghostMs = session.ghostMs;
+      log.ghostModelsDrawn = session.ghostModelsDrawn;
+      log.result = session.result;
+      log.ticks = session.pads.length;
+      const result = session.result;
+      const pads = session.pads;
+      const qualifies = !session.quit && setup.mode !== 'practice' && boardsOfRun(setup, result).length > 0 && result.overTick !== null;
       if (qualifies) {
         page.phase = 'submitting';
         msg('verifying the run…');
@@ -475,7 +390,7 @@ export async function startLeaderboardPage(app: RushApp): Promise<void> {
           msg(`not posted: ${le ? `${le.code}: ${le.message}` : String(e)}`, true);
         }
       } else {
-        msg(quit ? 'run quit: nothing posted' : setup.mode === 'practice' ? 'practice over' : 'the run did not finish: nothing posted');
+        msg(session.quit ? 'run quit: nothing posted' : setup.mode === 'practice' ? 'practice over' : 'the run did not finish: nothing posted');
       }
       page.phase = 'idle';
     } catch (e) {
@@ -484,16 +399,6 @@ export async function startLeaderboardPage(app: RushApp): Promise<void> {
       msg(String(e), true);
       console.error(e);
     } finally {
-      if (ghostModule) app.destroyInstance(ghostModule);
-      ghostCanvas.remove();
-      if (module) {
-        app.audioAttach(null);
-        app.destroyInstance(module);
-      }
-      if (lastFrame) {
-        canvas.replaceWith(lastFrame);
-        runCanvas = lastFrame;
-      }
       for (const id of ['lb-go']) $<HTMLButtonElement>(id).disabled = false;
       $<HTMLButtonElement>('lb-practice').disabled = modeSel.value !== 'race';
       $<HTMLButtonElement>('lb-quit').disabled = true;

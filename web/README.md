@@ -225,8 +225,9 @@ rank, a GHOST button per entry) and a run's setup (car, paint; RACE, PRACTICE).
   limit); track 1-6 forward, mirrored or backward, or stunt arena 1-4. One tick per 60 Hz frame (at most 4 to catch up), the local pad
   (keyboard or gamepad, `local-pad.ts`). Every tick's pad goes into the run's input log.
 - **At the end** of a race (the car finished) or a stunt (its time limit), the page submits the run: the log (run-length coded,
-  deflated: `online/lib/leaderboards/input-log.ts`), seed, setup, the build id (`build/build-id.json`, written by `web/build.sh` for the
-  app and the match module alike) and the claimed result (`web_solo_result`: the race time and best lap in ms, the stunt score). The
+  deflated: `online/lib/leaderboards/input-log.ts`), seed, setup, the build id (`build/build-id.json`; the match module's is
+  `build/rush2049_match.build-id.json`: a hash of the content of the game's sources, the build scripts, the emcc version and the
+  resources, taken before the build compiles and written by each product's own link, `web/build.sh` `source_build_id`) and the claimed result (`web_solo_result`: the race time and best lap in ms, the stunt score). The
   lobby replays it and answers with the boards it reached. A practice run posts nothing: the game keeps no lap or race time in practice
   (`game/race/race.c`: game mode 1 counts no laps); practice is for racing a ghost alone on the track.
 - **The name** and a random secret live in the browser's storage (`rush2049.leaderboards`, made on first use;
@@ -240,10 +241,46 @@ rank, a GHOST button per entry) and a run's setup (car, paint; RACE, PRACTICE).
   has no collision, sound or AI and is not in the player's simulation or input log: drawing it touches only view state, and puts back
   every node it changes, so the sim hash of a run is the same with or without a ghost, and the lobby verifies the run from its own log. After the
   ghost's run ends, its car stays at its last pose. The ghost is drawn with the player's car model (the player's race loads no other car
-  model), and only for entries of the page's own build (another build's log would not replay alike).
+  model), and only for entries valid on the page's build: the build that played the run, and every build the lobby's re-validation
+  replayed its log on alike (`validBuilds`; online/README.md "Builds").
 
-Not built: the boards in the game's own records screens (RECORDS, the post-race top-5 table). They still show the Controller Pak's
-records; the boards are on this page's panel only.
+### The boards in the game's own records screens (`?RUSH_ONLINE_LOBBY=<lobby url>`)
+
+The online page (`online-page.ts`) is also the host of the game's records screens (references/front-end-screens.md "online
+records"; `game/frontend/records_link.h`, `records_online.c`). Its `RecordsHost` (`web/online/src/records-host.ts`) serves the
+screens' instance over the same lobby's leaderboards:
+- **RECORDS**, on the record pages: R switches between the Controller Pak's records and the online board of the selected track. The
+  TRACK row steps over race tracks 1-6 and stunt arenas 1-4, the BOARD row over race time and best lap forward, mirrored and backward
+  (a stunt arena's score). LOADING shows while the host fetches; then the top 10 in the game's fonts, the player's own row, best and
+  rank. An entry whose run is not valid on this build reads NO GHOST.
+- **RACE GHOST**: down to an entry, A, and A again. The hand-off follows the ONLINE screens' match: the screens post
+  `RECORDS_ACT_RACE_GHOST`, the host fetches the entry's run, and the screens' instance stops being stepped, its RECORDS screen as it
+  was. A fresh match instance plays the board's direct start (`web/online/src/browser/solo-session.ts`, shared with the leaderboard
+  page): the entry's car, a new seed, the player's pad, and the entry's log replayed by a hidden ghost instance (`records-run.ts`).
+  The match instance has its own records port with `board_run` set.
+- **Posting**: at the run's end the run is posted at once, its log up to the end. The screens show POSTING, then POSTED with the rank
+  (NEW BEST) or NOT POSTED with the reason. Meanwhile the match instance plays on through the game's post-race screens, whose top-5
+  table shows the posting, the online board and the player's line (R: the pak's table). When the game leaves them, the match instance
+  goes and RECORDS carries on with the posting and the board fetched again. A run that did not finish posts nothing.
+- **The player** is the page's stored identity (`rush2049.leaderboards`: the secret and name the leaderboard page uses too). The
+  ONLINE screens start with its name, and their NAME entry renames the player on the boards.
+- With no host installed (the plain game, the Mac and Windows apps) the records screens are the original ones; the single-player
+  hashes equal main's.
+
+Page settings for tests: `RUSH_ONLINE_AUTOPILOT=1` (the board run's car drives itself; the post-race screens are walked with A once the
+posting is answered), `RUSH_LB_TICKS_PER_FRAME=N` (the board run's ticks per frame). `window.rushOnline.records()`, `.recordsWhere`
+and `.boardRuns` are the state for tests.
+
+```sh
+# end to end from the game's menus (a fresh lobby each run: the names ALPHA and BRAVO are claimed by their browsers' secrets)
+web/serve.py --port 8149 &
+(cd online && RUSH_MATCH_MODULE=../web/build/rush2049_match.mjs RUSH_RESOURCES=../Rush2049-Mac/Resources \
+   ONLINE_ALLOWED_ORIGINS=http://localhost:8149 PORT=8887 npm run dev) &
+node web/test/records_e2e.mjs --url http://localhost:8149/ --lobby http://localhost:8887 --gl metal --out /tmp/records-e2e
+# the ghost re-validation on real builds: A (this tree), B (the same game, another build id), C (a changed game constant)
+cd online && RUSH_MATCH_MODULE=../web/build/rush2049_match.mjs RUSH_MATCH_MODULE_SAME=<B>/web/build/rush2049_match.mjs \
+   RUSH_MATCH_MODULE_CHANGED=<C>/web/build/rush2049_match.mjs npx vitest run test/revalidate-real.test.ts
+```
 
 Page settings: `RUSH_LB_NAME` (a first name), `RUSH_LB_AUTOPILOT=1` (gas and the drone pilot's steering as the local pad: tests),
 `RUSH_LB_TICKS_PER_FRAME=N` (N ticks a frame instead of the 60 Hz clock: a fast test run). `window.rushLeaderboard` is the page's state
@@ -275,6 +312,9 @@ On this Mac (M3 Max), at the online/final branch:
 | end to end (`online_e2e.mjs`) | 2 and 4 pages on Metal and on SwiftShader; the host's tab closed (a drone takes its seat, the host term moves); the host's tab frozen 3 s; a forced desync at 2 and 4 pages; 2 pages from the commands in the top-level README (ports 8049 and 8787): every one with equal hashes at every compared tick and equal results |
 | each page its own car | the race frames of 2 and 4 pages: each page's own car, place and radar marker; a shot whose car was wrecked (`shotCar`: crash, wreck, camera 4) shows the wreck camera, as the original does |
 | leaderboards (`online/test/leaderboards*.test.ts`, `web/online/test/leaderboard-*.test.ts`) | submissions accepted, and rejected with a changed time, an edited input or another build; board ordering; name ownership. With the real game: a played 3-minute race (11,216 ticks) accepted and verified in 3.5-4 s, rejected with its time 1 ms off, with a second of its input changed, on another build; a stunt run accepted on `stunt.a2` and rejected with its score 1 off; races on TRACK 2 backward and mirrored accepted on their own boards, the forward board left empty; a run's log replayed by a second instance follows the run's car pose on every one of 2,400 ticks, and a run with a ghost drawn keeps the sim hash of the same run without one at every hash tick |
+| records screens (`records_link.h`, `records_online.c`) | single-player race, battle and stunt sessions hash the same as main's runner on all 2400 fields (`--ram-hash --native-image`); Mac app frames of RECORDS (menu, totals, laps pages) byte-identical to main's with no records host; with `RUSH_RECORDS_DEMO=1`: the hint, LOADING, a board, best lap, an entry and the RACE GHOST prompt. Unit tests: `records-layout` (every field against the C compiler), `records-host` (6 cases), `records-link-c` (the mailbox compiled and run) |
+| records end to end (`web/test/records_e2e.mjs --gl metal`) | page A posts ALPHA's TRACK 1 run from the leaderboard page; page B, from power-on with keys: MAIN MENU, RECORDS, the record pages, R: ALPHA on the online board, the entry, RACE GHOST; the board run races the ghost (a translucent car 2 ahead, frame `ghost_race.png`), is posted by itself at its end (accepted), the post-race top-5 table shows POSTED with the rank and the board (`postrace_posted.png`), and RECORDS afterwards shows BRAVO on the board and the posting (`records_after.png`); the screens' canvas keeps its size. About 170 s |
+| ghost re-validation (`online/test/revalidate*.test.ts`) | stand-in game: carry-over, a changed constant flags only the runs it changes (values and ranks kept), resumable one run a step, idempotent, token and rate limit. Real game: build B (same game, another id) carried a race and a stunt run over; build C (stunt trick 9 points 5 -> 6) carried the race over and flagged the stunt run (stored 105, replayed 126, same end tick 18421) |
 | leaderboards end to end (`web/test/leaderboard_e2e.mjs --gl metal --baseline 1`) | page A races TRACK 1 and posts (3:04.398, best lap 1:00.053); page B cannot take A's name, races A's ghost in real time and posts (both runs replayed and accepted by the lobby); the ghost instance's car pose equals A's own run's on all 11,216 ticks; B's run without the ghost ends with the same result; frames: `ghost_250.png`, `ghost_600.png` (the ghost translucent beside B's car) |
 
 ## Memory

@@ -577,3 +577,25 @@ tables; the menu sounds; the edge and repeat words for input. Game strings are u
 (TRACK, LAPS, OFF / ON, NORMAL / ADVANCED / EXTREME, BEGINNER .. EXTREME, NEXT RACE, RACE RESULTS,
 1ST .. 6TH, PLACE, TIME); new text is drawn with the ROM font from a host string table. Network play
 itself is described in `online-play.md`.
+
+## Addition of the apps: online records
+
+NEW, not original behaviour (game/frontend/records_online.c, the contract game/frontend/records_link.h, the host side
+Rush2049-Mac/Sources/GameCoreBridge/include/gcb_records.h). With no host installed (records_link_has_host() == 0) none of it
+runs and the screens are the original ones; the web build's online page (web/online/src/records-host.ts) installs one over the
+lobby's leaderboards, the Mac app's RUSH_RECORDS_DEMO=1 a development one with made-up boards.
+
+- **RECORDS, the record pages** (records_page 1): R (game bit 0x200, unused on these pages) switches between the Controller
+  Pak's page and the online board; a line "R: ONLINE RECORDS" says so on the pak's pages. Online, the input of the pages is
+  the view's own (fe_rec_screen calls records_online_page_input first): the TRACK row steps over the track values that have
+  boards (0, 2 .. 10: race tracks 1-6, a mirrored record's odd value maps to its mirrored board; 20-23: stunt arenas 1-4), the
+  second row, labelled BOARD, over RACE TIME, BEST LAP, MIRROR TIME, MIRROR LAP, BACKWARD TIME, BACKWARD LAP (a stunt arena has
+  its STUNT SCORE). The page (fe_records_page, in place of its page drawer) shows "ONLINE <board>" in font 11, LOADING while the
+  host fetches, the top 10 in font 12 (rank, name, value; the player's own row and the selected one in colour 0x16; NO GHOST for
+  an entry whose run does not replay on this build), the player's line (best and rank of the total) and a hint or the posting
+  of the last run. Down from the BOARD row walks the entries, A opens "RACE <NAME>'S GHOST?", A again posts
+  RECORDS_ACT_RACE_GHOST; B goes back up, then leaves the pages as the original does.
+- **The post-race top-5 table** (results_screen_mode 5) of an instance whose host set board_run (the match instance of a board
+  run): "ONLINE <board>", the posting (POSTING, POSTED with the rank and NEW BEST, NOT POSTED with why, RUN NOT FINISHED), the
+  board's top 5 and the player's line. R switches to the pak's table and back (results_screen_step, before its left / right).
+- The view's statics and the mailbox are view regions (gcb_view_regions), as the ONLINE screens' are.

@@ -160,8 +160,22 @@ Solo runs played in the browser (web/README.md "Leaderboards"), verified by repl
   `lbent:<board>` a hash, player id → the entry (value, run id, car, paint, build, time); `lbplayer:<id>` the name; `lbname:<NAME>` its
   holder; `lbrun:<runId>` the run with its input log. Only runs that are some board's entry are kept: a run replaced on every board by
   its player's better one is deleted.
-- **Builds:** entries stay on their boards when the build changes, but a ghost replays only on the build that played it, so the page
-  offers the ghost of an entry of its own build only.
+- **Builds:** an entry stays on its board when the build changes. Its ghost replays only on builds whose game turns its log into the
+  same run: the build that played it, and each build the re-validation carried it over to (`validBuilds` on the entry and the run).
+  The pages offer an entry's ghost on those builds only.
+- **Re-validation after a deploy** (`lib/server/revalidate.ts`, `POST /api/leaderboards/revalidate`): the new deployment's verifier
+  replays every kept run's log from the board's direct start. If the replay ends at the same tick with the same result (race time
+  and best lap, or stunt score), the new build joins the run's and its entries' `validBuilds`. If not, the run is flagged
+  (`result_mismatch`, `end_mismatch`, `bad_log`, `missing`, with the stored and replayed values); its entries keep their values and
+  ranks, and their ghosts are not offered on the new build. A step replays at most `maxRuns` (default 20, at most 50) within 40 s,
+  and records every outcome under `lbreval:<build>`. Runs already recorded or already valid are skipped, so the job is idempotent,
+  and it resumes where an interrupted one stopped. `GET` reports without replaying. It needs `authorization: Bearer
+<LEADERBOARD_ADMIN_TOKEN>` (unset: 503 `revalidate_not_configured`) and is rate limited (`revalidate`, 12 a minute per IP); its
+  replays share the instance's replay slots with submissions. The deploy step:
+  `LEADERBOARD_ADMIN_TOKEN=... npx tsx dev/revalidate-ghosts.ts --url https://<deployment> [--json report.json]` steps it until
+  done, waits out 429 / 503, and prints the flagged runs.
+- **Build id:** the match module's own `rush2049_match.build-id.json` (web/build.sh: a hash of the content of the game's sources,
+  the build scripts and the resources, written when the module links).
 
 ## Peer protocol (`lib/protocol`)
 
@@ -254,12 +268,13 @@ A pad is 19 button bits plus stick x/y as s8. The host rejects unknown bits and 
 
 ## Environment variables
 
-| var                                                       | where                                      | what                                                                                                                                                                                                                                                                                                                     |
-| --------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`      | set by the Upstash Marketplace integration | Redis. `KV_REST_API_URL` / `KV_REST_API_TOKEN` are accepted too. **When unset, an in-memory store is used** (local dev and tests; on Vercel that would be per instance, so production needs Redis).                                                                                                                      |
-| `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_KEY_API_TOKEN` | you add them                               | Cloudflare Realtime TURN key. Unset: `/api/turn` answers 503 `turn_not_configured` (STUN only).                                                                                                                                                                                                                          |
-| `RUSH_MATCH_MODULE`, `RUSH_RESOURCES`                     | you set them                               | The leaderboards' verifier: the Wasm match module (`web/build/rush2049_match.mjs`, with its `build-id.json` beside it) and the game's resources folder (`Rush2049-Mac/Resources`). Unset: the boards can be read, and submissions answer 503 `verifier_not_configured`. A deployment has to ship both with the function. |
-| `ONLINE_ALLOWED_ORIGINS`                                  | optional                                   | Comma-separated origins allowed to call the API cross-origin (CORS). Not needed when the web build is served by the same project.                                                                                                                                                                                        |
+| var                                                       | where                                      | what                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`      | set by the Upstash Marketplace integration | Redis. `KV_REST_API_URL` / `KV_REST_API_TOKEN` are accepted too. **When unset, an in-memory store is used** (local dev and tests; on Vercel that would be per instance, so production needs Redis).                                                                                                                                     |
+| `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_KEY_API_TOKEN` | you add them                               | Cloudflare Realtime TURN key. Unset: `/api/turn` answers 503 `turn_not_configured` (STUN only).                                                                                                                                                                                                                                         |
+| `RUSH_MATCH_MODULE`, `RUSH_RESOURCES`                     | you set them                               | The leaderboards' verifier: the Wasm match module (`web/build/rush2049_match.mjs`, with its `rush2049_match.build-id.json` beside it) and the game's resources folder (`Rush2049-Mac/Resources`). Unset: the boards can be read, and submissions answer 503 `verifier_not_configured`. A deployment has to ship both with the function. |
+| `LEADERBOARD_ADMIN_TOKEN`                                 | you set it                                 | The admin token of the ghost re-validation (`POST /api/leaderboards/revalidate`, `dev/revalidate-ghosts.ts`). Unset: it answers 503 `revalidate_not_configured`.                                                                                                                                                                        |
+| `ONLINE_ALLOWED_ORIGINS`                                  | optional                                   | Comma-separated origins allowed to call the API cross-origin (CORS). Not needed when the web build is served by the same project.                                                                                                                                                                                                       |
 
 ## Local development and tests
 

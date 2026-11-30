@@ -110,6 +110,10 @@ Leaderboards: `open 'http://localhost:8049/?RUSH_LEADERBOARD=http://localhost:87
 played solo in the page; at its end the lobby replays its input log on the same build and posts it to the board of its track and
 direction (race time and best lap) or arena (stunt score). Any board entry can be raced as a ghost: a second, hidden game instance
 replays it beside your run and its car is drawn translucent in your view ([web/README.md](web/README.md) "Leaderboards").
+The online page (`?RUSH_ONLINE_LOBBY=...`) also puts the boards in the game's own RECORDS screen: R on a record page shows the online
+board of the track, and RACE GHOST on an entry races it from the game's menus. The run posts itself at its end, and the post-race
+table shows the posting. After a deploy, `online/dev/revalidate-ghosts.ts` replays the kept runs on the new build, so ghosts that
+still replay alike stay available.
 
 What is verified, on this Mac (the numbers are in web/README.md):
 
