@@ -76,6 +76,8 @@ class Game {
         lastTick = CACurrentMediaTime()
         if quickStart {
             let v = allVenues[selectedVenue]
+            // RUSH_DEV_CARS=<n> (dev, frame-time checks): a seat match of n cars (gcb_set_seat_match: one human, the rest drones)
+            if let n = env["RUSH_DEV_CARS"].flatMap({ Int32($0) }), n > 0 { gcb_set_seat_match(n, 1, 1, 0) }
             gcb_boot_quickstart(Int32(v.index), Int32(selectedCar))
             core.aiEnabled = env["RUSH_AI"] != "0"
             FileHandle.standardError.write(Data("[boot] quick start: \(v.name), car \(selectedCar): the game's own menus driven by pad presses\n".utf8))
@@ -151,12 +153,39 @@ class Game {
                 _ = gcb_boot_wait_field(Int(bi.granted), 2000)
                 renderer.latchFrame()
             }
+            devPaintCycle(field: f)
             gcb_boot_tick()
             Rumble.shared.update(gcb_rumble(0) != 0)   // Rumble Pak motor -> controller haptics
             if quickStart && !lapsApplied && gcb_game_state() == 0x00200000 {
                 lapsApplied = true
                 if let l = env["RUSH_LAPS"], let n = Int(l), n > 0 { core.setLapsToWin(n) }   // the game's own laps option
             }
+        }
+    }
+    /// Dev review of the paint-keyed car models (RUSH_DEV_PAINT_CYCLE=<first field>:<fields per paint>): from that field, car 0 is
+    /// repainted with N64 paint colour 0, 1, ... 31 in turn (gcb_dev_paint). It changes game state: review runs with RUSH_SHOT only.
+    private lazy var devPaint: (start: Int, every: Int)? = {
+        let p = (env["RUSH_DEV_PAINT_CYCLE"] ?? "").split(separator: ":").compactMap { Int($0) }
+        return p.count == 2 && p[1] > 0 ? (p[0], p[1]) : nil
+    }()
+    private var devPaintShown = -1
+    /// RUSH_DEV_PAINT_TRIM=<field>:<second>:<third>: from that field car 0's second and third paint colours (stripes, trim) are these
+    /// (with RUSH_DEV_PAINT_CYCLE, for every primary of the cycle). Review runs only.
+    private lazy var devTrim: (field: Int, second: Int32, third: Int32)? = {
+        let p = (env["RUSH_DEV_PAINT_TRIM"] ?? "").split(separator: ":").compactMap { Int($0) }
+        return p.count == 3 ? (p[0], Int32(p[1]), Int32(p[2])) : nil
+    }()
+    private var devTrimApplied = false
+    private func devPaintCycle(field: Int) {
+        if devPaint == nil, let t = devTrim, !devTrimApplied, field >= t.field, gcb_game_state() == 0x00400000 {
+            devTrimApplied = true
+            gcb_dev_paint(0, -1, t.second, t.third)
+        }
+        guard let p = devPaint, field >= p.start, gcb_game_state() == 0x00400000 else { return }   // racing: the car palettes exist
+        let k = (field - p.start) / p.every % 32
+        if k != devPaintShown {
+            devPaintShown = k; gcb_dev_paint(0, Int32(k), devTrim?.second ?? -1, devTrim?.third ?? -1)
+            FileHandle.standardError.write(Data(String(format: "[paint] field %d: car 0 paint %d (state %08x)\n", field, k, gcb_game_state()).utf8))
         }
     }
     func quit() { running = false }

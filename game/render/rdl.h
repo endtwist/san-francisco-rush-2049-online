@@ -127,6 +127,9 @@ typedef struct {
     uint32_t record;
     int32_t  lod;
     uint32_t source;          /* RDL_OBJSRC_DRIVER (or SCAN for tools)         */
+    char     name[16];        /* the record's name when the map knows it (the
+                                 app's native map: the frame's memory need not
+                                 hold the record); "" = read it at `record`   */
 } RdlObjMapEntry;
 
 /* One G_DL into an identified object stream, with the RSP state the game had
@@ -148,6 +151,9 @@ typedef struct {
     float    light_col[3][3]; /* light 0..nlights-1, then ambient              */
     float    light_dir[3][3];
     float    lookat[2][3];
+    uint16_t paint_color[3];  /* TLUT entries 32, 64, 96 at the call (RGBA5551): for a car body, the
+                                 primary, second and third colours of its paint palette
+                                 (car_paint_palette_build) */
 } RdlObjCall;
 
 typedef struct {

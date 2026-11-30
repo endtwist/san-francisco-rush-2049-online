@@ -94,14 +94,23 @@ final class HLEView {
     private var encodes = 0, blendedEncodes = 0
     private let perfLog = ProcessInfo.processInfo.environment["RUSH_PERF"] == "1"
     private var perfAcc: Double = 0, perfN = 0, perfLast: Double = 0, perfGapMax: Double = 0, perfT0: Double = 0
+    /// RUSH_PERF_LOG=<file> (dev): one line per frame, "encode_ms frame_gap_ms model_build_ms", for frame-time percentiles
+    private let perfFrameLog: FileHandle? = ProcessInfo.processInfo.environment["RUSH_PERF_LOG"].flatMap { path in
+        FileManager.default.createFile(atPath: path, contents: nil)
+        return FileHandle(forWritingAtPath: path)
+    }
+    private var perfFrameLast: Double = 0
 
     init?(device: MTLDevice) {
         guard let r = RHLERenderer(device: device, colorFormat: .bgra8Unorm, depthFormat: .depth32Float,
                                    resources: ResourceFolder.url) else { return nil }
         rhle = r
+        rhle.paintIndex = { color in let k = Int(gcb_paint_index(color)); return k >= 0 ? k : nil }
+        r.models.buildsInBackground = true      // a model (GLB read, car repaint) never holds up a frame
         if let pack = AppSettings.pack {
             r.texturePack = pack
-            FileHandle.standardError.write(Data("[texture pack] \(pack.path): \(r.textures.texturePackCount) keys\n".utf8))
+            r.models.setPack(pack)
+            FileHandle.standardError.write(Data("[pack] \(pack.path): \(r.textures.texturePackCount) texture keys, \(r.models.packCount) models\n".utf8))
         }
     }
     deinit { if let b = prevB?.blend { gcb_hle_blend_free(b) }; if let b = curB?.blend { gcb_hle_blend_free(b) } }
@@ -231,6 +240,12 @@ final class HLEView {
         let xt0 = CACurrentMediaTime()
         rhle.encode(f, into: enc, width: width, height: height, vertices: verts)
         lastStats = rhle.stats
+        if let log = perfFrameLog {
+            let now = CACurrentMediaTime()
+            let gap = perfFrameLast > 0 ? xt0 - perfFrameLast : 0
+            perfFrameLast = xt0
+            log.write(Data(String(format: "%.3f %.3f %.3f\n", (now - xt0) * 1000, gap * 1000, rhle.models.takeBuildTime() * 1000).utf8))
+        }
         if perfLog {   // RUSH_PERF=1: CPU time of the frame encode + audio underruns (dev)
             perfAcc += CACurrentMediaTime() - xt0; perfN += 1
             if perfLast > 0 { perfGapMax = max(perfGapMax, xt0 - perfLast) }; perfLast = xt0

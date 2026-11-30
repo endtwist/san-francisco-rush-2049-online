@@ -10,7 +10,7 @@
 #                 ${XDG_DATA_HOME:-~/.local/share}/rush2049/pack elsewhere)
 #   --work DIR    decoded sources, match results and review sheets (default: OUT/../PackWork)
 #   --rematch     match again even where WORK/match/<venue>.json exists
-# At least one of --arcade / --dc. Needs chdman (for --arcade) and python3 with numpy, Pillow and opencv-python.
+# At least one of --arcade / --dc. Needs chdman (for --arcade) and python3 with numpy, Pillow, scipy and opencv-python.
 #
 # Steps:
 #   textures  tools/remaster/texpack: decode the arcade / Dreamcast textures (sources.py), find each N64 texture key
@@ -18,19 +18,22 @@
 #             OUT/textures/aliases.json for the N64 mip tiles (texpack.py build), and the coverage table and review
 #             sheets in WORK (texpack.py survey / review)
 #
+#   models    tools/remaster/car_models.py (--dc only): the Dreamcast car bodies with paint maps, repainted by the renderer in
+#             any N64 paint: OUT/models/CAR<n>{FRAME1,HOOD,SHEEN}@paint.glb + OUT/models/textures/, OUT/models/car_paint.json
+#
 # Use: RUSH_PACK=OUT (Mac app, Windows app), or the user default `defaults write Rush2049 Pack OUT` (Mac);
 # the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
 #
 # Everything this writes is derived from the discs. It stays on your machine: never commit or share it.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-# the first python3 with numpy, Pillow and opencv-python (or $PY3)
+# the first python3 with numpy, Pillow, scipy and opencv-python (or $PY3)
 if [ -z "${PY3:-}" ]; then
   for p in python3.13 /opt/homebrew/bin/python3.13 python3 /opt/homebrew/bin/python3; do
-    if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import numpy, PIL, cv2' 2>/dev/null; then PY3=$(command -v "$p"); break; fi
+    if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import numpy, PIL, scipy, cv2' 2>/dev/null; then PY3=$(command -v "$p"); break; fi
   done
 fi
-[ -n "${PY3:-}" ] || { echo "error: no python3 with numpy, Pillow and opencv-python (set PY3)"; exit 2; }
+[ -n "${PY3:-}" ] || { echo "error: no python3 with numpy, Pillow, scipy and opencv-python (set PY3)"; exit 2; }
 ARCADE= DC= OUT= WORK= JOBS=0 REMATCH=
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -61,5 +64,9 @@ echo "[pack] textures: match (cached per venue in $WORK/match; --rematch to redo
 "$PY3" "$HERE/texpack/texpack.py" build --work "$WORK" --out "$OUT"
 "$PY3" "$HERE/texpack/texpack.py" survey --work "$WORK" >/dev/null
 "$PY3" "$HERE/texpack/texpack.py" review --work "$WORK" >/dev/null
+if [ -n "$DC" ]; then
+  echo "[pack] models: repaintable Dreamcast car bodies -> $OUT/models"
+  "$PY3" "$HERE/car_models.py" --dc "$DC" --out "$OUT"
+fi
 echo "[pack] done: $OUT (coverage: $WORK/survey.md, review sheets: $WORK/review)"
 echo "[pack] use it: RUSH_PACK=\"$OUT\" (or: defaults write Rush2049 Pack \"$OUT\")"

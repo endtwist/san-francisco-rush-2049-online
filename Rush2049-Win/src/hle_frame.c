@@ -14,7 +14,7 @@ static uint32_t u32(const uint8_t *b, size_t o) { return (uint32_t)u16(b, o) | (
 static int32_t  s32(const uint8_t *b, size_t o) { return (int32_t)u32(b, o); }
 static float    f32(const uint8_t *b, size_t o) { uint32_t v = u32(b, o); float f; memcpy(&f, &v, 4); return f; }
 
-enum { HDR = 96, DRW = 336, TEX = 48, OBJ = 96, CALL = 280 };
+enum { HDR = 96, DRW = 336, TEX = 48, OBJ = 96, CALL = 288 };
 
 static int range_ok(size_t off, size_t n, size_t sz, size_t len)
 {

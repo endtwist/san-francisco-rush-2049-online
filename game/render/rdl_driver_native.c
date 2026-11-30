@@ -35,6 +35,59 @@ static int node_is_blank(const ModelRec *node)
            node->v3C == 0 && node->texture1 == 0;
 }
 
+/* The record's name, up to 15 characters: the 12 bytes of NlModel.name run on into the four bytes of the word after them (big-endian
+ * characters) for a name of 13 to 15 characters; a NUL or a byte that is not a printable character ends it. */
+static void model_name(const NlModel *model, char out[16])
+{
+    char full[16];
+    int k;
+
+    memcpy(full, model->name, 12);
+    full[12] = (char)(model->fmt >> 24);
+    full[13] = (char)(model->fmt >> 16);
+    full[14] = (char)(model->fmt >> 8);
+    full[15] = 0;
+    memset(out, 0, 16);
+    for (k = 0; k < 15 && full[k] >= 0x20 && full[k] < 0x7F; k++)
+        out[k] = full[k];
+}
+
+/* Add the levels of `model` unless a level's stream is mapped already (addresses are the words the display lists carry). */
+static uint32_t add_model_levels(RdlObjMapEntry *out, uint32_t count, uint32_t cap, const NlModel *model)
+{
+    s32 levels = model->nlevels;
+    s32 level;
+
+    if (levels <= 0 || levels > MAX_LEVELS)
+        return count;
+    for (level = 0; level < levels && level < MODEL_LEVELS; level++) {
+        u32 stream;
+        u32 k;
+        int duplicate = 0;
+
+        if (model->level[level].dl == NULL)
+            continue;
+        stream = gfx_address_of(model->level[level].dl);
+        for (k = 0; k < count; k++) {
+            if (out[k].stream == stream) {
+                duplicate = 1;
+                break;
+            }
+        }
+        if (duplicate)
+            continue;
+        if (count >= cap)
+            return count;
+        out[count].stream = stream;
+        out[count].record = gfx_address_of(model);
+        out[count].lod = level;
+        out[count].source = RDL_OBJSRC_DRIVER;
+        model_name(model, out[count].name);
+        count++;
+    }
+    return count;
+}
+
 uint32_t rdl_live_track_objmap(RdlObjMapEntry *out, uint32_t cap)
 {
     uint32_t count = 0;
@@ -43,43 +96,13 @@ uint32_t rdl_live_track_objmap(RdlObjMapEntry *out, uint32_t cap)
     for (i = 0; i < sizeof models / sizeof models[0]; i++) {
         const ModelRec *node = &models[i];
         const model_tabs_t *list;
-        const NlModel *model;
-        s32 levels;
-        s32 level;
 
         if (node_is_blank(node))
             break;
         list = &model_tabs[node->id >> 10];
         if (list->ptr == NULL || (s32)(node->id & 1023) >= list->count)
             continue;
-        model = &list->ptr[node->id & 1023];
-        levels = model->nlevels;
-        if (levels <= 0 || levels > MAX_LEVELS)
-            continue;
-        for (level = 0; level < levels && level < MODEL_LEVELS; level++) {
-            u32 stream;
-            u32 k;
-            int duplicate = 0;
-
-            if (model->level[level].dl == NULL)
-                continue;
-            stream = gfx_address_of(model->level[level].dl);
-            for (k = 0; k < count; k++) {
-                if (out[k].stream == stream) {
-                    duplicate = 1;
-                    break;
-                }
-            }
-            if (duplicate)
-                continue;
-            if (count >= cap)
-                return count;
-            out[count].stream = stream;
-            out[count].record = gfx_address_of(model);
-            out[count].lod = level;
-            out[count].source = RDL_OBJSRC_DRIVER;
-            count++;
-        }
+        count = add_model_levels(out, count, cap, &list->ptr[node->id & 1023]);
     }
     return count;
 }

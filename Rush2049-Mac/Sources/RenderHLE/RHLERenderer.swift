@@ -85,6 +85,11 @@ public final class RHLERenderer {
     public let models: RHLEModelLibrary
     var ring: [MTLBuffer] = []
     var ringIndex = 0
+    /// The N64 paint colour index of an RGBA5551 colour (the host's game state: paint_colors_rgba5551), nil = none; selects
+    /// models/<OBJ>_LOD<n>@paint<k>.glb by a call's paint colour.
+    public var paintIndex: ((UInt16) -> Int?)?
+    let traceModels = ProcessInfo.processInfo.environment["RUSH_HLE_TRACE"] == "models"
+    var modelTraceFrames = 0
     let dummy: MTLTexture
 
     /// Single resources folder: textures/<KEY>.png,
@@ -323,8 +328,29 @@ public final class RHLERenderer {
         // substituted object calls
         var subst: [Int: RHLEModel] = [:]       // call index -> model
         if config.substituteModels && !models.isEmpty {
+            // a car's SHEEN shell is drawn right after its body with the sheen's own palette: it takes the paint of that body call
+            typealias Paint = (primary: Int?, trim: (second: Int, third: Int)?, colors: (UInt16, UInt16, UInt16)?)
+            var bodyPaint: [Substring: Paint] = [:]   // "CAR<n>" -> the paint of its last FRAME1 call
             for (ci, c) in frame.calls.enumerated() where c.objectIndex >= 0 && c.objectIndex < frame.objects.count {
-                if let m = models.model(name: frame.objects[c.objectIndex].name, lod: c.lod) { subst[ci] = m }
+                let name = frame.objects[c.objectIndex].name
+                var paint: Paint = (paintIndex?(c.paintColor), nil, nil)
+                if let k2 = paintIndex?(c.paintColor2), let k3 = paintIndex?(c.paintColor3) { paint.trim = (k2, k3) }
+                if name.hasPrefix("CAR") { paint.colors = (c.paintColor, c.paintColor2, c.paintColor3) }
+                if name.hasPrefix("CAR"), let r = name.range(of: "FRAME1") { bodyPaint[name[..<r.lowerBound]] = paint }
+                else if name.hasPrefix("CAR"), name.hasSuffix("SHEEN") { paint = bodyPaint[name.dropLast(5)] ?? (nil, nil, nil) }
+                if let m = models.model(name: name, lod: c.lod, paint: paint.primary, trim: paint.trim, colors: paint.colors) { subst[ci] = m }
+            }
+        }
+        if traceModels {   // RUSH_HLE_TRACE=models: which car objects the frame calls and how many calls have a substitute
+            modelTraceFrames += 1
+            if modelTraceFrames % 120 == 1 {
+                let carCalls = Set(frame.calls.compactMap { c -> String? in
+                    guard c.objectIndex >= 0, c.objectIndex < frame.objects.count else { return nil }
+                    let name = frame.objects[c.objectIndex].name
+                    let k = [c.paintColor, c.paintColor2, c.paintColor3].map { paintIndex?($0).map(String.init) ?? "-" }.joined(separator: "-")
+                    return name.hasPrefix("CAR") ? "\(name)_LOD\(c.lod) paint \(k)" : nil
+                }).sorted()
+                FileHandle.standardError.write(Data("[models] \(models.resources?.path ?? "no resources"): \(models.files.count) files, \(frame.calls.count) object calls, \(subst.count) substituted; car calls \(carCalls)\n".utf8))
             }
         }
         var zimg: UInt32 = 0

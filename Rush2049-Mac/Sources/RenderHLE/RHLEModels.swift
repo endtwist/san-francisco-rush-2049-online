@@ -4,6 +4,9 @@
 // is one object call (RHLEObjCall: OBJS name + LOD, from the decompiled draw
 // driver's tables). When the single resources folder holds
 //   models/<OBJNAME>_LOD<n>.glb   or   models/<OBJNAME>.glb
+// (or, with RUSH_PACK=<dir>, <dir>/models/...; per car paint <OBJ>_LOD<n>@paint<k>.glb, k = the N64 paint
+// colour index of the body's primary colour, RHLEObjCall.paintColor; or one repaintable <OBJ>@paint.glb, whose
+// materials name a paint map and take the call's three paint colours when loaded, see "Repaintable models")
 // the renderer skips the game's triangles for that call and draws the GLB
 // instead, with the SAME MV / P / viewport the game set up for the call, so
 // the game's transforms, culling, LOD choice and far-object scaling are kept.
@@ -15,6 +18,13 @@
 // call's lights when the GLB has NORMALs and the draw used G_LIGHTING, or
 // white), times baseColorFactor. Positions are in the object's own units
 // (the N64 vertex units of the original model).
+//
+// Repaintable models (references/remaster-car-models.md). A material whose extras hold "rhle_paint": "<png uri>"
+// has a paint map beside its base colour texture: its red, green and blue are the weights w1, w2, w3 of the
+// primary, second and third paint colours C1..C3 of the call (TLUT entries 32, 64, 96: the colours
+// car_paint_palette_build wrote). The texture drawn is  base.rgb + w1 C1 + w2 C2 + w3 C3  (clamped), base alpha.
+// The model is built once per colour triple and kept; in the app on a background queue (buildsInBackground), the
+// game's own geometry being drawn until it is ready.
 //
 // Minimal glTF 2.0 binary reader: meshes/primitives (triangles), node
 // hierarchy with matrix or TRS, float/normalized-integer accessors, u8/u16/u32
@@ -63,9 +73,24 @@ public enum RHLEGLBError: Error { case notGLB, badJSON, badAccessor(String) }
 public final class RHLEModelLibrary {
     let device: MTLDevice
     public private(set) var resources: URL?
-    var files: Set<String> = []                 // file names in models/
+    /// The optional pack (AppSettings.pack: RUSH_PACK or the Pack default): its models/ folder is searched before the resources folder's.
+    public private(set) var pack: URL?
+    var files: [String: URL] = [:]              // file name in a models/ folder -> its path (the pack's win)
+    public private(set) var packCount = 0       // models the pack holds
     var cache: [String: RHLEModel?] = [:]
+    var decodedImages: [URL: (w: Int, h: Int, rgba: [UInt8])] = [:]   // base and paint-map PNGs of repaintable models
     public private(set) var loadErrors: [String: String] = [:]
+    /// Time spent reading and building models (GLB parse, repaint, upload) since the last `takeBuildTime()` (RUSH_PERF_LOG).
+    public private(set) var buildSeconds: Double = 0
+    public func takeBuildTime() -> Double { lock.lock(); defer { buildSeconds = 0; lock.unlock() }; return buildSeconds }
+    /// Build models on a background queue (the app's renderer): a model not built yet is nil for the frames until it is
+    /// ready, so the game's own geometry is drawn meanwhile and no frame waits for a GLB read or a repaint. Off (built
+    /// in the call) for tools and tests.
+    public var buildsInBackground = false
+    let buildQueue = DispatchQueue(label: "RHLEModelLibrary.build", qos: .userInitiated)
+    let lock = NSLock()                         // cache, pending, decodedImages, loadErrors, buildSeconds, generation
+    var pending: Set<String> = []
+    var generation = 0                          // reload() drops the builds started before it
 
     public init(device: MTLDevice, resources: URL?) {
         self.device = device
@@ -74,29 +99,118 @@ public final class RHLEModelLibrary {
 
     public func setResources(_ url: URL?) {
         resources = url
-        files = []
+        reload()
+    }
+
+    public func setPack(_ url: URL?) {
+        pack = url
+        reload()
+    }
+
+    func reload() {
+        lock.lock()
+        generation += 1
+        pending = []
         cache = [:]
-        guard let dir = url?.appendingPathComponent("models"),
-              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
-        files = Set(names.filter { $0.lowercased().hasSuffix(".glb") })
+        decodedImages = [:]
+        lock.unlock()
+        files = [:]
+        packCount = 0
+        for base in [resources, pack] {     // later folders replace earlier names: the pack wins
+            guard let dir = base?.appendingPathComponent("models"),
+                  let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { continue }
+            let glbs = names.filter { $0.lowercased().hasSuffix(".glb") }
+            for n in glbs { files[n] = dir.appendingPathComponent(n) }
+            if base == pack { packCount = glbs.count }
+        }
     }
 
     public var isEmpty: Bool { files.isEmpty }
 
-    /// The substitute for (object name, LOD), or nil.
-    public func model(name: String, lod: Int) -> RHLEModel? {
+    /// The substitute for (object name, LOD, paint), or nil. `paint` is the N64 paint colour index (0..31) of a car body's
+    /// primary colour, `trim` its second and third colours (stripes, trim), or nil. Files, first that exists:
+    /// <OBJ>[_LOD<n>]@paint<k>-<second>-<third>.glb (a car whose stripes show), <OBJ>[_LOD<n>]@paint<k>.glb, <OBJ>_LOD<n>.glb, <OBJ>.glb.
+    /// An object that has paint variants but none for this paint keeps the game's own geometry, unless an unpainted file exists.
+    /// `colors` are the call's three paint colours (RGBA5551, TLUT entries 32, 64, 96); with them a repaintable
+    /// <OBJ>[_LOD<n>]@paint.glb is tried after the per-paint files and built for those colours.
+    public func model(name: String, lod: Int, paint: Int? = nil, trim: (second: Int, third: Int)? = nil,
+                      colors: (UInt16, UInt16, UInt16)? = nil) -> RHLEModel? {
         if files.isEmpty || name.isEmpty { return nil }
-        let key = "\(name)_LOD\(lod)"
-        if let m = cache[key] { return m }
-        var file: String?
-        if files.contains(key + ".glb") { file = key + ".glb" } else if files.contains(name + ".glb") { file = name + ".glb" }
-        var m: RHLEModel?
-        if let f = file, let dir = resources?.appendingPathComponent("models") {
-            do { m = try RHLEModelLibrary.loadGLB(url: dir.appendingPathComponent(f), device: device, name: name) }
-            catch { loadErrors[f] = "\(error)" }
+        let lodName = "\(name)_LOD\(lod)"
+        var candidates: [String] = []
+        if let k = paint {
+            if let t = trim { candidates += ["\(lodName)@paint\(k)-\(t.second)-\(t.third)", "\(name)@paint\(k)-\(t.second)-\(t.third)"] }
+            candidates += ["\(lodName)@paint\(k)", "\(name)@paint\(k)"]
         }
-        cache[key] = m
-        return m
+        if colors != nil { candidates += ["\(lodName)@paint", "\(name)@paint"] }
+        candidates += [lodName, name]
+        guard let file = candidates.first(where: { files[$0 + ".glb"] != nil }) else { return nil }
+        let repaint = file.hasSuffix("@paint") ? colors : nil
+        let key = repaint.map { "\(file)#\($0.0)-\($0.1)-\($0.2)" } ?? file
+        lock.lock()
+        if let m = cache[key] { lock.unlock(); return m }
+        if pending.contains(key) { lock.unlock(); return nil }
+        pending.insert(key)
+        let started = generation
+        lock.unlock()
+        let url = files[file + ".glb"]!
+        let colors = repaint.map { [$0.0, $0.1, $0.2].map(RHLEModelLibrary.rgb5551) }
+        let build = { [self] in
+            let t0 = CFAbsoluteTimeGetCurrent()
+            var m: RHLEModel?
+            var failure: String?
+            do {
+                m = try RHLEModelLibrary.loadGLB(url: url, device: device, name: name, paint: colors, decoded: { url in
+                    self.lock.lock(); let known = self.decodedImages[url]; self.lock.unlock()
+                    if let d = known { return d }
+                    let d = RHLEImage.loadPNG(url)
+                    if let d = d { self.lock.lock(); self.decodedImages[url] = d; self.lock.unlock() }
+                    return d
+                })
+            } catch { failure = "\(error)" }
+            lock.lock()
+            if generation == started {
+                cache[key] = m
+                if let f = failure { loadErrors[key] = f }
+                pending.remove(key)
+                buildSeconds += CFAbsoluteTimeGetCurrent() - t0
+            }
+            lock.unlock()
+        }
+        if buildsInBackground {
+            buildQueue.async(execute: build)
+            return nil
+        }
+        build()
+        lock.lock(); defer { lock.unlock() }
+        return cache[key] ?? nil
+    }
+
+    /// An RGBA5551 colour as 0..1 RGB (each 5-bit field / 31, as the renderer reads TLUT colours).
+    static func rgb5551(_ c: UInt16) -> SIMD3<Float> {
+        SIMD3(Float((c >> 11) & 31) / 31, Float((c >> 6) & 31) / 31, Float((c >> 1) & 31) / 31)
+    }
+
+    /// The texture of a repaintable material: base.rgb + paint.r * C1 + paint.g * C2 + paint.b * C3, clamped; base alpha.
+    static func paintedPixels(base: (w: Int, h: Int, rgba: [UInt8]), paintMap: (w: Int, h: Int, rgba: [UInt8]),
+                              colors: [SIMD3<Float>]) -> [UInt8]? {
+        guard base.w == paintMap.w, base.h == paintMap.h, colors.count == 3 else { return nil }
+        var out = base.rgba
+        let c1 = colors[0], c2 = colors[1], c3 = colors[2]
+        base.rgba.withUnsafeBufferPointer { b in
+            paintMap.rgba.withUnsafeBufferPointer { p in
+                out.withUnsafeMutableBufferPointer { o in
+                    for i in 0..<(base.w * base.h) {
+                        let w1 = Float(p[4 * i]) / 255, w2 = Float(p[4 * i + 1]) / 255, w3 = Float(p[4 * i + 2]) / 255
+                        if w1 == 0 && w2 == 0 && w3 == 0 { continue }
+                        let rgb = SIMD3(Float(b[4 * i]), Float(b[4 * i + 1]), Float(b[4 * i + 2])) + 255 * (w1 * c1 + w2 * c2 + w3 * c3)
+                        let v = simd_clamp(rgb, SIMD3(repeating: 0), SIMD3(repeating: 255)) + 0.5
+                        o[4 * i] = UInt8(v.x); o[4 * i + 1] = UInt8(v.y); o[4 * i + 2] = UInt8(v.z)
+                    }
+                }
+            }
+        }
+        return out
     }
 
     /// DEV-ONLY (RUSH_XTRACK prototype): one primitive per distinct material state, so a
@@ -135,7 +249,10 @@ public final class RHLEModelLibrary {
 
     // MARK: glTF binary
 
-    public static func loadGLB(url: URL, device: MTLDevice, name: String) throws -> RHLEModel {
+    /// `paint`: the three paint colours for a repaintable model (nil = draw the base colour textures as they are);
+    /// `decoded` reads (and may cache) the PNGs of repaintable materials.
+    public static func loadGLB(url: URL, device: MTLDevice, name: String, paint: [SIMD3<Float>]? = nil,
+                               decoded: ((URL) -> (w: Int, h: Int, rgba: [UInt8])?)? = nil) throws -> RHLEModel {
         let data = try Data(contentsOf: url)
         func u32(_ o: Int) -> UInt32 { data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: o, as: UInt32.self) } }
         guard data.count >= 20, u32(0) == 0x46546C67, u32(4) == 2 else { throw RHLEGLBError.notGLB }
@@ -207,13 +324,28 @@ public final class RHLEModelLibrary {
             else if let uri = im["uri"] as? String, !uri.hasPrefix("data:") {
                 px = RHLEImage.loadPNG(url.deletingLastPathComponent().appendingPathComponent(uri))
             }
-            guard let p = px else { return nil }
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: p.w, height: p.h, mipmapped: false)
-            d.usage = .shaderRead
-            guard let t = device.makeTexture(descriptor: d) else { return nil }
-            p.rgba.withUnsafeBytes { t.replace(region: MTLRegionMake2D(0, 0, p.w, p.h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: p.w * 4) }
+            guard let p = px, let t = makeTexture(p.w, p.h, p.rgba) else { return nil }
             imageTex[ii] = (t, p.w, p.h)
             return imageTex[ii]
+        }
+        func makeTexture(_ w: Int, _ h: Int, _ rgba: [UInt8]) -> MTLTexture? {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+            d.usage = .shaderRead
+            guard let t = device.makeTexture(descriptor: d) else { return nil }
+            rgba.withUnsafeBytes { t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
+            return t
+        }
+        // a repaintable material's texture for `paint` (one per material and image)
+        var paintedTex: [String: (MTLTexture, Int, Int)] = [:]
+        func painted(_ ii: Int, paintMapURI: String, colors: [SIMD3<Float>]) -> (MTLTexture, Int, Int)? {
+            let key = "\(ii)|\(paintMapURI)"
+            if let t = paintedTex[key] { return t }
+            guard ii >= 0, ii < images.count, let uri = images[ii]["uri"] as? String, let read = decoded else { return nil }
+            let dir = url.deletingLastPathComponent()
+            guard let base = read(dir.appendingPathComponent(uri)), let map = read(dir.appendingPathComponent(paintMapURI)),
+                  let px = paintedPixels(base: base, paintMap: map, colors: colors), let t = makeTexture(base.w, base.h, px) else { return nil }
+            paintedTex[key] = (t, base.w, base.h)
+            return paintedTex[key]
         }
         // node transforms
         func nodeMatrix(_ n: [String: Any]) -> simd_float4x4 {
@@ -294,7 +426,11 @@ public final class RHLEModelLibrary {
                     if let f = pbr["baseColorFactor"] as? [NSNumber], f.count == 4 { factor = SIMD4(f.map { $0.floatValue }) }
                     if let bct = pbr["baseColorTexture"] as? [String: Any], let ti = bct["index"] as? NSNumber, ti.intValue < textures.count {
                         let tx = textures[ti.intValue]
-                        if let src = tx["source"] as? NSNumber { tex = image(src.intValue) }
+                        if let src = tx["source"] as? NSNumber {
+                            if let colors = paint, let ex = mat["extras"] as? [String: Any], let map = ex["rhle_paint"] as? String {
+                                tex = painted(src.intValue, paintMapURI: map, colors: colors) ?? image(src.intValue)
+                            } else { tex = image(src.intValue) }
+                        }
                         if let si = tx["sampler"] as? NSNumber, si.intValue < samplers.count {
                             let s = samplers[si.intValue]
                             func wm(_ v: Int) -> Int { v == 33648 ? 1 : (v == 33071 ? 2 : 0) }
