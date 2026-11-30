@@ -55,9 +55,8 @@ SLOTS = [
 ]
 SCALE = 2
 ALPHA_SCALE = 13 / 15
+MIN_ROOM = 2         # 2x texels a glyph box keeps for ink between its gutters (kept_gutters)
 GUTTER = 1           # empty 2x texels on each side of every glyph box (repack)
-NARROW = 8           # 2x texels: ink this narrow (I, 1, !, :) loses its side gutters rather than be resampled narrower
-MAX_SQUEEZE = 0.25   # the most (a fraction) a glyph's ink is resampled narrower (shorter) to keep its gutters
 SIZE_TOLERANCE = 0.10  # a font whose glyphs are more than this far from 2x the N64's height is of another height
 SHAPE_TOLERANCE = 3    # 2x texels a glyph's ink top or bottom may sit from 2x the N64's before it is realigned on the N64's
 INK = 0.25           # coverage that counts as ink when measuring a font's size and baseline
@@ -250,14 +249,16 @@ def trim_faint(ink, axis, limit):
 
 
 def kept_gutters(glyphs, code, ink_width, ink_height):
-    """gutters() of the glyph, less those that would squeeze ink of this size by more than MAX_SQUEEZE (a narrow '1'
-    to a hairline): those are left out, per axis."""
+    """The glyph's gutters(), on every side another box touches, however narrow its ink: the renderer's texture rectangles
+    filter half a texel past their box, so ink in a box's edge row or column shows beside the glyph that touches it (a
+    ';' let into its edge drew a tick beside the '1' of LAP 1/3). Ink wider than the room is resampled to fit; only a box
+    too small to keep MIN_ROOM texels between its gutters goes without them on that axis."""
     _, x0, y0, x1, y1 = glyphs[code]
     bw, bh = (x1 - x0 + 1) * SCALE, (y1 - y0 + 1) * SCALE
     gl, gr, gt, gb = gutters(glyphs, code)
-    if ink_width - (bw - gl - gr) > MAX_SQUEEZE * ink_width or (ink_width <= NARROW and ink_width > bw - gl - gr):
+    if bw - gl - gr < MIN_ROOM:
         gl = gr = 0
-    if ink_height - (bh - gt - gb) > MAX_SQUEEZE * ink_height:
+    if bh - gt - gb < MIN_ROOM:
         gt = gb = 0
     return gl, gr, gt, gb
 

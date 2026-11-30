@@ -143,8 +143,9 @@ class Repack(unittest.TestCase):
         self.assertGreater(page[:, 13:].min(), 0.9)
         self.assertEqual(notes['fitted'], {65: 1, 66: 2})
 
-    def test_narrow_ink_keeps_its_width(self):
-        """An 'I' as wide as its 2x box loses its side gutters instead of being resampled narrower."""
+    def test_narrow_ink_keeps_its_gutters(self):
+        """An 'I' as wide as its 2x box is resampled into the room between its gutters: ink in a box's edge column would
+        show beside the glyph that touches it (the filter reads half a texel past a rectangle)."""
         pages = [fonts.Page('T', 6, 4, fonts.TEX_TYPE_I, 0, np.full((4, 6), 15, np.uint8))]
         glyphs = {73: (0, 0, 0, 1, 3), 66: (0, 2, 0, 5, 3)}
         sheet = np.zeros((16, 40))
@@ -152,8 +153,23 @@ class Repack(unittest.TestCase):
         sheet[0:8, 10:18] = 1.0
         boxes = {73: (0, 0, 0, 3, 7), 66: (0, 10, 0, 17, 7)}
         covs, notes = fonts.repack('T', pages, glyphs, sheet, boxes)
-        self.assertNotIn(73, notes['fitted'])
-        self.assertGreater(covs[0][:, 0:4].min(), 0.9)
+        self.assertEqual(notes['fitted'].get(73), 1)
+        self.assertEqual(covs[0][:, 3].max(), 0)     # the I's right gutter
+        self.assertEqual(covs[0][:, 4].max(), 0)     # B's left gutter
+        self.assertGreater(covs[0][:, 0:3].min(), 0.5)
+
+    def test_no_ink_on_touching_edges_of_the_real_pages(self):
+        """Every glyph of every N64 font, repacked from the stand-in: no coverage in an edge row or column another box touches."""
+        for slot in fonts.SLOTS:
+            pages, glyphs = n64_font(slot)
+            sheet, boxes = stand_in_dreamcast_font(pages, glyphs)
+            covs, _ = fonts.repack(slot[0], pages, glyphs, sheet, boxes)
+            for code, (b, x0, y0, x1, y1) in glyphs.items():
+                box = covs[b][2 * y0:2 * y1 + 2, 2 * x0:2 * x1 + 2]
+                l, r, t, bt = fonts.kept_gutters(glyphs, code, 0, 0)
+                for on, edge in ((l, box[:, 0]), (r, box[:, -1]), (t, box[0]), (bt, box[-1])):
+                    if on:
+                        self.assertEqual(edge.max(), 0, '%s %d' % (slot[0], code))
 
 
 class Texels(unittest.TestCase):
