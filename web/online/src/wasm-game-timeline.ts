@@ -259,6 +259,10 @@ interface KeptTick {
 
 /** Kept ticks at most while a verdict is awaited (the ring keeps every kept tick from the agreed one on; past this the oldest go). */
 const MAX_KEPT_FROM_AGREED = 1024;
+/** And at most these bytes of undo log while it does (verdicts that lag for long: the agreed tick is given up, the start remains). */
+const MAX_UNDO_BYTES_FROM_AGREED = 64 << 20;
+/** Undo lists kept for reuse. */
+const SPARE_LISTS = 32;
 
 /** Each [start, end) range in pieces cut at the page boundaries of the address space. */
 function forEachPiece(ranges: [number, number][], fn: (a: number, len: number) => void): void {
@@ -388,7 +392,7 @@ export class LinearMemorySnapshots {
       if (image.differ(mem, a, len)) image.bytes.set(mem.subarray(a, a + len), a); // only what is not zero
     });
     this.start = { ranges, image };
-    for (const k of this.kept) this.spare.push(k.undo);
+    for (const k of this.kept) this.recycle(k.undo);
     this.kept = [];
   }
 
@@ -414,21 +418,40 @@ export class LinearMemorySnapshots {
     this.kept.push({ tick, ranges, undo: this.spare.pop() ?? new PieceList() });
     this.kept[this.kept.length - 1].undo.clear();
     // the oldest go past the ring's size, but not the agreed tick or any after it (a restore of it undoes every newer one), up to a bound
+    let undoBytes = this.deltaBytes;
     while (
       this.kept.length > this.ringSize &&
-      (this.agreed === null || this.kept[0].tick < this.agreed || this.kept.length > MAX_KEPT_FROM_AGREED)
+      (this.agreed === null ||
+        this.kept[0].tick < this.agreed ||
+        this.kept.length > MAX_KEPT_FROM_AGREED ||
+        undoBytes > MAX_UNDO_BYTES_FROM_AGREED)
     ) {
-      if (this.kept[0].tick === this.agreed) this.agreed = null;
-      this.spare.push(this.kept.shift()!.undo);
+      if (this.kept[0].tick === this.agreed) {
+        this.agreed = null;
+        this.agreedDropped++;
+      }
+      const gone = this.kept.shift()!;
+      undoBytes -= gone.undo.bytes;
+      this.recycle(gone.undo);
     }
     this.lastSavePieces = changed;
+    if (this.kept.length > this.peakKept) this.peakKept = this.kept.length;
+    if (undoBytes > this.peakUndoBytes) this.peakUndoBytes = undoBytes;
+    const held = this.keptBytes;
+    if (held > this.peakKeptBytes) this.peakKeptBytes = held;
+  }
+
+  /** An undo list no kept tick uses any more: reused by the next save, or left to the collector past a few (after a long wait for a
+   *  verdict the ring shrinks back, and so does what it holds). */
+  private recycle(u: PieceList) {
+    if (this.spare.length < SPARE_LISTS) this.spare.push(u);
   }
 
   /** Forget the kept ticks from index i on (their undo buffers are reused). */
   private dropFrom(i: number) {
     for (const k of this.kept.splice(i)) {
       if (k.tick === this.agreed) this.agreed = null;
-      this.spare.push(k.undo);
+      this.recycle(k.undo);
     }
   }
 
@@ -476,9 +499,14 @@ export class LinearMemorySnapshots {
   private agreed: number | null = null;
   /** The state at the desync's tick, for the pages that changed after the agreed tick (page -> its bytes). */
   private suspect: { tick: number; agreed: number; pages: Map<number, Uint8Array> } | null = null;
-  /** Hash ticks agreed, and unanimous verdicts for a tick the ring no longer kept. */
+  /** Hash ticks agreed, unanimous verdicts for a tick the ring no longer kept, agreed ticks given up for the ring's bounds. */
   agreedPromotions = 0;
   agreedMissed = 0;
+  agreedDropped = 0;
+  /** The most kept ticks, undo-log bytes and bytes held in all (keptBytes) the ring has had. */
+  peakKept = 0;
+  peakUndoBytes = 0;
+  peakKeptBytes = 0;
 
   /** The newest agreed tick (-1: the start, until a hash tick is agreed), or null before the start was saved. */
   get agreedTick(): number | null {

@@ -148,6 +148,23 @@ describe('LinearMemorySnapshots', () => {
     expect(snaps.agreedTick).toBe(-1);
   });
 
+  it('gives the agreed tick up when the undo log after it passes its bound in bytes', () => {
+    const m = fakeModule();
+    const snaps = new LinearMemorySnapshots(m.exports, 4, 1);
+    snaps.save(-1);
+    snaps.save(0);
+    expect(snaps.hashAgreed(0)).toBe(true);
+    // every tick rewrites the whole sim zone (about 1 MB): the undo log grows by that much per kept tick
+    for (let t = 1; t <= 80; t++) {
+      m.bytes().fill(t, MB, m.top());
+      snaps.save(t);
+    }
+    expect(snaps.agreedDropped).toBe(1);
+    expect(snaps.agreedTick).toBe(-1);
+    expect(snaps.peakUndoBytes).toBeLessThanOrEqual((64 << 20) + 2 * MB);
+    expect(snaps.deltaBytes).toBeLessThanOrEqual(5 * 2 * MB);
+  });
+
   it('a desync diff names the bytes where the state at the desync differed from the re-simulated one', () => {
     const m = fakeModule();
     const snaps = new LinearMemorySnapshots(m.exports, 4, 1);
