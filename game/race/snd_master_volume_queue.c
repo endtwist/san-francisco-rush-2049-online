@@ -26,6 +26,10 @@ void pp_snd_master_volume_queue(f32 blend, f32 amount, s32 first, s32 second)
 
     mutex_take(MUTEX_SOUND);
     cmd = snd_cmd_alloc();
+    if (cmd == NULL) {   /* NEW (online): the command pool is full: nothing is posted */
+        mutex_give(MUTEX_SOUND);
+        return;
+    }
     cmd->kind = 10;
     if (blend < 0.0f)
         cmd->value = f32_bits(0.0f);

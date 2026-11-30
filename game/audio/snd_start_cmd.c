@@ -6,6 +6,9 @@
  * snd_play: sound_index and owner_slot keys, base_priority, value, state, looped from sound_looped_flags, snd_looped.h), sends the block to the sound
  * thread's queue and returns the node's handle.
  *
+ * NEW (the online version): with no free command block or sound source the sound is not played: the handle is -1, the original's "no sound",
+ * which the sound calls on a handle (snd_free, snd_params_set, ...) pass over. The original wrote through the NULL.
+ *
  * ROM: 0x800D5C90 (468 bytes)
  */
 #include "pp_rt.h"
@@ -16,6 +19,7 @@
 #include "native/array_bounds.h"
 #include "native/bits.h"
 #include "native/sndnode.h"
+#include "native/snd.h"
 #include <string.h>
 SndCmdSlot * snd_cmd_alloc(void);
 
@@ -26,9 +30,18 @@ u32 snd_start_cmd(u32 index, u32 other, u32 value, u8 mode, f32 x, f32 y, f32 z)
     u32 result;
     mutex_take(MUTEX_SOUND);
     object = snd_cmd_alloc();
+    if (object == NULL) {
+        mutex_give(MUTEX_SOUND);
+        return SND_NO_SOUND;
+    }
+    node = snd_node_alloc();
+    if (node == NULL) {
+        object->used = 0;   /* the block back to the pool, unposted */
+        mutex_give(MUTEX_SOUND);
+        return SND_NO_SOUND;
+    }
     object->kind = 2;
     object->value = value;
-    node = snd_node_alloc();
     object->node = node;
     node->mode = 0;
     node->sound_index = index;

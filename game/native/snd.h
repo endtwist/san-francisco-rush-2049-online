@@ -15,6 +15,7 @@
 
 #define SND_NODE_N64_SIZE 68u
 #define SND_NODE_TAG_OFFSET 12u      /* SndNode.tag */
+#define SND_NO_SOUND 0xFFFFFFFFu     /* the handle of no sound: what a sound call on a handle passes over (snd_handle_lookup) */
 
 /* The tag word of slot `index` of the table as the original reads it: the node's tag for a slot of the table, else the word at that place past the
  * table (the handle mask can name a slot past the capacity: the original reads the bytes of the heap that follow the table there, heap_read). */

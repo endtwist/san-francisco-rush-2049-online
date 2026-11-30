@@ -5495,6 +5495,9 @@ rootattr split_last | seats=16
 # ---- pools that hold per-car records, grown for 16 cars (the original's records keep their N64 home; the rest are host-only)
 #   the transform pool (150 in the original)
 rootattr xform_pool | seats=400
+#   the scene nodes (600 in the original; render/scene_native.h): the simulation's part (1024) and the view's of an online match (64), each with its
+#   discard record. Measured peaks (tools/rollback/dl_peak.c, 16 cars, every venue, 1-4 views, HQ off/on): 601 simulation nodes, 17 view nodes
+rootattr models | seats=1088
 rootattr crash_fx_alpha | seats=16
 #   battle, per player (4 in the original): the last placement time, the lock-on state, the HUD record of a player
 rootattr arena_last_placed | seats=16

@@ -10133,7 +10133,7 @@ extern void *ui_palette_img;
 extern GhostRefHeadA ghost_refs_a;
 extern f32 steady_cam_leg_time[4];
 extern ghost_slots_t ghost_slots;
-extern ModelRec models[600];
+extern ModelRec models[1088];
 extern s32 hints_enabled;
 extern u8 rgb_four[4];
 extern s16 path_follow_start_point[4];

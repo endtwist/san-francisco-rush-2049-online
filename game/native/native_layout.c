@@ -922,7 +922,7 @@ void *ui_palette_img;
 GhostRefHeadA ghost_refs_a;
 f32 steady_cam_leg_time[4];
 ghost_slots_t ghost_slots;
-ModelRec models[600];
+ModelRec models[1088];
 s32 hints_enabled;
 u8 rgb_four[4];
 s16 path_follow_start_point[4];
@@ -62611,7 +62611,7 @@ const LayoutRoot layout_roots[] = {
     { "ghost_refs_a", (void *)&ghost_refs_a, 0x8012E6D8u, 1, 16, sizeof(GhostRefHeadA), 576, 0, 0 },
     { "steady_cam_leg_time", (void *)steady_cam_leg_time, 0x8012E6E8u, 4, 4, 4, -1, 8, 4 },
     { "ghost_slots", (void *)&ghost_slots, 0x8012E6F8u, 1, 55860, sizeof(ghost_slots_t), 235, 0, 0 },
-    { "models", (void *)models, 0x8012E700u, 600, 68, sizeof(ModelRec), 237, 0, 0 },
+    { "models", (void *)models, 0x8012E700u, 600, 68, sizeof(ModelRec), 237, 0, 0, 1088 },
     { "hints_enabled", (void *)&hints_enabled, 0x80138660u, 1, 4, 4, -1, 4, 4 },
     { "rgb_four", (void *)rgb_four, 0x80138664u, 4, 1, 1, -1, 1, 1 },
     { "path_follow_start_point", (void *)path_follow_start_point, 0x80138668u, 4, 2, 2, -1, 2, 2 },

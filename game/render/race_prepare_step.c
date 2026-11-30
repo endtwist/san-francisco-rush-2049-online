@@ -88,7 +88,8 @@ static void post_status(u8 kind)
 
     mutex_take(MUTEX_SOUND);
     msg = snd_cmd_alloc();
-    msg->kind = kind;
+    if (msg != NULL)   /* NEW (online): a full command pool posts nothing (snd_cmd_send) */
+        msg->kind = kind;
     mutex_give(MUTEX_SOUND);
     snd_cmd_send(msg);
 }

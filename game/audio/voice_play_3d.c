@@ -47,9 +47,17 @@ s32 voice_play_3d(const f32 *pos, u32 a1, f32 volume, f32 a3, f32 x, f32 y, u32 
     cam->gain_far = y < 0.0f ? 0.0f : (1.0f < y ? 1.0f : y);
     cam->f36 = 1.0f;
     object = snd_cmd_alloc();
+    node = object != NULL ? snd_node_alloc() : NULL;
+    if (node == NULL) {   /* NEW (online): no command block or sound source: the entity back to its free list, no voice */
+        if (object != NULL)
+            object->used = 0;
+        pp_list_insert_before((HostList *)&voice_entity_free_list, cam, voice_entity_free_list.head);
+        cam->active = 1;
+        snd_mutex_give();
+        return -1;
+    }
     object->kind = 2;
     object->value = value;
-    node = snd_node_alloc();
     object->node = node;
     node->mode = 1;
     node->sound_index = index;

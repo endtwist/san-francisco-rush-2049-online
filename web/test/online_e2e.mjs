@@ -32,6 +32,9 @@ const out = args.out || '/tmp/online-e2e/run';
 const timeoutS = Number(args.timeout || 900);
 const delay = Number(args.delay ?? 40), jitter = Number(args.jitter ?? 30), loss = Number(args.loss ?? 0);
 const laps = Number(args.laps || 1);
+// --track T: the room's track (the CREATE ROOM screen's TRACK row, race 0-5; default: the screen's own). The room races 16 cars: the
+// screen's MAX PLAYERS 16 with AI FILL on.
+const track = args.track !== undefined ? Number(args.track) : null;
 // --close-page I --close-at T: page I's tab closes once it reaches tick T; the host takes its seat over, and the race must still
 // finish on the other pages with equal hashes and results. Page 0 is the host: closing it moves the host term (the lobby's
 // host-lost arbiter) to another page, which then takes page 0's seat over.
@@ -62,7 +65,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the ONLINE screens (game/boot/online_link.h online_screens_where): screen * 16 + row, + 256 with a name entry open
 const SC = { ONLINE: 0, CREATE: 1, BROWSE: 2, LOBBY: 3, RESULTS: 4 };
 const ONLINE_ROW = { BROWSE: 0, CREATE: 1, CODE: 2, QUICK: 3, NAME: 4 };
-const CREATE_ROW = { LAPS: 5, CREATE: 12 };
+const CREATE_ROW = { TRACK: 4, LAPS: 5, CREATE: 12 };
 
 const browser = await chromium.launch({
   headless: true,
@@ -114,7 +117,7 @@ async function state(p) {
   return p.page.evaluate(() => {
     const o = window.rushOnline;
     if (!o) return null;
-    return { phase: o.phase, error: o.error, where: o.where, field: o.field, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps,
+    return { phase: o.phase, error: o.error, where: o.where, field: o.field, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps, createTrack: o.createTrack,
              lobby: o.lobby(), last: o.matches.length ? o.matches[o.matches.length - 1] : null };
   });
 }
@@ -271,7 +274,7 @@ async function rename(p) {
   throw new Error(`page${p.i}: NAME did not change`);
 }
 
-const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, ok: false, failures: [] };
+const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, track, ok: false, failures: [] };
 
 /** Mid-race memory of every live page: the renderer processes' resident sizes, and each page's JS heap (CDP) and Wasm memories. */
 async function memoryProbe(live) {
@@ -300,10 +303,18 @@ try {
   // --rename 0: keep the first names (the NAME entry is the menu step a loaded machine most often misses)
   for (const p of pages) report.names.push(args.rename === '0' ? (await state(p)).name : await rename(p));
 
-  // page 0 creates the room: LAPS down to `laps`, CREATE ROOM
+  // page 0 creates the room: TRACK to `track`, LAPS down to `laps`, CREATE ROOM
   const host = pages[0];
   await selectRow(host, SC.ONLINE, ONLINE_ROW.CREATE);
   await act(host, 'KeyX', 'CREATE ROOM', (s) => screenOf(s.where) === SC.CREATE);
+  if (track !== null) {
+    await selectRow(host, SC.CREATE, CREATE_ROW.TRACK);
+    for (let k = 0; k < 12 && (await state(host)).createTrack !== track; k++) {
+      await press(host, (await state(host)).createTrack > track ? 'ArrowLeft' : 'ArrowRight', 90);
+      await sleep(500);
+    }
+    if ((await state(host)).createTrack !== track) throw new Error(`the CREATE ROOM screen shows track ${(await state(host)).createTrack}, not ${track}`);
+  }
   await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
   for (let k = 0; k < 12 && (await state(host)).createLaps !== laps; k++) {   // short presses (a held side key repeats), checked
     await press(host, (await state(host)).createLaps > laps ? 'ArrowLeft' : 'ArrowRight', 90);
@@ -311,7 +322,9 @@ try {
   }
   await selectRow(host, SC.CREATE, CREATE_ROW.CREATE);
   const hs = await act(host, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
-  say(`page0: room ${hs.lobby.room.name} (${hs.lobby.room.code}), laps ${hs.lobby.room.settings.laps}`);
+  say(`page0: room ${hs.lobby.room.name} (${hs.lobby.room.code}), track ${hs.lobby.room.settings.track}, laps ${hs.lobby.room.settings.laps}, ` +
+      `max players ${hs.lobby.room.settings.max_seats ?? hs.lobby.room.settings.maxSeats}, AI fill ${hs.lobby.room.settings.ai_fill ?? hs.lobby.room.settings.aiFill}`);
+  if (track !== null && hs.lobby.room.settings.track !== track) throw new Error(`the room has track ${hs.lobby.room.settings.track}, not ${track}`);
   if (hs.lobby.room.settings.laps !== laps) throw new Error(`the room has ${hs.lobby.room.settings.laps} laps, not ${laps}`);
   await capture(host, 'lobby');
 
