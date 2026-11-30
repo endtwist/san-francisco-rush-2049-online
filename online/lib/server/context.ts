@@ -7,6 +7,9 @@ import { verifierFromEnv, type RunVerifier } from './run-verifier.js';
 export interface ServerConfig {
   roomTtlSec: number;
   presenceTtlSec: number;
+  /** The browser list and quick match offer a room only while one of its members was seen this recently (lobby reads every 1-3 s, race
+   * heartbeats every ~15 s), so the room of a closed tab drops off the list soon, before its members' presence expires. */
+  liveSeenSec: number;
   sessionTtlSec: number;
   signalTtlSec: number;
   /** Room browser: in-process cache per query (the CDN caches too, via s-maxage). */
@@ -28,6 +31,7 @@ export interface ServerConfig {
 export const DEFAULT_SERVER_CONFIG: ServerConfig = {
   roomTtlSec: 30 * 60,
   presenceTtlSec: 45,
+  liveSeenSec: 20,
   sessionTtlSec: 12 * 3600,
   signalTtlSec: 120,
   listCacheMs: 1500,

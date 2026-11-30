@@ -7,9 +7,14 @@
  *   room:{id}            JSON Room                    TTL roomTtl, refreshed on every write and heartbeat
  *   code:{CODE}          room id                       same TTL
  *   rooms:index          ZSET public room id -> last activity (ms)
- *   pres:{id}:{player}   presence                      TTL presenceTtl, set by heartbeats / room reads
+ *   pres:{id}:{player}   presence: when last seen (ms) TTL presenceTtl, set by heartbeats / room reads
  *   pl:{player}          JSON {roomId, code, pub}      the player's current room
  * Writes to a room are optimistic: read, change, compare-and-set, retry on a concurrent change.
+ *
+ * Abandoned rooms go away: the browser list and quick match offer only rooms with a member seen within liveSeenSec (a closed tab's
+ * room drops off the list within that), and a listed room whose members' presence has expired is closed then and there (its code
+ * freed), whether its match ended or not. Among rooms of the same name the list shows the newest first, so a room found by its name is
+ * the one made last, not an older room of a previous match.
  */
 import {
   initialHostTerm,
@@ -375,7 +380,7 @@ async function enter(ctx: Ctx, r: Room, playerId: string) {
       value: JSON.stringify({ roomId: r.id, code: r.code, pub: r.visibility === 'public' }),
       ttlSec: ctx.config.roomTtlSec,
     },
-    { op: 'set', key: presKey(r.id, playerId), value: '1', ttlSec: ctx.config.presenceTtlSec },
+    { op: 'set', key: presKey(r.id, playerId), value: String(ctx.now()), ttlSec: ctx.config.presenceTtlSec },
   ]);
 }
 
@@ -893,7 +898,7 @@ export async function heartbeat(ctx: Ctx, s: Session, id: string): Promise<{ ok:
   if (!pl || pl.roomId !== id) throw forbidden('not_member', 'you are not in this room');
   const ttl = ctx.config.roomTtlSec;
   const ops: StoreOp[] = [
-    { op: 'set', key: presKey(id, s.playerId), value: '1', ttlSec: ctx.config.presenceTtlSec },
+    { op: 'set', key: presKey(id, s.playerId), value: String(ctx.now()), ttlSec: ctx.config.presenceTtlSec },
     { op: 'expire', key: roomKey(id), ttlSec: ttl },
     { op: 'expire', key: codeKey(pl.code), ttlSec: ttl },
     { op: 'expire', key: plKey(s.playerId), ttlSec: ttl },
@@ -913,7 +918,7 @@ export async function readRoom(ctx: Ctx, s: Session | null, id: string, code: st
   if (room.visibility === 'private' && !isMember && (code === null || normaliseCode(code) !== room.code)) {
     throw notFound('room_not_found', 'no such room');
   }
-  if (isMember) await ctx.store.set(presKey(id, s.playerId), '1', ctx.config.presenceTtlSec);
+  if (isMember) await ctx.store.set(presKey(id, s.playerId), String(ctx.now()), ctx.config.presenceTtlSec);
   if ((await stale(ctx, room)).length) {
     const res = await mutate(ctx, id, () => undefined);
     if (!res.room) throw notFound('room_not_found', 'the room closed');
@@ -951,7 +956,7 @@ export function parseListFilter(q: URLSearchParams): ListFilter {
   return f;
 }
 
-/** Public rooms with recent activity, filtered, waiting rooms first, then fuller rooms first. */
+/** Public rooms with a member seen lately, filtered, waiting rooms first, then fuller rooms first; of one name, the newest first. */
 export async function listRooms(ctx: Ctx, f: ListFilter): Promise<RoomSummary[]> {
   const cacheKey = `list:${JSON.stringify(f)}`;
   const hit = ctx.cache.get(cacheKey);
@@ -969,12 +974,11 @@ export async function listRooms(ctx: Ctx, f: ListFilter): Promise<RoomSummary[]>
         (a.phase === b.phase ? 0 : a.phase === 'lobby' ? -1 : 1) ||
         b.members.length - a.members.length ||
         b.updatedAt - a.updatedAt,
-    )
-    .slice(0, f.limit)
-    .map(summary);
-  ctx.cache.set(cacheKey, { at: ctx.now(), value: out });
+    );
+  const shown = newestOfNameFirst(out).slice(0, f.limit).map(summary);
+  ctx.cache.set(cacheKey, { at: ctx.now(), value: shown });
   if (ctx.cache.size > 200) ctx.cache.delete(ctx.cache.keys().next().value as string);
-  return out;
+  return shown;
 }
 
 async function activeRooms(ctx: Ctx): Promise<Room[]> {
@@ -991,7 +995,56 @@ async function activeRooms(ctx: Ctx): Promise<Room[]> {
   const raws = await ctx.store.mget(ids.map(roomKey));
   const gone = ids.filter((_, i) => !raws[i]);
   if (gone.length) await ctx.store.batch(gone.map((member) => ({ op: 'zrem' as const, key: INDEX, member })));
-  return raws.filter((x): x is string => !!x).map((x) => JSON.parse(x) as Room);
+  const rooms = raws.filter((x): x is string => !!x).map((x) => JSON.parse(x) as Room);
+  // the members' presence, all rooms in one read: when each was last seen (null: expired)
+  const seen = await lastSeen(ctx, rooms);
+  const live: Room[] = [];
+  const abandoned: Room[] = [];
+  rooms.forEach((r, i) => {
+    const times = seen[i];
+    if (times.some((t) => t !== null && now - t <= ctx.config.liveSeenSec * 1000)) live.push(r);
+    else if (
+      r.members.every((m, k) => times[k] === null && now - m.joinedAt > ctx.config.presenceTtlSec * 1000)
+    )
+      abandoned.push(r);
+  });
+  // every member gone: the room closes now (mutate reaps the stale members; an empty room is deleted with its code and index entry)
+  for (const r of abandoned) {
+    try {
+      await mutate(ctx, r.id, () => undefined);
+    } catch (e) {
+      if (!(e instanceof HttpError && (e.status === 404 || e.status === 503))) throw e;
+    }
+  }
+  return live;
+}
+
+/** Per room, per member: when the member was last seen (ms), or null when the presence expired. */
+async function lastSeen(ctx: Ctx, rooms: Room[]): Promise<(number | null)[][]> {
+  const keys = rooms.flatMap((r) => r.members.map((m) => presKey(r.id, m.playerId)));
+  const values = keys.length ? await ctx.store.mget(keys) : [];
+  let k = 0;
+  return rooms.map((r) =>
+    r.members.map(() => {
+      const v = values[k++];
+      if (v === null || v === undefined) return null;
+      const t = Number(v);
+      return Number.isFinite(t) && t > 1 ? t : ctx.now(); // a presence written before it carried a time: seen now
+    }),
+  );
+}
+
+/** Rooms of the same name in the list's order, the newest of each name first (each name keeps the places its rooms had). */
+export function newestOfNameFirst<T extends { name: string; createdAt: number }>(rooms: T[]): T[] {
+  const byName = new Map<string, T[]>();
+  for (const r of rooms) byName.set(r.name, [...(byName.get(r.name) ?? []), r]);
+  for (const group of byName.values()) group.sort((a, b) => b.createdAt - a.createdAt);
+  const taken = new Map<string, number>();
+  return rooms.map((r) => {
+    const k = taken.get(r.name) ?? 0;
+    taken.set(r.name, k + 1);
+    return byName.get(r.name)![k];
+  });
 }
 
 /**

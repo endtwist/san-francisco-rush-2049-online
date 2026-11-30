@@ -24,8 +24,18 @@ const byScoreThenMember = (a: [string, number], b: [string, number]) =>
 export class MemoryStore implements Store {
   readonly kind = 'memory' as const;
   private data = new Map<string, Entry>();
+  /** Writes since the last sweep of expired keys (a key nobody reads again, such as a past window's rate-limit counter, is only
+   * dropped by a sweep: a long-running dev lobby would keep every one). */
+  private writes = 0;
 
   constructor(private now: () => number = Date.now) {}
+
+  private wrote() {
+    if (++this.writes < 1000) return;
+    this.writes = 0;
+    const t = this.now();
+    for (const [k, e] of this.data) if (e.expiresAt <= t) this.data.delete(k);
+  }
 
   private live(key: string): Entry | undefined {
     const e = this.data.get(key);
@@ -56,6 +66,7 @@ export class MemoryStore implements Store {
   async set(key: string, value: string, ttlSec: number, opts: { nx?: boolean } = {}) {
     if (opts.nx && this.live(key)) return false;
     this.data.set(key, { value, expiresAt: this.exp(ttlSec) });
+    this.wrote();
     return true;
   }
 
@@ -76,6 +87,7 @@ export class MemoryStore implements Store {
     const e = this.live(key);
     const n = (e && typeof e.value === 'string' ? Number(e.value) : 0) + 1;
     this.data.set(key, { value: String(n), expiresAt: e ? e.expiresAt : this.exp(ttlSec) });
+    this.wrote();
     return n;
   }
 

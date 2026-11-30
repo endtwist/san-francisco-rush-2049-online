@@ -3,7 +3,13 @@ import { makeContext, type Ctx } from '../lib/server/context.js';
 import { HttpError } from '../lib/server/http.js';
 import { MemoryStore } from '../lib/server/memory-store.js';
 import { cleanName, isBlocked } from '../lib/server/names.js';
-import { DEFAULT_SETTINGS, mergeSettings, normaliseCode, parseListFilter } from '../lib/server/rooms.js';
+import {
+  DEFAULT_SETTINGS,
+  mergeSettings,
+  newestOfNameFirst,
+  normaliseCode,
+  parseListFilter,
+} from '../lib/server/rooms.js';
 import { UpstashStore } from '../lib/server/upstash-store.js';
 import { Player, inProcess } from './helpers/client.js';
 
@@ -301,6 +307,61 @@ describe('rooms', () => {
     clock.t += 31 * 60_000; // and the room itself expires
     expect((await h.call('GET', `/api/rooms/${room.id}`)).status).toBe(404);
     expect((ctx.store as MemoryStore).size()).toBeLessThan(10); // only sessions / index / counters remain
+  });
+
+  it('closes rooms whose match ended or whose players left; a room found by name is the newest', async () => {
+    // match 1: a race run to its end, then every tab closes (no leave call, no more reads or heartbeats)
+    const h1 = await player('HOST');
+    const { room: old } = await h1.ok('POST', '/api/rooms', { name: 'TEST ROOM' });
+    const g1 = await player('GUEST');
+    await g1.ok('POST', `/api/rooms/${old.id}/join`);
+    await g1.ok('POST', `/api/rooms/${old.id}/ready`, { ready: true });
+    await h1.ok('POST', `/api/rooms/${old.id}/start`);
+    await h1.ok('POST', `/api/rooms/${old.id}/finish`);
+    // match 2 opens a room of the same name while match 1's members were seen moments ago: the newest is listed first
+    clock.t += 5_000;
+    const h2 = await player('HOST');
+    const { room: fresh } = await h2.ok('POST', '/api/rooms', { name: 'TEST ROOM' });
+    const joiner = await player('JOINER');
+    const listed = (await joiner.ok('GET', '/api/rooms')).rooms;
+    expect(listed.map((r: any) => r.id)).toEqual([fresh.id, old.id]); // the old room has more players; the new one is first all the same
+    const byName = listed.find((r: any) => r.name === 'TEST ROOM');
+    expect((await joiner.ok('POST', `/api/rooms/${byName.id}/join`)).room.id).toBe(fresh.id);
+    // match 1's members not seen for liveSeenSec: off the list and out of quick match (match 2's members keep reading their room)
+    clock.t += ctx.config.liveSeenSec * 1000;
+    await h2.ok('GET', `/api/rooms/${fresh.id}`);
+    await joiner.ok('GET', `/api/rooms/${fresh.id}`);
+    expect((await joiner.ok('GET', '/api/rooms')).rooms.map((r: any) => r.id)).toEqual([fresh.id]);
+    const quick = await player('QUICK');
+    expect((await quick.ok('POST', '/api/rooms/quick', {})).room.id).toBe(fresh.id);
+    // their presence expired: the list closes the room, and its code is free
+    clock.t += ctx.config.presenceTtlSec * 1000;
+    for (const p of [h2, joiner, quick]) await p.ok('GET', `/api/rooms/${fresh.id}`);
+    await joiner.ok('GET', '/api/rooms');
+    expect((await joiner.call('GET', `/api/rooms/${old.id}`)).status).toBe(404);
+    expect((await joiner.call('POST', '/api/rooms/join', { code: old.code })).status).toBe(404);
+    // a room whose players left in the middle of a race closes the same way
+    const h3 = await player('RACER');
+    const { room: racing } = await h3.ok('POST', '/api/rooms', { name: 'MID RACE' });
+    const g3 = await player('RIVAL');
+    await g3.ok('POST', `/api/rooms/${racing.id}/join`);
+    await g3.ok('POST', `/api/rooms/${racing.id}/ready`, { ready: true });
+    expect((await h3.ok('POST', `/api/rooms/${racing.id}/start`)).room.phase).toBe('racing');
+    clock.t += (ctx.config.presenceTtlSec + 1) * 1000;
+    for (const p of [h2, joiner, quick]) await p.ok('GET', `/api/rooms/${fresh.id}`);
+    expect((await h2.ok('GET', '/api/rooms')).rooms.map((r: any) => r.name)).toEqual(['TEST ROOM']);
+    expect((await h2.call('GET', `/api/rooms/${racing.id}`)).status).toBe(404);
+  });
+
+  it('lists the newest of each name first and keeps the places of the others', () => {
+    const r = (name: string, createdAt: number) => ({ name, createdAt });
+    expect(newestOfNameFirst([r('A', 1), r('B', 5), r('A', 3), r('C', 2), r('A', 2)])).toEqual([
+      r('A', 3),
+      r('B', 5),
+      r('A', 2),
+      r('C', 2),
+      r('A', 1),
+    ]);
   });
 
   it('quick match fills the fullest open room, else creates one', async () => {
