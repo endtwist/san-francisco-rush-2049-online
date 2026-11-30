@@ -102,7 +102,8 @@ RUSH_PACK="$HOME/Library/Application Support/Rush2049/Pack" Rush2049-Mac/.build/
 - `--arcade` takes a MAME CHD of an arcade hard disk (the Tournament Edition matches best) and needs `chdman`. `--dc`
   takes a Dreamcast GD-ROM folder (`.gdi` and its tracks) or a folder of several; each level comes from the newest disc that
   has it. Either source is enough on its own, and both give the most coverage. The script needs `python3` with `numpy`,
-  `Pillow` and `opencv-python`. The first run takes about an hour (the matching is cached per venue).
+  `Pillow` and `opencv-python`. The first run takes a few hours (about 2.5 on an M-series Mac); the matching is
+  cached per venue, so later runs take minutes.
 - The pack goes to `~/Library/Application Support/Rush2049/Pack` (macOS) or `~/.local/share/rush2049/pack`, or to
   `--out`. It is a folder of `textures/<KEY>.png` and `textures/aliases.json`, the same layout as
   `Rush2049-Mac/Resources/textures`; a key in the pack is drawn from the pack instead.
@@ -113,8 +114,13 @@ RUSH_PACK="$HOME/Library/Application Support/Rush2049/Pack" Rush2049-Mac/.build/
   whole image or as a part of one, at whole and fractional scales. A match needs a correlation of 0.9 or more and a mean
   colour error of 35 or less. Per texture the pack uses the match with the most texels. Textures with no match at a higher
   resolution keep the N64 art: foliage and sky that were redrawn for the N64, N64-only art, animated textures (signal
-  lights and other flipbooks), and the matches listed in `tools/remaster/texpack/rejects.json`. `WORK/survey.md` lists the
-  coverage per venue, and `WORK/review/*.png` shows each replacement next to the N64 texture.
+  lights and other flipbooks), and the matches listed in `tools/remaster/texpack/rejects.json`. A car takes its art from one
+  Dreamcast car and one arcade car, and only in the N64 car's paint. `WORK/survey.md` lists the coverage per venue, and
+  `WORK/review/*.png` shows each replacement next to the N64 texture.
+- What you get from the Tournament Edition CHD and the Dreamcast discs: about 30% of each race track's textures at a higher
+  resolution (355 textures across tracks, arenas and cars). The Dreamcast textures are the larger ones (up to 512x512). Cars
+  gain little, because most of the Dreamcast and arcade car art is a different paint or design. Drawing cost: about 0.2 ms more
+  per frame in the browser, and the same frame time in the Mac app.
 
 ## Online play (web build)
 
