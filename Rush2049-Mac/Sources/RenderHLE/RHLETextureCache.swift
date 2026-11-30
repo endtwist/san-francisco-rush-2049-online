@@ -30,6 +30,14 @@ public struct RHLETextureCacheStats {
     public var substituteMs = 0.0
 }
 
+/// A value behind a lock (the pack's background decode and the render thread share it).
+final class RHLELocked<T> {
+    private var value: T
+    private let lock = NSLock()
+    init(_ v: T) { value = v }
+    func withLock<R>(_ body: (inout T) -> R) -> R { lock.lock(); defer { lock.unlock() }; return body(&value) }
+}
+
 /// One folder searched for replacements: textures/<KEY>.png and textures/aliases.json.
 struct RHLETextureFolder {
     let textures: URL
@@ -96,12 +104,28 @@ public final class RHLETextureCache {
         entries.removeAll()
     }
 
-    /// Set (or clear, nil) the texture pack searched before the resources folder.
+    /// Set (or clear, nil) the texture pack searched before the resources folder. Its images are decoded on a
+    /// background queue right away, so a key's first use only uploads (decoding a pack's PNGs as the race starts drew
+    /// the first race frames up to 290 ms late).
     public func setTexturePack(_ url: URL?) {
         texturePack = url
         packFolder = url.map { RHLETextureFolder(root: $0) }
         entries.removeAll()
+        packDecoded.withLock { $0 = [:] }
+        guard let folder = packFolder else { return }
+        let files = Set(folder.available.map { folder.file(for: $0)! } + folder.aliases.keys.compactMap { folder.file(for: $0) })
+        let generation = packGeneration.withLock { g -> Int in g += 1; return g }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            for f in files.sorted(by: { $0.path < $1.path }) {
+                guard let self = self, self.packGeneration.withLock({ $0 }) == generation else { return }
+                if let img = RHLEImage.loadPNG(f) { self.packDecoded.withLock { $0[f.path] = img } }
+            }
+        }
     }
+
+    /// The pack's images decoded so far (file path -> RGBA), filled by setTexturePack's background pass.
+    let packDecoded = RHLELocked<[String: (w: Int, h: Int, rgba: [UInt8])]>([:])
+    let packGeneration = RHLELocked<Int>(0)
 
     /// Keys the texture pack replaces (its PNGs and its aliases).
     public var texturePackCount: Int { (packFolder?.available.count ?? 0) + (packFolder?.aliases.count ?? 0) }
@@ -144,7 +168,7 @@ public final class RHLETextureCache {
         var made: Entry?
         if let f = replacementFile(info.key) {
             let t0 = CFAbsoluteTimeGetCurrent()
-            if let img = RHLEImage.loadPNG(f) {
+            if let img = packDecoded.withLock({ $0[f.path] }) ?? RHLEImage.loadPNG(f) {
                 let big = img.w > info.w || img.h > info.h
                 if let t = upload(w: img.w, h: img.h, bytes: img.rgba, mipmapped: big) {
                     made = Entry(texture: t, substituted: true, mipmapped: big, lastFrame: self.frame)
