@@ -485,6 +485,7 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
             h->blendedEncodes = 0;
         }
     }
+    hle_env_update(&h->rhle, f, verts, 1);   /* car reflections (high quality): one face of the environment per refresh */
     hle_renderer_encode(&h->rhle, f, width, height, verts);
     h->lastStats = h->rhle.stats;
 }

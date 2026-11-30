@@ -49,7 +49,9 @@ HleFrame *hle_frame_parse(uint8_t *b, size_t len)
 
     f->draws = calloc(nd ? nd : 1, sizeof *f->draws);
     f->tex = calloc(nt ? nt : 1, sizeof *f->tex);
-    if (!f->draws || !f->tex) goto bad;
+    f->objects = calloc(no ? no : 1, sizeof *f->objects);
+    f->calls = calloc(nc ? nc : 1, sizeof *f->calls);
+    if (!f->draws || !f->tex || !f->objects || !f->calls) goto bad;
     for (uint32_t i = 0; i < nd; i++) {
         size_t p = (size_t)oD + (size_t)i * DRW;
         HleDraw *d = &f->draws[i];
@@ -96,6 +98,19 @@ HleFrame *hle_frame_parse(uint8_t *b, size_t len)
         t->uses = u32(b, p + 32);
         t->pixelOffset = u32(b, p + 36); t->pixelBytes = u32(b, p + 40);
     }
+    for (uint32_t i = 0; i < no; i++) {   /* RHLEObject: the name (16 bytes, NUL-padded) */
+        size_t p = (size_t)oO + (size_t)i * OBJ;
+        memcpy(f->objects[i].name, b + p, 16);
+        f->objects[i].name[16] = 0;
+    }
+    for (uint32_t i = 0; i < nc; i++) {   /* RHLEObjCall: object, first draw, draw count, mv @24, proj @88 (row-major) */
+        size_t p = (size_t)oC + (size_t)i * CALL;
+        HleCall *c = &f->calls[i];
+        c->objectIndex = s32(b, p);
+        c->firstDraw = (int)u32(b, p + 16);
+        c->drawCount = (int)u32(b, p + 20);
+        for (int k = 0; k < 16; k++) { c->mv[k] = f32(b, p + 24 + 4 * (size_t)k); c->proj[k] = f32(b, p + 88 + 4 * (size_t)k); }
+    }
     /* per-pixel fog (RHLEPixelFog.swift): the fog mul / ofs of the draw's object call (or the last call's), kept for a fogged draw
      * only when they reproduce every vertex's fog alpha, clamp(z/w * mul + ofs, 0, 255), within 1 */
     int haveFog = 0;
@@ -124,6 +139,8 @@ HleFrame *hle_frame_parse(uint8_t *b, size_t len)
 bad:
     free(f->draws);
     free(f->tex);
+    free(f->objects);
+    free(f->calls);
     gcb_hle_free(f->blob);
     free(f);
     return NULL;
@@ -136,6 +153,8 @@ void hle_frame_release(HleFrame *f)
     if (!f || --f->refs > 0) return;
     free(f->draws);
     free(f->tex);
+    free(f->objects);
+    free(f->calls);
     gcb_hle_free(f->blob);
     free(f);
 }

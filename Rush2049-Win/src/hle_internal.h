@@ -46,6 +46,16 @@ typedef struct {
     uint32_t pixelOffset, pixelBytes;
 } HleTexInfo;
 
+/* an object of the frame (RHLEObject): only the name is kept (the car reflections find the cars by it) */
+typedef struct { char name[17]; } HleObject;
+/* an object call (RHLEObjCall): what the car reflections need of it. mv / proj are the N64 matrices, row-major (row vectors:
+ * world = object * mv, clip = world * proj) */
+typedef struct {
+    int objectIndex;
+    int firstDraw, drawCount;
+    float mv[16], proj[16];
+} HleCall;
+
 typedef struct HleFrame {
     uint64_t serial;        /* parse order (caches keyed by frame) */
     int refs;               /* main thread only (frame, prevB, curB) */
@@ -59,8 +69,9 @@ typedef struct HleFrame {
     HleDraw *draws;
     HleTexInfo *tex;
     uint32_t pixelBase;
-    /* objects / calls are not parsed: they only feed the GLB model
-     * substitution (RHLEModels.swift), which is not ported. */
+    /* objects and calls feed the car reflections (hle_reflect.c); the GLB model substitution (RHLEModels.swift) is not ported */
+    HleObject *objects;
+    HleCall *calls;
 } HleFrame;
 
 enum { HLE_VERTEX_STRIDE = 40 };
@@ -170,6 +181,10 @@ typedef struct {
     int32_t ext[4];         /* GL port only: x = decal (depth bias in the shader) */
     float xf[4];            /* GL port only: x' = x * xf.x + xf.y * w (the 4:3 squeeze, or the widescreen race layout's placement) */
     float fogp[4];          /* per-pixel fog (high quality, RHLEPixelFog): x > 0.5 on, y mul, z ofs */
+    float refl[4];          /* car paint reflection (high quality, hle_reflect.c): x mode (0 off, 2 N64 SHEEN shell), y strength,
+                               z Fresnel reflectance at normal incidence, w environment mip level (blur) */
+    float eye[4];           /* the camera's position in the draw list's world space; w: the environment's top mip level */
+    float camRight[4], camUp[4], camFwd[4];   /* the camera's axes; camRight.w / camUp.w: 1 / (512 * the shell's G_TEXTURE scale s / t) */
 } HleDrawU;
 
 typedef struct {
@@ -178,6 +193,7 @@ typedef struct {
                                keys, alpha-to-coverage cut-outs when the target is multisampled; 0 = today's output exactly */
     int raceLayout;         /* RHLEConfig.raceLayout: the widescreen race layout (hle_widescreen.c), set by the host in a race */
     int pixelFog;           /* RHLEConfig.pixelFog: with high quality, fog per pixel (1, the default) or per vertex (0) */
+    int reflections;        /* RHLEConfig.reflections: with high quality, car paint reflections (1, the default; RUSH_REFLECTIONS=0 off) */
 } HleConfig;
 
 /* ---- the widescreen race layout (hle_widescreen.c, RHLEWidescreen.swift) ---- */
@@ -206,6 +222,33 @@ typedef struct {
     int alphaToCoverage;
 } HlePrepared;
 
+/* ---- car paint reflections (hle_reflect.c, RHLEReflections.swift) ---- */
+enum { HLE_ENV_FACE = 128, HLE_ENV_TEXTURE_UNIT = 8 };
+typedef struct {
+    float eye[3], right[3], up[3], forward[3];
+} HleCamera;
+/* what a frame's environment pass draws and from where */
+typedef struct {
+    int valid;
+    HleCamera camera;
+    float centre[3];
+    int *draws;             /* the player's view's 3D draws, without the player's car / wheels and the HUD's 3D icons */
+    int ndraws, capdraws;
+    unsigned char *sheenCall;   /* per call: 1 = an N64 car's SHEEN shell */
+    int capcalls;
+    uint64_t frame;         /* the frame (serial) the scene is for */
+} HleEnvScene;
+typedef struct {
+    GLuint cube;            /* HLE_ENV_FACE^2 RGBA8 cube map with mips; alpha = coverage */
+    GLuint fbo, depthStencil;
+    GLuint black;           /* 1 x 1 black cube: unit 8 whenever the environment is not sampled */
+    GLuint coverageProg, coverageVao;
+    int nextFace, facesRendered;
+    int levels;             /* mip levels of the cube */
+    int failed;             /* setup failed: no reflections */
+    HleEnvScene scene;
+} HleEnvMap;
+
 /* sampler key bits: modeS (2) | modeT (2) | linear | mip | anisotropic | min mip level (4) */
 #define HLE_SAMPLER_KEYS 1024
 
@@ -230,6 +273,8 @@ typedef struct HleRenderer {
     HleTexCache textures;
     HleWideLayout layout;   /* the last race layout (config.raceLayout) */
     float layoutViewWidening;   /* of the last frame encoded (1 = none): the host widens the interpreter's x clip to match */
+    HleEnvMap env;          /* car paint reflections (high quality) */
+    GLint envFaceVPLoc, envPassLoc;   /* uniforms of the program: the environment face's view-projection, 1 in the environment pass */
 } HleRenderer;
 
 int  hle_renderer_init(HleRenderer *r, const char *resources, const char *texture_pack);
@@ -245,6 +290,27 @@ uint8_t *hle_renderer_render(HleRenderer *r, HleFrame *f, int width, int height)
 int hle_target_begin(HleRenderer *r, int width, int height);
 /* Resolve the multisampled target into the framebuffer that was bound at hle_target_begin. */
 void hle_target_end(HleRenderer *r, int width, int height);
+
+/* Car paint reflections. hle_env_scene: the scene of frame f (cached per frame), NULL without a player car.
+ * hle_env_update: render `faces` faces of the environment cube around the player's car from frame f (the live path: one per
+ * refresh; offscreen: six), then its mips; binds and restores its own framebuffer, viewport and GL state.
+ * hle_env_ready: all six faces exist. hle_env_free: GL objects. */
+const HleEnvScene *hle_env_scene(HleRenderer *r, const HleFrame *f, const uint8_t *verts);
+void hle_env_update(HleRenderer *r, HleFrame *f, const uint8_t *verts, int faces);
+int  hle_env_ready(const HleRenderer *r);
+void hle_env_free(HleRenderer *r);
+int  hle_env_reflecting(const HleRenderer *r);
+/* the per-draw state the environment pass shares with the main pass (hle_render.c) */
+typedef struct {
+    HleDrawU u;
+    int blend, zcmp, zupd, decal, linear, alphaToCoverage;
+} HleDrawState;
+void hle_draw_state(const HleRenderer *r, const HleDraw *d, float sx, HleDrawState *s);
+/* tiles of draw d: textures / samplers into p, tile uniforms into s (no layout placement, fog or scissor) */
+void hle_bind_tiles(HleRenderer *r, const HleFrame *f, const HleDraw *d, HleDrawState *s, HlePrepared *p);
+void hle_set_blend(int kind);
+/* glBindBufferRange(GL_UNIFORM_BUFFER, 0, ...) (loaded in hle_render.c) */
+void hle_bind_uniform_range(GLuint ubo, GLintptr offset, GLsizeiptr size);
 
 /* ---- shaders (RHLEShaders.swift) ---- */
 GLuint hle_shaders_program(void);

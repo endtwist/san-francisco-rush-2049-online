@@ -28,6 +28,8 @@
 /* glBindBufferRange is not in gl.h's list: loaded here. */
 static PFNGLBINDBUFFERRANGEPROC hle_glBindBufferRange;
 
+void hle_bind_uniform_range(GLuint ubo, GLintptr offset, GLsizeiptr size) { hle_glBindBufferRange(GL_UNIFORM_BUFFER, 0, ubo, offset, size); }
+
 enum { BLEND_OPAQUE = 0, BLEND_ALPHA = 1, BLEND_ADDITIVE = 2, BLEND_MULDST = 3 };
 
 /* EXT_texture_filter_anisotropic (desktop GL extension; WebGL 2 exposes it as EXT_texture_filter_anisotropic) */
@@ -63,23 +65,29 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     memset(r, 0, sizeof *r);
     r->config.aspect = 4.0f / 3.0f;
     r->config.pixelFog = 1;
+    const char *refl = getenv("RUSH_REFLECTIONS");   /* comparison frames: RUSH_REFLECTIONS=0, car reflections off */
+    r->config.reflections = !(refl && strcmp(refl, "0") == 0);
     if (!hle_glBindBufferRange) hle_glBindBufferRange = (PFNGLBINDBUFFERRANGEPROC)SDL_GL_GetProcAddress("glBindBufferRange");
     if (!hle_glBindBufferRange) { fprintf(stderr, "[hle] missing entry point glBindBufferRange\n"); return -1; }
     r->prog = hle_shaders_program();
     if (!r->prog) { fprintf(stderr, "[hle] shader build failed\n"); return -1; }
+    r->envFaceVPLoc = glGetUniformLocation(r->prog, "u_faceVP");
+    r->envPassLoc = glGetUniformLocation(r->prog, "u_envPass");
 
     glGenVertexArrays(1, &r->vao);
     glGenBuffers(1, &r->vbo);
     glBindVertexArray(r->vao);
     glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
     glBufferData(GL_ARRAY_BUFFER, 16, NULL, GL_STREAM_DRAW);
-    /* RDLF vertex (40 B): f32 pos[4] @0, f32 st[2] @16, f32 world[3] @24 (unused), u8 rgba[4] @36 */
+    /* RDLF vertex (40 B): f32 pos[4] @0, f32 st[2] @16, f32 world[3] @24 (car reflections), u8 rgba[4] @36 */
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)0);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)16);
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, HLE_VERTEX_STRIDE, (const void *)36);   /* rgba / 255 */
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, HLE_VERTEX_STRIDE, (const void *)24);
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
@@ -107,6 +115,7 @@ void hle_renderer_free(HleRenderer *r)
 {
     hle_tex_free(&r->textures);
     hle_wide_layout_free(&r->layout);
+    hle_env_free(r);
     for (int k = 0; k < HLE_SAMPLER_KEYS; k++) if (r->samplers[k]) glDeleteSamplers(1, &r->samplers[k]);
     if (r->msaaFbo) glDeleteFramebuffers(1, &r->msaaFbo);
     if (r->resolveFbo) glDeleteFramebuffers(1, &r->resolveFbo);
@@ -205,12 +214,7 @@ static int blend_kind(uint32_t omL, int cycle, int *finalInShader, int32_t bl0[4
     return blend;
 }
 
-typedef struct {
-    HleDrawU u;
-    int blend, zcmp, zupd, decal, linear, alphaToCoverage;
-} HleDrawState;
-
-static void draw_state(const HleRenderer *r, const HleDraw *d, float sx, HleDrawState *s)
+void hle_draw_state(const HleRenderer *r, const HleDraw *d, float sx, HleDrawState *s)
 {
     memset(s, 0, sizeof *s);
     uint32_t omH = d->omH, omL = d->omL;
@@ -288,7 +292,7 @@ static int scissor_rect(const HleDraw *d, int width, int height, float sx, float
     return 1;
 }
 
-static void set_blend(int kind)
+void hle_set_blend(int kind)
 {
     if (kind == BLEND_OPAQUE) { glDisable(GL_BLEND); return; }
     glEnable(GL_BLEND);
@@ -298,6 +302,58 @@ static void set_blend(int kind)
     case BLEND_ADDITIVE: glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE); break;
     default:             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ZERO, GL_ZERO, GL_ONE); break;   /* mulDst */
     }
+}
+
+void hle_bind_tiles(HleRenderer *r, const HleFrame *f, const HleDraw *d, HleDrawState *s, HlePrepared *p)
+{
+    int cyc = (int)((d->omH >> 20) & 3);
+    int lodOn = cyc == 1 && (d->omH & 0x10000) != 0 && d->kind == 0;
+    int hq = r->config.highQuality;
+    int tile0File = 0, tile0W = 0, tile0H = 0;   /* high quality: tile 0's shared replacement file and N64 size */
+    for (int k = 0; k < 8; k++) {
+        if (k >= d->ntiles) {
+            p->tex[k] = r->dummy;
+            p->samp[k] = sampler(r, 2, 2, 0, 0, 0, 0);
+            memset(s->u.tile[k], 0, sizeof s->u.tile[k]);
+            memset(s->u.tsize[k], 0, sizeof s->u.tsize[k]);
+            continue;
+        }
+        const HleTile *t = &d->tiles[k];
+        float tile[4] = { shift_factor(t->shifts), shift_factor(t->shiftt), (float)t->uls / 4, (float)t->ult / 4 };
+        if (d->kind == 1) { tile[0] = 1; tile[1] = 1; }   /* rects: st already per-pixel texel coords */
+        float tsize[4] = { 1, 1, s->linear ? 1.0f : 0.0f, 0 };
+        GLuint tex = r->dummy;
+        int modeS = ((t->cms & 2) != 0 || t->masks == 0) ? 2 : (t->cms & 1);
+        int modeT = ((t->cmt & 2) != 0 || t->maskt == 0) ? 2 : (t->cmt & 1);
+        int mip = 0, minLevel = 0;
+        const HleTexEntry *e = d->tex[k] >= 0 ? hle_tex_get(&r->textures, d->tex[k], f) : NULL;
+        if (e) {
+            tex = e->tex;
+            /* high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
+             * only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
+             * blended by the LOD fraction (a chain inside each level let the road's alpha test through as dark specks). A larger
+             * replacement samples its own shared chain from the tile's level (min_level below). */
+            mip = e->mipmapped && (!hq || e->upscaled || (d->kind == 0 && !lodOn));
+            r->stats.texturesBound++;
+            if (e->substituted) r->stats.texturesSubstituted++;
+            /* sample in the ORIGINAL texel space even when substituted */
+            const HleTexInfo *info = &f->tex[d->tex[k]];
+            tsize[0] = (float)info->w; tsize[1] = (float)info->h; tsize[2] = s->linear ? 1.0f : 0.0f; tsize[3] = 1;
+            modeS = info->modeS; modeT = info->modeT;
+            /* TEXLOD with N64 mip keys sharing one replacement: tile k is N64 level log2(tile 0 size / tile k size) */
+            if (lodOn && e->upscaled && e->sharedFile) {
+                if (k == 0) { tile0File = e->sharedFile; tile0W = info->w; tile0H = info->h; }
+                else if (tile0File == e->sharedFile) minLevel = mip_level(tile0W, tile0H, info->w, info->h);
+            }
+        }
+        memcpy(s->u.tile[k], tile, sizeof tile);
+        memcpy(s->u.tsize[k], tsize, sizeof tsize);
+        p->tex[k] = tex;
+        p->samp[k] = sampler(r, modeS, modeT, s->linear || mip, mip, hq && mip && d->kind == 0, minLevel);
+    }
+    s->u.lod[0] = lodOn ? 1 : 0;
+    s->u.lod[1] = d->ntiles - 1 > 0 ? d->ntiles - 1 : 0;
+    s->u.lod[3] = 0;   /* lod[2]: alpha to coverage (draw_state) */
 }
 
 void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts)
@@ -333,6 +389,8 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         if (L->valid) placements = L->p;
     }
     r->layoutViewWidening = placements ? r->layout.maxViewWidening : 1;
+    /* car paint reflections: the environment (unit 8) and this frame's camera / SHEEN shells */
+    const HleEnvScene *scene = hle_env_reflecting(r) && hle_env_ready(r) ? hle_env_scene(r, f, f->verts) : NULL;
     int np = 0;
     uint32_t zimg = 0;
     uint32_t lastCimg = f->ndraws ? f->draws[f->ndraws - 1].cimgAddr : 0;
@@ -347,61 +405,24 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
          * the VBO (Metal: past the buffer); skipped. */
         if ((uint64_t)d->first + d->n > (uint64_t)f->nverts) { r->stats.drawsSkipped++; continue; }
         HleDrawState s;
-        draw_state(r, d, sx, &s);
+        hle_draw_state(r, d, sx, &s);
         if (((d->omH >> 17) & 3) != 0 && ((d->omH >> 20) & 3) == 1 && (d->omH & 0x10000) != 0) r->stats.unmodelled++;
-        int cyc = (int)((d->omH >> 20) & 3);
-        int lodOn = cyc == 1 && (d->omH & 0x10000) != 0 && d->kind == 0;
-        int hq = r->config.highQuality;
-        int tile0File = 0, tile0W = 0, tile0H = 0;   /* high quality: tile 0's shared replacement file and N64 size */
         HlePrepared *p = &r->prep[np];
-        for (int k = 0; k < 8; k++) {
-            if (k >= d->ntiles) {
-                p->tex[k] = r->dummy;
-                p->samp[k] = sampler(r, 2, 2, 0, 0, 0, 0);
-                memset(s.u.tile[k], 0, sizeof s.u.tile[k]);
-                memset(s.u.tsize[k], 0, sizeof s.u.tsize[k]);
-                continue;
-            }
-            const HleTile *t = &d->tiles[k];
-            float tile[4] = { shift_factor(t->shifts), shift_factor(t->shiftt), (float)t->uls / 4, (float)t->ult / 4 };
-            if (d->kind == 1) { tile[0] = 1; tile[1] = 1; }   /* rects: st already per-pixel texel coords */
-            float tsize[4] = { 1, 1, s.linear ? 1.0f : 0.0f, 0 };
-            GLuint tex = r->dummy;
-            int modeS = ((t->cms & 2) != 0 || t->masks == 0) ? 2 : (t->cms & 1);
-            int modeT = ((t->cmt & 2) != 0 || t->maskt == 0) ? 2 : (t->cmt & 1);
-            int mip = 0, minLevel = 0;
-            const HleTexEntry *e = d->tex[k] >= 0 ? hle_tex_get(&r->textures, d->tex[k], f) : NULL;
-            if (e) {
-                tex = e->tex;
-                /* high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
-                 * only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
-                 * blended by the LOD fraction (a chain inside each level let the road's alpha test through as dark specks). A larger
-                 * replacement samples its own shared chain from the tile's level (min_level below). */
-                mip = e->mipmapped && (!hq || e->upscaled || (d->kind == 0 && !lodOn));
-                r->stats.texturesBound++;
-                if (e->substituted) r->stats.texturesSubstituted++;
-                /* sample in the ORIGINAL texel space even when substituted */
-                const HleTexInfo *info = &f->tex[d->tex[k]];
-                tsize[0] = (float)info->w; tsize[1] = (float)info->h; tsize[2] = s.linear ? 1.0f : 0.0f; tsize[3] = 1;
-                modeS = info->modeS; modeT = info->modeT;
-                /* TEXLOD with N64 mip keys sharing one replacement: tile k is N64 level log2(tile 0 size / tile k size) */
-                if (lodOn && e->upscaled && e->sharedFile) {
-                    if (k == 0) { tile0File = e->sharedFile; tile0W = info->w; tile0H = info->h; }
-                    else if (tile0File == e->sharedFile) minLevel = mip_level(tile0W, tile0H, info->w, info->h);
-                }
-            }
-            memcpy(s.u.tile[k], tile, sizeof tile);
-            memcpy(s.u.tsize[k], tsize, sizeof tsize);
-            p->tex[k] = tex;
-            p->samp[k] = sampler(r, modeS, modeT, s.linear || mip, mip, hq && mip && d->kind == 0, minLevel);
-        }
-        s.u.lod[0] = lodOn ? 1 : 0;
-        s.u.lod[1] = d->ntiles - 1 > 0 ? d->ntiles - 1 : 0;
-        s.u.lod[3] = 0;   /* lod[2]: alpha to coverage (draw_state) */
+        hle_bind_tiles(r, f, d, &s, p);
+        int hq = r->config.highQuality;
         const HleWidePlacement *wp = placements ? &placements[i] : NULL;
         s.u.xf[0] = wp && wp->hasScale ? wp->scale : squeeze;
         s.u.xf[1] = wp ? wp->offset : 0;
         if (hq && r->config.pixelFog && d->pixelFog) { s.u.fogp[0] = 1; s.u.fogp[1] = d->fogMul; s.u.fogp[2] = d->fogOfs; }
+        if (scene && d->call >= 0 && d->call < f->ncalls && scene->sheenCall[d->call]) {   /* an N64 car's SHEEN shell: the real environment */
+            const HleCamera *c = &scene->camera;
+            s.u.refl[0] = 2; s.u.refl[1] = 0.6f; s.u.refl[2] = 0.04f; s.u.refl[3] = 1.5f;
+            memcpy(s.u.eye, c->eye, sizeof c->eye); s.u.eye[3] = (float)(r->env.levels - 1);
+            memcpy(s.u.camRight, c->right, sizeof c->right); memcpy(s.u.camUp, c->up, sizeof c->up);
+            memcpy(s.u.camFwd, c->forward, sizeof c->forward); s.u.camFwd[3] = 0;
+            float ts = 512 * d->texScale[0], tt = 512 * d->texScale[1];
+            s.u.camRight[3] = 1 / (ts > 1e-6f ? ts : 1e-6f); s.u.camUp[3] = 1 / (tt > 1e-6f ? tt : 1e-6f);
+        }
         if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
         p->first = d->first; p->n = d->n;
         p->blend = s.blend; p->zcmp = s.zcmp; p->zupd = s.zupd; p->alphaToCoverage = s.alphaToCoverage;
@@ -419,6 +440,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     glEnable(GL_DEPTH_TEST);              /* always on: GL skips depth writes when the test is off */
     glEnable(GL_SCISSOR_TEST);
     glUseProgram(r->prog);
+    if (scene) { glActiveTexture(GL_TEXTURE0 + HLE_ENV_TEXTURE_UNIT); glBindTexture(GL_TEXTURE_CUBE_MAP, r->env.cube); }
     glBindVertexArray(r->vao);
     glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vbytes > 16 ? vbytes : 16), NULL, GL_STREAM_DRAW);   /* orphan */
@@ -432,7 +454,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     int texValid = 0;
     for (int j = 0; j < np; j++) {
         const HlePrepared *p = &r->prep[j];
-        if (p->blend != curBlend) { set_blend(p->blend); curBlend = p->blend; }
+        if (p->blend != curBlend) { hle_set_blend(p->blend); curBlend = p->blend; }
         if (p->zcmp != curZc) { glDepthFunc(p->zcmp ? GL_LEQUAL : GL_ALWAYS); curZc = p->zcmp; }
         if (p->zupd != curZu) { glDepthMask(p->zupd ? GL_TRUE : GL_FALSE); curZu = p->zupd; }
         if (p->alphaToCoverage != curA2c) {
@@ -456,6 +478,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     /* restore: depth test / blend / scissor / depth clamp off, depth writes on
      * (so the caller's next glClear clears depth), defaults for func / blend,
      * no samplers (others rely on texture parameters), program / VAO 0 */
+    if (scene) { glActiveTexture(GL_TEXTURE0 + HLE_ENV_TEXTURE_UNIT); glBindTexture(GL_TEXTURE_CUBE_MAP, 0); }
     for (int k = 7; k >= 0; k--) {
         glActiveTexture(GL_TEXTURE0 + k);
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -590,6 +613,7 @@ uint8_t *hle_renderer_render(HleRenderer *r, HleFrame *f, int width, int height)
         glClearColor(0, 0, 0, 1);
         glClearDepth(1.0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        hle_env_update(r, f, NULL, 6);   /* car reflections: the whole environment (binds its own target, puts this one back) */
         hle_renderer_encode(r, f, width, height, NULL);
         size_t row = (size_t)width * 4;
         uint8_t *px = malloc(row * (size_t)height);
