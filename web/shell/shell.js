@@ -117,17 +117,35 @@
       try { localStorage.setItem(HQ_KEY, box.checked ? '1' : '0'); } catch (e) { /* no storage: this page only */ }
       settings.RUSH_HQ = box.checked ? '1' : '0';
       for (const m of liveInstances) applyHighQuality(m);
+      sizeCanvas(firstCanvas);
     };
   }
 
-  // RUSH_WINDOW_SIZE=WxH: the drawing size (default 640x480; the Mac app's window size makes captures comparable pixel for pixel)
+  // RUSH_WINDOW_SIZE=WxH: the drawing size (default 640x480; the Mac app's window size makes captures comparable pixel for pixel).
+  // With high quality and no RUSH_WINDOW_SIZE the canvas follows the window's shape instead (widescreen: the renderer widens the 3D
+  // and lays the race HUD out to the edges) at the display's pixel density (at most 2).
   const size = /^(\d+)x(\d+)$/.exec(settings.RUSH_WINDOW_SIZE || '');
+  function highQualityOn() { const c = highQualityChoice(); return c >= 0 ? c === 1 : !!texturePack; }
   function sizeCanvas(canvas) {
-    if (!size) return;
-    canvas.width = Number(size[1]); canvas.height = Number(size[2]);
-    canvas.style.aspectRatio = size[1] + ' / ' + size[2];
+    if (size) {
+      canvas.width = Number(size[1]); canvas.height = Number(size[2]);
+      canvas.style.aspectRatio = size[1] + ' / ' + size[2];
+      return;
+    }
+    if (canvas !== firstCanvas) return;
+    if (!highQualityOn()) {
+      canvas.width = 640; canvas.height = 480;
+      canvas.style.aspectRatio = '4 / 3';
+      return;
+    }
+    const em = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight - 2 * em);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    canvas.style.aspectRatio = w + ' / ' + h;
   }
   sizeCanvas(firstCanvas);
+  window.addEventListener('resize', () => sizeCanvas(firstCanvas));
 
   // ---- the Gamepad API, "standard" mapping -> HostGamepad (Rush2049-Win/src/game.h HOST_PAD_* bit order)
   // standard indices: 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 LT, 7 RT, 9 Start, 12-15 D-pad up / down / left / right; axes 0-3 LX LY RX RY (down +)
@@ -301,6 +319,7 @@
     texturePack = files;
     texturePackControls();
     highQualityControl();
+    sizeCanvas(firstCanvas);
     start();
   });
 
