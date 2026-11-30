@@ -355,6 +355,29 @@ static int shared_file(HleTexCache *c, const char *path)
     return freeSlot + 1;
 }
 
+unsigned char *hle_tex_image(HleTexCache *c, int i, const HleFrame *f, int *w, int *h)
+{
+    if (i < 0 || i >= f->ntex || f->tex[i].w <= 0 || f->tex[i].h <= 0) return NULL;
+    const HleTexInfo *info = &f->tex[i];
+    char path[1300];
+    const char *file = folder_file(&c->pack, info->key, path, sizeof path);
+    if (!file) file = folder_file(&c->resources, info->key, path, sizeof path);
+    if (file) {
+        unsigned char *img = png_load(file, w, h);
+        if (img && *w > 0 && *h > 0) return img;
+        free(img);
+    }
+    uint32_t nb = 0;
+    const uint8_t *px = hle_frame_pixels(f, i, &nb);
+    size_t need = (size_t)info->w * (size_t)info->h * 4;
+    if (!px || nb < need) return NULL;
+    unsigned char *img = malloc(need);
+    if (!img) return NULL;
+    memcpy(img, px, need);
+    *w = info->w; *h = info->h;
+    return img;
+}
+
 const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f)
 {
     if (i < 0 || i >= f->ntex) return NULL;

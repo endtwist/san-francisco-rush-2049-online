@@ -67,6 +67,10 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     r->config.pixelFog = 1;
     const char *refl = getenv("RUSH_REFLECTIONS");   /* comparison frames: RUSH_REFLECTIONS=0, car reflections off */
     r->config.reflections = !(refl && strcmp(refl, "0") == 0);
+    const char *sky = getenv("RUSH_ROUND_SKY");   /* comparison frames: RUSH_ROUND_SKY=0, the game's flat sky panels */
+    r->config.roundSky = !(sky && strcmp(sky, "0") == 0);
+    const char *seams = getenv("RUSH_SKY_SEAMS");   /* comparison frames: RUSH_SKY_SEAMS=0, the round sky's panels clamped at their edges */
+    r->config.skySeams = !(seams && strcmp(seams, "0") == 0);
     if (!hle_glBindBufferRange) hle_glBindBufferRange = (PFNGLBINDBUFFERRANGEPROC)SDL_GL_GetProcAddress("glBindBufferRange");
     if (!hle_glBindBufferRange) { fprintf(stderr, "[hle] missing entry point glBindBufferRange\n"); return -1; }
     r->prog = hle_shaders_program();
@@ -116,6 +120,7 @@ void hle_renderer_free(HleRenderer *r)
     hle_tex_free(&r->textures);
     hle_wide_layout_free(&r->layout);
     hle_env_free(r);
+    hle_sky_free(r);
     for (int k = 0; k < HLE_SAMPLER_KEYS; k++) if (r->samplers[k]) glDeleteSamplers(1, &r->samplers[k]);
     if (r->msaaFbo) glDeleteFramebuffers(1, &r->msaaFbo);
     if (r->resolveFbo) glDeleteFramebuffers(1, &r->resolveFbo);
@@ -367,13 +372,17 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     float sx = (float)width / fbW, sy = (float)height / fbH;
     float squeeze = (4.0f / 3.0f) / r->config.aspect;
 
+    /* high quality: the sky's panels on their surface of revolution, after the frame's vertices (a sky draw: one prepared
+     * draw per panel, each from its padded texture) */
+    int roundSky = r->config.highQuality && r->config.roundSky && hle_sky_build(&r->sky, &r->skyAxis, f, vdata);
+    int nprep = f->ndraws + (roundSky ? r->sky.nspans : 0);
     /* prepare pass: states, textures, scissor, uniforms (staged for one UBO upload) */
-    if (r->prep_cap < f->ndraws) {
-        HlePrepared *np = realloc(r->prep, sizeof *np * (size_t)f->ndraws);
+    if (r->prep_cap < nprep) {
+        HlePrepared *np = realloc(r->prep, sizeof *np * (size_t)nprep);
         if (!np) { hle_tex_end_frame(&r->textures); return; }
-        r->prep = np; r->prep_cap = f->ndraws;
+        r->prep = np; r->prep_cap = nprep;
     }
-    size_t need = (size_t)(f->ndraws ? f->ndraws : 1) * r->ubo_stride;
+    size_t need = (size_t)(nprep ? nprep : 1) * r->ubo_stride;
     if (r->ustage_cap < need) {
         uint8_t *ns = realloc(r->ustage, need);
         if (!ns) { hle_tex_end_frame(&r->textures); return; }
@@ -391,7 +400,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     r->layoutViewWidening = placements ? r->layout.maxViewWidening : 1;
     /* car paint reflections: the environment (unit 8) and this frame's camera / SHEEN shells */
     const HleEnvScene *scene = hle_env_reflecting(r) && hle_env_ready(r) ? hle_env_scene(r, f, f->verts) : NULL;
-    int np = 0;
+    int np = 0, skyPanelMade = 0;
     uint32_t zimg = 0;
     uint32_t lastCimg = f->ndraws ? f->draws[f->ndraws - 1].cimgAddr : 0;
     for (int i = 0; i < f->ndraws; i++) {
@@ -426,10 +435,36 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
         p->first = d->first; p->n = d->n;
         p->blend = s.blend; p->zcmp = s.zcmp; p->zupd = s.zupd; p->alphaToCoverage = s.alphaToCoverage;
+        r->stats.drawsSubmitted++;
+        if (roundSky && r->sky.spanCount[i] >= 0) {   /* the round sky: the draw's panels */
+            HlePrepared base = *p;
+            for (int k = 0; k < r->sky.spanCount[i]; k++) {
+                const HleSkySpan *span = &r->sky.spans[r->sky.spanFirst[i] + k];
+                HlePrepared *q = &r->prep[np];
+                HleDrawU u = s.u;
+                *q = base;
+                q->first = (uint32_t)(f->nverts + span->first); q->n = (uint32_t)span->count;
+                if (r->config.skySeams && span->panel >= 0) {   /* a clamped panel from its padded texture (at most one made per encode) */
+                    int made = 0;
+                    GLuint padded = hle_sky_panel_texture(r, f, span->panel, !skyPanelMade, &made);
+                    skyPanelMade |= made;
+                    if (padded) {
+                        q->tex[0] = padded;
+                        q->samp[0] = sampler(r, 2, 2, 1, 1, 1, 0);
+                        u.tile[0][2] -= HLE_SKY_PADDING; u.tile[0][3] -= HLE_SKY_PADDING;
+                        u.tsize[0][0] += 2 * HLE_SKY_PADDING; u.tsize[0][1] += 2 * HLE_SKY_PADDING;
+                    }
+                }
+                memcpy(r->ustage + (size_t)np * r->ubo_stride, &u, sizeof u);
+                np++;
+                r->stats.triangles += span->count / 3;
+            }
+            r->stats.uberDraws++;
+            continue;
+        }
         memcpy(r->ustage + (size_t)np * r->ubo_stride, &s.u, sizeof s.u);
         np++;
-        r->stats.drawsSubmitted++;
-        r->stats.triangles += (int)(d->n / 3);
+        r->stats.triangles += (int)(p->n / 3);
         r->stats.uberDraws++;   /* every draw uses the uber combiner in this port */
     }
 
@@ -443,8 +478,10 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     if (scene) { glActiveTexture(GL_TEXTURE0 + HLE_ENV_TEXTURE_UNIT); glBindTexture(GL_TEXTURE_CUBE_MAP, r->env.cube); }
     glBindVertexArray(r->vao);
     glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vbytes > 16 ? vbytes : 16), NULL, GL_STREAM_DRAW);   /* orphan */
+    size_t skyBytes = roundSky ? r->sky.nbytes : 0;   /* the round sky's vertices after the frame's */
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vbytes + skyBytes > 16 ? vbytes + skyBytes : 16), NULL, GL_STREAM_DRAW);   /* orphan */
     if (vbytes) glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)vbytes, vdata);
+    if (skyBytes) glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)vbytes, (GLsizeiptr)skyBytes, r->sky.bytes);
     glBindBuffer(GL_UNIFORM_BUFFER, r->ubo);
     glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)need, NULL, GL_STREAM_DRAW);
     if (np) glBufferSubData(GL_UNIFORM_BUFFER, 0, (GLsizeiptr)((size_t)np * r->ubo_stride), r->ustage);
@@ -498,6 +535,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
     glUseProgram(0);
+    hle_sky_panels_end_frame(r);
     hle_tex_end_frame(&r->textures);
 }
 

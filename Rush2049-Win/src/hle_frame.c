@@ -98,18 +98,20 @@ HleFrame *hle_frame_parse(uint8_t *b, size_t len)
         t->uses = u32(b, p + 32);
         t->pixelOffset = u32(b, p + 36); t->pixelBytes = u32(b, p + 40);
     }
-    for (uint32_t i = 0; i < no; i++) {   /* RHLEObject: the name (16 bytes, NUL-padded) */
+    for (uint32_t i = 0; i < no; i++) {   /* RHLEObject: the name (16 bytes, NUL-padded), model record @16 */
         size_t p = (size_t)oO + (size_t)i * OBJ;
         memcpy(f->objects[i].name, b + p, 16);
         f->objects[i].name[16] = 0;
+        f->objects[i].entry = u32(b, p + 16);
     }
-    for (uint32_t i = 0; i < nc; i++) {   /* RHLEObjCall: object, first draw, draw count, mv @24, proj @88 (row-major) */
+    for (uint32_t i = 0; i < nc; i++) {   /* RHLEObjCall: object, first draw, draw count, mv @24, proj @88 (row-major), viewport @152 */
         size_t p = (size_t)oC + (size_t)i * CALL;
         HleCall *c = &f->calls[i];
         c->objectIndex = s32(b, p);
         c->firstDraw = (int)u32(b, p + 16);
         c->drawCount = (int)u32(b, p + 20);
         for (int k = 0; k < 16; k++) { c->mv[k] = f32(b, p + 24 + 4 * (size_t)k); c->proj[k] = f32(b, p + 88 + 4 * (size_t)k); }
+        for (int k = 0; k < 4; k++) { c->vpScale[k] = (int16_t)u16(b, p + 152 + 2 * (size_t)k); c->vpTrans[k] = (int16_t)u16(b, p + 160 + 2 * (size_t)k); }
     }
     /* per-pixel fog (RHLEPixelFog.swift): the fog mul / ofs of the draw's object call (or the last call's), kept for a fogged draw
      * only when they reproduce every vertex's fog alpha, clamp(z/w * mul + ofs, 0, 255), within 1 */
