@@ -9,7 +9,7 @@
 // power-on boot.
 // Texture pack (optional, off until the user picks one): "Choose folder…" under the canvas takes a folder written by
 // tools/remaster/build_pack.sh (its textures/*.png and textures/aliases.json), keeps it in IndexedDB and reloads; every instance
-// then gets it at /pack with RUSH_PACK=/pack (Rush2049-Win/src/hle_tex.c). ?RUSH_PACK=0 runs without it.
+// then gets it at /pack, where the host looks for it (Rush2049-Win/src/util.c). ?RUSH_PACK=0 runs without it.
 // ?RUSH_ONLINE_LOBBY=http://localhost:8787 plays online: the page loads online-page.js (web/online/src/browser/online-page.ts), which
 // runs the ONLINE screens on that lobby in one instance and each match in a second one (window.RushApp below).
 'use strict';
@@ -88,7 +88,8 @@
     m.FS.mkdir('/pack');
     m.FS.mkdir('/pack/textures');
     for (const name in texturePack) m.FS.writeFile('/pack/textures/' + name, texturePack[name]);
-    m.ENV.RUSH_PACK = '/pack';
+    // no environment variable: the host looks in /pack by itself (Rush2049-Win/src/util.c remaster_pack_dir); the environment is in
+    // the instance's memory, which an online match hashes, so it stays the same with or without a pack
   }
 
   // RUSH_WINDOW_SIZE=WxH: the drawing size (default 640x480; the Mac app's window size makes captures comparable pixel for pixel)
@@ -213,7 +214,7 @@
             m.FS.writeFile('/boot_script.txt', env.RUSH_BOOT_SCRIPT_LINES.split(';').join('\n') + '\n');
             m.ENV.RUSH_BOOT_SCRIPT = '/boot_script.txt';
           }
-          installTexturePack(m);   // view only: the same game on every peer with or without it
+          installTexturePack(m);   // view only: the same game state on every peer with or without it
           m.FS.mkdir('/shots');
           m.FS.mkdir('/pak');
           if (opts.pak !== false) {

@@ -12,7 +12,7 @@
 const char *res_dir(void);
 /* "<res>/<sub>/<name>" into a static rotating buffer if the file exists, else NULL. */
 const char *res_file(const char *sub, const char *name);
-/* The optional texture pack (NEW, not original art): $RUSH_PACK when it names a folder with a
+/* The optional texture pack (NEW, not original art): $RUSH_PACK (the web build: /pack unless set) when it names a folder with a
  * textures/ subfolder (tools/remaster/build_pack.sh), else NULL. Off by default; view only. */
 const char *remaster_pack_dir(void);
 
