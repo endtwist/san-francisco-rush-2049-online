@@ -90,6 +90,8 @@ public final class RHLERenderer {
     public var paintIndex: ((UInt16) -> Int?)?
     let traceModels = ProcessInfo.processInfo.environment["RUSH_HLE_TRACE"] == "models"
     var modelTraceFrames = 0
+    /// RUSH_TEXAREA=<path>: screen area per texture key (RHLETextureArea)
+    let textureArea = RHLETextureArea()
     let dummy: MTLTexture
 
     /// Single resources folder: textures/<KEY>.png,
@@ -317,6 +319,7 @@ public final class RHLERenderer {
     public func encode(_ frame: RHLEFrame, into enc: MTLRenderCommandEncoder, width: Int, height: Int, onlyDraw: Int? = nil,
                        vertices: Data? = nil) {
         textures.beginFrame()
+        textureArea?.beginFrame()
         let vdata = (vertices?.count == frame.vertexData.count) ? vertices! : frame.vertexData
         guard let vbuf = vertexBuffer(vdata) else { return }
         enc.setVertexBuffer(vbuf, offset: 0, index: 0)
@@ -408,6 +411,7 @@ public final class RHLERenderer {
             guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false) else { continue }
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
+            textureArea?.add(d, frame: frame, vertexData: vdata, depthCompare: s.zcmp, depthUpdate: s.zupd)
             stats.drawsSubmitted += 1
             stats.triangles += d.n / 3
             if s.generated { stats.generatedDraws += 1 } else {
@@ -415,6 +419,7 @@ public final class RHLERenderer {
                 stats.uberKeys.insert(String(format: "%06X:%08X:c%d", d.combW0, d.combW1, cyc))
             }
         }
+        textureArea?.endFrame()
         textures.endFrame()
     }
 
