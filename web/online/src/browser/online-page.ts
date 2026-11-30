@@ -30,6 +30,7 @@ import type { OnlineResults } from '../online-types.js';
 import { LocalPad, autopilotPad } from './local-pad.js';
 
 export { startRollbackTest } from './rollback-test-page.js';
+export { startLeaderboardPage } from './leaderboard-page.js';
 
 /** The app module as the page sees it (web/build.sh app exports). */
 type AppModule = ScreensModuleExports &
