@@ -171,7 +171,7 @@ def design_family(liveries, name, same=0.6):
 
 
 def fit_paint(stacks):
-    """Per-texel least squares over the liveries of one design:  texel_L = a * P_L + fixed. `stacks` is (L, n, 3) in 0..1;
+    """Per-texel least squares over the liveries of one design:  texel_L = a * P_L + f (grey). `stacks` is (L, n, 3) in 0..1;
     P_L is livery L's paint colour (the median colour of its clearly painted texels, brightest-normalised). Returns
     (a (n,), fixed (n, 3), varying (n,) bool, P (L, 3))."""
     L, n, _ = stacks.shape
@@ -183,17 +183,19 @@ def fit_paint(stacks):
     lum = painted.max(2)                                 # brightness per livery
     bright = lum >= np.quantile(lum, 0.6, axis=1, keepdims=True)
     P = np.array([np.median(painted[l][bright[l]], 0) for l in range(L)])
-    # design matrix per texel: 3L equations, unknowns a, fixed rgb
-    A = np.zeros((3 * L, 4))
+    # design matrix per texel: 3L equations, unknowns a and a grey fixed part f (texel = a P + f (1, 1, 1)): what lies under or
+    # beside the paint on a painted texel is shading, white or black; a free colour there absorbs the liveries' differences
+    # (MINI XS's white roof stripes, over paint, came out green)
+    A = np.zeros((3 * L, 2))
     for l in range(L):
         for c in range(3):
             A[3 * l + c, 0] = P[l, c]
-            A[3 * l + c, 1 + c] = 1.0
-    pinv = np.linalg.pinv(A)                             # (4, 3L)
+            A[3 * l + c, 1] = 1.0
+    pinv = np.linalg.pinv(A)                             # (2, 3L)
     rhs = stacks.transpose(1, 0, 2).reshape(n, 3 * L)    # (n, 3L)
-    sol = rhs @ pinv.T                                   # (n, 4)
+    sol = rhs @ pinv.T                                   # (n, 2)
     a = np.clip(sol[:, 0], 0, None)
-    fixed = np.clip(sol[:, 1:], 0, 1)
+    fixed = np.repeat(np.clip(sol[:, 1:2], 0, 1), 3, 1)
     a[~varying] = 0
     fixed[~varying] = stacks[0][~varying]
     return a, fixed, varying, P
@@ -329,8 +331,9 @@ class CarPaint:
 
     MISMATCH = 10.0          # CIELAB distance (fixed_to_n64) at which a fixed Dreamcast region takes the N64's colour
     MIN_VOTES = 24           # covered texels a region needs before its N64 vote counts
+    SOLID_PRIMARY = 0.8      # N64 primary share over a changing region with a light fixed part for it to be painted whole
     REGION_VOTE = 0.5        # share of one paint slot under an unchanging region for the whole region to take it
-    STRIPE_ERODE = 2         # texels an N64 stripe label is shrunk by before it repaints Dreamcast primary texels
+    STRIPE_SOFTEN = 1.5      # Gaussian radius (Dreamcast texels) the N64 stripe labels are smoothed by
     MIN_CALIBRATION = 400    # texels a slot needs before its brightness is measured
 
     def __init__(self, liveries, texture_order, triangles, body):
@@ -382,6 +385,10 @@ class CarPaint:
                         other = int(np.argmax(frac[2:]) + 2)
                         if enough and frac[other] >= 0.6:
                             slot[m], source[m] = other, 2
+                        elif enough and frac[SLOT_PRIMARY] >= self.SOLID_PRIMARY and fixed[m].mean() > 0.3:
+                            # paint over a light design (MINI XS's white roof with stripes that only some paint jobs fill)
+                            # where the N64 paints the whole surface: painted from its luminance, as one colour
+                            slot[m], source[m] = SLOT_PRIMARY, 2
                         else:
                             slot[m], source[m] = SLOT_PRIMARY, 1
                     elif enough and frac[1:].max() >= self.REGION_VOTE:
@@ -403,17 +410,21 @@ class CarPaint:
                     decisions.append(dict(region=int(r), texels=int(m.sum()), varying=var, votes=[round(float(f), 2) for f in frac],
                                           slot=SLOT_NAMES[slot[m][0]], baked=bool(source[m][0] == 3)))
             # stripes the N64 paints in its second or third colour over what the Dreamcast drew as plain body (BRUISER's racing
-            # stripes): primary texels well inside an N64 second / third area take that slot (the N64 label eroded by
-            # STRIPE_ERODE texels, so a misplaced N64 edge does not repaint the Dreamcast's own edges)
+            # stripes): the N64 label field is smoothed over about one N64 texel and cut at its middle with a soft edge, and the
+            # primary texels under it hand that share of their paint weight to the stripe's slot (same shading as the body)
             from scipy import ndimage
+            stripe_blend = np.zeros(h * w)
+            stripe_slot = np.zeros(h * w, int)
+            covered_map = (slot_n64 >= 0).reshape(h, w).astype(np.float64)
             for s_slot in (SLOT_SECOND, SLOT_THIRD):
-                area = ndimage.binary_erosion((slot_n64 == s_slot).reshape(h, w), iterations=self.STRIPE_ERODE).reshape(-1)
-                take = area & (slot == SLOT_PRIMARY) & (source != 3)
-                slot[take], source[take] = s_slot, 2
-                lum_weight[take] = np.clip(lum[take] / max(np.percentile(lum[take], 90), 0.05), 0, 1) if take.any() else 0
+                field = ndimage.gaussian_filter((slot_n64 == s_slot).reshape(h, w).astype(np.float64), self.STRIPE_SOFTEN)
+                norm = ndimage.gaussian_filter(covered_map, self.STRIPE_SOFTEN)
+                share = np.clip((field / np.maximum(norm, 1e-6) - 0.5) * 4 + 0.5, 0, 1).reshape(-1)
+                take = (share > stripe_blend) & (slot == SLOT_PRIMARY) & (source == 1) & (slot_n64 >= 0)
+                stripe_blend[take], stripe_slot[take] = share[take], s_slot
             raw[name] = dict(h=h, w=w, rgb=rgb, alpha=ref[..., 3].reshape(-1), a=a, fixed=fixed * 255.0,
                              slot=slot, source=source, bake=bake, slot_n64=slot_n64, n64_bright=n64_bright, dc_vertex=dc_vertex_all,
-                             lum_weight=lum_weight)
+                             lum_weight=lum_weight, stripe_blend=stripe_blend, stripe_slot=stripe_slot)
             self.report[name] = decisions
         # brightness: over the surface both paint in a slot, the median of (weight x Dreamcast vertex shade) is made the median of
         # (N64 ramp shade x N64 vertex shade), so the recoloured body is as bright as the N64 body under the same (unlit) shading
@@ -433,6 +444,10 @@ class CarPaint:
                 self.calibration['%s/%s' % (SLOT_NAMES[s], ('fit', 'luminance')[src - 1])] = dict(
                     texels=len(dc), n64_median=round(float(np.median(n64)), 3) if len(dc) else None,
                     dc_median=round(float(np.median(dc)), 3) if len(dc) else None)
+            # both weight sources put the region's full paint at 1, so where the fit was measured it sets the slot's scale (the
+            # luminance-painted regions of a slot are few and often where the N64 shades its paint dark)
+            if self.scale[s, 1] is not None:
+                self.scale[s, 2] = self.scale[s, 1]
             # too little surface to measure: the slot's other weight source, else the primary fit, else unscaled
             for src in (1, 2):
                 if self.scale[s, src] is None:
@@ -450,6 +465,10 @@ class CarPaint:
                     m = (t['slot'] == s) & (t['source'] == src)
                     weights[m, s - 1] = np.clip(self._weight(t, src)[m] * self.scale[s, src], 0, 1)
                     fixed_rgb[m] = t['fixed'][m] if src == 1 else 0
+            for s_slot in (SLOT_SECOND, SLOT_THIRD):
+                m = t['stripe_slot'] == s_slot
+                weights[m, s_slot - 1] = weights[m, 0] * t['stripe_blend'][m]
+                weights[m, 0] *= 1 - t['stripe_blend'][m]
             baked = t['source'] == 3
             fixed_rgb[baked] = t['bake'][baked]
             self.maps[name] = (np.dstack([np.clip(fixed_rgb, 0, 255).reshape(t['h'], t['w'], 3),

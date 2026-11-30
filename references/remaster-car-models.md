@@ -53,7 +53,7 @@ For each Dreamcast car (`CarPaint`):
    its default livery only; its paint jobs have a light bar there), and paint jobs with new art (flames, checks, numbers) are
    left out per texture. When no paint job shares a texture's default art, nothing changes across the group and that texture's
    paint comes from the N64 labels alone (step 4).
-2. Primary weight. Over that group each texel is fitted as `texel = a x livery paint colour + fixed` (`fit_paint`, least squares
+2. Primary weight. Over that group each texel is fitted as `texel = a x livery paint colour + f` with f grey (`fit_paint`, least squares
    over the liveries). Texels that do not change across the group have `a = 0`. The fit keeps the Dreamcast's shading and its
    antialiased edges. Mean residual on CAR2: 0.007 of full scale.
 3. N64 labels. Each Dreamcast texel's point on the body (its triangle, by barycentric position in UV) takes the palette index of the
@@ -62,6 +62,8 @@ For each Dreamcast car (`CarPaint`):
 4. Regions. Each Dreamcast texture is split into regions of one colour (`regions`); the changing and the unchanging texels of a
    region are decided apart, each with the N64 labels under it (at least 24 covered texels):
    - a region that changes across the liveries is primary, unless 60% or more of it is the N64's second or third (then that slot);
+   - a changing region with a light fixed part (mean f > 0.3: paint over a white design) where the N64 paints 80% or more primary
+     is painted whole from its luminance (MINI XS's white roof with stripes only some paint jobs fill);
    - an unchanging region that the N64 paints (50% or more of one slot) takes that slot, with its luminance over the region's 90th percentile as the weight (a dark panel where the N64 paints a band takes the band's full colour): the
      Dreamcast's white stripes become the N64's second colour;
    - an unchanging region the N64 paints in several slots (together 50% or more; a band and its lines drawn on a panel the
@@ -71,9 +73,10 @@ For each Dreamcast car (`CarPaint`):
      over dark N64 surfaces (L* < 25: the N64's black glass, drawn under the SHEEN shell that the Dreamcast body does not have).
      This is what makes the Dreamcast's blue windshields dark grey.
    - stripes the N64 paints in its second or third colour over what the Dreamcast drew as plain body (BRUISER's racing stripes):
-     primary texels inside an N64 second / third area, eroded by 2 texels, take that slot. Their edges follow the N64's texels.
+     the N64's second / third labels are smoothed (Gaussian, 1.5 texels) and cut at their middle with a soft edge, and the primary
+     texels under them hand that share of their paint weight to the stripe's slot, keeping the body's shading.
 5. Brightness. For each slot, over the surface where both the Dreamcast region and the N64 paint that slot, the median of
-   (weight x Dreamcast vertex shade) is scaled to the median of (N64 ramp shade x N64 vertex shade), clamped to 0.25..2. A slot with
+   (weight x Dreamcast vertex shade) is scaled (one scale per slot: the fit's where it was measured) to the median of (N64 ramp shade x N64 vertex shade), clamped to 0.25..2. A slot with
    under 400 texels takes the slot's other weight source, else the primary fit. `car_paint.json` lists the scales per car.
 
 ## Review
