@@ -94,13 +94,15 @@ final class HLEView {
     private var encodes = 0, blendedEncodes = 0
     private let perfLog = ProcessInfo.processInfo.environment["RUSH_PERF"] == "1"
     private var perfAcc: Double = 0, perfN = 0, perfLast: Double = 0, perfGapMax: Double = 0, perfT0: Double = 0
-    /// RUSH_PERF_LOG=<file> (dev): one line per frame, "encode_ms frame_gap_ms model_build_ms update_ms drawable_wait_ms fields", for
-    /// frame-time percentiles (update: Game.update on the main thread; drawable wait: MTKView.currentDrawable; fields: VI fields granted)
+    /// RUSH_PERF_LOG=<file> (dev): one line per frame, "encode_ms frame_gap_ms model_build_ms update_ms drawable_wait_ms fields
+    /// texture_misses substitute_ms substituted", for frame-time percentiles (update: Game.update on the main thread; drawable wait:
+    /// MTKView.currentDrawable; fields: VI fields granted; textures made this refresh, the time reading and uploading replacements, how many)
     private let perfFrameLog: FileHandle? = ProcessInfo.processInfo.environment["RUSH_PERF_LOG"].flatMap { path in
         FileManager.default.createFile(atPath: path, contents: nil)
         return FileHandle(forWritingAtPath: path)
     }
     private var perfFrameLast: Double = 0
+    private var perfMissesLogged = 0, perfSubstitutedLogged = 0, perfSubstituteMsLogged = 0.0
 
     init?(device: MTLDevice) {
         guard let r = RHLERenderer(device: device, colorFormat: .bgra8Unorm, depthFormat: .depth32Float,
@@ -245,8 +247,11 @@ final class HLEView {
             let now = CACurrentMediaTime()
             let gap = perfFrameLast > 0 ? xt0 - perfFrameLast : 0
             perfFrameLast = xt0
-            log.write(Data(String(format: "%.3f %.3f %.3f %.3f %.3f %d\n", (now - xt0) * 1000, gap * 1000, rhle.models.takeBuildTime() * 1000,
-                                  times.updateMs, times.drawableWaitMs, times.fields).utf8))
+            let ts = rhle.textures.stats
+            log.write(Data(String(format: "%.3f %.3f %.3f %.3f %.3f %d %d %.3f %d\n", (now - xt0) * 1000, gap * 1000, rhle.models.takeBuildTime() * 1000,
+                                  times.updateMs, times.drawableWaitMs, times.fields, ts.misses - perfMissesLogged,
+                                  ts.substituteMs - perfSubstituteMsLogged, ts.substituted - perfSubstitutedLogged).utf8))
+            perfMissesLogged = ts.misses; perfSubstituteMsLogged = ts.substituteMs; perfSubstitutedLogged = ts.substituted
         }
         if perfLog {   // RUSH_PERF=1: CPU time of the frame encode + audio underruns (dev)
             perfAcc += CACurrentMediaTime() - xt0; perfN += 1

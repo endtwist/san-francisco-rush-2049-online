@@ -84,9 +84,10 @@ public final class RHLETextureCache {
     var resourceFolder: RHLETextureFolder?
     var entries: [UInt64: Entry] = [:]
     public var maxResident = 4096          // textures kept (LRU beyond this)
-    /// Keys not seen for this many frames are dropped at endFrame()
-    /// (animated water/ticker frames are distinct keys, references/display-lists-and-textures.md).
-    public var maxIdleFrames: UInt64 = 600
+    /// Keys not seen for this many frames are dropped at endFrame() (animated water/ticker frames are distinct keys,
+    /// references/display-lists-and-textures.md; maxResident bounds them too). Ten minutes: at 10 s a lap's track sections were
+    /// dropped before the car came round again, and each return made 80-200 textures in one refresh (12-40 ms of encode on track 1).
+    public var maxIdleFrames: UInt64 = 36000
     public private(set) var frame: UInt64 = 0
     public var stats = RHLETextureCacheStats()
 
@@ -102,37 +103,62 @@ public final class RHLETextureCache {
         resources = url
         resourceFolder = url.map { RHLETextureFolder(root: $0) }
         entries.removeAll()
+        decodeInBackground()
     }
 
-    /// Set (or clear, nil) the texture pack searched before the resources folder. Its images are decoded on a
-    /// background queue right away, so a key's first use only uploads (decoding a pack's PNGs as the race starts drew
-    /// the first race frames up to 290 ms late).
+    /// Set (or clear, nil) the texture pack searched before the resources folder.
     public func setTexturePack(_ url: URL?) {
         texturePack = url
         packFolder = url.map { RHLETextureFolder(root: $0) }
         entries.removeAll()
-        packDecoded.withLock { $0 = [:] }
-        guard let folder = packFolder else { return }
-        let files = Set(folder.available.map { folder.file(for: $0)! } + folder.aliases.keys.compactMap { folder.file(for: $0) })
-        let generation = packGeneration.withLock { g -> Int in g += 1; return g }
+        decodeInBackground()
+    }
+
+    /// The replacement images of the pack and the resources folder are decoded on a background queue as soon as the folders are
+    /// set, the pack's first, so a key's first use only uploads (decoding a pack's PNGs as the race started drew the first race
+    /// frames up to 290 ms late; the resources folder's, 10-17 ms refreshes as new track sections came into view).
+    private func decodeInBackground() {
+        decoded.withLock { $0 = [:] }
+        let generation = decodeGeneration.withLock { g -> Int in g += 1; return g }
+        let files = [packFolder, resourceFolder].compactMap { $0 }.flatMap { folder in
+            Set(folder.available.map { folder.file(for: $0)! } + folder.aliases.keys.compactMap { folder.file(for: $0) })
+                .sorted { $0.path < $1.path }
+        }
+        guard !files.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            for f in files.sorted(by: { $0.path < $1.path }) {
-                guard let self = self, self.packGeneration.withLock({ $0 }) == generation else { return }
-                if let img = RHLEImage.loadPNG(f) { self.packDecoded.withLock { $0[f.path] = img } }
+            for f in files {
+                guard let self = self, self.decodeGeneration.withLock({ $0 }) == generation else { return }
+                if self.decoded.withLock({ $0[f.path] != nil }) { continue }
+                if let img = RHLEImage.loadPNG(f) { self.decoded.withLock { $0[f.path] = img } }
             }
         }
     }
 
-    /// The pack's images decoded so far (file path -> RGBA), filled by setTexturePack's background pass.
-    let packDecoded = RHLELocked<[String: (w: Int, h: Int, rgba: [UInt8])]>([:])
-    let packGeneration = RHLELocked<Int>(0)
+    /// The replacement images decoded so far (file path -> RGBA), filled by decodeInBackground.
+    let decoded = RHLELocked<[String: (w: Int, h: Int, rgba: [UInt8])]>([:])
+    let decodeGeneration = RHLELocked<Int>(0)
 
     /// Keys the texture pack replaces (its PNGs and its aliases).
     public var texturePackCount: Int { (packFolder?.available.count ?? 0) + (packFolder?.aliases.count ?? 0) }
 
     public func beginFrame() { frame += 1 }
 
+    /// Textures made this refresh whose mipmaps are still to be generated: one command buffer at endFrame for all of them (one
+    /// command buffer per texture cost about 0.3 ms each, 14 ms in a refresh that met 46 new replacements).
+    private var pendingMipmaps: [MTLTexture] = []
+
+    private func generatePendingMipmaps() {
+        guard !pendingMipmaps.isEmpty else { return }
+        if let cb = queue?.makeCommandBuffer(), let bl = cb.makeBlitCommandEncoder() {
+            for t in pendingMipmaps { bl.generateMipmaps(for: t) }
+            bl.endEncoding()
+            cb.commit()
+        }
+        pendingMipmaps.removeAll(keepingCapacity: true)
+    }
+
     public func endFrame() {
+        generatePendingMipmaps()
         if entries.count > maxResident || frame % 60 == 0 {
             let cutoff = frame > maxIdleFrames ? frame - maxIdleFrames : 0
             var drop = entries.filter { $0.value.lastFrame < cutoff }.map { $0.key }
@@ -168,7 +194,7 @@ public final class RHLETextureCache {
         var made: Entry?
         if let f = replacementFile(info.key) {
             let t0 = CFAbsoluteTimeGetCurrent()
-            if let img = packDecoded.withLock({ $0[f.path] }) ?? RHLEImage.loadPNG(f) {
+            if let img = decoded.withLock({ $0[f.path] }) ?? RHLEImage.loadPNG(f) {
                 let big = img.w > info.w || img.h > info.h
                 if let t = upload(w: img.w, h: img.h, bytes: img.rgba, mipmapped: big) {
                     made = Entry(texture: t, substituted: true, mipmapped: big, lastFrame: self.frame)
@@ -193,11 +219,7 @@ public final class RHLETextureCache {
         d.usage = .shaderRead
         guard let t = device.makeTexture(descriptor: d) else { return nil }
         bytes.withUnsafeBytes { t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
-        if mipmapped, let cb = queue?.makeCommandBuffer(), let bl = cb.makeBlitCommandEncoder() {
-            bl.generateMipmaps(for: t)
-            bl.endEncoding()
-            cb.commit()
-        }
+        if mipmapped { pendingMipmaps.append(t) }
         return t
     }
 }
