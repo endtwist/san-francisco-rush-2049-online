@@ -22,7 +22,8 @@
 #             matched against the arcade and Dreamcast front-end and HUD sets only; a flipbook is replaced whole or not at all
 #
 #   fonts     tools/remaster/fonts.py (--dc only): the game's font pages (menu and HUD text) redrawn at 2x-8x from the
-#             Dreamcast fonts, in the N64 page layout: OUT/textures/<KEY>.png per page, OUT/fonts.json, review sheets in
+#             Dreamcast fonts, in the N64 page layout with each glyph's own cell below it: OUT/textures/<KEY>.png per page,
+#             OUT/textures/glyph_boxes.json (the cells the renderers draw the glyphs from), OUT/fonts.json, review sheets in
 #             WORK/review/font_<FONT>.png
 #
 #   models    tools/remaster/car_models.py (--dc only): the Dreamcast car bodies with paint maps, repainted by the renderer in

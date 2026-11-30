@@ -152,6 +152,7 @@ void hle_renderer_free(HleRenderer *r)
     free(r->drawSmooth);
     free(r->smoothFirst);
     free(r->smoothTris);
+    free(r->glyph_verts);
     for (int k = 0; k < HLE_SAMPLER_KEYS; k++) if (r->samplers[k]) glDeleteSamplers(1, &r->samplers[k]);
     if (r->msaaFbo) glDeleteFramebuffers(1, &r->msaaFbo);
     if (r->resolveFbo) glDeleteFramebuffers(1, &r->resolveFbo);
@@ -366,6 +367,9 @@ void hle_bind_tiles(HleRenderer *r, const HleFrame *f, const HleDraw *d, HleDraw
             /* sample in the ORIGINAL texel space even when substituted */
             const HleTexInfo *info = &f->tex[d->tex[k]];
             tsize[0] = (float)info->w; tsize[1] = (float)info->h; tsize[2] = s->linear ? 1.0f : 0.0f; tsize[3] = 1;
+            /* a page with glyph cells: the page layout at the top, the cells below it */
+            const HleGlyphPage *glyphs = e->substituted ? hle_tex_glyph_page(&r->textures, info->key) : NULL;
+            if (glyphs) { tsize[0] = (float)e->w / glyphs->scale; tsize[1] = (float)e->h / glyphs->scale; }
             modeS = info->modeS; modeT = info->modeT;
         }
         memcpy(s->u.tile[k], tile, sizeof tile);
@@ -687,6 +691,9 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     hle_models_pump(&r->models, HLE_MODEL_BUILD_MS);
     const uint8_t *vdata = verts ? verts : f->verts;
     size_t vbytes = (size_t)f->nverts * HLE_VERTEX_STRIDE;
+    /* glyphs of font pages with glyph cells drawn from their cells (hle_glyph.c) */
+    const uint8_t *fitted = hle_glyph_fit(f, vdata, &r->textures, &r->glyph_verts, &r->glyph_verts_cap);
+    if (fitted) vdata = fitted;
 
     float fbW = (float)f->fbW, fbH = (float)f->fbH;
     float sx = (float)width / fbW, sy = (float)height / fbH;

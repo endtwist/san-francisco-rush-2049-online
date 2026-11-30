@@ -9,6 +9,7 @@
 //   3. <resources>/textures/aliases.json       {"KEY": "OTHERKEY" | "file.png"}
 //      (many keys -> one asset: animated / per-frame textures, references/display-lists-and-textures.md)
 //   4. the texels the interpreter decoded from TMEM for this frame
+// A folder's textures/glyph_boxes.json lists the glyph cells of its font pages (RHLEGlyphCells.swift).
 // The pack is an overlay folder with the same textures/ layout
 // (tools/remaster/build_pack.sh writes one); everything else comes
 // from the one resources folder.
@@ -49,6 +50,7 @@ struct RHLETextureFolder {
     let textures: URL
     var available: Set<UInt64> = []       // keys with a textures/<KEY>.png
     var aliases: [UInt64: String] = [:]   // key -> file name in textures/
+    var glyphPages: [UInt64: RHLEGlyphPage] = [:]   // key -> its glyph cells (textures/glyph_boxes.json, RHLEGlyphCells.swift)
 
     init(root: URL) {
         textures = root.appendingPathComponent("textures")
@@ -64,6 +66,7 @@ struct RHLETextureFolder {
                 aliases[key] = v.hasSuffix(".png") ? v : v.uppercased() + ".png"
             }
         }
+        glyphPages = RHLEGlyphPage.load(textures.appendingPathComponent("glyph_boxes.json"))
     }
 
     /// The file replacing `key` in this folder, directly or by alias.
@@ -206,6 +209,13 @@ public final class RHLETextureCache {
 
     /// Whether the resources folder replaces `key` (directly or by alias).
     public func hasReplacement(_ key: UInt64) -> Bool { replacementFile(key) != nil }
+
+    /// The glyph cells of `key`'s replacement, from the folder its image comes from (nil: none, or no replacement).
+    public func glyphPage(_ key: UInt64) -> RHLEGlyphPage? {
+        if let pack = packFolder, pack.file(for: key) != nil { return pack.glyphPages[key] }
+        if let res = resourceFolder, res.file(for: key) != nil { return res.glyphPages[key] }
+        return nil
+    }
 
     /// The pack's file for `key`, else the resources folder's.
     func replacementFile(_ key: UInt64) -> URL? {

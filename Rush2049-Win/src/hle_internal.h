@@ -112,10 +112,25 @@ void hle_mip_chain_free(HleMipChain *c);
 
 /* ---- texture cache (RHLETextureCache.swift) ---- */
 
+/* Glyph cells of a replacement font page (textures/glyph_boxes.json; RHLEGlyphCells.swift, hle_glyph.c). */
+typedef struct {
+    uint16_t x0, y0, x1, y1;                 /* the glyph box in the N64 page (texels, inclusive) */
+    float u0, v0, u1, v1;                    /* its cell in the replacement, N64 texel units (end exclusive) */
+    float left, top, right, bottom;          /* how far the cell runs past the box (N64 texels) */
+} HleGlyphCell;
+
+typedef struct {
+    uint64_t key;                            /* the page's texture key */
+    float scale;                             /* replacement texels per N64 texel */
+    HleGlyphCell *cells;                     /* sorted by box (hle_glyph_cell) */
+    int ncells;
+} HleGlyphPage;
+
 typedef struct {
     uint64_t key;
     GLuint tex;
     int substituted, mipmapped;
+    int w, h;                                /* the uploaded image's size */
     uint64_t lastFrame;
     int sharedFile;         /* high quality: index + 1 of the replacement file whose texture this key shares (0 = own image) */
     int upscaled;           /* the replacement is larger than the N64 texture (a high-resolution pack), not the game's own
@@ -144,6 +159,8 @@ typedef struct {
     int navailable;
     HleTexAlias *aliases;   /* sorted by key */
     int naliases;
+    HleGlyphPage *glyph_pages;   /* textures/glyph_boxes.json, sorted by key */
+    int nglyph_pages;
 } HleTexFolder;
 
 typedef struct {
@@ -256,6 +273,19 @@ int  hle_smooth_body(const HleBodySmoothing *s, const char *object, int lod);
  * written, or -1 out of memory. */
 int  hle_smooth_tessellate(const HleBodySmoothing *s, int body, const uint8_t *verts, int first, int count, const float mv[16],
                            const float mvpf[16], uint8_t **out, size_t *outLen, size_t *outCap);
+/* The glyph cells of `key`'s replacement, from the folder its image comes from (NULL: none, or no replacement). */
+const HleGlyphPage *hle_tex_glyph_page(const HleTexCache *c, uint64_t key);
+
+/* ---- glyph cells (hle_glyph.c; RHLEGlyphCells.swift) ---- */
+
+/* Parse a textures/glyph_boxes.json text into pages sorted by key; returns the count (0 on any problem). */
+int hle_glyph_pages_parse(const char *text, HleGlyphPage **pages);
+void hle_glyph_pages_free(HleGlyphPage *pages, int n);
+const HleGlyphPage *hle_glyph_page_find(const HleGlyphPage *pages, int n, uint64_t key);
+const HleGlyphCell *hle_glyph_cell(const HleGlyphPage *page, int x0, int y0, int x1, int y1);
+/* Every texture rectangle of f that samples exactly a glyph box of a page with glyph cells, drawn from its cell: the
+ * fitted vertices in *out (grown buffer, *cap bytes), or NULL when no rectangle is (then nothing was written). */
+const uint8_t *hle_glyph_fit(const HleFrame *f, const uint8_t *verts, const HleTexCache *c, uint8_t **out, size_t *cap);
 
 /* ---- renderer (RHLERenderer.swift) ---- */
 
@@ -402,6 +432,8 @@ typedef struct HleRenderer {
     GLint ubo_align;
     size_t ubo_stride;
     uint8_t *ustage;        /* per-frame uniform staging (ndraws x ubo_stride) */
+    uint8_t *glyph_verts;   /* the frame's vertices with glyphs drawn from their cells (hle_glyph_fit) */
+    size_t glyph_verts_cap;
     size_t ustage_cap;
     HlePrepared *prep;
     int prep_cap;
