@@ -10,11 +10,20 @@
   body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
   canvas { display: block; background: #000; max-width: 100vw; max-height: calc(100vh - 2em); aspect-ratio: 4 / 3; outline: none; }
   #status { color: var(--dim); height: 2em; line-height: 2em; padding: 0 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  #texture-pack { color: var(--dim); display: flex; gap: 8px; align-items: center; padding: 0 16px 8px; }
+  #texture-pack button { font: inherit; color: var(--fg); background: #1a1a1a; border: 1px solid #333; border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+  #texture-pack button:focus-visible { outline: 2px solid var(--fg); }
 </style>
 </head>
 <body>
 <canvas id="canvas" width="640" height="480" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
 <div id="status">Loading…</div>
+<div id="texture-pack">
+  <span id="texture-pack-state">Texture pack: none</span>
+  <button id="texture-pack-choose" type="button">Choose folder…</button>
+  <button id="texture-pack-remove" type="button" hidden>Remove</button>
+  <input id="texture-pack-input" type="file" webkitdirectory multiple hidden>
+</div>
 <script src="rush2049.js"></script>
 <script src="shell.js"></script>
 </body>

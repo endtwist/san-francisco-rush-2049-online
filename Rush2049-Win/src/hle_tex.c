@@ -3,9 +3,11 @@
  *
  * One GL texture per KEY, persistent across frames, LRU-evicted by the frame
  * it was last used in. A key is resolved in this order:
- *   1. <resources>/textures/<KEY>.png          (any resolution: hi-res packs)
- *   2. <resources>/textures/aliases.json       {"KEY": "OTHERKEY" | "file.png"}
- *   3. the texels the interpreter decoded from TMEM for this frame
+ *   1. <pack>/textures/<KEY>.png, then <pack>/textures/aliases.json, when a
+ *      texture pack is set ($RUSH_PACK, util.c remaster_pack_dir; off by default)
+ *   2. <resources>/textures/<KEY>.png          (any resolution: hi-res packs)
+ *   3. <resources>/textures/aliases.json       {"KEY": "OTHERKEY" | "file.png"}
+ *   4. the texels the interpreter decoded from TMEM for this frame
  * A replacement is sampled in the ORIGINAL texel space (the shader divides by
  * the decoded (w, h) of the key). Replacements larger than the original get a
  * GL mip chain (glGenerateMipmap) so minification does not alias. Main thread
@@ -54,15 +56,22 @@ static void drop_all_entries(HleTexCache *c)
     if (c->table) memset(c->table, 0, sizeof(int) * (size_t)c->tablecap);
 }
 
-static void index_resources(HleTexCache *c)
+static void folder_free(HleTexFolder *f)
 {
-    free(c->available); c->available = NULL; c->navailable = 0;
-    for (int i = 0; i < c->naliases; i++) free(c->aliases[i].file);
-    free(c->aliases); c->aliases = NULL; c->naliases = 0;
-    drop_all_entries(c);
-    if (!c->resources) return;
+    free(f->available);
+    for (int i = 0; i < f->naliases; i++) free(f->aliases[i].file);
+    free(f->aliases);
+    free(f->root);
+    memset(f, 0, sizeof *f);
+}
+
+static void folder_index(HleTexFolder *f, const char *root)
+{
+    memset(f, 0, sizeof *f);
+    if (!root || !*root) return;
+    f->root = strdup(root);
     char dir[1200];
-    snprintf(dir, sizeof dir, "%s/textures", c->resources);
+    snprintf(dir, sizeof dir, "%s/textures", root);
     DIR *d = opendir(dir);
     if (d) {
         int cap = 0;
@@ -72,16 +81,16 @@ static void index_resources(HleTexCache *c)
             size_t L = strlen(n);
             uint64_t k;
             if (L != 20 || strcmp(n + 16, ".png") != 0 || !parse_hex64(n, 16, &k)) continue;
-            if (c->navailable == cap) {
+            if (f->navailable == cap) {
                 cap = cap ? cap * 2 : 256;
-                uint64_t *a = realloc(c->available, sizeof *a * (size_t)cap);
+                uint64_t *a = realloc(f->available, sizeof *a * (size_t)cap);
                 if (!a) break;
-                c->available = a;
+                f->available = a;
             }
-            c->available[c->navailable++] = k;
+            f->available[f->navailable++] = k;
         }
         closedir(d);
-        if (c->navailable) qsort(c->available, (size_t)c->navailable, sizeof *c->available, cmp_u64);
+        if (f->navailable) qsort(f->available, (size_t)f->navailable, sizeof *f->available, cmp_u64);
     }
     char path[1300];
     snprintf(path, sizeof path, "%s/aliases.json", dir);
@@ -90,8 +99,8 @@ static void index_resources(HleTexCache *c)
     if (txt) {
         Js *j = json_parse((const char *)txt);
         if (j && j->type == JS_OBJ && j->n > 0) {
-            c->aliases = calloc((size_t)j->n, sizeof *c->aliases);
-            for (int i = 0; c->aliases && i < j->n; i++) {
+            f->aliases = calloc((size_t)j->n, sizeof *f->aliases);
+            for (int i = 0; f->aliases && i < j->n; i++) {
                 const Js *m = &j->kids[i];
                 uint64_t key;
                 if (!m->key || m->type != JS_STR || !m->str || !parse_hex64(m->key, strlen(m->key), &key)) continue;
@@ -103,24 +112,44 @@ static void index_resources(HleTexCache *c)
                     for (size_t q = 0; q < sl; q++) file[q] = (char)toupper((unsigned char)m->str[q]);
                     memcpy(file + sl, ".png", 5);
                 }
-                c->aliases[c->naliases].key = key;
-                c->aliases[c->naliases].file = file;
-                c->naliases++;
+                f->aliases[f->naliases].key = key;
+                f->aliases[f->naliases].file = file;
+                f->naliases++;
             }
-            if (c->naliases) qsort(c->aliases, (size_t)c->naliases, sizeof *c->aliases, cmp_alias);
+            if (f->naliases) qsort(f->aliases, (size_t)f->naliases, sizeof *f->aliases, cmp_alias);
         }
         json_free(j);
         free(txt);
     }
 }
 
-void hle_tex_init(HleTexCache *c, const char *resources)
+/* The path of the file replacing `key` in folder f (directly or by alias), or NULL. */
+static const char *folder_file(const HleTexFolder *f, uint64_t key, char *path, size_t size)
+{
+    if (!f->root) return NULL;
+    const char *file = NULL;
+    char name[32];
+    if (f->navailable && bsearch(&key, f->available, (size_t)f->navailable, sizeof *f->available, cmp_u64)) {
+        snprintf(name, sizeof name, "%016llX.png", (unsigned long long)key);
+        file = name;
+    } else if (f->naliases) {
+        const void *a = bsearch(&key, f->aliases, (size_t)f->naliases, sizeof *f->aliases, cmp_alias);
+        if (a) file = ((const HleTexAlias *)a)->file;
+    }
+    if (!file) return NULL;
+    snprintf(path, size, "%s/textures/%s", f->root, file);
+    return path;
+}
+
+void hle_tex_init(HleTexCache *c, const char *resources, const char *texture_pack)
 {
     memset(c, 0, sizeof *c);
     c->maxResident = 4096;
     c->maxIdleFrames = 600;
-    c->resources = resources ? strdup(resources) : NULL;
-    index_resources(c);
+    folder_index(&c->resources, resources);
+    folder_index(&c->pack, texture_pack);
+    if (c->pack.root)
+        fprintf(stderr, "[texture pack] %s: %d textures, %d aliases\n", c->pack.root, c->pack.navailable, c->pack.naliases);
 }
 
 void hle_tex_free(HleTexCache *c)
@@ -128,10 +157,8 @@ void hle_tex_free(HleTexCache *c)
     drop_all_entries(c);
     free(c->entries);
     free(c->table);
-    free(c->available);
-    for (int i = 0; i < c->naliases; i++) free(c->aliases[i].file);
-    free(c->aliases);
-    free(c->resources);
+    folder_free(&c->pack);
+    folder_free(&c->resources);
     memset(c, 0, sizeof *c);
 }
 
@@ -250,26 +277,24 @@ const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f)
     memset(&e, 0, sizeof e);
     e.key = info->key;
     e.lastFrame = c->frame;
-    if (c->resources) {
-        const char *file = NULL;
-        char name[32];
-        if (c->navailable && bsearch(&info->key, c->available, (size_t)c->navailable, sizeof *c->available, cmp_u64)) {
-            snprintf(name, sizeof name, "%016llX.png", (unsigned long long)info->key);
-            file = name;
-        } else if (c->naliases) {
-            uint64_t k = info->key;
-            const void *a = bsearch(&k, c->aliases, (size_t)c->naliases, sizeof *c->aliases, cmp_alias);
-            if (a) file = ((const HleTexAlias *)a)->file;
-        }
-        const char *path = file ? res_file("textures", file) : NULL;
+    char path[1300];
+    const char *file = folder_file(&c->pack, info->key, path, sizeof path);
+    if (!file) file = folder_file(&c->resources, info->key, path, sizeof path);
+    if (file) {
+        double t0 = now_s();
         int w = 0, h = 0;
-        unsigned char *img = path ? png_load(path, &w, &h) : NULL;
+        unsigned char *img = png_load(file, &w, &h);
         if (img && w > 0 && h > 0) {
             int big = w > info->w || h > info->h;
             e.tex = upload(w, h, img, big);
-            if (e.tex) { e.substituted = 1; e.mipmapped = big; c->stats.substituted++; }
+            if (e.tex) {
+                e.substituted = 1; e.mipmapped = big;
+                c->stats.substituted++;
+                c->stats.substitutedBytes += (long long)w * h * 4;
+            }
         }
         free(img);
+        c->stats.substituteMs += (now_s() - t0) * 1000.0;
     }
     if (!e.tex && info->w > 0 && info->h > 0) {
         uint32_t nb = 0;

@@ -30,7 +30,7 @@ static PFNGLBINDBUFFERRANGEPROC hle_glBindBufferRange;
 
 enum { BLEND_OPAQUE = 0, BLEND_ALPHA = 1, BLEND_ADDITIVE = 2, BLEND_MULDST = 3 };
 
-int hle_renderer_init(HleRenderer *r, const char *resources)
+int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture_pack)
 {
     memset(r, 0, sizeof *r);
     r->config.aspect = 4.0f / 3.0f;
@@ -65,7 +65,7 @@ int hle_renderer_init(HleRenderer *r, const char *resources)
     r->dummy = gl_texture_rgba(1, 1, white);
     glBindTexture(GL_TEXTURE_2D, 0);
 
-    hle_tex_init(&r->textures, resources);
+    hle_tex_init(&r->textures, resources, texture_pack);
     return 0;
 }
 

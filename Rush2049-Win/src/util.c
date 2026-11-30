@@ -96,6 +96,30 @@ const char *res_dir(void)
     return dir;
 }
 
+const char *remaster_pack_dir(void)
+{
+    static char dir[1024];
+    const char *e = getenv("RUSH_PACK");
+    int quiet = 0;
+#ifdef __EMSCRIPTEN__
+    /* the web page writes a chosen pack to /pack (web/shell/shell.js) and sets no variable for it: the environment lives in the
+     * instance's memory, which an online match hashes, so it must be the same on every peer, with or without a pack */
+    if (!e) { e = "/pack"; quiet = 1; }
+#endif
+    if (!e || !*e || strcmp(e, "0") == 0) return NULL;
+    snprintf(dir, sizeof dir, "%s", e);
+    normalize(dir);
+    size_t L = strlen(dir);
+    while (L > 1 && dir[L - 1] == '/') dir[--L] = 0;
+    char t[1100];
+    snprintf(t, sizeof t, "%s/textures", dir);
+    if (!is_dir(t)) {
+        if (!quiet) fprintf(stderr, "[texture pack] %s has no textures/ folder; not used\n", dir);
+        return NULL;
+    }
+    return dir;
+}
+
 const char *res_file(const char *sub, const char *name)
 {
     static char ring[8][1200];

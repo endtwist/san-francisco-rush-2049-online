@@ -94,6 +94,13 @@ public final class RHLERenderer {
         set { textures.setResources(newValue); models.setResources(newValue) }
     }
 
+    /// Optional texture pack: a folder with the same textures/ layout, searched
+    /// before the resources folder (RHLETextureCache). nil = none.
+    public var texturePack: URL? {
+        get { textures.texturePack }
+        set { textures.setTexturePack(newValue) }
+    }
+
     public init?(device: MTLDevice? = nil, colorFormat: MTLPixelFormat = .rgba8Unorm, depthFormat: MTLPixelFormat = .depth32Float,
                  sampleCount: Int = 1, resources: URL? = nil, precompile: Bool = true) {
         guard let dev = device ?? MTLCreateSystemDefaultDevice(), let q = dev.makeCommandQueue() else { return nil }
