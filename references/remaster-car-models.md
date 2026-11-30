@@ -48,10 +48,11 @@ colour (the car material is unlit).
 For each Dreamcast car (`CarPaint`):
 
 1. Design, per texture. The liveries are grouped by the art of each texture (`design_family`): a recolour keeps the art's edges
-   where they are, so two liveries are of one design when their edge maps overlap by 60% (Jaccard) or more. Of the groups, the
-   one whose changing texels best agree with where the N64 paints its primary colour is used (`CarPaint._design`), the larger on
-   a tie. So paint jobs with new art (flames, checks, numbers) are used only where their art is the N64's: MAGNUM's rear panel
-   comes from its default livery (a plain panel with red fins, like the N64's) and not from the paint jobs' lavender light bar.
+   where they are, so two liveries are of one design when their edge maps overlap by 60% (Jaccard) or more. The default
+   livery's group is used (`CarPaint._design`): the N64's art follows the default livery (MAGNUM's rear panel with red fins is in
+   its default livery only; its paint jobs have a light bar there), and paint jobs with new art (flames, checks, numbers) are
+   left out per texture. When no paint job shares a texture's default art, nothing changes across the group and that texture's
+   paint comes from the N64 labels alone (step 4).
 2. Primary weight. Over that group each texel is fitted as `texel = a x livery paint colour + fixed` (`fit_paint`, least squares
    over the liveries). Texels that do not change across the group have `a = 0`. The fit keeps the Dreamcast's shading and its
    antialiased edges. Mean residual on CAR2: 0.007 of full scale.

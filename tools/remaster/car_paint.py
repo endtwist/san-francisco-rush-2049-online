@@ -351,7 +351,7 @@ class CarPaint:
                 n64_bright[cov] = np.array([palette_shade(i) for i in idx]) * n64_vertex
                 slot_n64[cov] = [palette_slot(i) for i in idx]
                 n64_rgb[cov] = body.palette[idx]
-            self.family[name], a, fixed, varying = self._design(liveries, name, slot_n64)
+            self.family[name], a, fixed, varying = self._design(liveries, name)
             ref = liveries[self.family[name][0]][name]
             rgb = ref[..., :3].reshape(-1, 3).astype(np.float64)
             region_of = regions(ref[..., :3]).reshape(-1)
@@ -439,19 +439,15 @@ class CarPaint:
                                (weights.reshape(t['h'], t['w'], 3) * 255 + 0.5).astype(np.uint8))
 
     @staticmethod
-    def _design(liveries, name, slot_n64):
-        """The design a texture is recoloured from: of the groups of liveries that share its art (design_family), the one whose
-        changing texels best agree with where the N64 paints its primary colour (covered texels), the larger group on a tie.
-        A group of one design in one colour changes nowhere; its paint comes from the N64 labels alone."""
-        covered = slot_n64 >= 0
-        best = None
-        for group in design_family(liveries, name):
-            stacks = np.stack([liveries[k][name][..., :3].reshape(-1, 3) for k in group]).astype(np.float64) / 255.0
-            a, fixed, varying, _ = fit_paint(stacks)
-            agree = float(((varying == (slot_n64 == SLOT_PRIMARY))[covered]).mean()) if covered.any() else 0.0
-            if best is None or agree > best[0] + 0.05:
-                best = (agree, group, a, fixed, varying)
-        return best[1:]
+    def _design(liveries, name):
+        """The design a texture is recoloured from: the default livery and the paint jobs that share its art (design_family).
+        The N64's art follows the default livery (MAGNUM's rear panel with red fins is in its default livery only; its paint jobs
+        have a light bar there). When no paint job shares it, nothing changes across the group and the paint comes from the N64
+        labels alone."""
+        group = next(g for g in design_family(liveries, name) if 'base' in g)
+        stacks = np.stack([liveries[k][name][..., :3].reshape(-1, 3) for k in group]).astype(np.float64) / 255.0
+        a, fixed, varying, _ = fit_paint(stacks)
+        return group, a, fixed, varying
 
     @staticmethod
     def _weight(t, source):
