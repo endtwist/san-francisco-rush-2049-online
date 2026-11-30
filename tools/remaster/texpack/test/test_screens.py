@@ -42,7 +42,7 @@ class Flipbooks(unittest.TestCase):
         books = {tuple(b['keys']): b['complete'] for b in screens.flipbooks(set(info), info)}
         self.assertEqual(books[('A', 'B', 'C')], True)
         self.assertEqual(books[('D', 'E', 'F')], False)     # a frame at 0x5800 was not seen
-        self.assertEqual(books[('G',)], False)              # one frame alone: its neighbours unknown
+        self.assertNotIn(('G',), books)                      # one key alone: no flipbook
 
     def test_whole_or_nothing(self):
         t = {'flipbooks': [{'keys': ['A', 'B'], 'stride': 1, 'complete': True},

@@ -100,7 +100,8 @@ def flipbooks(transient, info):
             stride = steps[0] if steps else 0
             complete = len(group) > 1 and stride > 0 and all(x % stride == 0 for x in steps) and \
                 (addrs[-1] - addrs[0]) // stride + 1 == len(group)
-            out.append({'keys': [k for _, k in group], 'stride': stride, 'complete': complete})
+            if len(group) > 1:   # one key alone that comes and goes (a blinking part) is no flipbook
+                out.append({'keys': [k for _, k in group], 'stride': stride, 'complete': complete})
             group = [m] if m is not None else []
     return out
 
