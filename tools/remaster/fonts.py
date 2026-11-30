@@ -183,7 +183,7 @@ def ink_box(alpha, glyph):
     return (cols, rows) if cols and rows else None
 
 
-def font_fit(n64_page_alpha, n64_glyphs, dc_alpha, dc_glyphs):
+def font_fit(n64_page_alpha, n64_glyphs, dc_alpha, dc_glyphs, rescale=True):
     """(scale_x, scale_y, baseline offset) that take the Dreamcast glyphs to 2x the N64 ones: the scales are 1 unless the
     median ink width (height) of the reference glyphs differs from 2x the N64's by more than SIZE_TOLERANCE (MENULG's
     capitals are 18 texels tall where 2x the N64's are 22); the offset (rows, after scaling about the box top) is the
@@ -200,7 +200,7 @@ def font_fit(n64_page_alpha, n64_glyphs, dc_alpha, dc_glyphs):
 
     def ratio(axis):
         r = float(np.median([SCALE * (n[axis][1] - n[axis][0]) / (d[axis][1] - d[axis][0]) for n, d in pairs]))
-        return r if abs(r - 1) > SIZE_TOLERANCE else 1.0
+        return r if rescale and abs(r - 1) > SIZE_TOLERANCE else 1.0
     sx, sy = ratio(0), ratio(1)
     dy = int(np.round(np.median([SCALE * n[1][1] - d[1][1] * sy for n, d in pairs])))
     return sx, sy, dy
@@ -263,14 +263,14 @@ def kept_gutters(glyphs, code, ink_width, ink_height):
     return gl, gr, gt, gb
 
 
-def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs):
+def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs, rescale=True):
     """The 2x replacement of each page (list of (h*2, w*2) coverage arrays) and per-glyph notes.
 
     Each Dreamcast glyph's ink is placed in the N64 glyph's 2x box: horizontally centred on the N64 glyph's ink,
     vertically by the font's baseline offset. Where that ink rectangle runs past the box inside its gutters (gutters()),
     it is resampled to fit (the Dreamcast boxes are not exactly 2x the N64 ones: a texel or two either way)."""
     page_alpha = [p.alpha for p in pages]
-    sx, sy, dy = font_fit(page_alpha, n64_glyphs, dc_alpha, dc_glyphs)
+    sx, sy, dy = font_fit(page_alpha, n64_glyphs, dc_alpha, dc_glyphs, rescale)
     out = [np.zeros((p.height * SCALE, p.width * SCALE)) for p in pages]
     notes = {'scale': [round(sx, 3), round(sy, 3)], 'baseline_offset': dy, 'missing': [], 'realigned': [], 'faint_trimmed': {}, 'fitted': {}}
     for code, (b, x0, y0, x1, y1) in sorted(n64_glyphs.items()):
@@ -292,8 +292,9 @@ def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs):
             top = int(np.round(rows[0] * sy)) + dy
             # the solid ink's top and bottom (faint edges aside) against 2x the N64's
             n_solid, d_solid = ink_extent(n64_box, 1), ink_extent(g, 1)
-            if n_solid and d_solid and max(abs(int(np.round(d_solid[0] * sy)) + dy - SCALE * n_solid[0]),
-                                           abs(int(np.round(d_solid[1] * sy)) + dy - SCALE * n_solid[1])) > SHAPE_TOLERANCE:
+            # (unscaled glyphs of another size are judged by their bottom only: their tops differ by the size)
+            off_top = abs(int(np.round(d_solid[0] * sy)) + dy - SCALE * n_solid[0]) if n_solid and d_solid and rescale else 0
+            if n_solid and d_solid and max(off_top, abs(int(np.round(d_solid[1] * sy)) + dy - SCALE * n_solid[1])) > SHAPE_TOLERANCE:
                 # placed differently (MENULG's and MENUMD's colons sit low): the Dreamcast glyph realigned, its solid ink
                 # centred vertically on 2x the N64 glyph's solid ink (horizontally it is centred on the N64 ink below)
                 solid_top = (d_solid[0] - rows[0]) * sy
@@ -361,6 +362,8 @@ def main():
     ap.add_argument('--dc', required=True, help='Dreamcast GD-ROM folder (.gdi + tracks) or a folder of such folders')
     ap.add_argument('--out', required=True, help='the pack folder (writes textures/<KEY>.png and fonts.json)')
     ap.add_argument('--review', help='folder for review sheets (N64 page above its replacement)')
+    ap.add_argument('--no-rescale', action='store_true',
+                    help='comparison builds: the Dreamcast glyphs at their own size (MENULG not stretched to the N64 height)')
     args = ap.parse_args()
     files = DreamcastFontFiles(args.dc)
     tex_dir = os.path.join(args.out, 'textures')
@@ -376,7 +379,7 @@ def main():
         dc_alpha, dc_glyphs = dc
         pages = n64_pages(font_res)
         n64_glyphs = glyph_records(open(os.path.join(RES, metrics_res + '.bin'), 'rb').read())
-        covs, notes = repack(dc_stem, pages, n64_glyphs, dc_alpha, dc_glyphs)
+        covs, notes = repack(dc_stem, pages, n64_glyphs, dc_alpha, dc_glyphs, rescale=not args.no_rescale)
         keys = []
         for page, cov in zip(pages, covs):
             Image.fromarray(page_rgba(page, cov), 'RGBA').save(os.path.join(tex_dir, page.key + '.png'))
