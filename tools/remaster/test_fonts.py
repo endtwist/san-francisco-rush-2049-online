@@ -71,11 +71,17 @@ class Repack(unittest.TestCase):
             sheet, boxes = stand_in_dreamcast_font(pages, glyphs)
             covs, notes = fonts.repack(slot[0], pages, glyphs, sheet, boxes)
             self.assertTrue(notes['same_height'], slot)
-            self.assertEqual(notes['baseline_offset'], 0, slot)
+            # one offset for the whole font: 0, or raised to clear the bottom gutters
+            shift = -notes['baseline_offset']
+            self.assertTrue(0 <= shift <= fonts.SHAPE_TOLERANCE, slot)
             self.assertEqual(notes['missing'], [])
             self.assertEqual(notes['realigned'], [])
             for code, (b, x0, y0, x1, y1) in glyphs.items():
                 want = np.kron(pages[b].alpha[y0:y1 + 1, x0:x1 + 1], np.ones((2, 2)))
+                if shift:
+                    if want[:shift].any():
+                        continue                 # ink at the box top: resampled to keep the shared baseline
+                    want = np.concatenate([want[shift:], np.zeros((shift, want.shape[1]))])
                 got = covs[b][2 * y0:2 * y1 + 2, 2 * x0:2 * x1 + 2]
                 h, w = got.shape
                 cols, rows = fonts.ink_extent(want, 0, fonts.COVERED), fonts.ink_extent(want, 1, fonts.COVERED)
@@ -123,19 +129,31 @@ class Repack(unittest.TestCase):
         self.assertEqual(fonts.gutters(glyphs, 68), (0, 0, 1, 0))
 
     def test_wider_ink_is_fitted_inside_the_gutters(self):
-        pages = [fonts.Page('T', 8, 4, fonts.TEX_TYPE_I, 0, np.full((4, 8), 15, np.uint8))]
-        glyphs = {65: (0, 0, 0, 3, 3), 66: (0, 4, 0, 7, 3)}
-        sheet = np.zeros((16, 32))
-        sheet[0:8, 0:8] = 1.0          # A: exactly 2x the box, one gutter to fit -> 7 texels wide
-        sheet[0:8, 10:19] = 1.0        # B: one texel wider than 2x
-        boxes = {65: (0, 0, 0, 7, 7), 66: (0, 10, 0, 18, 7)}
+        pages = [fonts.Page('T', 12, 4, fonts.TEX_TYPE_I, 0, np.full((4, 12), 15, np.uint8))]
+        glyphs = {65: (0, 0, 0, 5, 3), 66: (0, 6, 0, 11, 3)}
+        sheet = np.zeros((16, 40))
+        sheet[0:8, 0:12] = 1.0         # A: exactly 2x the box, one gutter to fit -> 11 texels wide
+        sheet[0:8, 14:27] = 1.0        # B: one texel wider than 2x
+        boxes = {65: (0, 0, 0, 11, 7), 66: (0, 14, 0, 26, 7)}
         covs, notes = fonts.repack('T', pages, glyphs, sheet, boxes)
         page = covs[0]
-        self.assertEqual(page[:, 7].max(), 0)      # A's right gutter
-        self.assertEqual(page[:, 8].max(), 0)      # B's left gutter
-        self.assertGreater(page[:, :7].min(), 0.9)
-        self.assertGreater(page[:, 9:].min(), 0.9)
+        self.assertEqual(page[:, 11].max(), 0)     # A's right gutter
+        self.assertEqual(page[:, 12].max(), 0)     # B's left gutter
+        self.assertGreater(page[:, :11].min(), 0.9)
+        self.assertGreater(page[:, 13:].min(), 0.9)
         self.assertEqual(notes['fitted'], {65: 1, 66: 2})
+
+    def test_narrow_ink_keeps_its_width(self):
+        """An 'I' as wide as its 2x box loses its side gutters instead of being resampled narrower."""
+        pages = [fonts.Page('T', 6, 4, fonts.TEX_TYPE_I, 0, np.full((4, 6), 15, np.uint8))]
+        glyphs = {73: (0, 0, 0, 1, 3), 66: (0, 2, 0, 5, 3)}
+        sheet = np.zeros((16, 40))
+        sheet[0:8, 0:4] = 1.0
+        sheet[0:8, 10:18] = 1.0
+        boxes = {73: (0, 0, 0, 3, 7), 66: (0, 10, 0, 17, 7)}
+        covs, notes = fonts.repack('T', pages, glyphs, sheet, boxes)
+        self.assertNotIn(73, notes['fitted'])
+        self.assertGreater(covs[0][:, 0:4].min(), 0.9)
 
 
 class Texels(unittest.TestCase):
@@ -145,7 +163,9 @@ class Texels(unittest.TestCase):
         cov = np.array([[0.0, 1.0]])
         self.assertEqual(fonts.page_rgba(i4, cov)[0, 1].tolist(), [221] * 4)          # 13/15 of 255
         self.assertEqual(fonts.page_rgba(ia, cov)[0, 1].tolist(), [221, 221, 221, 255])
-        self.assertEqual(fonts.page_rgba(i4, cov)[0, 0].tolist(), [0] * 4)
+        # an empty texel takes the ink's grey (alpha 0), so filtering never pulls the edge toward black
+        self.assertEqual(fonts.page_rgba(i4, cov)[0, 0].tolist(), [221, 221, 221, 0])
+        self.assertEqual(fonts.page_rgba(ia, cov)[0, 0].tolist(), [221, 221, 221, 0])
 
 
 if __name__ == '__main__':

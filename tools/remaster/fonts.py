@@ -56,10 +56,12 @@ SLOTS = [
 SCALE = 2
 ALPHA_SCALE = 13 / 15
 GUTTER = 1           # empty 2x texels on each side of every glyph box (repack)
+NARROW = 8           # 2x texels: ink this narrow (I, 1, !, :) loses its side gutters rather than be resampled narrower
 MAX_SQUEEZE = 0.25   # the most (a fraction) a glyph's ink is resampled narrower (shorter) to keep its gutters
 SIZE_TOLERANCE = 0.10  # a font whose glyphs are more than this far from 2x the N64's height is of another height
 SHAPE_TOLERANCE = 3    # 2x texels a glyph's ink top or bottom may sit from 2x the N64's before it is realigned on the N64's
 INK = 0.25           # coverage that counts as ink when measuring a font's size and baseline
+SOLID = 0.99         # coverage of a texel whose grey is the ink's (page_rgba)
 COVERED = 1 / 32     # coverage that counts when cutting out, centring and checking a glyph (its faint edges too)
 KEY_MAGIC = b'R2049TEX1'
 TEX_TYPE_I, TEX_TYPE_IA = 4, 3
@@ -253,11 +255,32 @@ def kept_gutters(glyphs, code, ink_width, ink_height):
     _, x0, y0, x1, y1 = glyphs[code]
     bw, bh = (x1 - x0 + 1) * SCALE, (y1 - y0 + 1) * SCALE
     gl, gr, gt, gb = gutters(glyphs, code)
-    if ink_width - (bw - gl - gr) > MAX_SQUEEZE * ink_width:
+    if ink_width - (bw - gl - gr) > MAX_SQUEEZE * ink_width or (ink_width <= NARROW and ink_width > bw - gl - gr):
         gl = gr = 0
     if ink_height - (bh - gt - gb) > MAX_SQUEEZE * ink_height:
         gt = gb = 0
     return gl, gr, gt, gb
+
+
+def baseline_raise(n64_glyphs, dc_alpha, dc_glyphs, dy):
+    """2x texels the shared baseline goes up from the N64's so that every reference glyph's ink (faint edges included)
+    stays clear of its box's bottom gutter (kept_gutters); at most SHAPE_TOLERANCE."""
+    need = 0
+    for code in REFERENCE_CODES:
+        if code not in n64_glyphs or code not in dc_glyphs:
+            continue
+        _, dx0, dy0, dx1, dy1 = dc_glyphs[code]
+        g = dc_alpha[dy0:dy1 + 1, dx0:dx1 + 1]
+        cols, rows = ink_extent(g, 0, COVERED), ink_extent(g, 1, COVERED)
+        solid_cols, solid_rows = ink_extent(g, 0), ink_extent(g, 1)
+        if not (cols and rows and solid_cols and solid_rows):
+            continue
+        _, x0, y0, x1, y1 = n64_glyphs[code]
+        bh = (y1 - y0 + 1) * SCALE
+        _, _, gt, gb = kept_gutters(n64_glyphs, code, solid_cols[1] - solid_cols[0], solid_rows[1] - solid_rows[0])
+        if rows[1] - rows[0] <= bh - gt - gb:
+            need = max(need, rows[1] + dy - (bh - gb))
+    return min(need, SHAPE_TOLERANCE)
 
 
 def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs):
@@ -267,9 +290,13 @@ def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs):
     vertically by the font's baseline offset. Where that ink rectangle runs past the box inside its gutters (gutters()),
     it is resampled to fit (the Dreamcast boxes are not exactly 2x the N64 ones: a texel or two either way)."""
     page_alpha = [p.alpha for p in pages]
-    same_height, dy = font_fit(page_alpha, n64_glyphs, dc_alpha, dc_glyphs)
+    same_height, n64_dy = font_fit(page_alpha, n64_glyphs, dc_alpha, dc_glyphs)
+    # one vertical offset for every glyph, so all letters share one baseline: the N64 baseline, raised as far as the
+    # flat-bottomed glyphs need to clear their bottom gutters (a glyph slid on its own would sit off the line)
+    dy = n64_dy - baseline_raise(n64_glyphs, dc_alpha, dc_glyphs, n64_dy)
     out = [np.zeros((p.height * SCALE, p.width * SCALE)) for p in pages]
-    notes = {'same_height': same_height, 'baseline_offset': dy, 'missing': [], 'realigned': [], 'faint_trimmed': {}, 'fitted': {}}
+    notes = {'same_height': same_height, 'baseline_offset': dy, 'missing': [], 'realigned': [], 'faint_trimmed': {}, 'fitted': {},
+             'slid': []}
     for code, (b, x0, y0, x1, y1) in sorted(n64_glyphs.items()):
         if b >= len(pages):
             continue
@@ -294,7 +321,7 @@ def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs):
                 # centred vertically on 2x the N64 glyph's solid ink (horizontally it is centred on the N64 ink below)
                 solid_top = d_solid[0] - rows[0]
                 solid_height = d_solid[1] - d_solid[0]
-                top = int(np.floor(SCALE * (n_solid[0] + n_solid[1]) / 2 - solid_height / 2 - solid_top + 0.5))
+                top = int(np.floor(SCALE * (n_solid[0] + n_solid[1]) / 2 - solid_height / 2 - solid_top + 0.5)) + dy - n64_dy
                 notes['realigned'].append(code)
         if ink is None:
             # no Dreamcast glyph (or an empty one): the N64 glyph, enlarged
@@ -318,8 +345,14 @@ def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs):
             w, h = ink.shape[1], ink.shape[0]
             # the ink rectangle, slid inside [gl, bw - gr) when it fits, else trimmed to it (and the ink resampled)
             left = min(max(left, gl), bw - gr - w) if w <= bw - gl - gr else gl
-            top = min(max(top, gt), bh - gb - h) if h <= bh - gt - gb else gt
-            right, bottom = min(left + w, bw - gr), min(top + h, bh - gb)
+            # vertically the ink keeps the shared baseline: ink that runs into the top gutter is resampled shorter from
+            # the top down; only ink that runs past the bottom gutter is slid up (off the baseline: descenders, marks)
+            bottom = top + h
+            if bottom > bh - gb:
+                bottom = bh - gb
+                notes['slid'].append(code)
+            top = max(min(bottom - h, bottom - 1), gt) if bottom - h >= gt else gt
+            right = min(left + w, bw - gr)
             if (right - left, bottom - top) != (w, h):
                 notes['fitted'][code] = max(w - (right - left), h - (bottom - top))
                 ink = resampled(ink, right - left, bottom - top)
@@ -329,14 +362,27 @@ def repack(stem, pages, n64_glyphs, dc_alpha, dc_glyphs):
 
 
 def page_rgba(page, coverage):
-    """The replacement texels as the renderer takes them (RGBA8, like the decode of the page's format):
-    I4: r = g = b = a = intensity; IA8: grey and alpha, the grey following the coverage as the N64 fonts' do."""
+    """The replacement texels as the renderer takes them (RGBA8, straight alpha): alpha the coverage (I4: scaled to the
+    N64's top level, like its intensity), and every texel's grey the ink's, taken from the nearest solid ink texel
+    (bleed_grey). The N64 pages carry grey = coverage, which at 2x, bilinearly filtered, pulls a glyph's edges toward
+    black: a dark stripe beside a narrow glyph (an 'I')."""
     a = np.clip(coverage * ALPHA_SCALE, 0, 1)
-    v = np.round(a * 255).astype(np.uint8)
+    v = bleed_grey(np.round(a * 255).astype(np.uint8), coverage)
     if page.tex_type == TEX_TYPE_I:
-        return np.stack([v, v, v, v], -1)
+        return np.stack([v, v, v, np.round(a * 255).astype(np.uint8)], -1)
     alpha = np.round(np.clip(coverage, 0, 1) * 255).astype(np.uint8)
     return np.stack([v, v, v, alpha], -1)
+
+
+def bleed_grey(grey, coverage):
+    """grey with every texel below full coverage given the grey of the nearest fully covered texel (alpha unchanged), so
+    filtering across a glyph edge or a gutter mixes ink with ink, never with black."""
+    from scipy import ndimage
+    solid = coverage >= SOLID
+    if not solid.any():
+        return grey
+    _, (iy, ix) = ndimage.distance_transform_edt(~solid, return_indices=True)
+    return grey[iy, ix]
 
 
 def review_sheet(path, rows):
