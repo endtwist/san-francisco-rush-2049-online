@@ -1,17 +1,18 @@
 // tools/render/rhle_render — offscreen Metal render of a packed frame
 // (rdl_dump --pack -> FRAMEDIR/frame.rdlf) through Rush2049-Mac/Sources/RenderHLE.
 //
-//   rhle_render FRAMEDIR OUT.png [--size 640x480] [--resources DIR] [--upto N] [--hide OBJNAME]...
+//   rhle_render FRAMEDIR OUT.png [--size 640x480] [--resources DIR] [--pack DIR] [--upto N] [--hide OBJNAME]...
 //               [--aspect 16:9] [--uber] [--no-models] [--frames N] [--stats-json F]
 import Foundation
 
 let args = CommandLine.arguments
 guard args.count >= 3 else {
-    print("usage: rhle_render FRAMEDIR OUT.png [--size WxH] [--resources DIR] [--upto N] [--hide OBJ]... [--aspect W:H] [--uber] [--no-models] [--frames N] [--stats-json F]")
+    print("usage: rhle_render FRAMEDIR OUT.png [--size WxH] [--resources DIR] [--pack DIR] [--upto N] [--hide OBJ]... [--aspect W:H] [--uber] [--no-models] [--frames N] [--stats-json F]")
     exit(2)
 }
 var w = 640, h = 480
 var resources: URL? = nil
+var texturePack: URL? = nil
 var upto: Int? = nil
 var hide = Set<String>()
 var aspect: Float = 4.0 / 3.0
@@ -26,6 +27,7 @@ while i < args.count {
         if p.count == 2 { w = p[0]; h = p[1] }
         i += 1
     case "--resources": resources = URL(fileURLWithPath: args[i + 1]); i += 1
+    case "--pack": texturePack = URL(fileURLWithPath: args[i + 1]); i += 1
     case "--upto": upto = Int(args[i + 1]); i += 1
     case "--hide": hide.insert(args[i + 1]); i += 1
     case "--frames": frames = Int(args[i + 1]) ?? 1; i += 1
@@ -46,6 +48,7 @@ do {
     let loadMs = Date().timeIntervalSince(tl) * 1000
     let ti = Date()
     guard let r = RHLERenderer(resources: resources) else { print("no Metal device"); exit(1) }
+    r.texturePack = texturePack
     let initMs = Date().timeIntervalSince(ti) * 1000
     r.config.hiddenObjects = hide
     r.config.aspect = aspect

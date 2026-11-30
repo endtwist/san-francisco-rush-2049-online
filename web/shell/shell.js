@@ -7,6 +7,9 @@
 // ?RUSH_FIXEDSTEP=1 runs one field per display frame, ?RUSH_WINDOW_SIZE=1500x940 sets the drawing size,
 // ?RUSH_BOOT_SCRIPT_LINES=300 1000 0 0 6 presses START at field 300 (a pad script, lines separated by ';'). No query: the game's own
 // power-on boot.
+// Texture pack (optional, off until the user picks one): "Choose folder…" under the canvas takes a folder written by
+// tools/remaster/build_pack.sh (its textures/*.png and textures/aliases.json), keeps it in IndexedDB and reloads; every instance
+// then gets it at /pack with RUSH_PACK=/pack (Rush2049-Win/src/hle_tex.c). ?RUSH_PACK=0 runs without it.
 // ?RUSH_ONLINE_LOBBY=http://localhost:8787 plays online: the page loads online-page.js (web/online/src/browser/online-page.ts), which
 // runs the ONLINE screens on that lobby in one instance and each match in a second one (window.RushApp below).
 'use strict';
@@ -19,6 +22,74 @@
   for (const [k, v] of query) if (/^RUSH_[A-Z0-9_]+$/.test(k)) settings[k] = v;
 
   function status(text) { statusLine.textContent = text; }
+
+  // ---- the texture pack: files kept in their own IndexedDB database, written into each instance's file system before main()
+  const PACK_DB = 'rush2049-texture-pack', PACK_STORE = 'files';
+  function packDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(PACK_DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(PACK_STORE);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  function packTransaction(mode, work) {
+    return packDb().then((db) => new Promise((resolve, reject) => {
+      const tx = db.transaction(PACK_STORE, mode);
+      work(tx.objectStore(PACK_STORE));
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    }));
+  }
+  // {name: Uint8Array} of the stored pack (names relative to its textures/ folder), or null
+  function loadTexturePack() {
+    if (settings.RUSH_PACK === '0' || !window.indexedDB) return Promise.resolve(null);
+    return packDb().then((db) => new Promise((resolve) => {
+      const files = {};
+      const cursor = db.transaction(PACK_STORE, 'readonly').objectStore(PACK_STORE).openCursor();
+      cursor.onsuccess = () => {
+        const c = cursor.result;
+        if (c) { files[c.key] = new Uint8Array(c.value); c.continue(); return; }
+        db.close();
+        resolve(Object.keys(files).length ? files : null);
+      };
+      cursor.onerror = () => { db.close(); resolve(null); };
+    })).catch(() => null);
+  }
+  function storeTexturePack(fileList) {
+    // keep <anything>/textures/<KEY>.png and <anything>/textures/aliases.json
+    const picked = [];
+    for (const f of fileList) {
+      const m = /(?:^|\/)textures\/([^/]+\.(?:png|json))$/i.exec(f.webkitRelativePath || f.name);
+      if (m) picked.push([m[1], f]);
+    }
+    if (!picked.length) return Promise.reject(new Error('no textures/ folder with PNG files in it'));
+    return Promise.all(picked.map(([name, f]) => f.arrayBuffer().then((b) => [name, b]))).then((entries) =>
+      packTransaction('readwrite', (store) => { store.clear(); for (const [name, b] of entries) store.put(b, name); }));
+  }
+  function removeTexturePack() { return packTransaction('readwrite', (store) => store.clear()); }
+  let texturePack = null;
+  function texturePackControls() {
+    const state = document.getElementById('texture-pack-state');
+    const choose = document.getElementById('texture-pack-choose');
+    const remove = document.getElementById('texture-pack-remove');
+    const input = document.getElementById('texture-pack-input');
+    if (!state) return;
+    const n = texturePack ? Object.keys(texturePack).filter((k) => k.endsWith('.png')).length : 0;
+    state.textContent = n ? 'Texture pack: ' + n + ' textures' : (settings.RUSH_PACK === '0' ? 'Texture pack: off' : 'Texture pack: none');
+    remove.hidden = !n;
+    choose.onclick = () => input.click();
+    input.onchange = () => storeTexturePack(input.files).then(() => location.reload(),
+      (e) => { state.textContent = 'Texture pack: ' + e.message; });
+    remove.onclick = () => removeTexturePack().then(() => location.reload());
+  }
+  function installTexturePack(m) {
+    if (!texturePack) return;
+    m.FS.mkdir('/pack');
+    m.FS.mkdir('/pack/textures');
+    for (const name in texturePack) m.FS.writeFile('/pack/textures/' + name, texturePack[name]);
+    m.ENV.RUSH_PACK = '/pack';
+  }
 
   // RUSH_WINDOW_SIZE=WxH: the drawing size (default 640x480; the Mac app's window size makes captures comparable pixel for pixel)
   const size = /^(\d+)x(\d+)$/.exec(settings.RUSH_WINDOW_SIZE || '');
@@ -142,6 +213,7 @@
             m.FS.writeFile('/boot_script.txt', env.RUSH_BOOT_SCRIPT_LINES.split(';').join('\n') + '\n');
             m.ENV.RUSH_BOOT_SCRIPT = '/boot_script.txt';
           }
+          installTexturePack(m);   // view only: the same game on every peer with or without it
           m.FS.mkdir('/shots');
           m.FS.mkdir('/pak');
           if (opts.pak !== false) {
@@ -190,40 +262,48 @@
   window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump,
                      audioContextStart, pakSaver, audio };
 
-  if (settings.RUSH_ROLLBACK_TEST === '1') {   // the rollback test of the browser app (web/test/rollback_browser.mjs)
-    import('./online-page.js').then((page) => page.startRollbackTest(window.RushApp)).catch((e) => {
-      status('rollback test failed: ' + e);
-      console.error(e);
-    });
-    return;
-  }
-  if (settings.RUSH_ONLINE_LOBBY) {
-    import('./online-page.js').then((page) => page.startOnlinePage(window.RushApp)).catch((e) => {
-      status('online page failed: ' + e);
-      console.error(e);
-    });
-    return;
-  }
+  loadTexturePack().then((files) => {
+    texturePack = files;
+    texturePackControls();
+    start();
+  });
 
-  // ---- single player: one instance, one web_frame per display refresh
-  createInstance({ canvas: firstCanvas }).then((module) => {
-    status('running');
-    firstCanvas.focus();
-    window.rushReady = true;
-    window.rushModule = module;
-    audioAttach(module);
-    audioContextStart();
-    const savePak = pakSaver(module);
-    let frames = 0;
-    function frame() {
-      pollGamepad(module);
-      module._web_frame();
-      audioPump(module);
-      savePak();
-      frames++;
-      if (frames % 30 === 0) status('field ' + module._web_field() + (audio.ctx || audio.capture ? '' : '  (press a key or click for sound)'));
-      requestAnimationFrame(frame);
+  function start() {
+    if (settings.RUSH_ROLLBACK_TEST === '1') {   // the rollback test of the browser app (web/test/rollback_browser.mjs)
+      import('./online-page.js').then((page) => page.startRollbackTest(window.RushApp)).catch((e) => {
+        status('rollback test failed: ' + e);
+        console.error(e);
+      });
+      return;
     }
-    requestAnimationFrame(frame);
-  }).catch((e) => { status('failed: ' + e); console.error(e); });
+    if (settings.RUSH_ONLINE_LOBBY) {
+      import('./online-page.js').then((page) => page.startOnlinePage(window.RushApp)).catch((e) => {
+        status('online page failed: ' + e);
+        console.error(e);
+      });
+      return;
+    }
+
+    // ---- single player: one instance, one web_frame per display refresh
+    createInstance({ canvas: firstCanvas }).then((module) => {
+      status('running');
+      firstCanvas.focus();
+      window.rushReady = true;
+      window.rushModule = module;
+      audioAttach(module);
+      audioContextStart();
+      const savePak = pakSaver(module);
+      let frames = 0;
+      function frame() {
+        pollGamepad(module);
+        module._web_frame();
+        audioPump(module);
+        savePak();
+        frames++;
+        if (frames % 30 === 0) status('field ' + module._web_field() + (audio.ctx || audio.capture ? '' : '  (press a key or click for sound)'));
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }).catch((e) => { status('failed: ' + e); console.error(e); });
+  }
 })();

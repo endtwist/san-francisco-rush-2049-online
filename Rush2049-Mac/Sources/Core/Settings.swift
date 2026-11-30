@@ -30,4 +30,20 @@ enum AppSettings {
     /// Controller Pak. Boot path only. RUSH_UNLOCK_ALL=1, or the user default UnlockAll.
     static var unlockAll: Bool { flag(env: "RUSH_UNLOCK_ALL", key: "UnlockAll") }
 
+    /// "Texture pack" (NEW, NOT original art): a folder whose textures/<KEY>.png (and textures/aliases.json)
+    /// replace the game's textures before the resources folder's, e.g. the high-resolution pack that
+    /// tools/remaster/build_pack.sh builds from the user's own arcade / Dreamcast discs. View only.
+    /// RUSH_PACK=/path/to/pack (empty or 0 = off), or the user default Pack (a path).
+    static var pack: URL? {
+        let path = ProcessInfo.processInfo.environment["RUSH_PACK"] ?? UserDefaults.standard.string(forKey: "Pack") ?? ""
+        guard !path.isEmpty, path != "0" else { return nil }
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.appendingPathComponent("textures").path, isDirectory: &isDir), isDir.boolValue else {
+            FileHandle.standardError.write(Data("[texture pack] \(url.path) has no textures/ folder; not used\n".utf8))
+            return nil
+        }
+        return url
+    }
+
 }
