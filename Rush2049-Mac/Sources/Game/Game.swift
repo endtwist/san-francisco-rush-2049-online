@@ -94,6 +94,10 @@ class Game {
                 FileHandle.standardError.write(Data("[boot] option Online on (NEW, not original behaviour): MAIN MENU row 5 ONLINE opens the online screens (demo rooms)\n".utf8))
             }
         }
+        if env["RUSH_RECORDS_DEMO"] == "1" {   // NEW, development: made-up online boards in the records screens
+            gcb_records_use_demo()
+            FileHandle.standardError.write(Data("[boot] RUSH_RECORDS_DEMO=1 (NEW, development): the records screens show made-up online boards (R on a record page)\n".utf8))
+        }
         if AppSettings.unlockAll {      // NEW, not original behaviour
             gcb_set_unlock_all_option(1)
             FileHandle.standardError.write(Data("[boot] option Unlock all on (NEW, not original behaviour): every track, arena, car and car part available (the game's ALL CARS / ALL TRACKS / ALL PARTS); nothing of it is saved\n".utf8))

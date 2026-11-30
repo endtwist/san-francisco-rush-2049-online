@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "gcb_online.h"
+#include "gcb_records.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

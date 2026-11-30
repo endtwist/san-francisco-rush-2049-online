@@ -21,6 +21,8 @@ s32 pp_text_char_count(const u8 *string);
 void pp_text_ellipsize_to_width(u8 *dst, const u8 *src, s16 maxWidth);
 void hs_entry_draw(s32 p);    /* frontend/fe10_ptend.c: the high-score name entry of a player */
 void pp_ghost_save_draw(void);
+int records_online_postrace_active(void);   /* records_online.c (NEW) */
+void records_online_postrace_draw(void);
 
 #define COLOR(c) pp_text_color_set(c)
 #define DRAW(x, y, s) pp_text_draw((s16)(x), (s16)(y), s)
@@ -97,6 +99,11 @@ s32 pp_postrace_screen_draw(Blit *blit)
         break;
     case 5: {
         u32 w;
+
+        if (records_online_postrace_active()) {   /* NEW: a run of the online boards (records_online.c) */
+            records_online_postrace_draw();
+            break;
+        }
         s32 y = 0x4C;
         s32 r;
         const u8 *title;
