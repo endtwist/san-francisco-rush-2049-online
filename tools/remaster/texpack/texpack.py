@@ -184,6 +184,8 @@ def selections(work, venues, origins=('arcade', 'dc')):
             res = same_car_only(res)
         sel = {}
         for k in sorted(res):
+            if venue in CARS:   # the paint must be the N64 car's: drop candidates of another colour
+                res[k] = [c for c in res[k] if accepted(c) and c['cc'] >= CAR_MIN_CC and same_paint(work, k, c)]
             c = choose(k, res[k], origins)
             if c is None:
                 sel[k] = (None, 'unmatched')
@@ -219,6 +221,23 @@ def same_car_only(res):
     for fam, n in votes.most_common():
         best.setdefault(fam.split('/')[0], fam)
     return {k: [c for c in cands if car_family(c['source']) in best.values()] for k, cands in res.items()}
+
+
+CAR_PAINT_TOLERANCE = 10   # mean colour difference per channel (0-255)
+CAR_MIN_CC = 0.93          # cars: small, simple shapes correlate easily, so a stricter correlation
+
+
+def same_paint(work, key, c):
+    """Whether the replacement has the N64 texture's mean colour (each channel within CAR_PAINT_TOLERANCE over the opaque
+    texels): the Dreamcast and arcade cars come in other paints (a silver N64 car matched a blue Dreamcast side panel)."""
+    n64 = load_rgba(os.path.join(N64_TEXTURES, key + '.png')).astype(np.float32)
+    r = replacement_image(work, key, c)
+    r = np.asarray(Image.fromarray(r, 'RGBA').resize((n64.shape[1], n64.shape[0]), Image.BOX)).astype(np.float32)
+    m = n64[..., 3] > 127
+    if m.sum() < 4:
+        m = np.ones_like(m)
+    diff = np.abs(n64[..., :3][m].mean(0) - r[..., :3][m].mean(0))
+    return float(diff.max()) <= CAR_PAINT_TOLERANCE
 
 
 def n64_flat(key, cache={}):
