@@ -31,6 +31,16 @@ unsigned char *read_file(const char *path, size_t *len)
     return b;
 }
 
+#ifdef __EMSCRIPTEN__
+/* a file that opens for reading */
+static int is_file(const char *p)
+{
+    FILE *f = fopen(p, "rb");
+    if (f) fclose(f);
+    return f != NULL;
+}
+#endif
+
 static int is_dir(const char *p)
 {
 #ifdef _WIN32
@@ -96,18 +106,10 @@ const char *res_dir(void)
     return dir;
 }
 
-const char *remaster_pack_dir(void)
+/* dir (normalized, no trailing '/') when it holds a pack (a textures/ or models/ folder), else NULL */
+static const char *pack_at(char *dir, size_t cap, const char *path, int quiet)
 {
-    static char dir[1024];
-    const char *e = getenv("RUSH_PACK");
-    int quiet = 0;
-#ifdef __EMSCRIPTEN__
-    /* the web page writes a chosen pack to /pack (web/shell/shell.js) and sets no variable for it: the environment lives in the
-     * instance's memory, which an online match hashes, so it must be the same on every peer, with or without a pack */
-    if (!e) { e = "/pack"; quiet = 1; }
-#endif
-    if (!e || !*e || strcmp(e, "0") == 0) return NULL;
-    snprintf(dir, sizeof dir, "%s", e);
+    snprintf(dir, cap, "%s", path);
     normalize(dir);
     size_t L = strlen(dir);
     while (L > 1 && dir[L - 1] == '/') dir[--L] = 0;
@@ -119,6 +121,24 @@ const char *remaster_pack_dir(void)
         return NULL;
     }
     return dir;
+}
+
+/* The remaster pack: RUSH_PACK=<dir> (0 or empty: none); on the web, a pack the page installed at /pack; else the pack the resources
+ * folder carries (<resources>/pack, the one this repository ships). */
+const char *remaster_pack_dir(void)
+{
+    static char dir[1024];
+    const char *e = getenv("RUSH_PACK");
+    if (e) return *e && strcmp(e, "0") != 0 ? pack_at(dir, sizeof dir, e, 0) : NULL;
+#ifdef __EMSCRIPTEN__
+    /* the web page writes a chosen pack to /pack (web/shell/shell.js) and sets no variable for it: the environment lives in the
+     * instance's memory, which an online match hashes, so it must be the same on every peer, with or without a pack */
+    if (is_file("/pack/off")) return NULL;   /* the page's RUSH_PACK=0: no pack, the shipped one neither */
+    if (pack_at(dir, sizeof dir, "/pack", 1)) return dir;
+#endif
+    char shipped[1100];
+    snprintf(shipped, sizeof shipped, "%s/pack", res_dir());
+    return pack_at(dir, sizeof dir, shipped, 1);
 }
 
 const char *res_file(const char *sub, const char *name)

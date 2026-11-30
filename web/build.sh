@@ -170,6 +170,24 @@ build_app() {
     --preload "$RES/data@/res/data" --preload "$RES/textures@/res/textures" --preload "$RES/ui@/res/ui" \
     --preload "$RES/models@/res/models" \
     --js-output="$OUT/rush2049.data.js" >/dev/null
+  # the remaster pack the repository ships (Rush2049-Mac/Resources/pack): its own bundle, mounted at /res/pack, where the host finds
+  # it when the page installed no pack of its own (Rush2049-Win/src/util.c remaster_pack_dir); pack.json tells the page it is there
+  local PACK_PRE=""
+  rm -f "$OUT/rush2049_pack.data" "$OUT/rush2049_pack.data.js" "$OUT/pack.json"
+  if [ -d "$RES/pack/textures" ] || [ -d "$RES/pack/models" ]; then
+    echo "[web] app: remaster pack bundle (Rush2049-Mac/Resources/pack) -> build/rush2049_pack.data"
+    python3 "$EMSDK/upstream/emscripten/tools/file_packager.py" "$OUT/rush2049_pack.data" --use-preload-cache --no-node \
+      --preload "$RES/pack@/res/pack" --js-output="$OUT/rush2049_pack.data.js" >/dev/null
+    PACK_PRE="--pre-js $OUT/rush2049_pack.data.js"
+    python3 - "$RES/pack" "$OUT/pack.json" <<'PY'
+import json, os, sys
+root, out = sys.argv[1], sys.argv[2]
+files = [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs]
+tex = sum(1 for f in files if f.endswith('.png') and os.sep + 'textures' + os.sep in f and os.sep + 'models' + os.sep not in f)
+glb = sum(1 for f in files if f.endswith('.glb'))
+json.dump({'bundled': True, 'textures': tex, 'models': glb, 'bytes': sum(os.path.getsize(f) for f in files)}, open(out, 'w'))
+PY
+  fi
   echo "[web] app: link -> build/rush2049.{js,wasm}"
   local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
   EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_set_high_quality,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending"
@@ -190,7 +208,7 @@ build_app() {
   $CC -o "$OUT/rush2049.js" $SIM_OBJS "$GCLIB" $HOST_OBJS "$ZB/libz.a" ${LINK_COMMON/-sUSE_ZLIB=1/} -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -lidbfs.js -sFORCE_FILESYSTEM=1 \
      -sENVIRONMENT=web -sMODULARIZE=1 -sEXPORT_NAME=createRush -sEXPORTED_FUNCTIONS="$EXPORTS" \
      -sEXPORTED_RUNTIME_METHODS=FS,ENV,IDBFS,UTF8ToString,HEAPF32,HEAPU8 \
-     --pre-js "$OUT/rush2049.data.js" --js-library "$WEB/src/match_library.js" --post-js "$WEB/src/match_exports.js" \
+     --pre-js "$OUT/rush2049.data.js" $PACK_PRE --js-library "$WEB/src/match_library.js" --post-js "$WEB/src/match_exports.js" \
      -Wl,-Map="$OUT/rush2049.map" 2>"$OUT/link_app.log" || { cat "$OUT/link_app.log"; exit 1; }
   python3 "$WEB/tools/host_statics.py" "$OUT/rush2049.map" "$OUT/rush2049.host_statics.json"
   cp "$WEB/shell/index.html" "$WEB/shell/shell.js" "$WEB/shell/audio-worklet.js" "$OUT/"

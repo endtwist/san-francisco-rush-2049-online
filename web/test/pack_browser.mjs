@@ -7,7 +7,7 @@
 // name; built from your own discs, it is not in the repository). --hq sets the page's high quality for both runs (?RUSH_HQ: view
 // only; with it the round wheel and the smoothed bodies are drawn in both). Two runs of the same solo race (web/online/src/browser/rollback-test-page.ts, no rollbacks, one tick per display
 // frame, the car on the drone pilot) in fresh browser profiles:
-//   plain  no pack;
+//   plain  no pack (?RUSH_PACK=0: not the build's own either);
 //   pack   the pack stored in the page's IndexedDB first, as the page's "Choose folder…" does (web/shell/shell.js).
 // Passes when both runs have the same state hashes at every hashed tick and the same audio, and the pack run draws different pixels
 // (the pack is in use). Reports the drawing time per frame of each run, and writes <out>/report.json and the last frame of each run.
@@ -38,6 +38,7 @@ async function run(name, withPack) {
   page.on('pageerror', (e) => log.push('PAGEERROR ' + e.message));
   const q = new URLSearchParams({ RUSH_ROLLBACK_TEST: '1', RUSH_ROLLBACK_TICKS: String(ticks), RUSH_AUDIO_CAPTURE: '1', RUSH_ROLLBACK_PLAYERS: '1' });
   if (args.hq === '1' || args.hq === '0') q.set('RUSH_HQ', args.hq);
+  if (!withPack) q.set('RUSH_PACK', '0');   // no pack at all, the build's own (Rush2049-Mac/Resources/pack) neither
   if (withPack) {
     await storePack(page, url, packFiles);   // the page's own store (web/test/pack_store.mjs), before the run
   }

@@ -134,15 +134,31 @@
     const parts = [];
     if (textures) parts.push(textures + ' textures');
     if (models) parts.push(models + ' models');
-    state.textContent = names.length ? 'Texture pack: ' + (parts.join(', ') || names.length + ' files')
-      : (settings.RUSH_PACK === '0' ? 'Texture pack: off' : 'Texture pack: none');
+    state.textContent = settings.RUSH_PACK === '0' ? 'Texture pack: off'
+      : names.length ? 'Texture pack: ' + (parts.join(', ') || names.length + ' files')
+      : bundledPack ? 'Texture pack: built in (' + bundledPack.textures + ' textures, ' + bundledPack.models + ' models)'
+      : 'Texture pack: none';
     remove.hidden = !names.length;
     choose.onclick = () => input.click();
     input.onchange = () => storeTexturePack(input.files).then(() => location.reload(),
       (e) => { state.textContent = 'Texture pack: ' + e.message; });
     remove.onclick = () => removeTexturePack().then(() => location.reload());
   }
+  // The pack this build carries (Rush2049-Mac/Resources/pack, bundled as rush2049_pack.data at /res/pack; build/pack.json says so):
+  // used when no pack was chosen. ?RUSH_PACK=0 turns both off, through the file system (/pack/off), never the environment of the
+  // match instance, which an online match hashes.
+  let bundledPack = null;
+  function loadBundledPack() {
+    return fetch('pack.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      .then((j) => { bundledPack = j && j.bundled ? j : null; });
+  }
+  function packOn() { return settings.RUSH_PACK !== '0' && !!(texturePack || bundledPack); }
   function installTexturePack(m) {
+    if (settings.RUSH_PACK === '0') {   /* no pack at all: Rush2049-Win/src/util.c remaster_pack_dir skips /res/pack too */
+      try { m.FS.mkdir('/pack'); } catch (e) { /* exists */ }
+      m.FS.writeFile('/pack/off', '');
+      return;
+    }
     if (!texturePack) return;
     const made = new Set();
     const folder = (path) => {
@@ -165,7 +181,7 @@
   // ---- High quality (view only: 4x MSAA, mip chains with trilinear + anisotropic filtering, longer view-side LOD and draw
   // distances; Rush2049-Win/src/hle.h). The choice is kept in this browser (localStorage) and handed to each instance through
   // web_set_high_quality, never through the environment, which an online match hashes: peers may choose differently.
-  // ?RUSH_HQ=1 / 0 overrides it for this page. Unset: on when a texture pack is loaded.
+  // ?RUSH_HQ=1 / 0 overrides it for this page. Unset: on when a texture pack is in use (a chosen one, or the built-in one).
   const HQ_KEY = 'rush2049-high-quality';
   const liveInstances = new Set();
   function highQualityChoice() {
@@ -180,7 +196,7 @@
     const box = document.getElementById('high-quality');
     if (!box) return;
     const choice = highQualityChoice();
-    box.checked = choice >= 0 ? choice === 1 : !!texturePack;
+    box.checked = choice >= 0 ? choice === 1 : packOn();
     box.onchange = () => {
       try { localStorage.setItem(HQ_KEY, box.checked ? '1' : '0'); } catch (e) { /* no storage: this page only */ }
       settings.RUSH_HQ = box.checked ? '1' : '0';
@@ -193,7 +209,7 @@
   // With high quality and no RUSH_WINDOW_SIZE the canvas follows the window's shape instead (widescreen: the renderer widens the 3D
   // and lays the race HUD out to the edges) at the display's pixel density (at most 2).
   const size = /^(\d+)x(\d+)$/.exec(settings.RUSH_WINDOW_SIZE || '');
-  function highQualityOn() { const c = highQualityChoice(); return c >= 0 ? c === 1 : !!texturePack; }
+  function highQualityOn() { const c = highQualityChoice(); return c >= 0 ? c === 1 : packOn(); }
   function sizeCanvas(canvas) {
     if (size) {
       canvas.width = Number(size[1]); canvas.height = Number(size[2]);
@@ -383,7 +399,7 @@
   window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump,
                      audioContextStart, pakSaver, audio };
 
-  Promise.all([loadTexturePack(), takeInvite()]).then(([files]) => {
+  Promise.all([loadTexturePack(), takeInvite(), loadBundledPack()]).then(([files]) => {
     texturePack = files;
     texturePackControls();
     highQualityControl();
