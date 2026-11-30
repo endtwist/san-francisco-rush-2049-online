@@ -172,7 +172,9 @@ struct HleLook {
     double boostHold;
     int frameNumber;
     int trace, timing;
-    GLuint queries[MAX_STAGES];
+    GLuint queries[2][MAX_STAGES];      /* GL_TIME_ELAPSED per stage, two frames' worth (WebGL hands a result over a frame later) */
+    const char *queryNames[2][MAX_STAGES];
+    int queryCount[2], queryFrame;
     int hasTimer;
 };
 
@@ -557,9 +559,12 @@ HleLook *hle_look_new(HleRenderer *r)
     L->trace = e && strcmp(e, "1") == 0;
     e = getenv("RUSH_LOOK_TIMES");
     L->timing = e && strcmp(e, "1") == 0;
-#ifndef __EMSCRIPTEN__
-    if (L->timing) { glGenQueries(MAX_STAGES, L->queries); L->hasTimer = 1; }
+#ifdef __EMSCRIPTEN__
+    if (L->timing && has_ext("EXT_disjoint_timer_query_webgl2")) L->hasTimer = 1;
+#else
+    if (L->timing) L->hasTimer = 1;
 #endif
+    if (L->hasTimer) { glGenQueries(MAX_STAGES, L->queries[0]); glGenQueries(MAX_STAGES, L->queries[1]); }
     return L;
 }
 
@@ -581,7 +586,7 @@ void hle_look_free(HleLook *L)
     if (L->ubo) glDeleteBuffers(1, &L->ubo);
     if (L->prevVbo) glDeleteBuffers(1, &L->prevVbo);
     if (L->emptyVao) glDeleteVertexArrays(1, &L->emptyVao);
-    if (L->hasTimer) glDeleteQueries(MAX_STAGES, L->queries);
+    if (L->hasTimer) { glDeleteQueries(MAX_STAGES, L->queries[0]); glDeleteQueries(MAX_STAGES, L->queries[1]); }
     free(L->scene); free(L->hidden); free(L->carCall); free(L->callMotion);
     free(L);
 }
@@ -847,40 +852,51 @@ static double now_ms(void)
     return (double)SDL_GetPerformanceCounter() * 1000.0 / (double)SDL_GetPerformanceFrequency();
 #endif
 }
-typedef struct { const char *name; double ms; } Stage;
-static Stage g_stages[MAX_STAGES];
-static int g_nstages;
+/* RUSH_LOOK_TIMES=1 (dev): each stage's GPU time from GL_TIME_ELAPSED queries (WebGL: EXT_disjoint_timer_query_webgl2), read a frame later;
+ * without the queries, the wall time between 1-pixel read-backs (a rough bound only) */
 static double g_stageStart;
-/* RUSH_LOOK_TIMES=1 (dev): each stage's GPU time (desktop: GL_TIME_ELAPSED; WebGL: the wall time to a 1-pixel read-back after it) */
+static double g_wallMs[MAX_STAGES];
 static void stage_begin(HleLook *L)
 {
-    if (!L->timing || g_nstages >= MAX_STAGES) return;
-    if (L->hasTimer) glBeginQuery(GL_TIME_ELAPSED, L->queries[g_nstages]);
+    int b = L->queryFrame & 1, k = L->queryCount[b];
+    if (!L->timing || k >= MAX_STAGES) return;
+    if (L->hasTimer) glBeginQuery(GL_TIME_ELAPSED, L->queries[b][k]);
     else { unsigned char px[4]; glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px); g_stageStart = now_ms(); }
 }
 static void stage_end(HleLook *L, const char *name)
 {
-    if (!L->timing || g_nstages >= MAX_STAGES) return;
-    if (L->hasTimer) { glEndQuery(GL_TIME_ELAPSED); g_stages[g_nstages].ms = -1; }
-    else { unsigned char px[4]; glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px); g_stages[g_nstages].ms = now_ms() - g_stageStart; }
-    g_stages[g_nstages++].name = name;
+    int b = L->queryFrame & 1, k = L->queryCount[b];
+    if (!L->timing || k >= MAX_STAGES) return;
+    if (L->hasTimer) glEndQuery(GL_TIME_ELAPSED);
+    else { unsigned char px[4]; glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px); g_wallMs[k] = now_ms() - g_stageStart; }
+    L->queryNames[b][k] = name;
+    L->queryCount[b] = k + 1;
 }
+/* every 30 frames: the previous frame's stages (their queries are done by now) */
 static void stages_report(HleLook *L)
 {
-    if (!L->timing || !g_nstages) return;
-    static int every;
-    if (++every % 30 == 0) {
-        fprintf(stderr, "[look] stage ms:");
-        for (int k = 0; k < g_nstages; k++) {
-            double ms = g_stages[k].ms;
-#ifndef __EMSCRIPTEN__
-            if (L->hasTimer) { uint64_t ns = 0; glGetQueryObjectui64v(L->queries[k], GL_QUERY_RESULT, &ns); ms = (double)ns / 1e6; }
+    if (!L->timing) return;
+    int b = L->queryFrame & 1, pb = b ^ 1;
+    if (L->queryFrame % 30 == 1 && L->queryCount[pb]) {
+        fprintf(stderr, "[look] stage ms%s:", L->hasTimer ? "" : " (wall, read-back)");
+        for (int k = 0; k < L->queryCount[pb]; k++) {
+            double ms = g_wallMs[k];
+            if (L->hasTimer) {
+#ifdef __EMSCRIPTEN__
+                GLuint ns = 0;
+                glGetQueryObjectuiv(L->queries[pb][k], GL_QUERY_RESULT, &ns);
+#else
+                uint64_t ns = 0;
+                glGetQueryObjectui64v(L->queries[pb][k], GL_QUERY_RESULT, &ns);
 #endif
-            fprintf(stderr, " %s %.3f", g_stages[k].name, ms);
+                ms = (double)ns / 1e6;
+            }
+            fprintf(stderr, " %s %.3f", L->queryNames[pb][k], ms);
         }
         fprintf(stderr, "\n");
     }
-    g_nstages = 0;
+    L->queryFrame++;
+    L->queryCount[L->queryFrame & 1] = 0;
 }
 
 static void bind_tex(int unit, GLenum kind, GLuint t) { glActiveTexture(GL_TEXTURE0 + (GLenum)unit); glBindTexture(kind, t); }
