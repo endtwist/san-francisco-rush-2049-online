@@ -177,6 +177,17 @@ static void ram_gate(u32 field)
         fclose(d);
     }
 }
+/* The memory image --dump-first / --dump-at write. Native build: the game's memory is the native state and gc_rdram only its
+ * residue (pages of it are not mapped, so writing it fails), so the image is the one --native-image composes (kernel_image.c). */
+static const u8 *dump_image(u32 field)
+{
+#ifdef GC_NATIVE
+    return native_image(field);
+#else
+    (void)field;
+    return gc_rdram;
+#endif
+}
 #ifdef GC_NATIVE
 #define g_native_img_on() (g_native_img)
 #define g_framedump_on() (g_framedump_file != NULL)
@@ -516,7 +527,7 @@ static int on_retrace(void *user, u32 field)
         /* the mirror (big-endian, as the emulator dumps) at the first retrace whose state has a
          * bit of STATE: the first race frame 0x200000 for the key-structure gate */
         FILE *d = fopen(g_dump_first, "wb");
-        if (!d || fwrite(gc_rdram, 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", g_dump_first); _exit(2); }
+        if (!d || fwrite(dump_image(field), 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", g_dump_first); _exit(2); }
         fclose(d);
         g_dumped = 1;
         out("DUMP %s field=%u state=0x%08X %s\n", g_name, field, st, g_dump_first);
@@ -529,7 +540,7 @@ static int on_retrace(void *user, u32 field)
         }
     if (g_dump_at_file && field == g_dump_at_field) {
         FILE *d = fopen(g_dump_at_file, "wb");
-        if (!d || fwrite(gc_rdram, 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", g_dump_at_file); _exit(2); }
+        if (!d || fwrite(dump_image(field), 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", g_dump_at_file); _exit(2); }
         fclose(d);
         out("DUMP %s field=%u state=0x%08X %s\n", g_name, field, st, g_dump_at_file);
     }
@@ -897,6 +908,7 @@ int main(int argc, char **argv)
 #ifdef GC_NATIVE
     gc_mem_ops = &run_peek_ops;   /* the runner's reads by address (scripts, RUN_WATCH, reports) read the native state by address
                                    * (n64_peek_u32 / n64_poke_u32); the game itself runs unattached */
+    if (g_dump_first || g_dump_at_file) g_native_img = 1;   /* the dumps are the composed image (dump_image) */
     if (g_native_img) kernel_image_init();   /* the image's shipped data sections: the loads from power-on on (kernel_image.c) */
 #endif
     sbs_start();
