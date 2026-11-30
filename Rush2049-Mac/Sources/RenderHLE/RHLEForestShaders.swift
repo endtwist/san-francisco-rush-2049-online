@@ -68,11 +68,11 @@ extension RHLEForest {
         float leaf = 0.80 + 0.11 * sin(a * 5.0 + s) + 0.07 * sin(a * 9.0 + s * 2.7) + 0.04 * sin(a * 17.0 + s * 5.1) - length(card);
         float2 c = float2(card.x, card.y + 0.18 * card.x * card.x);     // droops at its ends
         float b = atan2(c.y, c.x);
-        float spray = 0.78 + 0.10 * sin(b * 7.0 + s) + 0.08 * sin(b * 13.0 + s * 2.3) + 0.06 * sin(b * 23.0 + s * 4.1)
+        float spray = 0.80 + 0.06 * sin(b * 5.0 + s) + 0.09 * abs(sin(b * 15.0 + s * 2.3)) + 0.07 * abs(sin(b * 31.0 + s * 4.1)) - 0.08
                     - length(c * float2(0.9, 2.1));
         float leader = 0.75 + 0.1 * sin(a * 9.0 + s) + 0.06 * sin(a * 15.0 + s * 1.9) - length(card * float2(1.8, 0.95));
         float u = card.x * 6.2831853;
-        float rim = 0.74 + 0.10 * sin(u * 7.0 + s) + 0.05 * sin(u * 17.0 + s * 3.0) + 0.03 * sin(u * 31.0 + s * 1.7) - card.y;
+        float rim = 0.72 + 0.10 * sin(u * 7.0 + s) + 0.08 * abs(sin(u * 23.0 + s * 3.0)) + 0.05 * abs(sin(u * 53.0 + s * 1.7)) - card.y;
         if (kind > 0.5 && kind < 1.5) return leaf;
         if (kind > 4.5) return leader;
         if (kind > 3.5) return spray;
@@ -141,7 +141,8 @@ extension RHLEForest {
                                RHLE_TEX_PARAMS) {
         // the levels' dissolve: the finer level keeps the pixels whose hash is under the fade, the coarser one (fade + 2) the rest
         float fade = in.info.z;
-        float h = look_hash(uint2(in.pos.xy), uint(F.xform.w));
+        // (a cluster goes or comes whole, by its own seed: no speckle for TAA to smear; shells and trunks by a pixel hash)
+        float h = tree_is_cluster(in.info.x) ? fract(in.info.y * 7.31 + 0.13) : look_hash(uint2(in.pos.xy), uint(F.xform.w));
         if (fade < 1.5 ? h >= fade : h < fade - 2.0) discard_fragment();
         VOut v;
         v.pos = in.pos; v.st = in.st; v.shade = in.shade; v.stCenter = in.stCenter; v.wpos = in.wpos; v.wnrm = in.wnrm;
@@ -189,7 +190,8 @@ extension RHLEForest {
     fragment FOut rhle_fs_wall_understory(VOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], constant RHLEForestU &F [[buffer(1)]],
                                           RHLE_TEX_PARAMS) {
         float2 tc = in.st * u.tile[0].xy - u.tile[0].zw + 0.5;
-        float line = F.strip.x + F.strip.y * (0.55 * sin(tc.x * 0.37 + 1.3) + 0.3 * sin(tc.x * 0.83 + 0.4) + 0.15 * sin(tc.x * 2.1));
+        // spiky like the tops of the trees behind it (abs of sines: points up), never a smooth ridge
+        float line = F.strip.x + F.strip.y * (0.5 * sin(tc.x * 0.37 + 1.3) + 0.6 * abs(sin(tc.x * 1.9 + 0.4)) + 0.4 * abs(sin(tc.x * 4.3)) - 0.5);
         float m = line - tc.y;
         float4 t0, t1; float lodfrac;
         rhle_texels(in, u, RHLE_TEX_PASS, t0, t1, lodfrac, true, true);

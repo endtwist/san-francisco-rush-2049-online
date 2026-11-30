@@ -263,8 +263,8 @@ struct RHLETreeMeshBuilder {
     mutating func buildPine(level: Int, rng: inout RHLEForestRandom) {
         let s = silhouette
         let yb = s.canopyBottom, yt = s.canopyTop, h = max(1, yt - yb)
-        let tiers = [7, 5, 4][level], clustersPerTier = [16, 9, 6][level], segments = [12, 9, 6][level]
-        let grow: Float = [1, 1.4, 1.9][level]
+        let tiers = [7, 5, 4][level], clustersPerTier = [16, 13, 10][level], segments = [12, 9, 6][level]
+        let grow: Float = [1, 1.2, 1.45][level]
         limb(from: SIMD3(0, 0, 0), to: SIMD3(0, yb + h * 0.55, 0), radius: s.trunkRadius, s.trunkRadius * 0.45, sides: [6, 4, 3][level])
         let phase = rng.range(0, 2 * .pi)
         for k in 0..<tiers {
@@ -294,8 +294,12 @@ struct RHLETreeMeshBuilder {
             for j in 0..<segments {
                 let a = ring[j], b = ring[j + 1]
                 func v(_ p: SIMD3<Float>, _ n: SIMD3<Float>, _ u: Float, _ vv: Float) -> RHLETreeMeshVertex {
-                    shellVertex(p, normal: simd_normalize(simd_normalize(n) * 0.6 + volumeNormal(p) * 0.4), card: SIMD2(u, vv),
-                                ao: 0.55 + 0.35 * (1 - vv), kind: RHLETreeMeshVertex.tierShell, seed: Float(k) * 0.137 + phase)
+                    // the texture's own detail, running up the cone's slope (its height would stretch it into streaks)
+                    let slant = simd_distance(a.top, a.bottom)
+                    let q = SIMD3(p.x, bottomY + (1 - vv) * slant * 0.6, p.z)
+                    return RHLETreeMeshVertex(pos: p, normal: simd_normalize(simd_normalize(n) * 0.6 + volumeNormal(p) * 0.4),
+                                              texel: texel(q, false), card: SIMD2(u, vv), ao: 0.35 + 0.4 * (1 - vv),
+                                              kind: RHLETreeMeshVertex.tierShell, seed: Float(k) * 0.137 + phase)
                 }
                 quad(v(a.top, a.n, a.u, 0), v(b.top, b.n, b.u, 0), v(b.bottom, b.n, b.u, 1), v(a.bottom, a.n, a.u, 1))
             }
@@ -305,7 +309,7 @@ struct RHLETreeMeshBuilder {
                 let dir = SIMD3(cos(a), 0, sin(a))
                 // most along the rim (the tier's drooping edge: a shelf, with the shade under it), the rest filling the cone
                 let rim = rng.unit() < 0.7
-                let rho = R * (rim ? rng.range(0.6, 0.84) : rng.range(0.25, 0.6))   // a spray reaches about R
+                let rho = R * (rim ? rng.range(0.5, 0.8) : rng.range(0.25, 0.5))   // on the shell's surface; a spray reaches about R
                 let surfaceY = bottomY + (1 - rho / R) * tierH * 0.8 - droop * rho / R
                 let centre = SIMD3(offX, surfaceY + tierH * rng.range(-0.02, rim ? 0.05 : 0.1), 0) + dir * rho
                 // the spray stays on its tier: it reaches no further than the tier's radius
@@ -746,7 +750,7 @@ final class RHLEForest {
                     case .wall(let shape):
                         guard let sp = wallSpecies(f.textures[ti].key, shape: shape, frame: f, texture: ti) else { continue }
                         let line = sp.silhouette.canopyLine
-                        u.strip = SIMD4(line * 0.6, line * 0.07, 0.55, 0)
+                        u.strip = SIMD4(line * 0.62, line * 0.1, 0.5, 0)
                         let quads = RHLEForest.wallQuads(tris, texel: texel)
                         for q in quads { growWall(q, all: quads, species: sp, line: line, textureHeight: Float(f.textures[ti].h), inverse: inverse, entry: entry, eye: cam.eye, add: add) }
                         out.plans[i] = RHLEForestDrawPlan(uniforms: u, batches: [], wall: true, instances: 0)
