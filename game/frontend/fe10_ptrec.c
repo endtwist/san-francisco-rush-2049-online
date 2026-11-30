@@ -63,6 +63,7 @@ u8 *pp_text_strcpy(u8 *destination, const u8 *source);
 
 void fe_rec_draw(void);
 void fe_rec_records_draw(void);
+int records_online_page_input(void);   /* records_online.c (NEW) */
 
 /* the rows of the records_rows table by their role */
 enum {
@@ -800,6 +801,10 @@ void fe_rec_screen(void)
         return;
     }
     if (records_page != 1) {
+        fe_rec_draw();
+        return;
+    }
+    if (records_online_page_input()) {   /* NEW: the online boards (records_online.c); 0 with no host installed */
         fe_rec_draw();
         return;
     }

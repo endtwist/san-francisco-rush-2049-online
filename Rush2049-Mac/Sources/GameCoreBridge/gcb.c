@@ -11,6 +11,7 @@
 #include "race/view_state.h"       /* the state of this machine's views: left out of the sim hash */
 #include "race/match_start.h"   /* match_race_load: the match seed at the race load */
 #include "boot/online_link.h"   /* the ONLINE screens' statics: view regions */
+#include "gcb_records.h"         /* the online records: their statics are view regions too */
 /* gcb_online_handoff.c: not in every program that links the bridge (weak: absent, it has no statics to list) */
 void gcb_online_handoff_regions(void (*add)(void *user, const void *p, size_t n), void *user) __attribute__((weak));
 #include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
@@ -404,6 +405,9 @@ void gcb_set_online_option(int on) { boot_online_set(on); }
 void gcb_online_publish(const OnlineState *state) { online_link_publish(state); }
 int  gcb_online_take_action(OnlineAction *out) { return online_link_take_action(out); }
 void gcb_online_use_demo(void) { online_demo_install(); }
+/* the online records' host (gcb_records.h, game/frontend/records_link.h) */
+void gcb_records_publish(const RecordsState *state) { records_link_publish(state); }
+int  gcb_records_take_action(RecordsAction *out) { return records_link_take_action(out); }
 
 /* RUSH_MEM=4: a console without the Expansion Pak (the RAM size the IPL3 reports, osMemSize, is 4 MB: the game's heap ends at 0x80400000, expansion_pak is
  * 0 and the game takes its smaller-memory paths), as the headless runner's --mem 4 / script line "# mem 4" (tools/playable/run.c). Default 8 MB. */
@@ -1169,6 +1173,9 @@ int gcb_view_regions(GcbRegion *out, int max)
     online_link_view_regions(region_add, &l);
     online_demo_view_regions(region_add, &l);
     if (gcb_online_handoff_regions) gcb_online_handoff_regions(region_add, &l);
+    /* the online records' mailbox and the records screens' online view (NEW) */
+    records_link_view_regions(region_add, &l);
+    records_online_view_regions(region_add, &l);
     {   /* the online match's host record (gcb_match.c) */
         const void *p; size_t n;
         gcb_match_host_region(&p, &n);

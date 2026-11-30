@@ -6,7 +6,10 @@
  * The operation set is deliberately small so both behave identically: string keys with TTLs, an atomic
  * compare-and-set for room documents (optimistic concurrency, no locks), fixed-window counters for rate
  * limits, a sorted set for the public room index, and per-player list mailboxes for signalling.
- * Every key has a TTL, so abandoned rooms, sessions and mailboxes vanish on their own.
+ * Every lobby key has a TTL, so abandoned rooms, sessions and mailboxes vanish on their own.
+ *
+ * The leaderboards (leaderboards.ts) keep data without a TTL: a sorted set per board (one member per player, the best score, lower is
+ * better), a hash per board of the entries' details, and plain keys for the players, the name claims and the runs' input logs.
  */
 
 export type StoreOp =
@@ -40,4 +43,18 @@ export interface Store {
   drain(key: string, max: number): Promise<string[]>;
   /** Several writes in one round trip (not atomic as a group; each op is). */
   batch(ops: StoreOp[]): Promise<void>;
+
+  // ---- permanent data (the leaderboards): no TTL ----
+  /** SET without expiry; with nx only if the key does not exist. Returns whether it was written. */
+  setPermanent(key: string, value: string, opts?: { nx?: boolean }): Promise<boolean>;
+  /** ZADD LT: add the member, or lower its score; returns whether the set changed (added or lowered). */
+  zaddLower(key: string, member: string, score: number): Promise<boolean>;
+  /** Members by rank, lowest score first (ties: member order), ranks [start, stop] inclusive, with their scores. */
+  zrangeAsc(key: string, start: number, stop: number): Promise<{ member: string; score: number }[]>;
+  /** The member's rank, 0 = lowest score; null when absent. */
+  zrank(key: string, member: string): Promise<number | null>;
+  zscore(key: string, member: string): Promise<number | null>;
+  zcard(key: string): Promise<number>;
+  hset(key: string, field: string, value: string): Promise<void>;
+  hmget(key: string, fields: string[]): Promise<(string | null)[]>;
 }

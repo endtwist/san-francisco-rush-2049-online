@@ -41,6 +41,11 @@ void screen_dim_curve_set(f32 value);
 void screen_fade_set(f32 amount);
 s16 text_wrap_line_count(s16 width, const u8 *string);
 void pp_unl_recompute(const ProfileOwner *const owners[4]);
+/* records_online.c (NEW): the online boards on the record pages while a host is installed */
+int records_online_active(void);
+const u8 *records_online_board_label(void);
+void records_online_page_draw(void);
+void records_online_hint_draw(void);
 
 /* readable names of overlay words the model still carries under their address names */
 #define records_page records_page         /* 0: the list of notes, 1: the record pages */
@@ -775,7 +780,10 @@ s32 pp_fe_records_page(const Blit *task)
         proj(ARRAY_AT(records_rows, 15).pos, xy);
         vx = pg_scale(55.0f, xy[0]);
         ys = (s16)ys;
-        draw(lx, ys, label(0x66, column));
+        if (column == 1 && records_online_active())   /* NEW: the online board's row */
+            draw(lx, ys, (const u8 *)"BOARD");
+        else
+            draw(lx, ys, label(0x66, column));
         if (column == 0) {
             u32 stat = kind;
             const u8 *str;
@@ -804,13 +812,19 @@ s32 pp_fe_records_page(const Blit *task)
         } else if (column == 1) {
             u32 pg = ARRAY_AT(fe_ovl_pak_screen, kind).port_status;
 
-            draw(vx, ys, label(0x68, pg));
+            draw(vx, ys, records_online_active() ? records_online_board_label() : label(0x68, pg));   /* NEW: the online board */
         }
     }
     mode(0, 3);
     screen_fade_set(-1.0f);
     pp_text_depth_set(0.0f);
     page = ARRAY_AT(fe_ovl_pak_screen, kind).port_status;
+    if (records_online_active()) {   /* NEW: the online board of the selected track (records_online.c) */
+        records_online_page_draw();
+        mode(0, 3);
+        pp_text_depth_set(-1.0f);
+        return 1;
+    }
     switch (page) {
     case 0: pp_fe_records_totals(); break;
     case 1: pp_fe_records_laps(0); break;
@@ -827,6 +841,7 @@ s32 pp_fe_records_page(const Blit *task)
     case 12: pp_fe_records_p12(); break;
     default: break;
     }
+    records_online_hint_draw();   /* NEW: "R: ONLINE RECORDS" while a host is installed */
     mode(0, 3);
     pp_text_depth_set(-1.0f);
     return 1;

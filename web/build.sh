@@ -67,6 +67,41 @@ LINK_COMMON="$LINK_COMMON -sGLOBAL_BASE=65536"
 
 echo "[web] emcc $v, game tree $GC_TREE_NAME, intermediates $GC_BUILD_DIR"
 
+# The build id of the game's simulation: a hash of what the binaries are built from, taken BEFORE the build compiles anything, and
+# written next to the product only once that product is linked:
+#   - the content of every source file of the game code (game/, the bridge, web/src: tracked and untracked, not ignored), by path;
+#   - the build's own scripts and flags (web/build.sh, Rush2049-Win/scripts/build_gamecore.sh, tools/refactor/tree.sh) and the
+#     emcc version;
+#   - the resources the build ships (a run's replay reads them).
+# Same content, same id, whatever the commit; any change to them, another id. The app (build/build-id.json) and the match module
+# (build/rush2049_match.build-id.json) each carry the id of the sources they were built from, so rebuilding one of them alone never
+# makes the other claim sources it was not built from. A leaderboard run names the build that played it; the lobby's verifier
+# (online/lib/server/run-verifier.ts) replays a run only on the same build, and a ghost races on the builds it re-validated on.
+BUILD_ID_SOURCES="game Rush2049-Mac/Sources/GameCoreBridge web/src web/build.sh Rush2049-Win/scripts/build_gamecore.sh tools/refactor/tree.sh"
+source_build_id() {
+  {
+    echo "emcc $(emcc --version 2>/dev/null | head -1)"
+    # shellcheck disable=SC2086
+    (cd "$ROOT" && if git rev-parse --git-dir >/dev/null 2>&1; then
+       # the working tree's content of every file, hashed in one batch (git hash-object reads the files, not the index)
+       git ls-files -co --exclude-standard -- $BUILD_ID_SOURCES | LC_ALL=C sort -u | while read -r f; do [ -f "$f" ] && echo "$f"; done > "$GC_BUILD_DIR/build-id.paths"
+       paste -d ' ' "$GC_BUILD_DIR/build-id.paths" <(git hash-object --stdin-paths < "$GC_BUILD_DIR/build-id.paths")
+     else
+       find $BUILD_ID_SOURCES -type f | LC_ALL=C sort | while read -r f; do printf '%s %s\n' "$f" "$(shasum -a 256 < "$f" | cut -c1-64)"; done
+     fi)
+    (cd "$ROOT/Rush2049-Mac/Resources" && find data textures ui -type f 2>/dev/null | LC_ALL=C sort | while read -r f; do echo "$f"; done; \
+      find data textures ui -type f -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 cat 2>/dev/null | shasum -a 256) || true
+  } | shasum -a 256 | cut -c1-16
+}
+# the id of the sources this run of the script builds from (before any compile)
+mkdir -p "$GC_BUILD_DIR"
+BUILD_ID="$(source_build_id)"
+# write_build_id FILE: the product just linked carries BUILD_ID
+write_build_id() {
+  printf '{"buildId":"%s"}\n' "$BUILD_ID" > "$OUT/$1"
+  echo "[web] build id $BUILD_ID ($1)"
+}
+
 build_runner() {
   echo "[web] runner: game library (game/runtime/Makefile)"
   make -s -C "$GC_PROD" lib GC_BUILD_DIR="$GC_BUILD_DIR" CC="$CC" AR="$AR" -j"$J" >/dev/null 2>"$OUT/make_runner.log" \
@@ -137,6 +172,7 @@ build_app() {
   echo "[web] app: link -> build/rush2049.{js,wasm}"
   local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
   EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending"
+  EXPORTS="$EXPORTS,_web_records_publish,_web_records_take_action,_web_records_record_size,_web_records_where"
   EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_game_state,_web_instance_release,_web_capture_next,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
   # MODULARIZE: one page runs two instances of the app (the ONLINE screens, then the match: web/online/src/browser/online-page.ts),
   # each with its own memory, canvas and file system; the resources bundle's loader runs inside each (--pre-js).
@@ -157,6 +193,7 @@ build_app() {
      -Wl,-Map="$OUT/rush2049.map" 2>"$OUT/link_app.log" || { cat "$OUT/link_app.log"; exit 1; }
   python3 "$WEB/tools/host_statics.py" "$OUT/rush2049.map" "$OUT/rush2049.host_statics.json"
   cp "$WEB/shell/index.html" "$WEB/shell/shell.js" "$WEB/shell/audio-worklet.js" "$OUT/"
+  write_build_id build-id.json
   build_page
   ls -l "$OUT/rush2049.wasm" | awk '{print "[web] app: rush2049.wasm " $5 " bytes"}'
   echo "[web] app: serve with web/serve.py, then open http://localhost:8049/"
@@ -169,6 +206,8 @@ MATCH_EXPORTS="$MATCH_EXPORTS,_web_match_simulated_tick,_web_match_over,_web_mal
 ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_online_record_size,_web_autopilot_stick,_web_match_frame_recording,_web_view_counts"
 # desync diagnosis: the live hash, what the hash leaves out, what a byte of the state is (web_match.c)
 ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes,_web_describe_address,_web_view_car_state"
+# leaderboard runs: the solo start, its result, the car's pose and the ghost car (web_match.c "leaderboard runs")
+ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_begin_solo,_web_solo_result,_web_car_pose,_web_ghost_set,_web_ghost_models_drawn,_web_solo_phase"
 
 # the online page (web/online/src/browser): TypeScript bundled for the browser with web/online's esbuild -> build/online-page.js
 build_page() {
@@ -197,6 +236,7 @@ build_match() {
      --js-library "$WEB/src/match_library.js" --post-js "$WEB/src/match_exports.js" 2>"$OUT/link_match.log" \
      || { cat "$OUT/link_match.log"; exit 1; }
   ls -l "$OUT/rush2049_match.wasm" | awk '{print "[web] match: rush2049_match.wasm " $5 " bytes"}'
+  write_build_id rush2049_match.build-id.json
 }
 
 case "$what" in

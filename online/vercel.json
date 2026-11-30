@@ -3,10 +3,13 @@
   "framework": null,
   "outputDirectory": "public",
   "functions": {
-    "api/*.ts": { "maxDuration": 15 }
+    "api/*.ts": { "maxDuration": 15 },
+    "api/leaderboards.ts": { "maxDuration": 60 }
   },
   "rewrites": [
     { "source": "/api/rooms/:id/:action", "destination": "/api/rooms?_id=:id&_action=:action" },
-    { "source": "/api/rooms/:id", "destination": "/api/rooms?_id=:id" }
+    { "source": "/api/rooms/:id", "destination": "/api/rooms?_id=:id" },
+    { "source": "/api/leaderboards/:a/:b", "destination": "/api/leaderboards?_a=:a&_b=:b" },
+    { "source": "/api/leaderboards/:a", "destination": "/api/leaderboards?_a=:a" }
   ]
 }

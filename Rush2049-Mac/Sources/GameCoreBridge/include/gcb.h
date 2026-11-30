@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "gcb_online.h"
+#include "gcb_records.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -246,7 +247,8 @@ typedef struct {
     int  (*restore)(void *user, long tick);   /* back to the state after `tick`; 0 when it was kept */
     uint64_t (*hash)(void *user);             /* the sim hash of the live state */
 } GcbSnapshotOps;
-enum { GCB_MODE_RACE = 0, GCB_MODE_CIRCUIT = 1, GCB_MODE_BATTLE = 2, GCB_MODE_STUNT = 3, GCB_MODE_OBSTACLE = 4 };
+/* GCB_MODE_PRACTICE: the SELECT MODE screen's PRACTICE (game_mode 1), one car on a race track (a leaderboard run, web/README.md "Leaderboards") */
+enum { GCB_MODE_RACE = 0, GCB_MODE_CIRCUIT = 1, GCB_MODE_BATTLE = 2, GCB_MODE_STUNT = 3, GCB_MODE_OBSTACLE = 4, GCB_MODE_PRACTICE = 5 };
 typedef struct {
     int32_t mode;                             /* GCB_MODE_*: a taken-over seat is the game's drone in a race or circuit, parked elsewhere */
     int32_t venue, car, players;              /* gcb_boot_quickstart_players */

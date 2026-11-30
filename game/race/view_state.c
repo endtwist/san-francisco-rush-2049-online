@@ -9,6 +9,7 @@
 #include "native/service_queues.h"
 #include "race/race_seats.h"
 #include "render/scene_native.h"
+#include "render/ghost_car.h"
 #include "audio/musyx/musyx_os.h"
 
 void hw_task_blocks_region(const void **p, size_t *n);   /* audio/musyx/hw_task_submit.c */
@@ -125,6 +126,7 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
     add_region(add, user, scene_emit_last_region);
     add_region(add, user, hw_task_blocks_region);
     add_region(add, user, battle_hud_carried_region);
+    add_region(add, user, ghost_car_region);   /* the ghost car this machine draws (render/ghost_car.h) */
     {   /* the sound commands' queue: how many the view's sounds posted */
         const void *p;
         size_t n;

@@ -27,6 +27,7 @@ void pp_results_screen_mode_set(s32 mode);
 void pp_GetHighScoreName(s32 player);
 void pp_menu_input_sound_play(s32 arg0);
 void pp_pak_note_scan(u32 a0, u32 a1);
+int records_online_postrace_input(void);   /* records_online.c (NEW) */
 
 s32 pak_ghost_save(s32 port, ProfileRef *profile, PakEntrySlot *slot, s32 discard);   /* save/pak_ghost_save.c */
 
@@ -89,6 +90,10 @@ void pp_results_screen_step(void)
         pp_ghost_save_update();
         break;
     case 5:
+        if (records_online_postrace_input()) {   /* NEW: R switches the online board and the pak's table (records_online.c) */
+            bv_deadline_set(15.0f);
+            break;
+        }
         if (game_mode != 2 && (any_edge & 12288) != 0) {
             menu_input_sound_leftright(any_edge);
             if (results.record_kind == 0) {

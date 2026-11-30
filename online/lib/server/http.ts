@@ -35,12 +35,14 @@ export function errorResponse(e: unknown): Response {
 }
 
 const MAX_BODY = 32 * 1024;
+/** A leaderboard submission: its deflated input log (a 15-minute run of a stick moved every field stays well below this). */
+export const MAX_SUBMISSION_BODY = 512 * 1024;
 
-export async function readJson(req: Request): Promise<Record<string, unknown>> {
+export async function readJson(req: Request, maxBytes = MAX_BODY): Promise<Record<string, unknown>> {
   const len = Number(req.headers.get('content-length') ?? '0');
-  if (len > MAX_BODY) throw new HttpError(413, 'body_too_large', `body over ${MAX_BODY} bytes`);
+  if (len > maxBytes) throw new HttpError(413, 'body_too_large', `body over ${maxBytes} bytes`);
   const text = await req.text();
-  if (text.length > MAX_BODY) throw new HttpError(413, 'body_too_large', `body over ${MAX_BODY} bytes`);
+  if (text.length > maxBytes) throw new HttpError(413, 'body_too_large', `body over ${maxBytes} bytes`);
   if (text.trim() === '') return {};
   let v: unknown;
   try {

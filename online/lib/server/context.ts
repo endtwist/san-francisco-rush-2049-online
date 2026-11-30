@@ -1,6 +1,7 @@
 import { MemoryStore } from './memory-store.js';
 import type { Store } from './store.js';
 import { UpstashStore } from './upstash-store.js';
+import { verifierFromEnv, type RunVerifier } from './run-verifier.js';
 
 /** Limits and timings. Defaults are the production values; tests override some. */
 export interface ServerConfig {
@@ -15,8 +16,13 @@ export interface ServerConfig {
   signalMaxWaitMs: number;
   signalPollMs: number;
   turnTtlSec: number;
+  /** Leaderboard runs replayed at once by one instance (a replay costs seconds of CPU); more answer 503 verifier_busy. */
+  maxConcurrentReplays: number;
   /** Rate limits: [max requests, window seconds]. */
-  limits: Record<'ip' | 'session' | 'mutate' | 'create' | 'signal' | 'turn', [number, number]>;
+  limits: Record<
+    'ip' | 'session' | 'mutate' | 'create' | 'signal' | 'turn' | 'submit' | 'revalidate',
+    [number, number]
+  >;
 }
 
 export const DEFAULT_SERVER_CONFIG: ServerConfig = {
@@ -29,6 +35,7 @@ export const DEFAULT_SERVER_CONFIG: ServerConfig = {
   signalMaxWaitMs: 8000,
   signalPollMs: 250,
   turnTtlSec: 4 * 3600,
+  maxConcurrentReplays: 2,
   limits: {
     ip: [300, 60],
     session: [10, 60],
@@ -36,6 +43,10 @@ export const DEFAULT_SERVER_CONFIG: ServerConfig = {
     create: [6, 60],
     signal: [600, 60],
     turn: [10, 60],
+    // leaderboard submissions, per IP and per player: each one is a replay of the whole run
+    submit: [6, 60],
+    // ghost re-validation steps (revalidate.ts): an admin's deploy step, each step replays runs for up to 40 s
+    revalidate: [12, 60],
   },
 };
 
@@ -48,6 +59,8 @@ export interface Ctx {
   sleep: (ms: number) => Promise<void>;
   /** In-process caches (per function instance). */
   cache: Map<string, { at: number; value: unknown }>;
+  /** The leaderboards' replay of submitted runs (null: no submissions taken). */
+  verifier: RunVerifier | null;
 }
 
 export function makeStore(env: Record<string, string | undefined>, now: () => number = Date.now): Store {
@@ -69,6 +82,7 @@ export function makeContext(over: Partial<Ctx> & { configOverrides?: Partial<Ser
     fetch: over.fetch ?? fetch,
     sleep: over.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     cache: over.cache ?? new Map<string, { at: number; value: unknown }>(),
+    verifier: over.verifier !== undefined ? over.verifier : verifierFromEnv(env),
   };
 }
 

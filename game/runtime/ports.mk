@@ -677,6 +677,9 @@ PP_PROD_SRCS := \
   race/race_seats.c \
   race/match_start.c \
   race/view_state.c \
+  render/ghost_car.c \
+  frontend/records_link.c \
+  frontend/records_online.c \
   frontend/attract_demo_race.c \
   frontend/audio_options_slide_draw.c \
   frontend/game_results_exit.c \

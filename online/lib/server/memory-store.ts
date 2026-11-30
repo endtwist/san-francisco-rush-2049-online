@@ -3,10 +3,19 @@
 /* eslint-disable @typescript-eslint/require-await */
 import type { Store, StoreOp } from './store.js';
 
+/** A hash's fields (a class of its own, so it is told apart from a sorted set's Map). */
+class HashValue {
+  readonly fields = new Map<string, string>();
+}
+
 interface Entry {
-  value: string | string[] | Map<string, number>;
+  value: string | string[] | Map<string, number> | HashValue;
   expiresAt: number;
 }
+
+/** Redis's order of a sorted set: by score, then by member (byte order). */
+const byScoreThenMember = (a: [string, number], b: [string, number]) =>
+  a[1] - b[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 
 /**
  * In-process store with Redis-like TTL semantics. Single-threaded JS makes every method atomic. Used for
@@ -132,6 +141,62 @@ export class MemoryStore implements Store {
           break;
       }
     }
+  }
+
+  async setPermanent(key: string, value: string, opts: { nx?: boolean } = {}) {
+    if (opts.nx && this.live(key)) return false;
+    this.data.set(key, { value, expiresAt: Number.POSITIVE_INFINITY });
+    return true;
+  }
+
+  async zaddLower(key: string, member: string, score: number) {
+    const z = this.zset(key, true)!;
+    const cur = z.get(member);
+    if (cur !== undefined && cur <= score) return false;
+    z.set(member, score);
+    return true;
+  }
+
+  private sortedAsc(key: string): [string, number][] {
+    const z = this.zset(key, false);
+    return z ? [...z].sort(byScoreThenMember) : [];
+  }
+
+  async zrangeAsc(key: string, start: number, stop: number) {
+    return this.sortedAsc(key)
+      .slice(start, stop + 1)
+      .map(([member, score]) => ({ member, score }));
+  }
+
+  async zrank(key: string, member: string) {
+    const i = this.sortedAsc(key).findIndex(([m]) => m === member);
+    return i < 0 ? null : i;
+  }
+
+  async zscore(key: string, member: string) {
+    return this.zset(key, false)?.get(member) ?? null;
+  }
+
+  async zcard(key: string) {
+    return this.zset(key, false)?.size ?? 0;
+  }
+
+  private hash(key: string, create: boolean): HashValue | undefined {
+    const e = this.live(key);
+    if (e && e.value instanceof HashValue) return e.value;
+    if (!create) return undefined;
+    const h = new HashValue();
+    this.data.set(key, { value: h, expiresAt: Number.POSITIVE_INFINITY });
+    return h;
+  }
+
+  async hset(key: string, field: string, value: string) {
+    this.hash(key, true)!.fields.set(field, value);
+  }
+
+  async hmget(key: string, fields: string[]) {
+    const h = this.hash(key, false);
+    return fields.map((f) => h?.fields.get(f) ?? null);
   }
 
   /** Test helper: number of live keys. */

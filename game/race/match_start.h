@@ -21,7 +21,7 @@
 #include "pp_rt.h"
 #include "race/race_seats.h"
 
-enum { MATCH_GAME_RACE = 0, MATCH_GAME_CIRCUIT = 3, MATCH_GAME_STUNT = 4, MATCH_GAME_OBSTACLE = 5, MATCH_GAME_BATTLE = 6 };   /* game_mode values */
+enum { MATCH_GAME_RACE = 0, MATCH_GAME_PRACTICE = 1, MATCH_GAME_CIRCUIT = 3, MATCH_GAME_STUNT = 4, MATCH_GAME_OBSTACLE = 5, MATCH_GAME_BATTLE = 6 };   /* game_mode values */
 
 typedef struct MatchSeat {
     s32 car;          /* 0-12, the game's car list order */

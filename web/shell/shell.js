@@ -9,6 +9,8 @@
 // power-on boot.
 // ?RUSH_ONLINE_LOBBY=http://localhost:8787 plays online: the page loads online-page.js (web/online/src/browser/online-page.ts), which
 // runs the ONLINE screens on that lobby in one instance and each match in a second one (window.RushApp below).
+// ?RUSH_LEADERBOARD=http://localhost:8787 is the leaderboards: solo runs posted to that lobby's boards, and ghosts to race
+// (online-page.js, web/online/src/browser/leaderboard-page.ts).
 'use strict';
 
 (function () {
@@ -193,6 +195,13 @@
   if (settings.RUSH_ROLLBACK_TEST === '1') {   // the rollback test of the browser app (web/test/rollback_browser.mjs)
     import('./online-page.js').then((page) => page.startRollbackTest(window.RushApp)).catch((e) => {
       status('rollback test failed: ' + e);
+      console.error(e);
+    });
+    return;
+  }
+  if (settings.RUSH_LEADERBOARD) {   // the leaderboards (web/online/src/browser/leaderboard-page.ts): solo runs, boards, ghosts
+    import('./online-page.js').then((page) => page.startLeaderboardPage(window.RushApp)).catch((e) => {
+      status('leaderboard page failed: ' + e);
       console.error(e);
     });
     return;

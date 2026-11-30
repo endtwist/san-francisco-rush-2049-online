@@ -9,11 +9,16 @@
  *      of the latest frame. The screens' instance waits meanwhile, with its lobby session and its screens as they were.
  *   3. when the race is over at a canonical tick, its results go to the lobby and to the ONLINE RESULTS screen, the
  *      match instance is dropped and the screens' instance carries on.
+ * The same lobby's leaderboards are the online source of the game's records screens (RECORDS, the post-race table): a
+ * RecordsHost over the screens' instance (records-host.ts), and RACE GHOST runs a board run in a match instance with the
+ * entry's ghost, posted at its end (records-run.ts). The player's name and secret are the page's stored identity, shared with the
+ * leaderboard page (leaderboard-client.ts); the ONLINE screens' NAME renames the player on the boards too.
  *
  * Settings (URL query): RUSH_ONLINE_LOBBY the lobby's base URL; RUSH_ONLINE_NAME the session's first name (RACER);
  * RUSH_ICE=none host candidates only (no STUN / TURN: a local test); RUSH_NET_DELAY_MS, RUSH_NET_JITTER_MS, RUSH_NET_LOSS
  * a conditioned link (LinkConditioner); RUSH_ONLINE_AUTOPILOT=1 the local car drives itself (gas and the drone pilot);
- * RUSH_ROLLBACK_EXCLUDE_HOST=0 snapshots keep the host's statics (the rollback test's control run).
+ * RUSH_ROLLBACK_EXCLUDE_HOST=0 snapshots keep the host's statics (the rollback test's control run); RUSH_LB_TICKS_PER_FRAME=N a
+ * board run's N ticks a display frame (a fast test run); RUSH_ONLINE_AUTOPILOT_DELAY=N the board run's car waits N ticks on the grid.
  * window.rushOnline is the page's state for tests (hashes, rollbacks, results, the screens' position, captures).
  */
 import { LobbyClient, type MatchRequest } from '../lobby-client.js';
@@ -28,11 +33,18 @@ import { OnlineMatchRun, emptyStepCost, type OnlineMatchModule, type StepCost } 
 import type { DatagramSender, DesyncRecord } from '../net-match.js';
 import type { OnlineResults } from '../online-types.js';
 import { LocalPad, autopilotPad } from './local-pad.js';
+import { LeaderboardClient, loadIdentity, saveIdentity } from '../leaderboard-client.js';
+import { RecordsHost } from '../records-host.js';
+import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port.js';
+import { BoardRuns, type BoardRunLog } from './records-run.js';
+import type { SoloApp, SoloModule } from './solo-session.js';
 
 export { startRollbackTest } from './rollback-test-page.js';
+export { startLeaderboardPage } from './leaderboard-page.js';
 
 /** The app module as the page sees it (web/build.sh app exports). */
 type AppModule = ScreensModuleExports &
+  RecordsModuleExports &
   OnlineMatchModule & {
     canvas: HTMLCanvasElement;
     HEAPU8: Uint8Array<ArrayBuffer>;
@@ -74,7 +86,7 @@ interface RushApp {
 
 /** What tests read (window.rushOnline). */
 interface PageState {
-  phase: 'loading' | 'screens' | 'starting' | 'racing' | 'finishing' | 'results-sent' | 'error';
+  phase: 'loading' | 'screens' | 'starting' | 'racing' | 'finishing' | 'results-sent' | 'board-run' | 'error';
   error: string | null;
   name: string;
   where: number;
@@ -93,6 +105,11 @@ interface PageState {
   memory(): MemoryReport;
   /** The screens' host state (rooms, room, match, results). */
   lobby(): unknown;
+  /** Where the records screens' online view is (records_link.h records_online_where), and the records host's state. */
+  recordsWhere: number;
+  records(): unknown;
+  /** The board runs started from RECORDS (RACE GHOST). */
+  boardRuns: BoardRunLog[];
 }
 
 interface MatchLog {
@@ -148,7 +165,18 @@ const LINGER_MS = 3000; // after the end: keep the session running so the other 
 export async function startOnlinePage(app: RushApp): Promise<void> {
   const settings = app.settings;
   const lobbyUrl = settings.RUSH_ONLINE_LOBBY;
-  const firstName = settings.RUSH_ONLINE_NAME || 'RACER';
+  const storage = (() => {
+    try {
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  })();
+  // the player's identity on the boards, shared with the leaderboard page: the ONLINE screens start with its name
+  const identity = loadIdentity(storage, settings.RUSH_ONLINE_NAME || 'RACER');
+  if (settings.RUSH_ONLINE_NAME) identity.name = settings.RUSH_ONLINE_NAME.toUpperCase();
+  saveIdentity(storage, identity);
+  const firstName = identity.name;
   const page: PageState = {
     phase: 'loading',
     error: null,
@@ -163,6 +191,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     shotCar: (name) => shotCars[name] ?? null,
     memory: () => memoryReport(),
     lobby: () => structuredClone(host.state),
+    recordsWhere: -1,
+    records: () => structuredClone(records.state),
+    boardRuns: [],
   };
   (window as unknown as { rushOnline: PageState }).rushOnline = page;
   const pendingCaptures: string[] = [];
@@ -181,6 +212,44 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     label: 'screens',
   });
   const port = new WasmScreensPort(screens);
+  // the records screens' online source: installed before the boot reaches a records screen
+  const buildId = await fetch('build-id.json')
+    .then((r) => (r.ok ? (r.json() as Promise<{ buildId: string }>) : null))
+    .then((j) => j?.buildId ?? null)
+    .catch(() => null);
+  const leaderboards = new LeaderboardClient(lobbyUrl, identity);
+  const recordsPort = new WasmRecordsPort(screens);
+  const pad = new LocalPad(window);
+  let padModule: SoloModule | null = null;
+  let padTicks = 0;
+  const boardRuns: BoardRuns = new BoardRuns({
+    app: app as unknown as SoloApp,
+    client: leaderboards,
+    host: () => records,
+    buildId,
+    pad: (m) => {
+      if (settings.RUSH_ONLINE_AUTOPILOT !== '1') return pad.read();
+      // tests: RUSH_ONLINE_AUTOPILOT_DELAY=N holds the board run's car on the grid for N ticks (its ghost is then ahead, in view)
+      if (m !== padModule) [padModule, padTicks] = [m, 0];
+      return padTicks++ < Number(settings.RUSH_ONLINE_AUTOPILOT_DELAY || 0) ? 0 : autopilotPad(m._gcb_web_autopilot_stick(0));
+    },
+    autopilot: settings.RUSH_ONLINE_AUTOPILOT === '1',
+    fastTicks: Number(settings.RUSH_LB_TICKS_PER_FRAME || 0),
+    takeScreen: () => (page.phase = 'board-run'),
+    giveScreenBack: () => backToScreens(),
+    onFrame: (m) => requestCapture(m as unknown as AppModule),
+    log: (line) => console.log(line),
+  });
+  page.boardRuns = boardRuns.runs;
+  const records = new RecordsHost([recordsPort], leaderboards, {
+    buildId,
+    playerName: firstName,
+    raceGhost: (request) => boardRuns.raceGhost(request),
+    log: (line) => console.log(line),
+  });
+  records.publish();
+  void records.setPlayerName(firstName);
+  let recordsName = firstName;
   const client = new LobbyClient(lobbyUrl);
   const host = new LobbyScreensHost(client, port, { pollMs: 1000 });
   await host.connect(firstName);
@@ -189,7 +258,6 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   app.audioAttach(screens);
   void app.audioContextStart();
   const savePak = app.pakSaver(screens);
-  const pad = new LocalPad(window);
   const hostStatics = await loadHostStatics(settings.RUSH_ROLLBACK_EXCLUDE_HOST !== '0');
 
   let match: MatchInstance | null = null;
@@ -212,7 +280,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
 
   let preparedFor: string | null = null;
   function screensFrame() {
-    if (match?.onScreen) return;
+    if (match?.onScreen || boardRuns.active) return;
     try {
       app.pollGamepad(screens);
       requestCapture(screens);
@@ -225,6 +293,16 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       page.yourPlace = screens._web_online_your_place();
       page.createLaps = screens._web_online_create_laps();
       page.name = host.state.player_name;
+      records.pump();
+      page.recordsWhere = recordsPort.where();
+      if (host.state.player_name && host.state.player_name !== recordsName) {
+        // the ONLINE screens' NAME: the player's name on the boards too
+        recordsName = host.state.player_name;
+        identity.name = recordsName;
+        saveIdentity(storage, identity);
+        void records.setPlayerName(recordsName);
+      }
+      if (boardRuns.active) return;
       screensFrames++;
       if (screensFrames % 30 === 0) app.status(`online: ${host.state.player_name} field ${screens._web_field()}`);
       // the match instance is made as soon as the lobby's request arrives: its canonical start and its links are ready by the
