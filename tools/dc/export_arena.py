@@ -31,10 +31,9 @@ def load(build, name):
     return None
 
 def tex_format(t):
-    """fmt 0x0102 -> RGB565 (opaque); 0x0002 -> ARGB4444 (alpha). Layout from the words:
-    w28 & 0x2000 = VQ; w24 & 0x04000000 = mip-mapped (top level stored last)."""
-    pix = '565' if t['fmt'] & 0x100 else '4444'
-    return pix, bool(t['w28'] & 0x2000), bool(t['w24'] & 0x04000000)
+    """(pixel, vq, mip) from the TXHD record (pvrtex.txhd_layout)."""
+    lay = pvrtex.txhd_layout(t)
+    return lay['pixel'], lay['vq'], lay['mip']
 
 def texkey(name, rgba, w, h):
     return hashlib.sha256(b'R2049DCTEX1' + struct.pack('>HH', w, h) + rgba.tobytes()).hexdigest()[:16].upper()
@@ -46,7 +45,7 @@ def decode_textures(d):
     for i, t in enumerate(tx):
         end = tx[i + 1]['off'] if i + 1 < len(tx) else imgend
         pix, vq, mip = tex_format(t)
-        rgba = pvrtex.decode(d, t['off'], t['w'], t['h'], pix, vq, mip, end)
+        rgba = pvrtex.decode_txhd(d, t, end)
         out.append(dict(t, pix=pix, vq=vq, mip=mip, rgba=rgba, key=texkey(t['name'], rgba, t['w'], t['h'])))
     return out
 
@@ -69,7 +68,7 @@ def object_tris(d, obj, texs, pos=(0, 0, 0)):
                 uv=[[round((v[1][0] - du) * 32 * w, 3), round((v[1][1] - dv) * 32 * h, 3)] for v in tri],
                 tex=key, m=mats[(key, s.hdr[2])]))
     materials = [dict(tex=k, pvr_mode_word=mw, translucent=False,
-                      alpha_cutoff=0.5 if (k != 'SHADE' and any(t['key'] == k and t['pix'] == '4444' for t in texs)) else None,
+                      alpha_cutoff=0.5 if (k != 'SHADE' and any(t['key'] == k and pvrtex.has_alpha(t['pix']) for t in texs)) else None,
                       cull='none', source='DC strip header') for (k, mw) in sorted(mats, key=lambda x: mats[x])]
     return tris, materials, strips
 

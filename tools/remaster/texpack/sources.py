@@ -18,8 +18,8 @@ dc: every Dreamcast GD-ROM under DIR (a folder with a .gdi, or a folder of such 
 tools/dc/gdfs.py). A level or car file is taken from the newest disc that has it, newest by the
 IP.BIN release date, so the Aug 2000 v1.000 white label comes first and the prototypes fill in
 the files its trimmed file system lacks. TRACK<n>, DM<n>, STUNT<n>, OBSTACLE1, CAR<n> and the paint jobs CAR<n>PJ<m>,
-LZS-decompressed (tools/dc/lzs.py), PowerVR textures (tools/dc/pvrtex.py: twiddled or VQ,
-RGB565 / ARGB4444, the top mip level).
+LZS-decompressed (tools/dc/lzs.py), PowerVR textures (tools/dc/pvrtex.py: twiddled, scan order or VQ,
+RGB565 / ARGB1555 / ARGB4444, the top mip level).
 
 Everything written here is derived from the discs: it belongs in the user's own work folder,
 never in the repository.
@@ -143,16 +143,14 @@ def dc_texture_rows(blob):
         if not t['w'] or not t['h']:
             continue
         end = starts[starts.index(t['off']) + 1]
-        mip = bool(t['w24'] & 0x04000000)
-        vq = bool(t['w28'] & 0x2000)
-        # TXHD format: 0x0102 RGB565 (opaque); 0x0002 and 0x0202 ARGB4444 (cut-outs)
-        pixel = '565' if (t['fmt'] >> 8) == 1 else '4444'
         try:
-            rgba = pvrtex.decode(blob, t['off'], t['w'], t['h'], pixel, vq, mip, end)
+            lay = pvrtex.txhd_layout(t)
+            rgba = pvrtex.decode_txhd(blob, t, end)
         except (ValueError, IndexError):
             continue
-        out.append((t['name'], np.ascontiguousarray(rgba), ('VQ ' if vq else '') + pixel + (' mip' if mip else ''),
-                    pixel == '4444'))
+        out.append((t['name'], np.ascontiguousarray(rgba),
+                    ('VQ ' if lay['vq'] else '') + lay['pixel'] + (' mip' if lay['mip'] else '') + ('' if lay['twiddled'] else ' stride'),
+                    pvrtex.has_alpha(lay['pixel'])))
     return out
 
 
