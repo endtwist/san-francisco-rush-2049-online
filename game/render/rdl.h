@@ -266,6 +266,7 @@ typedef struct RdlTexCache RdlTexCache;
 RdlTexCache *rdl_tex_cache_new(void);
 void rdl_tex_cache_free(RdlTexCache *k);
 void rdl_tex_cache_stats(const RdlTexCache *k, uint64_t *hits, uint64_t *misses);
+uint64_t rdl_tex_cache_resets(const RdlTexCache *k);   /* the times a full arena started over */
 void rdl_tex_cache_hold(RdlTexCache *k);      /* a frame shares the cache's texels until rdl_tex_cache_release */
 void rdl_tex_cache_release(RdlTexCache *k);
 

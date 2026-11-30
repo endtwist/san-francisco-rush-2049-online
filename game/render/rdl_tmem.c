@@ -327,6 +327,8 @@ void rdl_tex_cache_stats(const RdlTexCache *k, uint64_t *hits, uint64_t *misses)
     *misses = k ? k->misses : 0;
 }
 
+uint64_t rdl_tex_cache_resets(const RdlTexCache *k) { return k ? k->resets : 0; }
+
 void rdl_tex_cache_hold(RdlTexCache *k)
 {
     pthread_mutex_lock(&k->lock);

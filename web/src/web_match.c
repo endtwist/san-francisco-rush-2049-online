@@ -204,13 +204,16 @@ EMSCRIPTEN_KEEPALIVE int web_online_record_size(int which)
 /* 0: the next ticks record no frame for the renderer (they will not be shown); 1 again for the ticks that may be */
 EMSCRIPTEN_KEEPALIVE void web_match_frame_recording(int on) { gcb_set_frame_recording(on); }
 
-/* the view side's counts (gcb_view_counts) as u32 at out: frames recorded, frames skipped, audio tasks mixed, audio tasks skipped */
+/* the view side's counts (gcb_view_counts) as u32 at out: frames recorded, frames skipped, audio tasks mixed, audio tasks skipped, the
+ * recorded frames' build time (us, wrapping), the texture cache's hits, misses and resets */
 EMSCRIPTEN_KEEPALIVE void web_view_counts(unsigned out)
 {
     GcbViewCounts c;
     gcb_view_counts(&c);
     uint32_t *o = (uint32_t *)(uintptr_t)out;
     o[0] = (uint32_t)c.frames_recorded; o[1] = (uint32_t)c.frames_skipped; o[2] = (uint32_t)c.audio_mixed; o[3] = (uint32_t)c.audio_skipped;
+    o[4] = (uint32_t)c.build_us;
+    o[5] = (uint32_t)c.tex_hits; o[6] = (uint32_t)c.tex_misses; o[7] = (uint32_t)c.tex_resets;
 }
 
 EMSCRIPTEN_KEEPALIVE void web_match_advance(unsigned tick_inputs) { g_result = gcb_match_advance((const GcbTickInputs *)(uintptr_t)tick_inputs); }

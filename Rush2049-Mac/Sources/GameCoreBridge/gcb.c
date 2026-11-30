@@ -224,6 +224,8 @@ int gcb_resources_init(const char *dir)
  *   - the bridge's view statics and the audio output's (gcb_view_regions) are left out of snapshots and hashes, and a restore keeps them. */
 static int g_resimulating;
 static long g_view_frames_recorded, g_view_frames_skipped, g_view_audio_mixed, g_view_audio_skipped;
+static long long g_view_build_us;   /* the time the recorded frames took (gcb_view_counts) */
+static RdlTexCache *g_tex_cache;   /* the decoded textures every build shares (rdl_tmem.c; view state: made in the view scope, kept by restores) */
 static void (*g_view_scope_enter)(void);
 static void (*g_view_scope_leave)(void);
 static void view_scope_enter(void) { if (g_view_scope_enter) g_view_scope_enter(); }
@@ -245,6 +247,10 @@ void gcb_view_counts(GcbViewCounts *out)
 {
     out->frames_recorded = g_view_frames_recorded; out->frames_skipped = g_view_frames_skipped;
     out->audio_mixed = g_view_audio_mixed; out->audio_skipped = g_view_audio_skipped;
+    out->build_us = g_view_build_us;
+    uint64_t hits, misses;
+    rdl_tex_cache_stats(g_tex_cache, &hits, &misses);
+    out->tex_hits = (long long)hits; out->tex_misses = (long long)misses; out->tex_resets = (long long)rdl_tex_cache_resets(g_tex_cache);
 }
 static void gcb_audio_sink(const AudioTask *task, void *user)
 {
@@ -319,6 +325,8 @@ static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
     if (g_resimulating || g_frames_off) { g_view_frames_skipped++; return; }   /* a re-simulated field is never drawn (rollback, above) */
     g_view_frames_recorded++;
     uint32_t task = gfx_rsp_task_word(sc_task);   /* the OSTask of the frame's record as the RSP addresses it: the renderer reads the task there */
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     view_scope_enter();
     pthread_mutex_lock(&g_bm);
     (void)gfx_page_index_begin();   /* the state does not change while the frame's pages are read */
@@ -327,6 +335,8 @@ static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
     g_boot_task = task; g_boot_gfx++;
     pthread_mutex_unlock(&g_bm);
     view_scope_leave();
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    g_view_build_us += (long long)(t1.tv_sec - t0.tv_sec) * 1000000 + (t1.tv_nsec - t0.tv_nsec) / 1000;
 }
 static void *boot_thread(void *arg)
 {
@@ -863,8 +873,6 @@ int gcb_hle_build(void *snap, uint32_t task, uint8_t **out, size_t *len)
 }
 /* Same, and (blend != NULL) the frame's interpolation copy (rdl_blend_keep:
  * vertices + transform provenance; references/display-lists-and-textures.md) for gcb_hle_blend_*. */
-/* the decoded textures every build shares (view state: made in the view scope, kept by restores) */
-static RdlTexCache *g_tex_cache;
 static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, size_t *len, void **blend)
 {
     HleSnap *s = (HleSnap *)snap;
@@ -1135,6 +1143,7 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_view_frames_skipped, sizeof g_view_frames_skipped);
     region_add(&l, &g_view_audio_mixed, sizeof g_view_audio_mixed);
     region_add(&l, &g_view_audio_skipped, sizeof g_view_audio_skipped);
+    region_add(&l, &g_view_build_us, sizeof g_view_build_us);
     region_add(&l, &g_resimulating, sizeof g_resimulating);
     region_add(&l, &g_frames_off, sizeof g_frames_off);
     region_add(&l, car_update_save, sizeof car_update_save);
