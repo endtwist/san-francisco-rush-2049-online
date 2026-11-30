@@ -103,13 +103,17 @@ public final class RHLEModelLibrary {
     public var isEmpty: Bool { files.isEmpty }
 
     /// The substitute for (object name, LOD, paint), or nil. `paint` is the N64 paint colour index (0..31) of a car body's
-    /// primary colour, or nil. Files, first that exists: <OBJ>_LOD<n>@paint<k>.glb, <OBJ>@paint<k>.glb, <OBJ>_LOD<n>.glb, <OBJ>.glb.
+    /// primary colour, `trim` its second and third colours (stripes, trim), or nil. Files, first that exists:
+    /// <OBJ>[_LOD<n>]@paint<k>-<second>-<third>.glb (a car whose stripes show), <OBJ>[_LOD<n>]@paint<k>.glb, <OBJ>_LOD<n>.glb, <OBJ>.glb.
     /// An object that has paint variants but none for this paint keeps the game's own geometry, unless an unpainted file exists.
-    public func model(name: String, lod: Int, paint: Int? = nil) -> RHLEModel? {
+    public func model(name: String, lod: Int, paint: Int? = nil, trim: (second: Int, third: Int)? = nil) -> RHLEModel? {
         if files.isEmpty || name.isEmpty { return nil }
         let lodName = "\(name)_LOD\(lod)"
         var candidates: [String] = []
-        if let k = paint { candidates += ["\(lodName)@paint\(k)", "\(name)@paint\(k)"] }
+        if let k = paint {
+            if let t = trim { candidates += ["\(lodName)@paint\(k)-\(t.second)-\(t.third)", "\(name)@paint\(k)-\(t.second)-\(t.third)"] }
+            candidates += ["\(lodName)@paint\(k)", "\(name)@paint\(k)"]
+        }
         candidates += [lodName, name]
         guard let file = candidates.first(where: { files[$0 + ".glb"] != nil }) else { return nil }
         if let m = cache[file] { return m }

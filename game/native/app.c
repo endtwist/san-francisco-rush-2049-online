@@ -219,12 +219,13 @@ int app_car_body(int slot)
 
 void car_paint_palette_build(s16 index, s16 palette, u8 first, u8 second, u8 third);   /* audio/car_paint_palette_build.c */
 
-/* Review runs of the paint-keyed car models (RUSH_DEV_PAINT_CYCLE): car `car`'s paint palette rebuilt with primary colour `first`, the
- * second and third kept. Game state: never called in play. */
-void app_car_paint_set(int car, int first)
+/* Review runs of the paint-keyed car models (RUSH_DEV_PAINT_CYCLE, RUSH_DEV_PAINT_TRIM): car `car`'s paint palette rebuilt with paint
+ * colours first, second and third (0..31; -1 keeps the car's own). Game state: never called in play. */
+void app_car_paint_set(int car, int first, int second, int third)
 {
-    if (car < 0 || car >= SLOT_COUNT || first < 0 || first >= 32) return;
-    car_paint_palette_build((s16)car, (s16)slots[car].model, (u8)first, (u8)cars[car].variant, (u8)cars[car].style);
+    if (car < 0 || car >= SLOT_COUNT || first >= 32 || second >= 32 || third >= 32) return;
+    car_paint_palette_build((s16)car, (s16)slots[car].model, (u8)(first >= 0 ? first : cars[car].tune),
+                            (u8)(second >= 0 ? second : cars[car].variant), (u8)(third >= 0 ? third : cars[car].style));
 }
 
 int app_track_id(void) { return cp_hdr.start_time; }

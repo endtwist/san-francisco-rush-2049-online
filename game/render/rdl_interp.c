@@ -179,7 +179,8 @@ static int32_t new_call(RdlCtx *c, uint32_t tgt, int32_t oi, int32_t ol, uint32_
     }
     memcpy(oc->light_col[oc->nlights], c->light[c->nlights].col, sizeof oc->light_col[0]);   /* ambient */
     memcpy(oc->lookat, c->lookat, sizeof oc->lookat);
-    oc->paint_color = (uint16_t)(c->tmem[0x800 + 8 * 32] << 8 | c->tmem[0x800 + 8 * 32 + 1]);   /* TLUT entry i at 0x800 + 8 i */
+    for (int k = 0; k < 3; k++)   /* TLUT entry i at 0x800 + 8 i */
+        oc->paint_color[k] = (uint16_t)(c->tmem[0x800 + 8 * 32 * (k + 1)] << 8 | c->tmem[0x800 + 8 * 32 * (k + 1) + 1]);
     c->state_dirty = 1;           /* draws never straddle a call edge */
     return (int32_t)f->ncalls++;
 }

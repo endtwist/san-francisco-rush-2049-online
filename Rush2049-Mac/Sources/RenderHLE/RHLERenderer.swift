@@ -329,13 +329,15 @@ public final class RHLERenderer {
         var subst: [Int: RHLEModel] = [:]       // call index -> model
         if config.substituteModels && !models.isEmpty {
             // a car's SHEEN shell is drawn right after its body with the sheen's own palette: it takes the paint of that body call
-            var bodyPaint: [Substring: Int] = [:]   // "CAR<n>" -> paint of its last FRAME1 call
+            typealias Paint = (primary: Int?, trim: (second: Int, third: Int)?)
+            var bodyPaint: [Substring: Paint] = [:]   // "CAR<n>" -> the paint of its last FRAME1 call
             for (ci, c) in frame.calls.enumerated() where c.objectIndex >= 0 && c.objectIndex < frame.objects.count {
                 let name = frame.objects[c.objectIndex].name
-                var paint = paintIndex?(c.paintColor)
+                var paint: Paint = (paintIndex?(c.paintColor), nil)
+                if let k2 = paintIndex?(c.paintColor2), let k3 = paintIndex?(c.paintColor3) { paint.trim = (k2, k3) }
                 if name.hasPrefix("CAR"), let r = name.range(of: "FRAME1") { bodyPaint[name[..<r.lowerBound]] = paint }
-                else if name.hasPrefix("CAR"), name.hasSuffix("SHEEN") { paint = bodyPaint[name.dropLast(5)] }
-                if let m = models.model(name: name, lod: c.lod, paint: paint) { subst[ci] = m }
+                else if name.hasPrefix("CAR"), name.hasSuffix("SHEEN") { paint = bodyPaint[name.dropLast(5)] ?? (nil, nil) }
+                if let m = models.model(name: name, lod: c.lod, paint: paint.primary, trim: paint.trim) { subst[ci] = m }
             }
         }
         if traceModels {   // RUSH_HLE_TRACE=models: which car objects the frame calls and how many calls have a substitute
@@ -344,7 +346,8 @@ public final class RHLERenderer {
                 let carCalls = Set(frame.calls.compactMap { c -> String? in
                     guard c.objectIndex >= 0, c.objectIndex < frame.objects.count else { return nil }
                     let name = frame.objects[c.objectIndex].name
-                    return name.hasPrefix("CAR") ? "\(name)_LOD\(c.lod) paint \(String(c.paintColor, radix: 16)) -> \(paintIndex?(c.paintColor).map(String.init) ?? "-")" : nil
+                    let k = [c.paintColor, c.paintColor2, c.paintColor3].map { paintIndex?($0).map(String.init) ?? "-" }.joined(separator: "-")
+                    return name.hasPrefix("CAR") ? "\(name)_LOD\(c.lod) paint \(k)" : nil
                 }).sorted()
                 FileHandle.standardError.write(Data("[models] \(models.resources?.path ?? "no resources"): \(models.files.count) files, \(frame.calls.count) object calls, \(subst.count) substituted; car calls \(carCalls)\n".utf8))
             }

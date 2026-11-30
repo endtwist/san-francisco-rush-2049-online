@@ -24,9 +24,11 @@ paint with no grey livery of its brightness, and the liveries the review found t
 the N64 body (no file is written for that paint).
 
 Output, PACK_DIR/models/ (the renderer's model library, RHLEModels.swift):
-  CAR<n>FRAME1@paint<k>.glb   the Dreamcast body in livery chosen for paint k (both N64 LODs)
-  CAR<n>SHEEN@paint<k>.glb    empty: the N64 environment-map shell is the N64 body's shape, so it is not drawn
-  CAR<n>HOOD@paint<k>.glb     the Dreamcast hood (the N64 draws the hood in no race view; kept consistent)
+  CAR<n>FRAME1@paint<k>-<s>-<t>.glb  the Dreamcast body in the livery chosen for primary paint k, for each second and third
+                              colour s, t that the livery's own colours read as (livery_paint_set): stripes and trim show,
+                              so a paint job whose stripes the livery does not have keeps the N64 body (both N64 LODs)
+  CAR<n>SHEEN@paint<k>-<s>-<t>.glb    empty: the N64 environment-map shell is the N64 body's shape, so it is not drawn
+  CAR<n>HOOD@paint<k>-<s>-<t>.glb     the Dreamcast hood (the N64 draws the hood in no race view; kept consistent)
   textures/CAR<n>/<NAME>.png  the textures, shared by the GLBs (image uri relative to the GLB)
   car_liveries.json           the paint -> livery mapping with the colours and hue distances
 """
@@ -191,6 +193,38 @@ def dominant_colour(images):
     return np.median(paint, 0)
 
 
+def nearest_paint(rgb):
+    """The N64 paint index a texel colour reads as (colour_distance rules; the brightest-matching grey for neutral texels), or None."""
+    best = None
+    for k, hexrgb in enumerate(N64_PAINT):
+        prgb = [int(hexrgb[i:i + 2], 16) for i in (0, 2, 4)]
+        ph, ps, pv = hsv(prgb)
+        lh, ls, lv = hsv(rgb)
+        if ps < 0.25 or pv < 0.12:          # grey paint: neutral texels by brightness
+            score = abs(pv - lv) if (ls < 0.25 or lv < 0.12) else None
+        else:
+            d = colour_distance(prgb, rgb) if ls >= 0.5 and lv >= 0.12 else None
+            score = None if d is None or d > 20 else d / 360.0 + abs(pv - lv) * 0.5
+        if score is not None and (best is None or score < best[0]):
+            best = (score, k)
+    return None if best is None else best[1]
+
+
+def livery_paint_set(images, share=0.08):
+    """The N64 paints that cover at least `share` of a livery's painted texels (bright enough to read: value > 0.15). The trim
+    colours of an N64 paint job (its second and third) are allowed with this livery only when they are in this set."""
+    px = np.concatenate([a.reshape(-1, 4)[:, :3] for a in images]).astype(float)
+    px = px[px.max(1) > 38]
+    if len(px) > 4000:
+        px = px[np.linspace(0, len(px) - 1, 4000).astype(int)]
+    counts = {}
+    for rgb in px:
+        k = nearest_paint(rgb)
+        if k is not None:
+            counts[k] = counts.get(k, 0) + 1
+    return {k for k, c in counts.items() if c >= share * len(px)}
+
+
 def hsv(rgb):
     return colorsys.rgb_to_hsv(*(np.asarray(rgb, float) / 255.0))
 
@@ -263,6 +297,9 @@ def build_car(n, containers, models_dir, max_hue):
     report = dict(car=n, n64_car_index=n - 1, triangles={p: len(t) for p, t in meshes.items()},
                   texels=sum(r.shape[0] * r.shape[1] for r, _ in textures.values()),
                   liveries={k: '#%02x%02x%02x' % tuple(int(c) for c in colour[k]) for k in unique}, paints={})
+    # the N64 paints each livery's own colours read as (its stripes and trim): the second and third colours a swap allows
+    livery_paints = {key: livery_paint_set([swap[b][1] for b in painted] or [r for _, r in swap.values()]) for key, swap in unique.items()}
+    report['livery_paints'] = {key: sorted(v) for key, v in livery_paints.items()}
     for k, hexrgb in enumerate(N64_PAINT):
         rgb = [int(hexrgb[i:i + 2], 16) for i in (0, 2, 4)]
         scored = [(d, key) for key in unique if (n, key) not in REVIEWED_MISMATCH
@@ -273,14 +310,17 @@ def build_car(n, containers, models_dir, max_hue):
                                        note='no livery within %d degrees: the N64 body is kept' % max_hue)
             continue
         distance, key = best
-        report['paints'][k] = dict(n64='#' + hexrgb, livery=key, hue_distance=round(distance, 1))
+        trims = livery_paints[key]
+        report['paints'][k] = dict(n64='#' + hexrgb, livery=key, hue_distance=round(distance, 1), trim_paints=sorted(trims))
         swap = unique[key]
         uri = lambda name: 'textures/CAR%d/%s.png' % (n, swap[name][0] if name in swap else name)
-        for part in PARTS:
-            if meshes[part]:
-                write_glb(os.path.join(models_dir, 'CAR%d%s@paint%d.glb' % (n, part, k)), meshes[part], normals[part],
-                          names, uri, alpha)
-        write_glb(os.path.join(models_dir, 'CAR%dSHEEN@paint%d.glb' % (n, k)), [], [], names, uri, alpha)
+        for second in trims:
+            for third in trims:
+                suffix = '@paint%d-%d-%d.glb' % (k, second, third)
+                for part in PARTS:
+                    if meshes[part]:
+                        write_glb(os.path.join(models_dir, 'CAR%d%s%s' % (n, part, suffix)), meshes[part], normals[part], names, uri, alpha)
+                write_glb(os.path.join(models_dir, 'CAR%dSHEEN%s' % (n, suffix)), [], [], names, uri, alpha)
     return report
 
 
@@ -302,7 +342,7 @@ def main():
     models_dir = os.path.join(args.out, 'models')
     os.makedirs(models_dir, exist_ok=True)
     for old in os.listdir(models_dir):
-        if re.match(r'CAR\d+(FRAME1|HOOD|SHEEN)@paint\d+\.glb$', old):
+        if re.match(r'CAR\d+(FRAME1|HOOD|SHEEN)@paint[\d-]+\.glb$', old):
             os.remove(os.path.join(models_dir, old))
     reports = []
     files = DreamcastCarFiles(args.dc)

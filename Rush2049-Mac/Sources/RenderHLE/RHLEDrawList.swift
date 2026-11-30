@@ -98,8 +98,9 @@ public struct RHLEObjCall {
     public var nlights: Int
     public var lightCol: [SIMD3<Float>]   // nlights lights, then ambient
     public var lightDir: [SIMD3<Float>]
-    /// TLUT entry 32 at the call (RGBA5551): for a car body, the primary colour of its paint palette
+    /// TLUT entries 32, 64, 96 at the call (RGBA5551): for a car body, the primary, second and third colours of its paint palette
     public var paintColor: UInt16 = 0
+    public var paintColor2: UInt16 = 0, paintColor3: UInt16 = 0
 }
 
 public enum RHLEFrameError: Error { case badMagic, badVersion, truncated, io(String) }
@@ -193,7 +194,7 @@ public final class RHLEFrame {
         objects = os
         var cs: [RHLEObjCall] = []
         for i in 0..<nc {
-            let p = oC + i * 280
+            let p = oC + i * 288
             func m4(_ o: Int) -> simd_float4x4 {
                 // stored row-major (N64 row vectors); simd columns = N64 rows so that
                 // simd matrix * column vector == N64 row vector * matrix^T ... see RHLERenderer.mvpRows
@@ -212,7 +213,7 @@ public final class RHLEFrame {
                                   vpScale: SIMD4(s16(p + 152), s16(p + 154), s16(p + 156), s16(p + 158)),
                                   vpTrans: SIMD4(s16(p + 160), s16(p + 162), s16(p + 164), s16(p + 166)),
                                   fogMul: f32(p + 168), fogOfs: f32(p + 172), geom: u32(p + 176), nlights: nl,
-                                  lightCol: lc, lightDir: ld, paintColor: u16(p + 182)))
+                                  lightCol: lc, lightDir: ld, paintColor: u16(p + 182), paintColor2: u16(p + 280), paintColor3: u16(p + 282)))
         }
         calls = cs
     }

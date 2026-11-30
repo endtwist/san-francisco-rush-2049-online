@@ -151,8 +151,9 @@ typedef struct {
     float    light_col[3][3]; /* light 0..nlights-1, then ambient              */
     float    light_dir[3][3];
     float    lookat[2][3];
-    uint16_t paint_color;     /* TLUT entry 32 at the call (RGBA5551): for a car body, the primary
-                                 colour of its paint palette (car_paint_palette_build) */
+    uint16_t paint_color[3];  /* TLUT entries 32, 64, 96 at the call (RGBA5551): for a car body, the
+                                 primary, second and third colours of its paint palette
+                                 (car_paint_palette_build) */
 } RdlObjCall;
 
 typedef struct {

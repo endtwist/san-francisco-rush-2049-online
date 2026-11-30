@@ -32,11 +32,11 @@
  *    32 uses  36 u32 pixel offset (from off_pixels)  40 u32 pixel bytes (w*h*4)
  *  object (96 B): 0 char name[16]  16 u32 entry  20 u32 draws  24 u8 source
  *    25 u8 nlods  28 u32 cmds[8]  60 f32 dist[8]
- *  call (280 B): 0 s32 object_idx 4 s32 lod 8 u32 stream 12 u32 dl_addr
+ *  call (288 B): 0 s32 object_idx 4 s32 lod 8 u32 stream 12 u32 dl_addr
  *    16 u32 first_draw 20 u32 ndraws 24 f32 mv[16] 88 f32 proj[16]
  *   152 s16 vp_scale[4] 160 s16 vp_trans[4] 168 f32 fog_mul 172 f32 fog_ofs
- *   176 u32 geom 180 u8 nlights 182 u16 paint_color (TLUT entry 32) 184 f32 light_col[3][3] 220 f32 light_dir[3][3]
- *   256 f32 lookat[2][3]
+ *   176 u32 geom 180 u8 nlights 182 u16 paint_color[0] (TLUT entry 32) 184 f32 light_col[3][3] 220 f32 light_dir[3][3]
+ *   256 f32 lookat[2][3] 280 u16 paint_color[1] (TLUT 64) 282 u16 paint_color[2] (TLUT 96) 284 pad
  *  pixels: RGBA8 per texture, concatenated
  *
  * ROM: none (C helper)
@@ -46,7 +46,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { HDR = 96, VTX = 40, DRW = 336, TEX = 48, OBJ = 96, CALL = 280 };
+enum { HDR = 96, VTX = 40, DRW = 336, TEX = 48, OBJ = 96, CALL = 288 };
 
 static void w8(uint8_t *p, uint8_t v) { *p = v; }
 static void w16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
@@ -136,10 +136,11 @@ int rdl_pack_frame(const RdlFrame *f, uint8_t **out, size_t *len)
         w32(p + 16, c->first_draw); w32(p + 20, c->ndraws);
         for (int k = 0; k < 16; k++) { wf(p + 24 + 4 * k, c->mv[k >> 2][k & 3]); wf(p + 88 + 4 * k, c->proj[k >> 2][k & 3]); }
         for (int k = 0; k < 4; k++) { w16(p + 152 + 2 * k, (uint16_t)c->vp_scale[k]); w16(p + 160 + 2 * k, (uint16_t)c->vp_trans[k]); }
-        wf(p + 168, c->fog_mul); wf(p + 172, c->fog_ofs); w32(p + 176, c->geom); p[180] = c->nlights; w16(p + 182, c->paint_color);
+        wf(p + 168, c->fog_mul); wf(p + 172, c->fog_ofs); w32(p + 176, c->geom); p[180] = c->nlights; w16(p + 182, c->paint_color[0]);
         for (int l = 0; l < 3; l++)
             for (int k = 0; k < 3; k++) { wf(p + 184 + 12 * l + 4 * k, c->light_col[l][k]); wf(p + 220 + 12 * l + 4 * k, c->light_dir[l][k]); }
         for (int l = 0; l < 2; l++) for (int k = 0; k < 3; k++) wf(p + 256 + 12 * l + 4 * k, c->lookat[l][k]);
+        w16(p + 280, c->paint_color[1]); w16(p + 282, c->paint_color[2]); w32(p + 284, 0);
     }
     *out = b;
     *len = total;

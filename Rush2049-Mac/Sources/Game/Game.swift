@@ -163,11 +163,22 @@ class Game {
         return p.count == 2 && p[1] > 0 ? (p[0], p[1]) : nil
     }()
     private var devPaintShown = -1
+    /// RUSH_DEV_PAINT_TRIM=<field>:<second>:<third>: from that field car 0's second and third paint colours (stripes, trim) are these
+    /// (with RUSH_DEV_PAINT_CYCLE, for every primary of the cycle). Review runs only.
+    private lazy var devTrim: (field: Int, second: Int32, third: Int32)? = {
+        let p = (env["RUSH_DEV_PAINT_TRIM"] ?? "").split(separator: ":").compactMap { Int($0) }
+        return p.count == 3 ? (p[0], Int32(p[1]), Int32(p[2])) : nil
+    }()
+    private var devTrimApplied = false
     private func devPaintCycle(field: Int) {
+        if devPaint == nil, let t = devTrim, !devTrimApplied, field >= t.field, gcb_game_state() == 0x00400000 {
+            devTrimApplied = true
+            gcb_dev_paint(0, -1, t.second, t.third)
+        }
         guard let p = devPaint, field >= p.start, gcb_game_state() == 0x00400000 else { return }   // racing: the car palettes exist
         let k = (field - p.start) / p.every % 32
         if k != devPaintShown {
-            devPaintShown = k; gcb_dev_paint(0, Int32(k))
+            devPaintShown = k; gcb_dev_paint(0, Int32(k), devTrim?.second ?? -1, devTrim?.third ?? -1)
             FileHandle.standardError.write(Data(String(format: "[paint] field %d: car 0 paint %d (state %08x)\n", field, k, gcb_game_state()).utf8))
         }
     }
