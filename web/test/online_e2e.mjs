@@ -82,6 +82,8 @@ for (let i = 0; i < N; i++) {
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
     ...(args['debug-stacks'] ? { RUSH_DEBUG_STACKS: '1' } : {}),   // --debug-stacks 1: the compare keeps the fiber stacks' live frames
     ...(i === desyncPage ? { RUSH_TEST_DESYNC_TICK: String(desyncAt) } : {}),
+    // --settings K=V,K=V: more page settings for every page (RUSH_MAX_TICKS_PER_FRAME=6, ...)
+    ...Object.fromEntries((args.settings || '').split(',').filter(Boolean).map((kv) => kv.split('='))),
   });
   await page.goto(webUrl + '?' + q.toString());
   pages.push({ i, page, log, ctx });
@@ -368,13 +370,17 @@ try {
   say('mid-race frames captured');
   report.midRaceMemory = await memoryProbe(live);
   say(`mid-race memory: ${JSON.stringify(report.midRaceMemory)}`);
-  if (args.profile) {   // --profile 1: 8 s of each page's CPU profile, the functions with the most self time
+  // --profile 1: each page's CPU profile for --profile-s seconds (default 8): the functions with the most self time, and the whole
+  // profile in <out>/page<i>.cpuprofile (Chromium's DevTools format; web/test/profile_parts.mjs sums it by part)
+  if (args.profile) {
     await Promise.all(pages.map(async (p) => {
       const cdp = await p.ctx.newCDPSession(p.page);
       await cdp.send('Profiler.enable');
+      await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
       await cdp.send('Profiler.start');
-      await sleep(8000);
+      await sleep(1000 * Number(args['profile-s'] || 8));
       const { profile } = await cdp.send('Profiler.stop');
+      fs.writeFileSync(path.join(out, `page${p.i}.cpuprofile`), JSON.stringify(profile));
       const self = new Map();
       const dt = profile.timeDeltas || [];
       const byId = new Map(profile.nodes.map((n) => [n.id, n]));
@@ -585,7 +591,7 @@ report.results = matches[0]?.results ?? null;
 report.perPage = logs.map((l) => ({
   page: l.page, name: l.name, phase: l.phase, where: l.where, seat: l.match?.seat, ticks: l.match?.ticks, ticksSimulated: l.match?.ticksSimulated,
   rollbacks: l.match?.rollbacks, maxRollbackDepth: l.match?.maxRollbackDepth, rollbackDepths: l.match?.rollbackDepths, frames: l.match?.frames,
-  beginMs: l.match?.beginMs, stats: l.match?.stats, cost: l.match?.cost, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
+  beginMs: l.match?.beginMs, stats: l.match?.stats, cost: l.match?.cost, heavyFrames: l.match?.heavyFrames, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
   resultsOnScreens: l.results,
 }));
 report.ok = report.failures.length === 0;

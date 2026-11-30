@@ -125,6 +125,8 @@ interface MatchLog {
   stats: Record<string, number>;
   /** Where the display frames' work went (MatchInstance.cost), and the ticks per frame. */
   cost?: Record<string, Record<string, number>>;
+  /** The first frames over 16.7 ms, with their step's cost. */
+  heavyFrames?: Record<string, number>[];
   /** Every desync of this peer and its re-sync (NetMatch.desyncs), and the forced desync's flip (RUSH_TEST_DESYNC_TICK). */
   desyncs: DesyncRecord[];
   corrupted: { tick: number; address: number; what: string } | null;
@@ -137,6 +139,10 @@ interface MemoryReport {
   jsHeapBytes: number;
 }
 
+const HEAVY_FRAMES_KEPT = 400;
+/** The u32 counts web_view_counts writes. */
+const VIEW_COUNTS = 8;
+const round2 = (x: number) => Math.round(x * 100) / 100;
 const LINGER_MS = 3000; // after the end: keep the session running so the other peers get every canonical tick and hash
 
 export async function startOnlinePage(app: RushApp): Promise<void> {
@@ -281,7 +287,19 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     /** The work of each display frame (step + draw, ms) in 0.25 ms buckets up to 100 ms (the last bucket takes the rest): its p50 / p95 / p99. */
     private readonly frameWork = new Uint32Array(401);
     /** Where the display frames' work went: summed over every frame, and over the frames of more than 16.7 ms (one 60 Hz frame). */
-    private readonly cost = { all: { frames: 0, stepMs: 0, drawMs: 0, ...emptyStepCost() }, heavy: { frames: 0, stepMs: 0, drawMs: 0, ...emptyStepCost() } };
+    private readonly cost = { all: { frames: 0, stepMs: 0, drawMs: 0, builds: 0, buildMs: 0, texMisses: 0, ...emptyStepCost() },
+                              heavy: { frames: 0, stepMs: 0, drawMs: 0, builds: 0, buildMs: 0, texMisses: 0, ...emptyStepCost() } };
+    /** The first HEAVY_FRAMES_KEPT frames over 16.7 ms, each with its step's cost (builds: the frames the renderer's build made in it). */
+    private readonly heavyFrames: Record<string, number>[] = [];
+    /** The view side's counts buffer (web_view_counts), read around every step: the frames built and their build time. */
+    private countsPtr = 0;
+    private builtCounts(): { frames: number; us: number; texMisses: number; texResets: number } {
+      const m = this.module!;
+      if (!this.countsPtr) this.countsPtr = m._web_malloc(VIEW_COUNTS * 4);
+      m._web_view_counts(this.countsPtr);
+      const v = new Uint32Array(m.HEAPU8.buffer, this.countsPtr, VIEW_COUNTS);
+      return { frames: v[0], us: v[4], texMisses: v[6], texResets: v[7] };
+    }
     /** Ticks simulated per display frame (0..40, the last bucket takes the rest). */
     private readonly ticksPerFrame = new Uint32Array(41);
     /**
@@ -479,9 +497,11 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       try {
         const now = Date.now();
         app.pollGamepad(m);
+        const built0 = this.builtCounts();
         const s0 = performance.now();
         const r = run.step(now);
         const stepMs = performance.now() - s0;
+        const built1 = this.builtCounts();
         this.trackGaps(now);
         this.timing.stepMs += stepMs;
         this.timing.stepMsMax = Math.max(this.timing.stepMsMax, stepMs);
@@ -502,12 +522,21 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         this.timing.drawMs += drawMs;
         this.frameWork[Math.min(400, Math.floor((stepMs + drawMs) * 4))]++;
         this.ticksPerFrame[Math.min(40, r.simulated)]++;
-        for (const sum of stepMs + drawMs > 1000 / 60 ? [this.cost.all, this.cost.heavy] : [this.cost.all]) {
+        const builds = built1.frames - built0.frames, buildMs = ((built1.us - built0.us) >>> 0) / 1000;
+        const heavy = stepMs + drawMs > 1000 / 60;
+        for (const sum of heavy ? [this.cost.all, this.cost.heavy] : [this.cost.all]) {
           sum.frames++;
           sum.stepMs += stepMs;
           sum.drawMs += drawMs;
+          sum.builds += builds;
+          sum.buildMs += buildMs;
+          sum.texMisses += built1.texMisses - built0.texMisses;
           for (const [k, v] of Object.entries(run.stepCost) as [keyof StepCost, number][]) sum[k] += v;
         }
+        if (heavy && this.heavyFrames.length < HEAVY_FRAMES_KEPT)
+          this.heavyFrames.push({ tick: run.timeline.simulatedTick, stepMs: round2(stepMs), drawMs: round2(drawMs), builds, buildMs: round2(buildMs),
+            texMisses: built1.texMisses - built0.texMisses, texResets: built1.texResets - built0.texResets,
+            ...Object.fromEntries(Object.entries(run.stepCost).map(([k, v]) => [k, round2(v)])) });
         this.frames++;
         if (wantHash) this.log.pixelHashes[String(run.timeline.simulatedTick)] = pixels >>> 0;
         app.audioPump(m);
@@ -640,15 +669,16 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.desyncs = run.net.desyncs.map((d) => ({ ...d }));
       this.log.corrupted = run.corrupted;
       this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: run.snapshots.agreedTick ?? -2, agreedPromotions: run.snapshots.agreedPromotions, agreedMissed: run.snapshots.agreedMissed, agreedDropped: run.snapshots.agreedDropped, snapshotPeakKept: run.snapshots.peakKept, snapshotPeakUndoBytes: run.snapshots.peakUndoBytes, snapshotPeakKeptBytes: run.snapshots.peakKeptBytes, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
+      this.log.heavyFrames = this.heavyFrames;
       this.log.cost = { all: { ...this.cost.all }, heavy: { ...this.cost.heavy }, ticksPerFrame: Object.fromEntries([...this.ticksPerFrame].map((n, i) => [String(i), n]).filter(([, n]) => n)) };
     }
 
     private viewCounts(): Record<string, number> {
       const m = this.module!;
-      const p = m._web_malloc(16);
+      const p = m._web_malloc(VIEW_COUNTS * 4);
       m._web_view_counts(p);
-      const v = new Uint32Array(m.HEAPU8.buffer, p, 4);
-      const out = { framesRecorded: v[0], framesSkipped: v[1], audioMixed: v[2], audioSkipped: v[3] };
+      const v = new Uint32Array(m.HEAPU8.buffer, p, VIEW_COUNTS);
+      const out = { framesRecorded: v[0], framesSkipped: v[1], audioMixed: v[2], audioSkipped: v[3], texHits: v[5], texMisses: v[6], texResets: v[7] };
       m._web_free(p);
       return out;
     }

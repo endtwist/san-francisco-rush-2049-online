@@ -284,8 +284,11 @@ static uint32_t coord(uint32_t s, uint32_t mask, int mir)
  * long-lived entries never lie between the frames' short-lived allocations, so the heap does not fragment. A hit hands the frame the
  * entry's texels themselves (RdlTexture.rgba_shared): a frame holds the cache from its pass to rdl_frame_free, and the arena starts
  * over only when no frame holds it (a full arena takes no new entries until then). */
-#define TEXCACHE_SLOTS 1024
-#define TEXCACHE_ARENA_BYTES ((size_t)8 << 20)
+/* Sized from an online race of 4 pages (web/README.md "Cost"): about 600 tile lookups a frame, and with 1024 slots and 8 MB the slots
+ * collided and the arena filled every few seconds (a quarter of the lookups decoded, 139 tiles a frame). The arena lies in the web build's
+ * view zone (64 MB with the renderer's and the mixer's buffers): 32 MB left too little room there for a frame's blob once fragmented. */
+#define TEXCACHE_SLOTS 16384
+#define TEXCACHE_ARENA_BYTES ((size_t)16 << 20)
 #define TEXCACHE_KEY_MAX (64 + 4096 + 2048 + 512 + 2 * 512)
 typedef struct {
     uint64_t hash, tex_key;
@@ -326,6 +329,8 @@ void rdl_tex_cache_stats(const RdlTexCache *k, uint64_t *hits, uint64_t *misses)
     *hits = k ? k->hits : 0;
     *misses = k ? k->misses : 0;
 }
+
+uint64_t rdl_tex_cache_resets(const RdlTexCache *k) { return k ? k->resets : 0; }
 
 void rdl_tex_cache_hold(RdlTexCache *k)
 {

@@ -187,7 +187,9 @@ void gcb_boot_info(GcbBootInfo *out);
  * command lists still run). The view scope hooks run around every allocation of the view side (the program heap's view zone in the
  * rollback builds). gcb_view_regions lists the statics of the view side, which snapshots leave out; returns the count (may exceed max). */
 typedef struct { const void *p; size_t n; } GcbRegion;
-typedef struct { long frames_recorded, frames_skipped, audio_mixed, audio_skipped; } GcbViewCounts;
+/* build_us: the host time spent recording (and, with gcb_hle_set_build_on_record, building) the recorded frames, in microseconds */
+/* tex_*: the decoded-texture cache of the builds (rdl_tmem.c): the tiles found there, the tiles decoded, the times a full cache started over */
+typedef struct { long frames_recorded, frames_skipped, audio_mixed, audio_skipped; long long build_us; long long tex_hits, tex_misses, tex_resets; } GcbViewCounts;
 void gcb_set_resimulating(int on);
 void gcb_set_frame_recording(int on);   /* 0: fields run now record no frame for the renderer (the audio is still mixed); default 1 */
 int  gcb_resimulating(void);

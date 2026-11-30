@@ -221,6 +221,7 @@ static void lists_free(PageLists *l) { free(l->start); free(l->item); l->start =
 
 void gfx_page_index_end(void)
 {
+    heap_flushed_reads_end();
     lists_free(&page_index.roots); lists_free(&page_index.records); lists_free(&page_index.runs); lists_free(&page_index.headers);
     free(page_index.header_refs);
     page_index.header_refs = NULL;
@@ -251,6 +252,7 @@ int gfx_page_index_begin(void)
         return -1;
     }
     page_index.on = 1;
+    heap_flushed_reads_begin();
     return 0;
 }
 
