@@ -108,23 +108,32 @@ TXHD, 0x30 bytes:
 |---|---|
 | +0x00 | name[16] |
 | +0x10 | u16 width, u16 height |
-| +0x14 | u16 format: 0x0102 RGB565 (opaque), 0x0002 ARGB4444 (cut-outs) |
+| +0x14 | u16 format: the high byte is the pixel format, 0x0102 RGB565 (opaque), 0x0002 ARGB4444 (cut-outs), 0x0202 ARGB1555 (cut-outs) |
 | +0x16 | s16 palette, always -1 |
 | +0x18 | u32 byte offset into IMAG |
 | +0x1C | u32 flags A: bit 0x04000000 = mip-mapped |
-| +0x20 | u32 flags B: bit 0x2000 = VQ compressed |
+| +0x20 | u32 flags B: bit 0x2000 = VQ compressed, bit 0x4000 = twiddled (clear: scan order) |
 | +0x24 | 12 zero bytes |
 
 Texel data:
 
-- VQ textures start with a 2,048-byte codebook of 256 twiddled 2 x 2 RGB565 blocks, followed by a
-  twiddled index map. Other textures are twiddled 16-bit pixels.
+- VQ textures start with a 2,048-byte codebook of 256 twiddled 2 x 2 blocks of 16-bit pixels, followed by a
+  twiddled index map; the index map is twiddled whether or not flags B has 0x4000. Other textures are 16-bit
+  pixels, twiddled when flags B has 0x4000 and in scan order (row by row, the stride is the width) when it
+  does not; VQ and mip-mapped textures are twiddled whatever that bit says. On the Aug 2000 discs the scan-order
+  textures are front-end and HUD art (INTERFACE.LZS BK1, HISCORE.LZS, SELCOM.LZS, SELCIRC.LZS, HUDCOM.LZS
+  MAP_LG); the Feb and Apr 2000 prototypes also store level textures that way (STUNT2.ROM, STUNT4.ROM,
+  OBSTACLE1.ROM), and scan-order widths need not be powers of two (PATHEDIT.ROM HINTS, 104 x 61).
+- ARGB1555 (0x0202) holds the cut-outs with hard edges: track foliage (T1_TREE1, TREE_WALL2B, TREE_WALL3B,
+  BUSHTILE), lattices and fences (SCOTLATTICE, FENCEA, GGRAIL6), and the front-end arrows and bars. Read
+  as ARGB4444 their colours are noise while the outline (the alpha) still looks right.
 - Twiddling interleaves the coordinate bits (y0 x0 y1 x1 ...) over min(width, height) squares.
 - Mip-mapped textures store the smallest level first; the top level is the last w*h/4 bytes (VQ) or
   the last 2*w*h bytes before the next texture. The sizes add up exactly: a 512 x 512 VQ texture with
   mips takes 2048 + 87,381 + 1 bytes.
-- Other flag bits (A: 0x20000, 0x30000, 0x140000, 0x880000, 0x900000, 0x8001; B: 0x20000) do not
-  change the texel layout and are not decoded.
+- Other flag bits (A: 0x20000, 0x30000, 0x140000, 0x880000, 0x900000, 0x8001, 0x40; B: 0x8, 0x20000, 0x40000) do not
+  change the texel layout and are not decoded: every texture of the v1.000 disc and of the prototype discs'
+  level files decodes to its picture without them (tools/dc/test_pvrtex.py).
 
 The OBJS strip stream (one per OBHD LOD) is a sequence of 32-bit little-endian words with flags in the
 top byte:

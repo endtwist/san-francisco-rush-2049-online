@@ -86,10 +86,9 @@ def decode_textures(container):
     imag = dcobjs.directory(container)['IMAG']
     out = {}
     for i, t in enumerate(tex):
-        pix = '565' if t['fmt'] & 0x100 else '4444'
         end = tex[i + 1]['off'] if i + 1 < len(tex) else imag[0] + imag[1]
-        rgba = pvrtex.decode(container, t['off'], t['w'], t['h'], pix, bool(t['w28'] & 0x2000), bool(t['w24'] & 0x04000000), end)
-        out[t['name']] = (rgba, pix == '4444')
+        rgba = pvrtex.decode_txhd(container, t, end)
+        out[t['name']] = (rgba, pvrtex.has_alpha(pvrtex.txhd_layout(t)['pixel']))
     return out
 
 

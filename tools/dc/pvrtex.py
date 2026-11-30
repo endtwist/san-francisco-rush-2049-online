@@ -1,7 +1,13 @@
 """PowerVR texture decoding for the DC Rush 2049 TXHD records.
-16-bit pixels: 565 / 1555 / 4444; layouts: twiddled, VQ (2048-byte codebook of
+16-bit pixels: 565 / 1555 / 4444; layouts: twiddled, scan order (stride), VQ (2048-byte codebook of
 2x2 twiddled blocks + twiddled index map), optional mip chain stored smallest-first
-(top level is the last w*h(/4 for VQ) bytes before the next texture)."""
+(top level is the last w*h(/4 for VQ) bytes before the next texture).
+
+txhd_layout() reads the pixel format and layout from a TXHD record (dcobjs.textures):
+  - the high byte of the format word is the pixel format: 0 ARGB4444, 1 RGB565, 2 ARGB1555;
+  - flags B 0x2000: VQ; flags B 0x4000: twiddled, clear = scan order (front end, HUD, early prototype levels);
+  - flags A 0x04000000: mip-mapped.
+VQ and mip-mapped textures are twiddled whatever flags B 0x4000 says (the PowerVR has no scan-order VQ or mips)."""
 import struct
 import numpy as np
 
@@ -46,7 +52,34 @@ def mip_bytes(w, h, vq):
         s //= 2
     return tot
 
-def decode(blob, off, w, h, fmt='565', vq=True, mip=False, end=None):
+# TXHD format word, high byte -> pixel format
+PIXEL_FORMATS = {0: '4444', 1: '565', 2: '1555'}
+VQ_FLAG = 0x2000           # flags B
+TWIDDLED_FLAG = 0x4000     # flags B
+MIPMAP_FLAG = 0x04000000   # flags A
+
+
+def txhd_layout(t):
+    """{pixel, vq, mip, twiddled} of a dcobjs.textures() record."""
+    pixel = PIXEL_FORMATS.get(t['fmt'] >> 8)
+    if pixel is None:
+        raise ValueError('unknown TXHD pixel format 0x%04X' % t['fmt'])
+    vq = bool(t['w28'] & VQ_FLAG)
+    mip = bool(t['w24'] & MIPMAP_FLAG)
+    return dict(pixel=pixel, vq=vq, mip=mip, twiddled=vq or mip or bool(t['w28'] & TWIDDLED_FLAG))
+
+
+def has_alpha(pixel):
+    return pixel != '565'
+
+
+def decode_txhd(blob, t, end):
+    """Decode a dcobjs.textures() record whose texels end at `end` (the next texture's offset) -> (h, w, 4) RGBA."""
+    lay = txhd_layout(t)
+    return decode(blob, t['off'], t['w'], t['h'], lay['pixel'], lay['vq'], lay['mip'], end, lay['twiddled'])
+
+
+def decode(blob, off, w, h, fmt='565', vq=True, mip=False, end=None, twiddled=True):
     """Return (h, w, 4) uint8 RGBA."""
     if vq:
         cb = np.frombuffer(blob, '<u2', 1024, off).reshape(256, 4)
@@ -63,4 +96,6 @@ def decode(blob, off, w, h, fmt='565', vq=True, mip=False, end=None):
     n = w * h
     start = (end - 2 * n) if (mip and end) else off + (mip_bytes(w, h, False) if mip else 0)
     raw = np.frombuffer(blob, '<u2', n, start)
+    if not twiddled:
+        return px16(raw.reshape(h, w), fmt)
     return px16(raw[untwiddle_index(w, h)], fmt)
