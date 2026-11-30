@@ -16,7 +16,9 @@
 #   textures  tools/remaster/texpack: decode the arcade / Dreamcast textures (sources.py), find each N64 texture key
 #             in them (texpack.py match), write OUT/textures/<KEY>.png at the source resolution plus
 #             OUT/textures/aliases.json for the N64 mip tiles (texpack.py build), and the coverage table and review
-#             sheets in WORK (texpack.py survey / review)
+#             sheets in WORK (texpack.py survey / review). The venues include "screens": the menus, title, attract, Controller
+#             Pak, ONLINE and pause screens, the HUDs and the effects (tools/content/screens, captured by texpack/screens.py),
+#             matched against the arcade and Dreamcast front-end and HUD sets only; a flipbook is replaced whole or not at all
 #
 #   fonts     tools/remaster/fonts.py (--dc only): the game's font pages (menu and HUD text) redrawn at 2x from the
 #             Dreamcast fonts, in the N64 page layout: OUT/textures/<KEY>.png per page, OUT/fonts.json, review sheets in
