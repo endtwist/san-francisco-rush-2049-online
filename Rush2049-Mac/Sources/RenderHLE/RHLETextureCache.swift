@@ -257,6 +257,23 @@ public final class RHLETextureCache {
         return made
     }
 
+    /// Dev trace (RUSH_HLE_TRACE=tex at a RUSH_SHOT): the keys of `frame` the pack or resources folder replaces, with how many of
+    /// them are resident as replacements, and one line per replaced key resident with the game's own texels instead.
+    public func replacementReport(_ frame: RHLEFrame) -> String {
+        var replaced = 0, resident = 0, lines: [String] = []
+        for info in Set(frame.textures.map { $0.key }).sorted() {
+            guard let f = replacementFile(info) else { continue }
+            replaced += 1
+            guard let e = entries[info] else { continue }
+            if e.substituted { resident += 1 } else {
+                lines.append(String(format: "  %016llX -> %@ resident with the game's texels (%dx%d)", info, f.lastPathComponent,
+                                    e.texture.width, e.texture.height))
+            }
+        }
+        return "[tex] highQuality \(highQuality): \(replaced) replaced keys in the frame, \(resident) resident as replacements, "
+            + "\(lines.count) with the game's texels\n" + lines.joined(separator: "\n")
+    }
+
     /// High quality: the shared texture of replacement file `f`, its mip chain from the background decode (or built now).
     func sharedTexture(_ f: URL) -> MTLTexture? {
         if let t = fileTextures[f.path] { return t }
