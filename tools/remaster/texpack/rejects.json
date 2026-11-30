@@ -55,7 +55,7 @@
  "D20126E512688591": "geometry: TREE_WALL3B decodes as noise",
  "D268855C2EC3331E": "geometry: DICKIESBARRIER, a different sign",
  "DA5357E8E4B7E111": "track6: dark panels with blue lines matched to a black TRACK7 crop",
- "DECDAC34F8087E27": "track6: geometry BRI_WATER3 is an opaque beige picture where the N64 water is translucent grey",
+ "DECDAC34F8087E27": "geometry: BRI_WATER3 (track 6) is an opaque beige picture where the N64 water is translucent grey",
  "E13EE654DB2CE883": "geometry: SCOTLATTICE decodes as noise",
  "E208403756846CA6": "geometry: RK_HOUSE_1A, a different facade",
  "E5894EDAE3EEF511": "car_04: an 11x11 black and green strip, too little to check",

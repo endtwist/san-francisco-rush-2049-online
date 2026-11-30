@@ -76,7 +76,8 @@ def animated_keys(venue):
 
 def rejects():
     """{KEY: "<venue>: why"}: keys whose best match was turned down by eye on the review sheets or in the
-    before / after frames. A key is the same texture wherever it is used, so a reject holds in every venue."""
+    before / after frames. A key is the same texture wherever it is used, so a reject holds in every venue. A reason
+    starting "geometry:" turns down only the key's geometry match (geometry.py); its image matches still count."""
     p = os.path.join(HERE, 'rejects.json')
     return json.load(open(p)) if os.path.exists(p) else {}
 
@@ -328,6 +329,8 @@ def selections(work, venues, origins=('arcade', 'dc')):
         sel = {}
         for k in sorted(set(res) | set(g for g, c in geo.items() if c and g in sky)):
             gc = geo.get(k)
+            if rej.get(k, '').startswith('geometry:'):
+                gc = None   # the geometry match was turned down; the image matches still count
             if gc and accepted_geometry(gc) and texels(gc) > n64_texels(venue, k) and \
                     (k not in sky or (gc.get('lum_cc') or 0) >= GEOMETRY_SKY_CC):
                 c = gc   # the Dreamcast art of the same faces
@@ -342,7 +345,7 @@ def selections(work, venues, origins=('arcade', 'dc')):
                     c = sc
             if c is None:
                 sel[k] = (None, 'unmatched')
-            elif k in rej or n64_flat(k):
+            elif (k in rej and not rej[k].startswith('geometry:')) or n64_flat(k):
                 sel[k] = (c, 'rejected')
             elif k in anim:
                 sel[k] = (c, 'animated')
@@ -478,7 +481,7 @@ def cmd_build(args):
         # the smaller N64 mip tiles of this texture sample the same image in their own texel space
         for v, _, _ in uses:
             for mk in geometry.texture_tables(v).get(k, {}).get('mips') or []:
-                if mk and mk != k and mk not in all_anim and mk not in rej:
+                if mk and mk != k and mk not in all_anim and not (mk in rej and not rej[mk].startswith('geometry:')):
                     aliases.setdefault(mk, k + '.png')
     for mk in list(aliases):
         if mk in written:
