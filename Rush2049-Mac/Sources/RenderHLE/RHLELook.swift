@@ -40,7 +40,7 @@ public struct RHLELookVenue {
     public var fogColor = SIMD3<Float>(0.75, 0.72, 0.68)
     public var fogDensity: Float = 1.0 / 160000                // per world unit
     public var fogHeightFalloff: Float = 1.0 / 1500
-    public var fogMax: Float = 0.08
+    public var fogMax: Float = 0.04
     public var wetness: Float = 0.25
     public var shadowStrength: Float = 0.42
     public var shadowTint = SIMD3<Float>(0.80, 0.86, 1.0)
@@ -82,8 +82,9 @@ public struct RHLELookVenue {
             v.bloomIntensity = 0.11; v.bloomThreshold = 0.8
         case 6...13:   // battle arenas: indoor and outdoor lots, dry
             v.wetness = 0.15
-        case 14...18:  // stunt arenas, obstacle course: dry, high sun
+        case 14...18:  // stunt arenas, obstacle course: dry, night skies (a dark fog), a high light
             v.sunDirection = SIMD3(0.35, 0.8, 0.3)
+            v.fogColor = SIMD3(0.08, 0.10, 0.16)
             v.wetness = 0.1
         default:
             break

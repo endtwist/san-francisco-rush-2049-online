@@ -61,7 +61,7 @@ typedef struct {
 
 static Venue venue_preset(int venue)
 {
-    Venue v = { { 0.40f, 0.70f, 0.35f }, { 1.0f, 0.85f, 0.65f }, 0, { 0.75f, 0.72f, 0.68f }, 1.0f / 160000, 1.0f / 1500, 0.08f, 0.25f,
+    Venue v = { { 0.40f, 0.70f, 0.35f }, { 1.0f, 0.85f, 0.65f }, 0, { 0.75f, 0.72f, 0.68f }, 1.0f / 160000, 1.0f / 1500, 0.04f, 0.25f,
                 0.42f, { 0.80f, 0.86f, 1.0f }, 2.0f, 2.0f, 0.6f, 1.0f, 1.05f, 1.07f, { 0.98f, 1.0f, 1.03f }, { 1.03f, 1.0f, 0.96f },
                 0.07f, 0.95f };
     if (venue == 2) {          /* TRACK 3: sunset ahead, warm */
@@ -86,8 +86,9 @@ static Venue venue_preset(int venue)
         v.bloomIntensity = 0.11f; v.bloomThreshold = 0.8f;
     } else if (venue >= 6 && venue <= 13) {   /* battle arenas: dry */
         v.wetness = 0.15f;
-    } else if (venue >= 14 && venue <= 18) {  /* stunt arenas, obstacle course: dry, high sun */
+    } else if (venue >= 14 && venue <= 18) {  /* stunt arenas, obstacle course: dry, night skies (a dark fog), a high light */
         v.sun[0] = 0.35f; v.sun[1] = 0.8f; v.sun[2] = 0.3f;
+        v.fogColor[0] = 0.08f; v.fogColor[1] = 0.10f; v.fogColor[2] = 0.16f;
         v.wetness = 0.1f;
     }
     return v;
