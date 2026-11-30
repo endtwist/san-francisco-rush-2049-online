@@ -19,6 +19,10 @@ const char *remaster_pack_dir(void);
 /* whole file -> malloc'd buffer (NUL-terminated as a convenience); NULL on error */
 unsigned char *read_file(const char *path, size_t *len);
 
+/* RUSH_BACKGROUND=1 (on by default when RUSH_SHOT or RUSH_PERF_LOG is set; RUSH_BACKGROUND=0 turns it off): automated runs
+ * open no audio device and show the window without activating it. */
+int app_background(void);
+
 /* seconds since an arbitrary start (monotonic, high resolution) */
 double now_s(void);
 
