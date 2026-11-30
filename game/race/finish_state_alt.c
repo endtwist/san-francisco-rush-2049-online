@@ -62,7 +62,8 @@ void pp_finish_state_alt(void)
 
         mutex_take(MUTEX_SOUND);
         msg = snd_cmd_alloc();
-        msg->kind = 1;
+        if (msg != NULL)   /* NEW (online): a full command pool posts nothing (snd_cmd_send) */
+            msg->kind = 1;
         mutex_give(MUTEX_SOUND);
         snd_cmd_send(msg);
         track_data_release((s32)track_index);

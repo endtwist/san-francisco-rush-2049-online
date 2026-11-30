@@ -17,6 +17,7 @@
 #include "physics/car_spark.h"
 #include "render/car_native.h"
 #include "race/race_seats.h"
+#include "render/scene_native.h"
 
 void scene_node_show(s32 node, s32 mode, u32 views);
 void scene_node_hide(s32 node, s32 mode, u32 views);
@@ -53,7 +54,7 @@ static f32 random_f32(f32 max)
 /* the transform of a scene node */
 static Xform *model_mat(s16 node)
 {
-    return models[array_idx(node, 600)].obj;
+    return SCENE_NODE(node).obj;
 }
 
 /* orients the node: the position holds (x, y, z) while LookInDir builds the matrix from it, then it takes (nx, ny, nz) */

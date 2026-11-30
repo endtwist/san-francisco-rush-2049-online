@@ -33,7 +33,8 @@ static void post_sound_command(u8 kind)
 
     snd_mutex_take();
     msg = snd_cmd_alloc();
-    msg->kind = kind;
+    if (msg != NULL)   /* NEW (online): a full command pool posts nothing (snd_cmd_send) */
+        msg->kind = kind;
     snd_mutex_release();
     snd_cmd_send(msg);
 }

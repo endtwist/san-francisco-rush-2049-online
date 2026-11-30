@@ -41,7 +41,8 @@ void pp_audio_options_exit(void)
 
     snd_mutex_take();
     cmd = snd_cmd_alloc();
-    cmd->kind = 1;
+    if (cmd != NULL)   /* NEW (online): a full command pool posts nothing (snd_cmd_send) */
+        cmd->kind = 1;
     snd_mutex_release();
     snd_cmd_send(cmd);
     if (audio_options.open != 0) {

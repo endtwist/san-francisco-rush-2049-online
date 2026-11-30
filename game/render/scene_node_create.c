@@ -6,6 +6,9 @@
  * owner, scale 1.0 twice, the id, child / sibling / mode links of -1 and its light and texture members zeroed, then is linked as the last child
  * of parent (scene_node_link). Returns the new node's index.
  *
+ * NEW (the online version): a full pool part gives the part's discard record (scene_native.h), logged once per run (native/pool_peaks.h),
+ * where the original ran past the array's end.
+ *
  * ROM: 0x8008E26C (300 bytes)
  */
 #include "native/types.h"
@@ -13,10 +16,12 @@
 void scene_node_link(s16 node, s16 parent);   /* scene_node_link.c */
 s16 scene_node_last_sibling(s16 node);
 #include "native/view_pass.h"
+#include "native/pool_peaks.h"
 
 /* `object` is the transform the node follows (the Xform embedded in the owner: a pool transform, a particle, an object, a menu row). Returns the node index. */
 s32 scene_view_node_count;
 s16 scene_view_root = -1;
+Xform scene_discard_xforms[2];
 
 void scene_view_nodes_reset(void)
 {
@@ -24,17 +29,43 @@ void scene_view_nodes_reset(void)
     scene_view_root = -1;
 }
 
-/* a free node of the view's part of the pool (scene_native.h) */
+/* a free node of the view's part of the pool (scene_native.h); its discard record when the part is full */
 static s32 scene_view_node_take(void)
 {
     s32 i;
+    s32 capacity = (s32)pool_limited(POOL_SCENE_VIEW, (u32)(SCENE_VIEW_DISCARD - SCENE_VIEW_FIRST));
 
     for (i = SCENE_VIEW_FIRST; i < SCENE_VIEW_FIRST + scene_view_node_count; i++)
         if (SCENE_NODE(i).id == 0xFFFF)
             return i;
-    if (SCENE_VIEW_FIRST + scene_view_node_count >= (s32)(sizeof models / sizeof models[0]))
-        pp_fault("scene: the view's nodes are all in use", (u32)scene_view_node_count);
-    return SCENE_VIEW_FIRST + scene_view_node_count++;
+    if (scene_view_node_count >= capacity) {
+        pool_ran_out(POOL_SCENE_VIEW, (u32)capacity);
+        return SCENE_VIEW_DISCARD;
+    }
+    scene_view_node_count++;
+    pool_peaks_note(POOL_SCENE_VIEW, (u32)scene_view_node_count, (u32)capacity);
+    return SCENE_VIEW_FIRST + scene_view_node_count - 1;
+}
+
+/* a free node of the simulation's part of the pool, growing the count in use; its discard record when the part is full */
+static s32 scene_sim_node_take(void)
+{
+    s32 i;
+    s32 capacity = (s32)pool_limited(POOL_SCENE_SIM, (u32)scene_sim_discard());
+
+    for (i = 0; i < SCENE_NODE_COUNT; i++) {
+        if (SCENE_NODE(i).id == 0xFFFF)
+            return i;
+    }
+    if (SCENE_NODE_COUNT >= capacity) {
+        pool_ran_out(POOL_SCENE_SIM, (u32)capacity);
+        return scene_sim_discard();
+    }
+    SCENE_NODE_COUNT++;
+    if (gObjectMaxCount < SCENE_NODE_COUNT)
+        gObjectMaxCount = SCENE_NODE_COUNT;
+    pool_peaks_note(POOL_SCENE_SIM, (u32)SCENE_NODE_COUNT, (u32)capacity);
+    return i;
 }
 
 s32 scene_node_create(s32 id, Xform *object, s16 parent, s32 flags)
@@ -44,20 +75,12 @@ s32 scene_node_create(s32 id, Xform *object, s16 parent, s32 flags)
     s32 k;
     int view = view_pass_active();
 
-    if (view) {
+    if (parent >= 0 && scene_node_is_discard(parent))   /* under a node that was skipped: skipped too, in the asking part's record */
+        i = view ? SCENE_VIEW_DISCARD : scene_sim_discard();
+    else if (view)
         i = scene_view_node_take();
-    } else {
-        for (i = 0; i < SCENE_NODE_COUNT; i++) {
-            if (SCENE_NODE(i).id == 0xFFFF)
-                break;
-        }
-        if (i == SCENE_NODE_COUNT)
-            SCENE_NODE_COUNT++;
-        if (view_pass_isolation && SCENE_NODE_COUNT > SCENE_VIEW_FIRST)
-            pp_fault("scene: the simulation's nodes reach the view's", (u32)SCENE_NODE_COUNT);
-        if (gObjectMaxCount < SCENE_NODE_COUNT)
-            gObjectMaxCount = SCENE_NODE_COUNT;
-    }
+    else
+        i = scene_sim_node_take();
     node = &SCENE_NODE(i);
     node->flags = (u32)flags;
     node->lights = 0;
@@ -75,6 +98,14 @@ s32 scene_node_create(s32 id, Xform *object, s16 parent, s32 flags)
     node->clip = NULL;
     node->pal = NULL;
     node->v3C = 0;
+    if (scene_node_is_discard(i)) {   /* a skipped node: never linked, never drawn; its transform a copy, so writes through it reach no owner */
+        Xform *scratch = &scene_discard_xforms[i == scene_sim_discard() ? 0 : 1];
+
+        if (object != NULL)
+            *scratch = *object;
+        node->obj = scratch;
+        return (s16)i;
+    }
     if (view && parent < 0) {   /* the view's root chain */
         if (scene_view_root < 0)
             scene_view_root = (s16)i;

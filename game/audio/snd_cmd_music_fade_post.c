@@ -15,6 +15,10 @@ void snd_cmd_music_fade_post(s32 arg0)
     SndCmdSlot *slot;
     mutex_take(MUTEX_SOUND);
     slot = snd_cmd_alloc();
+    if (slot == NULL) {   /* NEW (online): the command pool is full: nothing is posted */
+        mutex_give(MUTEX_SOUND);
+        return;
+    }
     slot->kind = 11;
     /* the byte argument is the high byte of the block's first payload word */
     slot->value = (slot->value & 0x00FFFFFFu) | ((u32)(u8)arg0 << 24);

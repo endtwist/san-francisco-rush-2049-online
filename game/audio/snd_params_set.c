@@ -23,6 +23,10 @@ void snd_params_set(s32 h, f32 x, f32 y, f32 z, f32 w)
         if ((x != -2.0f && x != node->pos_x) || (y != -2.0f && y != node->pos_y) || (z != -2.0f && z != node->pos_z) ||
             (w != -2.0f && w != node->pos_w)) {
             m = snd_cmd_alloc();
+            if (m == NULL) {   /* NEW (online): the command pool is full: the change is not posted */
+                mutex_give(MUTEX_SOUND);
+                return;
+            }
             m->kind = 4;
             m->node = node;
             node->msg_count = (u8)(node->msg_count + 1);

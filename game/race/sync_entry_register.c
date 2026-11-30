@@ -17,6 +17,10 @@ void pp_sync_entry_register(s32 arg0, s32 arg1)
 
     mutex_take(MUTEX_SOUND);
     cmd = snd_cmd_alloc();
+    if (cmd == NULL) {   /* NEW (online): the command pool is full: nothing is posted */
+        mutex_give(MUTEX_SOUND);
+        return;
+    }
     cmd->kind = 0;
     cmd->value = (u32)arg0;
     cmd->arg_word = (cmd->arg_word & 0x00FFFFFFu) | ((u32)(u8)arg1 << 24);    /* a byte store: the high byte of the big-endian word */

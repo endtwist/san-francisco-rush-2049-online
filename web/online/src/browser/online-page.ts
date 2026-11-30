@@ -57,6 +57,7 @@ type AppModule = ScreensModuleExports &
     _web_game_state(): number;
     _web_online_your_place(): number;
     _web_online_create_laps(): number;
+    _web_online_create_track(): number;
     _web_snapshot_exclude(pairsPtr: number, count: number): number;
     _web_heap_zone(zone: number, outPtr: number): void;
     _web_view_counts(outPtr: number): void;
@@ -94,6 +95,8 @@ interface PageState {
   yourPlace: number;
   /** The laps the CREATE ROOM screen shows. */
   createLaps: number;
+  /** The track the CREATE ROOM screen shows (race 0-5, circuit 0-3, battle 0-7, stunt 0-3). */
+  createTrack: number;
   /** The game's state word (0x10: the MAIN MENU). */
   gameState: number;
   /** The screens' instance's field counter (a test holds a key until the game has run fields with it down, and up). */
@@ -186,6 +189,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     field: 0,
     yourPlace: -1,
     createLaps: 0,
+    createTrack: 0,
     matches: [],
     captureNext: (name) => pendingCaptures.push(name),
     shotCar: (name) => shotCars[name] ?? null,
@@ -292,6 +296,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       page.field = screens._web_field();
       page.yourPlace = screens._web_online_your_place();
       page.createLaps = screens._web_online_create_laps();
+      page.createTrack = screens._web_online_create_track();
       page.name = host.state.player_name;
       records.pump();
       page.recordsWhere = recordsPort.where();

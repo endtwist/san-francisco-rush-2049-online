@@ -22,9 +22,11 @@ void snd_free(s32 h)
     node = snd_handle_lookup(h);
     if (node != NULL) {
         m = snd_cmd_alloc();
-        m->kind = 6;
-        snd_cmd_set_node(m, node);
-        node->msg_count = (u8)(node->msg_count + 1);
+        if (m != NULL) {   /* NEW (online): a full command pool posts nothing */
+            m->kind = 6;
+            snd_cmd_set_node(m, node);
+            node->msg_count = (u8)(node->msg_count + 1);
+        }
     }
     mutex_give(MUTEX_SOUND);
     if (m != NULL)

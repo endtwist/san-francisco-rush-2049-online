@@ -44,7 +44,8 @@ static void sound_cmd_post_kind1(void)
     SndCmdSlot *cmd;
     mutex_take(MUTEX_SOUND);
     cmd = snd_cmd_alloc();
-    cmd->kind = 1;
+    if (cmd != NULL)   /* NEW (online): a full command pool posts nothing (snd_cmd_send) */
+        cmd->kind = 1;
     mutex_give(MUTEX_SOUND);
     snd_cmd_send(cmd);
 }

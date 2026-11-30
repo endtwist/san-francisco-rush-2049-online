@@ -138,7 +138,8 @@ void pp_audio_options_setup(void)
     if (audio_options.selected_row == 1 || audio_options.selected_row == 2) {
         mutex_take(MUTEX_SOUND);
         cmd = snd_cmd_alloc();
-        cmd->kind = 1;
+        if (cmd != NULL)   /* NEW (online): a full command pool posts nothing (snd_cmd_send) */
+            cmd->kind = 1;
         mutex_give(MUTEX_SOUND);
         snd_cmd_send(cmd);
         pp_snd_master_volume_queue((f32)options.music_volume / 1.0e1f, audio_options_music_amount, 1, 0);

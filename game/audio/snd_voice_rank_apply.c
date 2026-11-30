@@ -38,6 +38,8 @@ void snd_voice_rank_apply(SndPriorityNode *v, s32 dist)
         if (s->state_s32 != 2)
             return;
         c = snd_cmd_alloc();
+        if (c == NULL)   /* NEW (online): the command pool is full: the stop waits for the next ranking */
+            return;
         ARRAY_AT(snd_stop_queue.slots, snd_cmds.stop_count++) = c;
         c->kind = 5;
         snd_cmd_set_node(c, s);
@@ -48,6 +50,8 @@ void snd_voice_rank_apply(SndPriorityNode *v, s32 dist)
         return;
     if (s->pos_x > 0.1f || (!s->looped && s->mode == 1)) {
         c = snd_cmd_alloc();
+        if (c == NULL)   /* NEW (online): the command pool is full: the start waits for the next ranking */
+            return;
         ARRAY_AT(snd_start_queue.slots, snd_cmds.start_count++) = c;
         c->kind = 3;
         snd_cmd_set_node(c, s);

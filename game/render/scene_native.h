@@ -1,8 +1,8 @@
 /*
  * scene_native.h -- the scene-node pool as the native conversion of game/render sees it.
  *
- * The scene nodes are the ModelRec records of native/types.h (`models`, the 68-byte records, 61 of them: the
- * array ends where the next global starts). The count of nodes in use (one more than the highest used index) is `scene_node_count`; `scene.root` is the first node of the root chain. An index into the pool is tested
+ * The scene nodes are the ModelRec records of native/types.h (`models`, the 68-byte records: the original's 600, more in the online
+ * version, SCENE_POOL_NODES below). The count of nodes in use (one more than the highest used index) is `scene_node_count`; `scene.root` is the first node of the root chain. An index into the pool is tested
  * against the real length (array_bounds.h): a node index outside the pool is a fault, not an access to the neighbouring global.
  */
 #ifndef SCENE_NATIVE_H
@@ -11,17 +11,44 @@
 #include "native/types.h"
 #include "native/layout.h"
 #include "native/array_bounds.h"
+#include "native/view_pass.h"
 
 #define SCENE_NODE(i) ARRAY_AT(models, i)
 #define SCENE_NODE_COUNT (scene_node_count)
 #define SCENE_NODE_HIDDEN (1u << 31)
 
+/* The pool (NEW, the online version): `models` holds the original's 600 records and, past them, host-only records for 16 cars in up to 4 views
+ * (tools/native/heap_types.spec `rootattr models | seats`; the original's records keep their N64 home). */
+#define SCENE_POOL_NODES ((s32)(sizeof models / sizeof models[0]))
+
 /* The view's nodes (NEW, the online version; native/view_pass.h). A view pass of an online match (view_pass_isolation) makes and frees the
  * nodes of the HUD's icons as its own view needs them; from the pool the simulation uses, that would move the nodes the simulation makes next,
  * peer by peer. Its nodes come from the top of the pool instead, [SCENE_VIEW_FIRST, SCENE_VIEW_FIRST + scene_view_node_count), and its root-level
  * nodes hang on their own chain (scene_view_root), which the drawing walks after the root chain. The simulation's nodes stay below
- * SCENE_VIEW_FIRST. With the isolation off (every local game) the count stays 0 and the pool is the original's. */
-#define SCENE_VIEW_FIRST 560
+ * SCENE_VIEW_FIRST. With the isolation off (every local game) the count stays 0 and the simulation has the whole pool.
+ *
+ * The discard records (NEW): a full pool gives a request its discard record, the last record of the part that asked (the simulation's: below
+ * SCENE_VIEW_FIRST in an online match, the pool's last in a local game; the view's: the pool's last). The record is initialised as a node, is
+ * never linked into a chain and never counted in use, so the node is not drawn and every later write to it lands there; a node made under it
+ * is the discard record too, and freeing, linking or moving it does nothing (scene_node_free / _link / _reparent). Each part has its own, so
+ * the simulation's stays simulation state (hashed and snapshotted) and the view's stays view state. A discard record's transform is its part's
+ * scratch transform (scene_discard_xforms), a copy of the requester's. */
+/* the simulation's part: 1023 nodes and its discard record (measured peak 601: 16 cars, every venue, 1-4 views, tools/rollback/dl_peak.c); the
+ * view's: the 63 nodes and the discard record from there to the pool's end (measured peak 17) */
+#define SCENE_VIEW_FIRST 1024
+#define SCENE_VIEW_DISCARD (SCENE_POOL_NODES - 1)
+/* the transforms the discard records point at (a copy of the last skipped node's): [0] the simulation's, simulation state; [1] the view's, a view
+ * region (race/view_state.c). A write through a skipped node's transform reaches no owner's. */
+extern Xform scene_discard_xforms[2];
+/* the simulation's discard record, and the end of the part it allocates from */
+static inline s32 scene_sim_discard(void)
+{
+    return view_pass_isolation ? SCENE_VIEW_FIRST - 1 : SCENE_POOL_NODES - 1;
+}
+static inline int scene_node_is_discard(s32 i)
+{
+    return i == SCENE_VIEW_DISCARD || i == scene_sim_discard();
+}
 extern s32 scene_view_node_count;
 extern s16 scene_view_root;
 void scene_view_nodes_reset(void);

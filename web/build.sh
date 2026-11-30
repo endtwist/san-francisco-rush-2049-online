@@ -173,7 +173,7 @@ build_app() {
   local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
   EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_set_high_quality,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending"
   EXPORTS="$EXPORTS,_web_records_publish,_web_records_take_action,_web_records_record_size,_web_records_where"
-  EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_game_state,_web_instance_release,_web_capture_next,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
+  EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_online_create_track,_web_game_state,_web_instance_release,_web_capture_next,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
   # MODULARIZE: one page runs two instances of the app (the ONLINE screens, then the match: web/online/src/browser/online-page.ts),
   # each with its own memory, canvas and file system; the resources bundle's loader runs inside each (--pre-js).
   # The objects of the game go first and the host's after them, so the host's statics lie in few runs of the data segments; the link

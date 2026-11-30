@@ -5,6 +5,7 @@
  * the first child chain. The node is then unlinked: if it is some node's first child that node takes over its sibling; otherwise if it is the scene
  * root (scene.root) the root moves to its sibling; otherwise the previous sibling's link skips it. Its id is set to 0xFFFF and its links to -1, and
  * when it was the last record the live count scene_node_count shrinks past trailing free records.
+ * NEW (the online version): a discard record (a node a full pool skipped, scene_native.h) is no node: freeing it does nothing.
  *
  * ROM: 0x80090088 (416 bytes)
  */
@@ -18,6 +19,9 @@ void scene_node_free(s16 index, s32 free_children, s32 free_siblings)
 {
     ModelRec *node;
     s32 link;
+
+    if (scene_node_is_discard(index))
+        return;
 
     if (free_siblings) {
         node = &SCENE_NODE(index);
@@ -49,7 +53,7 @@ void scene_node_free(s16 index, s32 free_children, s32 free_siblings)
     node->id = 0xFFFF;
     node->child = -1;
     node->sibling = -1;
-    if (index >= SCENE_VIEW_FIRST && index + 1 == SCENE_VIEW_FIRST + scene_view_node_count) {   /* the view's part shrinks the same way */
+    if (scene_view_node_count > 0 && index >= SCENE_VIEW_FIRST && index + 1 == SCENE_VIEW_FIRST + scene_view_node_count) {   /* the view's part shrinks the same way */
         do {
             scene_view_node_count--;
         } while (scene_view_node_count > 0 && SCENE_NODE(SCENE_VIEW_FIRST + scene_view_node_count - 1).id == 0xFFFF);

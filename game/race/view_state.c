@@ -157,6 +157,7 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
     add(user, &models[SCENE_VIEW_FIRST], sizeof models - SCENE_VIEW_FIRST * sizeof models[0]);
     add(user, &scene_view_node_count, sizeof scene_view_node_count);
     add(user, &scene_view_root, sizeof scene_view_root);
+    add(user, &scene_discard_xforms[1], sizeof scene_discard_xforms[1]);   /* the view's discard record's transform */
     add(user, &track_state_block.wrong_way_time, sizeof track_state_block.wrong_way_time);
     add(user, &track_state_block.frame_callback_0, sizeof track_state_block.frame_callback_0);   /* the per-frame callback table's first slot */   /* the HUD's wrong-way timers, one per view */
     for (i = 0; i < sizeof level_objects / sizeof level_objects[0]; i++)   /* an object's sound handle (objects/anim_object_sound_*.c) */

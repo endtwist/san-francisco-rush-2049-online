@@ -8,6 +8,7 @@
 #include "native/app.h"  /* the race and car state as plain values */
 #include "race/race_seats.h"   /* the host's match and seat table */
 #include "native/frame_peaks.h"   /* the frame display-list peaks (gcb_frame_list_peaks) */
+#include "native/pool_peaks.h"    /* the scene node and sound pool peaks (gcb_pool_peaks) */
 #include "native/view_pass.h"     /* the view passes' record cache: a view region */
 #include "race/view_state.h"       /* the state of this machine's views: left out of the sim hash */
 #include "race/match_start.h"   /* match_race_load: the match seed at the race load */
@@ -1021,6 +1022,28 @@ void gcb_frame_list_peaks(GcbFrameListPeaks *out, int reset)
     if (reset) gfx_frame_peaks_reset();
 }
 
+void gcb_pool_peaks(GcbPoolPeaks *out, int reset)
+{
+    PoolPeaks p;
+    GcbPoolPeak *to[POOL_KINDS] = { &out->scene_sim, &out->scene_view, &out->sound_sources, &out->sound_cmds };
+
+    pool_peaks(&p);
+    for (int k = 0; k < POOL_KINDS; k++) {
+        to[k]->used = p.used[k];
+        to[k]->capacity = p.capacity[k];
+        to[k]->skipped = p.skipped[k];
+    }
+    if (reset) pool_peaks_reset();
+}
+
+void gcb_pool_test_limits(uint32_t scene_sim, uint32_t scene_view, uint32_t sound_sources, uint32_t sound_cmds)
+{
+    pool_test_limit_set(POOL_SCENE_SIM, scene_sim);
+    pool_test_limit_set(POOL_SCENE_VIEW, scene_view);
+    pool_test_limit_set(POOL_SOUND_SOURCES, sound_sources);
+    pool_test_limit_set(POOL_SOUND_CMDS, sound_cmds);
+}
+
 /* Synchronous convenience (tests): probe, then build when the hash changed. */
 int gcb_hle_frame(uint64_t *hash, uint32_t *task_out, int *source, size_t *packed_len)
 {
@@ -1197,6 +1220,8 @@ int gcb_view_regions(GcbRegion *out, int max)
         frame_bounds_region(&p, &n);   /* the frame areas' bounds and peaks (native/gfx3d.h): the view side's */
         region_add(&l, p, n);
         frame_blocks_force_original_region(&p, &n);
+        region_add(&l, p, n);
+        pool_peaks_region(&p, &n);   /* the scene node and sound pools' peaks and run-out log (native/pool_peaks.h) */
         region_add(&l, p, n);
     }
     gc_audio_view_regions(region_add, &l);

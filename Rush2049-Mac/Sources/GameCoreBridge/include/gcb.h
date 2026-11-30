@@ -133,6 +133,15 @@ void gcb_set_view_detail(int on);
  * area counts in dropped_frames. Tools (tools/rollback/dl_peak.c) size the frame blocks from it. */
 typedef struct { uint32_t frames, wide_frames, cmds, matrices, lookats, vertices, cmds_2d, dropped_frames; } GcbFrameListPeaks;
 void gcb_frame_list_peaks(GcbFrameListPeaks *out, int reset);
+/* NEW (online): the most the game used of its scene node pool (the simulation's part; an online match's view part) and its sound pools (the
+ * sound sources, the sound command blocks) since the last reset, each pool's size, and the requests a full pool gave nothing (native/pool_peaks.h:
+ * a skipped node, a sound not played, a command not posted); reset != 0 starts over after the read. Tools (tools/rollback/dl_peak.c) size the
+ * pools from it. */
+typedef struct { uint32_t used, capacity, skipped; } GcbPoolPeak;
+typedef struct { GcbPoolPeak scene_sim, scene_view, sound_sources, sound_cmds; } GcbPoolPeaks;
+void gcb_pool_peaks(GcbPoolPeaks *out, int reset);
+/* tools: each pool counts as full at the given number in use (0: its size), to run what a full pool does (dl_peak --pool-limits) */
+void gcb_pool_test_limits(uint32_t scene_sim, uint32_t scene_view, uint32_t sound_sources, uint32_t sound_cmds);
 /* tools: every frame in the original's frame blocks (1), whatever the match, to check that frames outgrowing them drop what does not fit */
 void gcb_frame_blocks_original(int on);
 /* the N64 paint colour index (0..31) whose RGBA5551 colour (paint_colors_rgba5551, car_model_tables_init) is `color`, -1 none:

@@ -24,6 +24,7 @@
 #include "native/level_obj.h"
 #include "race/race_seats.h"
 #include "native/view_pass.h"
+#include "render/scene_native.h"
 void scene_node_hide(s32 node, s32 mode, u32 views);
 s32 scene_node_create(s32 id, Xform *object, s16 parent, s32 flags);
 void scene_node_free(s16 index, s32 free_children, s32 free_siblings);
@@ -40,13 +41,13 @@ void pp_rotateuv(const f32 *angles, f32 *mat);
 /* resource_set_object: the object field of a scene resource record */
 static void resource_set_object(s16 index, s16 object)
 {
-    models[array_idx(index, 600)].id = (u16)object;
+    SCENE_NODE(index).id = (u16)object;
 }
 
 /* resource_set_color: the colour word of a scene resource record */
 static void resource_set_color(s16 index, u32 color)
 {
-    models[array_idx(index, 600)].v3C = color;
+    SCENE_NODE(index).v3C = color;
 }
 
 /* the scene nodes and pool entry of a finished coin go, and its effect node */

@@ -56,6 +56,7 @@ PP_PROD_SRCS := \
   render/scene_node_last_sibling.c \
   render/scene_node_link.c \
   render/scene_node_create.c \
+  render/pool_peaks.c \
   objects/obj_pool_alloc.c \
   physics/car_wheel_fx_spawn.c \
   render/scene_node_find_prev.c \

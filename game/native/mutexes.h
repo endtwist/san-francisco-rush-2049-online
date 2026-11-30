@@ -40,9 +40,12 @@ static inline void snd_mutex_take(void) { mutex_take(MUTEX_SOUND); }
 #endif
 static inline void snd_mutex_release(void) { mutex_give(MUTEX_SOUND); }
 
-/* posts a filled sound command to the sound thread (NULL, the command pool being exhausted, posts the message word 0) */
+/* posts a filled sound command to the sound thread. NEW (the online version): NULL (the command pool was full, snd_cmd_alloc) posts nothing;
+ * the original posted the message word 0. */
 static inline void snd_cmd_send(const SndCmdSlot *cmd)
 {
+    if (cmd == NULL)
+        return;
     if (osSendMesg(service_queue(SERVICE_QUEUE_SND_CMD), (OSMesg)cmd, OS_MESG_NOBLOCK) == 0 && snd_cmd_posted_hook != NULL)
         snd_cmd_posted_hook();
 }

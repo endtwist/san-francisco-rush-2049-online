@@ -55,7 +55,8 @@ void pp_results_flow_update(void)
     ghost.compressed = 0;
     snd_mutex_take();
     slot = snd_cmd_alloc();
-    slot->kind = 1;
+    if (slot != NULL)   /* NEW (online): a full command pool posts nothing (snd_cmd_send) */
+        slot->kind = 1;
     snd_mutex_release();
     snd_cmd_send(slot);
     if (options.song < 13) {
