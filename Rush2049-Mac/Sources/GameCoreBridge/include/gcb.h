@@ -124,12 +124,17 @@ void  gcb_hle_snapshot_free(void *snap);
 int   gcb_hle_build(void *snap, uint32_t task, uint8_t **packed, size_t *len);
 void  gcb_hle_free(void *p);
 void  gcb_hle_set_aspect(float aspect);
+/* View detail (NEW; the hosts' high-quality setting): 1 = longer view-side level-of-detail switch distances (x2) and draw
+ * distances (x2, model cull and fog cull), 0 = the ROM's. Read only by the view pass's scene walk; the block it writes is a view
+ * region (left out of the sim hash and snapshots), so peers may differ. */
+void gcb_set_view_detail(int on);
 /* the N64 paint colour index (0..31) whose RGBA5551 colour (paint_colors_rgba5551, car_model_tables_init) is `color`, -1 none:
  * a car body call's paint colour (TLUT entry 32) selects models/<OBJ>_LOD<n>@paint<k>.glb */
 int   gcb_paint_index(uint16_t color);
 /* dev (RUSH_DEV_PAINT_CYCLE / _TRIM): rebuild car `car`'s paint palette with paint colours first, second, third (-1 keeps the car's own).
  * Game state: review runs only, never in play */
 void  gcb_dev_paint(int car, int first, int second, int third);   /* references/display-lists-and-textures.md host view (4/3 = ROM) */
+void gcb_dev_camera_view(int view);   /* review runs only (RUSH_DEV_CAMERA): the player's camera view; game state */
 /* probe + build when *hash changed; *packed_len = blob size built (0 = none) */
 int   gcb_hle_frame(uint64_t *hash, uint32_t *task, int *source, size_t *packed_len);
 

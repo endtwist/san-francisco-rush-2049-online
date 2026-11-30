@@ -161,6 +161,7 @@ class Game {
                 renderer.latchFrame()
             }
             devPaintCycle(field: f)
+            devCamera(field: f)
             gcb_boot_tick()
             Rumble.shared.update(gcb_rumble(0) != 0)   // Rumble Pak motor -> controller haptics
             if quickStart && !lapsApplied && gcb_game_state() == 0x00200000 {
@@ -194,6 +195,19 @@ class Game {
             devPaintShown = k; gcb_dev_paint(0, Int32(k), devTrim?.second ?? -1, devTrim?.third ?? -1)
             FileHandle.standardError.write(Data(String(format: "[paint] field %d: car 0 paint %d (state %08x)\n", field, k, gcb_game_state()).utf8))
         }
+    }
+    /// Dev review of car models from around the car (RUSH_DEV_CAMERA=<field>:<view>): from that field of the race, the player's camera
+    /// view is `view` (5: the finish camera's orbit, once around the car every 6 s). It changes game state: review runs with RUSH_SHOT only.
+    private lazy var devCameraView: (field: Int, view: Int32)? = {
+        let p = (env["RUSH_DEV_CAMERA"] ?? "").split(separator: ":").compactMap { Int($0) }
+        return p.count == 2 ? (p[0], Int32(p[1])) : nil
+    }()
+    private var devCameraApplied = false
+    private func devCamera(field: Int) {
+        guard let c = devCameraView, !devCameraApplied, field >= c.field, gcb_game_state() & 0x00600000 != 0 else { return }
+        devCameraApplied = true
+        gcb_dev_camera_view(c.view)
+        FileHandle.standardError.write(Data(String(format: "[camera] field %d: view %d\n", field, c.view).utf8))
     }
     func quit() { running = false }
 

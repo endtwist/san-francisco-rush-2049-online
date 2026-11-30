@@ -50,6 +50,8 @@ public struct RHLERenderStats {
     public var unmodelled = 0         // draws using RDP features not modelled (detail/sharpen LOD)
     public var objectsHidden = 0
     public var callsSubstituted = 0   // object calls drawn from a GLB
+    public var trianglesSmoothed = 0  // game triangles drawn as rounded patches (RHLEBodySmoothing)
+    public var smoothMs = 0.0         // CPU time tessellating them
     public var texturesBound = 0
     public var texturesSubstituted = 0
     public var pipelines = 0
@@ -66,6 +68,16 @@ public struct RHLEConfig {
     public var substituteModels = true
     /// Validation: false forces the uber combiner for every draw.
     public var useGenerated = true
+    /// High quality (NOT the N64's look; off = today's output exactly): every texture with a mip chain (RHLETextureCache.highQuality),
+    /// trilinear + 16x anisotropic filtering on 3D surfaces, replacement mip keys sharing one chain, explicit pixel-centre gradients,
+    /// and alpha-to-coverage for alpha-tested cut-outs when the target is multisampled (sampleCount > 1). The app pairs it with 4x MSAA.
+    public var highQuality = false
+    /// Host-only level-of-detail bias for GLB-substituted objects: a call the game drew at level n is drawn with the
+    /// substitute of level max(0, n - bias) when there is one. 0 here: this repo scales the game's own switch distances
+    /// in the view pass (gcb_set_view_detail); a build that cannot change the game code can set 1 with high quality.
+    public var modelLodBias = 0
+    /// High quality only: round the allowlisted N64 car bodies (RHLEBodySmoothing) the game draws with its own model.
+    public var smoothBodies = true
     public init() {}
 }
 
@@ -75,7 +87,16 @@ public final class RHLERenderer {
     let library: MTLLibrary
     public let colorFormat: MTLPixelFormat
     public let depthFormat: MTLPixelFormat
-    public let sampleCount: Int
+    /// Samples per pixel of the target the encoder draws into (1, or 4 with high quality). Changing it rebuilds the pipelines.
+    public var sampleCount: Int {
+        didSet {
+            guard sampleCount != oldValue else { return }
+            pipelines.removeAll()
+            _ = precompile()
+        }
+    }
+    /// The largest anisotropy the high-quality samplers use (Metal: 1...16).
+    public static let maxAnisotropy = 16
     var pipelines: [String: MTLRenderPipelineState] = [:]
     var depthStates: [String: MTLDepthStencilState] = [:]
     var samplers: [String: MTLSamplerState] = [:]
@@ -83,6 +104,13 @@ public final class RHLERenderer {
     public var config = RHLEConfig()
     public let textures: RHLETextureCache
     public let models: RHLEModelLibrary
+    /// Rounded N64 car bodies (high quality): data from Resources/models/body_smoothing.json, reloaded with the resources or pack.
+    public private(set) var bodySmoothing: RHLEBodySmoothing
+    var smoothRing: [MTLBuffer] = []
+    var smoothRingIndex = 0
+    var smoothIndices: MTLBuffer?
+    var smoothIndexTriangles = 0
+    var smoothVertices: [UInt8] = []
     var ring: [MTLBuffer] = []
     var ringIndex = 0
     /// The N64 paint colour index of an RGBA5551 colour (the host's game state: paint_colors_rgba5551), nil = none; selects
@@ -96,7 +124,7 @@ public final class RHLERenderer {
     /// textures/aliases.json, models/<OBJ>[_LOD<n>].glb.
     public var resources: URL? {
         get { textures.resources }
-        set { textures.setResources(newValue); models.setResources(newValue) }
+        set { textures.setResources(newValue); models.setResources(newValue); reloadBodySmoothing() }
     }
 
     /// Optional texture pack: a folder with the same textures/ layout, searched
@@ -105,6 +133,14 @@ public final class RHLERenderer {
         get { textures.texturePack }
         set { textures.setTexturePack(newValue) }
     }
+
+    /// The pack whose models/ folder is searched first (models and body_smoothing.json).
+    public var modelPack: URL? {
+        get { models.pack }
+        set { models.setPack(newValue); reloadBodySmoothing() }
+    }
+
+    func reloadBodySmoothing() { bodySmoothing = RHLEBodySmoothing(resources: models.resources, pack: models.pack) }
 
     public init?(device: MTLDevice? = nil, colorFormat: MTLPixelFormat = .rgba8Unorm, depthFormat: MTLPixelFormat = .depth32Float,
                  sampleCount: Int = 1, resources: URL? = nil, precompile: Bool = true) {
@@ -120,6 +156,7 @@ public final class RHLERenderer {
         }
         textures = RHLETextureCache(device: dev, resources: resources)
         models = RHLEModelLibrary(device: dev, resources: resources)
+        bodySmoothing = RHLEBodySmoothing(resources: resources, pack: nil)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
         let t = dev.makeTexture(descriptor: d)!
         var w: UInt32 = 0xFFFFFFFF
@@ -134,28 +171,44 @@ public final class RHLERenderer {
 
     /// Create every pipeline the census lists (generated functions x blend
     /// kind), plus the uber fallback and the GLB-substitute variants, so
-    /// nothing is compiled while the game runs. Returns (count, ms).
+    /// nothing is compiled while the game runs. Multisampled: the opaque ones
+    /// with alpha-to-coverage too (high-quality cut-outs). Returns (count, ms).
     @discardableResult
     public func precompile() -> (pipelines: Int, ms: Double) {
         let t0 = Date()
+        let multisampled = sampleCount > 1
+        let coverage = multisampled ? [false, true] : [false]
+        let depthOutputs = multisampled ? [true, false] : [true]
         for (fn, bk) in RHLECombinersGen.pipelines {
-            _ = pipeline(fragment: fn, blend: BlendKind(rawValue: bk) ?? .opaque, glb: false)
-            _ = pipeline(fragment: fn, blend: BlendKind(rawValue: bk) ?? .opaque, glb: true)
+            let blend = BlendKind(rawValue: bk) ?? .opaque
+            for a2c in coverage where !a2c || blend == .opaque {
+                for wd in depthOutputs {
+                    _ = pipeline(fragment: fn, blend: blend, glb: false, alphaToCoverage: a2c, writesDepth: wd)
+                    _ = pipeline(fragment: fn, blend: blend, glb: true, alphaToCoverage: a2c, writesDepth: wd)
+                }
+            }
         }
-        for bk in [BlendKind.opaque, .alpha, .additive, .mulDst] { _ = pipeline(fragment: "rhle_fs", blend: bk, glb: false) }
+        for bk in [BlendKind.opaque, .alpha, .additive, .mulDst] {
+            for wd in depthOutputs { _ = pipeline(fragment: "rhle_fs", blend: bk, glb: false, writesDepth: wd) }
+        }
+        if multisampled { for wd in depthOutputs { _ = pipeline(fragment: "rhle_fs", blend: .opaque, glb: false, alphaToCoverage: true, writesDepth: wd) } }
         return (pipelines.count, Date().timeIntervalSince(t0) * 1000)
     }
 
-    func pipeline(fragment: String, blend: BlendKind, glb: Bool) -> MTLRenderPipelineState? {
-        let key = "\(fragment)|\(blend.rawValue)|\(glb ? 1 : 0)"
+    func pipeline(fragment: String, blend: BlendKind, glb: Bool, alphaToCoverage: Bool = false, writesDepth: Bool = true) -> MTLRenderPipelineState? {
+        let key = "\(fragment)|\(blend.rawValue)|\(glb ? 1 : 0)\(alphaToCoverage ? "|a2c" : "")\(writesDepth ? "" : "|nd")"
         if let p = pipelines[key] { return p }
-        guard let ff = library.makeFunction(name: fragment) else { return nil }
+        let constants = MTLFunctionConstantValues()
+        var wd = writesDepth
+        constants.setConstantValue(&wd, type: .bool, index: 0)
+        guard let ff = try? library.makeFunction(name: fragment, constantValues: constants) else { return nil }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = library.makeFunction(name: glb ? "rhle_vs_glb" : "rhle_vs")
         d.fragmentFunction = ff
         d.colorAttachments[0].pixelFormat = colorFormat
         d.depthAttachmentPixelFormat = depthFormat
         d.rasterSampleCount = sampleCount
+        d.isAlphaToCoverageEnabled = alphaToCoverage
         let ca = d.colorAttachments[0]!
         switch blend {
         case .opaque: ca.isBlendingEnabled = false
@@ -192,15 +245,17 @@ public final class RHLERenderer {
     /// Address modes follow the references/display-lists-and-textures.md effective mode of the decoded image:
     /// a clamped axis was decoded at tile size (mask repeats inside baked in),
     /// a wrapped/mirrored axis at its 2^mask period.
-    func sampler(modeS: Int, modeT: Int, linear: Bool, mip: Bool = false) -> MTLSamplerState? {
+    /// High quality: `anisotropic` (16x) on mipmapped 3D surfaces.
+    func sampler(modeS: Int, modeT: Int, linear: Bool, mip: Bool = false, anisotropic: Bool = false) -> MTLSamplerState? {
         func mode(_ m: Int) -> MTLSamplerAddressMode { m == 2 ? .clampToEdge : (m == 1 ? .mirrorRepeat : .repeat) }
-        let key = "\(modeS)\(modeT)\(linear)\(mip)"
+        let key = "\(modeS)\(modeT)\(linear)\(mip)" + (anisotropic ? "a" : "")
         if let s = samplers[key] { return s }
         let d = MTLSamplerDescriptor()
         d.sAddressMode = mode(modeS); d.tAddressMode = mode(modeT)
         d.minFilter = linear ? .linear : .nearest
         d.magFilter = linear ? .linear : .nearest
         if mip { d.mipFilter = .linear }
+        if mip && anisotropic { d.maxAnisotropy = RHLERenderer.maxAnisotropy }
         d.normalizedCoordinates = true
         let s = device.makeSamplerState(descriptor: d)
         samplers[key] = s
@@ -258,6 +313,8 @@ public final class RHLERenderer {
         var blend = BlendKind.opaque
         var zcmp = false, zupd = false, decal = false
         var linear = false
+        var alphaToCoverage = false
+        var writesDepth = true      // false: the rasterised per-sample depth (multisampled, no prim depth; RHLEShaders FOut)
     }
 
     func drawState(_ d: RHLEDraw, sx: Float) -> DrawState {
@@ -284,6 +341,7 @@ public final class RHLERenderer {
         if bk.cyc0InShader { s.u.mode.w = 1 }
         s.blend = bk.0
         s.u.misc = SIMD4(Float(d.primLod) / 255, (omL & 4) != 0 ? Float(d.primZ) / 32767 : -1, bk.finalInShader ? 1 : 0, sx)
+        s.writesDepth = sampleCount == 1 || (omL & 4) != 0
         s.zcmp = (omL >> 4) & 1 == 1 && d.geomBits & 1 == 1 || ((omL >> 4) & 1 == 1 && d.kind != 0)
         s.zupd = (omL >> 5) & 1 == 1
         s.decal = (omL >> 10) & 3 == 3
@@ -294,6 +352,13 @@ public final class RHLERenderer {
             s.fragment = fn; s.generated = true
         }
         if !config.useGenerated { s.fragment = "rhle_fs"; s.generated = false }
+        // high quality, multisampled: an opaque alpha-tested cut-out writes its coverage from alpha instead of discarding
+        if config.highQuality && sampleCount > 1 && s.blend == .opaque && (ac == 1 || ac == 2) && cyc <= 1 {
+            s.alphaToCoverage = true
+            s.u.lod.z = 1
+        }
+        // high quality: sample with the pixel-centre derivatives (RHLEShaders VOut.stCenter, rhle_texels)
+        if config.highQuality { s.u.lod.w = 1 }
         return s
     }
 
@@ -338,7 +403,12 @@ public final class RHLERenderer {
                 if name.hasPrefix("CAR") { paint.colors = (c.paintColor, c.paintColor2, c.paintColor3) }
                 if name.hasPrefix("CAR"), let r = name.range(of: "FRAME1") { bodyPaint[name[..<r.lowerBound]] = paint }
                 else if name.hasPrefix("CAR"), name.hasSuffix("SHEEN") { paint = bodyPaint[name.dropLast(5)] ?? (nil, nil, nil) }
-                if let m = models.model(name: name, lod: c.lod, paint: paint.primary, trim: paint.trim, colors: paint.colors) { subst[ci] = m }
+                let biased = max(0, c.lod - config.modelLodBias)
+                if biased != c.lod, let m = models.model(name: name, lod: biased, paint: paint.primary, trim: paint.trim, colors: paint.colors),
+                   config.highQuality || !m.highQualityOnly {
+                    subst[ci] = m
+                } else if let m = models.model(name: name, lod: c.lod, paint: paint.primary, trim: paint.trim, colors: paint.colors),
+                          config.highQuality || !m.highQualityOnly { subst[ci] = m }
             }
         }
         if traceModels {   // RUSH_HLE_TRACE=models: which car objects the frame calls and how many calls have a substitute
@@ -353,6 +423,7 @@ public final class RHLERenderer {
                 FileHandle.standardError.write(Data("[models] \(models.resources?.path ?? "no resources"): \(models.files.count) files, \(frame.calls.count) object calls, \(subst.count) substituted; car calls \(carCalls)\n".utf8))
             }
         }
+        let smoothed = config.highQuality && config.smoothBodies ? smoothBodyDraws(frame, substituted: subst) : [:]
         var zimg: UInt32 = 0
         let lastCimg = frame.draws.last?.cimgAddr ?? 0
         for (i, d) in frame.draws.enumerated() {
@@ -367,49 +438,26 @@ public final class RHLERenderer {
                 if i == c.firstDraw { drawModel(m, call: c, frame: frame, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze) }
                 continue
             }
+            var s = drawState(d, sx: sx)
             var xform = SIMD4<Float>(squeeze, 0, 0, 0)
             enc.setVertexBytes(&xform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
-            var s = drawState(d, sx: sx)
             if (d.omH >> 17) & 3 != 0 && (d.omH >> 20) & 3 == 1 && d.omH & 0x10000 != 0 { stats.unmodelled += 1 }
             let cyc = Int((d.omH >> 20) & 3)
-            var tiles = [SIMD4<Float>](repeating: .zero, count: 8), tsizes = [SIMD4<Float>](repeating: .zero, count: 8)
-            let lodOn = cyc == 1 && (d.omH & 0x10000) != 0 && d.kind == 0
-            for k in 0..<8 {
-                guard k < d.tiles.count else {
-                    enc.setFragmentTexture(dummy, index: k)
-                    enc.setFragmentSamplerState(sampler(modeS: 2, modeT: 2, linear: false), index: k)
-                    continue
-                }
-                let t = d.tiles[k]
-                var tile = SIMD4<Float>(RHLERenderer.shiftFactor(t.shifts), RHLERenderer.shiftFactor(t.shiftt),
-                                        Float(t.uls) / 4, Float(t.ult) / 4)
-                if d.kind == 1 { tile.x = 1; tile.y = 1 }   // rects: st already per-pixel texel coords
-                var tsize = SIMD4<Float>(1, 1, s.linear ? 1 : 0, 0)
-                var tex: MTLTexture = dummy
-                var modeS = (t.cms & 2 != 0 || t.masks == 0) ? 2 : (t.cms & 1), modeT = (t.cmt & 2 != 0 || t.maskt == 0) ? 2 : (t.cmt & 1)
-                var mip = false
-                if k < d.tex.count, d.tex[k] >= 0, let e = textures.texture(d.tex[k], of: frame) {
-                    tex = e.texture
-                    mip = e.mipmapped
-                    stats.texturesBound += 1
-                    if e.substituted { stats.texturesSubstituted += 1 }
-                    // sample in the ORIGINAL texel space even when substituted
-                    let info = frame.textures[d.tex[k]]
-                    tsize = SIMD4(Float(info.w), Float(info.h), s.linear ? 1 : 0, 1)
-                    modeS = info.modeS; modeT = info.modeT
-                }
-                tiles[k] = tile; tsizes[k] = tsize
-                enc.setFragmentTexture(tex, index: k)
-                enc.setFragmentSamplerState(sampler(modeS: modeS, modeT: modeT, linear: s.linear || mip, mip: mip), index: k)
-            }
-            s.u.tile = (tiles[0], tiles[1], tiles[2], tiles[3], tiles[4], tiles[5], tiles[6], tiles[7])
-            s.u.tsize = (tsizes[0], tsizes[1], tsizes[2], tsizes[3], tsizes[4], tsizes[5], tsizes[6], tsizes[7])
-            s.u.lod = SIMD4(lodOn ? 1 : 0, Int32(max(0, d.tiles.count - 1)), 0, 0)
+            bindTiles(d, state: &s, frame: frame, enc: enc)
             guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false) else { continue }
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
+            if let sm = smoothed[i], let ib = smoothIndices {
+                enc.setVertexBuffer(smoothRing[smoothRingIndex], offset: 0, index: 0)
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: sm.triangles * bodySmoothing.indicesPerTriangle, indexType: .uint32,
+                                          indexBuffer: ib, indexBufferOffset: 0, instanceCount: 1, baseVertex: sm.firstVertex, baseInstance: 0)
+                enc.setVertexBuffer(ring[ringIndex], offset: 0, index: 0)
+                stats.trianglesSmoothed += sm.triangles
+                stats.triangles += sm.triangles * bodySmoothing.indicesPerTriangle / 3
+            } else {
+                enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
+                stats.triangles += d.n / 3
+            }
             stats.drawsSubmitted += 1
-            stats.triangles += d.n / 3
             if s.generated { stats.generatedDraws += 1 } else {
                 stats.uberDraws += 1
                 stats.uberKeys.insert(String(format: "%06X:%08X:c%d", d.combW0, d.combW1, cyc))
@@ -418,10 +466,109 @@ public final class RHLERenderer {
         textures.endFrame()
     }
 
+    /// N64 viewport -> framebuffer clip (the interpreter's fb_pos), times the call's projection and model-view: model -> fb clip.
+    func callClipMatrix(_ c: RHLEObjCall, frame: RHLEFrame) -> simd_float4x4 {
+        let W = Float(frame.fbW), H = Float(frame.fbH)
+        let vsx = Float(c.vpScale.x) / 4, vsy = Float(c.vpScale.y) / 4, vtx = Float(c.vpTrans.x) / 4, vty = Float(c.vpTrans.y) / 4
+        let F = simd_float4x4(SIMD4(2 * vsx / W, 0, 0, 0), SIMD4(0, 2 * vsy / H, 0, 0), SIMD4(0, 0, 0.5, 0),
+                              SIMD4(2 * vtx / W - 1, 1 - 2 * vty / H, 0.5, 1))
+        return F * c.proj * c.mv            // simd matrices are the N64 row-vector matrices transposed
+    }
+
+    /// Tessellate the triangles of every smoothed body call (allowlisted, the game's own model) into this frame's smoothing
+    /// buffer: draw index -> its first vertex there and its triangle count.
+    func smoothBodyDraws(_ frame: RHLEFrame, substituted: [Int: RHLEModel]) -> [Int: (firstVertex: Int, triangles: Int)] {
+        guard !bodySmoothing.isEmpty else { return [:] }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        var out: [Int: (firstVertex: Int, triangles: Int)] = [:]
+        smoothVertices.removeAll(keepingCapacity: true)
+        let perTriangle = bodySmoothing.verticesPerTriangle
+        var most = 0
+        for (ci, c) in frame.calls.enumerated() where substituted[ci] == nil && c.objectIndex >= 0 && c.objectIndex < frame.objects.count {
+            guard let body = bodySmoothing.bodyPrefix(object: frame.objects[c.objectIndex].name, lod: c.lod) else { continue }
+            let mvpf = callClipMatrix(c, frame: frame)
+            for di in c.firstDraw..<(c.firstDraw + c.drawCount) {
+                let d = frame.draws[di]
+                guard d.kind == 0, d.n >= 3 else { continue }
+                let first = smoothVertices.count / RHLEFrame.vertexStride
+                let n = bodySmoothing.tessellate(body: body, frame: frame, first: d.first, count: d.n / 3, mv: c.mv, mvpf: mvpf,
+                                                 into: &smoothVertices)
+                out[di] = (first, n)
+                most = max(most, n)
+            }
+        }
+        if !out.isEmpty {
+            if most > smoothIndexTriangles || smoothIndices == nil {   // the pattern repeated, triangle t's vertices at t * perTriangle
+                smoothIndexTriangles = max(most, 512)
+                var idx: [UInt32] = []
+                idx.reserveCapacity(smoothIndexTriangles * bodySmoothing.indicesPerTriangle)
+                for t in 0..<smoothIndexTriangles { idx += bodySmoothing.pattern.map { $0 + UInt32(t * perTriangle) } }
+                smoothIndices = idx.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }
+            }
+            let n = smoothVertices.count
+            if smoothRing.count < 3 { smoothRing.append(device.makeBuffer(length: max(n, 4096), options: .storageModeShared)!) }
+            smoothRingIndex = (smoothRingIndex + 1) % smoothRing.count
+            if smoothRing[smoothRingIndex].length < n { smoothRing[smoothRingIndex] = device.makeBuffer(length: n * 3 / 2, options: .storageModeShared)! }
+            smoothVertices.withUnsafeBytes { smoothRing[smoothRingIndex].contents().copyMemory(from: $0.baseAddress!, byteCount: n) }
+        }
+        stats.smoothMs += (CFAbsoluteTimeGetCurrent() - t0) * 1000
+        return out
+    }
+
+    /// Bind a draw's tiles (textures and samplers 0..7) and set its tile uniforms, as the draw list's own triangles sample them.
+    func bindTiles(_ d: RHLEDraw, state s: inout DrawState, frame: RHLEFrame, enc: MTLRenderCommandEncoder) {
+        let cyc = Int((d.omH >> 20) & 3)
+        var tiles = [SIMD4<Float>](repeating: .zero, count: 8), tsizes = [SIMD4<Float>](repeating: .zero, count: 8)
+        let lodOn = cyc == 1 && (d.omH & 0x10000) != 0 && d.kind == 0
+        let hq = config.highQuality
+        for k in 0..<8 {
+            guard k < d.tiles.count else {
+                enc.setFragmentTexture(dummy, index: k)
+                enc.setFragmentSamplerState(sampler(modeS: 2, modeT: 2, linear: false), index: k)
+                continue
+            }
+            let t = d.tiles[k]
+            var tile = SIMD4<Float>(RHLERenderer.shiftFactor(t.shifts), RHLERenderer.shiftFactor(t.shiftt),
+                                    Float(t.uls) / 4, Float(t.ult) / 4)
+            if d.kind == 1 { tile.x = 1; tile.y = 1 }   // rects: st already per-pixel texel coords
+            var tsize = SIMD4<Float>(1, 1, s.linear ? 1 : 0, 0)
+            var tex: MTLTexture = dummy
+            var modeS = (t.cms & 2 != 0 || t.masks == 0) ? 2 : (t.cms & 1), modeT = (t.cmt & 2 != 0 || t.maskt == 0) ? 2 : (t.cmt & 1)
+            var mip = false
+            if k < d.tex.count, d.tex[k] >= 0, let e = textures.texture(d.tex[k], of: frame) {
+                tex = e.texture
+                // high quality: the game's own textures (the resources folder's same-size PNGs too) are mipmapped for 3D surfaces
+                // only (2D stays the game's texels), and not in TEXLOD draws, whose tiles are the game's own mip levels already
+                // blended by the LOD fraction: a hardware chain inside each level averaged the road's alpha-0 texels into their
+                // neighbours, and its alpha test (ALPHA_CVG_SEL) let the black clear through as dark specks. A larger
+                // replacement is mipmapped in TEXLOD draws too: every N64 level's key resolves to the one shared image, the
+                // sample (tc / tsize) is at the same place in it whichever tile, and its own chain picks the level from the
+                // derivatives in the replacement's texel space. Holding tile k at chain level k (as the N64 level would be)
+                // only blurred it: level k of a 4x replacement is still 4x that N64 level, and the hardware already goes there
+                // when the surface is that far away.
+                mip = e.mipmapped && (!hq || e.upscaled || (d.kind == 0 && !lodOn))
+                stats.texturesBound += 1
+                if e.substituted { stats.texturesSubstituted += 1 }
+                // sample in the ORIGINAL texel space even when substituted
+                let info = frame.textures[d.tex[k]]
+                tsize = SIMD4(Float(info.w), Float(info.h), s.linear ? 1 : 0, 1)
+                modeS = info.modeS; modeT = info.modeT
+            }
+            tiles[k] = tile; tsizes[k] = tsize
+            enc.setFragmentTexture(tex, index: k)
+            enc.setFragmentSamplerState(sampler(modeS: modeS, modeT: modeT, linear: s.linear || mip, mip: mip,
+                                                anisotropic: hq && mip && d.kind == 0), index: k)
+        }
+        s.u.tile = (tiles[0], tiles[1], tiles[2], tiles[3], tiles[4], tiles[5], tiles[6], tiles[7])
+        s.u.tsize = (tsizes[0], tsizes[1], tsizes[2], tsizes[3], tsizes[4], tsizes[5], tsizes[6], tsizes[7])
+        s.u.lod = SIMD4(lodOn ? 1 : 0, Int32(max(0, d.tiles.count - 1)), s.u.lod.z, s.u.lod.w)
+    }
+
     /// Pipeline, depth, bias, scissor. false = nothing visible (skip).
     func setState(_ s: DrawState, d: RHLEDraw, enc: MTLRenderCommandEncoder, width: Int, height: Int, sx: Float, sy: Float,
                   squeeze: Float, glb: Bool) -> Bool {
-        guard let ps = pipeline(fragment: s.fragment, blend: s.blend, glb: glb) else { return false }
+        guard let ps = pipeline(fragment: s.fragment, blend: s.blend, glb: glb, alphaToCoverage: s.alphaToCoverage,
+                                writesDepth: s.writesDepth) else { return false }
         enc.setRenderPipelineState(ps)
         enc.setDepthStencilState(depthState(compare: s.zcmp, update: s.zupd))
         if s.decal { enc.setDepthBias(-4, slopeScale: -1, clamp: 0) } else { enc.setDepthBias(0, slopeScale: 0, clamp: 0) }
@@ -443,13 +590,8 @@ public final class RHLERenderer {
                    sx: Float, sy: Float, squeeze: Float) {
         guard c.drawCount > 0 else { return }
         stats.callsSubstituted += 1
-        // N64 viewport -> framebuffer clip (same mapping as the interpreter's fb_pos)
-        let W = Float(frame.fbW), H = Float(frame.fbH)
-        let vsx = Float(c.vpScale.x) / 4, vsy = Float(c.vpScale.y) / 4, vtx = Float(c.vpTrans.x) / 4, vty = Float(c.vpTrans.y) / 4
-        let F = simd_float4x4(SIMD4(2 * vsx / W, 0, 0, 0), SIMD4(0, 2 * vsy / H, 0, 0), SIMD4(0, 0, 0.5, 0),
-                              SIMD4(2 * vtx / W - 1, 1 - 2 * vty / H, 0.5, 1))
         var g = RHLEGlbU()
-        g.mvpf = F * c.proj * c.mv            // simd matrices are the N64 row-vector matrices transposed
+        g.mvpf = callClipMatrix(c, frame: frame)
         g.mv = c.mv
         let nl = min(2, c.nlights)
         func l4(_ v: SIMD3<Float>) -> SIMD4<Float> { SIMD4(v.x, v.y, v.z, 0) }
@@ -457,23 +599,34 @@ public final class RHLERenderer {
         g.lightDir = (l4(c.lightDir[0]), l4(c.lightDir[1]), l4(c.lightDir[2]))
         g.fog = SIMD4(c.fogMul, c.fogOfs, squeeze, 0)
         for p in m.primitives {
-            let d = frame.draws[c.firstDraw + min(max(0, p.drawIndex), c.drawCount - 1)]
+            let d: RHLEDraw
+            if let tile = p.n64Tile {   // game-textured: the call's draw on that tile, as it is (none this frame: nothing to draw)
+                guard let k = (c.firstDraw..<(c.firstDraw + c.drawCount)).first(where: { frame.draws[$0].texTile == tile && frame.draws[$0].kind == 0 })
+                else { continue }
+                d = frame.draws[k]
+            } else {
+                d = frame.draws[c.firstDraw + min(max(0, p.drawIndex), c.drawCount - 1)]
+            }
             var s = drawState(d, sx: sx)
             g.factor = p.factor
             g.flags = SIMD4(p.hasColor ? 1 : 0, (!p.hasColor && p.hasNormal && d.geomBits & 0x20000 != 0) ? 1 : 0,
                             d.geomBits & 0x10000 != 0 ? 1 : 0, Int32(nl))
-            // TEXEL0/1 = the GLB texture in its own normalized space:
-            // tc = uv*W - 0.5*bilinear (+0.5 in sample_tile) -> uv
-            let lin: Float = p.linear ? 1 : 0
-            let tw = Float(p.texW), th = Float(p.texH)
-            let tile = SIMD4<Float>(tw, th, 0.5 * lin, 0.5 * lin), tsize = SIMD4<Float>(tw, th, lin, 1)
-            s.u.tile = (tile, tile, .zero, .zero, .zero, .zero, .zero, .zero)
-            s.u.tsize = (tsize, tsize, .zero, .zero, .zero, .zero, .zero, .zero)
-            s.u.lod = .zero
-            let tex = p.texture ?? dummy
-            for k in 0..<8 {
-                enc.setFragmentTexture(k < 2 ? tex : dummy, index: k)
-                enc.setFragmentSamplerState(sampler(modeS: p.wrapS, modeT: p.wrapT, linear: p.linear), index: k)
+            if p.n64Tile != nil {
+                bindTiles(d, state: &s, frame: frame, enc: enc)   // TEXCOORD_0 are the N64's s, t: the draw's own tiles sample them
+            } else {
+                // TEXEL0/1 = the GLB texture in its own normalized space:
+                // tc = uv*W - 0.5*bilinear (+0.5 in sample_tile) -> uv
+                let lin: Float = p.linear ? 1 : 0
+                let tw = Float(p.texW), th = Float(p.texH)
+                let tile = SIMD4<Float>(tw, th, 0.5 * lin, 0.5 * lin), tsize = SIMD4<Float>(tw, th, lin, 1)
+                s.u.tile = (tile, tile, .zero, .zero, .zero, .zero, .zero, .zero)
+                s.u.tsize = (tsize, tsize, .zero, .zero, .zero, .zero, .zero, .zero)
+                s.u.lod = SIMD4(0, 0, s.u.lod.z, s.u.lod.w)
+                let tex = p.texture ?? dummy
+                for k in 0..<8 {
+                    enc.setFragmentTexture(k < 2 ? tex : dummy, index: k)
+                    enc.setFragmentSamplerState(sampler(modeS: p.wrapS, modeT: p.wrapT, linear: p.linear), index: k)
+                }
             }
             guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: true) else { continue }
             enc.setVertexBuffer(p.vertices, offset: 0, index: 0)
@@ -502,6 +655,7 @@ public final class RHLERenderer {
         let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: depthFormat, width: width, height: height, mipmapped: false)
         dd.usage = .renderTarget
         dd.storageMode = .private
+        if sampleCount > 1 { dd.textureType = .type2DMultisample; dd.sampleCount = sampleCount }
         guard let color = device.makeTexture(descriptor: cd), let depth = device.makeTexture(descriptor: dd),
               let cb = queue.makeCommandBuffer() else { return nil }
         let rp = MTLRenderPassDescriptor()
@@ -509,6 +663,15 @@ public final class RHLERenderer {
         rp.colorAttachments[0].loadAction = .clear
         rp.colorAttachments[0].clearColor = MTLClearColor(red: clear.x, green: clear.y, blue: clear.z, alpha: clear.w)
         rp.colorAttachments[0].storeAction = .store
+        if sampleCount > 1 {   // draw multisampled, resolve into `color`
+            let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: colorFormat, width: width, height: height, mipmapped: false)
+            md.textureType = .type2DMultisample; md.sampleCount = sampleCount
+            md.usage = .renderTarget; md.storageMode = .private
+            guard let ms = device.makeTexture(descriptor: md) else { return nil }
+            rp.colorAttachments[0].texture = ms
+            rp.colorAttachments[0].resolveTexture = color
+            rp.colorAttachments[0].storeAction = .multisampleResolve
+        }
         rp.depthAttachment.texture = depth
         rp.depthAttachment.loadAction = .clear
         rp.depthAttachment.clearDepth = 1.0

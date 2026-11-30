@@ -142,7 +142,7 @@ build_app() {
   $CC -O2 -std=gnu11 -I$GC $PROGRAM_HEAP_FLAGS -c "$PROGRAM_HEAP" -o "$OBJ/program_heap.o"
   # the Windows host's renderer and game session, compiled in place (as Windows compiles gcb.c from the Mac tree); web/src: the rest
   local f
-  for f in "$WIN"/gl.c "$WIN"/hle.c "$WIN"/hle_frame.c "$WIN"/hle_render.c "$WIN"/hle_shaders.c "$WIN"/hle_tex.c "$WIN"/overlay.c "$WIN"/util.c "$WIN"/game.c \
+  for f in "$WIN"/gl.c "$WIN"/hle.c "$WIN"/hle_frame.c "$WIN"/hle_render.c "$WIN"/hle_shaders.c "$WIN"/hle_tex.c "$WIN"/hle_mip.c "$WIN"/overlay.c "$WIN"/util.c "$WIN"/game.c \
            "$GC"/native/fiber_emscripten.c "$WEB"/src/*.c; do
     case "$f" in */web_match.c) continue;; esac
     $CC $CFLAGS_APP -c "$f" -o "$OBJ/$(basename "${f%.c}").o"
@@ -171,7 +171,7 @@ build_app() {
     --js-output="$OUT/rush2049.data.js" >/dev/null
   echo "[web] app: link -> build/rush2049.{js,wasm}"
   local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
-  EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending"
+  EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_set_high_quality,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending"
   EXPORTS="$EXPORTS,_web_records_publish,_web_records_take_action,_web_records_record_size,_web_records_where"
   EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_game_state,_web_instance_release,_web_capture_next,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
   # MODULARIZE: one page runs two instances of the app (the ONLINE screens, then the match: web/online/src/browser/online-page.ts),

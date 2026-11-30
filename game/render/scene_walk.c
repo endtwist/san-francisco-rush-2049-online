@@ -22,6 +22,7 @@
 #include "native/gfx3d.h"
 #include "native/loaders/nl_objs.h"
 #include "scene_native.h"
+#include "render/view_detail.h"
 
 s32 scene_node_model_draw(GfxCmd **gp, const ModelRec *parent, s32 count, s32 flag, ModelRec *node, s32 view, const NlPalette *pal);
 s32 scene_node_visible(const ModelRec *node, s32 view);
@@ -173,7 +174,8 @@ s32 scene_walk(GfxCmd **gp, const ModelRec *parent, ModelRec *node, s32 view, s3
 
                         x = xform_pos(node->obj, 0) - camera->eye[0];
                         z = xform_pos(node->obj, 2) - camera->eye[2];
-                        if (fog.value < sqrtf(x * x + z * z) - radius)
+                        /* the host's view detail (NEW; 1 = the ROM) widens the cull, never fog.value (sim state) */
+                        if (fog.value * view_detail()->draw_distance_scale < sqrtf(x * x + z * z) - radius)
                             fog_culled = 1;
                     }
                     if (!fog_culled) {

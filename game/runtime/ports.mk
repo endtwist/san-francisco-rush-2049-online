@@ -146,6 +146,7 @@ PP_PROD_SRCS := \
   render/scene_chain_visible.c \
   render/scene_node_visible.c \
   render/scene_walk.c \
+  render/view_detail.c \
   math/vec3_mul_mat3.c \
   math/mtx_rot_to_fixed.c \
   camera/billboard_yaw_mtx.c \

@@ -70,6 +70,53 @@ class PaintMaps(unittest.TestCase):
         liveries = {'base': livery([230, 200, 0], False), 'PJ1': livery([20, 20, 230], False), 'PJ2': livery([230, 0, 0], True)}
         self.assertEqual(car_paint.design_family(liveries, 'T'), [['base', 'PJ1'], ['PJ2']])
 
+    def _fix_arrays(self, w=8, h=4):
+        n = w * h
+        return dict(rgb=np.full((n, 3), 120.0), height=np.arange(n, dtype=float) // w, varying=np.zeros(n, bool),
+                    slot_n64=np.full(n, car_paint.SLOT_PRIMARY), n64_rgb=np.zeros((n, 3)), slot=np.full(n, 1),
+                    source=np.full(n, 1), bake=np.zeros((n, 3)), mix=np.zeros((n, 3)))
+
+    def _apply(self, fix, arrays, w=8, h=4):
+        return fix.apply(w, h, arrays['rgb'], arrays['height'], arrays['varying'], arrays['slot_n64'], arrays['n64_rgb'],
+                         arrays['slot'], arrays['source'], arrays['bake'], arrays['mix'])
+
+    def test_fix_selects_by_rect_and_height(self):
+        t = self._fix_arrays()
+        sel = self._apply(car_paint.PaintFix('T', 'test', rect=(2, 0, 4, 4), size=(8, 4), below=1.0, slot='third'), t)
+        self.assertEqual(sorted(np.nonzero(sel)[0]), [2, 3, 10, 11])                     # columns 2-3, rows 0-1
+        self.assertTrue((t['slot'][sel] == car_paint.SLOT_THIRD).all() and (t['source'][sel] == 2).all())
+        self.assertEqual(t['slot'][0], 1)
+        with self.assertRaises(ValueError):                                              # measured on another size
+            self._apply(car_paint.PaintFix('T', 'test', rect=(0, 0, 1, 1), size=(16, 4), unpainted=True), t)
+
+    def test_fix_hue_unpainted_and_colour(self):
+        t = self._fix_arrays()
+        t['rgb'][:4] = [200, 20, 20]                                                     # a red light
+        sel = self._apply(car_paint.PaintFix('T', 'light', hue=(330, 60), min_chroma=30, unpainted=True), t)
+        self.assertEqual(list(np.nonzero(sel)[0]), [0, 1, 2, 3])
+        self.assertTrue((t['slot'][:4] == car_paint.SLOT_FIXED).all() and (t['source'][:4] == 0).all())
+        t['rgb'][4:8] = [20, 30, 90]                                                     # blue glass, made grey and darker
+        self._apply(car_paint.PaintFix('T', 'glass', rect=(4, 0, 8, 1), size=(8, 4), colour=(10, 0, 0)), t)
+        out = car_paint.lab(t['bake'][4:8])
+        self.assertTrue((t['source'][4:8] == 3).all())
+        np.testing.assert_allclose(out[:, 0], 10, atol=1); np.testing.assert_allclose(out[:, 1:], 0, atol=1)
+
+    def test_fix_n64_labels_fill_holes_along_rows(self):
+        t = self._fix_arrays()
+        labels = t['slot_n64'].reshape(4, 8)
+        labels[1:3] = car_paint.SLOT_SECOND                                              # a band in rows 1-2 ...
+        labels[:, 3:5] = car_paint.SLOT_FIXED                                            # ... cut by a fin
+        self._apply(car_paint.PaintFix('T', 'band', n64=True, fill_along='rows'), t)
+        slot = t['slot'].reshape(4, 8)
+        np.testing.assert_array_equal(slot[1:3], car_paint.SLOT_SECOND)                  # the band runs through the hole
+        np.testing.assert_array_equal(slot[0], car_paint.SLOT_PRIMARY)
+        np.testing.assert_allclose(t['mix'].sum(1), 1)
+
+    def test_paint_fixes_name_their_reason(self):
+        for car, fixes in car_models.PAINT_FIXES.items():
+            for fix in fixes:
+                self.assertTrue(fix.why and fix.texture.startswith(('C%d' % car, 'C%dA' % car)), (car, fix.texture))
+
     def test_n64_paint_table(self):
         self.assertEqual(len(car_models.N64_PAINT), 32)
         self.assertEqual(car_models.N64_PAINT[5], 'e60000')

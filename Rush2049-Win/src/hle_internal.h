@@ -69,6 +69,19 @@ void hle_frame_release(HleFrame *f);
 /* decoded RGBA8 of texture i, or NULL (RHLEFrame.decodedPixels) */
 const uint8_t *hle_frame_pixels(const HleFrame *f, int i, uint32_t *bytes);
 
+/* ---- CPU mip chains for the high-quality setting (hle_mip.c, RHLEMipChain.swift) ---- */
+
+#define HLE_MIP_MAX_LEVELS 16
+typedef struct {
+    unsigned char *data;               /* every level's RGBA, level 0 first */
+    size_t offset[HLE_MIP_MAX_LEVELS];
+    int w[HLE_MIP_MAX_LEVELS], h[HLE_MIP_MAX_LEVELS];
+    int levels;
+} HleMipChain;
+/* Level 0 (a copy of rgba) down to 1x1: alpha-weighted box, cut-out alpha-test coverage kept. 0 = ok. */
+int hle_mip_chain(const unsigned char *rgba, int w, int h, HleMipChain *out);
+void hle_mip_chain_free(HleMipChain *c);
+
 /* ---- texture cache (RHLETextureCache.swift) ---- */
 
 typedef struct {
@@ -76,7 +89,17 @@ typedef struct {
     GLuint tex;
     int substituted, mipmapped;
     uint64_t lastFrame;
+    int sharedFile;         /* high quality: index + 1 of the replacement file whose texture this key shares (0 = own image) */
+    int upscaled;           /* the replacement is larger than the N64 texture (a high-resolution pack), not the game's own
+                               texels at their own size (the resources folder holds every extracted texture as a same-size PNG) */
 } HleTexEntry;
+
+/* High quality: one GL texture (with its mip chain) per replacement file, shared by every key that resolves to it. */
+typedef struct {
+    char *path;             /* NULL = free slot */
+    GLuint tex;
+    int w, h;
+} HleFileTex;
 
 typedef struct {
     int hits, misses, substituted, evicted, resident;
@@ -106,6 +129,9 @@ typedef struct {
     uint64_t maxIdleFrames;
     uint64_t frame;
     HleTexStats stats;
+    int highQuality;        /* CPU mip chains for every texture, replacements shared per file (hle_tex_set_high_quality) */
+    HleFileTex *files;
+    int nfiles, capfiles;
 } HleTexCache;
 
 /* texture_pack: an optional folder with the same textures/ layout, searched before resources (NULL = none). */
@@ -116,6 +142,9 @@ void hle_tex_end_frame(HleTexCache *c);
 /* GL texture for frame texture i (NULL entry when none). Pointer valid until
  * the next hle_tex_* call. */
 const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f);
+/* High quality on / off: every texture with a CPU mip chain; replacement files shared by the keys that resolve to them.
+ * Changing it drops the cache. */
+void hle_tex_set_high_quality(HleTexCache *c, int on);
 
 /* ---- renderer (RHLERenderer.swift) ---- */
 
@@ -140,6 +169,8 @@ typedef struct {
 
 typedef struct {
     float aspect;           /* output width/height; 4/3 = original */
+    int highQuality;        /* RHLEConfig.highQuality: mip chains, trilinear + anisotropic filtering, per-level replacement
+                               keys, alpha-to-coverage cut-outs when the target is multisampled; 0 = today's output exactly */
 } HleConfig;
 
 typedef struct {
@@ -147,14 +178,23 @@ typedef struct {
     int blend, zcmp, zupd;
     int sx, sy, sw, sh;     /* GL scissor (bottom-left origin) */
     GLuint tex[8], samp[8];
+    int alphaToCoverage;
 } HlePrepared;
+
+/* sampler key bits: modeS (2) | modeT (2) | linear | mip | anisotropic */
+#define HLE_SAMPLER_KEYS 128
 
 typedef struct HleRenderer {
     GLuint prog;
     GLint loc_xform;
     GLuint vao, vbo, ubo;
     GLuint dummy;
-    GLuint samplers[3][3][2][2];   /* modeS, modeT, linear, mip (0 = not made yet) */
+    GLuint samplers[HLE_SAMPLER_KEYS];   /* by sampler key (0 = not made yet) */
+    float maxAnisotropy;    /* EXT_texture_filter_anisotropic: min(16, the driver's); 0 = not available */
+    int samples;            /* samples per pixel of the target being drawn (alpha-to-coverage needs > 1) */
+    /* high quality: the 4x multisampled target and its single-sample resolve (hle_target_begin / _end) */
+    GLuint msaaFbo, msaaColor, msaaDepth, resolveFbo, resolveTex;
+    int targetW, targetH, targetSamples;
     GLint ubo_align;
     size_t ubo_stride;
     uint8_t *ustage;        /* per-frame uniform staging (ndraws x ubo_stride) */
@@ -174,6 +214,11 @@ void hle_renderer_free(HleRenderer *r);
 void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts);
 /* Offscreen width x height RGBA8 (top row first, malloc'd), NULL on error. */
 uint8_t *hle_renderer_render(HleRenderer *r, HleFrame *f, int width, int height);
+/* High quality: bind (and clear) a 4x multisampled width x height target in place of the current framebuffer; 0 when not
+ * used (high quality off, or no multisampling: draw straight into the framebuffer as before). */
+int hle_target_begin(HleRenderer *r, int width, int height);
+/* Resolve the multisampled target into the framebuffer that was bound at hle_target_begin. */
+void hle_target_end(HleRenderer *r, int width, int height);
 
 /* ---- shaders (RHLEShaders.swift) ---- */
 GLuint hle_shaders_program(void);

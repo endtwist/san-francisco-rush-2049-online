@@ -182,6 +182,39 @@ static double factor_at(const HleView *h, int hasT, double T)
     return k;
 }
 
+/* ---- high quality ---- */
+
+/* the web page's choice (web_set_high_quality); -1 = none. A host static: left out of every snapshot and hash
+ * (web/tools/host_statics.py), so peers may differ. */
+static int g_high_quality_choice = -1;
+
+void hle_set_high_quality_choice(int on) { g_high_quality_choice = on < 0 ? -1 : on != 0; }
+
+/* the page's choice, else RUSH_HQ=1/0 (desktop only: the web environment is the same on every peer), else on with a texture pack */
+int hle_high_quality_default(void)
+{
+    if (g_high_quality_choice >= 0) return g_high_quality_choice;
+#ifndef __EMSCRIPTEN__
+    const char *e = getenv("RUSH_HQ");
+    if (e && *e) return strcmp(e, "1") == 0;
+#endif
+    return remaster_pack_dir() != NULL;
+}
+
+void hle_set_high_quality(HleView *h, int on)
+{
+    if (!h) return;
+    on = on != 0;
+    h->rhle.config.highQuality = on;
+    hle_tex_set_high_quality(&h->rhle.textures, on);
+    gcb_set_view_detail(on);
+}
+
+int hle_high_quality(const HleView *h) { return h ? h->rhle.config.highQuality : 0; }
+
+int hle_target_begin_view(HleView *h, int width, int height) { return h ? hle_target_begin(&h->rhle, width, height) : 0; }
+void hle_target_end_view(HleView *h, int width, int height) { if (h) hle_target_end(&h->rhle, width, height); }
+
 /* ---- public API ---- */
 
 HleView *hle_create(void)
@@ -196,6 +229,7 @@ HleView *hle_create(void)
     h->trace1 = e && strcmp(e, "1") == 0;
     h->lastProbe = -1000;
     h->lastFactor = 1;
+    hle_set_high_quality(h, hle_high_quality_default());
 #ifdef __EMSCRIPTEN__
     /* the web build has one thread: every frame is built where the game starts its gfx task, in one pass (no recording pass, probe and
      * later build of the recorded pages); hle_latch takes the newest built frame and hle_update installs it, as in fixed-step runs */

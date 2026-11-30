@@ -33,4 +33,7 @@ void host_gamepad_rumble(int on);   /* the Rumble Pak's motor on the controller,
 #define WEB_PAK_DIR "/pak"           /* the web host's Controller Pak folder (IndexedDB, IDBFS) */
 #endif
 
+/* High quality (hle.h): the user's choice, 1 / 0, or -1 = the default (on with a texture pack); applies to the live view at once */
+void game_set_high_quality(int on);
+
 #endif

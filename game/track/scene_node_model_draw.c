@@ -26,6 +26,7 @@
 #include "native/loaders/nl_objs.h"
 #include "render/scene_native.h"
 #include "native/layout.h"
+#include "render/view_detail.h"
 f32 pp_atan2f(f32 y, f32 x);
 
 
@@ -102,14 +103,17 @@ s32 scene_node_model_draw(GfxCmd **gp, const ModelRec *parent, s32 count, s32 fl
     }
     if (node->flags & (256u << (view & 31)))
         return 0;
-    if (ARRAY_AT(set->level, lod).dist != 0.0f && ARRAY_AT(set->level, lod).dist * node->scaleA < track_render.last_distance)
+    /* the host's view detail (NEW; 1 and 1 = the ROM): this runs only in the view pass (render_view -> scene_walk) */
+    const ViewDetail *detail = view_detail();
+    if (ARRAY_AT(set->level, lod).dist != 0.0f
+        && ARRAY_AT(set->level, lod).dist * node->scaleA * detail->draw_distance_scale < track_render.last_distance)
         return 0;
     if (node->flags & NODE_LEVEL_FORCED) {
         lod = (s32)(node->flags & 3);
         if (lod >= set->nlevels)
             lod = set->nlevels - 1;
     } else if (lod > 0) {
-        while (lod != 0 && track_render.last_distance < ARRAY_AT(set->level, lod - 1).dist * node->scaleA)
+        while (lod != 0 && track_render.last_distance < ARRAY_AT(set->level, lod - 1).dist * node->scaleA * detail->lod_distance_scale)
             lod--;
     }
     if (ARRAY_AT(set->level, lod).dl == NULL && ARRAY_AT(set->level, lod).raw_dl == 0)

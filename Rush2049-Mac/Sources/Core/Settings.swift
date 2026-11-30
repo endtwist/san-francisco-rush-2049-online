@@ -47,6 +47,16 @@ enum AppSettings {
         return url
     }
 
+    /// "High quality" (NOT original look; view only): 4x MSAA, trilinear + 16x anisotropic filtering, CPU-built mip chains for every
+    /// texture (a pack's N64 mip keys each sample their own level of the replacement), alpha-to-coverage cut-outs (RHLEConfig.highQuality),
+    /// and the longer view-side LOD switch and draw distances (gcb_set_view_detail). Off reproduces the original output exactly.
+    /// RUSH_HQ=1/0, else the user default HighQuality (View > High Quality), else on when a texture pack is loaded.
+    static var highQuality: Bool {
+        if let e = ProcessInfo.processInfo.environment["RUSH_HQ"] { return e == "1" }
+        if UserDefaults.standard.object(forKey: "HighQuality") != nil { return UserDefaults.standard.bool(forKey: "HighQuality") }
+        return pack != nil
+    }
+
     /// "Full screen": the window starts in full screen (Cmd-Ctrl-F toggles it at any time). In a window the system's compositor
     /// drops a refresh now and then (measured: a window that only clears missed 17 refreshes a minute on a 60 Hz display, the game
     /// as many; in full screen 0-2). RUSH_FULLSCREEN=1, or the user default FullScreen.

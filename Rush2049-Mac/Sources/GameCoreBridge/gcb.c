@@ -17,6 +17,7 @@ void gcb_online_handoff_regions(void (*add)(void *user, const void *p, size_t n)
 #include "native/platform.h"   /* AudioTask, kernel_host_yield / kernel_host_resume (fiber mode) */
 #include "render/rdl.h"
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
+#include "render/view_detail.h"   /* gcb_set_view_detail */
 extern u32 paint_colors_rgba5551[32];   /* car_model_tables_init: the 32 paint colours (gcb_paint_index) */
 #include "audio/audio_thread.h"
 #include "audio/audio_out.h"
@@ -992,6 +993,12 @@ void gcb_hle_set_aspect(float aspect)
     rdl_set_host_view(&v);
 }
 
+void gcb_set_view_detail(int on)
+{
+    float scale = on ? 2.0f : 1.0f;
+    view_detail_set(scale, scale);
+}
+
 /* Synchronous convenience (tests): probe, then build when the hash changed. */
 int gcb_hle_frame(uint64_t *hash, uint32_t *task_out, int *source, size_t *packed_len)
 {
@@ -1161,6 +1168,11 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_resimulating, sizeof g_resimulating);
     region_add(&l, &g_frames_off, sizeof g_frames_off);
     region_add(&l, car_update_save, sizeof car_update_save);
+    {   /* the view detail (gcb_set_view_detail): this machine's high-quality choice */
+        const void *p; size_t n;
+        view_detail_region(&p, &n);
+        region_add(&l, p, n);
+    }
     gc_audio_view_regions(region_add, &l);
     audio_task_view_regions(region_add, &l);
     heap_view_cache_regions(region_add, &l);   /* the view passes' record cache (native/view_pass.h) */
