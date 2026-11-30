@@ -9,15 +9,19 @@
 
 /* ---- host view ----------------------------------------------------------- */
 
-static RdlHostView g_view = { 4.0f / 3.0f, 0 };
+static RdlHostView g_view = { 4.0f / 3.0f, 0, 1.0f, 1.0f };
 
 const RdlHostView *rdl_host_view(void) { return &g_view; }
 
+void rdl_host_view_region(const void **p, size_t *n) { *p = &g_view; *n = sizeof g_view; }
+
 void rdl_set_host_view(const RdlHostView *v)
 {
-    if (!v) { g_view.aspect = 4.0f / 3.0f; g_view.scenery_force_all = 0; return; }
+    if (!v) { g_view = (RdlHostView){ 4.0f / 3.0f, 0, 1.0f, 1.0f }; return; }
     g_view = *v;
     if (!(g_view.aspect > 0.0f)) g_view.aspect = 4.0f / 3.0f;
+    if (!(g_view.lod_distance_scale > 0.0f)) g_view.lod_distance_scale = 1.0f;
+    if (!(g_view.draw_distance_scale > 0.0f)) g_view.draw_distance_scale = 1.0f;
 }
 
 float rdl_host_clip_x_scale(void)

@@ -311,6 +311,10 @@ class Renderer {
     /// nil = no draw-time interpolation (boot path, fixed-step runs)
     var presentTick: Double?
     var hleLabel: String? { active ? (hle?.label ?? "HLE: renderer unavailable") : nil }
+    /// High quality (AppSettings.highQuality; View > High Quality): 4x MSAA in the view, RHLEConfig.highQuality in the renderer,
+    /// the view-side LOD / draw-distance scales in the game's view passes. Applied at the next refresh.
+    var highQuality = AppSettings.highQuality
+    static let highQualitySamples = 4
 
     init() {
         device = MTLCreateSystemDefaultDevice()!
@@ -327,8 +331,22 @@ class Renderer {
         hle?.latch()
     }
 
+    /// Bring the view's sample count, the renderer and the game's view detail in line with `highQuality`. The MTKView makes its
+    /// multisample colour / depth textures for the next drawable; the renderer's pipelines follow its sample count.
+    private func applyQuality(_ view: MTKView) {
+        let samples = highQuality ? Renderer.highQualitySamples : 1
+        gcb_set_view_detail(highQuality ? 1 : 0)
+        if let r = hle?.rhle {
+            r.config.highQuality = highQuality
+            r.textures.highQuality = highQuality
+            if r.sampleCount != samples { r.sampleCount = samples }
+        }
+        if view.sampleCount != samples { view.sampleCount = samples }
+    }
+
     func render(_ view: MTKView) {
         frameNo += 1
+        if view.sampleCount != (highQuality ? Renderer.highQualitySamples : 1) { applyQuality(view) }
         let waitStart = CACurrentMediaTime()
         let drawableNow = view.currentDrawable
         frameTimes.drawableWaitMs = (CACurrentMediaTime() - waitStart) * 1000
@@ -340,6 +358,7 @@ class Renderer {
             if hle == nil { hle = HLEView(device: view.device ?? device); hle?.interpEnabled = interpEnabled }
             hle?.update(frameNo: frameNo)
         }
+        applyQuality(view)
         guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: rpd) else { return }
         if active {
             hle?.encode(into: enc, width: Int(view.drawableSize.width), height: Int(view.drawableSize.height), presentTick: presentTick, times: frameTimes)

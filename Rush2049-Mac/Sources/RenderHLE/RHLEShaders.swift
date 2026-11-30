@@ -36,7 +36,7 @@ enum RHLEShaders {
         int4 mode;            // cycle type, kind, alpha compare, cycle-0 blender in shader
         int4 bl0;             // blender cycle 0: P, A, M, B
         int4 bl1;             // final blender:   P, A, M, B
-        int4 lod;             // TEXLOD on, max level, -, -
+        int4 lod;             // TEXLOD on, max level, alpha to coverage (high quality), -
         float4 misc;          // prim lod frac, prim depth (<0: none), final blend in shader, target px per fb px
     };
 
@@ -132,8 +132,17 @@ enum RHLEShaders {
         FOut o;
         o.depth = (u.misc.y >= 0.0) ? u.misc.y : zpos;
         // alpha compare: 1 = threshold vs blend alpha, 2 = coverage-from-alpha (tex edge)
-        if (u.mode.z == 1 && cmb.a < max(u.blendc.a, 1.0 / 255.0)) discard_fragment();
-        if (u.mode.z == 2 && cmb.a < 0.5) discard_fragment();
+        float alphaWidth = fwidth(cmb.a);
+        float coverage = 1.0;
+        if (u.lod.z != 0) {
+            // high quality, multisampled (alpha-to-coverage pipeline): the alpha test as a coverage ramp one pixel wide
+            float cut = (u.mode.z == 1) ? max(u.blendc.a, 1.0 / 255.0) : 0.5;
+            coverage = clamp((cmb.a - cut) / max(alphaWidth, 1.0 / 255.0) + 0.5, 0.0, 1.0);
+            if (coverage <= 0.0) discard_fragment();
+        } else {
+            if (u.mode.z == 1 && cmb.a < max(u.blendc.a, 1.0 / 255.0)) discard_fragment();
+            if (u.mode.z == 2 && cmb.a < 0.5) discard_fragment();
+        }
         if (u.mode.x == 2 && cmb.a < 0.5) discard_fragment();
         float4 inc = cmb;
         if (u.mode.w == 1) {
@@ -144,7 +153,7 @@ enum RHLEShaders {
         if (u.misc.z > 0.5) {                                   // final blend fully in shader
             float a = bl_a(u.bl1.y, inc, shade, u);
             float b = bl_b(u.bl1.w, a);
-            o.color = float4(bl_pm(u.bl1.x, inc, u) * a + bl_pm(u.bl1.z, inc, u) * b, 1.0);
+            o.color = float4(bl_pm(u.bl1.x, inc, u) * a + bl_pm(u.bl1.z, inc, u) * b, coverage);
         } else {
             // P*A + MEM*B via fixed-function blending: rgb = P, alpha = A
             o.color = float4(bl_pm(u.bl1.x, inc, u), bl_a(u.bl1.y, inc, shade, u));

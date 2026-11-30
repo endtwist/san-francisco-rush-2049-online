@@ -992,6 +992,16 @@ void gcb_hle_set_aspect(float aspect)
     rdl_set_host_view(&v);
 }
 
+void gcb_set_view_detail(int on)
+{
+    RdlHostView v = *rdl_host_view();
+    float scale = on ? 2.0f : 1.0f;
+    if (v.lod_distance_scale == scale && v.draw_distance_scale == scale) return;
+    v.lod_distance_scale = scale;
+    v.draw_distance_scale = scale;
+    rdl_set_host_view(&v);
+}
+
 /* Synchronous convenience (tests): probe, then build when the hash changed. */
 int gcb_hle_frame(uint64_t *hash, uint32_t *task_out, int *source, size_t *packed_len)
 {
@@ -1161,6 +1171,11 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_resimulating, sizeof g_resimulating);
     region_add(&l, &g_frames_off, sizeof g_frames_off);
     region_add(&l, car_update_save, sizeof car_update_save);
+    {   /* the host view: aspect, wide scenery, view detail (gcb_hle_set_aspect, gcb_set_view_detail): this machine's choices */
+        const void *p; size_t n;
+        rdl_host_view_region(&p, &n);
+        region_add(&l, p, n);
+    }
     gc_audio_view_regions(region_add, &l);
     audio_task_view_regions(region_add, &l);
     heap_view_cache_regions(region_add, &l);   /* the view passes' record cache (native/view_pass.h) */

@@ -66,6 +66,14 @@ public struct RHLEConfig {
     public var substituteModels = true
     /// Validation: false forces the uber combiner for every draw.
     public var useGenerated = true
+    /// High quality (NOT the N64's look; off = today's output exactly): every texture with a mip chain (RHLETextureCache.highQuality),
+    /// trilinear + 16x anisotropic filtering on 3D surfaces, replacement mip keys sampled from their own level of the shared chain,
+    /// and alpha-to-coverage for alpha-tested cut-outs when the target is multisampled (sampleCount > 1). The app pairs it with 4x MSAA.
+    public var highQuality = false
+    /// Host-only level-of-detail bias for GLB-substituted objects: a call the game drew at level n is drawn with the
+    /// substitute of level max(0, n - bias) when there is one. 0 here: this repo scales the game's own switch distances
+    /// in the view pass (gcb_set_view_detail); a build that cannot change the game code can set 1 with high quality.
+    public var modelLodBias = 0
     public init() {}
 }
 
@@ -75,7 +83,16 @@ public final class RHLERenderer {
     let library: MTLLibrary
     public let colorFormat: MTLPixelFormat
     public let depthFormat: MTLPixelFormat
-    public let sampleCount: Int
+    /// Samples per pixel of the target the encoder draws into (1, or 4 with high quality). Changing it rebuilds the pipelines.
+    public var sampleCount: Int {
+        didSet {
+            guard sampleCount != oldValue else { return }
+            pipelines.removeAll()
+            _ = precompile()
+        }
+    }
+    /// The largest anisotropy the high-quality samplers use (Metal: 1...16).
+    public static let maxAnisotropy = 16
     var pipelines: [String: MTLRenderPipelineState] = [:]
     var depthStates: [String: MTLDepthStencilState] = [:]
     var samplers: [String: MTLSamplerState] = [:]
@@ -134,20 +151,26 @@ public final class RHLERenderer {
 
     /// Create every pipeline the census lists (generated functions x blend
     /// kind), plus the uber fallback and the GLB-substitute variants, so
-    /// nothing is compiled while the game runs. Returns (count, ms).
+    /// nothing is compiled while the game runs. Multisampled: the opaque ones
+    /// with alpha-to-coverage too (high-quality cut-outs). Returns (count, ms).
     @discardableResult
     public func precompile() -> (pipelines: Int, ms: Double) {
         let t0 = Date()
+        let coverage = sampleCount > 1 ? [false, true] : [false]
         for (fn, bk) in RHLECombinersGen.pipelines {
-            _ = pipeline(fragment: fn, blend: BlendKind(rawValue: bk) ?? .opaque, glb: false)
-            _ = pipeline(fragment: fn, blend: BlendKind(rawValue: bk) ?? .opaque, glb: true)
+            let blend = BlendKind(rawValue: bk) ?? .opaque
+            for a2c in coverage where !a2c || blend == .opaque {
+                _ = pipeline(fragment: fn, blend: blend, glb: false, alphaToCoverage: a2c)
+                _ = pipeline(fragment: fn, blend: blend, glb: true, alphaToCoverage: a2c)
+            }
         }
         for bk in [BlendKind.opaque, .alpha, .additive, .mulDst] { _ = pipeline(fragment: "rhle_fs", blend: bk, glb: false) }
+        if sampleCount > 1 { _ = pipeline(fragment: "rhle_fs", blend: .opaque, glb: false, alphaToCoverage: true) }
         return (pipelines.count, Date().timeIntervalSince(t0) * 1000)
     }
 
-    func pipeline(fragment: String, blend: BlendKind, glb: Bool) -> MTLRenderPipelineState? {
-        let key = "\(fragment)|\(blend.rawValue)|\(glb ? 1 : 0)"
+    func pipeline(fragment: String, blend: BlendKind, glb: Bool, alphaToCoverage: Bool = false) -> MTLRenderPipelineState? {
+        let key = "\(fragment)|\(blend.rawValue)|\(glb ? 1 : 0)\(alphaToCoverage ? "|a2c" : "")"
         if let p = pipelines[key] { return p }
         guard let ff = library.makeFunction(name: fragment) else { return nil }
         let d = MTLRenderPipelineDescriptor()
@@ -156,6 +179,7 @@ public final class RHLERenderer {
         d.colorAttachments[0].pixelFormat = colorFormat
         d.depthAttachmentPixelFormat = depthFormat
         d.rasterSampleCount = sampleCount
+        d.isAlphaToCoverageEnabled = alphaToCoverage
         let ca = d.colorAttachments[0]!
         switch blend {
         case .opaque: ca.isBlendingEnabled = false
@@ -192,19 +216,29 @@ public final class RHLERenderer {
     /// Address modes follow the references/display-lists-and-textures.md effective mode of the decoded image:
     /// a clamped axis was decoded at tile size (mask repeats inside baked in),
     /// a wrapped/mirrored axis at its 2^mask period.
-    func sampler(modeS: Int, modeT: Int, linear: Bool, mip: Bool = false) -> MTLSamplerState? {
+    /// High quality: `anisotropic` (16x) on mipmapped 3D surfaces; `minLevel` > 0 keeps the sample at or below mip
+    /// level `minLevel` (the N64 mip key of that level sampling a shared replacement chain).
+    func sampler(modeS: Int, modeT: Int, linear: Bool, mip: Bool = false, anisotropic: Bool = false, minLevel: Int = 0) -> MTLSamplerState? {
         func mode(_ m: Int) -> MTLSamplerAddressMode { m == 2 ? .clampToEdge : (m == 1 ? .mirrorRepeat : .repeat) }
-        let key = "\(modeS)\(modeT)\(linear)\(mip)"
+        let key = "\(modeS)\(modeT)\(linear)\(mip)" + (anisotropic || minLevel > 0 ? "a\(anisotropic ? 1 : 0)l\(minLevel)" : "")
         if let s = samplers[key] { return s }
         let d = MTLSamplerDescriptor()
         d.sAddressMode = mode(modeS); d.tAddressMode = mode(modeT)
         d.minFilter = linear ? .linear : .nearest
         d.magFilter = linear ? .linear : .nearest
         if mip { d.mipFilter = .linear }
+        if mip && anisotropic { d.maxAnisotropy = RHLERenderer.maxAnisotropy }
+        if mip && minLevel > 0 { d.lodMinClamp = Float(minLevel) }
         d.normalizedCoordinates = true
         let s = device.makeSamplerState(descriptor: d)
         samplers[key] = s
         return s
+    }
+
+    /// The N64 mip level of a w x h tile in a chain whose level 0 is baseW x baseH (0...15).
+    static func mipLevel(baseW: Int, baseH: Int, w: Int, h: Int) -> Int {
+        let ratio = max(Float(baseW) / Float(max(1, w)), Float(baseH) / Float(max(1, h)))
+        return min(15, max(0, Int(log2(ratio).rounded())))
     }
 
     static func shiftFactor(_ sh: Int) -> Float {
@@ -258,6 +292,7 @@ public final class RHLERenderer {
         var blend = BlendKind.opaque
         var zcmp = false, zupd = false, decal = false
         var linear = false
+        var alphaToCoverage = false
     }
 
     func drawState(_ d: RHLEDraw, sx: Float) -> DrawState {
@@ -294,6 +329,11 @@ public final class RHLERenderer {
             s.fragment = fn; s.generated = true
         }
         if !config.useGenerated { s.fragment = "rhle_fs"; s.generated = false }
+        // high quality, multisampled: an opaque alpha-tested cut-out writes its coverage from alpha instead of discarding
+        if config.highQuality && sampleCount > 1 && s.blend == .opaque && (ac == 1 || ac == 2) && cyc <= 1 {
+            s.alphaToCoverage = true
+            s.u.lod.z = 1
+        }
         return s
     }
 
@@ -338,7 +378,10 @@ public final class RHLERenderer {
                 if name.hasPrefix("CAR") { paint.colors = (c.paintColor, c.paintColor2, c.paintColor3) }
                 if name.hasPrefix("CAR"), let r = name.range(of: "FRAME1") { bodyPaint[name[..<r.lowerBound]] = paint }
                 else if name.hasPrefix("CAR"), name.hasSuffix("SHEEN") { paint = bodyPaint[name.dropLast(5)] ?? (nil, nil, nil) }
-                if let m = models.model(name: name, lod: c.lod, paint: paint.primary, trim: paint.trim, colors: paint.colors) { subst[ci] = m }
+                let biased = max(0, c.lod - config.modelLodBias)
+                if biased != c.lod, let m = models.model(name: name, lod: biased, paint: paint.primary, trim: paint.trim, colors: paint.colors) {
+                    subst[ci] = m
+                } else if let m = models.model(name: name, lod: c.lod, paint: paint.primary, trim: paint.trim, colors: paint.colors) { subst[ci] = m }
             }
         }
         if traceModels {   // RUSH_HLE_TRACE=models: which car objects the frame calls and how many calls have a substitute
@@ -374,6 +417,8 @@ public final class RHLERenderer {
             let cyc = Int((d.omH >> 20) & 3)
             var tiles = [SIMD4<Float>](repeating: .zero, count: 8), tsizes = [SIMD4<Float>](repeating: .zero, count: 8)
             let lodOn = cyc == 1 && (d.omH & 0x10000) != 0 && d.kind == 0
+            let hq = config.highQuality
+            var tile0: (file: String, w: Int, h: Int)?   // high quality: tile 0's shared replacement file and N64 size
             for k in 0..<8 {
                 guard k < d.tiles.count else {
                     enc.setFragmentTexture(dummy, index: k)
@@ -387,24 +432,33 @@ public final class RHLERenderer {
                 var tsize = SIMD4<Float>(1, 1, s.linear ? 1 : 0, 0)
                 var tex: MTLTexture = dummy
                 var modeS = (t.cms & 2 != 0 || t.masks == 0) ? 2 : (t.cms & 1), modeT = (t.cmt & 2 != 0 || t.maskt == 0) ? 2 : (t.cmt & 1)
-                var mip = false
+                var mip = false, minLevel = 0
                 if k < d.tex.count, d.tex[k] >= 0, let e = textures.texture(d.tex[k], of: frame) {
                     tex = e.texture
-                    mip = e.mipmapped
+                    // high quality: the game's own textures are mipmapped for 3D surfaces only (2D stays the game's texels)
+                    mip = e.mipmapped && (!hq || e.substituted || d.kind == 0)
                     stats.texturesBound += 1
                     if e.substituted { stats.texturesSubstituted += 1 }
                     // sample in the ORIGINAL texel space even when substituted
                     let info = frame.textures[d.tex[k]]
                     tsize = SIMD4(Float(info.w), Float(info.h), s.linear ? 1 : 0, 1)
                     modeS = info.modeS; modeT = info.modeT
+                    // TEXLOD with N64 mip keys sharing one replacement: tile k is N64 level log2(tile 0 size / tile k size)
+                    if lodOn, let f = e.sharedFile {
+                        if k == 0 { tile0 = (f, info.w, info.h) }
+                        else if let t0 = tile0, t0.file == f, info.w > 0, info.h > 0 {
+                            minLevel = RHLERenderer.mipLevel(baseW: t0.w, baseH: t0.h, w: info.w, h: info.h)
+                        }
+                    }
                 }
                 tiles[k] = tile; tsizes[k] = tsize
                 enc.setFragmentTexture(tex, index: k)
-                enc.setFragmentSamplerState(sampler(modeS: modeS, modeT: modeT, linear: s.linear || mip, mip: mip), index: k)
+                enc.setFragmentSamplerState(sampler(modeS: modeS, modeT: modeT, linear: s.linear || mip, mip: mip,
+                                                    anisotropic: hq && mip && d.kind == 0, minLevel: minLevel), index: k)
             }
             s.u.tile = (tiles[0], tiles[1], tiles[2], tiles[3], tiles[4], tiles[5], tiles[6], tiles[7])
             s.u.tsize = (tsizes[0], tsizes[1], tsizes[2], tsizes[3], tsizes[4], tsizes[5], tsizes[6], tsizes[7])
-            s.u.lod = SIMD4(lodOn ? 1 : 0, Int32(max(0, d.tiles.count - 1)), 0, 0)
+            s.u.lod = SIMD4(lodOn ? 1 : 0, Int32(max(0, d.tiles.count - 1)), s.u.lod.z, 0)
             guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false) else { continue }
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
@@ -421,7 +475,7 @@ public final class RHLERenderer {
     /// Pipeline, depth, bias, scissor. false = nothing visible (skip).
     func setState(_ s: DrawState, d: RHLEDraw, enc: MTLRenderCommandEncoder, width: Int, height: Int, sx: Float, sy: Float,
                   squeeze: Float, glb: Bool) -> Bool {
-        guard let ps = pipeline(fragment: s.fragment, blend: s.blend, glb: glb) else { return false }
+        guard let ps = pipeline(fragment: s.fragment, blend: s.blend, glb: glb, alphaToCoverage: s.alphaToCoverage) else { return false }
         enc.setRenderPipelineState(ps)
         enc.setDepthStencilState(depthState(compare: s.zcmp, update: s.zupd))
         if s.decal { enc.setDepthBias(-4, slopeScale: -1, clamp: 0) } else { enc.setDepthBias(0, slopeScale: 0, clamp: 0) }
@@ -469,7 +523,7 @@ public final class RHLERenderer {
             let tile = SIMD4<Float>(tw, th, 0.5 * lin, 0.5 * lin), tsize = SIMD4<Float>(tw, th, lin, 1)
             s.u.tile = (tile, tile, .zero, .zero, .zero, .zero, .zero, .zero)
             s.u.tsize = (tsize, tsize, .zero, .zero, .zero, .zero, .zero, .zero)
-            s.u.lod = .zero
+            s.u.lod = SIMD4(0, 0, s.u.lod.z, 0)
             let tex = p.texture ?? dummy
             for k in 0..<8 {
                 enc.setFragmentTexture(k < 2 ? tex : dummy, index: k)
@@ -502,6 +556,7 @@ public final class RHLERenderer {
         let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: depthFormat, width: width, height: height, mipmapped: false)
         dd.usage = .renderTarget
         dd.storageMode = .private
+        if sampleCount > 1 { dd.textureType = .type2DMultisample; dd.sampleCount = sampleCount }
         guard let color = device.makeTexture(descriptor: cd), let depth = device.makeTexture(descriptor: dd),
               let cb = queue.makeCommandBuffer() else { return nil }
         let rp = MTLRenderPassDescriptor()
@@ -509,6 +564,15 @@ public final class RHLERenderer {
         rp.colorAttachments[0].loadAction = .clear
         rp.colorAttachments[0].clearColor = MTLClearColor(red: clear.x, green: clear.y, blue: clear.z, alpha: clear.w)
         rp.colorAttachments[0].storeAction = .store
+        if sampleCount > 1 {   // draw multisampled, resolve into `color`
+            let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: colorFormat, width: width, height: height, mipmapped: false)
+            md.textureType = .type2DMultisample; md.sampleCount = sampleCount
+            md.usage = .renderTarget; md.storageMode = .private
+            guard let ms = device.makeTexture(descriptor: md) else { return nil }
+            rp.colorAttachments[0].texture = ms
+            rp.colorAttachments[0].resolveTexture = color
+            rp.colorAttachments[0].storeAction = .multisampleResolve
+        }
         rp.depthAttachment.texture = depth
         rp.depthAttachment.loadAction = .clear
         rp.depthAttachment.clearDepth = 1.0

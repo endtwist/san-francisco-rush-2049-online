@@ -326,9 +326,15 @@ typedef struct {
     int   scenery_force_all;  /* pass as trk_scenery_cull force_all when the
                                  view is wider than 4:3 (scenery the stretch
                                  mask hides may be inside the wider frustum)   */
+    /* View detail (NEW, the host's high-quality setting; 1 = the ROM): read only by the view pass's scene walk
+     * (scene_node_model_draw, scene_walk), never by the simulation. */
+    float lod_distance_scale;   /* x each model level's switch distance: higher levels of detail stay on further out */
+    float draw_distance_scale;  /* x each model's cull distance and the fog cull distance                          */
 } RdlHostView;
 const RdlHostView *rdl_host_view(void);
 void rdl_set_host_view(const RdlHostView *v);
+/* The host view block: this machine's view choices, left out of the sim hash and snapshots (gcb_view_regions). */
+void rdl_host_view_region(const void **p, size_t *n);
 /* The scenery-mask call the scene walker port makes (rdl_hostcull.c):
  * trk_scenery_cull(vp, eye, force_all) with force_all from the host view
  * (wider than 4:3 and scenery_force_all). Needs game/track at link time.

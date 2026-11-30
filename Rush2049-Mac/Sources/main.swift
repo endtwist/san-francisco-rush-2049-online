@@ -101,6 +101,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
+        let viewItem = NSMenuItem(); main.addItem(viewItem)
+        let viewMenu = NSMenu(title: "View")
+        let hq = viewMenu.addItem(withTitle: "High Quality", action: #selector(AppDelegate.toggleHighQuality(_:)), keyEquivalent: "h")
+        hq.keyEquivalentModifierMask = [.command, .shift]
+        viewItem.submenu = viewMenu
         let winItem = NSMenuItem(); main.addItem(winItem)
         let winMenu = NSMenu(title: "Window")
         winMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
@@ -109,6 +114,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         winItem.submenu = winMenu
         NSApp.windowsMenu = winMenu
         return main
+    }
+
+    /// View > High Quality: MSAA, anisotropic / trilinear filtering, real mip chains, longer view-side LOD and draw distances
+    /// (AppSettings.highQuality). Kept in the user default HighQuality.
+    @objc func toggleHighQuality(_ sender: NSMenuItem) {
+        game.renderer.highQuality.toggle()
+        UserDefaults.standard.set(game.renderer.highQuality, forKey: "HighQuality")
+    }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleHighQuality(_:)) { item.state = game?.renderer.highQuality == true ? .on : .off }
+        return true
     }
 
     func applicationWillTerminate(_ aNotification: Notification) {

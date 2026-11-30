@@ -18,6 +18,12 @@
 // game's and a 4x pack needs no UV changes. Replacements larger than the
 // original get a Metal mip chain (trilinear) so minification does not alias;
 // the N64 mip chain (G_TL_LOD) itself is still the game's tiles.
+//
+// High quality (highQuality, RHLEConfig.highQuality): every texture gets a mip chain built on the CPU (RHLEMipChain: alpha-
+// weighted box, cut-out coverage kept), the replacements' on the background decode. A replacement file is uploaded once and
+// shared by every key that resolves to it (a pack points all the N64 mip-level keys of a texture at one image): the entry
+// carries the file's path, and the renderer samples the key of N64 level k from mip k of the shared chain (RHLERenderer,
+// lodMinClamp), so each level is the replacement downscaled to that level and the two-cycle LOD blend mixes real levels.
 
 import Foundation
 import Metal
@@ -74,6 +80,8 @@ public final class RHLETextureCache {
         public let substituted: Bool
         public let mipmapped: Bool
         var lastFrame: UInt64
+        /// High quality: the replacement file this key shares its texture with (nil: an image of its own).
+        public var sharedFile: String? = nil
     }
 
     let device: MTLDevice
@@ -83,6 +91,17 @@ public final class RHLETextureCache {
     var packFolder: RHLETextureFolder?
     var resourceFolder: RHLETextureFolder?
     var entries: [UInt64: Entry] = [:]
+    /// High quality: one texture (with its mip chain) per replacement file, shared by the keys that resolve to it.
+    var fileTextures: [String: MTLTexture] = [:]
+    /// High quality: CPU mip chains for every texture, replacements shared per file (see the header). Changing it drops the cache.
+    public var highQuality = false {
+        didSet {
+            guard highQuality != oldValue else { return }
+            entries.removeAll()
+            fileTextures.removeAll()
+            decodeInBackground()
+        }
+    }
     public var maxResident = 4096          // textures kept (LRU beyond this)
     /// Keys not seen for this many frames are dropped at endFrame() (animated water/ticker frames are distinct keys,
     /// references/display-lists-and-textures.md; maxResident bounds them too). Ten minutes: at 10 s a lap's track sections were
@@ -103,6 +122,7 @@ public final class RHLETextureCache {
         resources = url
         resourceFolder = url.map { RHLETextureFolder(root: $0) }
         entries.removeAll()
+        fileTextures.removeAll()
         decodeInBackground()
     }
 
@@ -111,6 +131,7 @@ public final class RHLETextureCache {
         texturePack = url
         packFolder = url.map { RHLETextureFolder(root: $0) }
         entries.removeAll()
+        fileTextures.removeAll()
         decodeInBackground()
     }
 
@@ -125,17 +146,21 @@ public final class RHLETextureCache {
                 .sorted { $0.path < $1.path }
         }
         guard !files.isEmpty else { return }
+        let chains = highQuality
         DispatchQueue.global(qos: .utility).async { [weak self] in
             for f in files {
                 guard let self = self, self.decodeGeneration.withLock({ $0 }) == generation else { return }
                 if self.decoded.withLock({ $0[f.path] != nil }) { continue }
-                if let img = RHLEImage.loadPNG(f) { self.decoded.withLock { $0[f.path] = img } }
+                if let img = RHLEImage.loadPNG(f) {
+                    let levels = chains ? RHLEMipChain.build(w: img.w, h: img.h, rgba: img.rgba) : []
+                    self.decoded.withLock { $0[f.path] = (img.w, img.h, img.rgba, levels) }
+                }
             }
         }
     }
 
-    /// The replacement images decoded so far (file path -> RGBA), filled by decodeInBackground.
-    let decoded = RHLELocked<[String: (w: Int, h: Int, rgba: [UInt8])]>([:])
+    /// The replacement images decoded so far (file path -> RGBA; with highQuality, its CPU mip chain), filled by decodeInBackground.
+    let decoded = RHLELocked<[String: (w: Int, h: Int, rgba: [UInt8], levels: [RHLEMipChain.Level])]>([:])
     let decodeGeneration = RHLELocked<Int>(0)
 
     /// Keys the texture pack replaces (its PNGs and its aliases).
@@ -168,6 +193,10 @@ public final class RHLETextureCache {
             }
             for k in drop { entries.removeValue(forKey: k) }
             stats.evicted += drop.count
+            if !drop.isEmpty && !fileTextures.isEmpty {
+                let used = Set(entries.values.compactMap { $0.sharedFile })
+                fileTextures = fileTextures.filter { used.contains($0.key) }
+            }
         }
         stats.resident = entries.count
     }
@@ -192,9 +221,15 @@ public final class RHLETextureCache {
         }
         stats.misses += 1
         var made: Entry?
-        if let f = replacementFile(info.key) {
+        if highQuality, let f = replacementFile(info.key) {
             let t0 = CFAbsoluteTimeGetCurrent()
-            if let img = decoded.withLock({ $0[f.path] }) ?? RHLEImage.loadPNG(f) {
+            if let t = sharedTexture(f) {
+                made = Entry(texture: t, substituted: true, mipmapped: true, lastFrame: self.frame, sharedFile: f.path)
+            }
+            stats.substituteMs += (CFAbsoluteTimeGetCurrent() - t0) * 1000
+        } else if let f = replacementFile(info.key) {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            if let img = decoded.withLock({ $0[f.path] }).map({ (w: $0.w, h: $0.h, rgba: $0.rgba) }) ?? RHLEImage.loadPNG(f) {
                 let big = img.w > info.w || img.h > info.h
                 if let t = upload(w: img.w, h: img.h, bytes: img.rgba, mipmapped: big) {
                     made = Entry(texture: t, substituted: true, mipmapped: big, lastFrame: self.frame)
@@ -206,12 +241,41 @@ public final class RHLETextureCache {
         }
         if made == nil, let px = frame.decodedPixels(i), info.w > 0, info.h > 0 {
             let bytes = [UInt8](px)
-            if let t = upload(w: info.w, h: info.h, bytes: bytes, mipmapped: false) {
+            if highQuality {
+                if let t = upload(levels: RHLEMipChain.build(w: info.w, h: info.h, rgba: bytes)) {
+                    made = Entry(texture: t, substituted: false, mipmapped: true, lastFrame: self.frame)
+                }
+            } else if let t = upload(w: info.w, h: info.h, bytes: bytes, mipmapped: false) {
                 made = Entry(texture: t, substituted: false, mipmapped: false, lastFrame: self.frame)
             }
         }
         if let e = made { entries[info.key] = e }
         return made
+    }
+
+    /// High quality: the shared texture of replacement file `f`, its mip chain from the background decode (or built now).
+    func sharedTexture(_ f: URL) -> MTLTexture? {
+        if let t = fileTextures[f.path] { return t }
+        var levels = decoded.withLock { $0[f.path]?.levels } ?? []
+        if levels.isEmpty, let img = RHLEImage.loadPNG(f) { levels = RHLEMipChain.build(w: img.w, h: img.h, rgba: img.rgba) }
+        guard let t = upload(levels: levels) else { return nil }
+        fileTextures[f.path] = t
+        stats.substituted += 1
+        stats.substitutedBytes += levels[0].w * levels[0].h * 4
+        return t
+    }
+
+    /// A texture with every level of `levels` (level 0 first).
+    func upload(levels: [RHLEMipChain.Level]) -> MTLTexture? {
+        guard let l0 = levels.first, l0.w > 0, l0.h > 0 else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: l0.w, height: l0.h, mipmapped: levels.count > 1)
+        d.mipmapLevelCount = levels.count
+        d.usage = .shaderRead
+        guard let t = device.makeTexture(descriptor: d) else { return nil }
+        for (k, l) in levels.enumerated() {
+            l.rgba.withUnsafeBytes { t.replace(region: MTLRegionMake2D(0, 0, l.w, l.h), mipmapLevel: k, withBytes: $0.baseAddress!, bytesPerRow: l.w * 4) }
+        }
+        return t
     }
 
     func upload(w: Int, h: Int, bytes: [UInt8], mipmapped: Bool) -> MTLTexture? {
