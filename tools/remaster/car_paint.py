@@ -325,9 +325,122 @@ def luminance(rgb):
     return rgb @ np.array([0.299, 0.587, 0.114])
 
 
+class PaintFix:
+    """A reviewed correction to one texture's paint decisions (car_models.PAINT_FIXES), for art the automatic rules read wrong.
+
+    Which texels: `rect` (x0, y0, x1, y1 in texels, end exclusive; `size` = the texture's (w, h) it was measured on, checked),
+    `below` / `above` (the car-surface height y, model units), `min_chroma` / `max_chroma` / `min_lightness` / `max_lightness` /
+    `hue` (degrees from, to; CIELAB of the default livery's texel), `unpainted_only` (texels the automatic rules left unpainted).
+    Every given test must hold.
+    What they become (one of):
+      slot='primary'|'second'|'third'  painted in that slot, weighted by the Dreamcast's luminance (its shading);
+      n64=True                         each texel the N64's slot under it, with the N64's unpainted texels (detail the Dreamcast
+                                       draws elsewhere) filled from the nearest painted ones (fill_along='rows' / 'columns':
+                                       in the same texel row / column) and soft edges between slots;
+      unpainted=True                   the Dreamcast's own colours (lights, chrome);
+      colour=(L, a, b) | 'n64'         the Dreamcast's detail recoloured: a*, b* become the target's and the mean lightness moves to
+                                       its L (None keeps the Dreamcast's); 'n64' = the mean of the N64's unpainted texels under them.
+    `why` says what it is for (car_paint.json)."""
+
+    SOFTEN = 1.5             # Gaussian radius (texels) of the edges between the N64's slots (n64=True)
+
+    def __init__(self, texture, why, rect=None, size=None, below=None, above=None, min_chroma=None, max_chroma=None,
+                 min_lightness=None, max_lightness=None, hue=None, unpainted_only=False, slot=None, n64=False, fill_along=None, unpainted=False,
+                 colour=None):
+        self.texture, self.why, self.rect, self.size = texture, why, rect, size
+        self.below, self.above = below, above
+        self.chroma, self.lightness, self.hue = (min_chroma, max_chroma), (min_lightness, max_lightness), hue
+        self.unpainted_only = unpainted_only
+        self.slot = SLOT_NAMES.index(slot) if slot else None
+        self.n64, self.fill_along, self.unpainted, self.colour = n64, fill_along, unpainted, colour
+        assert sum([self.slot is not None, n64, unpainted, colour is not None]) == 1, 'one action per fix'
+        assert rect is None or size is not None, 'a rect names the texture size it was measured on'
+
+    def describe(self):
+        action = (SLOT_NAMES[self.slot] if self.slot is not None else 'n64 labels' if self.n64 else 'unpainted' if self.unpainted
+                  else 'colour %s' % (self.colour,))
+        return '%s: %s' % (action, self.why)
+
+    def select(self, rgb, height, w, h, slot):
+        sel = (slot == SLOT_FIXED) if self.unpainted_only else np.ones(h * w, bool)
+        if self.rect is not None:
+            if tuple(self.size) != (w, h):
+                raise ValueError('%s is %dx%d, the fix was measured on %dx%d' % (self.texture, w, h, *self.size))
+            x0, y0, x1, y1 = self.rect
+            ys, xs = np.divmod(np.arange(h * w), w)
+            sel &= (xs >= x0) & (xs < x1) & (ys >= y0) & (ys < y1)
+        with np.errstate(invalid='ignore'):
+            if self.below is not None:
+                sel &= height <= self.below
+            if self.above is not None:
+                sel &= height >= self.above
+        if any(v is not None for v in self.chroma + self.lightness) or self.hue is not None:
+            c = lab(rgb)
+            chroma = np.hypot(c[:, 1], c[:, 2])
+            if self.hue is not None:
+                hue = np.degrees(np.arctan2(c[:, 2], c[:, 1])) % 360
+                low, high = self.hue
+                sel &= ((hue >= low) & (hue <= high)) if low <= high else ((hue >= low) | (hue <= high))
+            for value, (low, high) in ((chroma, self.chroma), (c[:, 0], self.lightness)):
+                if low is not None:
+                    sel &= value >= low
+                if high is not None:
+                    sel &= value <= high
+        return sel
+
+    def apply(self, w, h, rgb, height, varying, slot_n64, n64_rgb, slot, source, bake, mix):
+        """Change the decision arrays of one w x h texture (CarPaint) for the selected texels; returns the selection."""
+        from scipy import ndimage
+        sel = self.select(rgb, height, w, h, slot)
+        # n64=True keeps the fit's weight where the texel was paint already (the Dreamcast's paint shading); a texel given a slot
+        # takes its luminance (a fixed part the liveries barely change would otherwise stay)
+        painted_source = np.where(source == 1, 1, 2)
+        mix[sel] = 0
+        if self.slot is not None:
+            slot[sel], source[sel] = self.slot, 2
+        elif self.unpainted:
+            slot[sel], source[sel] = SLOT_FIXED, 0
+        elif self.n64:
+            labels = slot_n64.reshape(h, w)
+            painted = labels > SLOT_FIXED
+            if not painted.any():
+                return sel
+            _, (iy, ix) = ndimage.distance_transform_edt(~painted, return_indices=True)
+            filled = labels[iy, ix]
+            if self.fill_along in ('rows', 'columns'):
+                # a band crossing the hole continues straight across it: the nearest painted texel in the same row (column)
+                grid = filled if self.fill_along == 'rows' else filled.T
+                own = labels if self.fill_along == 'rows' else labels.T
+                for r in range(grid.shape[0]):
+                    cols = np.nonzero(own[r] > SLOT_FIXED)[0]
+                    if len(cols):
+                        nearest = cols[np.abs(np.arange(grid.shape[1])[:, None] - cols[None]).argmin(1)]
+                        grid[r] = own[r, nearest]
+            share = np.stack([ndimage.gaussian_filter((filled == s).astype(np.float64), self.SOFTEN)
+                              for s in (SLOT_PRIMARY, SLOT_SECOND, SLOT_THIRD)], -1).reshape(-1, 3)
+            share = np.clip((share - 0.5) * 4 + 0.5, 0, 1)
+            share /= np.maximum(share.sum(1, keepdims=True), 1e-6)
+            mix[sel] = share[sel]
+            slot[sel], source[sel] = share[sel].argmax(1) + 1, painted_source[sel]
+        else:
+            target = self.colour
+            if isinstance(target, str):
+                under = sel & (slot_n64 == SLOT_FIXED)
+                if not under.any():
+                    return sel
+                target = lab(n64_rgb[under]).mean(0)
+            out = lab(rgb[sel])
+            if target[0] is not None:
+                out[:, 0] += target[0] - out[:, 0].mean()
+            out[:, 1:] = target[1:]
+            slot[sel], source[sel], bake[sel] = SLOT_FIXED, 3, lab_to_rgb(out)
+        return sel
+
+
 class CarPaint:
     """The paint maps of one Dreamcast car against its N64 body (module docstring). `liveries` = {key: {texture: rgba}} with 'base';
-    `triangles` = the FRAME1 triangles (car_models.object_triangles), whose texture indices index `texture_order`."""
+    `triangles` = the FRAME1 triangles (car_models.object_triangles), whose texture indices index `texture_order`. `fixes` = the
+    car's reviewed corrections (`PaintFix`), applied over the automatic decisions in order."""
 
     MISMATCH = 10.0          # CIELAB distance (fixed_to_n64) at which a fixed Dreamcast region takes the N64's colour
     MIN_VOTES = 24           # covered texels a region needs before its N64 vote counts
@@ -336,7 +449,7 @@ class CarPaint:
     STRIPE_SOFTEN = 1.5      # Gaussian radius (Dreamcast texels) the N64 stripe labels are smoothed by
     MIN_CALIBRATION = 400    # texels a slot needs before its brightness is measured
 
-    def __init__(self, liveries, texture_order, triangles, body):
+    def __init__(self, liveries, texture_order, triangles, body, fixes=()):
         self.names = [n for n in texture_order if n in liveries['base']]
         self.family = {}                                 # texture -> the liveries whose design it uses
         proj = Projection(body)
@@ -409,6 +522,15 @@ class CarPaint:
                                 source[m], bake[m] = 3, recoloured
                     decisions.append(dict(region=int(r), texels=int(m.sum()), varying=var, votes=[round(float(f), 2) for f in frac],
                                           slot=SLOT_NAMES[slot[m][0]], baked=bool(source[m][0] == 3)))
+            height = np.full(h * w, np.nan)              # the car-surface height (y) of each covered texel
+            height[cov] = pts[:, 1]
+            mix = np.zeros((h * w, 3))                   # per-texel slot shares where a fix paints by the N64's labels
+            ruled = np.zeros(h * w, bool)                # texels a fix decided
+            for fix in fixes:
+                if fix.texture == name:
+                    sel = fix.apply(w, h, rgb, height, varying, slot_n64, n64_rgb, slot, source, bake, mix)
+                    ruled |= sel
+                    decisions.append(dict(fix=fix.describe(), texels=int(sel.sum())))
             # stripes the N64 paints in its second or third colour over what the Dreamcast drew as plain body (BRUISER's racing
             # stripes): the N64 label field is smoothed over about one N64 texel and cut at its middle with a soft edge, and the
             # primary texels under it hand that share of their paint weight to the stripe's slot (same shading as the body)
@@ -420,12 +542,13 @@ class CarPaint:
                 field = ndimage.gaussian_filter((slot_n64 == s_slot).reshape(h, w).astype(np.float64), self.STRIPE_SOFTEN)
                 norm = ndimage.gaussian_filter(covered_map, self.STRIPE_SOFTEN)
                 share = np.clip((field / np.maximum(norm, 1e-6) - 0.5) * 4 + 0.5, 0, 1).reshape(-1)
-                take = (share > stripe_blend) & (slot == SLOT_PRIMARY) & (source == 1) & (slot_n64 >= 0)
+                take = (share > stripe_blend) & (slot == SLOT_PRIMARY) & (source == 1) & (slot_n64 >= 0) & ~ruled
                 stripe_blend[take], stripe_slot[take] = share[take], s_slot
             raw[name] = dict(h=h, w=w, rgb=rgb, alpha=ref[..., 3].reshape(-1), a=a, fixed=fixed * 255.0,
                              slot=slot, source=source, bake=bake, slot_n64=slot_n64, n64_bright=n64_bright, dc_vertex=dc_vertex_all,
-                             lum_weight=lum_weight, stripe_blend=stripe_blend, stripe_slot=stripe_slot)
+                             lum_weight=lum_weight, stripe_blend=stripe_blend, stripe_slot=stripe_slot, mix=mix)
             self.report[name] = decisions
+        self.raw = raw                                   # per-texture working arrays (review tools)
         # brightness: over the surface both paint in a slot, the median of (weight x Dreamcast vertex shade) is made the median of
         # (N64 ramp shade x N64 vertex shade), so the recoloured body is as bright as the N64 body under the same (unlit) shading
         self.scale, self.calibration = {}, {}
@@ -465,6 +588,11 @@ class CarPaint:
                     m = (t['slot'] == s) & (t['source'] == src)
                     weights[m, s - 1] = np.clip(self._weight(t, src)[m] * self.scale[s, src], 0, 1)
                     fixed_rgb[m] = t['fixed'][m] if src == 1 else 0
+            mixed = t['mix'].any(1)                      # painted by the N64's labels: each slot its share of the weight
+            for src in (1, 2):
+                m = mixed & (t['source'] == src)
+                for s in (SLOT_PRIMARY, SLOT_SECOND, SLOT_THIRD):
+                    weights[m, s - 1] = np.clip(self._weight(t, src)[m] * self.scale[s, src] * t['mix'][m, s - 1], 0, 1)
             for s_slot in (SLOT_SECOND, SLOT_THIRD):
                 m = t['stripe_slot'] == s_slot
                 weights[m, s_slot - 1] = weights[m, 0] * t['stripe_blend'][m]

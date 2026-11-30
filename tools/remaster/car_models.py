@@ -187,13 +187,63 @@ def write_glb(path, tris, normals, texture_names, texture_uri, alpha_names, pain
 
 
 # Dreamcast cars (CAR<n>) that keep the N64 body after the live review of every paint (references/remaster-car-models.md
-# "Review"): their Dreamcast art differs from the N64's where the paint maps cannot change it.
-REVIEWED_KEEP_N64 = {
-    4: "MAGNUM: the Dreamcast's round tail-light pods split the N64's green rear band, where the N64 has red fins",
-    10: "VENOM: the N64's third-colour rear panel lands partly on the Dreamcast's body texture (ragged edge, paint in the lights)",
-    11: "CRUSHER: the Dreamcast's grey bed liner where the N64's truck bed is black",
-    12: "EURO LX: the Dreamcast's dotted rear decal and bumper edge take the N64's second colour (specks in a yellow trim)",
-    13: "PANTHER: the Dreamcast's tail lights are amber where the N64's are red",
+# "Review"), with the reason. None since PAINT_FIXES: MAGNUM, VENOM, CRUSHER, EURO LX and PANTHER were kept until their art was
+# corrected there.
+REVIEWED_KEEP_N64 = {}
+
+
+Fix = car_paint.PaintFix
+# Reviewed corrections per Dreamcast car (car_paint.PaintFix): where its art differs from the N64's in ways the automatic rules
+# read wrong. Rects are in texels of the default livery's texture (size given); heights in N64 model units.
+PAINT_FIXES = {
+    4: [   # MAGNUM
+        Fix('C4_TAIL', 'the rear band and its lines run straight across the tail, around the light pods', rect=(0, 5, 64, 32),
+            size=(64, 32), n64=True, fill_along='rows'),
+        Fix('C4_TAIL', 'the round tail-light pods stand where the N64 has its red fins: drawn as the Dreamcast lights',
+            rect=(6, 5, 27, 27), size=(64, 32), hue=(330, 60), min_chroma=25, unpainted=True),
+        Fix('C4_TAIL', 'the pods\' highlights', rect=(6, 5, 27, 27), size=(64, 32), min_lightness=65, unpainted=True),
+        Fix('C4_SIDE05', 'the band and its lines around the side vent, as the N64 draws them', n64=True),
+        Fix('C4_SIDE06', 'the band\'s end behind the side vent', n64=True),
+    ],
+    10: [  # VENOM: the N64 paints the rear face from the top of the tail lights (height 34.5) down in its third colour
+        Fix('C10_B1', 'the rear face up to the top of the tail lights: third colour, one straight edge', below=34.5, slot='third'),
+        Fix('C10_B1', 'the rear face above the tail lights: body colour', above=34.5, slot='primary'),
+        Fix('C10_B2', 'the centre of the rear face up to the top of the tail lights: third colour', below=34.5, slot='third'),
+        Fix('C10_B2', 'the centre of the rear face above the tail lights: body colour', above=34.5, slot='primary'),
+        Fix('C10_BRAKELIGHT', 'the tail lights: no paint', unpainted=True),
+        Fix('C10_B3', 'the exhaust tips: chrome, no paint', rect=(40, 4, 64, 18), size=(64, 32), min_lightness=20, unpainted=True),
+    ],
+    11: [  # CRUSHER
+        Fix('C11_COVER', 'the truck bed: the N64\'s black, with the Dreamcast liner\'s grain', colour='n64'),
+        Fix('C11_FRONT', 'the windshield: dark glass, no paint showing through', rect=(0, 36, 122, 128), size=(128, 128),
+            max_lightness=22, colour=(None, 0, 0)),
+        Fix('C11_SIDE02', 'the rear bumper corners: the N64\'s second colour, like its lower body', rect=(64, 0, 124, 20),
+            size=(128, 128), slot='second'),
+    ],
+    12: [  # EURO LX: the rear panel (bumper, its top, the boot face) in C12A_SIDE's lower left quarter
+        Fix('C12A_SIDE', 'the rear panel in the N64\'s bands: second-colour bumper, body-colour strip, third-colour boot face; the '
+            'Dreamcast\'s dotted decal on the boot face stays in the boot\'s colour', rect=(0, 256, 256, 512), size=(512, 512),
+            n64=True, fill_along='rows'),
+        Fix('C12A_SIDE', 'the number plate', rect=(84, 300, 170, 340), size=(512, 512), unpainted=True),
+        Fix('C12A_SIDE', 'the plate lamps and the boot emblem: chrome', rect=(60, 300, 200, 470), size=(512, 512), min_lightness=70,
+            unpainted=True),
+        Fix('C12A_SIDE', 'the tail-light bar across the boot', rect=(30, 470, 230, 500), size=(512, 512), hue=(330, 60),
+            min_chroma=30, unpainted=True),
+    ],
+    13: [  # PANTHER: the tail-light cluster sits in C13_BACK (lights at the left, the grille to the right)
+        Fix('C13_BACK', 'the grille between the tail lights: neutral dark grey, as the N64\'s', rect=(18, 48, 128, 88), size=(128, 128),
+            max_chroma=25, colour=(None, 0, 0)),
+        Fix('C13_BACK', 'the outer tail light: amber, as the N64\'s', rect=(18, 48, 47, 86), size=(128, 128), hue=(30, 110),
+            min_chroma=15, unpainted=True),
+        Fix('C13_BACK', 'the inner tail light: the N64\'s bright red', rect=(45, 54, 72, 82), size=(128, 128), hue=(320, 70),
+            min_chroma=12, colour=(42, 66, 50)),
+        Fix('C13_BACK', 'the outlets under the bumper: neutral, not the default livery\'s blue', unpainted_only=True,
+            hue=(200, 330), colour=(None, 0, 0)),
+        Fix('C13_TOP', 'the engine-cover and rear windows: the N64\'s dark grey glass, not blue', unpainted_only=True,
+            max_lightness=40, hue=(200, 330), colour=(None, 0, 0)),
+        Fix('C13_SIDE', 'the side windows and windshield: dark grey glass', unpainted_only=True, max_lightness=40, hue=(200, 330),
+            colour=(None, 0, 0)),
+    ],
 }
 
 
@@ -226,7 +276,7 @@ def build_car(n, containers, models_dir):
     tex_dir = os.path.join(models_dir, 'textures', 'CAR%d' % n)
     os.makedirs(tex_dir, exist_ok=True)
     meshes = {part: object_triangles(base, 'CAR%d%s' % (n, part)) for part in PARTS}
-    paint = car_paint.CarPaint(liveries_of(containers), names, meshes['FRAME1'], car_paint.N64Body(n - 1))
+    paint = car_paint.CarPaint(liveries_of(containers), names, meshes['FRAME1'], car_paint.N64Body(n - 1), PAINT_FIXES.get(n, ()))
     painted = set()
     for name in names:
         if name in paint.maps:
@@ -248,6 +298,9 @@ def build_car(n, containers, models_dir):
     for name, decisions in paint.report.items():
         counts = {}
         for d in decisions:
+            if 'fix' in d:                 # a reviewed correction (PAINT_FIXES): listed by what it is for
+                counts.setdefault('fixes', []).append(d)
+                continue
             key = 'baked' if d['baked'] else d['slot']
             counts[key] = counts.get(key, 0) + d['texels']
         summary[name] = counts
