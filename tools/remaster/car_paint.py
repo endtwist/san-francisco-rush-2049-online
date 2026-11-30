@@ -330,6 +330,7 @@ class CarPaint:
     MISMATCH = 10.0          # CIELAB distance (fixed_to_n64) at which a fixed Dreamcast region takes the N64's colour
     MIN_VOTES = 24           # covered texels a region needs before its N64 vote counts
     REGION_VOTE = 0.5        # share of one paint slot under an unchanging region for the whole region to take it
+    STRIPE_ERODE = 2         # texels an N64 stripe label is shrunk by before it repaints Dreamcast primary texels
     MIN_CALIBRATION = 400    # texels a slot needs before its brightness is measured
 
     def __init__(self, liveries, texture_order, triangles, body):
@@ -401,6 +402,15 @@ class CarPaint:
                                 source[m], bake[m] = 3, recoloured
                     decisions.append(dict(region=int(r), texels=int(m.sum()), varying=var, votes=[round(float(f), 2) for f in frac],
                                           slot=SLOT_NAMES[slot[m][0]], baked=bool(source[m][0] == 3)))
+            # stripes the N64 paints in its second or third colour over what the Dreamcast drew as plain body (BRUISER's racing
+            # stripes): primary texels well inside an N64 second / third area take that slot (the N64 label eroded by
+            # STRIPE_ERODE texels, so a misplaced N64 edge does not repaint the Dreamcast's own edges)
+            from scipy import ndimage
+            for s_slot in (SLOT_SECOND, SLOT_THIRD):
+                area = ndimage.binary_erosion((slot_n64 == s_slot).reshape(h, w), iterations=self.STRIPE_ERODE).reshape(-1)
+                take = area & (slot == SLOT_PRIMARY) & (source != 3)
+                slot[take], source[take] = s_slot, 2
+                lum_weight[take] = np.clip(lum[take] / max(np.percentile(lum[take], 90), 0.05), 0, 1) if take.any() else 0
             raw[name] = dict(h=h, w=w, rgb=rgb, alpha=ref[..., 3].reshape(-1), a=a, fixed=fixed * 255.0,
                              slot=slot, source=source, bake=bake, slot_n64=slot_n64, n64_bright=n64_bright, dc_vertex=dc_vertex_all,
                              lum_weight=lum_weight)

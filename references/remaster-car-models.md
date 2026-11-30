@@ -70,6 +70,8 @@ For each Dreamcast car (`CarPaint`):
      chroma difference over 10) takes the N64's a*, b*, keeping its lightness detail. Its lightness moves to the N64's too, except
      over dark N64 surfaces (L* < 25: the N64's black glass, drawn under the SHEEN shell that the Dreamcast body does not have).
      This is what makes the Dreamcast's blue windshields dark grey.
+   - stripes the N64 paints in its second or third colour over what the Dreamcast drew as plain body (BRUISER's racing stripes):
+     primary texels inside an N64 second / third area, eroded by 2 texels, take that slot. Their edges follow the N64's texels.
 5. Brightness. For each slot, over the surface where both the Dreamcast region and the N64 paint that slot, the median of
    (weight x Dreamcast vertex shade) is scaled to the median of (N64 ramp shade x N64 vertex shade), clamped to 0.25..2. A slot with
    under 400 texels takes the slot's other weight source, else the primary fit. `car_paint.json` lists the scales per car.
