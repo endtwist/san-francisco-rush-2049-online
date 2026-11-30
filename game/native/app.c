@@ -3,6 +3,7 @@
  */
 #include <math.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 #include "native/array_idx.h"
 #include "native/types.h"
@@ -406,36 +407,73 @@ static u32 frame_block_word(const FrameDl *f, u32 off)
     return w;
 }
 
+/* the word at byte `off` of a wide block (gfx3d.h): an original block's, then the rest of the command area, the matrices, the look-at
+ * records, the vertices and the 2D list */
+static u32 frame_wide_word(const FrameDlWide *f, u32 off)
+{
+    u32 w;
+
+    if (off < (u32)sizeof f->base)
+        return frame_block_word(&f->base, off);
+    if (off < (u32)offsetof(FrameDlWide, more_mtx)) {
+        const GfxCmd *c = &f->more_cmds[(off - (u32)sizeof f->base) / 8];
+
+        return (off & 4) ? c->w1 : c->w0;
+    }
+    if (off < (u32)offsetof(FrameDlWide, more_la)) {     /* the matrices: words */
+        memcpy(&w, (const u8 *)f + off, 4);
+        return w;
+    }
+    if (off < (u32)offsetof(FrameDlWide, vtx)) {         /* the look-at lights: bytes */
+        const u8 *p = (const u8 *)f + off;
+
+        return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3];
+    }
+    if (off < (u32)offsetof(FrameDlWide, cmds_2d)) {
+        const VtxRec *v = &f->vtx[(off - (u32)offsetof(FrameDlWide, vtx)) / 16];
+
+        return vertex_word(v->ob, v->flag, v->tc, v->color, off - (u32)offsetof(FrameDlWide, vtx));
+    }
+    {   /* the 2D list */
+        const GfxCmd *c = &f->cmds_2d[(off - (u32)offsetof(FrameDlWide, cmds_2d)) / 8];
+
+        return (off & 4) ? c->w1 : c->w0;
+    }
+}
+
+static void word_put(uint8_t *d, u32 w)
+{
+    d[0] = (uint8_t)(w >> 24);
+    d[1] = (uint8_t)(w >> 16);
+    d[2] = (uint8_t)(w >> 8);
+    d[3] = (uint8_t)w;
+}
+
 void gfx_frame_bytes(uint32_t phys, uint8_t *dst, uint32_t n)
 {
     s32 i;
     u32 a;
 
     for (i = 0; i < 2; i++) {
-        u32 fb = taskrec[i].commands != NULL ? gfx_physical(taskrec[i].commands) : 0;
+        u32 fb = taskrec[i].commands != NULL ? gfx_physical(&frame_dl[i]) : 0;   /* the original blocks are placed once game_late_init set the records */
         u32 fe = taskrec[i].commands != NULL ? fb + (u32)sizeof frame_dl[i] : fb;
         u32 vb = gfx_physical(vtx_buffer[i]);
         u32 ve = vb + GFX3D_VTX_BYTES;
+        u32 wb = gfx_physical(&frame_dl_wide[i]);
+        u32 we = wb + (u32)sizeof frame_dl_wide[i];
 
-        if ((phys + n <= fb || phys >= fe) && (phys + n <= vb || phys >= ve))
+        if ((phys + n <= fb || phys >= fe) && (phys + n <= vb || phys >= ve) && (phys + n <= wb || phys >= we))
             continue;
         for (a = phys; a < phys + n; a += 4) {
-            uint8_t *d = dst + (a - phys);
-            u32 w;
-
             if (a >= fb && a < fe) {
-                w = frame_block_word(&frame_dl[i], a - fb);
+                word_put(dst + (a - phys), frame_block_word(&frame_dl[i], a - fb));
             } else if (a >= vb && a < ve) {
                 const VtxRec *v = &vtx_buffer[i][(a - vb) / 16];
 
-                w = vertex_word(v->ob, v->flag, v->tc, v->color, a - vb);
-            } else {
-                continue;
+                word_put(dst + (a - phys), vertex_word(v->ob, v->flag, v->tc, v->color, a - vb));
+            } else if (a >= wb && a < we) {
+                word_put(dst + (a - phys), frame_wide_word(&frame_dl_wide[i], a - wb));
             }
-            d[0] = (uint8_t)(w >> 24);
-            d[1] = (uint8_t)(w >> 16);
-            d[2] = (uint8_t)(w >> 8);
-            d[3] = (uint8_t)w;
         }
     }
 }

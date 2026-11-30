@@ -5,7 +5,8 @@
  * code emits; gfx_emit appends one command at a cursor and advances it. An address inside a command is an N64 address word the
  * renderer resolves: gfx_emit_ptr takes the object the command names and writes its address word (gfx_address_of / gfx_object_at: the one
  * place that mapping is made).
- * The command buffer is output to the RSP, not game state.
+ * The command buffer is output to the RSP, not game state. Every command goes into a frame block's command area (gfx3d.h), and gfx_emit checks the
+ * cursor against it.
  */
 #ifndef NATIVE_GBI_H
 #define NATIVE_GBI_H
@@ -45,11 +46,16 @@
 #define G_SETTIMG 0xFDu
 #define G_SETCIMG 0xFFu
 
-/* append one command at the cursor */
+/* whether the frame's 3D list takes a command at `slot` (native/gfx3d.h: 0 once the frame block's command area is full, the command is dropped) */
+int gfx3d_list_takes(GfxCmd *slot);
+
+/* append one command at the cursor (a cursor into the frame's 3D list: past the end of its command area the command is dropped) */
 static inline void gfx_emit(GfxCmd **cursor, u32 w0, u32 w1)
 {
     GfxCmd *g = *cursor;
 
+    if (!gfx3d_list_takes(g))
+        return;
     g->w0 = w0;
     g->w1 = w1;
     *cursor = g + 1;

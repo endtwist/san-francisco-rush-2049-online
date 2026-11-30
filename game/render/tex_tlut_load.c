@@ -23,29 +23,17 @@ void tex_tlut_load(GfxCmd **gfxp, const NlPalette *palette)
     if ((u32)palette_cache.last_palette_table != table || dl_patch != NULL) {
         palette_cache.last_palette_table = (s32)table;
         /* G_SETTIMG: the palette table */
-        gfx->w0 = (253u << 24) | (0u << 21) | (2u << 19) | ((1 - 1) & 4095u);
-        gfx->w1 = table;
-        gfx++;
+        gfx_emit(&gfx, (253u << 24) | (0u << 21) | (2u << 19) | ((1 - 1) & 4095u), table);
         /* G_RDPTILESYNC */
-        gfx->w0 = 232u << 24;
-        gfx->w1 = 0;
-        gfx++;
+        gfx_emit(&gfx, 232u << 24, 0);
         /* G_SETTILE at the palette's TMEM address 256 + first */
-        gfx->w0 = (245u << 24) | (0u << 21) | (0u << 19) | (0u << 9) | ((u32)(256 + palette->first) & 511u);
-        gfx->w1 = (7u << 24);
-        gfx++;
+        gfx_emit(&gfx, (245u << 24) | (0u << 21) | (0u << 19) | (0u << 9) | ((u32)(256 + palette->first) & 511u), 7u << 24);
         /* G_RDPLOADSYNC */
-        gfx->w0 = 230u << 24;
-        gfx->w1 = 0;
-        gfx++;
+        gfx_emit(&gfx, 230u << 24, 0);
         /* G_LOADTLUT of last - first + 1 entries */
-        gfx->w0 = 240u << 24;
-        gfx->w1 = (7u << 24) | (((u32)(palette->last - palette->first + 1 - 1) & 1023u) << 14);
-        gfx++;
+        gfx_emit(&gfx, 240u << 24, (7u << 24) | (((u32)(palette->last - palette->first + 1 - 1) & 1023u) << 14));
         /* G_RDPPIPESYNC */
-        gfx->w0 = 231u << 24;
-        gfx->w1 = 0;
-        gfx++;
+        gfx_emit(&gfx, 231u << 24, 0);
         *gfxp = gfx;
     }
 }

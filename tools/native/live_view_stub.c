@@ -5,6 +5,7 @@
 #include "native/data_section.h"
 #include "native/res.h"
 FrameDl frame_dl[2];
+FrameDlWide frame_dl_wide[2];
 VtxRec vtx_buffer[2][GFX3D_VTX_COUNT];
 void (*code_image_hook)(const GcResEntry *image, void *places, u32 size);
 void (*res_offline_sink)(const void *dst, const void *src, u32 n);

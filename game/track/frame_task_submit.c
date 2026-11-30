@@ -20,6 +20,7 @@
 #include "native/array_idx.h"
 #include "native/types.h"
 #include "native/gbi.h"
+#include "native/gfx3d.h"
 #include "native/service_queues.h"
 void pp_text_cmd_queue_replay(s32 arg);
 GfxCmd *pp_ui_dl_end(void);
@@ -55,9 +56,10 @@ void frame_task_submit(void)
     record = &taskrec[array_idx(frameidx, 2)];
     pp_text_cmd_queue_replay(1);
     display = gfx_address_of(pp_ui_dl_end());
-    gfx_emit(&gfxp, 3724541952u, display);
-    gfx_emit(&gfxp, 3909091328u, 0);
-    gfx_emit(&gfxp, 3741319168u, 0);
+    gfx_frame_peaks_note();
+    gfx3d_close(&gfxp, 3724541952u, display);   /* the closing commands go in even when the frame's list ran out (gfx3d.h) */
+    gfx3d_close(&gfxp, 3909091328u, 0);
+    gfx3d_close(&gfxp, 3741319168u, 0);
     block = gfx_address_of(gfx_frame.block) + DL_BLOCK_OFFSET;
     record->data_ptr = block;
     record->data_size = (u32)((s32)(gfx_address_of(gfxp) - block) / 8) * 8u;

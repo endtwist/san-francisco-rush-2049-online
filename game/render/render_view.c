@@ -230,7 +230,7 @@ static void poly_list_draw(const View *camera, s32 view, s32 *depth)
             gfx_pipesync(&gfxp);
             continue;
         }
-        if (!poly_vertices(i, poly, camera))
+        if (!gfx3d_vertex_room(poly->count) || !poly_vertices(i, poly, camera))   /* a full vertex buffer (gfx3d.h): not drawn */
             continue;
         if ((poly->flags & POLY_NOFOG) && fog) {
             fog = 0;

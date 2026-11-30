@@ -8,12 +8,17 @@
  */
 #include "native/types.h"
 #include "native/gfx2d.h"
+#include "native/gfx3d.h"
 
 GfxCmd *pp_ui_dl_end(void)
 {
+    GfxCmd *first;
+
     if (gfx2p == NULL)
         return NULL;
-    gfx2d_emit(0xDF000000u, 0);                 /* gSPEndDisplayList */
+    gfx2d_close();                              /* gSPEndDisplayList */
+    first = gfx2d_list_first((GfxCmd *)gfx2p - 1);   /* the list's buffer (NEW, online: dl_buffers or a wide frame's, gfx2d.h) */
+    gfx_frame_peaks_note_2d((u32)((GfxCmd *)gfx2p - first));   /* NEW (online): the list's use (gfx3d.h) */
     gfx2p = NULL;
-    return gfx2d_buffer(ui_dl_index);
+    return first;
 }

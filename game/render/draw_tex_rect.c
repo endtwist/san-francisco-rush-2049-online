@@ -19,6 +19,8 @@
 /* texture rectangle (0xE4) with its two follow-up words (0xE1: s, t as 10.5 fixed point, 0xF1: the s and t steps) */
 static void tex_rect_emit(s32 x, s32 y, s32 right, s32 bottom, s32 s, s32 t_fixed, s32 dsdx, s32 dtdy)
 {
+    if (!gfx2d_room(3))   /* the three words go in together or not at all (gfx2d.h) */
+        return;
     gfx2d_emit(0xE4000000u | (((u32)(right << 2) & 0xFFFu) << 12) | (((u32)(bottom << 2) & 0xFFFu) << 0),
                (((u32)(x << 2) & 0xFFFu) << 12) | (((u32)(y << 2) & 0xFFFu) << 0));
     gfx2d_emit(0xE1000000u, (((u32)(s << 5) & 0xFFFFu) << 16) | ((u32)t_fixed & 0xFFFFu));
