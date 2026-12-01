@@ -78,6 +78,9 @@ assets/models/zxside.png
 # the staged web app (online/scripts/stage_public.sh): build output, deployed from the working tree, not committed
 /online/public/index.html
 /online/public/b/
+/online/public/favicon.svg
+/online/public/icon-180.png
+/online/public/og.png
 /online/.env
 
 # rush-rewrite build output (tools/refactor/build.sh)

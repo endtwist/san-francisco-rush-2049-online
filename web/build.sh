@@ -214,7 +214,12 @@ PY
      --pre-js "$OUT/rush2049.data.js" $PACK_PRE --js-library "$WEB/src/match_library.js" --post-js "$WEB/src/match_exports.js" \
      -Wl,-Map="$OUT/rush2049.map" 2>"$OUT/link_app.log" || { cat "$OUT/link_app.log"; exit 1; }
   python3 "$WEB/tools/host_statics.py" "$OUT/rush2049.map" "$OUT/rush2049.host_statics.json"
-  cp "$WEB/shell/index.html" "$WEB/shell/shell.js" "$WEB/shell/audio-worklet.js" "$OUT/"
+  # the page: its shell (shell.js), the site around the game (site.js, site.css), the controls glyphs (web/tools/input_prompts.py)
+  # and the icon; the title art of the loading screen and the link preview are drawn from the pack (web/tools/title_art.py)
+  cp "$WEB/shell/index.html" "$WEB/shell/shell.js" "$WEB/shell/audio-worklet.js" "$WEB/shell/site.js" "$WEB/shell/site.css" \
+     "$WEB/shell/prompts.svg" "$WEB/shell/favicon.svg" "$WEB/shell/icon-180.png" "$OUT/"
+  rm -f "$OUT/title.png" "$OUT/og.png"
+  if [ -n "$PACK_PRE" ]; then python3 "$WEB/tools/title_art.py" "$RES/pack" "$OUT"; fi
   write_build_id build-id.json
   build_page
   ls -l "$OUT/rush2049.wasm" | awk '{print "[web] app: rush2049.wasm " $5 " bytes"}'

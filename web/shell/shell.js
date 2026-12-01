@@ -7,7 +7,13 @@
 // ?RUSH_FIXEDSTEP=1 runs one field per display frame, ?RUSH_WINDOW_SIZE=1500x940 sets the drawing size,
 // ?RUSH_BOOT_SCRIPT_LINES=300 1000 0 0 6 presses START at field 300 (a pad script, lines separated by ';'). No query: the game's own
 // power-on boot.
-// Texture pack (optional, off until the user picks one): "Choose folder…" under the canvas takes a folder written by
+// The page around the game (loading screen, start gate, settings, controls help, toasts) is web/shell/site.js (window.RushSite).
+// Graphics: "Enhanced" (the built-in remaster pack and high quality: the default) or "Original" (no pack, the N64's own view),
+// from the settings panel, kept in this browser; ?RUSH_PACK / ?RUSH_HQ override it. ?dev=1 shows the developer controls below.
+// The start gate waits for the first key, click or gamepad button once the game is loaded (browsers start audio only after
+// one); RushApp.userStarted is a promise of that moment. Automation (navigator.webdriver) passes it at once unless ?RUSH_GATE=1;
+// ?RUSH_GATE=0 passes it for everyone.
+// Texture pack (developer, ?dev=1): "Choose folder…" takes a folder written by
 // tools/remaster/build_pack.sh (its textures/ and models/ folders and the files at its top, such as fonts.json), keeps it in
 // IndexedDB and reloads; every instance then gets it at /pack, where the host looks for it (Rush2049-Win/src/util.c).
 // ?RUSH_PACK=0 runs without it.
@@ -25,33 +31,112 @@
   const settings = Object.assign({}, window.RUSH_SITE_DEFAULTS || {});
   for (const [k, v] of query) if (/^RUSH_[A-Z0-9_]+$/.test(k)) settings[k] = v;
 
-  function status(text) { statusLine.textContent = text; }
+  const site = window.RushSite;
+  const dev = site.dev;
+  function status(text) {
+    statusLine.textContent = text;
+    // the online page's failure (web/online/src/browser/online-page.ts fail()) reaches the page through its status line
+    if (window.rushOnline && window.rushOnline.phase === 'error' && !failed) {
+      failed = true;
+      site.fatal('Something went wrong', 'The game stopped. Reload the page to play again.');
+    }
+  }
+  let failed = false;
+  function fail(e) {
+    console.error(e);
+    status('failed: ' + e);
+    if (failed) return;
+    failed = true;
+    site.fatal('The game could not start', webgl2Missing() ? 'This browser has no WebGL 2. Use a recent Chrome, Edge, Firefox or Safari.'
+                                                           : 'Check your connection and reload the page.');
+  }
+  function webgl2Missing() {
+    try { return !document.createElement('canvas').getContext('webgl2'); } catch (e) { return true; }
+  }
 
-  // ---- an invite link opened as the page (?invite=<code> or #invite=<code>; the lobby's /i/<code> needs no script): the code goes
-  // to the lobby, which sets its HttpOnly session cookie (online/lib/server/invites.ts), and leaves the address bar at once. The
-  // lobby is the page's own origin unless RUSH_ONLINE_LOBBY / RUSH_LEADERBOARD name another. ?invite_status=<reason> is the
-  // lobby's answer to a link that did not work.
+  // ---- graphics: "enhanced" (the built-in pack, high quality) or "original" (no pack, no high quality), kept in this browser.
+  // The URL's RUSH_PACK / RUSH_HQ win; developer pages (?dev=1) keep the old controls and their own choice instead.
+  const GRAPHICS_KEY = 'rush2049-graphics';
+  function storedGraphics() {
+    try { return localStorage.getItem(GRAPHICS_KEY) === 'original' ? 'original' : 'enhanced'; } catch (e) { return 'enhanced'; }
+  }
+  const pageGraphics = storedGraphics();
+  if (!dev && pageGraphics === 'original') {
+    if (!query.has('RUSH_PACK')) settings.RUSH_PACK = '0';
+    if (!query.has('RUSH_HQ')) settings.RUSH_HQ = '0';
+  }
+  site.setGraphics({
+    get: storedGraphics,
+    set(value) {   // true: the change needs a restart (the pack is installed when an instance starts)
+      try { localStorage.setItem(GRAPHICS_KEY, value); } catch (e) { /* no storage */ }
+      return value !== pageGraphics;
+    },
+  });
+
+  // ---- invites. A link opened as the page (?invite=<code> or #invite=<code>): the code goes to the lobby, which sets its
+  // HttpOnly session cookie (online/lib/server/invites.ts), and leaves the address bar at once. The lobby's own /i/<code> needs no
+  // script: it redirects here, with ?invite_status=<reason> when the link did not work. The lobby is the page's own origin unless
+  // RUSH_ONLINE_LOBBY / RUSH_LEADERBOARD name another. The page then asks the lobby whether this browser holds an invite
+  // (GET /api/invite) and says so: unlocked (the first time it sees one), or needed.
+  const INVITED_KEY = 'rush2049-invited';
+  const INVITE_FAILURES = {
+    invite_invalid: ['This invite link does not work', 'Check the link, or ask for a new one.'],
+    invite_expired: ['This invite has expired', 'Ask for a new invite link.'],
+    invite_revoked: ['This invite was withdrawn', 'Ask for a new invite link.'],
+    invite_used_up: ['This invite has been used up', 'Ask for a new invite link.'],
+    rate_limited: ['Too many tries', 'Try the link again in a few minutes.'],
+  };
+  function inviteFailed(reason) {
+    const [title, text] = INVITE_FAILURES[reason] || INVITE_FAILURES.invite_invalid;
+    site.toast('error', title, text, 9000);
+  }
+  function inviteUnlocked() {
+    site.toast('success', "You're in", 'Online play unlocked.', 8000);
+    try { localStorage.setItem(INVITED_KEY, '1'); } catch (e) { /* no storage */ }
+  }
   function takeInvite() {
     const hash = new URLSearchParams(location.hash.slice(1));
     const code = query.get('invite') || hash.get('invite');
-    const failed = query.get('invite_status');
-    if (!code && !failed) return Promise.resolve();
-    const clean = new URL(location.href);
-    clean.searchParams.delete('invite');
-    clean.searchParams.delete('invite_status');
-    if (hash.has('invite')) clean.hash = '';
-    history.replaceState(null, '', clean.href);
-    if (!code) {
-      status(failed === 'rate_limited' ? 'too many invite attempts: try the link again in a few minutes'
-                                       : 'that invite link does not work (' + failed.replace(/_/g, ' ') + ')');
-      return Promise.resolve();
+    const failure = query.get('invite_status');
+    if (code || failure || hash.has('invite')) {
+      const clean = new URL(location.href);
+      clean.searchParams.delete('invite');
+      clean.searchParams.delete('invite_status');
+      if (hash.has('invite')) clean.hash = '';
+      history.replaceState(null, '', clean.href);
     }
-    const lobby = (settings.RUSH_ONLINE_LOBBY || settings.RUSH_LEADERBOARD || location.origin).replace(/\/+$/, '');
-    return fetch(lobby + '/api/invite', {
+    const lobbySetting = settings.RUSH_ONLINE_LOBBY || settings.RUSH_LEADERBOARD;
+    const lobby = (lobbySetting || location.origin).replace(/\/+$/, '');
+    let told = false;
+    const redeemed = !code ? Promise.resolve() : fetch(lobby + '/api/invite', {
       method: 'POST', credentials: 'include', referrerPolicy: 'no-referrer',
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
-    }).then((r) => status(r.ok ? 'invite accepted: online play is open' : 'that invite link does not work'))
-      .catch(() => status('the lobby cannot be reached to accept the invite'));
+    }).then((r) => {
+      told = true;
+      if (r.ok) { status('invite accepted: online play is open'); inviteUnlocked(); return; }
+      status('that invite link does not work');
+      return r.json().catch(() => ({})).then((j) => inviteFailed(r.status === 429 ? 'rate_limited' : j.error));
+    }).catch(() => {
+      told = true;
+      site.toast('error', 'The lobby cannot be reached', 'Your invite could not be checked. Try the link again later.', 9000);
+    });
+    if (failure) { told = true; inviteFailed(failure); }
+    // whether this browser holds an invite: only where there is a lobby (the deployment's page, or an online / leaderboards URL)
+    if (!lobbySetting) return redeemed;
+    redeemed.then(() => fetch(lobby + '/api/invite', { credentials: 'include' }))
+      .then((r) => (r && r.ok ? r.json() : null)).catch(() => null)
+      .then((j) => {
+        if (!j || told) return;
+        let seen = null;
+        try { seen = localStorage.getItem(INVITED_KEY); } catch (e) { /* no storage */ }
+        if (j.invited && seen !== '1') inviteUnlocked();
+        else if (j.required && !j.invited) {   // said once per tab
+          let said = null;
+          try { localStorage.removeItem(INVITED_KEY); said = sessionStorage.getItem(INVITED_KEY); sessionStorage.setItem(INVITED_KEY, 'needed'); } catch (e) { /* no storage */ }
+          if (!said) site.toast('info', 'Online play is invite-only', 'Open your invite link to race online. Everything else is open.', 9000);
+        }
+      });
+    return redeemed;
   }
 
   // ---- the pack: files kept in their own IndexedDB database, written into each instance's file system before main()
@@ -183,11 +268,12 @@
   // distances; Rush2049-Win/src/hle.h). The choice is kept in this browser (localStorage) and handed to each instance through
   // web_set_high_quality, never through the environment, which an online match hashes: peers may choose differently.
   // ?RUSH_HQ=1 / 0 overrides it for this page. Unset: on when a texture pack is in use (a chosen one, or the built-in one).
+  // The checkbox and its kept choice are developer controls (?dev=1); otherwise the graphics setting above decides.
   const HQ_KEY = 'rush2049-high-quality';
   const liveInstances = new Set();
   function highQualityChoice() {
     if (settings.RUSH_HQ === '1' || settings.RUSH_HQ === '0') return Number(settings.RUSH_HQ);
-    try { const v = localStorage.getItem(HQ_KEY); if (v === '1' || v === '0') return Number(v); } catch (e) { /* no storage */ }
+    if (dev) try { const v = localStorage.getItem(HQ_KEY); if (v === '1' || v === '0') return Number(v); } catch (e) { /* no storage */ }
     return -1;
   }
   function applyHighQuality(module) {
@@ -208,7 +294,8 @@
 
   // RUSH_WINDOW_SIZE=WxH: the drawing size (default 640x480; the Mac app's window size makes captures comparable pixel for pixel).
   // With high quality and no RUSH_WINDOW_SIZE the canvas follows the window's shape instead (widescreen: the renderer widens the 3D
-  // and lays the race HUD out to the edges) at the display's pixel density (at most 2).
+  // and lays the race HUD out to the edges) at the display's pixel density (at most 2). The page shows the canvas full-bleed
+  // (site.css: object-fit contain, so a 4:3 drawing is pillarboxed).
   const size = /^(\d+)x(\d+)$/.exec(settings.RUSH_WINDOW_SIZE || '');
   function highQualityOn() { const c = highQualityChoice(); return c >= 0 ? c === 1 : packOn(); }
   function sizeCanvas(canvas) {
@@ -223,8 +310,7 @@
       canvas.style.aspectRatio = '4 / 3';
       return;
     }
-    const em = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight - 2 * em);
+    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     canvas.style.aspectRatio = w + ' / ' + h;
@@ -324,6 +410,70 @@
     }
   }
 
+  // ---- loading: the module's code fetched once by the page (its progress counts on the loading screen) and compiled once for
+  // every instance (the screens, each match); the resources bundles report their download through setStatus (Emscripten's file
+  // packager: "Downloading data... (loaded/total)", both bundles summed).
+  const download = { wasmLoaded: 0, wasmTotal: 0, dataLoaded: 0, dataTotal: 0 };
+  const DATA_BYTES_GUESS = 50e6;   // until the bundles say their size: rush2049.data and the pack, about 50 MB
+  function showProgress() {
+    const total = (download.wasmTotal || 5e6) + (download.dataTotal || DATA_BYTES_GUESS);
+    site.progress(download.wasmLoaded + download.dataLoaded, total);
+  }
+  function moduleStatus(text, module) {
+    const m = /\((\d+)\/(\d+)\)/.exec(text);
+    if (m && !gatePassed) {
+      // the sum covers the bundles that have started: one not started yet counts at the pack's size (pack.json) or a guess
+      const notStarted = Math.max(0, (module.expectedDataFileDownloads || 0) - Object.keys(module.dataFileDownloads || {}).length);
+      download.dataLoaded = Number(m[1]);
+      download.dataTotal = Math.max(download.dataTotal, Number(m[2]) + notStarted * ((bundledPack && bundledPack.bytes) || 25e6));
+      showProgress();
+    }
+    if (!gatePassed && /^Running/.test(text)) site.step('Starting');
+  }
+  function fetchWasm() {
+    return fetch('rush2049.wasm').then((r) => {
+      if (!r.ok) throw new Error('rush2049.wasm: ' + r.status);
+      download.wasmTotal = Number(r.headers.get('content-length')) || 0;
+      if (!r.body || !download.wasmTotal) return r.arrayBuffer();
+      const reader = r.body.getReader(), chunks = [];
+      const pump = () => reader.read().then(({ done, value }) => {
+        if (done) return new Blob(chunks).arrayBuffer();
+        chunks.push(value);
+        download.wasmLoaded += value.length;
+        showProgress();
+        return pump();
+      });
+      return pump();
+    }).then((bytes) => { download.wasmLoaded = download.wasmTotal = bytes.byteLength; showProgress(); return WebAssembly.compile(bytes); });
+  }
+  let compiledWasm = null;
+  function instantiateWasm(imports, receive) {
+    compiledWasm = compiledWasm || fetchWasm();
+    compiledWasm.then((module) => WebAssembly.instantiate(module, imports), (e) => {
+      console.warn('[load] ' + e + ': the module fetches its code itself');
+      compiledWasm = null;
+      return WebAssembly.instantiateStreaming(fetch('rush2049.wasm'), imports).then((r) => r.instance);
+    }).then((instance) => receive(instance), fail);
+    return {};
+  }
+
+  // ---- the start gate (site.js): after the first instance is ready, before its first frame. RushApp.userStarted resolves
+  // inside the gesture's event, where the audio starts.
+  let markUserStarted = null;
+  const userStarted = new Promise((resolve) => { markUserStarted = resolve; });
+  let gatePassed = false, gateOpen = null;
+  const skipGate = settings.RUSH_GATE === '0' || (!!navigator.webdriver && settings.RUSH_GATE !== '1');
+  function startGate(canvas) {
+    if (!gateOpen) {
+      gateOpen = site.gate(() => {
+        gatePassed = true;
+        audioContextStart();
+        markUserStarted();
+      }, skipGate).then(() => site.reveal(canvas));
+    }
+    return gateOpen;
+  }
+
   // ---- an instance of the app on its own canvas. env RUSH_MATCH_INSTANCE=1: no boot of its own, the page starts the match
   // (web_match.c); otherwise the game's own boot (single player, or the ONLINE screens). Resolves once main() has run.
   function createInstance(opts) {
@@ -342,6 +492,7 @@
       createRush({
         canvas,
         arguments: [],
+        instantiateWasm,
         preRun: [function (m) {
           m.ENV.RUSH_RESOURCES = '/res';
           for (const k in env) m.ENV[k] = env[k];
@@ -368,7 +519,7 @@
             });
           }
         }],
-        setStatus: (text) => { if (text) status(text); },
+        setStatus(text) { if (text) { status(text); moduleStatus(text, this); } },
         print: (text) => console.log(text),
         printErr: (text) => console.log((label === 'game' ? '' : '[' + label + '] ') + text),
         webRumble: rumble,
@@ -377,7 +528,7 @@
         webShot: (path, frame, field) => saveShot(module, label, path, frame, field),
         webReady: () => { mainDone = true; settle(); },
       }).then((m) => { module = m; settle(); }, reject);
-    });
+    }).then((module) => startGate(canvas).then(() => module));
   }
 
   // the Controller Pak's folder: saved after the game writes it
@@ -404,35 +555,39 @@
   }
 
   window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump,
-                     audioContextStart, pakSaver, audio };
+                     audioContextStart, pakSaver, audio, userStarted };
 
-  Promise.all([loadTexturePack(), takeInvite(), loadBundledPack()]).then(([files]) => {
+  site.deviceCheck().then(() => {
+    compiledWasm = fetchWasm();   // the module's code downloads alongside the page's own checks
+    compiledWasm.catch(() => {});
+    return Promise.all([loadTexturePack(), takeInvite(), loadBundledPack()]);
+  }).then(([files]) => {
     texturePack = files;
     texturePackControls();
     highQualityControl();
     sizeCanvas(firstCanvas);
     start();
-  });
+  }).catch(fail);
 
   function start() {
     if (settings.RUSH_ROLLBACK_TEST === '1') {   // the rollback test of the browser app (web/test/rollback_browser.mjs)
       import('./online-page.js').then((page) => page.startRollbackTest(window.RushApp)).catch((e) => {
         status('rollback test failed: ' + e);
-        console.error(e);
+        fail(e);
       });
       return;
     }
     if (settings.RUSH_LEADERBOARD) {   // the leaderboards (web/online/src/browser/leaderboard-page.ts): solo runs, boards, ghosts
       import('./online-page.js').then((page) => page.startLeaderboardPage(window.RushApp)).catch((e) => {
         status('leaderboard page failed: ' + e);
-        console.error(e);
+        fail(e);
       });
       return;
     }
     if (settings.RUSH_ONLINE_LOBBY) {
       import('./online-page.js').then((page) => page.startOnlinePage(window.RushApp)).catch((e) => {
         status('online page failed: ' + e);
-        console.error(e);
+        fail(e);
       });
       return;
     }
@@ -453,10 +608,10 @@
         audioPump(module);
         savePak();
         frames++;
-        if (frames % 30 === 0) status('field ' + module._web_field() + (audio.ctx || audio.capture ? '' : '  (press a key or click for sound)'));
+        if (dev && frames % 30 === 0) status('field ' + module._web_field() + (audio.ctx || audio.capture ? '' : '  (press a key or click for sound)'));
         requestAnimationFrame(frame);
       }
       requestAnimationFrame(frame);
-    }).catch((e) => { status('failed: ' + e); console.error(e); });
+    }).catch(fail);
   }
 })();
