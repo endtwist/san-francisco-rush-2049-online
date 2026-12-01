@@ -11,7 +11,7 @@ extension RHLEForest {
     static let shaderSource = """
     // ---- forest ----
     struct RHLETreeVertex { packed_float3 pos; packed_float3 normal; packed_float2 texel; packed_float2 card; packed_float4 extra; };
-    struct RHLETreeInstance { float4 base, axisX, axisY, axisZ, colourBottom, colourTop, canopy; };
+    struct RHLETreeInstance { float4 base, axisX, axisY, axisZ, colourBottom, colourTop, canopy; uint4 cornersA, cornersB; float4 secondCard; };
     struct RHLEForestU {
         float4x4 clip;        // world -> framebuffer clip
         float4x4 prevClip;    // world now -> framebuffer clip 1/60 s earlier
@@ -96,6 +96,22 @@ extension RHLEForest {
         right = dot(right, right) > 1e-8 ? normalize(right) : float3(1.0, 0.0, 0.0);
         return rowMiddle + (p.x * dot(t.axisX.xyz, right) + p.z * dot(t.axisZ.xyz, right)) / length(t.axisX.xyz);
     }
+    // a leafy tree's art card: its vertex (u across the card, height, depth along the card's normal) turned to the card's angle
+    // and moved to its trunk point (normal.x: 0 the canonical game card at the base, 1 the second game card (secondCard: its
+    // trunk point x, z and angle), between them a card between the two; plus normal.y to the angle), in the tree's texel space
+    static float3 tree_art_card_local(RHLETreeInstance t, float3 p, float3 n) {
+        float a = n.x * t.secondCard.z + n.y;
+        float2 d = float2(cos(a), sin(a));
+        float2 o = t.secondCard.xy * n.x;
+        return float3(d.x * p.x - d.y * p.z + o.x, p.y, d.y * p.x + d.x * p.z + o.y);
+    }
+    static bool tree_is_art_card(float kind) { return kind > 7.5 && kind < 8.5; }
+    // a game card's vertex colours (RGBA8 corners: bottom left, bottom right, top left, top right in its s / t) at f in [0, 1]^2
+    static float4 tree_card_colour(uint4 c, float2 f) {
+        float4 b = mix(unpack_unorm4x8_to_float(c.x), unpack_unorm4x8_to_float(c.y), f.x);
+        float4 t = mix(unpack_unorm4x8_to_float(c.z), unpack_unorm4x8_to_float(c.w), f.x);
+        return mix(b, t, f.y);
+    }
     constant float tree_depth_scale = 0.55;
     static bool tree_is_cluster(float kind) { return (kind > 0.5 && kind < 1.5) || (kind > 3.5 && kind < 5.5); }
 
@@ -107,9 +123,16 @@ extension RHLEForest {
         RHLETreeVertex v = mesh[vid];
         float3 p = float3(v.pos);
         float4 extra = float4(v.extra);
+        float3 localNormal = float3(v.normal);
+        if (tree_is_art_card(extra.y)) {
+            p = tree_art_card_local(t, p, float3(v.normal));
+            // the canopy sphere's normal (the cards light as one soft volume)
+            float3 q = float3(p.x / t.canopy.z, (p.y - t.canopy.x) / t.canopy.y, p.z / t.canopy.z);
+            localNormal = dot(q, q) > 1e-6 ? normalize(q) : float3(0.0, 1.0, 0.0);
+        }
         float3 centre = tree_world(t, p);
         float3 w = centre, wPrev = centre;
-        if (extra.y > 5.5 && t.axisY.w > 0.5) {
+        if (extra.y > 5.5 && extra.y < 7.5 && t.axisY.w > 0.5) {
             // a revolved tree is a little shallower along the view than across it: up close its near side does not swell past the
             // game's picture (perspective), and it keeps its depth for occlusion, parallax and light
             float3 axisPoint = t.base.xyz + t.axisY.xyz * p.y;
@@ -138,19 +161,28 @@ extension RHLEForest {
         } else {
             o.lookPrev = c;
         }
+        if (tree_is_art_card(extra.y) && extra.z > 9.5) {
+            // an added card is depth-tested as though a canopy radius farther from the eye: it shows through the game cards' gaps
+            // and round them, never over their foliage (its place, and so its parallax, is its own)
+            float3 away = normalize(w - F.eye.xyz) * (t.canopy.z * length(t.axisX.xyz));
+            float4 back = F.clip * float4(w + away, 1.0);
+            back.x = back.x * F.xform.x + F.xform.y * back.w;
+            back = rhle_view(back, view);
+            c.z = back.w > 1e-6 ? min(back.z / back.w, 1.0) * c.w : c.z;
+        }
         c.xy += view.jitter.xy * c.w;
         o.pos = c;
         float2 texel = float2(v.texel) - 0.5;              // texel space -> the tile's coordinate (texel centres at whole numbers)
-        if (extra.y > 5.5 && t.axisY.w > 0.5) {   // a pine: the card's picture as the eye sees it, one view direction for the whole tree
+        if (extra.y > 5.5 && extra.y < 7.5 && t.axisY.w > 0.5) {   // a pine: the card's picture as the eye sees it, one view direction for the whole tree
             float3 centreAxis = t.base.xyz + t.axisY.xyz * t.canopy.x;
             texel.x = tree_view_s(t, p, float2(v.card).x, normalize(F.eye.xyz - centreAxis)) + float2(v.card).y - 0.5;
-        } else if (extra.y > 5.5) {
+        } else if (extra.y > 5.5 && extra.y < 7.5) {
             texel.x = float2(v.card).x + float2(v.card).y + p.x - 0.5;   // a leafy tree: the fragment projects the art (fixed in the world)
         }
         o.st = (texel + F.tile0.zw) / F.tile0.xy;
         o.stCenter = o.st;
         o.wpos = w;
-        float3 n = tree_normal(t, float3(v.normal));
+        float3 n = tree_normal(t, localNormal);
         o.wnrm = n;
         // light: sky / ground ambient darkened inside the canopy, the sun wrapped round the volume and through it,
         float3 L = F.sun.xyz;
@@ -162,12 +194,20 @@ extension RHLEForest {
         // about 1 on average (the game's colours are the tree's mean light): the sun lifts the lit side and lowers the far side
         float3 light = ambient + F.sunTint.rgb * (F.sun.w * (diffuse * through - 0.3) + back);
         if (extra.y > 5.5 && extra.y < 6.5) light = 1.0 + (light - 1.0) * 0.5;   // a revolved tree: its texture's own shading leads
+        // a leafy tree's cards: the game card's brightness, a gentle sun round the volume, the inner cards a little darker
+        // (untinted: the art's own colours; the sun only lifts and lowers it a little round the volume)
+        if (tree_is_art_card(extra.y)) light = float3((1.0 + (dot(light, float3(0.3, 0.59, 0.11)) - 1.0) * 0.3) * (1.0 - 0.5 * extra.x));
         float4 col = mix(t.colourBottom, t.colourTop, saturate(p.y / max(t.canopy.w, 1.0)));
+        if (tree_is_art_card(extra.y)) {   // the game cards' own vertex colours across the card (a card between them: both)
+            float2 f = saturate(float2(v.card));
+            float4 a = tree_card_colour(t.cornersA, f), b = tree_card_colour(t.cornersB, f);
+            col = float4(mix(a, b, saturate(float3(v.normal).x)).rgb, col.a);
+        }
         o.shade = float4(col.rgb * light, col.a);
         o.card = float2(v.card);
         o.info = float3(extra.y, extra.z + t.base.w, t.axisX.w);
         o.local = float3(p.x + float2(v.card).y, p.y, p.z);   // the inner shells' slide moves their art
-        o.localNormal = float3(v.normal);
+        o.localNormal = localNormal;
         o.viewProjected = t.axisY.w;
         return o;
     }
@@ -196,7 +236,7 @@ extension RHLEForest {
         float4 tz, tx, unused; float lz, lx;
         rhle_texels(vz, u, RHLE_TEX_PASS, tz, unused, lz, true, false);
         rhle_texels(vx, u, RHLE_TEX_PASS, tx, unused, lx, true, false);
-        if (in.info.x > 5.5 && in.viewProjected < 0.5) t0 = (tz * wz + tx * wx) / max(wz + wx, 1e-4);
+        if (in.info.x > 5.5 && in.info.x < 7.5 && in.viewProjected < 0.5) t0 = (tz * wz + tx * wx) / max(wz + wx, 1e-4);
         float4 shade = rhle_shade(v, u);
         float4 cmb = combine(u.c0, u.a0, float4(0.0), t0, t1, shade, u, lodfrac);
         if (u.mode.x == 1) cmb = combine(u.c1, u.a1, cmb, t0, t1, shade, u, lodfrac);
@@ -206,7 +246,16 @@ extension RHLEForest {
         float edgeOn = in.info.x > 1.5 && in.info.x < 3.5 ? 0.6 * (1.0 - smoothstep(0.08, 0.3, facing)) : 0.0;
         float m = tree_mask(in.info.x, in.info.y, in.card) - edgeOn;
         cmb.a = min(cmb.a, saturate(0.5 + m / max(fwidth(m), 1e-4)));
-        if (in.info.x > 6.5) cmb.a = 1.0;   // the opaque core
+        if (in.info.x > 6.5 && in.info.x < 7.5) cmb.a = 1.0;   // the opaque core
+        // an added art card seen obliquely would be a squeezed, streaky copy of the picture: it shows only while it faces the eye
+        // well, dissolving between (the game's own cards stay, as in the game)
+        if (tree_is_art_card(in.info.x) && in.info.y >= 9.5 && facing < 0.5 + 0.2 * look_hash(uint2(in.pos.xy) + 7u, uint(F.xform.w))) discard_fragment();
+        // and its sides (the art runs into the texture's edges: a straight cut) are frayed away, a ragged inset per texel row
+        if (tree_is_art_card(in.info.x) && in.info.y >= 9.5) {
+            float row = floor(in.card.y * 64.0);
+            float inset = 0.14 + 0.12 * fract(sin(row * 12.9898 + floor(in.info.y) * 3.7) * 43758.5453);
+            if (min(in.card.x, 1.0 - in.card.x) < inset) discard_fragment();
+        }
         return rhle_finish(cmb, shade, v, u);
     }
 
@@ -218,11 +267,13 @@ extension RHLEForest {
         RHLETreeInstance t = trees[iid];
         RHLETreeVertex v = mesh[vid];
         float4 extra = float4(v.extra);
-        float3 w = tree_world(t, float3(v.pos));
+        float3 p = float3(v.pos);
+        if (tree_is_art_card(extra.y)) p = tree_art_card_local(t, p, float3(v.normal));
+        float3 w = tree_world(t, p);
         if (tree_is_cluster(extra.y)) w = tree_cluster_corner(t, w, float2(v.card), extra.w, F.sun.xyz);   // clusters face the sun
         o.pos = view.light * float4(w, 1.0);
         float2 texel = float2(v.texel) - 0.5;
-        if (extra.y > 5.5) texel.x = (t.axisY.w > 0.5 ? tree_view_s(t, float3(v.pos), float2(v.card).x, F.sun.xyz)   // as the sun sees it
+        if (extra.y > 5.5 && extra.y < 7.5) texel.x = (t.axisY.w > 0.5 ? tree_view_s(t, float3(v.pos), float2(v.card).x, F.sun.xyz)   // as the sun sees it
                                                        : float2(v.card).x + float3(v.pos).x) + float2(v.card).y - 0.5;
         o.st = (texel + F.tile0.zw) / F.tile0.xy;
         o.card = float2(v.card);
@@ -234,7 +285,7 @@ extension RHLEForest {
                                       texture2d<float> x0 [[texture(0)]], sampler s0 [[sampler(0)]]) {
         RHLEGrad g; g.dx = float2(0.0); g.dy = float2(0.0); g.use = false;
         if (tree_mask(in.info.x, in.info.y, in.card) < 0.0) discard_fragment();
-        if (in.info.x < 6.5 && u.tsize[0].w > 0.5 && sample_tile(x0, s0, in.st, u.tile[0], u.tsize[0], g).a < 0.5) discard_fragment();
+        if ((in.info.x < 6.5 || in.info.x > 7.5) && u.tsize[0].w > 0.5 && sample_tile(x0, s0, in.st, u.tile[0], u.tsize[0], g).a < 0.5) discard_fragment();
     }
 
     // A forest wall's strip under its rows of trees: kept below a ragged line well under its canopy, darker toward the line (the

@@ -207,7 +207,7 @@ struct RHLETreeMeshVertex {
     /// Kinds (RHLEForestShaders): trunk / branch, leaf cluster, cone tier shell, core shell, needle spray, a pine's leader (tip),
     /// a revolved shell of a game tree's texture, its opaque core.
     static let trunk: Float = 0, leafCluster: Float = 1, tierShell: Float = 2, coreShell: Float = 3, needleSpray: Float = 4, leader: Float = 5,
-                      revolvedShell: Float = 6, revolvedCore: Float = 7
+                      revolvedShell: Float = 6, revolvedCore: Float = 7, artCard: Float = 8
 }
 
 /// Builds a species' meshes: `RHLETreeMeshBuilder.levels` levels of detail of one variant.
@@ -237,6 +237,7 @@ struct RHLETreeMeshBuilder {
     /// nearer parts in front of farther ones. Smaller, darker shells inside, their texels slid a little, show depth through the
     /// gaps, round an opaque core.
     mutating func buildRevolved(level: Int, rng: inout RHLEForestRandom) {
+        if shape == .leafy { buildArtCards(level: level, rng: &rng); return }
         let s = silhouette
         let segments = [32, 20, 12][level], rowStep = max(1, Int(Float([1, 2, 4][level]) * s.scale))
         // shells: the hull (1), two inner ones turned and shifted so the gaps show other texels (parallax), and an opaque dark
@@ -300,6 +301,52 @@ struct RHLETreeMeshBuilder {
                                            ao: shell.ao, kind: shell.kind, seed: 0)
                     }
                     quad(v(rings[ri][j]), v(rings[ri][j + 1]), v(rings[ri + 1][j + 1]), v(rings[ri + 1][j]))
+                }
+            }
+        }
+    }
+
+    /// A leafy tree: the game's own crossed cards, alpha-cut with the art's holes, plus more cards of the same art round the trunk
+    /// (every card fixed in the world). The two game cards keep their angles (the second card's angle is the instance's: the
+    /// vertex shader turns a card by normal.x times it plus normal.y); two cards between them fill the canopy from other angles,
+    /// and narrower copies of the game cards set in front of and behind them show depth through the gaps (parallax). Each
+    /// card's texels are the card's picture, so its outline and gaps are the art's; the light uses the canopy sphere's normal.
+    /// Only the game cards reach the ground (one trunk); the others cover the canopy rows.
+    mutating func buildArtCards(level: Int, rng: inout RHLEForestRandom) {
+        let s = silhouette
+        let width = Float(s.width) / s.scale, height = Float(s.height) / s.scale
+        let grid = [6, 3, 2][level]
+        let depth = max(1.5, s.maxRadius * 0.22)
+        // (weight of the second card's angle, added angle, depth offset, width scale, art shift, canopy only, ao, extra card)
+        typealias Card = (b: Float, add: Float, z: Float, scale: Float, shift: Float, canopyOnly: Bool, ao: Float, extra: Bool)
+        var cards: [Card] = [(0, 0, 0, 1, 0, false, 0.05, false), (1, 0, 0, 1, 0, false, 0.05, false)]
+        if level < 2 {
+            cards += [(0.5, 0, 0, 0.66, rng.range(-2, 2), true, 0.3, true), (0.5, .pi / 2, 0, 0.66, rng.range(-2, 2), true, 0.3, true)]
+        }
+        if level == 0 {
+            for game in 0..<2 {
+                for side: Float in [-1, 1] {
+                    cards.append((Float(game), 0, side * depth, 0.66, rng.range(-3, 3), true, 0.4, true))
+                }
+            }
+        }
+        let bottom = max(0, s.canopyBottom - 1), top = height, centre = (s.canopyBottom + s.canopyTop) / 2
+        for c in cards {
+            let t0: Float = c.canopyOnly ? bottom : 0
+            // the card's texel rectangle (the whole texture across; its rows), its place: u across the trunk, scaled
+            func vertex(_ i: Int, _ j: Int) -> RHLETreeMeshVertex {
+                let sTex = width * Float(i) / Float(grid), tTex = t0 + (top - t0) * Float(j) / Float(grid)
+                // an added card is smaller about the canopy's middle (inside the game cards' outline)
+                let u = (sTex - s.trunkS) * c.scale, y = c.extra ? centre + (tTex - centre) * (0.5 + 0.5 * c.scale) : tTex
+                return RHLETreeMeshVertex(pos: SIMD3(u, y, c.z), normal: SIMD3(c.b, c.add, 0),
+                                          texel: SIMD2(sTex + c.shift, tTex), card: SIMD2(sTex / width, tTex / height), ao: c.ao, kind: RHLETreeMeshVertex.artCard,
+                                          seed: c.extra ? 10 : 0)
+            }
+            for i in 0..<grid {
+                for j in 0..<grid {
+                    let a = vertex(i, j), b = vertex(i + 1, j), cc = vertex(i + 1, j + 1), d = vertex(i, j + 1)
+                    quad(a, b, cc, d)   // both faces: the art from behind is its mirror, as on the game's card plane
+                    quad(a, d, cc, b)
                 }
             }
         }
@@ -547,6 +594,10 @@ final class RHLEForestSpecies {
 struct RHLETreeInstance {
     var base = SIMD4<Float>(), axisX = SIMD4<Float>(), axisY = SIMD4<Float>(), axisZ = SIMD4<Float>()
     var colourBottom = SIMD4<Float>(), colourTop = SIMD4<Float>(), canopy = SIMD4<Float>()
+    /// A leafy tree's two game cards' vertex colours, RGBA8 (r in the low byte): bottom left, bottom right, top left, top right.
+    var cornersA = SIMD4<UInt32>(), cornersB = SIMD4<UInt32>()
+    /// A leafy tree's second game card: its trunk point (x, z in the tree's texel units from the base) and its angle.
+    var secondCard = SIMD4<Float>()
 }
 
 /// The forest pass's uniforms (RHLEForestShaders RHLEForestU): vertex buffer 1 and fragment buffer 1 of the forest draws.
@@ -595,6 +646,8 @@ final class RHLEForest {
     private var ringIndex = 0
     /// Wall ends that were seen joined to another wall quad (model corner, object): they never taper.
     private var joinedEnds = Set<SIMD4<Int32>>()
+    /// Forest strip textures' canopy bands (texel rows), by key.
+    private var wallBands: [UInt64: Float] = [:]
     private var cache: (frame: RHLEFrame, key: UInt64, result: RHLEForestFrame)?
     /// The sun (the look's venue) and the dither's frame number.
     var sunDirection = SIMD3<Float>(0.40, 0.70, 0.35)
@@ -603,8 +656,6 @@ final class RHLEForest {
 
     /// The last prepare's cost: CPU ms, tree instances, triangles added (trees and wall layers) (RUSH_LOOK_TIMES).
     private(set) var lastCost: (cpuMs: Double, instances: Int, triangles: Int) = (0, 0, 0)
-    /// RUSH_TREES_LEAFY=view (dev): leafy trees' art projected along the view, as the pines' (comparison frames).
-    static let leafyAlongView = ProcessInfo.processInfo.environment["RUSH_TREES_LEAFY"] == "view"
     /// The replacement image of a texture key (the texture cache's pack / resources lookup), set by the renderer.
     var replacement: (UInt64) -> URL? = { _ in nil }
 
@@ -824,7 +875,12 @@ final class RHLEForest {
                         guard let sp = treeSpecies(f.textures[ti].key, shape: shape, frame: f, texture: ti) else { continue }
                         let sil = sp.silhouette
                         // each triangle's texel -> world map (a card's two triangles give the same one), the card's trunk at the ground
-                        struct Card { var base: SIMD3<Float>, model: SIMD3<Int32>, ts: SIMD3<Float>, tt: SIMD3<Float>, bottom: SIMD4<Float>, top: SIMD4<Float> }
+                        struct Card {
+                            var base: SIMD3<Float>, model: SIMD3<Int32>, ts: SIMD3<Float>, tt: SIMD3<Float>, bottom: SIMD4<Float>, top: SIMD4<Float>
+                            var corners: [SIMD4<Float>?] = [nil, nil, nil, nil]   // bottom left, bottom right, top left, top right
+                        }
+                        let texH = Float(f.textures[ti].h)
+                        func cornerIndex(_ v: Vertex) -> Int { let t = texel(v.st); return (t.x < texW / 2 ? 0 : 1) + (t.y < texH / 2 ? 0 : 2) }
                         var cards: [Card] = []
                         for tri in tris {
                             let a = texel(tri[0].st), b = texel(tri[1].st), c = texel(tri[2].st)
@@ -840,10 +896,15 @@ final class RHLEForest {
                             let (go, gts, _) = map { $0.gameWorld }
                             guard simd_length(tt) > 1e-3, simd_length(ts) > 1e-3 else { continue }
                             let base = o + ts * sil.trunkS
-                            if cards.contains(where: { simd_distance($0.base, base) < 1 }) { continue }
+                            if let k = cards.firstIndex(where: { simd_distance($0.base, base) < 1 }) {   // the card's other triangle
+                                for v in tri { cards[k].corners[cornerIndex(v)] = v.rgba }
+                                continue
+                            }
                             let sorted = tri.sorted { texel($0.st).y < texel($1.st).y }
-                            cards.append(Card(base: base, model: RHLEForest.modelKey(go + gts * sil.trunkS, inverse: inverse), ts: ts, tt: tt,
-                                              bottom: sorted.first!.rgba, top: sorted.last!.rgba))
+                            var card = Card(base: base, model: RHLEForest.modelKey(go + gts * sil.trunkS, inverse: inverse), ts: ts, tt: tt,
+                                            bottom: sorted.first!.rgba, top: sorted.last!.rgba)
+                            for v in tri { card.corners[cornerIndex(v)] = v.rgba }
+                            cards.append(card)
                         }
                         // trees: cards whose trunks meet; the canonical card (smallest model position) places it
                         var used = [Bool](repeating: false, count: cards.count)
@@ -861,32 +922,56 @@ final class RHLEForest {
                                 return a.model.z < b.model.z
                             }
                             var c = group.map { cards[$0] }.min(by: before)!
-                            // the trunk: where the cards' trunks are, on average (the game's cards cross a little off the trunk)
-                            c.base = group.map { cards[$0].base }.reduce(SIMD3<Float>(), +) / Float(group.count)
+                            // a pine's trunk: where the cards' trunks are, on average (the game's cards cross a little off the trunk);
+                            // a leafy tree's cards each stand where the game's do
+                            if shape == .pine { c.base = group.map { cards[$0].base }.reduce(SIMD3<Float>(), +) / Float(group.count) }
                             let seed = RHLEForestRandom.hash([entry, Int64(c.model.x), Int64(c.model.y), Int64(c.model.z), Int64(bitPattern: f.textures[ti].key)])
                             var rng = RHLEForestRandom(seed)
                             // the tree's axes are the canonical card's: x along its s, z along its normal (the art is projected
                             // along the cards' normals, fixed in the world)
-                            let hs = rng.range(0.97, 1.03)
+                            let hs = shape == .pine ? rng.range(0.97, 1.03) : 1   // a leafy tree is its cards: their size exactly
                             let across = SIMD3(c.ts.x, 0, c.ts.z)
+                            // a leafy tree's second game card: its s direction's angle from the canonical card's (a lone card: square)
+                            var secondAngle: Float = .pi / 2
+                            let nx = simd_normalize(across), nz = SIMD3(-nx.z, 0, nx.x)
+                            var best: Float = 0, second = c
+                            for m in group {
+                                let ts = cards[m].ts
+                                let a = atan2(simd_dot(ts, nz), simd_dot(ts, nx))
+                                if abs(sin(a)) > best + 1e-3 { best = abs(sin(a)); secondAngle = a; second = cards[m] }
+                            }
+                            // the cards' corner colours (a corner no triangle reached: the mean of the others)
+                            func packed(_ card: Card) -> SIMD4<UInt32> {
+                                let known = card.corners.compactMap { $0 }
+                                let mean = known.isEmpty ? card.bottom : known.reduce(SIMD4<Float>(), +) / Float(known.count)
+                                func pack(_ v: SIMD4<Float>) -> UInt32 {
+                                    let b = simd_clamp(v * 255, SIMD4(repeating: 0), SIMD4(repeating: 255))
+                                    return UInt32(b.x.rounded()) | UInt32(b.y.rounded()) << 8 | UInt32(b.z.rounded()) << 16 | UInt32(b.w.rounded()) << 24
+                                }
+                                return SIMD4(pack(card.corners[0] ?? mean), pack(card.corners[1] ?? mean), pack(card.corners[2] ?? mean), pack(card.corners[3] ?? mean))
+                            }
                             var inst = RHLETreeInstance()
                             inst.base = SIMD4(c.base, rng.unit())
                             inst.axisX = SIMD4(across, 0)
-                            // pines: the art along the view (axisY.w 1); leafy trees: along the cards' normals, fixed in the world
-                            // (RUSH_TREES_LEAFY=view: along the view too, for comparison)
-                            inst.axisY = SIMD4(c.tt * hs, shape == .pine || RHLEForest.leafyAlongView ? 1 : 0)
+                            // pines: the art along the view (axisY.w 1); leafy trees: the game's cards and more of them
+                            inst.axisY = SIMD4(c.tt * hs, shape == .pine ? 1 : 0)
                             inst.axisZ = SIMD4(-across.z, 0, across.x, 0)
+                            // the second card's trunk point in the tree's texel units (the axes are orthogonal, |x| = |z|)
+                            let toSecond = second.base - c.base, unit = simd_length_squared(across)
+                            inst.secondCard = SIMD4(simd_dot(toSecond, across) / unit, simd_dot(toSecond, SIMD3(inst.axisZ.x, inst.axisZ.y, inst.axisZ.z)) / unit, secondAngle, 0)
                             inst.colourBottom = c.bottom; inst.colourTop = c.top
+                            inst.cornersA = packed(c); inst.cornersB = packed(second)
                             inst.canopy = sp.canopy
                             add(sp, seed: seed >> 8, instance: inst, height: simd_length(c.tt) * sil.canopyTop)
                         }
                         out.plans[i] = RHLEForestDrawPlan(uniforms: u, batches: [], wall: false, instances: 0)
                     case .wall:
                         let quads = RHLEForest.wallQuads(tris, texel: texel)
+                        let band = wallBand(f.textures[ti].key, frame: f, texture: ti)
                         let first = layerRecords.count / RHLEFrame.vertexStride
                         for q in quads {
-                            wallLayers(q, all: quads, clip: M, previousClip: P ?? M, shift: shift, textureWidth: texW, inverse: inverse,
-                                       entry: entry, eye: cam.eye, sun: sun, into: &layerRecords, previous: &layerPrevious)
+                            wallLayers(q, all: quads, clip: M, previousClip: P ?? M, shift: shift, textureWidth: texW, band: band, inverse: inverse,
+                                       entry: entry, textureKey: f.textures[ti].key, eye: cam.eye, sun: sun, into: &layerRecords, previous: &layerPrevious)
                         }
                         var plan = RHLEForestDrawPlan(uniforms: u, batches: [], wall: true, instances: 0)
                         plan.layers = (first, layerRecords.count / RHLEFrame.vertexStride - first)
@@ -967,16 +1052,31 @@ final class RHLEForest {
         return quads
     }
 
-    /// A wall's depth: 3 layers of its own strip behind it, each further back from the road, a little taller, its texture shifted
-    /// along by a seeded amount (the repeats do not line up) and darker; an open end steps in from layer to layer (a taper, no
-    /// slab). The strip's canopy line becomes overlapping canopy lines at different depths that move against each other.
+    /// A wall's depth: 3 layers of its own strip close behind it, each a little further back and darker, its texture shifted along
+    /// (the repeats do not line up; one shift per wall and layer, so joined quads stay continuous) and its canopy band raised a
+    /// little, by an amount that wanders along the wall. A layer is the strip in two parts: its opaque body (t below `band`, the
+    /// texture's lowest row with sky in it), stretched to meet the raised band and hidden behind the strip in front, and the band
+    /// itself at its own size with its own alpha cut-out, so the sky shows between the treetops of every layer. An open end steps
+    /// in from layer to layer (a taper, no slab). The strip's one canopy line becomes several ragged lines at different depths.
     func wallLayers(_ q: WallQuad, all: [WallQuad], clip M: simd_float4x4, previousClip P: simd_float4x4, shift: SIMD2<Float>,
-                    textureWidth: Float, inverse: simd_float4x4, entry: Int64, eye: SIMD3<Float>, sun: SIMD3<Float>,
-                    into records: inout Data, previous: inout Data) {
+                    textureWidth: Float, band: Float, inverse: simd_float4x4, entry: Int64, textureKey: UInt64, eye: SIMD3<Float>,
+                    sun: SIMD3<Float>, into records: inout Data, previous: inout Data) {
         let a = q.bottom[0].world, b = q.bottom[1].world
         let along = b - a
         let length = simd_length(SIMD2(along.x, along.z))
-        let height = (simd_distance(q.top[0].world, a) + simd_distance(q.top[1].world, b)) / 2
+        // the wall's height at each end: its whole column (a wall can be quads stacked in bands of t), so stacked quads' layers
+        // move back and rise together
+        func columnHeight(_ e: Int) -> Float {
+            let p = q.bottom[e].world
+            var low = min(p.y, q.top[e].world.y), high = max(p.y, q.top[e].world.y)
+            for o in all {
+                for oe in 0..<2 where simd_distance(SIMD2(o.bottom[oe].world.x, o.bottom[oe].world.z), SIMD2(p.x, p.z)) < 2 {
+                    low = min(low, o.bottom[oe].world.y, o.top[oe].world.y); high = max(high, o.bottom[oe].world.y, o.top[oe].world.y)
+                }
+            }
+            return high - low
+        }
+        let height = (columnHeight(0) + columnHeight(1)) / 2
         guard length > 1, height > 1 else { return }
         var behind = simd_normalize(SIMD3(-along.z, 0, along.x))
         if simd_dot(behind, (a + b) / 2 - eye) < 0 { behind = -behind }
@@ -993,41 +1093,74 @@ final class RHLEForest {
             return hit
         }
         let openA = !joined(0, modelA), openB = !joined(1, modelB)
-        var rng = RHLEForestRandom(RHLEForestRandom.hash([entry, Int64(modelA.x), Int64(modelA.y), Int64(modelA.z), Int64(modelB.x), Int64(modelB.y), Int64(modelB.z)]))
         // the gentle sun on the wall's face (toward the road)
         let lit = 1 + 0.2 * (simd_dot(-behind, sun) - 0.2)
+        // a slow wave along the wall in model space (the same at a shared end: continuous across quads)
+        func wave(_ m: SIMD3<Int32>, _ k: Int) -> Float {
+            let x = Float(m.x) * 0.5, z = Float(m.z) * 0.5, phase = Float(k) * 2.1
+            return 0.5 + 0.5 * (0.6 * sin(x * 0.0013 + z * 0.0009 + 1.7 + phase) + 0.4 * sin(x * 0.0031 - z * 0.0027 + 0.3 + phase))
+        }
         for k in 1...3 {
             let layer = Float(k)
-            let rise: [Float] = [0, 0.35, 0.6, 0.9]
-            let depth = height * layer, taller: Float = 1 + rise[k]   // well behind it and well above it: a skyline of several lines
+            let depth = height * [0, 0.25, 0.5, 0.8][k]
+            var rng = RHLEForestRandom(RHLEForestRandom.hash([entry, Int64(bitPattern: textureKey), Int64(k)]))
             let sShift = rng.range(0.2, 0.8) * textureWidth / max(shift.x, 1e-6)
-            let shade = powf(0.8, layer) * lit
-            let inset = min(0.45, height * 0.2 * layer / length)
+            let shade = powf(0.84, layer) * lit
+            let inset = min(0.45, height * 0.15 * layer / length)
             let u0: Float = openA ? inset : 0, u1: Float = openB ? 1 - inset : 1
-            func corner(_ end: Int, top: Bool) -> (SIMD3<Float>, SIMD2<Float>, SIMD4<Float>) {
-                let u = end == 0 ? u0 : u1
-                let bw = q.bottom[0].world + (q.bottom[1].world - q.bottom[0].world) * u
-                let tw = q.top[0].world + (q.top[1].world - q.top[0].world) * u
-                let v = top ? q.top : q.bottom
-                let st = v[0].st + (v[1].st - v[0].st) * u + SIMD2(sShift, 0)
-                let rgba = v[0].rgba + (v[1].rgba - v[0].rgba) * u
-                let w = (top ? bw + (tw - bw) * taller : bw) + behind * depth
-                return (w, st, SIMD4(rgba.x * shade, rgba.y * shade, rgba.z * shade, rgba.w))
+            let raise = [wave(modelA, k), wave(modelB, k)].map { height * (0.025 * layer - 0.05 + 0.12 * $0) }
+            // a point of the layer at end `end` (0 / 1, before the inset), texel row t: its world position, st and colour
+            func point(_ end: Int, _ t: Float, raised: Bool) -> (SIMD3<Float>, SIMD2<Float>, SIMD4<Float>) {
+                let span = q.tTop[end] - q.tBottom[end]
+                let f = span > 1e-3 ? min(1, max(0, (t - q.tBottom[end]) / span)) : 1
+                let bottom = q.bottom[end], top = q.top[end]
+                let up = top.world - bottom.world
+                let w = bottom.world + up * f + simd_normalize(up) * (raised ? raise[end] : 0) + behind * depth
+                let rgba = bottom.rgba + (top.rgba - bottom.rgba) * f
+                return (w, bottom.st + (top.st - bottom.st) * f + SIMD2(sShift, 0), SIMD4(rgba.x * shade, rgba.y * shade, rgba.z * shade, rgba.w))
             }
-            let ab = corner(0, top: false), bb = corner(1, top: false), bt = corner(1, top: true), at = corner(0, top: true)
-            for c in [ab, bb, bt, ab, bt, at] {
-                func record(_ m: simd_float4x4) -> Data {
-                    let p = m * SIMD4(c.0, 1)
-                    var floats: [Float] = [p.x, p.y, p.z, p.w, c.1.x, c.1.y, c.0.x, c.0.y, c.0.z]
-                    var d = Data(bytes: &floats, count: 36)
-                    var rgba = [UInt8](arrayLiteral: UInt8(min(255, max(0, c.2.x * 255))), UInt8(min(255, max(0, c.2.y * 255))),
-                                       UInt8(min(255, max(0, c.2.z * 255))), UInt8(min(255, max(0, c.2.w * 255))))
-                    d.append(&rgba, count: 4)
-                    return d
+            func lerp(_ p: (SIMD3<Float>, SIMD2<Float>, SIMD4<Float>), _ r: (SIMD3<Float>, SIMD2<Float>, SIMD4<Float>), _ u: Float) -> (SIMD3<Float>, SIMD2<Float>, SIMD4<Float>) {
+                (p.0 + (r.0 - p.0) * u, p.1 + (r.1 - p.1) * u, p.2 + (r.2 - p.2) * u)
+            }
+            // rows: the ground, the band's foot (raised), the top (raised)
+            let rows: [(t: (Int) -> Float, raised: Bool)] = [({ q.tBottom[$0] }, false), ({ min(band, q.tTop[$0]) }, true), ({ q.tTop[$0] }, true)]
+            for r in 0..<2 {
+                let lowA = point(0, rows[r].t(0), raised: rows[r].raised), lowB = point(1, rows[r].t(1), raised: rows[r].raised)
+                let highA = point(0, rows[r + 1].t(0), raised: rows[r + 1].raised), highB = point(1, rows[r + 1].t(1), raised: rows[r + 1].raised)
+                let ab = lerp(lowA, lowB, u0), bb = lerp(lowA, lowB, u1), bt = lerp(highA, highB, u1), at = lerp(highA, highB, u0)
+                if simd_distance(at.0, ab.0) < 1e-3 && simd_distance(bt.0, bb.0) < 1e-3 { continue }
+                for c in [ab, bb, bt, ab, bt, at] {
+                    func record(_ m: simd_float4x4) -> Data {
+                        let p = m * SIMD4(c.0, 1)
+                        var floats: [Float] = [p.x, p.y, p.z, p.w, c.1.x, c.1.y, c.0.x, c.0.y, c.0.z]
+                        var d = Data(bytes: &floats, count: 36)
+                        var rgba = [UInt8](arrayLiteral: UInt8(min(255, max(0, c.2.x * 255))), UInt8(min(255, max(0, c.2.y * 255))),
+                                           UInt8(min(255, max(0, c.2.z * 255))), UInt8(min(255, max(0, c.2.w * 255))))
+                        d.append(&rgba, count: 4)
+                        return d
+                    }
+                    records.append(record(M)); previous.append(record(P))
                 }
-                records.append(record(M)); previous.append(record(P))
             }
         }
+    }
+
+    /// A forest strip texture's canopy band: the lowest texel row with sky in it (rows below are the opaque body), cached by key.
+    func wallBand(_ key: UInt64, frame f: RHLEFrame, texture i: Int) -> Float {
+        if let b = wallBands[key] { return b }
+        let info = f.textures[i]
+        var band = Float(info.h)
+        if let px = f.decodedPixels(i), px.count >= info.w * info.h * 4 {
+            px.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+                for y in 0..<info.h {
+                    var clear = 0
+                    for x in 0..<info.w where p[(y * info.w + x) * 4 + 3] <= 127 { clear += 1 }
+                    if clear * 50 > info.w { band = Float(y); return }   // more than 2% of the row is sky
+                }
+            }
+        }
+        wallBands[key] = band
+        return band
     }
 
     /// Four staggered rows of trees along and behind a wall quad, about as tall as the strip's top with a varied crown line,
