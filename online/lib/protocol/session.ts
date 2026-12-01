@@ -490,7 +490,8 @@ export class NetSession {
     const timeout = this.cfg.hostTimeoutMs * (this.currentTick(now) < 0 ? 3 : 1);
     if (now - this.lastHeardHost > timeout) {
       if (this.cfg.hostArbiter === 'lobby') {
-        if (now >= this.graceUntil && now - this.lastSilentNoticeMs >= this.cfg.hostTimeoutMs) {
+        const inStartGrace = this.hostClock(now) - this.match.startMs < this.cfg.startGraceMs;
+        if (!inStartGrace && now >= this.graceUntil && now - this.lastSilentNoticeMs >= this.cfg.hostTimeoutMs) {
           this.lastSilentNoticeMs = now;
           const humans = this.humanSeats(this.log.kindsAfter(this.log.last));
           this.notices.push({

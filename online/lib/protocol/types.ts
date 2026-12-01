@@ -90,6 +90,11 @@ export interface ProtocolConfig {
   hostArbiter: 'peers' | 'lobby';
   /** 'lobby': after a host change, how long the links to the new host may take to come up before it counts as silent. */
   relinkGraceMs: number;
+  /**
+   * 'lobby': for this long after tick 0 a peer does not report its host silent. The race's first frames are the heaviest of the match
+   * (texture uploads, the model trees, shader builds): a host whose first frame takes longer than hostTimeoutMs is not gone.
+   */
+  startGraceMs: number;
   /** 'lobby': a host that was frozen asks the lobby (notice 'host-check'); it resumes on its own after this long without an answer. */
   hostCheckTimeoutMs: number;
   pingIntervalMs: number;
@@ -111,6 +116,7 @@ export const DEFAULT_CONFIG: ProtocolConfig = {
   gatherTimeoutMs: 1000,
   hostArbiter: 'peers',
   relinkGraceMs: 8000,
+  startGraceMs: 0,
   hostCheckTimeoutMs: 5000,
   pingIntervalMs: 250,
   hashResendMs: 150,
