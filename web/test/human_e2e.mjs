@@ -3,13 +3,15 @@
 //   1. ONLINE: Return on the MAIN MENU's ONLINE row opens the ONLINE screens (not the local game's PLAYERS / mode select / race); a
 //      page with an invite creates a room with CREATE ROOM and a second one joins it from BROWSE ROOMS; a page without an invite stays
 //      on the ONLINE screens with "YOU NEED AN INVITE LINK", and CREATE ROOM there starts nothing.
-//   2. Sound: the page's AudioContext runs after the first click, and its output (an AnalyserNode on the mixer's worklet node) is not
-//      silent. Headless Chromium lets every AudioContext run, so the page gets the browsers' autoplay rule here as a stand-in: a context
+//   2. Sound: the page's AudioContext runs after the first press, and its output (an AnalyserNode on the mixer's worklet node) is not
+//      silent. With the start gate (the default, --gate 1: ?RUSH_GATE=1, which automation otherwise skips) that first press is the
+//      gate's own key: the context must run right after it, before any other click or key; with --gate 0 it is the first click. Headless Chromium lets every AudioContext run, so the page gets the browsers' autoplay rule here as a stand-in: a context
 //      made outside a user gesture starts suspended, and its resume() outside a gesture stays pending (as Chrome's does).
 //
 //   web/serve.py &                                                                                  # the web build on :8049
 //   (cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 ONLINE_DEV_INVITE=<code> npm run dev) &   # the lobby on :8787
 //   node web/test/human_e2e.mjs --invite <code> [--url http://localhost:8049/] [--lobby http://localhost:8787] [--out DIR] [--timeout 600]
+//                               [--gate 1|0]
 //
 // --url may be a deployment (its page defaults to its own origin's lobby; pass the same origin as --lobby). Needs Playwright
 // (PLAYWRIGHT_DIR, default /tmp/online-tools/pw). Writes <out>/report.json, <out>/page<i>.log and screenshots. Exit 0 when every check holds.
@@ -24,6 +26,7 @@ const webUrl = args.url || 'http://localhost:8049/';
 const lobbyUrl = (args.lobby || 'http://localhost:8787').replace(/\/+$/, '');
 const out = args.out || '/tmp/online-e2e/human';
 const timeoutS = Number(args.timeout || 600);
+const gateOn = args.gate !== '0';
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
 const { chromium } = require('playwright');
@@ -62,11 +65,39 @@ async function openPage(i, invite) {
   const u = new URL(webUrl);
   if (new URL(lobbyUrl).origin !== u.origin) u.searchParams.set('RUSH_ONLINE_LOBBY', lobbyUrl);
   for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
+  u.searchParams.set('RUSH_GATE', gateOn ? '1' : '0');
   await page.goto(u.href);
   if (invite === 'page') await checkInviteTaken(page, lobbyUrl, inviteCode);
   const p = { i, page, log, ctx };
+  if (gateOn) await passGate(p);
   await page.waitForFunction(() => window.rushOnline && window.rushOnline.phase === 'screens', null, { timeout: 180000 });
   return p;
+}
+
+const tap = (page) => page.evaluate(() => (window.audioTap ? window.audioTap() : null));
+
+/** The start gate (web/shell/site.js gate): shown once the game is loaded; one key passes it, and that key is the gesture the sound
+ *  starts in. The context must be running right after it, with no other click or key. */
+async function passGate(p) {
+  await p.page.locator('#gate').waitFor({ state: 'visible', timeout: 180000 });
+  p.beforeGate = await tap(p.page);
+  if (p.beforeGate && p.beforeGate.state === 'running') fail(`page${p.i}: the AudioContext runs before the gate's press`);
+  await p.page.screenshot({ path: path.join(out, `page${p.i}_gate.png`) });
+  await p.page.keyboard.press('Enter');
+  const started = await p.page.evaluate(() => Promise.race([window.RushApp.userStarted.then(() => true),
+                                                           new Promise((r) => setTimeout(() => r(false), 5000))]));
+  if (!started) fail(`page${p.i}: RushApp.userStarted did not resolve after the gate's key`);
+  let t = null;
+  const end = Date.now() + 3000;
+  while (Date.now() < end) {
+    t = await tap(p.page);
+    if (t && t.state === 'running') break;
+    await sleep(100);
+  }
+  p.afterGate = t;
+  say(`page${p.i}: gate passed with Return; sound before ${p.beforeGate?.state ?? 'none'}, after ${t?.state ?? 'none'}`);
+  if (!t || t.contexts === 0) fail(`page${p.i}: the gate's press made no AudioContext`);
+  else if (t.state !== 'running') fail(`page${p.i}: the AudioContext is ${t.state} after the gate's press`);
 }
 
 async function state(p) {
@@ -135,9 +166,9 @@ async function toOnline(p) {
   throw new Error(`page${p.i}: the ONLINE screen did not open`);
 }
 
-/** The sound: suspended before any gesture (the gate is in force), running and not silent after the click and the keys. */
+/** The sound: suspended before any gesture (the autoplay stand-in is in force), running and not silent after the first press. */
 async function checkSound(p, before) {
-  if (!before || before.contexts === 0) { fail(`page${p.i}: no AudioContext was made`); return; }
+  if (!gateOn && (!before || before.contexts === 0)) { fail(`page${p.i}: no AudioContext was made`); return; }
   let max = 0, s = null;
   const end = Date.now() + 8000;
   while (Date.now() < end) {
@@ -146,7 +177,7 @@ async function checkSound(p, before) {
     if (max > 0.005) break;
     await sleep(150);
   }
-  p.sound = { beforeGesture: before.state, after: s.state, maxRms: Number(max.toFixed(4)) };
+  p.sound = { beforeGesture: before?.state ?? 'none', afterGate: p.afterGate?.state ?? null, after: s.state, maxRms: Number(max.toFixed(4)) };
   say(`page${p.i}: sound ${JSON.stringify(p.sound)}`);
   if (s.state !== 'running') fail(`page${p.i}: the AudioContext is ${s.state} after the first click and keys`);
   else if (!(max > 0.005)) fail(`page${p.i}: the sound output is silent (RMS ${max})`);
@@ -158,8 +189,8 @@ try {
   const guest = await openPage(1, 'page');
   const outsider = await openPage(2, null);
   pages.push(host, guest, outsider);
-  const before = await state(host);
-  if (before.audio.state === 'running') fail('page0: the AudioContext runs before any gesture: the autoplay stand-in is not in force');
+  const before = gateOn ? { audio: host.beforeGate } : await state(host);
+  if (before.audio && before.audio.state === 'running') fail('page0: the AudioContext runs before any gesture: the autoplay stand-in is not in force');
 
   // the host: ONLINE, CREATE ROOM, CREATE
   await toOnline(host);
