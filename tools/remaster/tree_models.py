@@ -100,7 +100,8 @@ BARK_MATERIALS = {'broad_green04': ['tree-04']}
 
 # Game tree textures (tile-0 key, as RHLEForestCatalog) -> models. Keys left out keep the game's cards (no good model):
 # umbrella pines DC68FEB75B32EAE2 / 910605771435C1BA, the birches 04C48B7E06843C40 /
-# 0389603161FC28EB / 934F6F1C0AC1E1AB, and 751E15ADFD210AE3 (N64 art only).
+# 0389603161FC28EB / 934F6F1C0AC1E1AB, 751E15ADFD210AE3 (N64 art only), the half tree 11B56261F8BA69A7 (tracks 1, 2: a split
+# picture, no trunk in it), and stunt 3's cacti 742AA6713F7EB702 / C053E4A2C37776D3 (not in the catalog: no cactus model).
 # the game's dense layered firs: the densest conifers (the pine trio's wispy branches turn to mist under motion blur close up;
 # the Christmas firs filled out)
 FIRS = ['forest_mid', 'forest_small', 'fir_cards', 'fir_5', 'fir_6', 'pine_stylized']
@@ -115,6 +116,9 @@ SPECIES = {
     '97253C1C14F9CA21': ['broad_green04'],
     '737C77ABE8C6D1A4': ['palm_a', 'palm_b', 'palm_c'],
     'AA30779771C63B24': ['broad_autumn_yellow03', 'broad_autumn_brown05', 'forest_autumn'],   # track 3's orange tree
+    '27CA0C8AA8FF80C2': ['cypress_a', 'cypress_b', 'cypress_c'],   # track 3's cypress
+    '6928450A9B9B7C24': ['cypress_a', 'cypress_b', 'cypress_c'],   # track 2's and battle 7's cypress
+    'E7FD813C8AC981EF': ['broad_autumn_yellow03'],                 # track 1's small yellow flat-topped tree
 }
 # Forest walls (strip key) -> the trees of their rows.
 # conifer walls: the forest pack's tall conifers first (the owner's choice for the walls), with the firs for variety
@@ -124,7 +128,9 @@ CONIFER_WALL_FAR = [f'forest_far_{k}' for k in (1, 3, 4, 6, 7, 8)]   # (2 and 5 
 WALLS = {
     '18BA175BA2D14107': CONIFER_WALL, '4264D711BA707EF1': CONIFER_WALL, 'A5E1CFEBE70D763D': CONIFER_WALL,
     '958D91694FFC4166': CONIFER_WALL,
+    '37FA2D82FB78C85B': CONIFER_WALL, 'C66A8D09260BA875': CONIFER_WALL,   # track 5 and battle 3 (an end piece, a strip)
     '38F27B8E8A824DEA': ['broad_green04', 'broad_stylized01', 'broad_autumn_brown05', 'broad_autumn_yellow03', 'forest_autumn'],
+    'D20126E512688591': ['broad_green04', 'broad_stylized01', 'broad_green04'],   # track 2's leafy strip end (green, no autumn)
 }
 # Forest walls -> the trees of their back row (default: the same as the front rows).
 WALLS_FAR = {k: CONIFER_WALL_FAR for k, v in WALLS.items() if v is CONIFER_WALL}

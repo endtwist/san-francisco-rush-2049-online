@@ -34,6 +34,8 @@ enum RHLEForestCatalog {
         0xB5253340A1D833B3: .leafy, 0x97253C1C14F9CA21: .leafy, 0x0389603161FC28EB: .leafy, 0x751E15ADFD210AE3: .leafy,
         0x3B6DA6709950890D: .leafy, 0x74F74F02E76E112B: .leafy,
         0xAA30779771C63B24: .leafy,   // track 3's orange autumn tree (N64 art only)
+        0x27CA0C8AA8FF80C2: .pine, 0x6928450A9B9B7C24: .pine,   // cypresses (tracks 3, 2, battle 7)
+        0xE7FD813C8AC981EF: .leafy,   // track 1's small yellow tree
     ]
     /// Forest-wall strip textures and the shape of the trees grown along them.
     static let walls: [UInt64: Shape] = [
@@ -42,6 +44,9 @@ enum RHLEForestCatalog {
         0xA5E1CFEBE70D763D: .pine,    // track 3 (a wall's end piece)
         0x958D91694FFC4166: .pine,    // track 3
         0x38F27B8E8A824DEA: .leafy,   // track 2
+        0x37FA2D82FB78C85B: .pine,    // track 5, battle 3 (an end piece)
+        0xC66A8D09260BA875: .pine,    // track 5, battle 3
+        0xD20126E512688591: .leafy,   // track 2 (an end piece)
     ]
     enum Kind { case tree(Shape), wall(Shape) }
     static func kind(of d: RHLEDraw, frame f: RHLEFrame) -> Kind? {
