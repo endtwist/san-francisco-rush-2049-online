@@ -1,0 +1,55 @@
+{
+ "id": "broad_stylized01",
+ "object": [
+  "tree-stylized-01"
+ ],
+ "lod_tris": [
+  712,
+  700
+ ],
+ "radius": 0.5191,
+ "crown_bottom": 0.2981,
+ "materials": {
+  "tree-branch-stylized-diffuse": {
+   "texture": "broad_stylized01_tree-branch-stylized-diffuse.png",
+   "size": [
+    512,
+    512
+   ],
+   "mean": [
+    0.1529,
+    0.3257,
+    0.0014
+   ],
+   "coverage": 0.2438,
+   "foliage": true
+  },
+  "tree-wood": {
+   "texture": "broad_stylized01_tree-wood.png",
+   "size": [
+    256,
+    256
+   ],
+   "mean": [
+    0.3581,
+    0.2817,
+    0.152
+   ],
+   "coverage": 0.471,
+   "foliage": false
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.0797,
+  "bottom": -0.02
+ },
+ "pack": "mmc"
+}

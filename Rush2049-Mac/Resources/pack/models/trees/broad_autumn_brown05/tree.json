@@ -1,0 +1,55 @@
+{
+ "id": "broad_autumn_brown05",
+ "object": [
+  "tree-stylized-05-autumn-brown"
+ ],
+ "lod_tris": [
+  1636,
+  700
+ ],
+ "radius": 0.4133,
+ "crown_bottom": 0.2545,
+ "materials": {
+  "tree-branches-autumn-mix-diffuse": {
+   "texture": "broad_autumn_brown05_tree-branches-autumn-mix-diffuse.png",
+   "size": [
+    512,
+    256
+   ],
+   "mean": [
+    0.3806,
+    0.2226,
+    0.0848
+   ],
+   "coverage": 0.4158,
+   "foliage": true
+  },
+  "tree-bark-03": {
+   "texture": "broad_autumn_brown05_tree-bark-03.png",
+   "size": [
+    256,
+    256
+   ],
+   "mean": [
+    0.3261,
+    0.245,
+    0.1412
+   ],
+   "coverage": 0.4338,
+   "foliage": false
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.04,
+  "bottom": -0.02
+ },
+ "pack": "mmc"
+}

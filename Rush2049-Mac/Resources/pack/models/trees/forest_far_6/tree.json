@@ -1,0 +1,41 @@
+{
+ "id": "forest_far_6",
+ "object": [
+  "Background_Tree_Atlas.005"
+ ],
+ "lod_tris": [
+  109,
+  109
+ ],
+ "radius": 0.1381,
+ "crown_bottom": 0.0,
+ "materials": {
+  "Background_Tree_Atlas": {
+   "texture": "forest_far_1/forest_far_1_Background_Tree_Atlas.png",
+   "size": [
+    512,
+    512
+   ],
+   "mean": [
+    0.2802,
+    0.2868,
+    0.1876
+   ],
+   "coverage": 0.258,
+   "foliage": true
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.04,
+  "bottom": -0.02
+ },
+ "pack": "forestpack"
+}

@@ -1,0 +1,55 @@
+{
+ "id": "cypress_c",
+ "object": [
+  "Tree-2"
+ ],
+ "lod_tris": [
+  570,
+  570
+ ],
+ "radius": 0.2576,
+ "crown_bottom": 0.0939,
+ "materials": {
+  "Bark": {
+   "texture": "cypress_a/cypress_a_Bark.png",
+   "size": [
+    256,
+    256
+   ],
+   "mean": [
+    0.3717,
+    0.3367,
+    0.2496
+   ],
+   "coverage": 1.0,
+   "foliage": false
+  },
+  "Leaf": {
+   "texture": "cypress_a/cypress_a_Leaf.png",
+   "size": [
+    512,
+    512
+   ],
+   "mean": [
+    0.261,
+    0.4073,
+    0.1577
+   ],
+   "coverage": 0.1778,
+   "foliage": true
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.04,
+  "bottom": -0.02
+ },
+ "pack": "lowpolyfree"
+}

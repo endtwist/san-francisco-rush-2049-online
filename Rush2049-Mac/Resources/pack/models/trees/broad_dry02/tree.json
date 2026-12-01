@@ -1,0 +1,55 @@
+{
+ "id": "broad_dry02",
+ "object": [
+  "tree-stylized-02-dry"
+ ],
+ "lod_tris": [
+  396,
+  396
+ ],
+ "radius": 0.3906,
+ "crown_bottom": 0.2843,
+ "materials": {
+  "tree-bark-02": {
+   "texture": "broad_dry02_tree-bark-02.png",
+   "size": [
+    256,
+    256
+   ],
+   "mean": [
+    0.2416,
+    0.2021,
+    0.1102
+   ],
+   "coverage": 0.3197,
+   "foliage": false
+  },
+  "tree-branches-dry-diffuse": {
+   "texture": "broad_dry02_tree-branches-dry-diffuse.png",
+   "size": [
+    512,
+    512
+   ],
+   "mean": [
+    0.2012,
+    0.1899,
+    0.1691
+   ],
+   "coverage": 0.0572,
+   "foliage": true
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.04,
+  "bottom": -0.02
+ },
+ "pack": "mmc"
+}

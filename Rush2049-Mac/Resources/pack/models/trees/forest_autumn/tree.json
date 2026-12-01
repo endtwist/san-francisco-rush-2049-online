@@ -1,0 +1,56 @@
+{
+ "id": "forest_autumn",
+ "object": [
+  "Tree_Trunk_02",
+  "Tree_Branches_02"
+ ],
+ "lod_tris": [
+  285,
+  285
+ ],
+ "radius": 0.4123,
+ "crown_bottom": 0.2114,
+ "materials": {
+  "Tree_Trunk_02": {
+   "texture": "forest_autumn_Tree_Trunk_02.png",
+   "size": [
+    54,
+    256
+   ],
+   "mean": [
+    0.4828,
+    0.4844,
+    0.4695
+   ],
+   "coverage": 1.0,
+   "foliage": false
+  },
+  "Tree_Branches_02": {
+   "texture": "forest_autumn_Tree_Branches_02.png",
+   "size": [
+    512,
+    512
+   ],
+   "mean": [
+    0.3014,
+    0.2295,
+    0.0896
+   ],
+   "coverage": 0.3366,
+   "foliage": true
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.04,
+  "bottom": -0.02
+ },
+ "pack": "forestpack"
+}

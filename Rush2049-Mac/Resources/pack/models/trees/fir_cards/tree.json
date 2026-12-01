@@ -1,0 +1,55 @@
+{
+ "id": "fir_cards",
+ "object": [
+  "fir"
+ ],
+ "lod_tris": [
+  320,
+  320
+ ],
+ "radius": 0.3937,
+ "crown_bottom": 0.0883,
+ "materials": {
+  "Trunk_bark": {
+   "texture": "fir_cards_Trunk_bark.png",
+   "size": [
+    128,
+    256
+   ],
+   "mean": [
+    0.3915,
+    0.38,
+    0.3396
+   ],
+   "coverage": 1.0,
+   "foliage": false
+  },
+  "New_Material_4__simple_quad_": {
+   "texture": "fir_cards_New_Material_4__simple_quad_.png",
+   "size": [
+    512,
+    512
+   ],
+   "mean": [
+    0.2462,
+    0.289,
+    0.0929
+   ],
+   "coverage": 0.242,
+   "foliage": true
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.04,
+  "bottom": -0.02
+ },
+ "pack": "fir"
+}

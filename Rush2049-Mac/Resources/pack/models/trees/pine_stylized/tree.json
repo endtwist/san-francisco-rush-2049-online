@@ -1,0 +1,41 @@
+{
+ "id": "pine_stylized",
+ "object": [
+  "Cube"
+ ],
+ "lod_tris": [
+  2924,
+  700
+ ],
+ "radius": 0.3466,
+ "crown_bottom": 0.0349,
+ "materials": {
+  "pine_leave": {
+   "texture": "pine_stylized_pine_leave.png",
+   "size": [
+    512,
+    512
+   ],
+   "mean": [
+    0.2022,
+    0.3041,
+    0.1108
+   ],
+   "coverage": 0.2445,
+   "foliage": true
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.04,
+  "bottom": -0.02
+ },
+ "pack": "stylizedpine"
+}

@@ -1,0 +1,41 @@
+{
+ "id": "pine_round",
+ "object": [
+  "pine_tree.002"
+ ],
+ "lod_tris": [
+  1036,
+  700
+ ],
+ "radius": 0.4931,
+ "crown_bottom": 0.1251,
+ "materials": {
+  "PineTree": {
+   "texture": "pine_full/pine_full_PineTree.png",
+   "size": [
+    512,
+    512
+   ],
+   "mean": [
+    0.331,
+    0.2602,
+    0.1755
+   ],
+   "coverage": 0.5172,
+   "foliage": true
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.04,
+  "bottom": -0.02
+ },
+ "pack": "pinetrio"
+}

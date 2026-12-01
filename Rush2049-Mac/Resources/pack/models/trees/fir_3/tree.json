@@ -1,0 +1,55 @@
+{
+ "id": "fir_3",
+ "object": [
+  "Christmas tree_3_LOD1"
+ ],
+ "lod_tris": [
+  6019,
+  700
+ ],
+ "radius": 0.3032,
+ "crown_bottom": 0.0636,
+ "materials": {
+  "Bark_Mat": {
+   "texture": "fir_1/fir_1_Bark_Mat.png",
+   "size": [
+    128,
+    256
+   ],
+   "mean": [
+    0.2408,
+    0.1768,
+    0.0846
+   ],
+   "coverage": 1.0,
+   "foliage": false
+  },
+  "Brunches_Mat": {
+   "texture": "fir_1/fir_1_Brunches_Mat.png",
+   "size": [
+    512,
+    512
+   ],
+   "mean": [
+    0.2346,
+    0.3228,
+    0.156
+   ],
+   "coverage": 0.2702,
+   "foliage": true
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.04,
+  "bottom": -0.02
+ },
+ "pack": "christmas"
+}

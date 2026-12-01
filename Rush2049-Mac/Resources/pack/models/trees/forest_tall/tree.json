@@ -1,0 +1,56 @@
+{
+ "id": "forest_tall",
+ "object": [
+  "Tree_Trunk_01.001",
+  "Tree_Branches_01"
+ ],
+ "lod_tris": [
+  630,
+  630
+ ],
+ "radius": 0.1751,
+ "crown_bottom": 0.2359,
+ "materials": {
+  "Tree_Trunk_01": {
+   "texture": "forest_tall_Tree_Trunk_01.png",
+   "size": [
+    128,
+    256
+   ],
+   "mean": [
+    0.3786,
+    0.3252,
+    0.2701
+   ],
+   "coverage": 1.0,
+   "foliage": false
+  },
+  "Tree_Branches_01": {
+   "texture": "forest_tall_Tree_Branches_01.png",
+   "size": [
+    512,
+    512
+   ],
+   "mean": [
+    0.2331,
+    0.2658,
+    0.2252
+   ],
+   "coverage": 0.2683,
+   "foliage": true
+  }
+ },
+ "impostor": {
+  "color": "impostor_color.png",
+  "normal": "impostor_normal.png",
+  "views": 8,
+  "grid": [
+   4,
+   2
+  ],
+  "tile": 128,
+  "size": 1.04,
+  "bottom": -0.02
+ },
+ "pack": "forestpack"
+}
