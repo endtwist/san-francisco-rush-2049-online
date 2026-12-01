@@ -300,7 +300,11 @@ extension RHLEForest {
                 // the far rows' ready-made trees are slim: wider, so their crowns meet
                 let angle = rng.range(0, 2 * .pi), width = rng.range(0.9, 1.12) * (row >= 2 && !far.isEmpty ? 1.4 : 1), seed = rng.unit()
                 let lateral = rng.range(-0.08, 0.08) * height
-                if row == 0 || taper > 0.3 {
+                // at an open end the crown stays inside the strip: past its end the strip no longer hides the trunk and the
+                // leaves would float against the sky
+                let crown = m.crownRadius * h * width
+                let inside = (!openA || x >= crown) && (!openB || x <= length - crown)
+                if inside && (row == 0 || taper > 0.3) {
                     let u = x / length
                     let foot = a + along * u + behind * (depth + lateral) - up * (0.04 * h)
                     let bottom = q.bottom[0].rgba + (q.bottom[1].rgba - q.bottom[0].rgba) * u
@@ -503,11 +507,14 @@ extension RHLEForest {
         float diffuse = saturate((dot(n, L) + F.sunTint.w) / (1.0 + F.sunTint.w));
         float3 ambient = mix(F.ground.rgb, F.sky.rgb, n.y * 0.5 + 0.5) * ao;
         float3 light = ambient + F.sunTint.rgb * (F.sun.w * (diffuse - 0.3));
-        // the palette's colour at the texel's own brightness (relative to the model's mean), a quarter of the texel's own hue kept
+        // the palette's colour at the texel's own brightness (relative to the model's mean; foliage at 70% of its contrast, no
+        // bright lime leaf tips), a tenth of the texel's own hue kept
         float4 target = mix(in.targetBark, in.target, foliage);
-        float rel = dot(albedo, float3(0.3, 0.59, 0.11)) / target.w;
-        float3 tinted = mix(target.rgb * rel, albedo * (dot(target.rgb, float3(0.3, 0.59, 0.11)) / target.w), 0.25);
-        return tinted * in.shade.rgb * light;
+        float rel = mix(1.0, dot(albedo, float3(0.3, 0.59, 0.11)) / target.w, mix(1.0, 0.7, foliage));
+        float3 tinted = mix(target.rgb * rel, albedo * (dot(target.rgb, float3(0.3, 0.59, 0.11)) / target.w), 0.1);
+        // foliage a quarter brighter: measured against the game's cards in the same frames (track 1 f1600, track 3 f1500) the
+        // models' crowns were 20% darker (their inner leaves are shaded, the cards are not)
+        return tinted * mix(1.0, 1.25, foliage) * in.shade.rgb * light;
     }
     // how much a texel is foliage: its material's (or the impostor mask's) say, and in a one-texture model (`mixed`) only where
     // it is greener than red (trunks are brown and keep the bark colour)
@@ -528,8 +535,9 @@ extension RHLEForest {
                                      bool front [[front_facing]]) {
         tree_model_dissolve(in.pos, in.crownFade.y, F);
         float4 texel = tex.sample(smp, in.uv);
-        // multisampled (alpha to coverage): the cut as a ramp one pixel wide
-        if (part.y > 0.5) texel.a = saturate((texel.a - 0.5) / max(fwidth(texel.a), 1e-3) + 0.5);
+        // multisampled (alpha to coverage): a hard cut, every sample or none (a soft ramp leaves thin leaves part covered, and
+        // TAA and the motion blur then thin them to a mist); TAA smooths the edges
+        if (part.y > 0.5) texel.a = texel.a >= 0.5 ? 1.0 : 0.0;
         float3 n = normalize(in.wnrm);
         if (!front) n = -n;
         float3 col = tree_model_lit(in, texel.rgb, n, tree_model_foliage(part.x, part.z, texel.rgb), F);

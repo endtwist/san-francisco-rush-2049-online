@@ -113,7 +113,8 @@ public final class RHLELook {
     static let blurMaxPixels: Float = 44
 
     public let renderer: RHLERenderer
-    public var effects: RHLELookEffects = .all
+    /// RUSH_LOOK_NO_BLUR=1 (dev): no motion blur (to compare a picture with and without it).
+    public var effects: RHLELookEffects = ProcessInfo.processInfo.environment["RUSH_LOOK_NO_BLUR"] == "1" ? RHLELookEffects.all.subtracting(.motionBlur) : .all
     public private(set) var venue = RHLELookVenue()
     /// The venue (gcb_view_look); selects the venue's look.
     public var venueIndex = -1 {

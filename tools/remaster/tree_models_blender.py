@@ -4,7 +4,7 @@
 # images from, "aliases": {image stem: file name} (an image the source names differently), "assign": {material: [colour
 # file, cut-out from its alpha]} (a source with no material file), "out": folder, "trees": [{"id", "object" (its object
 # names, joined into one tree), "lod1_object" (optional: the pack's own coarser mesh), "lod0_tris",
-# "lod1_tris"}]}.
+# "lod1_tris", "foliage_fill" (optional: leaf cards scaled about their centres, a fuller crown)}]}.
 # Per tree, in OUT/<id>/: lod0.glb and lod1.glb (Y up, the trunk's foot at the origin, 1 unit tall, no images), the base colour
 # textures with their cut-out alpha (<= 1024 px, PNG), impostor_color.png / impostor_normal.png (8 views round the trunk, a
 # 4 x 2 grid of 256 px tiles; the normals in the GLB's frame, n * 0.5 + 0.5) and tree.json (materials, sizes, the views).
@@ -145,6 +145,48 @@ def normalise(obj, frame=None):
     off, s = frame
     obj.data.transform(Matrix.Scale(s, 4) @ Matrix.Translation(-off))
     return frame
+
+def filled(obj, foliage_names, factor):
+    """Fuller foliage: each leaf card (a connected island of foliage faces) scaled by `factor` about its own centre, so the
+    cut-out leaves overlap where the crown showed gaps; an island larger than a fifth of the tree is scaled face by face."""
+    if factor == 1.0: return
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    fol_idx = {k for k, m in enumerate(obj.data.materials) if m and m.name in foliage_names}
+    faces = [f for f in bm.faces if f.material_index in fol_idx]
+    seen = set()
+    islands = []
+    for f in faces:
+        if f.index in seen: continue
+        stack, island = [f], []
+        seen.add(f.index)
+        while stack:
+            g = stack.pop()
+            island.append(g)
+            for e in g.edges:
+                for h in e.link_faces:
+                    if h.index not in seen and h.material_index in fol_idx:
+                        seen.add(h.index)
+                        stack.append(h)
+        islands.append(island)
+    large = []
+    for island in islands:
+        verts = {v for g in island for v in g.verts}
+        co = np.array([v.co[:] for v in verts])
+        if (co.max(0) - co.min(0)).max() > 0.2:
+            large += island
+            continue
+        centre = Vector(co.mean(0))
+        for v in verts: v.co = centre + (v.co - centre) * factor
+    if large:
+        bmesh.ops.split_edges(bm, edges=list({e for g in large for e in g.edges}))
+        for g in large:
+            centre = g.calc_center_median()
+            for v in g.verts: v.co = centre + (v.co - centre) * factor
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
 
 def decimated(obj, tris):
     obj.data.calc_loop_triangles()
@@ -300,6 +342,10 @@ for t in job['trees']:
         if m and m.name not in infos:
             r = material_texture(m, tree_dir, t['id'])
             if r: infos[m.name] = r
+    # foliage: cut-out textures, but never a bark (some bark textures carry alpha)
+    foliage_names = {n for n, i in infos.items() if i['coverage'] < 0.97 and not re.search(r'bark|wood|trunk', n, re.I)}
+    fill = float(t.get('foliage_fill', 1.0))
+    filled(lod0, foliage_names, fill)
     tris0 = decimated(lod0, t['lod0_tris'])
     if t.get('lod1_object'):
         lod1 = joined_copy([t['lod1_object']])
@@ -307,12 +353,11 @@ for t in job['trees']:
     else:
         lod1 = joined_copy(t['object'])
         normalise(lod1, frame)
+    filled(lod1, foliage_names, fill)
     tris1 = decimated(lod1, t['lod1_tris'])
     v = np.array([x.co[:] for x in lod0.data.vertices])
     radius = float(np.sqrt(v[:, 0] ** 2 + v[:, 1] ** 2).max())
     # the crown: the vertices of the foliage materials (cut-out textures), else all
-    # foliage: cut-out textures, but never a bark (some bark textures carry alpha)
-    foliage_names = {n for n, i in infos.items() if i['coverage'] < 0.97 and not re.search(r'bark|wood|trunk', n, re.I)}
     fol_idx = {k for k, m in enumerate(lod0.data.materials) if m and m.name in foliage_names}
     fol = [lod0.data.vertices[i].co.z for p in lod0.data.polygons if p.material_index in fol_idx for i in p.vertices]
     crown_bottom = float(np.percentile(fol, 3)) if fol else 0.3

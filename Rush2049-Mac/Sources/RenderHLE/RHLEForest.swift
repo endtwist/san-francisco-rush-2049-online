@@ -704,6 +704,8 @@ final class RHLEForest {
 
     /// RUSH_TREE_DEBUG=1: each model tree's model, level, height and screen place (stderr).
     static let debugModels = ProcessInfo.processInfo.environment["RUSH_TREE_DEBUG"] == "1"
+    /// RUSH_TREE_FORCE=ID (dev): every mapped game tree drawn as that model (the trunk close-up sheet).
+    static let forcedModel = ProcessInfo.processInfo.environment["RUSH_TREE_FORCE"]
     /// RUSH_TREE_DEBUG=1: the frame's cut-out textures outside the catalog (key, size, opaque share, mean opaque colour), to find
     /// tree textures it does not know yet.
     static func listCutOutTextures(_ f: RHLEFrame) {
@@ -951,13 +953,24 @@ final class RHLEForest {
                                 m.id, f.textures[ti].key, level, height, foot.x / foot.w, foot.y / foot.w, top.x / top.w, top.y / top.w,
                                 t.foliage.x, t.foliage.y, t.foliage.z).utf8))
                         }
+                        // a tree the camera passes through or under (its crown reaches the eye: the game's card was beside the view
+                        // or off it) dissolves away: its leaves would hang dark and torn across the top and sides of the picture
+                        let crown = m.crownRadius * simd_length(SIMD3(t.axisX.x, t.axisX.y, t.axisX.z))
+                        let toEye = SIMD2(cam.eye.x - t.base.x, cam.eye.z - t.base.z)
+                        let clearance = (simd_length(toEye) - crown * 1.1) / (crown * 0.6)
+                        if clearance <= 0 { return }
+                        if clearance < 1 {
+                            var a = t; a.axisX.w = clearance * fade; modelList.append((m, level, a))
+                            return
+                        }
                         var a = t; a.axisX.w = fade; modelList.append((m, level, a))
                         if fade < 1 { var b = t; b.axisX.w = fade + 2; modelList.append((m, level + 1, b)) }
                     }
                     let modelIds: [String] = {
                         guard let lib = modelLibrary else { return [] }
                         if case .wall = kind { return lib.walls[f.textures[ti].key] ?? [] }
-                        return lib.trees[f.textures[ti].key] ?? []
+                        guard let ids = lib.trees[f.textures[ti].key] else { return [] }
+                        return RHLEForest.forcedModel.map { [$0] } ?? ids
                     }()
                     switch kind {
                     case .tree(let shape):
@@ -1044,10 +1057,24 @@ final class RHLEForest {
                                 // a model tree at the cards' trunk: the art's canopy height, its canopy width, a seeded model and turn
                                 let foot = group.map { cards[$0].base }.reduce(SIMD3<Float>(), +) / Float(group.count)
                                 let m = lib.model(modelIds[Int(rng.next() % UInt64(modelIds.count))])
+                                if RHLEForest.debugModels {
+                                    for k in group {
+                                        let cd = cards[k], p = M * SIMD4(cd.base, 1), d = cd.base - c.base
+                                        let ang = atan2(simd_dot(cd.ts, nz), simd_dot(cd.ts, nx)) * 180 / .pi
+                                        let mid = cd.base + cd.tt * (texH * 0.6)
+                                        let l = M * SIMD4(mid - cd.ts * (texW / 2), 1), r = M * SIMD4(mid + cd.ts * (texW / 2), 1)
+                                        FileHandle.standardError.write(Data(String(format: "[trees] card key %016llX group %d foot %.2f,%.2f |ts| %.3f |tt| %.3f angle %.0f off %.1f halfWidth %.1f span %.2f..%.2f fit %.2f model %@ bottom %.2f %.2f %.2f top %.2f %.2f %.2f\n",
+                                            f.textures[ti].key, group.count, p.x / p.w, p.y / p.w, simd_length(cd.ts), simd_length(cd.tt), ang,
+                                            simd_length(SIMD2(d.x, d.z)), halfWidth, l.x / l.w, r.x / r.w,
+                                            (2 * sil.maxRadius * simd_length(c.ts)) / max(1e-3, 2 * (m?.crownRadius ?? 1) * simd_length(c.tt) * sil.canopyTop),
+                                            m?.id ?? "-", cd.bottom.x, cd.bottom.y, cd.bottom.z, cd.top.x, cd.top.y, cd.top.z).utf8))
+                                    }
+                                }
                                 if let m = m {
                                     let height = simd_length(c.tt) * sil.canopyTop * rng.range(0.94, 1.06)
                                     let gameWidth = 2 * sil.maxRadius * simd_length(c.ts)
-                                    let width = min(shape == .pine ? 1.35 : 1.8, max(0.75, gameWidth / max(1e-3, 2 * m.crownRadius * height)))
+                                    // a leafy tree at its art's full width (a broad card can be twice its model's own width)
+                                    let width = min(shape == .pine ? 1.35 : 2.3, max(0.75, gameWidth / max(1e-3, 2 * m.crownRadius * height)))
                                     // upright in the world (the game's trees are; a card's t can lean with its texel map)
                                     let up = abs(c.tt.y) > 0.5 * simd_length(c.tt) ? SIMD3<Float>(0, c.tt.y < 0 ? -1 : 1, 0) : c.tt
                                     addModel(m, RHLEForest.modelInstance(m, base: foot, up: up, height: height, width: width,

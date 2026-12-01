@@ -87,12 +87,16 @@ TREES = {
     ] + [(f'forest_far_{k + 1}', 'Background_Tree_Atlas' + ('' if k == 0 else f'.{k:03d}'), None) for k in range(8)],
 }
 LOD0_TRIS, LOD1_TRIS = 7000, 700
+# Fuller crowns: each leaf card scaled about its centre (the broadleaves' crowns are sparse beside the game's dense art).
+FOLIAGE_FILL = {'broad_stylized01': 1.4, 'broad_green04': 1.4, 'broad_autumn_brown05': 1.3, 'broad_autumn_yellow03': 1.3,
+                'forest_autumn': 1.3, 'fir_5': 1.25, 'fir_6': 1.25}
 
 # Game tree textures (tile-0 key, as RHLEForestCatalog) -> models. Keys left out keep the game's cards (no good model):
 # umbrella pines DC68FEB75B32EAE2 / 910605771435C1BA, the birches 04C48B7E06843C40 /
 # 0389603161FC28EB / 934F6F1C0AC1E1AB, and 751E15ADFD210AE3 (N64 art only).
-# the game's dense layered firs: the densest conifers (the Christmas firs' see-through LOD1 only as the fullest ones)
-FIRS = ['pine_full', 'pine_round', 'pine_stylized', 'fir_cards', 'fir_5', 'fir_6', 'forest_mid']
+# the game's dense layered firs: the densest conifers (the pine trio's wispy branches turn to mist under motion blur close up;
+# the Christmas firs filled out)
+FIRS = ['forest_mid', 'forest_small', 'fir_cards', 'fir_5', 'fir_6', 'pine_stylized']
 SPECIES = {
     'DF104537324CEF21': FIRS, '72D269A74C4B9EEB': FIRS, 'A800C505A3A256D7': FIRS,
     '8B44DF6C1EE7798D': ['pine_sparse'],
@@ -193,7 +197,8 @@ def main():
             else:
                 source = src_file
             job = dict(source=source, textures=textures, aliases=info.get('aliases', {}), assign=info.get('assign', {}), out=out,
-                       trees=[dict(id=i, object=o if isinstance(o, list) else [o], lod1_object=l1, lod0_tris=LOD0_TRIS, lod1_tris=LOD1_TRIS) for i, o, l1 in todo])
+                       trees=[dict(id=i, object=o if isinstance(o, list) else [o], lod1_object=l1, lod0_tris=LOD0_TRIS, lod1_tris=LOD1_TRIS,
+                                       foliage_fill=FOLIAGE_FILL.get(i, 1.0)) for i, o, l1 in todo])
             job_path = os.path.join(tmp, f'{pack}.json')
             json.dump(job, open(job_path, 'w'))
             cmd = [blender, '--background', '--disable-autoexec']
