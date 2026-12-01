@@ -1318,7 +1318,12 @@ static int online_frame_pre(int *menu)
         return 1;
     }
     *menu = s == 0x10u && boot_res_overlay == 1;
-    if (*menu) main_menu_row5();
+    if (*menu) {
+        main_menu_row5();
+        /* START on row 5 is A there: the menu's own START handler picks row 0 and starts a local game (PLAYERS, the
+         * mode select, a race), which is not what a player on ONLINE means by it (Return is START on the keyboard) */
+        if (menu_sel == 5u && (any_edge & B_START)) any_edge = (any_edge & ~B_START) | B_A;
+    }
     return 0;
 }
 /* the post hook: A on row 5: the ROM's case is empty, the menu tore itself down

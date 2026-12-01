@@ -82,6 +82,8 @@ interface RushApp {
   audioAttach(m: AppModule | null): void;
   audioPump(m: AppModule): void;
   audioContextStart(): Promise<void>;
+  /** The sound plays: the page's AudioContext runs (a key, click or pad press has started it), or the tests' capture. */
+  audioRunning(): boolean;
   pakSaver(m: AppModule): () => void;
 }
 
@@ -309,7 +311,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       }
       if (boardRuns.active) return;
       screensFrames++;
-      if (screensFrames % 30 === 0) app.status(`online: ${host.state.player_name} field ${screens._web_field()}`);
+      if (screensFrames % 30 === 0)
+        app.status(`online: ${host.state.player_name} field ${screens._web_field()}` + (app.audioRunning() ? '' : '  (press a key or click for sound)'));
       // the match instance is made as soon as the lobby's request arrives: its canonical start and its links are ready by the
       // request's startAt, when the screens' countdown ends (the screens' own hand-over, takeMatchStart, is then only a signal)
       port.takeMatchStart();

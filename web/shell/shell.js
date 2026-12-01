@@ -247,6 +247,7 @@
     if (p.index !== gamepadIndex) { gamepadIndex = p.index; console.log('[input] gamepad connected: ' + p.id); }
     let bits = 0;
     for (const [standard, host] of STANDARD_TO_HOST) if (p.buttons[standard] && p.buttons[standard].pressed) bits |= 1 << host;
+    if (bits && !audioRunning()) audioUnlock();   // a pad press: the browsers that count it as a gesture start the sound
     const axis = (i) => (p.axes[i] || 0);
     const trigger = (i) => (p.buttons[i] ? p.buttons[i].value : 0);
     module._web_set_gamepad(1, bits >>> 0, axis(0), -axis(1), axis(2), -axis(3), trigger(6), trigger(7));
@@ -261,39 +262,57 @@
 
   // ---- audio: one AudioWorklet for the page, fed after every frame from the mixer ring (gcb_audio_render) of the instance on screen.
   // RUSH_AUDIO_CAPTURE=1 (tests): no AudioContext; the samples are pulled at 48 kHz all the same and hashed (window.rushAudio).
-  const audio = { ctx: null, node: null, starting: false, module: null, capture: settings.RUSH_AUDIO_CAPTURE === '1' };
+  // Browsers let an AudioContext run only after a user gesture: one made before it stays suspended, and its resume() outside a gesture
+  // is not refused but left pending. So the context is made (and its worklet loaded) whenever the page first asks, and every key,
+  // pointer or gamepad press until it runs calls resume() inside that gesture (audioUnlock). Until it runs, the mixer ring is drained
+  // and its samples dropped: the worklet's queue then starts empty, with no backlog of stale sound behind it.
+  const audio = { ctx: null, node: null, module: null, capture: settings.RUSH_AUDIO_CAPTURE === '1' };
   const AUDIO_PULL_FRAMES = 2048;   // web_main.c WEB_AUDIO_FRAMES
   window.rushAudio = { frames: 0, hash: 2166136261 };
-  async function audioContextStart() {
-    if (audio.ctx || audio.starting || audio.capture || settings.RUSH_AUDIO === '0' || !window.AudioContext) return;
-    audio.starting = true;
+  function audioRunning() { return audio.capture || (!!audio.node && audio.ctx.state === 'running'); }
+  function audioContextStart() {
+    if (audio.ctx || audio.capture || settings.RUSH_AUDIO === '0' || !window.AudioContext) return Promise.resolve();
+    let ctx;
     try {
-      const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
-      await ctx.audioWorklet.addModule('audio-worklet.js');
+      ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    } catch (e) {
+      ctx = new AudioContext({ latencyHint: 'interactive' });   // a browser that will not resample to 48 kHz: the mixer runs at its rate
+    }
+    audio.ctx = ctx;
+    ctx.onstatechange = () => console.log('[audio] ' + ctx.state);
+    audioResume();
+    return ctx.audioWorklet.addModule('audio-worklet.js').then(() => {
       const node = new AudioWorkletNode(ctx, 'rush-mixer-output', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       node.connect(ctx.destination);
-      if (ctx.state !== 'running') await ctx.resume();
-      audio.ctx = ctx; audio.node = node;
-    } catch (e) {
-      console.warn('[audio] unavailable: ' + e);
-    }
-    audio.starting = false;
-    if (audio.module) audioAttach(audio.module);
+      audio.node = node;
+      if (audio.module) audioAttach(audio.module);
+    }).catch((e) => console.warn('[audio] unavailable: ' + e));
+  }
+  function audioResume() {
+    if (audio.ctx && audio.ctx.state === 'suspended') audio.ctx.resume().catch((e) => console.warn('[audio] resume: ' + e));
+  }
+  // a user gesture: make the context if there is none yet, and resume it in the gesture
+  function audioUnlock() {
+    if (!audio.ctx) audioContextStart();
+    else audioResume();
   }
   // the instance whose sound plays (the screens, then the match, then the screens again)
   function audioAttach(module) {
     audio.module = module;
     if (!module || module.rushAudioStarted) return;
     if (audio.capture) { module._web_audio_start(48000); module.rushAudioStarted = true; }
-    else if (audio.ctx) { module._web_audio_start(audio.ctx.sampleRate); module.rushAudioStarted = true; }
+    else if (audio.node) { module._web_audio_start(audio.ctx.sampleRate); module.rushAudioStarted = true; }
   }
   function audioPump(module) {
-    if (module !== audio.module || !module.rushAudioStarted || (!audio.node && !audio.capture)) return;
+    if (module !== audio.module || !module.rushAudioStarted) return;
+    const play = audioRunning();
     const base = module._web_audio_buffer_address() >>> 2;
     let avail = module._web_audio_buffered();
     while (avail > 0) {
       const n = module._web_audio_pull(Math.min(avail, AUDIO_PULL_FRAMES));
       if (n <= 0) break;
+      avail -= n;
+      if (!play) continue;   // suspended (no gesture yet): drained, not queued
       const samples = module.HEAPF32.slice(base, base + 2 * n);
       if (audio.capture) {
         const bytes = new Uint8Array(samples.buffer);
@@ -304,11 +323,12 @@
       } else {
         audio.node.port.postMessage(samples, [samples.buffer]);
       }
-      avail -= n;
     }
   }
-  // browsers start audio only after a user gesture (or with an autoplay policy that allows it: headless test runs)
-  for (const ev of ['keydown', 'pointerdown', 'gamepadconnected']) window.addEventListener(ev, () => { audioContextStart(); });
+  // the gestures a browser lets audio start in (captured on the window, before the game's own key handlers see them)
+  for (const ev of ['keydown', 'pointerdown', 'pointerup', 'touchend']) {
+    window.addEventListener(ev, () => { if (!audioRunning()) audioUnlock(); }, { capture: true });
+  }
 
   // ---- captures (RUSH_SHOT): web_main.c writes /shots/<name> in the instance's file system
   window.rushShots = [];
@@ -404,7 +424,7 @@
   }
 
   window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump,
-                     audioContextStart, pakSaver, audio };
+                     audioContextStart, audioRunning, pakSaver, audio };
 
   Promise.all([loadTexturePack(), takeInvite(), loadBundledPack()]).then(([files]) => {
     texturePack = files;
@@ -453,7 +473,7 @@
         audioPump(module);
         savePak();
         frames++;
-        if (frames % 30 === 0) status('field ' + module._web_field() + (audio.ctx || audio.capture ? '' : '  (press a key or click for sound)'));
+        if (frames % 30 === 0) status('field ' + module._web_field() + (audioRunning() ? '' : '  (press a key or click for sound)'));
         requestAnimationFrame(frame);
       }
       requestAnimationFrame(frame);
