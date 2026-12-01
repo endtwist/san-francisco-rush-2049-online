@@ -38,7 +38,6 @@ static const ForestKey TREE_KEYS[] = {
     { 0x403F415644727DD5ull, HLE_TREE_LEAFY }, { 0x737C77ABE8C6D1A4ull, HLE_TREE_LEAFY }, { 0xB5253340A1D833B3ull, HLE_TREE_LEAFY },
     { 0x97253C1C14F9CA21ull, HLE_TREE_LEAFY }, { 0x0389603161FC28EBull, HLE_TREE_LEAFY }, { 0x751E15ADFD210AE3ull, HLE_TREE_LEAFY },
     { 0x3B6DA6709950890Dull, HLE_TREE_LEAFY }, { 0x74F74F02E76E112Bull, HLE_TREE_LEAFY },
-    { 0xAA30779771C63B24ull, HLE_TREE_LEAFY },   /* track 3's orange autumn tree (N64 art only) */
     { 0x27CA0C8AA8FF80C2ull, HLE_TREE_PINE }, { 0x6928450A9B9B7C24ull, HLE_TREE_PINE },   /* cypresses */
     { 0xE7FD813C8AC981EFull, HLE_TREE_LEAFY },
 };
@@ -734,7 +733,11 @@ static int shadow_near_eye(V3 base, V3 up, V3 sun, V3 eye)
  * placement) not drawn; its level by screen height (LOD0 above modelNear, LOD1 above modelFar, else the impostor), the finer level
  * dissolving into the coarser over lodBand above each switch, no finer than `finest`; a tree whose crown reaches the eye dissolves
  * away. */
-static void add_model(DrawTrees *t, int model, const HleTreeModel *m, const HleTreeModelInstance *instance, float height, int finest)
+/* what became of a model tree offered for a frame (RHLEForest.ModelVerdict) */
+enum { MODEL_DRAWN, MODEL_DISSOLVING, MODEL_OFF_SCREEN, MODEL_AT_EYE, MODEL_OFF_TRACK };
+
+/* `planted`: a wall's row or a kept one (the road and backdrop rule is theirs; a game tree's model stands where the game's card does) */
+static int add_model(DrawTrees *t, int model, const HleTreeModel *m, const HleTreeModelInstance *instance, float height, int finest, int planted)
 {
     if (t->collect && grow_array((void **)&t->collect->trees, &t->collect->cap, t->collect->n + 1, sizeof *t->collect->trees)) {
         HleWallTree *w = &t->collect->trees[t->collect->n++];
@@ -748,7 +751,7 @@ static void add_model(DrawTrees *t, int model, const HleTreeModel *m, const HleT
         t->capturedModel = realloc(t->capturedModel, sizeof(int) * (size_t)(t->ncaptured + 1));
         t->captured[t->ncaptured] = *instance; t->capturedHeight[t->ncaptured] = height; t->capturedModel[t->ncaptured] = model;
         t->ncaptured++;
-        return;
+        return MODEL_DRAWN;
     }
 #endif
     const float *M = t->M;
@@ -760,7 +763,7 @@ static void add_model(DrawTrees *t, int model, const HleTreeModel *m, const HleT
     float reach = height * 0.8f * yScale;
     if (c[3] + reach < 0 || c[0] - reach > c[3] * 1.6f || c[0] + reach < -c[3] * 1.6f || c[1] - reach > c[3] * 1.3f || c[1] + reach < -c[3] * 1.3f) {
         t->offScreen++;
-        return;
+        return MODEL_OFF_SCREEN;
     }
     float w = M[3] * base.x + M[7] * base.y + M[11] * base.z + M[15];
     float size = height * yScale / maxf(1, w) / 2;
@@ -777,16 +780,18 @@ static void add_model(DrawTrees *t, int model, const HleTreeModel *m, const HleT
     float crown = m->crownRadius * length3(v3(instance->axisX[0], instance->axisX[1], instance->axisX[2]));
     float eyeHeight = dot3(sub3(t->eye, base), axisY) / maxf(1e-3f, dot3(axisY, axisY));
     float clearance = eyeHeight < -0.05f || eyeHeight > 1.05f ? 1 : (length2(t->eye.x - base.x, t->eye.z - base.z) - crown) / (crown * 0.2f);
-    if (clearance <= 0) { t->atEye++; return; }
-    /* off the road (no foot within HLE_TREE_ROAD_CLEARANCE of the track's paths), and not past HLE_TREE_BACKDROP_DISTANCE */
-    if (t->F && !beside_track(&t->paths, base.x, base.z)) { t->onRoad++; return; }
+    if (clearance <= 0) { t->atEye++; return MODEL_AT_EYE; }
+    /* off the road (no foot within HLE_TREE_ROAD_CLEARANCE of the track's paths), and not past HLE_TREE_BACKDROP_DISTANCE (planted
+     * trees only) */
+    if (planted && t->F && !beside_track(&t->paths, base.x, base.z)) { t->onRoad++; return MODEL_OFF_TRACK; }
     /* shadows from the meshes whose shadow comes within HLE_TREE_SHADOW_RADIUS of the camera only */
     int casts = level < 2 && shadow_near_eye(base, axisY, t->sun, t->eye);
     HleTreeModelInstance a = *instance;
-    if (clearance < 1) { a.axisX[3] = clearance * fade; push_model(t, model, level, casts, &a); return; }
+    if (clearance < 1) { a.axisX[3] = clearance * fade; push_model(t, model, level, casts, &a); return MODEL_DISSOLVING; }
     a.axisX[3] = fade;
     push_model(t, model, level, casts, &a);
     if (fade < 1) { HleTreeModelInstance b = *instance; b.axisX[3] = fade + 2; push_model(t, model, level + 1, casts && level + 1 < 2, &b); }
+    return MODEL_DRAWN;
 }
 
 /* A model tree's instance (RHLEForest.modelInstance): its foot at base, height tall along up, width times its own width, turned by
@@ -859,6 +864,7 @@ static int forced_model(const HleTreeModelLibrary *lib)
 typedef struct {
     ForestVertex bottom[2], top[2];   /* [end A, end B] */
     float tBottom[2], tTop[2];
+    V3 face;                          /* the face's normal by its first triangle's winding (the side the game draws it from: it culls back faces) */
 } WallQuad;
 
 typedef struct { float shift[2], origin[2]; } TexelMap;
@@ -938,6 +944,8 @@ static int wall_quads(const ForestVertex *tris, int ntris, const TexelMap *tm, W
         q->bottom[0] = endA[0]; q->bottom[1] = endB[0]; q->top[0] = endA[1]; q->top[1] = endB[1];
         q->tBottom[0] = texel_of(tm, endA[0].st).y; q->tBottom[1] = texel_of(tm, endB[0].st).y;
         q->tTop[0] = texel_of(tm, endA[1].st).y; q->tTop[1] = texel_of(tm, endB[1].st).y;
+        V3 e1 = sub3(tris[i * 3 + 1].world, tris[i * 3].world), e2 = sub3(tris[i * 3 + 2].world, tris[i * 3].world);
+        q->face = v3(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x);
     }
     free(used);
     return nq;
@@ -1107,6 +1115,106 @@ static float wall_band(HleForest *F, const HleFrame *f, int ti)
     return band;
 }
 
+/* A strip texture's opaque top per texel column (RHLEForest.wallTops), cached by key; NULL (n 0) when its texels are not known. */
+static const float *wall_tops(HleForest *F, const HleFrame *f, int ti, int *n)
+{
+    uint64_t key = f->tex[ti].key;
+    for (int k = 0; k < F->nwallTops; k++) if (F->wallTops[k].key == key) { *n = F->wallTops[k].n; return F->wallTops[k].tops; }
+    const HleTexInfo *info = &f->tex[ti];
+    uint32_t bytes = 0;
+    const uint8_t *px = hle_frame_pixels(f, ti, &bytes);
+    float *tops = NULL;
+    int w = 0;
+    if (px && (size_t)bytes >= (size_t)info->w * (size_t)info->h * 4 && (tops = calloc((size_t)info->w, sizeof *tops)) != NULL) {
+        w = info->w;
+        for (int x = 0; x < info->w; x++)
+            for (int y = info->h - 1; y >= 0; y--)
+                if (px[((size_t)y * (size_t)info->w + (size_t)x) * 4 + 3] > 127) { tops[x] = (float)(y + 1); break; }
+    }
+    if (grow_array((void **)&F->wallTops, &F->capwallTops, F->nwallTops + 1, sizeof *F->wallTops)) {
+        F->wallTops[F->nwallTops].key = key; F->wallTops[F->nwallTops].tops = tops; F->wallTops[F->nwallTops].n = w; F->nwallTops++;
+    } else { free(tops); tops = NULL; w = 0; }
+    *n = w;
+    return tops;
+}
+
+/* The strip art's opaque top over u +- halfWidth along column q (texel map tm), as a share of the column's height
+ * (RHLEForest.wallCanopy): the highest of the columns' tops (texel s wraps), 1 when the texels are not known. */
+static float wall_canopy(const WallQuad *q, const float *tops, int n, const TexelMap *tm, float u, float halfWidth)
+{
+    if (!tops || n <= 0) return 1;
+    float tb = q->tBottom[0] + (q->tBottom[1] - q->tBottom[0]) * u, tt = q->tTop[0] + (q->tTop[1] - q->tTop[0]) * u;
+    if (!(tt - tb > 1e-3f)) return 1;
+    float sA = texel_of(tm, q->bottom[0].st).x, sB = texel_of(tm, q->bottom[1].st).x;
+    float s0 = sA + (sB - sA) * maxf(0, u - halfWidth), s1 = sA + (sB - sA) * minf(1, u + halfWidth);
+    int lo = (int)floorf(minf(s0, s1)), hi = (int)floorf(maxf(s0, s1));
+    int stride = (hi - lo) / 64 > 1 ? (hi - lo) / 64 : 1;
+    float top = 0;
+    for (int s = lo; s <= hi; s += stride) top = maxf(top, tops[((s % n) + n) % n]);
+    return minf(1, maxf(0, (top - tb) / (tt - tb)));
+}
+
+/* Whether ground point p stands in front of a strip column of all other than q, or less than clearance behind it (its drawn face's
+ * side is the front: the game culls a strip's back faces, so that is the side toward the eye), within reach of it and across its
+ * length (RHLEForest.standsBeforeStrip). */
+static int stands_before_strip(V3 p, const WallQuad *q, const WallQuad *all, int nall, V3 eye, float clearance, float reach)
+{
+    for (int k = 0; k < nall; k++) {
+        const WallQuad *o = &all[k];
+        V3 a = o->bottom[0].world, b = o->bottom[1].world;
+        if (a.x == q->bottom[0].world.x && a.y == q->bottom[0].world.y && a.z == q->bottom[0].world.z &&
+            b.x == q->bottom[1].world.x && b.y == q->bottom[1].world.y && b.z == q->bottom[1].world.z) continue;
+        float ax = b.x - a.x, az = b.z - a.z, length = length2(ax, az);
+        if (!(length > 1)) continue;
+        float dx = ax / length, dz = az / length, rx = p.x - a.x, rz = p.z - a.z;
+        float u = rx * dx + rz * dz;
+        if (!(u > 0) || !(u < length)) continue;
+        float nx = -dz, nz = dx;
+        float fx = o->face.x, fz = o->face.z;
+        float tx = eye.x - (a.x + b.x) / 2, tz = eye.z - (a.z + b.z) / 2;
+        if (fx * tx + fz * tz < 0) { fx = -fx; fz = -fz; }
+        if (nx * fx + nz * fz < 0) { nx = -nx; nz = -nz; }
+        float side = rx * nx + rz * nz;
+        if (side > -clearance && side < reach) return 1;
+    }
+    return 0;
+}
+
+/* The draw's own triangles (its vertex records as the game gave them) that stand on one of the columns (their middle within a
+ * column's length and a few units of its line, plus its lean): the game's whole strip there, appended to the layer records
+ * (RHLEForest.stripTriangles). */
+static int strip_triangles(HleForest *F, const HleDraw *d, const WallQuad *columns, int ncolumns, const uint8_t *cur, const uint8_t *prev)
+{
+    for (uint32_t v = d->first; v + 2 < d->first + d->n; v += 3) {
+        float mx = 0, mz = 0;
+        for (int k = 0; k < 3; k++) { mx += vertex_float(cur, (int)v + k, 6) / 3; mz += vertex_float(cur, (int)v + k, 8) / 3; }
+        int on = 0;
+        for (int c = 0; c < ncolumns && !on; c++) {
+            const WallQuad *q = &columns[c];
+            float ax = q->bottom[0].world.x, az = q->bottom[0].world.z, bx = q->bottom[1].world.x, bz = q->bottom[1].world.z;
+            float lx = bx - ax, lz = bz - az, length = length2(lx, lz);
+            if (!(length > 1)) continue;
+            float u = ((mx - ax) * lx + (mz - az) * lz) / (length * length);
+            float lean = maxf(length2(q->top[0].world.x - ax, q->top[0].world.z - az), length2(q->top[1].world.x - bx, q->top[1].world.z - bz));
+            on = u > -0.01f && u < 1.01f && fabsf(((mx - ax) * -lz + (mz - az) * lx) / length) < 8 + lean;
+        }
+        if (!on) continue;
+        size_t need = F->nlayerBytes + 3 * HLE_VERTEX_STRIDE;
+        if (need > F->caplayerBytes) {
+            size_t cap = F->caplayerBytes ? F->caplayerBytes * 2 : 64 * 1024;
+            while (cap < need) cap *= 2;
+            uint8_t *grown = realloc(F->layerBytes, cap), *grownPrev = grown ? realloc(F->layerPrevBytes, cap) : NULL;
+            if (grown) F->layerBytes = grown;
+            if (!grown || !grownPrev) return 0;
+            F->layerPrevBytes = grownPrev; F->caplayerBytes = cap;
+        }
+        memcpy(F->layerBytes + F->nlayerBytes, cur + (size_t)v * HLE_VERTEX_STRIDE, 3 * HLE_VERTEX_STRIDE);
+        memcpy(F->layerPrevBytes + F->nlayerBytes, (prev ? prev : cur) + (size_t)v * HLE_VERTEX_STRIDE, 3 * HLE_VERTEX_STRIDE);
+        F->nlayerBytes += 3 * HLE_VERTEX_STRIDE;
+    }
+    return 1;
+}
+
 /* ---- walls of model trees ---- */
 
 static int ends_meet(const ForestVertex a[2], const ForestVertex b[2])
@@ -1208,36 +1316,48 @@ static int backdrop_wall(const HleTrackPathsInView *p, const WallQuad *quads, in
     return 1;
 }
 
-/* The forest strip's rows of trees along wall column q (RHLEForest.wallTrees): 4 rows behind its foot (0.1 / 0.32 / 0.55 / 0.8 of
- * the wall's height back), trees about the wall's height (taller further back), spaced well inside their crowns' width (dense),
- * each row offset half a step from the one in front, the back two rows from the far ids when given; an open end (no column of any
- * wall draw within 4 units of it across the ground) tapers: shorter, back rows stopping earlier, crowns kept mostly inside the
- * strip. Everything comes from the quad's model position (the same trees every frame and on every machine). */
-static void wall_trees(DrawTrees *t, const WallQuad *q, const WallQuad *all, int nall, const HleTreeModelMap *ids, const HleTreeModelMap *farIds,
-                       HleTreeModelLibrary *lib, const HleTreePalette *palette, const float inverse[16], int64_t entry, V3 eye)
+/* What wall_trees did with a column (RHLEForest.WallTreesResult): the trees it offered and those add_model drew (or is dissolving),
+ * those it turned away (toward the road, in front of another strip), and whether the column is a piece of strip on its own (neither
+ * end joined to another: its rows taper away to a few trees). */
+typedef struct { int offered, kept, turnedAway, isolated; } WallTreesResult;
+
+/* The forest strip's rows of trees along wall column q (RHLEForest.wallTrees): 4 rows a crown's reach behind its foot and then
+ * (0.1 / 0.32 / 0.55 / 0.8 of the wall's visible height) x 0.8 further back, trees about the strip's visible height (its art's
+ * opaque top: tops / tm; taller further back, none over the art's top where it stands and HLE_WALL_CANOPY_MARGIN), spaced well inside
+ * their crowns' width (dense), each row offset half a step from the one in front, the back two rows from the far ids when given; an
+ * open end (no column of any wall draw within 4 units of it across the ground) tapers: shorter, back rows stopping earlier, crowns
+ * kept mostly inside the strip; no tree in front of another strip or within a crown of it. Everything comes from the quad's model
+ * position (the same trees every frame and on every machine). */
+static WallTreesResult wall_trees(DrawTrees *t, const WallQuad *q, const WallQuad *all, int nall, const HleTreeModelMap *ids, const HleTreeModelMap *farIds,
+                                  HleTreeModelLibrary *lib, const HleTreePalette *palette, const float inverse[16], int64_t entry, V3 eye,
+                                  const float *tops, int ntops, const TexelMap *tm)
 {
+    WallTreesResult result = { 0, 0, 0, 0 };
     HleForest *F = t->F;
     V3 a = q->bottom[0].world, b = q->bottom[1].world;
     V3 along = sub3(b, a);
     float length = length2(along.x, along.z);
-    float height = (distance3(q->top[0].world, a) + distance3(q->top[1].world, b)) / 2;
-    if (!(length > 1) || !(height > 1)) return;
+    float quadHeight = (distance3(q->top[0].world, a) + distance3(q->top[1].world, b)) / 2;
+    /* the rows are sized by the strip's visible height: its art's highest opaque top along the quad */
+    float visible = 0;
+    for (int k = 0; k < 10; k++) visible = maxf(visible, wall_canopy(q, tops, ntops, tm, 0.05f + 0.1f * (float)k, 0.05f));
+    float height = quadHeight * visible;
+    if (!(length > 1) || !(height > 1)) return result;
     int32_t modelA[3], modelB[3];
     model_key(q->bottom[0].gameWorld, inverse, modelA);
     model_key(q->bottom[1].gameWorld, inverse, modelB);
     int64_t values[7] = { entry, modelA[0], modelA[1], modelA[2], modelB[0], modelB[1], modelB[2] };
     uint64_t quadSeed = hle_forest_hash(values, 7);
-    /* the side away from the road: away from the track's nearest path point (else from the eye where the quad is first seen), decided
-     * once and kept (no flip as the camera passes) */
+    /* the strip's back: away from the face the game draws (it culls a strip's back faces, so the face seen is its front: toward the
+     * road it lines, even where the nearest stretch of track is behind it), decided once and kept */
     V3 behind = normalize3(v3(-along.z, 0, along.x));
     int known = -1;
     for (int k = 0; k < F->nwallSides && known < 0; k++) if (F->wallSides[k].seed == quadSeed) known = k;
     if (known >= 0) behind = mul3(behind, F->wallSides[known].side);
     else {
-        V3 mid = div3(add3(a, b), 2), road = eye;
-        float px, pz;
-        if (hle_track_paths_in_view_nearest(&t->paths, mid.x, mid.z, HLE_TREE_BACKDROP_DISTANCE, &px, &pz, NULL)) road = v3(px, mid.y, pz);
-        float side = dot3(behind, sub3(mid, road)) < 0 ? -1.0f : 1.0f;
+        V3 mid = div3(add3(a, b), 2);
+        V3 front = dot3(q->face, sub3(eye, mid)) >= 0 ? q->face : neg3(q->face);
+        float side = dot3(behind, front) > 0 ? -1.0f : 1.0f;
         if (grow_array((void **)&F->wallSides, &F->capwallSides, F->nwallSides + 1, sizeof *F->wallSides)) {
             F->wallSides[F->nwallSides].seed = quadSeed; F->wallSides[F->nwallSides].side = side; F->nwallSides++;
         }
@@ -1258,11 +1378,12 @@ static void wall_trees(DrawTrees *t, const WallQuad *q, const WallQuad *all, int
         open[e] = !joined;
     }
     int openA = open[0], openB = open[1];
+    result.isolated = openA && openB;
     V3 up = normalize3(div3(sub3(add3(sub3(q->top[0].world, a), q->top[1].world), b), 2));
     int nearIds[64], farList[64], nnear = 0, nfar = 0;
     for (int k = 0; ids && k < ids->n && nnear < 64; k++) if (hle_tree_model(lib, ids->models[k])) nearIds[nnear++] = ids->models[k];
     for (int k = 0; farIds && k < farIds->n && nfar < 64; k++) if (hle_tree_model(lib, farIds->models[k])) farList[nfar++] = farIds->models[k];
-    if (nnear == 0) return;
+    if (nnear == 0) return result;
     static const float DEPTH[4] = { 0.1f, 0.32f, 0.55f, 0.8f }, STEP[4] = { 0.22f, 0.24f, 0.26f, 0.3f };
     static const float SIZE[4][2] = { { 0.72f, 1.0f }, { 0.85f, 1.12f }, { 0.95f, 1.25f }, { 1.05f, 1.4f } };
     for (int row = 0; row < 4; row++) {
@@ -1279,6 +1400,11 @@ static void wall_trees(DrawTrees *t, const WallQuad *q, const WallQuad *all, int
             int model = models[(int)(hle_forest_random_next(&rng) % (uint64_t)nmodels)];
             const HleTreeModel *m = &lib->models[model];
             float h = height * RANGE(&rng, SIZE[row][0], SIZE[row][1]) * (0.55f + 0.45f * taper);
+            /* no taller than the strip's art where the tree stands, and a margin (the strip is what the game shows: the buildings and
+             * landmarks above it stay in sight) */
+            float u = x / length;
+            float heightHere = distance3(q->top[0].world, a) * (1 - u) + distance3(q->top[1].world, b) * u;   /* a trapezoid's */
+            h = minf(h, heightHere * wall_canopy(q, tops, ntops, tm, u, m->crownRadius * h * 0.5f / length) * HLE_WALL_CANOPY_MARGIN);
             /* the far rows' ready-made trees are slim: wider, so their crowns meet */
             float angle = RANGE(&rng, 0, 2 * FOREST_PI);
             float width = RANGE(&rng, 0.9f, 1.12f) * (row >= 2 && nfar > 0 ? 1.4f : 1);
@@ -1288,16 +1414,26 @@ static void wall_trees(DrawTrees *t, const WallQuad *q, const WallQuad *all, int
              * would float against the sky (a 40% overhang is the crown's thin edge) */
             float crown = m->crownRadius * h * width * 0.6f;
             int inside = (!openA || x >= crown) && (!openB || x <= length - crown);
-            if (inside && (row == 0 || taper > 0.3f)) {
-                float u = x / length;
-                V3 foot = sub3(add3(add3(a, mul3(along, u)), mul3(behind, depth + lateral)), mul3(up, 0.04f * h));
+            /* where the strip's art is clear (a gap in its trees) or low, no tree */
+            if (inside && (row == 0 || taper > 0.3f) && h > height * 0.25f) {
+                /* the whole crown behind the strip: what the game stands in front of the strip (a building against it) stays in front
+                 * of the trees */
+                float crownReach = m->crownRadius * h * width;
+                V3 foot = sub3(add3(add3(a, mul3(along, u)), mul3(behind, crownReach + maxf(0, depth * 0.8f + lateral))), mul3(up, 0.04f * h));
+                /* and behind every strip near it, not only its own: past a bend of the wall a row would stand in front of the next
+                 * strip, and of what the game puts in the bend */
+                if (stands_before_strip(foot, q, all, nall, eye, crownReach, height * 1.2f + crownReach)) {
+                    result.turnedAway++; x += step * RANGE(&rng, 0.7f, 1.3f); continue;
+                }
                 /* behind the strip means no nearer the road than the strip: a row that reaches round a curve toward the track (or
                  * across it) is cut there */
                 if (!hle_track_paths_in_view_empty(&t->paths)) {
                     V3 strip = add3(a, mul3(along, u));
                     float stripRoad = HLE_TREE_BACKDROP_DISTANCE;
                     hle_track_paths_in_view_nearest(&t->paths, strip.x, strip.z, HLE_TREE_BACKDROP_DISTANCE, NULL, NULL, &stripRoad);
-                    if (hle_track_paths_in_view_nearest(&t->paths, foot.x, foot.z, stripRoad - 50, NULL, NULL, NULL)) { x += step * RANGE(&rng, 0.7f, 1.3f); continue; }
+                    if (hle_track_paths_in_view_nearest(&t->paths, foot.x, foot.z, stripRoad - 50, NULL, NULL, NULL)) {
+                        result.turnedAway++; x += step * RANGE(&rng, 0.7f, 1.3f); continue;
+                    }
                 }
                 float shade = powf(0.9f, (float)row);
                 float bottom[4], top[4];
@@ -1307,11 +1443,14 @@ static void wall_trees(DrawTrees *t, const WallQuad *q, const WallQuad *all, int
                 }
                 HleTreeModelInstance inst;
                 model_instance(&inst, m, foot, up, h, width, angle, seed, palette, bottom, top);
-                add_model(t, model, m, &inst, h, row >= 2 ? 1 : 0);
+                int verdict = add_model(t, model, m, &inst, h, row >= 2 ? 1 : 0, 1);
+                result.offered++;
+                if (verdict == MODEL_DRAWN || verdict == MODEL_DISSOLVING) result.kept++;
             }
             x += step * RANGE(&rng, 0.7f, 1.3f);
         }
     }
+    return result;
 }
 
 /* ---- trees (crossed cards) ---- */
@@ -1475,14 +1614,16 @@ static void plant_trees(DrawTrees *t, const ForestVertex *tris, int ntris, const
                 float seedUnit = UNIT(&rng);
                 HleTreeModelInstance mi;
                 model_instance(&mi, m, foot, up, height, width, angle, seedUnit, palette, c->bottom, c->top);
-                add_model(t, pick, m, &mi, height, 0);
+                int verdict = add_model(t, pick, m, &mi, height, 0, 0);
                 if (debug_models()) {   /* RUSH_TREE_DEBUG=1: each mapped game tree's model, size and screen place (stderr) */
                     float footClip[4];
                     m4_point(t->M, foot, footClip);
                     fprintf(stderr, "[trees] %s key %016llX cards %d height %.0f width %.2f foot %.2f,%.2f\n", m->id, (unsigned long long)textureKey, ng,
                             height, width, footClip[0] / footClip[3], footClip[1] / footClip[3]);
                 }
-                continue;
+                /* a model the camera passes through (dissolving, or gone) leaves the game's own cards: the view never loses the tree
+                 * the game shows */
+                if (verdict == MODEL_DRAWN || verdict == MODEL_OFF_SCREEN) continue;
             }
         }
         HleTreeInstance inst;
@@ -1799,13 +1940,25 @@ int hle_forest_prepare(HleForest *F, HleTexCache *textures, const HleFrame *f, c
             float band = wall_band(F, f, ti);
             const HleTreePalette *pal = texture_palette(F, textures, f, ti, band);
             const HleTreeModelMap *farIds = hle_tree_models_map(F->library, HLE_TREE_MAP_WALLS_FAR, f->tex[ti].key);
+            int ntops = 0;
+            const float *tops = wall_tops(F, f, ti, &ntops);
+            int nwhole = 0;   /* the columns that keep the game's whole strip: collected at the front of `quads` */
+            free(quads);
+            quads = malloc(sizeof *quads * (size_t)(ncolumns > 0 ? ncolumns : 1));
+            if (!quads) { ok = 0; break; }
             for (int k = 0; k < ncolumns && ok; k++)
                 if (column_of(&columns[k], allQuads + quadFirst[i], quadCount[i])) {
                     HleWallTreeColumn column;
                     memset(&column, 0, sizeof column);
                     trees.collect = &column;
-                    wall_trees(&trees, &columns[k], columns, ncolumns, modelIds, farIds, F->library, pal, inverse, entry, trees.eye);
+                    WallTreesResult planted = wall_trees(&trees, &columns[k], columns, ncolumns, modelIds, farIds, F->library, pal, inverse, entry,
+                                                         trees.eye, tops, ntops, &tm);
                     trees.collect = NULL;
+                    /* a column that lost most of its trees (to the road, in front of another strip, out of the view), got none, or is a
+                     * piece of strip on its own (its rows taper away to a few trees) keeps the game's whole strip: never a bare
+                     * understory where the game shows a forest */
+                    if (planted.kept == 0 || planted.offered - planted.kept + planted.turnedAway > planted.kept || planted.isolated)
+                        quads[nwhole++] = columns[k];
                     column.key = wall_column_key(&columns[k], f->tex[ti].key, inverse, entry);
                     column.seen = F->frameNumber;
                     column.a[0] = columns[k].bottom[0].world.x; column.a[1] = columns[k].bottom[0].world.z;
@@ -1820,6 +1973,8 @@ int hle_forest_prepare(HleForest *F, HleTexCache *textures, const HleFrame *f, c
                 }
             u.strip[0] = band * 0.32f; u.strip[1] = band * 0.08f; u.strip[2] = 0.45f; u.strip[3] = 0;
             understory = 1;
+            if (ok && nwhole > 0) ok = strip_triangles(F, d, quads, nwhole, vertices, previous);
+            if (!ok) break;
         } else {   /* the strip as the game draws it, and its layers behind it */
             free(quads);
             quads = malloc(sizeof *quads * (size_t)(ntris > 0 ? ntris : 1));
@@ -1844,7 +1999,7 @@ int hle_forest_prepare(HleForest *F, HleTexCache *textures, const HleFrame *f, c
                 float g[3];
                 hle_frame_space_game(&c->space, moved.base, g);
                 hle_frame_space_frame(&here, g, moved.base);
-                add_model(&trees, w->model, m, &moved, w->height, w->finest);
+                add_model(&trees, w->model, m, &moved, w->height, w->finest, 1);
             }
         }
         if (known) { for (int k = 0; k < norphans; k++) free(orphans[k].trees); norphans = 0; }
@@ -2187,7 +2342,9 @@ void hle_forest_free(HleForest *F)
         free(sp->meshes.floats);
         hle_tree_silhouette_free(&sp->silhouette);
     }
-    free(F->species); free(F->joinedEnds); free(F->wallBands); free(F->planOf); free(F->plans); free(F->batches); free(F->instances);
+    free(F->species); free(F->joinedEnds); free(F->wallBands);
+    for (int k = 0; k < F->nwallTops; k++) free(F->wallTops[k].tops);
+    free(F->wallTops); free(F->planOf); free(F->plans); free(F->batches); free(F->instances);
     if (F->instanceVbo) glDeleteBuffers(1, &F->instanceVbo);
     if (F->ubo) glDeleteBuffers(1, &F->ubo);
     if (F->vao) glDeleteVertexArrays(1, &F->vao);

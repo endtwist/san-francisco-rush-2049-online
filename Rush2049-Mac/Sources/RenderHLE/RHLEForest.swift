@@ -33,7 +33,6 @@ enum RHLEForestCatalog {
         0x934F6F1C0AC1E1AB: .leafy, 0xA16C85AF7ED681EA: .leafy, 0x403F415644727DD5: .leafy, 0x737C77ABE8C6D1A4: .leafy,
         0xB5253340A1D833B3: .leafy, 0x97253C1C14F9CA21: .leafy, 0x0389603161FC28EB: .leafy, 0x751E15ADFD210AE3: .leafy,
         0x3B6DA6709950890D: .leafy, 0x74F74F02E76E112B: .leafy,
-        0xAA30779771C63B24: .leafy,   // track 3's orange autumn tree (N64 art only)
         0x27CA0C8AA8FF80C2: .pine, 0x6928450A9B9B7C24: .pine,   // cypresses (tracks 3, 2, battle 7)
         0xE7FD813C8AC981EF: .leafy,   // track 1's small yellow tree
     ]
@@ -474,6 +473,7 @@ final class RHLEForest {
     private var joinedEnds = Set<SIMD4<Int32>>()
     /// Forest strip textures' canopy bands (texel rows), by key.
     private var wallBands: [UInt64: Float] = [:]
+    private var wallTopsByKey: [UInt64: [Float]] = [:]
     private var cache: (frame: RHLEFrame, key: UInt64, result: RHLEForestFrame)?
     /// A wall column's model trees, kept in world space across frames: the game culls a strip on its own 4:3 view and swaps
     /// objects by distance, so a strip beside the view (still in the widescreen picture, its taller back rows above it) or one
@@ -851,7 +851,8 @@ final class RHLEForest {
                     var modelList: [(RHLETreeModel, Int, RHLETreeModelInstance, Bool)] = []   // model, level, instance, casts a shadow
                     let yScale = simd_length(SIMD3(M.columns.0.y, M.columns.1.y, M.columns.2.y))
                     // `finest`: the finest level the tree may take (a wall's back rows: never LOD0, they stand behind others)
-                    func addModel(_ m: RHLETreeModel, _ t: RHLETreeModelInstance, height: Float, finest: Int = 0, source: String = "card") {
+                    @discardableResult
+                    func addModel(_ m: RHLETreeModel, _ t: RHLETreeModelInstance, height: Float, finest: Int = 0, source: String = "card", planted: Bool = false) -> ModelVerdict {
                         debugCounts.offered += 1
                         var verdict = "drawn"
                         defer {
@@ -865,7 +866,7 @@ final class RHLEForest {
                         let mid = SIMD3(t.base.x, t.base.y, t.base.z) + SIMD3(t.axisY.x, t.axisY.y, t.axisY.z) * 0.5
                         let c = M * SIMD4(mid, 1)
                         let reach = height * 0.8 * yScale
-                        if c.w + reach < 0 || c.x - reach > c.w * 1.6 || c.x + reach < -c.w * 1.6 || c.y - reach > c.w * 1.3 || c.y + reach < -c.w * 1.3 { debugCounts.offScreen += 1; verdict = "offscreen"; return }
+                        if c.w + reach < 0 || c.x - reach > c.w * 1.6 || c.x + reach < -c.w * 1.6 || c.y - reach > c.w * 1.3 || c.y + reach < -c.w * 1.3 { debugCounts.offScreen += 1; verdict = "offscreen"; return .offScreen }
                         let size = lodSize(SIMD3(t.base.x, t.base.y, t.base.z), height: height)
                         var level = 2
                         if size > RHLEForest.modelNear { level = 0 } else if size > RHLEForest.modelFar { level = 1 }
@@ -889,24 +890,26 @@ final class RHLEForest {
                         let toEye = SIMD2(cam.eye.x - t.base.x, cam.eye.z - t.base.z)
                         let up = SIMD3(t.axisY.x, t.axisY.y, t.axisY.z), eyeHeight = simd_dot(cam.eye - SIMD3(t.base.x, t.base.y, t.base.z), up) / max(1e-3, simd_dot(up, up))
                         let clearance = eyeHeight < -0.05 || eyeHeight > 1.05 ? Float(1) : (simd_length(toEye) - crown) / (crown * 0.2)
-                        if clearance <= 0 { debugCounts.atEye += 1; verdict = "ateye"; return }
+                        if clearance <= 0 { debugCounts.atEye += 1; verdict = "ateye"; return .atEye }
                         // off the road (no foot within roadClearance of the track's paths), and not past backdropDistance (a
                         // backdrop strip's trees: nothing is drawn between the road and their feet, so they would stand on it)
-                        if !RHLEForest.besideTrack(SIMD2(t.base.x, t.base.z), paths) {
+                        // (planted trees only: a wall's rows and the kept ones; a game tree's model stands where the game's card does)
+                        if planted && !RHLEForest.besideTrack(SIMD2(t.base.x, t.base.z), paths) {
                             verdict = "offtrack"
                             if RHLEForest.debugModels {
                                 if paths.nearest(SIMD2(t.base.x, t.base.z), reach: RHLEForest.roadClearance) != nil { debugCounts.onRoad += 1 } else { debugCounts.backdrop += 1 }
                             }
-                            return
+                            return .offTrack
                         }
                         // shadows from the meshes whose shadow comes within modelShadowRadius of the camera only
                         let casts = level < 2 && RHLEForest.shadowNearEye(base: SIMD3(t.base.x, t.base.y, t.base.z), up: up, sun: sun, eye: cam.eye)
                         if clearance < 1 {
                             var a = t; a.axisX.w = clearance * fade; modelList.append((m, level, a, casts))
-                            return
+                            return .dissolving
                         }
                         var a = t; a.axisX.w = fade; modelList.append((m, level, a, casts))
                         if fade < 1 { var b = t; b.axisX.w = fade + 2; modelList.append((m, level + 1, b, casts && level + 1 < 2)) }
+                        return .drawn
                     }
                     let modelIds: [String] = {
                         guard let lib = modelLibrary else { return [] }
@@ -1022,10 +1025,12 @@ final class RHLEForest {
                                     let width = min(widest, max(0.75, gameWidth / max(1e-3, 2 * m.crownRadius * height)))
                                     // upright in the world (the game's trees are; a card's t can lean with its texel map)
                                     let up = abs(c.tt.y) > 0.5 * simd_length(c.tt) ? SIMD3<Float>(0, c.tt.y < 0 ? -1 : 1, 0) : c.tt
-                                    addModel(m, RHLEForest.modelInstance(m, base: foot, up: up, height: height, width: width,
-                                                                         angle: rng.range(0, 2 * .pi), seed: rng.unit(), palette: pal,
-                                                                         bottom: c.bottom, top: c.top), height: height)
-                                    continue
+                                    let verdict = addModel(m, RHLEForest.modelInstance(m, base: foot, up: up, height: height, width: width,
+                                                                                       angle: rng.range(0, 2 * .pi), seed: rng.unit(), palette: pal,
+                                                                                       bottom: c.bottom, top: c.top), height: height)
+                                    // a model the camera passes through (dissolving, or gone) leaves the game's own cards: the view never
+                                    // loses the tree the game shows
+                                    if verdict == .drawn || verdict == .offScreen { continue }
                                 }
                             }
                             var inst = RHLETreeInstance()
@@ -1053,19 +1058,30 @@ final class RHLEForest {
                         }
                         if let lib = modelLibrary, !modelIds.isEmpty, !backdrop,
                            let pal = palette(f.textures[ti].key, frame: f, texture: ti, band: band) {
+                            let tops = wallTops(f.textures[ti].key, frame: f, texture: ti)
+                            var fullColumns: [WallQuad] = []
                             for q in RHLEForest.wallColumns(quads, among: wallColumns) {
                                 if RHLEForest.debugModels {
                                     let pts = [q.bottom[0], q.bottom[1], q.top[0], q.top[1]].map { M * SIMD4($0.world, 1) }
                                     let path = [q.bottom[0].world, q.bottom[1].world].map { paths.nearest(SIMD2($0.x, $0.z), reach: 20000)?.distance ?? -1 }
-                                    FileHandle.standardError.write(Data(String(format: "[trees] wall key %016llX draw %d quads %d corners %@ t %.1f..%.1f / %.1f..%.1f band %.1f texH %d path %.0f %.0f\n",
-                                        f.textures[ti].key, i, quads.count, pts.map { String(format: "%.2f,%.2f", $0.x / $0.w, $0.y / $0.w) }.joined(separator: " "),
+                                    let mid = (q.bottom[0].world + q.bottom[1].world) / 2
+                                    let faceDot = simd_dot(simd_normalize(q.face), simd_normalize(cam.eye - mid))
+                                    FileHandle.standardError.write(Data(String(format: "[trees] wall key %016llX draw %d geom %08X mirrored %d face %.2f quads %d corners %@ t %.1f..%.1f / %.1f..%.1f band %.1f texH %d path %.0f %.0f\n",
+                                        f.textures[ti].key, i, d.geomBits, f.mirrored ? 1 : 0, faceDot, quads.count, pts.map { String(format: "%.2f,%.2f", $0.x / $0.w, $0.y / $0.w) }.joined(separator: " "),
                                         q.tBottom[0], q.tTop[0], q.tBottom[1], q.tTop[1], band, f.textures[ti].h, path[0], path[1]).utf8))
                                 }
                                 var trees: [WallTree] = []
-                                wallTrees(q, all: wallColumns, ids: modelIds, farIds: lib.wallsFar[f.textures[ti].key] ?? [], library: lib, palette: pal, inverse: inverse, entry: entry, eye: cam.eye, paths: paths) { m, t, h, row in
+                                var kept = 0
+                                let result = wallTrees(q, all: wallColumns, ids: modelIds, farIds: lib.wallsFar[f.textures[ti].key] ?? [], library: lib, palette: pal, inverse: inverse, entry: entry, eye: cam.eye, paths: paths,
+                                          canopy: { RHLEForest.wallCanopy(q, tops: tops, texel: texel, u: $0, halfWidth: $1) }) { m, t, h, row in
                                     trees.append(WallTree(model: m, instance: t, height: h, finest: row >= 2 ? 1 : 0))
-                                    addModel(m, t, height: h, finest: row >= 2 ? 1 : 0, source: "wall\(row)")
+                                    let verdict = addModel(m, t, height: h, finest: row >= 2 ? 1 : 0, source: "wall\(row)", planted: true)
+                                    if verdict == .drawn || verdict == .dissolving { kept += 1 }
                                 }
+                                // a column that lost most of its trees (to the road, in front of another strip, out of the view), got
+                                // none, or is a piece of strip on its own (its rows taper away to a few trees) keeps the game's whole
+                                // strip: never a bare understory where the game shows a forest
+                                if kept == 0 || trees.count - kept + result.turnedAway > kept || result.isolated { fullColumns.append(q) }
                                 if let here = here {
                                     wallTreeColumns[RHLEForest.wallColumnKey(q, texture: f.textures[ti].key, inverse: inverse, entry: entry)] = WallTreeColumn(trees: trees, seen: frameNumber,
                                         a: SIMD2(q.bottom[0].world.x, q.bottom[0].world.z), b: SIMD2(q.bottom[1].world.x, q.bottom[1].world.z), space: here)
@@ -1077,6 +1093,15 @@ final class RHLEForest {
                             // darker toward its ragged top; the model trees' crowns make the skyline above it
                             plan.uniforms.strip = SIMD4(band * 0.32, band * 0.08, 0.45, 0)
                             plan.understory = true
+                            if !fullColumns.isEmpty {
+                                let first = layerRecords.count / RHLEFrame.vertexStride
+                                if let pb = prevBytes {
+                                    pb.withUnsafeBytes { RHLEForest.stripTriangles(d, of: fullColumns, current: cur, previous: $0, into: &layerRecords, previous: &layerPrevious) }
+                                } else {
+                                    RHLEForest.stripTriangles(d, of: fullColumns, current: cur, previous: nil, into: &layerRecords, previous: &layerPrevious)
+                                }
+                                plan.layers = (first, layerRecords.count / RHLEFrame.vertexStride - first)
+                            }
                             out.plans[i] = plan
                         } else {
                         for q in quads {
@@ -1096,7 +1121,7 @@ final class RHLEForest {
                                 var moved = t.instance
                                 let p = here.frame(c.space.game(SIMD3(moved.base.x, moved.base.y, moved.base.z)))
                                 moved.base = SIMD4(p, moved.base.w)
-                                addModel(t.model, moved, height: t.height, finest: t.finest, source: "orphan")
+                                addModel(t.model, moved, height: t.height, finest: t.finest, source: "orphan", planted: true)
                             }
                         }
                         orphans = []
@@ -1134,6 +1159,28 @@ final class RHLEForest {
         if overlay, let dir = RHLEForest.overlayDir {
             overlayLines.append("views \(f.mirrored ? 1 : 0) " + f.viewEyes.map { String(format: "%.2f %.2f %.2f", $0.x, $0.y, $0.z) }.joined(separator: " "))
             for (k, p) in trackPaths.debugPaths.enumerated() { overlayLines.append("path \(k) " + p.map { String(format: "%.1f %.1f", $0.x, $0.y) }.joined(separator: " ")) }
+            // every triangle draw in order: its texture, render mode and clip-space box (which draw shows where, and its depth state)
+            vertices.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                let fl = raw.bindMemory(to: Float.self)
+                for (k, d) in f.draws.enumerated() where d.kind == 0 && d.n >= 3 && d.first + d.n <= f.vertexCount {
+                    var lo = SIMD3<Float>(repeating: .infinity), hi = SIMD3<Float>(repeating: -.infinity)
+                    for v in d.first..<(d.first + d.n) {
+                        let b = v * RHLEFrame.vertexStride / 4
+                        let w = fl[b + 3]; guard w > 1e-3 else { continue }
+                        let c = SIMD3(fl[b] / w, fl[b + 1] / w, w)
+                        lo = simd_min(lo, c); hi = simd_max(hi, c)
+                    }
+                    let key = d.tex.first.flatMap { $0 >= 0 && $0 < f.textures.count ? f.textures[$0].key : nil } ?? 0
+                    overlayLines.append(String(format: "alldraw %d key %016llX omL %08X geom %08X n %d x %.2f %.2f y %.2f %.2f w %.0f %.0f planned %d",
+                                               k, key, d.omL, d.geomBits, d.n, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, out.plans[k] != nil ? 1 : 0))
+                    let world = (d.first..<(d.first + d.n)).map { v -> String in
+                        let b = v * RHLEFrame.vertexStride / 4
+                        return String(format: "%.0f %.0f %.0f", fl[b + 6], fl[b + 7], fl[b + 8])
+                    }
+                    overlayLines.append("vtx \(k) " + world.joined(separator: " "))
+
+                }
+            }
             overlayPass = overlayFrame == frameNumber ? overlayPass + 1 : 0; overlayFrame = frameNumber
             if overlayLines.contains(where: { $0.hasPrefix("draw") }) {
                 try? (overlayLines.joined(separator: "\n") + "\n").write(toFile: "\(dir)/overlay_\(frameNumber)_\(overlayPass).txt", atomically: false, encoding: .utf8)
@@ -1188,6 +1235,8 @@ final class RHLEForest {
     struct WallQuad {
         var bottom: [Vertex], top: [Vertex]      // [end A, end B]
         var tBottom: [Float], tTop: [Float]
+        /// The face's normal by its first triangle's winding (the side the game draws it from when it culls back faces).
+        var face = SIMD3<Float>()
     }
 
     /// The strip draw's quads: triangles paired by a shared edge (a lone triangle is completed as a parallelogram); each end is
@@ -1214,8 +1263,10 @@ final class RHLEForest {
             let endA = [bys[0], bys[1]].sorted { texel($0.st).y < texel($1.st).y }
             let endB = [bys[2], bys[3]].sorted { texel($0.st).y < texel($1.st).y }
             guard simd_distance(endA[0].world, endB[0].world) > 1 else { continue }
+            let w = tris[i]
             quads.append(WallQuad(bottom: [endA[0], endB[0]], top: [endA[1], endB[1]],
-                                  tBottom: [texel(endA[0].st).y, texel(endB[0].st).y], tTop: [texel(endA[1].st).y, texel(endB[1].st).y]))
+                                  tBottom: [texel(endA[0].st).y, texel(endB[0].st).y], tTop: [texel(endA[1].st).y, texel(endB[1].st).y],
+                                  face: simd_cross(w[1].world - w[0].world, w[2].world - w[0].world)))
         }
         return quads
     }
@@ -1332,6 +1383,35 @@ final class RHLEForest {
         }
     }
 
+    /// What became of a model tree offered for a frame.
+    enum ModelVerdict { case drawn, dissolving, offScreen, atEye, offTrack }
+
+    /// The draw's own triangles (its vertex records as the game gave them) that stand on one of `columns` (their middle within a
+    /// column's length and a few units of its line): the game's whole strip there.
+    static func stripTriangles(_ d: RHLEDraw, of columns: [WallQuad], current cur: UnsafeRawBufferPointer, previous prev: UnsafeRawBufferPointer?,
+                               into records: inout Data, previous: inout Data) {
+        let stride = RHLEFrame.vertexStride
+        for v in Swift.stride(from: d.first, to: d.first + d.n - 2, by: 3) {
+            var mid = SIMD2<Float>()
+            for k in 0..<3 {
+                let p = cur.baseAddress!.advanced(by: (v + k) * stride).assumingMemoryBound(to: Float.self)
+                mid += SIMD2(p[6], p[8]) / 3
+            }
+            let on = columns.contains { q in
+                let a = SIMD2(q.bottom[0].world.x, q.bottom[0].world.z), b = SIMD2(q.bottom[1].world.x, q.bottom[1].world.z)
+                let along = b - a, length = simd_length(along)
+                guard length > 1 else { return false }
+                let u = simd_dot(mid - a, along) / (length * length)
+                // (a strip can lean: its middle stands off its foot's line by up to half its lean)
+                let lean = max(simd_distance(SIMD2(q.top[0].world.x, q.top[0].world.z), a), simd_distance(SIMD2(q.top[1].world.x, q.top[1].world.z), b))
+                return u > -0.01 && u < 1.01 && abs(simd_dot(mid - a, SIMD2(-along.y, along.x)) / length) < 8 + lean
+            }
+            guard on else { continue }
+            records.append(Data(bytes: cur.baseAddress!.advanced(by: v * stride), count: 3 * stride))
+            previous.append(Data(bytes: (prev ?? cur).baseAddress!.advanced(by: v * stride), count: 3 * stride))
+        }
+    }
+
     /// A forest strip texture's canopy band: the lowest texel row with sky in it (rows below are the opaque body), cached by key.
     func wallBand(_ key: UInt64, frame f: RHLEFrame, texture i: Int) -> Float {
         if let b = wallBands[key] { return b }
@@ -1348,6 +1428,39 @@ final class RHLEForest {
         }
         wallBands[key] = band
         return band
+    }
+
+    /// A strip texture's opaque top per texel column (s): one past its highest opaque row (row 0 at the ground), 0 where the column
+    /// is clear; empty when the texels are not known.
+    func wallTops(_ key: UInt64, frame f: RHLEFrame, texture i: Int) -> [Float] {
+        if let t = wallTopsByKey[key] { return t }
+        let info = f.textures[i]
+        var tops: [Float] = []
+        if let px = f.decodedPixels(i), px.count >= info.w * info.h * 4 {
+            tops = [Float](repeating: 0, count: info.w)
+            px.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+                for x in 0..<info.w {
+                    for y in stride(from: info.h - 1, through: 0, by: -1) where p[(y * info.w + x) * 4 + 3] > 127 { tops[x] = Float(y + 1); break }
+                }
+            }
+        }
+        wallTopsByKey[key] = tops
+        return tops
+    }
+
+    /// The strip art's opaque top over u ± halfWidth along column `q` (texel map `texel`), as a share of the column's height: the
+    /// highest of the columns' tops (texel s wraps: the strip repeats along the wall), 1 when the texels are not known.
+    static func wallCanopy(_ q: WallQuad, tops: [Float], texel: (SIMD2<Float>) -> SIMD2<Float>, u: Float, halfWidth: Float) -> Float {
+        guard !tops.isEmpty else { return 1 }
+        let tb = q.tBottom[0] + (q.tBottom[1] - q.tBottom[0]) * u, tt = q.tTop[0] + (q.tTop[1] - q.tTop[0]) * u
+        guard tt - tb > 1e-3 else { return 1 }
+        let sA = texel(q.bottom[0].st).x, sB = texel(q.bottom[1].st).x
+        let s0 = sA + (sB - sA) * max(0, u - halfWidth), s1 = sA + (sB - sA) * min(1, u + halfWidth)
+        let lo = Int(floor(min(s0, s1))), hi = Int(floor(max(s0, s1)))
+        let n = tops.count
+        var top: Float = 0
+        for s in stride(from: lo, through: hi, by: max(1, (hi - lo) / 64)) { top = max(top, tops[((s % n) + n) % n]) }
+        return min(1, max(0, (top - tb) / (tt - tb)))
     }
 }
 
@@ -1419,6 +1532,18 @@ extension RHLERenderer {
             enc.setVertexBytes(&xform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
             stats.triangles += d.n / 3
+            // the columns that keep the game's whole strip (their trees turned away): its own triangles again, as the game draws them
+            if plan.layers.count > 0, let lb = ff.layerBuffer,
+               setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false, scissorX: scissorX) {
+                enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
+                enc.setVertexBytes(&xform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+                enc.setVertexBuffer(lb, offset: 0, index: 0)
+                enc.setVertexBuffer(previousPositions != nil ? ff.layerPreviousBuffer : lb, offset: 0, index: 3)
+                enc.drawPrimitives(type: .triangle, vertexStart: plan.layers.first, vertexCount: plan.layers.count)
+                stats.triangles += plan.layers.count / 3
+                enc.setVertexBuffer(ring[ringIndex], offset: 0, index: 0)
+                enc.setVertexBuffer(previousPositions ?? ring[ringIndex], offset: 0, index: 3)
+            }
             return
         }
         if plan.wall {

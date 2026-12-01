@@ -134,6 +134,7 @@ static WallQuad wall_quad(V3 a, V3 b, float h, float ta, float tb)
     q.bottom[0] = wall_vertex(a, 0.6f); q.bottom[1] = wall_vertex(b, 0.7f);
     q.top[0] = wall_vertex(add3(a, v3(0, h, 0)), 0.9f); q.top[1] = wall_vertex(add3(b, v3(0, h, 0)), 1.0f);
     q.tBottom[0] = q.tBottom[1] = ta; q.tTop[0] = q.tTop[1] = tb;
+    q.face = v3(0, 0, -1);   /* drawn toward -z (the test's eye) */
     return q;
 }
 /* The expected numbers: the Swift reference program (RHLETreeModelLibrary, RHLETreePalette, RHLEForest.modelInstance / wallColumns /
@@ -210,7 +211,9 @@ static void model_trees(const char *folder)
         t.F = &F; t.M = M; t.eye = v3(100, 50, -500);
         /* every tree kept (the Swift reference prints wallTrees' instances before addModel's culling) */
         t.capture = 1;
-        wall_trees(&t, &columns[ci], columns, nc, wallIds, farIds, lib, &palWall, identity, 7, t.eye);
+        TexelMap tm = { { 1, 1 }, { 0, 0 } };
+        WallTreesResult planted = wall_trees(&t, &columns[ci], columns, nc, wallIds, farIds, lib, &palWall, identity, 7, t.eye, NULL, 0, &tm);
+        CHECK(planted.offered == t.ncaptured && planted.kept == t.ncaptured);   /* (captured: every tree offered counts as drawn) */
         double sum = 0;
         char first[2][256] = { "", "" };
         for (int n = 0; n < t.ncaptured; n++) {
@@ -225,7 +228,9 @@ static void model_trees(const char *folder)
         }
         printf("wall %d trees %d sum %.4f %s ; %s\n", ci, t.ncaptured, sum, first[0], first[1]);
         static const int trees[3] = { 9, 18, 33 };
-        static const double sums[3] = { 136727.4919, 99848.1616, 799803.8981 };
+        /* (the rows a crown's reach behind the strip, 0.8 of their old depth further: the port's numbers at this change, the Metal
+         * frames compared with the GL ones) */
+        static const double sums[3] = { 139052.2075, 102772.8785, 804881.9867 };
         if (ci < 3) CHECK(t.ncaptured == trees[ci] && fabs(sum - sums[ci]) <= 1e-6 * sums[ci]);
         free(t.captured); free(t.capturedHeight); free(t.capturedModel); free(t.models);
     }
@@ -250,8 +255,9 @@ static void model_trees(const char *folder)
             HleTreeModelInstance moved = mi;
             moved.base[2] = 1000;   /* ahead of the eye (on screen); the eye placed relative to it */
             t.eye.z += 1000;
-            add_model(&t, 0, fir, &moved, 100, 0);
+            int verdict = add_model(&t, 0, fir, &moved, 100, 0, 0);
             int kept = t.nmodels > 0;
+            CHECK(verdict == (k == 0 ? MODEL_AT_EYE : k == 2 ? MODEL_DISSOLVING : MODEL_DRAWN));
             float fade = kept ? t.models[0].instance.axisX[3] : 0;
             printf("eye case %d kept %d fade %.3f\n", k, kept, fade);
             CHECK(kept == cases[k].kept && (!kept || fabsf(fade - cases[k].fade) < 0.02f));
@@ -267,7 +273,7 @@ static void model_trees(const char *folder)
             t.sun = k == 2 ? v3(0, 0.287348f, 0.957826f) : v3(0, 1, 0);
             HleTreeModelInstance moved = mi;
             moved.base[2] = k ? 1300 : 300;
-            add_model(&t, 0, fir, &moved, k ? 1000 : 100, 0);   /* the far one taller: it still takes a mesh level */
+            add_model(&t, 0, fir, &moved, k ? 1000 : 100, 0, 0);   /* the far one taller: it still takes a mesh level */
             int level = t.nmodels > 0 ? t.models[0].level : -1, casts = t.nmodels > 0 && t.models[0].casts;
             printf("shadow case %d level %d casts %d\n", k, level, casts);
             CHECK(level >= 0 && level < 2 && casts == (k != 1));
@@ -308,9 +314,12 @@ static void model_trees(const char *folder)
                 t.paths.paths = &road.paths; t.paths.space = &space;
                 HleTreeModelInstance moved = mi;
                 moved.base[0] = foot[0]; moved.base[1] = foot[1]; moved.base[2] = foot[2];
-                add_model(&t, 0, fir, &moved, 100, 0);
+                add_model(&t, 0, fir, &moved, 100, 0, 1);
                 printf("road case eye %d foot %d planted %d\n", e, k, t.nmodels > 0);
                 CHECK((t.nmodels > 0) == (k == 1));
+                /* a game tree's model (not planted) stands where the game's card does, road or not */
+                int before = t.nmodels;
+                CHECK(add_model(&t, 0, fir, &moved, 100, 0, 0) == MODEL_DRAWN && t.nmodels > before);
                 free(t.models);
             }
         /* no frame space (the host gave no views): no path test */
@@ -321,6 +330,27 @@ static void model_trees(const char *folder)
             CHECK(beside_track(&t.paths, 0, 0));
         }
         track_paths_free(&road.paths);
+    }
+    /* the strip art's opaque top (wall_canopy): a 4-texel strip whose columns' tops are 10, 20, 0, 30 over a quad of t 0..40 (s 0..8:
+     * the texels repeat twice); u at texel 1 (top 20) alone and with the next column (30 at s 3, wrapping) */
+    {
+        static const float tops[4] = { 10, 20, 0, 30 };
+        WallQuad q = wall_quad(v3(0, 0, 0), v3(800, 0, 0), 400, 0, 40);
+        q.bottom[0].st = v2(0, 0); q.bottom[1].st = v2(8, 0);
+        TexelMap tm = { { 1, 1 }, { 0.5f, 0.5f } };   /* texel s = st.x (texel_of adds the half texel back) */
+        float one = wall_canopy(&q, tops, 4, &tm, 1.5f / 8, 0), two = wall_canopy(&q, tops, 4, &tm, 2.5f / 8, 1.0f / 8), none = wall_canopy(&q, NULL, 0, &tm, 0.5f, 0);
+        printf("canopy %.3f %.3f %.3f\n", one, two, none);
+        CHECK(fabsf(one - 0.5f) < 1e-6f && fabsf(two - 0.75f) < 1e-6f && none == 1);
+        /* in front of another strip (its drawn face toward -z), or less than a crown behind it: turned away; well behind it, and past
+         * its ends, not; its own column never counts */
+        WallQuad other = wall_quad(v3(0, 0, 1000), v3(800, 0, 1000), 400, 0, 40);
+        WallQuad both[2] = { q, other };
+        V3 eye = v3(400, 50, -2000);
+        CHECK(stands_before_strip(v3(400, 0, 900), &q, both, 2, eye, 100, 2000));     /* 100 in front of the other strip */
+        CHECK(stands_before_strip(v3(400, 0, 1050), &q, both, 2, eye, 100, 2000));    /* 50 behind it: within the crown */
+        CHECK(!stands_before_strip(v3(400, 0, 1200), &q, both, 2, eye, 100, 2000));   /* 200 behind it */
+        CHECK(!stands_before_strip(v3(900, 0, 900), &q, both, 2, eye, 100, 2000));    /* past its end */
+        CHECK(!stands_before_strip(v3(400, 0, 900), &other, both + 1, 1, eye, 100, 2000));   /* its own column */
     }
     HleWallTreeColumn cached = { 0 };
     cached.a[0] = 0; cached.a[1] = 0; cached.b[0] = 300; cached.b[1] = 0;

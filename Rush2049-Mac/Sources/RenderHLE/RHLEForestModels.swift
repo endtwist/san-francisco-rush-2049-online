@@ -247,6 +247,8 @@ extension RHLEForest {
     /// No model tree's foot farther than this from the track's paths (frame units: 500 game units): past it a wall is a backdrop the game draws with nothing between
     /// the road and its foot, and its trees would stand at the road's far edge; such a wall keeps the game's strip.
     static let backdropDistance: Float = 8000
+    /// A wall tree's height above its strip art's opaque top, at most (a share of that top).
+    static let wallCanopyMargin: Float = 1.12
 
     /// Whether a tree's foot (x, z) may stand there: beside the track, off the road (roadClearance .. backdropDistance from its
     /// paths). Anywhere when the host gave no paths.
@@ -287,27 +289,35 @@ extension RHLEForest {
         return t
     }
 
-    /// The forest strip's rows of trees along wall quad `q`: 4 rows behind its foot (0.1 / 0.32 / 0.55 / 0.8 of the wall's
-    /// height back), trees about the wall's height (taller further back), spaced well inside their crowns' width (dense), each
-    /// row offset half a step from the one in front, the back two rows from `farIds` when given; an open end (no quad joined to it) tapers: shorter, back rows stopping
-    /// earlier. Everything comes from the quad's model position (the same trees every frame and on every machine).
+    /// The forest strip's rows of trees along wall quad `q`: 4 rows a crown's reach behind its foot and then (0.1 / 0.32 / 0.55 /
+    /// 0.8 of the wall's visible height) x 0.8 further back, trees about the strip's visible height (taller further back, none over
+    /// the art's top where it stands and wallCanopyMargin), spaced well inside their crowns' width (dense), each row offset half a
+    /// step from the one in front, the back two rows from `farIds` when given; an open end (no quad joined to it) tapers: shorter,
+    /// back rows stopping earlier; no tree in front of another strip or within a crown of it. Everything comes from the quad's model
+    /// position (the same trees every frame and on every machine).
+    /// `canopy(u, halfWidth)`: the strip art's opaque top over u ± halfWidth along the quad, as a share of its height (the quad's
+    /// height is not the canopy line: a strip's quad can reach far above its trees, into transparent rows).
     func wallTrees(_ q: WallQuad, all: [WallQuad], ids: [String], farIds: [String], library: RHLETreeModelLibrary, palette: RHLETreePalette,
                    inverse: simd_float4x4, entry: Int64, eye: SIMD3<Float>, paths: RHLETrackPathsInView,
-                   add: (RHLETreeModel, RHLETreeModelInstance, Float, Int) -> Void) {
+                   canopy: (Float, Float) -> Float,
+                   add: (RHLETreeModel, RHLETreeModelInstance, Float, Int) -> Void) -> WallTreesResult {
         let a = q.bottom[0].world, b = q.bottom[1].world
         let along = b - a
         let length = simd_length(SIMD2(along.x, along.z))
-        let height = (simd_distance(q.top[0].world, a) + simd_distance(q.top[1].world, b)) / 2
-        guard length > 1, height > 1 else { return }
+        let quadHeight = (simd_distance(q.top[0].world, a) + simd_distance(q.top[1].world, b)) / 2
+        // the rows are sized by the strip's visible height: its art's highest opaque top along the quad
+        let visible = stride(from: Float(0.05), to: 1, by: 0.1).map { canopy($0, 0.05) }.max() ?? 1
+        let height = quadHeight * visible
+        guard length > 1, height > 1 else { return WallTreesResult(turnedAway: 0, isolated: false) }
         let modelA = RHLEForest.modelKey(q.bottom[0].gameWorld, inverse: inverse), modelB = RHLEForest.modelKey(q.bottom[1].gameWorld, inverse: inverse)
         let quadSeed = RHLEForestRandom.hash([entry, Int64(modelA.x), Int64(modelA.y), Int64(modelA.z), Int64(modelB.x), Int64(modelB.y), Int64(modelB.z)])
-        // the side away from the road: away from the track's nearest path point (else from the eye where the quad is first seen),
-        // decided once and kept (no flip as the camera passes)
+        // the strip's back: away from the face the game draws (it culls a strip's back faces, so the face seen is its front: toward
+        // the road it lines, even where the nearest stretch of track is behind it), decided once and kept
         var behind = simd_normalize(SIMD3(-along.z, 0, along.x))
         if let side = wallSides[quadSeed] { behind *= side } else {
             let mid = (a + b) / 2
-            let road = paths.nearest(SIMD2(mid.x, mid.z), reach: RHLEForest.backdropDistance).map { SIMD3($0.point.x, mid.y, $0.point.y) } ?? eye
-            let side: Float = simd_dot(behind, mid - road) < 0 ? -1 : 1
+            let front = simd_dot(q.face, eye - mid) >= 0 ? q.face : -q.face
+            let side: Float = simd_dot(behind, front) > 0 ? -1 : 1
             wallSides[quadSeed] = side
             behind *= side
         }
@@ -321,12 +331,14 @@ extension RHLEForest {
         let up = simd_normalize((q.top[0].world - a + q.top[1].world - b) / 2)
         let near = ids.compactMap { library.model($0) }
         let far = farIds.compactMap { library.model($0) }
-        guard !near.isEmpty else { return }
-        var placed = 0, outside = 0, tapered = 0
+        guard !near.isEmpty else { return WallTreesResult(turnedAway: 0, isolated: openA && openB) }
+        var placed = 0, outside = 0, tapered = 0, turnedAway = 0
         defer {
             if RHLEForest.debugModels {
-                FileHandle.standardError.write(Data(String(format: "[trees] wall quad length %.0f height %.0f open %d%d placed %d outside %d tapered %d\n",
-                    length, height, openA ? 1 : 0, openB ? 1 : 0, placed, outside, tapered).utf8))
+                let mid = (a + b) / 2
+                FileHandle.standardError.write(Data(String(format: "[trees] wall quad length %.0f height %.0f (quad %.0f) open %d%d placed %d outside %d tapered %d turned away %d behind-away %.2f eye-dist %.0f\n",
+                    length, height, quadHeight, openA ? 1 : 0, openB ? 1 : 0, placed, outside, tapered, turnedAway,
+                    simd_dot(behind, simd_normalize(SIMD3(mid.x - eye.x, 0, mid.z - eye.z))), simd_length(SIMD2(mid.x - eye.x, mid.z - eye.z))).utf8))
             }
         }
         for row in 0..<4 {
@@ -341,7 +353,12 @@ extension RHLEForest {
                 let taperLength = height * (0.6 + 0.5 * Float(row))
                 let taper = distEnd.isInfinite ? 1 : min(1, distEnd / taperLength)
                 let m = models[Int(rng.next() % UInt64(models.count))]
-                let h = height * rng.range(sizes[row].0, sizes[row].1) * (0.55 + 0.45 * taper)
+                var h = height * rng.range(sizes[row].0, sizes[row].1) * (0.55 + 0.45 * taper)
+                // no taller than the strip's art where the tree stands, and a margin (the strip is what the game shows: the
+                // buildings and landmarks above it stay in sight)
+                let u = x / length
+                let heightHere = simd_distance(q.top[0].world, a) * (1 - u) + simd_distance(q.top[1].world, b) * u   // a trapezoid's
+                h = min(h, heightHere * canopy(u, m.crownRadius * h * 0.5 / length) * RHLEForest.wallCanopyMargin)
                 // the far rows' ready-made trees are slim: wider, so their crowns meet
                 let angle = rng.range(0, 2 * .pi), width = rng.range(0.9, 1.12) * (row >= 2 && !far.isEmpty ? 1.4 : 1), seed = rng.unit()
                 let lateral = rng.range(-0.08, 0.08) * height
@@ -351,16 +368,24 @@ extension RHLEForest {
                 let crown = m.crownRadius * h * width * 0.6
                 let inside = (!openA || x >= crown) && (!openB || x <= length - crown)
                 if !inside { outside += 1 } else if !(row == 0 || taper > 0.3) { tapered += 1 }
-                if inside && (row == 0 || taper > 0.3) {
+                // where the strip's art is clear (a gap in its trees) or low, no tree
+                if inside && (row == 0 || taper > 0.3) && h > height * 0.25 {
                     placed += 1
-                    let u = x / length
-                    let foot = a + along * u + behind * (depth + lateral) - up * (0.04 * h)
+                    // the whole crown behind the strip: what the game stands in front of the strip (a building against it)
+                    // stays in front of the trees
+                    let crownReach = m.crownRadius * h * width
+                    let foot = a + along * u + behind * (crownReach + max(0, depth * 0.8 + lateral)) - up * (0.04 * h)
+                    // and behind every strip near it, not only its own: past a bend of the wall a row would stand in front of
+                    // the next strip, and of what the game puts in the bend
+                    if RHLEForest.standsBeforeStrip(foot, own: q, all: all, eye: eye, clearance: crownReach, reach: height * 1.2 + crownReach) {
+                        turnedAway += 1; x += step * rng.range(0.7, 1.3); continue
+                    }
                     // behind the strip means no nearer the road than the strip: a row that reaches round a curve toward the
                     // track (or across it) is cut there
                     if !paths.isEmpty {
                         let strip = a + along * u
                         let stripRoad = paths.nearest(SIMD2(strip.x, strip.z), reach: RHLEForest.backdropDistance)?.distance ?? RHLEForest.backdropDistance
-                        if paths.nearest(SIMD2(foot.x, foot.z), reach: stripRoad - 50) != nil { outside += 1; x += step * rng.range(0.7, 1.3); continue }
+                        if paths.nearest(SIMD2(foot.x, foot.z), reach: stripRoad - 50) != nil { turnedAway += 1; x += step * rng.range(0.7, 1.3); continue }
                     }
                     let bottom = q.bottom[0].rgba + (q.bottom[1].rgba - q.bottom[0].rgba) * u
                     let top = q.top[0].rgba + (q.top[1].rgba - q.top[0].rgba) * u
@@ -372,6 +397,33 @@ extension RHLEForest {
                 x += step * rng.range(0.7, 1.3)
             }
         }
+        return WallTreesResult(turnedAway: turnedAway, isolated: openA && openB)
+    }
+
+    /// What wallTrees did with a column: the trees it turned away (toward the road, in front of another strip), and whether the
+    /// column is a piece of strip on its own (neither end joined to another: its rows taper away to a few trees).
+    struct WallTreesResult { var turnedAway: Int; var isolated: Bool }
+
+    /// Whether ground point `p` stands in front of a strip column of `all` other than `own`, or less than `clearance` behind it (its
+    /// drawn face's side is the front: the game culls a strip's back faces, so that is the side toward the eye), within `reach` of it
+    /// and across its length.
+    static func standsBeforeStrip(_ p: SIMD3<Float>, own q: WallQuad, all: [WallQuad], eye: SIMD3<Float>, clearance: Float, reach: Float) -> Bool {
+        for o in all {
+            let a = o.bottom[0].world, b = o.bottom[1].world
+            if a == q.bottom[0].world && b == q.bottom[1].world { continue }
+            let along = SIMD2(b.x - a.x, b.z - a.z), length = simd_length(along)
+            guard length > 1 else { continue }
+            let dir = along / length, r = SIMD2(p.x - a.x, p.z - a.z)
+            let u = simd_dot(r, dir)
+            guard u > 0, u < length else { continue }
+            var normal = SIMD2(-dir.y, dir.x)
+            let face = SIMD2(o.face.x, o.face.z), toEye = SIMD2(eye.x - (a.x + b.x) / 2, eye.z - (a.z + b.z) / 2)
+            let front = simd_dot(face, toEye) >= 0 ? face : -face
+            if simd_dot(normal, front) < 0 { normal = -normal }
+            let s = simd_dot(r, normal)
+            if s > -clearance && s < reach { return true }
+        }
+        return false
     }
 
     /// The palette of a tree or strip texture: the replacement art when there is one, else the game's texels (cached by key).

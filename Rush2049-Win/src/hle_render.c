@@ -793,6 +793,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         hle_draw_state(r, d, sx, &s);
         int forestPlan = forest ? hle_forest_plan(&r->forest, i) : -1;
         const HleForestPlan *wallPlan = forestPlan >= 0 && r->forest.plans[forestPlan].wall ? &r->forest.plans[forestPlan] : NULL;
+        const HleForestPlan *wholeStrip = NULL;
         /* a wall with model trees: drawn by the forest (its understory, the trees; in the shadow pass the trees alone) */
         if (wallPlan && (wallPlan->understory || wallPlan->nmodelBatches > 0)) wallPlan = NULL;
         if (wallPlan && r->pass.pass == HLE_PASS_LOOK_SHADOW) continue;   /* a wall casts no shadow (its trees are its own picture) */
@@ -815,7 +816,11 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
             np++;
             r->stats.drawsSubmitted++;
             r->stats.uberDraws++;
-            continue;
+            /* a wall with model trees whose columns keep the game's whole strip (their trees turned away): those triangles again,
+             * drawn as the game draws the draw (below, its layer records in place of its own) */
+            const HleForestPlan *fp = &r->forest.plans[forestPlan];
+            if (!(fp->wall && fp->understory && fp->layerCount > 0) || r->pass.pass == HLE_PASS_LOOK_SHADOW) continue;
+            wholeStrip = fp;
         }
         if (r->pass.pass == HLE_PASS_LOOK_SHADOW && !casts_shadow(&s)) continue;
         if (r->pass.pass == HLE_PASS_LOOK_SCENE)
@@ -845,6 +850,10 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
             if ((int)p->n > smoothMost) smoothMost = (int)p->n;
             r->stats.trianglesSmoothed += (int)p->n;
             r->stats.triangles += (int)p->n * r->smoothing.indicesPerTriangle / 3;
+        } else if (wholeStrip) {
+            p->source = HLE_SOURCE_FRAME;
+            p->first = (uint32_t)(f->nverts + (int)(skyBytes / HLE_VERTEX_STRIDE) + wholeStrip->layerFirst);
+            p->n = (uint32_t)wholeStrip->layerCount;
         } else {
             p->source = HLE_SOURCE_FRAME;
             p->first = d->first; p->n = d->n;

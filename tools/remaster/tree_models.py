@@ -105,9 +105,9 @@ FOLIAGE_PX, BARK_PX, IMPOSTOR_TILE_PX = 512, 256, 128
 QUANTISE_QUALITY = '70-95'
 
 # Game tree textures (tile-0 key, as RHLEForestCatalog) -> models. Keys left out keep the game's cards (no good model):
-# umbrella pines DC68FEB75B32EAE2 / 910605771435C1BA, the birches 04C48B7E06843C40 /
-# 0389603161FC28EB / 934F6F1C0AC1E1AB, 751E15ADFD210AE3 (N64 art only), the half tree 11B56261F8BA69A7 (tracks 1, 2: a split
-# picture, no trunk in it), and stunt 3's cacti 742AA6713F7EB702 / C053E4A2C37776D3 (not in the catalog: no cactus model).
+# umbrella pines DC68FEB75B32EAE2 / 910605771435C1BA, the birches 04C48B7E06843C40 / 934F6F1C0AC1E1AB, the half tree
+# 11B56261F8BA69A7 (tracks 1, 2: a split picture, no trunk in it), and stunt 3's cacti 742AA6713F7EB702 / C053E4A2C37776D3 (not in
+# the catalog: no cactus model). (AA30779771C63B24 is the gold coin, not a tree.)
 # the game's dense layered firs: the densest conifers (the pine trio's wispy branches turn to mist under motion blur close up;
 # the Christmas firs filled out)
 FIRS = ['forest_mid', 'forest_small', 'fir_cards', 'fir_5', 'fir_6', 'pine_stylized']
@@ -121,7 +121,8 @@ SPECIES = {
     'B5253340A1D833B3': ['broad_autumn_brown05'],
     '97253C1C14F9CA21': ['broad_green04'],
     '737C77ABE8C6D1A4': ['palm_a', 'palm_b', 'palm_c'],
-    'AA30779771C63B24': ['broad_autumn_yellow03', 'broad_autumn_brown05', 'forest_autumn'],   # track 3's orange tree
+    '751E15ADFD210AE3': ['broad_green04', 'broad_stylized01'],     # track 4's street trees (N64 art only)
+    '0389603161FC28EB': ['broad_stylized01', 'broad_green04'],     # track 2's tall broadleaf over the pavement
     '27CA0C8AA8FF80C2': ['cypress_a', 'cypress_b', 'cypress_c'],   # track 3's cypress
     '6928450A9B9B7C24': ['cypress_a', 'cypress_b', 'cypress_c'],   # track 2's and battle 7's cypress
     'E7FD813C8AC981EF': ['broad_autumn_yellow03'],                 # track 1's small yellow flat-topped tree

@@ -512,6 +512,8 @@ enum { HLE_WALL_TREE_LIFE = 180 };
  * past it keeps the game's strip (RHLEForest.roadClearance, backdropDistance) */
 #define HLE_TREE_ROAD_CLEARANCE 450.0f
 #define HLE_TREE_BACKDROP_DISTANCE 8000.0f
+/* a wall tree's height above its strip art's opaque top, at most (a share of that top) */
+#define HLE_WALL_CANOPY_MARGIN 1.12f
 #define HLE_TRACK_PATH_CELL 1024.0f
 /* The track's paths across the ground (RHLETrackPaths): their segments (ax, az, bx, bz) in a grid of HLE_TRACK_PATH_CELL cells over
  * their bounds (cellStart[c] .. cellStart[c + 1] index cellSegments). */
@@ -528,6 +530,9 @@ typedef struct {
     uint32_t first, n;
 } HleForestPlan;
 typedef struct { uint64_t key; float band; } HleWallBand;
+/* a strip texture's opaque top per texel column: one past its highest opaque row (row 0 at the ground), 0 where the column is clear;
+ * n 0 when its texels are not known */
+typedef struct { uint64_t key; float *tops; int n; } HleWallTops;
 /* a species: its silhouette, its meshes (their floats freed once in vbo: only the ranges stay) */
 typedef struct { uint64_t key; int shape; HleTreeSilhouette silhouette; HleTreeMeshes meshes; GLuint vbo; } HleForestSpecies;
 typedef struct {
@@ -537,6 +542,8 @@ typedef struct {
     int njoined, capjoined;
     HleWallBand *wallBands; /* forest strip textures' canopy bands (texel rows), by key */
     int nwallBands, capwallBands;
+    HleWallTops *wallTops;  /* forest strip textures' opaque tops per texel column, by key */
+    int nwallTops, capwallTops;
     /* model trees (hle_forest_models.c): the library (NULL none), wall quads' sides away from the road (by quad seed, fixed when
      * first seen), tree / strip palettes by key; the last prepare's model instances and batches */
     HleTreeModelLibrary *library;
