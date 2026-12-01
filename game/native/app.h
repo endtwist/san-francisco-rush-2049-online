@@ -106,7 +106,6 @@ int app_menu_selected(void);                                                  /*
 /* "Unlock all" (Rush2049-Mac/Sources/GameCoreBridge/gcb_unlock_all.h): the CHEATS screen's ALL CARS / ALL TRACKS / ALL PARTS switches and the game's unlock recompute */
 int app_unlock_switches_apply(void);                                          /* the three switches to 1; 1 when any of them was not 1 */
 int app_unlock_players_ready(void);                                           /* every local player's profile chain (reference, slot, data link, block) is there for the recompute */
-int app_cheats_reveal_apply(void);                                             /* the CHEATS menu and every cheat of its screen revealed; 1 when any was not */
 void app_unlock_recompute(void);                                              /* unl_recompute: the unlock tables of every local player */
 
 #endif

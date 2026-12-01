@@ -26,7 +26,7 @@ enum AppSettings {
 
     /// "Unlock all" (NEW, NOT original behaviour; references/unlocks-and-cheats.md): every track, stunt arena, OBSTACLE, battle
     /// arena, car, circuit and car part is available from the start, through the game's own ALL CARS /
-    /// ALL TRACKS / ALL PARTS cheat switches, and the CHEATS menu is there with every cheat revealed (gcb_set_unlock_all_option).
+    /// ALL TRACKS / ALL PARTS cheat switches (gcb_set_unlock_all_option); the CHEATS menu stays hidden.
     /// Nothing of it is saved on the Controller Pak. Boot path only.
     /// ON BY DEFAULT in this (online) version: RUSH_UNLOCK_ALL=0, or `defaults write Rush2049 UnlockAll -bool NO`, turns it off.
     static var unlockAll: Bool {

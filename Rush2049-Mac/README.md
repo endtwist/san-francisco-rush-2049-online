@@ -28,7 +28,7 @@ reads state and draws.
   the game's own menu code (demo data, no networking yet; NEW, references/front-end-screens.md).
   "Unlock all" is ON by default in this version (NEW, references/unlocks-and-cheats.md): everything is available: every track,
   stunt arena, OBSTACLE, battle arena, car, circuit and car part, through the game's own ALL CARS / ALL TRACKS / ALL PARTS
-  cheat switches, and the CHEATS menu with every cheat revealed (all of them off); nothing of it is saved on the Controller Pak.
+  cheat switches (the CHEATS menu stays hidden); nothing of it is saved on the Controller Pak.
   `RUSH_UNLOCK_ALL=0` (or `defaults write Rush2049 UnlockAll -bool NO`) turns it off. The Controller Pak manager (hold START from power-on) is the
   ROM's own but not reached by the port yet.
 - Display: the view is drawn from a display link (macOS 14+) and the game is granted one VI field per refresh, counted from the

@@ -387,7 +387,7 @@ static volatile int g_exit_game_opt, g_exit_game_req;
  * of it is saved on the Controller Pak. The code is shared with the headless runner
  * (tools/playable/run --unlock-all): gcb_unlock_all.h. Boot path only. */
 #include "gcb_unlock_all.h"
-void gcb_set_unlock_all_option(int on) { gcb_ua_on = on != 0; gcb_ua_cheats = on != 0; }
+void gcb_set_unlock_all_option(int on) { gcb_ua_on = on != 0; }
 void gcb_unlock_all_counts(long *applied, long *recomputes)
 {
     if (applied) *applied = gcb_ua_applied;
