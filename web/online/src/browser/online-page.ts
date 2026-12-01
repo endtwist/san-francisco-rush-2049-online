@@ -18,7 +18,8 @@
  * RUSH_ICE=none host candidates only (no STUN / TURN: a local test); RUSH_NET_DELAY_MS, RUSH_NET_JITTER_MS, RUSH_NET_LOSS
  * a conditioned link (LinkConditioner); RUSH_ONLINE_AUTOPILOT=1 the local car drives itself (gas and the drone pilot);
  * RUSH_ROLLBACK_EXCLUDE_HOST=0 snapshots keep the host's statics (the rollback test's control run); RUSH_LB_TICKS_PER_FRAME=N a
- * board run's N ticks a display frame (a fast test run); RUSH_ONLINE_AUTOPILOT_DELAY=N the board run's car waits N ticks on the grid.
+ * board run's N ticks a display frame (a fast test run); RUSH_ONLINE_AUTOPILOT_DELAY=N the board run's car waits N ticks on the grid;
+ * RUSH_VIEW_WARMUP=0 no renderer warm-up before tick 0; RUSH_START_GRACE_MS the race start's grace for a silent host (6000).
  * window.rushOnline is the page's state for tests (hashes, rollbacks, results, the screens' position, captures).
  */
 import { LobbyClient, type MatchRequest } from '../lobby-client.js';
@@ -766,6 +767,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
      * The machine is back at its start afterwards (OnlineMatchRun.warmUpView); the canvas is not on screen yet.
      */
     private prewarm() {
+      if (settings.RUSH_VIEW_WARMUP === '0') {
+        console.log('[online] RUSH_VIEW_WARMUP=0: no renderer warm-up before tick 0');
+        return;
+      }
       const m = this.module!;
       const t0 = performance.now();
       const warm = this.run!.warmUpView(
