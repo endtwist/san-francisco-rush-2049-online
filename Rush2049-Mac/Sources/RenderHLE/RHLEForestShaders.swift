@@ -38,6 +38,7 @@ extension RHLEForest {
         float3 info [[flat]];   // kind, card seed, level fade
         float3 local;           // a revolved shell: its place and normal in the tree's texel space (the projected art)
         float3 localNormal;
+        float viewProjected [[flat]];   // 1: the art projected along the view (pines), 0: along the cards' normals (leafy trees)
     };
 
     static float3 tree_world(RHLETreeInstance t, float3 p) { return t.base.xyz + t.axisX.xyz * p.x + t.axisY.xyz * p.y + t.axisZ.xyz * p.z; }
@@ -89,6 +90,13 @@ extension RHLEForest {
         // across by the tree's horizontal texel size, up by its vertical one (the game's cards stretch their texels upright)
         return centre + (right * (card.x * length(t.axisX.xyz)) + up * (card.y * length(t.axisY.xyz))) * halfWidth;
     }
+    // a revolved shell's texel s: its row's middle plus the vertex's place across the view from `toward` (texel units)
+    static float tree_view_s(RHLETreeInstance t, float3 p, float rowMiddle, float3 toward) {
+        float3 right = cross(float3(0.0, 1.0, 0.0), toward);
+        right = dot(right, right) > 1e-8 ? normalize(right) : float3(1.0, 0.0, 0.0);
+        return rowMiddle + (p.x * dot(t.axisX.xyz, right) + p.z * dot(t.axisZ.xyz, right)) / length(t.axisX.xyz);
+    }
+    constant float tree_depth_scale = 0.55;
     static bool tree_is_cluster(float kind) { return (kind > 0.5 && kind < 1.5) || (kind > 3.5 && kind < 5.5); }
 
     vertex RHLETreeOut rhle_vs_tree(const device RHLETreeVertex *mesh [[buffer(0)]], constant RHLEForestU &F [[buffer(1)]],
@@ -101,6 +109,20 @@ extension RHLEForest {
         float4 extra = float4(v.extra);
         float3 centre = tree_world(t, p);
         float3 w = centre, wPrev = centre;
+        if (extra.y > 5.5 && t.axisY.w > 0.5) {
+            // a revolved tree is a little shallower along the view than across it: up close its near side does not swell past the
+            // game's picture (perspective), and it keeps its depth for occlusion, parallax and light
+            float3 axisPoint = t.base.xyz + t.axisY.xyz * p.y;
+            float3 toward = F.eye.xyz - (t.base.xyz + t.axisY.xyz * t.canopy.x);
+            toward.y = 0.0;
+            toward = dot(toward, toward) > 1e-6 ? normalize(toward) : float3(0.0, 0.0, 1.0);
+            float3 offset = centre - axisPoint;
+            w = axisPoint + offset - toward * (dot(offset, toward) * (1.0 - tree_depth_scale));
+            float3 towardPrev = F.prevEye.xyz - (t.base.xyz + t.axisY.xyz * t.canopy.x);
+            towardPrev.y = 0.0;
+            towardPrev = dot(towardPrev, towardPrev) > 1e-6 ? normalize(towardPrev) : toward;
+            wPrev = axisPoint + offset - towardPrev * (dot(offset, towardPrev) * (1.0 - tree_depth_scale));
+        }
         if (tree_is_cluster(extra.y)) {   // it faces the eye: 1/60 s earlier it faced the eye then (its true motion for TAA and blur)
             w = tree_cluster_corner(t, centre, float2(v.card), extra.w, normalize(F.eye.xyz - centre));
             wPrev = tree_cluster_corner(t, centre, float2(v.card), extra.w, normalize(F.prevEye.xyz - centre));
@@ -119,7 +141,12 @@ extension RHLEForest {
         c.xy += view.jitter.xy * c.w;
         o.pos = c;
         float2 texel = float2(v.texel) - 0.5;              // texel space -> the tile's coordinate (texel centres at whole numbers)
-        if (extra.y > 5.5) texel.x = float2(v.card).x + float2(v.card).y + p.x - 0.5;   // (the fragment projects the art)
+        if (extra.y > 5.5 && t.axisY.w > 0.5) {   // a pine: the card's picture as the eye sees it, one view direction for the whole tree
+            float3 centreAxis = t.base.xyz + t.axisY.xyz * t.canopy.x;
+            texel.x = tree_view_s(t, p, float2(v.card).x, normalize(F.eye.xyz - centreAxis)) + float2(v.card).y - 0.5;
+        } else if (extra.y > 5.5) {
+            texel.x = float2(v.card).x + float2(v.card).y + p.x - 0.5;   // a leafy tree: the fragment projects the art (fixed in the world)
+        }
         o.st = (texel + F.tile0.zw) / F.tile0.xy;
         o.stCenter = o.st;
         o.wpos = w;
@@ -141,6 +168,7 @@ extension RHLEForest {
         o.info = float3(extra.y, extra.z + t.base.w, t.axisX.w);
         o.local = float3(p.x + float2(v.card).y, p.y, p.z);   // the inner shells' slide moves their art
         o.localNormal = float3(v.normal);
+        o.viewProjected = t.axisY.w;
         return o;
     }
 
@@ -168,7 +196,7 @@ extension RHLEForest {
         float4 tz, tx, unused; float lz, lx;
         rhle_texels(vz, u, RHLE_TEX_PASS, tz, unused, lz, true, false);
         rhle_texels(vx, u, RHLE_TEX_PASS, tx, unused, lx, true, false);
-        if (in.info.x > 5.5) t0 = (tz * wz + tx * wx) / max(wz + wx, 1e-4);
+        if (in.info.x > 5.5 && in.viewProjected < 0.5) t0 = (tz * wz + tx * wx) / max(wz + wx, 1e-4);
         float4 shade = rhle_shade(v, u);
         float4 cmb = combine(u.c0, u.a0, float4(0.0), t0, t1, shade, u, lodfrac);
         if (u.mode.x == 1) cmb = combine(u.c1, u.a1, cmb, t0, t1, shade, u, lodfrac);
@@ -194,7 +222,8 @@ extension RHLEForest {
         if (tree_is_cluster(extra.y)) w = tree_cluster_corner(t, w, float2(v.card), extra.w, F.sun.xyz);   // clusters face the sun
         o.pos = view.light * float4(w, 1.0);
         float2 texel = float2(v.texel) - 0.5;
-        if (extra.y > 5.5) texel.x = float2(v.card).x + float2(v.card).y + float3(v.pos).x - 0.5;   // the first card's projection
+        if (extra.y > 5.5) texel.x = (t.axisY.w > 0.5 ? tree_view_s(t, float3(v.pos), float2(v.card).x, F.sun.xyz)   // as the sun sees it
+                                                       : float2(v.card).x + float3(v.pos).x) + float2(v.card).y - 0.5;
         o.st = (texel + F.tile0.zw) / F.tile0.xy;
         o.card = float2(v.card);
         o.info = float2(extra.y, extra.z + t.base.w);

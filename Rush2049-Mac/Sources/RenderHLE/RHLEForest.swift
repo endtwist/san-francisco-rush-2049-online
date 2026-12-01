@@ -272,6 +272,8 @@ struct RHLETreeMeshBuilder {
             // the inner shells and the core fill the canopy only (the trunk below it is the hull's alone: one trunk)
             let lowest = Int(s.canopyBottom * s.scale) + (shell.kind == RHLETreeMeshVertex.revolvedCore ? Int(2 * s.scale) : 0)
             let highest = Int(s.canopyTop * s.scale) - (shell.kind == RHLETreeMeshVertex.revolvedCore ? Int(3 * s.scale) : 0)
+            // a leafy tree keeps its texture's holes: no opaque core (the background shows through its gaps)
+            if shape == .leafy && shell.kind == RHLETreeMeshVertex.revolvedCore { continue }
             let shellRows = shellIndex == 0 ? rows : rows.filter { $0 >= lowest && $0 < highest }
             guard shellRows.count >= 2 else { continue }
             for (ri, r) in shellRows.enumerated() {
@@ -601,6 +603,8 @@ final class RHLEForest {
 
     /// The last prepare's cost: CPU ms, tree instances, triangles added (trees and wall layers) (RUSH_LOOK_TIMES).
     private(set) var lastCost: (cpuMs: Double, instances: Int, triangles: Int) = (0, 0, 0)
+    /// RUSH_TREES_LEAFY=view (dev): leafy trees' art projected along the view, as the pines' (comparison frames).
+    static let leafyAlongView = ProcessInfo.processInfo.environment["RUSH_TREES_LEAFY"] == "view"
     /// The replacement image of a texture key (the texture cache's pack / resources lookup), set by the renderer.
     var replacement: (UInt64) -> URL? = { _ in nil }
 
@@ -868,7 +872,9 @@ final class RHLEForest {
                             var inst = RHLETreeInstance()
                             inst.base = SIMD4(c.base, rng.unit())
                             inst.axisX = SIMD4(across, 0)
-                            inst.axisY = SIMD4(c.tt * hs, 0)
+                            // pines: the art along the view (axisY.w 1); leafy trees: along the cards' normals, fixed in the world
+                            // (RUSH_TREES_LEAFY=view: along the view too, for comparison)
+                            inst.axisY = SIMD4(c.tt * hs, shape == .pine || RHLEForest.leafyAlongView ? 1 : 0)
                             inst.axisZ = SIMD4(-across.z, 0, across.x, 0)
                             inst.colourBottom = c.bottom; inst.colourTop = c.top
                             inst.canopy = sp.canopy
