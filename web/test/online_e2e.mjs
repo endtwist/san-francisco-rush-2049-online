@@ -49,6 +49,12 @@ const closeAt = Number(args['close-at'] || 1500);
 const stallPage = args['stall-page'] !== undefined ? Number(args['stall-page']) : -1;
 const stallAt = Number(args['stall-at'] || 1500);
 const stallMs = Number(args['stall-ms'] || 3000);
+// --cut-page I --cut-at T: page I loses its network once it reaches tick T (its browser context goes offline and its datagrams stop
+// both ways, window.rushOnline.cutNetwork). The other pages must finish the race (with page 0 cut, the host term moves); page I must
+// show the "connection lost" notice (<out>/page<i>_connection_lost.png), offer the way back after 15 s (<out>/page<i>_leave.png),
+// and be back on the ONLINE screens after Escape. Its results are not compared.
+const cutPage = args['cut-page'] !== undefined ? Number(args['cut-page']) : -1;
+const cutAt = Number(args['cut-at'] || 600);
 // --desync-page I --desync-at T: page I flips one hashed byte of its state at its first canonical tick from T on (the forced desync:
 // RUSH_TEST_DESYNC_TICK). That page must be found outside the majority, go back to the newest tick every page agreed on, re-simulate
 // and agree again; its re-sync time is reported, and the desync notices of that one seat are expected
@@ -420,6 +426,28 @@ try {
     victim.closed = true;
     say(`page${closePage}: tab closed at tick ${at.last.ticks} (seat ${victim.seat}${at.last.hostSeat === victim.seat ? ', the host' : ''})`);
   }
+  if (cutPage >= 0 && cutPage < pages.length) {
+    const victim = pages[cutPage];
+    const at = await waitFor(victim, `tick ${cutAt}`, (s) => s.last && s.last.ticks >= cutAt, 300000);
+    victim.seat = at.last.seat;
+    report.cutAtMs = Date.now();
+    await victim.ctx.setOffline(true);
+    await victim.page.evaluate(() => window.rushOnline.cutNetwork());
+    say(`page${cutPage}: network cut at tick ${at.last.ticks} (seat ${victim.seat}${at.last.hostSeat === victim.seat ? ', the host' : ''})`);
+    const lost = await waitFor(victim, 'the "connection lost" notice', (s) => s.last && s.last.connectionLost && s.last.connectionLost.shown, 30000);
+    await victim.page.screenshot({ path: path.join(out, `page${cutPage}_connection_lost.png`) });
+    say(`page${cutPage}: "connection lost" shown ${Date.now() - report.cutAtMs} ms after the cut, at tick ${lost.last.ticks}`);
+    await sleep(16000);
+    await victim.page.screenshot({ path: path.join(out, `page${cutPage}_leave.png`) });
+    await victim.page.keyboard.press('Escape');
+    const back = await waitFor(victim, 'the ONLINE screens after Escape', (s) => s.phase === 'screens', 30000);
+    report.cutPage = { page: cutPage, seat: victim.seat, atTick: at.last.ticks, noticeAfterMs: lost ? Date.now() - report.cutAtMs : null,
+                       left: back.last?.connectionLost?.left ?? null, where: back.where };
+    if (!report.cutPage.left) report.failures.push(`page${cutPage}: back on the screens without leaving through the notice`);
+    say(`page${cutPage}: back on the ONLINE screens (where ${back.where}) after Escape`);
+    await victim.page.screenshot({ path: path.join(out, `page${cutPage}_screens.png`) });
+    victim.closed = true;
+  }
   if (stallPage >= 0 && stallPage < pages.length) {
     const victim = pages[stallPage];
     const at = await waitFor(victim, `tick ${stallAt}`, (s) => s.last && s.last.ticks >= stallAt, 300000);
@@ -677,8 +705,15 @@ report.perPage = logs.map((l) => ({
   page: l.page, name: l.name, phase: l.phase, where: l.where, seat: l.match?.seat, ticks: l.match?.ticks, ticksSimulated: l.match?.ticksSimulated,
   rollbacks: l.match?.rollbacks, maxRollbackDepth: l.match?.maxRollbackDepth, rollbackDepths: l.match?.rollbackDepths, frames: l.match?.frames,
   beginMs: l.match?.beginMs, stats: l.match?.stats, cost: l.match?.cost, heavyFrames: l.match?.heavyFrames, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
-  resultsOnScreens: l.results,
+  resultsOnScreens: l.results, connectionLost: l.match?.connectionLost, prewarmMs: l.match?.prewarmMs,
 }));
+// the "connection lost" notice: up at the end, or the player left, is a page that lost its race
+for (const l of logs) {
+  if (l.match?.connectionLost?.shown) report.failures.push(`page${l.page}: the "connection lost" notice is still up`);
+  if (l.match?.connectionLost?.left) report.failures.push(`page${l.page}: the player left the race (connection lost)`);
+}
+say(`renderer warm-up before tick 0 (ms): ${logs.map((l) => l.match?.prewarmMs ?? '-').join(' / ')}; "connection lost" shown: ` +
+    logs.map((l) => (l.match?.connectionLost ? `${l.match.connectionLost.timesShown}x ${Math.round(l.match.connectionLost.shownMs)} ms` : '-')).join(' / '));
 report.ok = report.failures.length === 0;
 report.seconds = Number(((Date.now() - t0) / 1000).toFixed(1));
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));

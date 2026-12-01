@@ -273,9 +273,43 @@ export class OnlineMatchRun {
     }
   }
 
+  /**
+   * The view's warm-up, before the session starts: the race's first frames are built and drawn while the clock still waits for tick 0,
+   * and the machine goes back to its start. The renderer then has the start's textures, the model trees, the track's paths and its
+   * shaders before the race, instead of in its first frames (a host there once held its page for 684 ms in one frame, 1.3 s on a
+   * loaded machine). The ticks run on neutral pads and each new frame is drawn, up to the first frame that loads textures (the
+   * race's first fields fade in from black; `view`: the renderer's built frames and texture misses) or `maxTicks`;
+   * gcb_match_reset_to_start then restores the start (the desync re-sync's own way back). The race's real ticks up to there run as re-simulations (no frame recorded: the
+   * first fields show the warm-up's last frame). Returns the ticks run and the textures loaded.
+   */
+  warmUpView(draw: () => void, view: () => { frames: number; texMisses: number }, maxTicks = 12): { ticks: number; textures: number } {
+    const seats = this.opts.request.seatCount;
+    const start = view();
+    let ticks = 0,
+      textures = 0,
+      frames = start.frames;
+    while (ticks < maxTicks && textures === 0) {
+      this.timeline.advance({ tick: ticks, inputs: new Array<number>(seats).fill(0), events: [], canonical: false });
+      ticks++;
+      const now = view();
+      if (now.frames !== frames) {
+        frames = now.frames;
+        draw();
+        textures = view().texMisses - start.texMisses;
+      }
+    }
+    this.timeline.resetToStart();
+    return { ticks, textures };
+  }
+
   /** A datagram from `seat` (dropped before the session starts: the protocol sends again). */
   receive(seat: number, bytes: Uint8Array, now: number): void {
     this.netMatch?.receive(seat, bytes, now);
+  }
+
+  /** The protocol between frames (NetMatch.pump); nothing before the session starts. */
+  pump(now: number): void {
+    this.netMatch?.pump(now);
   }
 
   /**
