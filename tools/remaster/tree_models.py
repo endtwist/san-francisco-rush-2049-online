@@ -90,6 +90,8 @@ LOD0_TRIS, LOD1_TRIS = 7000, 700
 # Fuller crowns: each leaf card scaled about its centre (the broadleaves' crowns are sparse beside the game's dense art).
 FOLIAGE_FILL = {'broad_stylized01': 1.4, 'broad_green04': 1.4, 'broad_autumn_brown05': 1.3, 'broad_autumn_yellow03': 1.3,
                 'forest_autumn': 1.3, 'fir_5': 1.25, 'fir_6': 1.25}
+# Bark materials whose texture carries a cut-out (so they would be taken for foliage) and whose name does not say bark.
+BARK_MATERIALS = {'broad_green04': ['tree-04']}
 
 # Game tree textures (tile-0 key, as RHLEForestCatalog) -> models. Keys left out keep the game's cards (no good model):
 # umbrella pines DC68FEB75B32EAE2 / 910605771435C1BA, the birches 04C48B7E06843C40 /
@@ -198,7 +200,7 @@ def main():
                 source = src_file
             job = dict(source=source, textures=textures, aliases=info.get('aliases', {}), assign=info.get('assign', {}), out=out,
                        trees=[dict(id=i, object=o if isinstance(o, list) else [o], lod1_object=l1, lod0_tris=LOD0_TRIS, lod1_tris=LOD1_TRIS,
-                                       foliage_fill=FOLIAGE_FILL.get(i, 1.0)) for i, o, l1 in todo])
+                                       foliage_fill=FOLIAGE_FILL.get(i, 1.0), bark=BARK_MATERIALS.get(i, [])) for i, o, l1 in todo])
             job_path = os.path.join(tmp, f'{pack}.json')
             json.dump(job, open(job_path, 'w'))
             cmd = [blender, '--background', '--disable-autoexec']

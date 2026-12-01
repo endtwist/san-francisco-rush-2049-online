@@ -4,7 +4,8 @@
 # images from, "aliases": {image stem: file name} (an image the source names differently), "assign": {material: [colour
 # file, cut-out from its alpha]} (a source with no material file), "out": folder, "trees": [{"id", "object" (its object
 # names, joined into one tree), "lod1_object" (optional: the pack's own coarser mesh), "lod0_tris",
-# "lod1_tris", "foliage_fill" (optional: leaf cards scaled about their centres, a fuller crown)}]}.
+# "lod1_tris", "foliage_fill" (optional: leaf cards scaled about their centres, a fuller crown), "bark" (optional: material
+# names that are bark although their texture has a cut-out)}]}.
 # Per tree, in OUT/<id>/: lod0.glb and lod1.glb (Y up, the trunk's foot at the origin, 1 unit tall, no images), the base colour
 # textures with their cut-out alpha (<= 1024 px, PNG), impostor_color.png / impostor_normal.png (8 views round the trunk, a
 # 4 x 2 grid of 256 px tiles; the normals in the GLB's frame, n * 0.5 + 0.5) and tree.json (materials, sizes, the views).
@@ -343,7 +344,8 @@ for t in job['trees']:
             r = material_texture(m, tree_dir, t['id'])
             if r: infos[m.name] = r
     # foliage: cut-out textures, but never a bark (some bark textures carry alpha)
-    foliage_names = {n for n, i in infos.items() if i['coverage'] < 0.97 and not re.search(r'bark|wood|trunk', n, re.I)}
+    foliage_names = {n for n, i in infos.items() if i['coverage'] < 0.97 and not re.search(r'bark|wood|trunk', n, re.I)
+                     and n not in t.get('bark', [])}
     fill = float(t.get('foliage_fill', 1.0))
     filled(lod0, foliage_names, fill)
     tris0 = decimated(lod0, t['lod0_tris'])
