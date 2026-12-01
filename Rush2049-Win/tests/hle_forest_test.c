@@ -229,6 +229,42 @@ static void model_trees(const char *folder)
         if (ci < 3) CHECK(t.ncaptured == trees[ci] && fabs(sum - sums[ci]) <= 1e-6 * sums[ci]);
         free(t.captured); free(t.capturedHeight); free(t.capturedModel); free(t.models);
     }
+    /* the eye dissolve (574a30a30): only while the eye is inside the tree (height 0..1.05, nearer the trunk than the crown radius),
+     * over a fifth of the radius; the column cache's coverage test */
+    if (fir) {
+        HleTreeModelInstance mi;
+        float bottom[4] = { 1, 1, 1, 1 };
+        model_instance(&mi, fir, v3(0, 0, 0), v3(0, 1, 0), 100, 1, 0, 0.5f, &pal, bottom, bottom);
+        float crown = fir->crownRadius * 100;
+        float persp[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0 };   /* clip w = z: the trees ahead of the eye */
+        struct { V3 eye; int kept; float fade; } cases[4] = {
+            { { 0, 50, -0.5f * crown }, 0, 0 },          /* inside the crown */
+            { { 0, 120, -0.5f * crown }, 1, 1 },         /* above the tree: whole */
+            { { 0, 50, -1.1f * crown }, 1, 0.5f },       /* half way through the dissolve band (radius .. 1.2 radius) */
+            { { 0, 50, -1.5f * crown }, 1, 1 },          /* outside it */
+        };
+        for (int k = 0; k < 4; k++) {
+            DrawTrees t;
+            memset(&t, 0, sizeof t);
+            t.M = persp; t.eye = cases[k].eye;
+            HleTreeModelInstance moved = mi;
+            moved.base[2] = 1000;   /* ahead of the eye (on screen); the eye placed relative to it */
+            t.eye.z += 1000;
+            add_model(&t, 0, fir, &moved, 100, 0);
+            int kept = t.nmodels > 0;
+            float fade = kept ? t.models[0].instance.axisX[3] : 0;
+            printf("eye case %d kept %d fade %.3f\n", k, kept, fade);
+            CHECK(kept == cases[k].kept && (!kept || fabsf(fade - cases[k].fade) < 0.02f));
+            free(t.models);
+        }
+    }
+    HleWallTreeColumn cached = { 0 };
+    cached.a[0] = 0; cached.a[1] = 0; cached.b[0] = 300; cached.b[1] = 0;
+    CHECK(column_covered(&cached, columns, nc));          /* column 0 stands where it does */
+    cached.a[0] = 2000; cached.b[0] = 2300;
+    CHECK(!column_covered(&cached, columns, nc));
+    float inv[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    CHECK(wall_column_key(&columns[0], 1, inv, 7) == wall_column_key(&columns[0], 1, inv, 7) && wall_column_key(&columns[0], 1, inv, 7) != wall_column_key(&columns[0], 2, inv, 7));
     free(F.wallSides);
     hle_tree_models_free(lib);
 }

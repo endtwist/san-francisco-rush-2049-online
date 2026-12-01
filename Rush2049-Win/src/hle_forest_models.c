@@ -612,6 +612,8 @@ void hle_forest_models_free(HleForest *F)
     if (F->modelInstanceVbo) glDeleteBuffers(1, &F->modelInstanceVbo);
     if (F->modelSampler) glDeleteSamplers(1, &F->modelSampler);
     if (F->whiteTexture) glDeleteTextures(1, &F->whiteTexture);
+    for (int k = 0; k < F->nwallTreeColumns; k++) free(F->wallTreeColumns[k].trees);
+    free(F->wallTreeColumns);
     free(F->wallSides); free(F->palettes); free(F->modelInstances); free(F->modelBatches);
     free(F->resources); free(F->pack);
 }

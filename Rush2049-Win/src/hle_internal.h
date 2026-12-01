@@ -481,6 +481,13 @@ void hle_tree_palette(HleTreePalette *p, const uint8_t *rgba, int w, int h, floa
  * the model's mean brightness); the game's vertex colours at the bottom and top */
 typedef struct { float base[4], axisX[4], axisY[4], axisZ[4], foliage[4], bark[4], colourBottom[4], colourTop[4]; } HleTreeModelInstance;
 typedef struct { int model, level, firstInstance, instanceCount; } HleTreeModelBatch;   /* level 0 LOD0, 1 LOD1, 2 impostor */
+/* A wall column's model trees kept in world space across frames (RHLEForest.WallTree / WallTreeColumn): the game culls a strip on its
+ * own 4:3 view and swaps objects by distance, so a strip beside the view or one the camera is passing stops being drawn while its
+ * trees are still in sight. Kept until the camera has been away from them for HLE_WALL_TREE_LIFE look frames, or until another column
+ * stands where they do. */
+typedef struct { int model; HleTreeModelInstance instance; float height; int finest; } HleWallTree;
+typedef struct { uint64_t key; HleWallTree *trees; int n, cap; int seen; float a[2], b[2]; } HleWallTreeColumn;
+enum { HLE_WALL_TREE_LIFE = 180 };
 #define HLE_TREE_MODEL_NEAR 0.2f
 #define HLE_TREE_MODEL_FAR 0.06f
 /* what a tree / wall draw draws: its uniforms, its instance batches; a wall's layers (vertices in the layer records); its model
@@ -513,6 +520,8 @@ typedef struct {
     int nmodelInstances, capmodelInstances;
     HleTreeModelBatch *modelBatches;
     int nmodelBatches, capmodelBatches;
+    HleWallTreeColumn *wallTreeColumns;   /* the wall columns' cached trees (keyed by texture, object and model-space foot) */
+    int nwallTreeColumns, capwallTreeColumns;
     float sunDirection[3], sunColor[3];   /* the sun (the look's venue) */
     int frameNumber;        /* the dither's frame number (the look's) */
     /* the last prepare: per draw its plan + 1 (0 none), the plans, batches and instances */
