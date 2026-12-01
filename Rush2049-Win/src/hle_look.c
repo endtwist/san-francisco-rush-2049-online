@@ -952,7 +952,6 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     pass.prevVbo = prev ? L->prevVbo : 0;
     pass.prevVerts = prev;
     memcpy(r->forest.sunDirection, v.sun, sizeof v.sun); memcpy(r->forest.sunColor, v.sunColor, sizeof v.sunColor);
-    r->forest.frameNumber = L->frameNumber;
     int savedSamples = r->samples;
     r->samples = 1;
 

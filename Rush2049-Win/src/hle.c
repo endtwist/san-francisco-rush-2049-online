@@ -494,6 +494,7 @@ static void build_latched(HleView *h)
 void hle_update(HleView *h, int frame_no)
 {
     if (!h) return;
+    h->rhle.forest.frameNumber = frame_no;   /* the model trees' clock: every refresh, in a race or not (the attract demo draws without the look) */
     take_result(h);
     if (h->syncBuild) { build_latched(h); return; }
     if (h->building) return;
@@ -592,6 +593,9 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
     }
     hle_env_update(&h->rhle, f, verts, 1);   /* car reflections (high quality): one face of the environment per refresh */
     /* the look (high quality, in a race): the 3D view in its own passes, then the HUD; the FOV kick and shake need a wider clip */
+    GcbViewLook track;
+    gcb_view_look(&track);
+    set_track_paths(h, track.venue < 6);   /* the model trees keep off a race track's paths (venues 0-5; an arena keeps every tree), in a race or not */
     int lookOn = h->rhle.config.raceLayout && look_enabled();
     gcb_hle_set_view_margin(lookOn ? hle_look_view_margin() : 1);
     if (lookOn && !h->look && !h->lookFailed) { h->look = hle_look_new(&h->rhle); h->lookFailed = h->look == NULL; }
@@ -600,7 +604,6 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
         memset(&in, 0, sizeof in);
         GcbViewLook info;
         gcb_view_look(&info);
-        set_track_paths(h, info.venue < 6);   /* a race track's paths (venues 0-5); an arena keeps every tree */
         in.venue = info.venue; in.speed = info.speed; in.boosting = info.boost_pad != 0;
         uint64_t t = SDL_GetPerformanceCounter();
         in.refreshInterval = h->syncBuild || !h->lastRefreshTicks ? 1.0 / 60 : (double)(t - h->lastRefreshTicks) / (double)SDL_GetPerformanceFrequency();

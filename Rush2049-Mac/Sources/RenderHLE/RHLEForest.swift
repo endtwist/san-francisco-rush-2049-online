@@ -477,13 +477,14 @@ final class RHLEForest {
     private var cache: (frame: RHLEFrame, key: UInt64, result: RHLEForestFrame)?
     /// A wall column's model trees, kept in world space across frames: the game culls a strip on its own 4:3 view and swaps
     /// objects by distance, so a strip beside the view (still in the widescreen picture, its taller back rows above it) or one
-    /// the camera is passing stops being drawn while its trees are still in sight. They stay until the camera has been away
-    /// from them for `wallTreeLife` frames (3 s), or until another column stands where they do (the strip drawn again, or as another
-    /// object).
+    /// the camera is passing stops being drawn while its trees are still in sight. They are drawn whenever one of them is in a
+    /// view (each view's frustum, as every model tree is tested), however long ago the game drew their strip; they are dropped when
+    /// none of them has been in a view for `wallTreeLife` refreshes (3 s), when another column stands where they do (the strip drawn
+    /// again, or as another object), or when the track changes.
     struct WallTree { let model: RHLETreeModel; let instance: RHLETreeModelInstance; let height: Float; let finest: Int }
     /// A column's trees and ends (a, b: x, z) where they were planted, and that view's place in the game's world (`space`: the frame's
     /// positions move with the eye, so kept trees are moved by how far it has gone).
-    struct WallTreeColumn { var trees: [WallTree]; var seen: Int; let a: SIMD2<Float>, b: SIMD2<Float>; let space: RHLEFrameSpace }
+    struct WallTreeColumn { var trees: [WallTree]; var inView: Int; let a: SIMD2<Float>, b: SIMD2<Float>; let space: RHLEFrameSpace }
     private var wallTreeColumns: [UInt64: WallTreeColumn] = [:]
     static let wallTreeLife = 180
     /// A wall column's key in the cache: its texture, its object and its foot's corners in model space (half units: exact and
@@ -505,6 +506,7 @@ final class RHLEForest {
         let p = RHLETrackPaths(paths)
         if p.signature != trackPaths.signature {
             trackPaths = p; wallSides = [:]
+            wallTreeColumns = [:]   // another track: the kept trees stood on the last one
             if RHLEForest.debugModels {
                 FileHandle.standardError.write(Data("[trees] track paths: \(paths.map { $0.count }) points, \(p.segmentCount) segments\n".utf8))
             }
@@ -534,6 +536,9 @@ final class RHLEForest {
     /// the frames written).
     static let overlayDir = ProcessInfo.processInfo.environment["RUSH_TREE_OVERLAY"]
     static let overlayFrames = (Int(ProcessInfo.processInfo.environment["RUSH_TREE_OVERLAY_FROM"] ?? "") ?? 0)...(Int(ProcessInfo.processInfo.environment["RUSH_TREE_OVERLAY_TO"] ?? "") ?? Int.max)
+    /// RUSH_TREE_TRACK=1 (dev): each model tree offered (source, model, game-world foot, height, verdict) and each forest draw's view and
+    /// clip map, per prepare (tools that follow trees across frames: one that vanishes while its place is still in view).
+    static let trackTrees = ProcessInfo.processInfo.environment["RUSH_TREE_TRACK"] == "1"
     /// RUSH_TREE_FORCE=ID (dev): every mapped game tree drawn as that model (the trunk close-up sheet).
     static let forcedModel = ProcessInfo.processInfo.environment["RUSH_TREE_FORCE"]
     /// RUSH_TREE_DEBUG=1: the frame's cut-out textures outside the catalog (key, size, opaque share, mean opaque colour), to find
@@ -555,6 +560,9 @@ final class RHLEForest {
                                                        info.key, info.w, info.h, opaque, m.x, m.y, m.z).utf8))
         }
     }
+    /// How far past its widest vertex a tree's leaves reach into the view when the eye is beside them (their cards' size, the near
+    /// plane): the eye-inside dissolve starts there.
+    static let leafReach: Float = 1.1
     static let lodNear: Float = 0.11, lodFar: Float = 0.035, lodBand: Float = 1.3
 
     // MARK: species
@@ -692,6 +700,7 @@ final class RHLEForest {
             }
         }
         if let c = cache, c.frame === f, c.key == key { return c.result }
+        if RHLEForest.trackTrees { FileHandle.standardError.write(Data("[track] prepare \(frameNumber) filter \(filter == nil ? 0 : 1)\n".utf8)) }
         let t0 = CFAbsoluteTimeGetCurrent()
         let out = RHLEForestFrame()
         var debugCounts = (offered: 0, offScreen: 0, atEye: 0, onRoad: 0, backdrop: 0)
@@ -787,12 +796,13 @@ final class RHLEForest {
                         return simd_distance(s.0 + d * t, mid) < reach
                     }
                 }
-                wallTreeColumns = wallTreeColumns.filter { frameNumber - $0.value.seen <= RHLEForest.wallTreeLife || drawnColumns.contains($0.key) }
+                wallTreeColumns = wallTreeColumns.filter { frameNumber - $0.value.inView <= RHLEForest.wallTreeLife || drawnColumns.contains($0.key) }
                 // (a pass that draws only some of the frame's draws and none of its walls, e.g. the reflections', takes none)
-                var orphans = modelLibrary == nil || (filter != nil && wallQuadsOf.isEmpty) ? [] : wallTreeColumns.filter { !drawnColumns.contains($0.key) }.sorted { $0.key < $1.key }.map { $0.value }
+                let orphans = modelLibrary == nil || (filter != nil && wallQuadsOf.isEmpty) ? [] : wallTreeColumns.filter { !drawnColumns.contains($0.key) }.sorted { $0.key < $1.key }
+                var orphanViews = Set<Int>()   // the views whose first planned draw has offered the kept trees
                 if RHLEForest.debugModels {
                     FileHandle.standardError.write(Data(String(format: "[trees] cache frame %d columns %d drawn %d cached %d orphans %d (%d trees)\n", frameNumber, wallColumns.count,
-                        drawnColumns.count, wallTreeColumns.count, orphans.count, orphans.reduce(0) { $0 + $1.trees.count }).utf8))
+                        drawnColumns.count, wallTreeColumns.count, orphans.count, orphans.reduce(0) { $0 + $1.value.trees.count }).utf8))
                 }
                 for (i, kind) in candidates {
                     let d = f.draws[i]
@@ -822,6 +832,10 @@ final class RHLEForest {
                     let tris = stride(from: d.first, to: d.first + d.n - 2, by: 3).map { [vertex($0), vertex($0 + 1), vertex($0 + 2)] }
                     let inverse = f.calls[d.call].mv.inverse
                     let here = space(d.call)
+                    if RHLEForest.trackTrees, let h = here {
+                        let m = (0..<4).flatMap { c in (0..<4).map { r in M[c][r] } }.map { String($0) }.joined(separator: " ")
+                        FileHandle.standardError.write(Data(String(format: "[track] draw %d view %d eye %.2f %.2f %.2f xsign %.0f clip %@\n", i, f.viewEyes.count == 1 ? 0 : callViews[d.call], h.eye.x, h.eye.y, h.eye.z, h.xSign, m).utf8))
+                    }
                     let paths = RHLETrackPathsInView(paths: trackPaths, space: here)
                     let entry = Int64(f.objects.indices.contains(f.calls[d.call].objectIndex) ? Int(f.objects[f.calls[d.call].objectIndex].entry) : 0)
                     var list: [(RHLEForestSpecies, Int, Int, RHLETreeInstance)] = []   // species, variant, level, instance
@@ -856,6 +870,10 @@ final class RHLEForest {
                         debugCounts.offered += 1
                         var verdict = "drawn"
                         defer {
+                            if RHLEForest.trackTrees, let h = here {
+                                let g = h.game(SIMD3(t.base.x, t.base.y, t.base.z))
+                                FileHandle.standardError.write(Data(String(format: "[track] tree %@ %@ %.1f %.1f %.1f %.1f %@\n", source, m.id, g.x, g.y, g.z, height / RHLEFrameSpace.scale, verdict).utf8))
+                            }
                             if overlay {
                                 let path = paths.nearest(SIMD2(t.base.x, t.base.z), reach: 20000)?.distance ?? -1
                                 overlayLines.append(String(format: "tree draw %d source %@ model %@ base %.1f %.1f %.1f up %.1f %.1f %.1f path %.0f %@", i, source, m.id,
@@ -885,11 +903,13 @@ final class RHLEForest {
                                 t.foliage.x, t.foliage.y, t.foliage.z, path).utf8))
                         }
                         // a tree the camera passes through (the eye inside its crown or trunk: the game's card was beside the view or
-                        // off it) dissolves away over the last fifth of a crown radius; any tree the eye is not inside stays whole
-                        let crown = m.crownRadius * simd_length(SIMD3(t.axisX.x, t.axisX.y, t.axisX.z))
+                        // off it, e.g. the attract demo's low flyby) dissolves away from the reach of its outermost leaves (and the near
+                        // plane's) in to its crown radius; any tree the eye is not inside stays whole
+                        let scale = simd_length(SIMD3(t.axisX.x, t.axisX.y, t.axisX.z))
+                        let crown = m.crownRadius * scale, leafEdge = max(crown * 1.2, m.radius * scale * RHLEForest.leafReach)
                         let toEye = SIMD2(cam.eye.x - t.base.x, cam.eye.z - t.base.z)
                         let up = SIMD3(t.axisY.x, t.axisY.y, t.axisY.z), eyeHeight = simd_dot(cam.eye - SIMD3(t.base.x, t.base.y, t.base.z), up) / max(1e-3, simd_dot(up, up))
-                        let clearance = eyeHeight < -0.05 || eyeHeight > 1.05 ? Float(1) : (simd_length(toEye) - crown) / (crown * 0.2)
+                        let clearance = eyeHeight < -0.05 || eyeHeight > 1.05 ? Float(1) : (simd_length(toEye) - crown) / (leafEdge - crown)
                         if clearance <= 0 { debugCounts.atEye += 1; verdict = "ateye"; return .atEye }
                         // off the road (no foot within roadClearance of the track's paths), and not past backdropDistance (a
                         // backdrop strip's trees: nothing is drawn between the road and their feet, so they would stand on it)
@@ -1083,7 +1103,7 @@ final class RHLEForest {
                                 // strip: never a bare understory where the game shows a forest
                                 if kept == 0 || trees.count - kept + result.turnedAway > kept || result.isolated { fullColumns.append(q) }
                                 if let here = here {
-                                    wallTreeColumns[RHLEForest.wallColumnKey(q, texture: f.textures[ti].key, inverse: inverse, entry: entry)] = WallTreeColumn(trees: trees, seen: frameNumber,
+                                    wallTreeColumns[RHLEForest.wallColumnKey(q, texture: f.textures[ti].key, inverse: inverse, entry: entry)] = WallTreeColumn(trees: trees, inView: frameNumber,
                                         a: SIMD2(q.bottom[0].world.x, q.bottom[0].world.z), b: SIMD2(q.bottom[1].world.x, q.bottom[1].world.z), space: here)
                                 }
                             }
@@ -1113,18 +1133,23 @@ final class RHLEForest {
                         out.plans[i] = plan
                         }
                     }
-                    // the cached wall trees whose strip is not drawn this frame: with this draw's plan (the first that has one)
-                    // (moved by how far the eye has gone since they were planted: the frame's positions are the eye's)
-                    if out.plans[i] != nil && !orphans.isEmpty, let here = here {
-                        for c in orphans where !covered(c, in: here) {
+                    // the cached wall trees whose strip is not drawn this frame: with the plan of each view's first planned draw, every
+                    // tree tested against that view as any model tree is (moved by how far the eye has gone since they were planted:
+                    // the frame's positions are the eye's); a column with a tree in a view stays kept
+                    let view = f.viewEyes.count == 1 ? 0 : callViews[d.call]
+                    if out.plans[i] != nil && !orphans.isEmpty && !orphanViews.contains(view), let here = here {
+                        orphanViews.insert(view)
+                        for (key, c) in orphans where !covered(c, in: here) {
+                            var shown = false
                             for t in c.trees {
                                 var moved = t.instance
                                 let p = here.frame(c.space.game(SIMD3(moved.base.x, moved.base.y, moved.base.z)))
                                 moved.base = SIMD4(p, moved.base.w)
-                                addModel(t.model, moved, height: t.height, finest: t.finest, source: "orphan", planted: true)
+                                let verdict = addModel(t.model, moved, height: t.height, finest: t.finest, source: "orphan", planted: true)
+                                if verdict == .drawn || verdict == .dissolving { shown = true }
                             }
+                            if shown { wallTreeColumns[key]?.inView = frameNumber }
                         }
-                        orphans = []
                     }
                     // batches: by variant and level
                     list.sort { ($0.1, $0.2) < ($1.1, $1.2) }
@@ -1193,6 +1218,8 @@ final class RHLEForest {
             FileHandle.standardError.write(Data(String(format: "[trees] frame %d candidates %d plans %d models offered %d off-screen %d at the eye %d on the road %d past the backdrop distance %d drawn %d (eye %.0f from the path) drawn on the road %d\n",
                 frameNumber, candidates.count, out.plans.count, debugCounts.offered, debugCounts.offScreen, debugCounts.atEye, debugCounts.onRoad, debugCounts.backdrop,
                 modelInstances.count, eyePath, drawnOnRoad).utf8))
+            let eyes = (shownEyes ?? f.viewEyes).map { String(format: "%.1f,%.1f,%.1f", $0.x, $0.y, $0.z) }.joined(separator: " ")
+            FileHandle.standardError.write(Data(String(format: "[trees] camera %.1f %.1f %.1f (frame units) views %@\n", debugEye.x, debugEye.y, debugEye.z, eyes).utf8))
             for (i, _) in candidates where out.plans[i] == nil {
                 let d = f.draws[i]
                 FileHandle.standardError.write(Data(String(format: "[trees] unplanned draw %d call %d key %016llX n %d (no projection fit)\n", i, d.call, f.textures[d.tex[0]].key, d.n).utf8))
