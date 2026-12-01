@@ -246,7 +246,7 @@ def cmd_match(args):
                 continue
             if geo.get(k) and accepted_geometry(geo[k]) and texels(geo[k]) > n64_texels(venue, k):
                 continue
-            t = matcher.Target(k, load_rgba(os.path.join(N64_TEXTURES, k + '.png')))
+            t = matcher.Target(k, load_rgba(n64_png(k)))
             if not t.flat:
                 todo[k] = t
         first, _ = venue_sets(venue, index)
@@ -279,10 +279,10 @@ def match_geometry(args, venue, dc_index):
                                            n64_size, worlds)
     for k in sorted(found):
         c = found[k]
-        if c is None or not os.path.exists(os.path.join(N64_TEXTURES, k + '.png')):
+        if c is None or not os.path.exists(n64_png(k)):
             found[k] = None
             continue
-        n64 = load_rgba(os.path.join(N64_TEXTURES, k + '.png'))
+        n64 = load_rgba(n64_png(k))
         src = load_rgba(os.path.join(args.work, 'sources', c['source']))
         geometry.refine(c, n64, src, c['offsets_voted'])
         if c['mae'] > ACCEPT_MAE:
@@ -296,7 +296,7 @@ def match_geometry(args, venue, dc_index):
 
 def n64_size(key, cache={}):
     if key not in cache:
-        with Image.open(os.path.join(N64_TEXTURES, key + '.png')) as im:
+        with Image.open(n64_png(key)) as im:
             cache[key] = im.size
     return cache[key]
 
