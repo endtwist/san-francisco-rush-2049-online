@@ -283,3 +283,31 @@ describe('star with the lobby as the host arbiter (the browser setup)', () => {
     expect(desyncs(sim)).toEqual([]);
   });
 });
+
+describe('a host change at the race start (the browser run where the old host froze at tick 33)', () => {
+  // 2 humans and 14 drones, the browser's timeouts: seat 1 hears nothing from the host for the race's first 1.6 s, reports it,
+  // and the lobby gives it the term while it holds no canonical tick; the old host meanwhile finalised a few hundred ticks of its
+  // own. On the relink the old host drops them all (they are not the new host's), while its INPUTs from before the drop, still
+  // in flight, ack ticks it no longer holds.
+  const kinds = Array.from({ length: 16 }, (_, s) => (s < 2 ? 'human' : 'ai'));
+  it.each(Array.from({ length: 24 }, (_, i) => i * 97 + 5))('seed %i: the old host catches up on the new host\'s timeline and races on', (seed) => {
+    const sim = new MatchSim({
+      seats: 16,
+      seed,
+      seatKinds: kinds,
+      lobby: {},
+      config: { hostTimeoutMs: 1200, gatherTimeoutMs: 1500, relinkGraceMs: 10000 },
+      net: { jitter: 0.6 },
+    });
+    sim.at(sim.tickTime(0), () => sim.partition(1, true));
+    sim.at(sim.tickTime(0) + 1600, () => sim.partition(1, false));
+    sim.run(sim.tickTime(1500) + 600);
+    const { live, common, digests } = agreeOnTimeline(sim);
+    expect(live.length).toBe(2);
+    expect(sim.lobby!.term.hostSeat).toBe(1);
+    expect(digests.size).toBe(1);
+    // no page stays behind: both hold the timeline up to the end of the run
+    expect(common).toBeGreaterThan(1500 - 60);
+    expect(sim.peers[0].session.stats.truncatedTicks).toBeGreaterThan(0);
+  });
+});
