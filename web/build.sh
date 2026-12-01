@@ -56,7 +56,7 @@ LINK_COMMON="$LINK_COMMON -sMAXIMUM_MEMORY=1GB -sMALLOC=none ${WEB_LINK_OPT:--O3
 # Sized from measured peaks (web/README.md "Memory"): the sim zone's top reached 40 MB in a race, the view zone's 14 MB; the sim zone
 # may reach 256 MB (address space, used only as it grows), the view zone has 64 MB, all in memory from the start.
 PROGRAM_HEAP="$GC/native/program_heap.c"
-PROGRAM_HEAP_FLAGS="-DPROGRAM_HEAP_OVERRIDE=1 -DPROGRAM_SIM_ZONE_BYTES=((size_t)256<<20) -DPROGRAM_VIEW_ZONE_BYTES=((size_t)64<<20)"
+PROGRAM_HEAP_FLAGS="-DPROGRAM_HEAP_OVERRIDE=1 -DPROGRAM_SIM_ZONE_BYTES=((size_t)256<<20) -DPROGRAM_VIEW_ZONE_BYTES=((size_t)128<<20)"
 # no host object below 64 KB of the linear memory: the game tells a small index from a pointer by that (game/native/index_union.h
 # INDEX_WORDS), as on a 64-bit host where every object lies above 4 GB; the data, the stack and the heap all start above it
 LINK_COMMON="$LINK_COMMON -sGLOBAL_BASE=65536"
