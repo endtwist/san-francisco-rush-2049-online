@@ -21,17 +21,27 @@ export function packFiles(dir) {
 
 export async function storePack(page, url, files) {
   await page.goto(url + (url.includes('?') ? '&' : '?') + 'RUSH_PACK=0');
-  await page.evaluate((entries) => new Promise((resolve, reject) => {
-    const req = indexedDB.open('rush2049-texture-pack', 2);
-    req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('files')) req.result.createObjectStore('files'); };
-    req.onsuccess = () => {
-      const tx = req.result.transaction('files', 'readwrite');
-      const store = tx.objectStore('files');
-      store.clear();
-      for (const [name, b64] of entries) store.put(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer, name);
-      tx.oncomplete = () => { req.result.close(); resolve(); };
-      tx.onerror = () => reject(tx.error);
-    };
-    req.onerror = () => reject(req.error);
-  }), files);
+  // in batches of about 8 MB of base64 (one evaluate with a whole pack, ~120 MB with models/trees, takes the page down)
+  const batches = [[]];
+  let size = 0;
+  for (const entry of files) {
+    if (size > 8e6) { batches.push([]); size = 0; }
+    batches[batches.length - 1].push(entry);
+    size += entry[1].length;
+  }
+  for (const [index, entries] of batches.entries()) {
+    await page.evaluate(({ entries, clear }) => new Promise((resolve, reject) => {
+      const req = indexedDB.open('rush2049-texture-pack', 2);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('files')) req.result.createObjectStore('files'); };
+      req.onsuccess = () => {
+        const tx = req.result.transaction('files', 'readwrite');
+        const store = tx.objectStore('files');
+        if (clear) store.clear();
+        for (const [name, b64] of entries) store.put(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer, name);
+        tx.oncomplete = () => { req.result.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+      req.onerror = () => reject(req.error);
+    }), { entries, clear: index === 0 });
+  }
 }
