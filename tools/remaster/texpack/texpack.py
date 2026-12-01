@@ -184,7 +184,7 @@ def more_colour_depth(work, key, c):
     """Whether a same-resolution colour match is used for its colour depth (DEPTH_*)."""
     if c['kind'] == 'structure' or c['cc'] < DEPTH_CC or c['mae'] > DEPTH_MAE:
         return False
-    n = colour_count(load_rgba(os.path.join(N64_TEXTURES, key + '.png')))
+    n = colour_count(load_rgba(n64_png(key)))
     return n <= DEPTH_MAX_N64_COLOURS and colour_count(replacement_image(work, key, c)) >= DEPTH_RATIO * n
 
 
@@ -814,8 +814,7 @@ def cmd_area(args):
             sum(status[k].startswith('replaced') for k, _, _ in rows), len(rows)))
         detail += ['', '## %s' % venue, '', '| # | key | size | visible | drawn | status |', '|---|---|---|---|---|---|']
         for i, (k, v, d) in enumerate(rows[:args.top]):
-            size = 'x'.join(map(str, Image.open(os.path.join(N64_TEXTURES, k + '.png')).size)) \
-                if os.path.exists(os.path.join(N64_TEXTURES, k + '.png')) else '-'
+            size = 'x'.join(map(str, Image.open(n64_png(k)).size)) if os.path.exists(n64_png(k)) else '-'
             detail.append('| %d | %s | %s | %.1f%% | %.1f%% | %s |' % (i + 1, k, size, 100.0 * v / total, 100.0 * d / total, status[k]))
     out = os.path.join(args.work, args.report)
     open(out, 'w').write('\n'.join(lines + detail) + '\n')
