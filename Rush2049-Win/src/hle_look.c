@@ -951,6 +951,8 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     pass.lightGain = v.lightGain;
     pass.prevVbo = prev ? L->prevVbo : 0;
     pass.prevVerts = prev;
+    memcpy(r->forest.sunDirection, v.sun, sizeof v.sun); memcpy(r->forest.sunColor, v.sunColor, sizeof v.sunColor);
+    r->forest.frameNumber = L->frameNumber;
     int savedSamples = r->samples;
     r->samples = 1;
 
@@ -971,7 +973,13 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
         memcpy(sp.light, lightVP, sizeof lightVP);
         unsigned char *casters = malloc((size_t)f->ndraws);
         if (casters) {
-            for (int i = 0; i < f->ndraws; i++) { int c = f->draws[i].call; casters[i] = L->scene[i] && c >= 0 && c < f->ncalls && L->carCall[c]; }
+            /* the cars, and the volumetric trees (hle_forest.c) when they are drawn */
+            int trees = r->config.highQuality && r->config.trees3D;
+            for (int i = 0; i < f->ndraws; i++) {
+                int c = f->draws[i].call;
+                casters[i] = L->scene[i] && ((c >= 0 && c < f->ncalls && L->carCall[c]) ||
+                                             (trees && hle_forest_kind(f, &f->draws[i], NULL) != HLE_FOREST_NONE));
+            }
             sp.filter = casters;
             r->pass = sp;
             hle_renderer_encode(r, f, SHADOW_SIZE, SHADOW_SIZE, verts);

@@ -1,0 +1,1199 @@
+/* Rush2049-Win/src/hle_forest.c — volumetric trees and forest walls for the GL / WebGL 2 renderer (high quality, view only;
+ * port of Rush2049-Mac/Sources/RenderHLE/RHLEForest.swift, whose header explains it, and RHLEForestShaders.swift, whose GLSL
+ * twin is in hle_shaders.c).
+ *
+ * The game's crossed-card trees and forest-wall strips (tracks 1-6) are recognised by their tile-0 texture key. With high quality
+ * (HleConfig.trees3D) each tree is drawn as the game's own picture made solid at the same place, height and width: a surface of
+ * revolution through the texture's rows (from the pack's larger art when there is one), the picture projected along the view and
+ * alpha-cut, inner shells slid for parallax round an opaque core. A species' meshes (4 variants x 3 levels of detail, 14 floats
+ * a vertex) are built once from its texture's alpha; a frame fills an instance buffer (7 vec4 a tree, drawn instanced with
+ * per-instance attributes). Each wall is its strip plus 3 layers of itself behind it (shifted, taller, darker, open ends stepping
+ * in), vertex records appended after the frame's. The generator and the meshes are the Swift's to the bit where the float maths
+ * allows (same operations in the same order, no contraction), so the trees stand in the same places with the same shapes on Metal
+ * and GL.
+ *
+ * hle_render.c calls hle_forest_prepare once per encode (with the pass's draw filter), draws a tree draw with hle_forest_draw
+ * instead of the game's cards and a wall draw with its layers after it; hle_look.c adds the forest draws to the shadow pass and
+ * sets the sun. */
+#include "hle_internal.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#pragma STDC FP_CONTRACT OFF   /* the Swift does not fuse a * b + c: neither may this file (the same meshes, the same trees) */
+
+#define FOREST_PI 0x1.921fb4p+1f   /* Swift's Float.pi: pi rounded toward zero (3.1415925), not to nearest */
+
+/* ---- the catalogue (RHLEForestCatalog) ---- */
+
+typedef struct { uint64_t key; int shape; } ForestKey;
+/* crossed-card tree textures (tile-0 key) and their shape */
+static const ForestKey TREE_KEYS[] = {
+    { 0xDF104537324CEF21ull, HLE_TREE_PINE }, { 0x72D269A74C4B9EEBull, HLE_TREE_PINE }, { 0xA800C505A3A256D7ull, HLE_TREE_PINE },
+    { 0x8B44DF6C1EE7798Dull, HLE_TREE_PINE }, { 0xDC68FEB75B32EAE2ull, HLE_TREE_PINE }, { 0x910605771435C1BAull, HLE_TREE_PINE },
+    { 0x507FA5BC03278EA3ull, HLE_TREE_LEAFY }, { 0x173F77FCFE18CB4Eull, HLE_TREE_LEAFY }, { 0x6BD125F20FA15D86ull, HLE_TREE_LEAFY },
+    { 0x04C48B7E06843C40ull, HLE_TREE_LEAFY }, { 0x934F6F1C0AC1E1ABull, HLE_TREE_LEAFY }, { 0xA16C85AF7ED681EAull, HLE_TREE_LEAFY },
+    { 0x403F415644727DD5ull, HLE_TREE_LEAFY }, { 0x737C77ABE8C6D1A4ull, HLE_TREE_LEAFY }, { 0xB5253340A1D833B3ull, HLE_TREE_LEAFY },
+    { 0x97253C1C14F9CA21ull, HLE_TREE_LEAFY }, { 0x0389603161FC28EBull, HLE_TREE_LEAFY }, { 0x751E15ADFD210AE3ull, HLE_TREE_LEAFY },
+    { 0x3B6DA6709950890Dull, HLE_TREE_LEAFY }, { 0x74F74F02E76E112Bull, HLE_TREE_LEAFY },
+};
+/* forest-wall strip textures and the shape of the trees grown along them */
+static const ForestKey WALL_KEYS[] = {
+    { 0x18BA175BA2D14107ull, HLE_TREE_PINE },    /* tracks 1, 2, 4, 6 */
+    { 0x4264D711BA707EF1ull, HLE_TREE_PINE },    /* track 2 */
+    { 0xA5E1CFEBE70D763Dull, HLE_TREE_PINE },    /* track 3 (a wall's end piece) */
+    { 0x958D91694FFC4166ull, HLE_TREE_PINE },    /* track 3 */
+    { 0x38F27B8E8A824DEAull, HLE_TREE_LEAFY },   /* track 2 */
+};
+
+int hle_forest_kind(const HleFrame *f, const HleDraw *d, int *shape)
+{
+    if (d->kind != 0 || d->n < 3 || d->tex[0] < 0 || d->tex[0] >= f->ntex) return HLE_FOREST_NONE;
+    uint64_t key = f->tex[d->tex[0]].key;
+    for (size_t k = 0; k < sizeof TREE_KEYS / sizeof TREE_KEYS[0]; k++)
+        if (TREE_KEYS[k].key == key) { if (shape) *shape = TREE_KEYS[k].shape; return HLE_FOREST_TREE; }
+    for (size_t k = 0; k < sizeof WALL_KEYS / sizeof WALL_KEYS[0]; k++)
+        if (WALL_KEYS[k].key == key) { if (shape) *shape = WALL_KEYS[k].shape; return HLE_FOREST_WALL; }
+    return HLE_FOREST_NONE;
+}
+
+/* ---- the generator (RHLEForestRandom): SplitMix64, and an FNV-style hash of a few integers ---- */
+
+void hle_forest_random_init(HleForestRandom *r, uint64_t seed) { r->state = seed + 0x9E3779B97F4A7C15ull; }
+uint64_t hle_forest_random_next(HleForestRandom *r)
+{
+    r->state += 0x9E3779B97F4A7C15ull;
+    uint64_t z = r->state;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+/* 0 ..< 1 */
+float hle_forest_random_unit(HleForestRandom *r) { return (float)(hle_forest_random_next(r) >> 40) / (float)(1 << 24); }
+float hle_forest_random_range(HleForestRandom *r, float a, float b) { return a + (b - a) * hle_forest_random_unit(r); }
+uint64_t hle_forest_hash(const int64_t *values, int n)
+{
+    uint64_t h = 0xCBF29CE484222325ull;
+    for (int k = 0; k < n; k++) { h = (h ^ (uint64_t)values[k]) * 0x100000001B3ull; h ^= h >> 29; }
+    return h;
+}
+
+static HleForestRandom random_from(uint64_t seed) { HleForestRandom r; hle_forest_random_init(&r, seed); return r; }
+#define UNIT(r) hle_forest_random_unit(r)
+#define RANGE(r, a, b) hle_forest_random_range(r, a, b)
+
+/* ---- small vectors (the Swift's SIMD3 / SIMD2 operations, in its order) ---- */
+
+typedef struct { float x, y, z; } V3;
+typedef struct { float x, y; } V2;
+static V3 v3(float x, float y, float z) { V3 v = { x, y, z }; return v; }
+static V2 v2(float x, float y) { V2 v = { x, y }; return v; }
+static V3 add3(V3 a, V3 b) { return v3(a.x + b.x, a.y + b.y, a.z + b.z); }
+static V3 sub3(V3 a, V3 b) { return v3(a.x - b.x, a.y - b.y, a.z - b.z); }
+static V3 mul3(V3 a, float k) { return v3(a.x * k, a.y * k, a.z * k); }
+static V3 div3(V3 a, float k) { return v3(a.x / k, a.y / k, a.z / k); }
+static V3 neg3(V3 a) { return v3(-a.x, -a.y, -a.z); }
+static float dot3(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static float length3(V3 a) { return sqrtf(dot3(a, a)); }
+static float distance3(V3 a, V3 b) { return length3(sub3(a, b)); }
+static V3 normalize3(V3 a) { return mul3(a, 1.0f / length3(a)); }
+static float length2(float x, float y) { return sqrtf(x * x + y * y); }
+static float minf(float a, float b) { return b < a ? b : a; }   /* Swift min / max */
+static float maxf(float a, float b) { return b > a ? b : a; }
+
+/* ---- a tree texture's silhouette (RHLETreeSilhouette) ---- */
+
+int hle_tree_silhouette_from_rgba(HleTreeSilhouette *s, const uint8_t *rgba, size_t bytes, int w, int h, float scale)
+{
+    memset(s, 0, sizeof *s);
+    if (w <= 0 || h <= 0 || !(scale > 0)) return 0;
+    s->width = w; s->height = h; s->scale = scale;
+    int *minX = malloc(sizeof(int) * (size_t)h), *maxX = malloc(sizeof(int) * (size_t)h), *count = calloc((size_t)h, sizeof(int));
+    float *r = calloc((size_t)h, sizeof(float));
+    s->radius = calloc((size_t)h, sizeof(float));
+    s->rowMin = calloc((size_t)h, sizeof(float)); s->rowMax = calloc((size_t)h, sizeof(float));
+    int ok = minX && maxX && count && r && s->radius && s->rowMin && s->rowMax;
+    if (ok) {
+        for (int y = 0; y < h; y++) { minX[y] = 0x7FFFFFFF; maxX[y] = -1; }
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                size_t a = ((size_t)y * (size_t)w + (size_t)x) * 4 + 3;
+                if (a < bytes && rgba[a] > 127) {
+                    if (x < minX[y]) minX[y] = x;
+                    if (x > maxX[y]) maxX[y] = x;
+                    count[y]++;
+                }
+            }
+        int widest = 0;
+        for (int y = 0; y < h; y++) if (count[y] > widest) widest = count[y];
+        /* the canopy: the rows with at least a quarter of the widest row's texels (the trunk rows are narrower) */
+        int bottom = h, top = 0;
+        for (int y = 0; y < h; y++)
+            if (widest > 0 && count[y] * 4 >= widest) { if (y < bottom) bottom = y; if (y > top) top = y; }
+        if (bottom > top) { bottom = 0; top = h - 1; }
+        /* the trunk: the opaque texels' mean column below the canopy (else the canopy's middle) */
+        int trunkSum = 0, trunkCount = 0, trunkRows = 0, trunkWidth = 0;
+        for (int y = 0; y < bottom; y++)
+            if (maxX[y] >= 0) { trunkSum += minX[y] + maxX[y] + 1; trunkCount += 2; trunkRows++; trunkWidth += maxX[y] - minX[y] + 1; }
+        float mid = (float)w / 2;
+        int middle = (bottom + top) / 2;
+        if (maxX[middle] >= 0) mid = (float)(minX[middle] + maxX[middle] + 1) / 2;
+        float trunkS = trunkCount > 0 ? (float)trunkSum / (float)trunkCount : mid;
+        float trunkRadius = trunkRows > 0 ? maxf(1, minf(4, (float)trunkWidth / (float)trunkRows / 2)) : 1.5f;
+        for (int y = 0; y < h; y++) if (maxX[y] >= 0 && y >= bottom) r[y] = (float)(maxX[y] - minX[y] + 1) / 2;
+        /* smoothed over 3 rows (the texture's ragged rows are the shells' business) */
+        for (int y = 0; y < h; y++) {
+            float sum = 0;
+            int n = 0;
+            for (int k = y - 1; k <= y + 1; k++) if (k >= 0 && k < h && r[k] > 0) { sum += r[k]; n++; }
+            s->radius[y] = n == 0 ? 0 : sum / (float)n;
+        }
+        /* a row's span: its opaque texels' extent, narrowed to their count about its middle where they are scattered (a few
+         * branch tips in a trunk row would make a wide skirt); -1 an empty row */
+        for (int y = 0; y < h; y++) {
+            if (maxX[y] < 0) { s->rowMin[y] = -1; s->rowMax[y] = -1; continue; }
+            float rowMid = (float)(minX[y] + maxX[y] + 1) / 2, half = minf((float)(maxX[y] - minX[y] + 1), (float)count[y] * 1.15f) / 2;
+            s->rowMin[y] = rowMid - half;
+            s->rowMax[y] = rowMid + half;
+        }
+        /* a replacement image `scale` times the game texture's size: its rows stay its rows, every width and height in game texels */
+        s->trunkS = trunkS / scale; s->trunkRadius = trunkRadius / scale;
+        s->canopyBottom = (float)bottom / scale; s->canopyTop = (float)(top + 1) / scale;
+        if (scale != 1)
+            for (int y = 0; y < h; y++) {
+                s->radius[y] /= scale;
+                if (!(s->rowMin[y] < 0)) s->rowMin[y] /= scale;
+                if (!(s->rowMax[y] < 0)) s->rowMax[y] /= scale;
+            }
+    }
+    free(minX); free(maxX); free(count); free(r);
+    if (!ok) hle_tree_silhouette_free(s);
+    return ok;
+}
+
+void hle_tree_silhouette_free(HleTreeSilhouette *s)
+{
+    free(s->radius); free(s->rowMin); free(s->rowMax);
+    s->radius = s->rowMin = s->rowMax = NULL;
+}
+
+static float silhouette_max_radius(const HleTreeSilhouette *s)
+{
+    if (s->height <= 0) return 1;
+    float m = s->radius[0];
+    for (int y = 1; y < s->height; y++) m = maxf(m, s->radius[y]);
+    return m;
+}
+/* the game texel height of row r's middle */
+static float row_t(const HleTreeSilhouette *s, int r) { return ((float)r + 0.5f) / s->scale; }
+
+/* ---- a species' meshes (RHLETreeMeshBuilder.buildRevolved) ---- */
+
+/* vertex kinds (hle_shaders.c): a revolved shell of a game tree's texture, its opaque core (RHLETreeMeshVertex) */
+enum { KIND_REVOLVED_SHELL = 6, KIND_REVOLVED_CORE = 7 };
+
+typedef struct { V3 pos, normal; V2 texel, card; float ao, kind, seed, size; } MeshVertex;
+
+typedef struct {
+    int shape;
+    const HleTreeSilhouette *silhouette;
+    HleTreeMeshes *out;
+    int counting;           /* 1: count the floats only (the first pass: the array is then allocated once, at its size) */
+    int failed;
+} MeshBuilder;
+
+static float canopy_centre(const MeshBuilder *b) { return (b->silhouette->canopyBottom + b->silhouette->canopyTop) / 2; }
+static V2 canopy_radii(const MeshBuilder *b)
+{
+    return v2(maxf(1, silhouette_max_radius(b->silhouette)), maxf(1, (b->silhouette->canopyTop - b->silhouette->canopyBottom) / 2));
+}
+/* the canopy ellipsoid's outward normal at p (shading uses the volume) */
+static V3 volume_normal(const MeshBuilder *b, V3 p)
+{
+    V2 r = canopy_radii(b);
+    V3 q = v3(p.x / (r.x * r.x), (p.y - canopy_centre(b)) / (r.y * r.y), p.z / (r.x * r.x));
+    return length3(q) > 1e-6f ? normalize3(q) : v3(0, 1, 0);
+}
+
+static void emit(MeshBuilder *b, const MeshVertex *v)
+{
+    HleTreeMeshes *m = b->out;
+    if (b->failed) return;
+    if (b->counting) { m->nfloats += HLE_TREE_VERTEX_FLOATS; return; }
+    if (m->nfloats + HLE_TREE_VERTEX_FLOATS > m->cap) { b->failed = 1; return; }
+    float *o = m->floats + m->nfloats;
+    o[0] = v->pos.x; o[1] = v->pos.y; o[2] = v->pos.z; o[3] = v->normal.x; o[4] = v->normal.y; o[5] = v->normal.z;
+    o[6] = v->texel.x; o[7] = v->texel.y; o[8] = v->card.x; o[9] = v->card.y; o[10] = v->ao; o[11] = v->kind; o[12] = v->seed;
+    o[13] = v->size;
+    m->nfloats += HLE_TREE_VERTEX_FLOATS;
+}
+static void quad(MeshBuilder *b, MeshVertex a, MeshVertex bb, MeshVertex c, MeshVertex d)
+{
+    emit(b, &a); emit(b, &bb); emit(b, &c); emit(b, &a); emit(b, &c); emit(b, &d);
+}
+
+/* the mean of value(row) over the opaque rows within `radius` of r (0 none) */
+typedef float (*RowValue)(const HleTreeSilhouette *s, int row, float about);
+static float smoothed(const HleTreeSilhouette *s, int r, int radius, RowValue value, float about)
+{
+    float sum = 0;
+    int n = 0;
+    for (int k = r - radius; k <= r + radius; k++)
+        if (k >= 0 && k < s->height && s->rowMax[k] > 0) { sum += value(s, k, about); n++; }
+    return n == 0 ? 0 : sum / (float)n;
+}
+static float row_middle(const HleTreeSilhouette *s, int k, float about) { (void)about; return (s->rowMin[k] + s->rowMax[k]) / 2; }
+static float row_reach(const HleTreeSilhouette *s, int k, float middle) { return maxf(middle - s->rowMin[k], s->rowMax[k] - middle); }
+/* each row's span: its middle smoothed over a few rows (a leaning canopy leans, but the picture does not zigzag row by row), its
+ * half width over 3, covering the row's texels about the middle */
+static float revolved_middle(const HleTreeSilhouette *s, int r)
+{
+    int window = (int)(3 * s->scale);
+    return smoothed(s, r, window > 2 ? window : 2, row_middle, 0);
+}
+static float revolved_half_width(const HleTreeSilhouette *s, int r) { return smoothed(s, r, 1, row_reach, revolved_middle(s, r)); }
+
+typedef struct { V3 p, n; int row; } RingPoint;
+typedef struct { float scale, ao, kind; } Shell;
+
+/* The game's tree texture as a solid: a surface of revolution round the trunk whose radius at each texture row reaches that row's
+ * farthest opaque texel. Its texels are the card's picture projected flat along the view (the vertex shader takes s from the
+ * vertex's place across the view, t from its height), alpha-cut with the texture's own alpha, so from any side the tree shows the
+ * game's picture and exactly its jagged outline, on a solid body lit round its volume. Smaller, darker shells inside, their texels
+ * slid a little, show depth through the gaps, round an opaque core. */
+static void build_revolved(MeshBuilder *b, int level, HleForestRandom *rng)
+{
+    const HleTreeSilhouette *s = b->silhouette;
+    static const int SEGMENTS[3] = { 32, 20, 12 }, ROW_STEP[3] = { 1, 2, 4 };
+    int segments = SEGMENTS[level], rowStep = (int)((float)ROW_STEP[level] * s->scale);
+    if (rowStep < 1) rowStep = 1;
+    /* shells: the hull, inner ones turned and shifted so the gaps show other texels (parallax), and an opaque dark core so the sky
+     * never shows through the middle */
+    static const Shell SHELLS[3][4] = {
+        { { 1, 0.05f, KIND_REVOLVED_SHELL }, { 0.8f, 0.25f, KIND_REVOLVED_SHELL }, { 0.6f, 0.45f, KIND_REVOLVED_SHELL }, { 0.45f, 0.6f, KIND_REVOLVED_CORE } },
+        { { 1, 0.05f, KIND_REVOLVED_SHELL }, { 0.72f, 0.3f, KIND_REVOLVED_SHELL }, { 0.45f, 0.6f, KIND_REVOLVED_CORE } },
+        { { 1, 0.1f, KIND_REVOLVED_SHELL }, { 0.5f, 0.6f, KIND_REVOLVED_CORE } },
+    };
+    static const int SHELL_COUNT[3] = { 4, 3, 2 };
+    /* rings at the row centres, every rowStep rows, over the rows that have opaque texels (and the last of those) */
+    int *rows = malloc(sizeof(int) * (size_t)(s->height + 1)), *shellRows = malloc(sizeof(int) * (size_t)(s->height + 1));
+    RingPoint *rings = NULL;
+    if (!rows || !shellRows) { b->failed = 1; free(rows); free(shellRows); return; }
+    int nrows = 0, last = -1;
+    for (int y = 0; y < s->height; y += rowStep) if (s->rowMax[y] > 0) rows[nrows++] = y;
+    for (int y = 0; y < s->height; y++) if (s->rowMax[y] > 0) last = y;
+    if (last >= 0 && (nrows == 0 || rows[nrows - 1] != last)) rows[nrows++] = last;
+    if (nrows < 2) { free(rows); free(shellRows); return; }
+    rings = malloc(sizeof *rings * (size_t)nrows * (size_t)(segments + 1));
+    if (!rings) { b->failed = 1; free(rows); free(shellRows); return; }
+    float maxRadius = silhouette_max_radius(s);
+    for (int shellIndex = 0; shellIndex < SHELL_COUNT[level]; shellIndex++) {
+        const Shell *shell = &SHELLS[level][shellIndex];
+        float turn = RANGE(rng, 0, 1);
+        float shift = shellIndex == 0 ? 0 : RANGE(rng, -0.25f, 0.25f) * maxRadius;   /* the inner shells' texels slide a little */
+        /* the inner shells and the core fill the canopy only (the trunk below it is the hull's alone: one trunk) */
+        int core = shell->kind == KIND_REVOLVED_CORE;
+        int lowest = (int)(s->canopyBottom * s->scale) + (core ? (int)(2 * s->scale) : 0);
+        int highest = (int)(s->canopyTop * s->scale) - (core ? (int)(3 * s->scale) : 0);
+        if (b->shape == HLE_TREE_LEAFY && core) continue;   /* a leafy tree keeps its texture's holes: no opaque core (its gaps show through) */
+        int nshell = 0;
+        for (int k = 0; k < nrows; k++) if (shellIndex == 0 || (rows[k] >= lowest && rows[k] < highest)) shellRows[nshell++] = rows[k];
+        if (nshell < 2) continue;
+        for (int ri = 0; ri < nshell; ri++) {
+            int r = shellRows[ri], rPrev = shellRows[ri > 0 ? ri - 1 : 0], rNext = shellRows[ri + 1 < nshell ? ri + 1 : nshell - 1];
+            /* below the canopy only the trunk (its few branch-tip texels are no part of the hull) */
+            float radius = ((float)r < s->canopyBottom * s->scale ? minf(revolved_half_width(s, r), s->trunkRadius) : revolved_half_width(s, r))
+                           * shell->scale;
+            float slope = (revolved_half_width(s, rNext) - revolved_half_width(s, rPrev)) * shell->scale / maxf(1e-3f, row_t(s, rNext) - row_t(s, rPrev));
+            V3 centre = v3(revolved_middle(s, r) - s->trunkS, row_t(s, r), 0);
+            for (int j = 0; j <= segments; j++) {
+                float a = ((float)j / (float)segments + turn) * 2 * FOREST_PI;
+                V3 dir = v3(cosf(a), 0, sinf(a));
+                RingPoint *q = &rings[ri * (segments + 1) + j];
+                q->p = add3(mul3(dir, radius), centre);
+                q->n = normalize3(sub3(dir, v3(0, slope, 0)));
+                q->row = r;
+            }
+        }
+        for (int ri = 0; ri + 1 < nshell; ri++) {
+            /* a see-through shell leaves a sudden step in width open (a trunk row under the canopy: no flat skirt of bark) */
+            float w0 = revolved_half_width(s, shellRows[ri]), w1 = revolved_half_width(s, shellRows[ri + 1]);
+            if (!core && maxf(w0, w1) > 2.5f * maxf(1, minf(w0, w1))) continue;
+            for (int j = 0; j < segments; j++) {
+                /* the texel is chosen in the vertex shader: the trunk's column (card.x) plus the vertex's place across the view,
+                 * plus the shell's slide (card.y) */
+                const RingPoint *corner[4] = { &rings[ri * (segments + 1) + j], &rings[ri * (segments + 1) + j + 1],
+                                               &rings[(ri + 1) * (segments + 1) + j + 1], &rings[(ri + 1) * (segments + 1) + j] };
+                MeshVertex v[4];
+                for (int c = 0; c < 4; c++) {
+                    MeshVertex mv = { corner[c]->p, normalize3(add3(mul3(corner[c]->n, 0.3f), mul3(volume_normal(b, corner[c]->p), 0.7f))),
+                                      v2(0, row_t(s, corner[c]->row)), v2(s->trunkS, shift), shell->ao, shell->kind, 0, 0 };
+                    v[c] = mv;
+                }
+                quad(b, v[0], v[1], v[2], v[3]);
+            }
+        }
+    }
+    free(rows); free(shellRows); free(rings);
+}
+
+int hle_tree_meshes_build(HleTreeMeshes *m, int shape, const HleTreeSilhouette *s, uint64_t seed)
+{
+    memset(m, 0, sizeof *m);
+    MeshBuilder b = { shape, s, m, 1, 0 };
+    /* twice: counting, then into an array of that size (a 128 px replacement's meshes are megabytes: no growing copies) */
+    for (int pass = 0; pass < 2 && !b.failed; pass++) {
+        if (pass == 1) {
+            m->cap = m->nfloats;
+            m->floats = malloc(sizeof(float) * (size_t)(m->cap > 0 ? m->cap : 1));
+            m->nfloats = 0;
+            b.counting = 0;
+            if (!m->floats) { b.failed = 1; break; }
+        }
+        for (int v = 0; v < HLE_TREE_VARIANTS; v++)
+            for (int l = 0; l < HLE_TREE_LEVELS; l++) {
+                int first = m->nfloats / HLE_TREE_VERTEX_FLOATS;
+                HleForestRandom rng = random_from(seed + (uint64_t)v * 0x51ED2701ull);
+                build_revolved(&b, l, &rng);
+                m->first[v][l] = first;
+                m->count[v][l] = m->nfloats / HLE_TREE_VERTEX_FLOATS - first;
+            }
+    }
+    V2 radii = canopy_radii(&b);
+    m->canopy[0] = canopy_centre(&b); m->canopy[1] = radii.y; m->canopy[2] = radii.x; m->canopy[3] = s->canopyTop;
+    if (b.failed) { free(m->floats); memset(m, 0, sizeof *m); return 0; }
+    return 1;
+}
+
+/* ---- species (RHLEForestSpecies), cached by key ---- */
+
+static HleForestSpecies *find_species(HleForest *F, uint64_t key)
+{
+    for (int k = 0; k < F->nspecies; k++) if (F->species[k].key == key) return &F->species[k];
+    return NULL;
+}
+
+/* A tree texture's species: its silhouette from the replacement art's own alpha when there is a larger one (the remaster pack's
+ * 128 px Dreamcast / arcade trees: trunks and limbs), else from the game texture's. */
+static int tree_species(HleForest *F, HleTexCache *textures, const HleFrame *f, int ti, int shape)
+{
+    uint64_t key = f->tex[ti].key;
+    HleForestSpecies *found = find_species(F, key);
+    if (found) return (int)(found - F->species);
+    const HleTexInfo *info = &f->tex[ti];
+    HleTreeSilhouette sil;
+    int iw = 0, ih = 0, made = 0;
+    unsigned char *img = textures ? hle_tex_image(textures, ti, f, &iw, &ih) : NULL;
+    if (img && iw > info->w && iw * info->h == ih * info->w)
+        made = hle_tree_silhouette_from_rgba(&sil, img, (size_t)iw * (size_t)ih * 4, iw, ih, (float)iw / (float)info->w) ? 1 : -1;
+    free(img);
+    if (made == 0) {
+        uint32_t bytes = 0;
+        const uint8_t *px = hle_frame_pixels(f, ti, &bytes);
+        if (!px || (size_t)bytes < (size_t)info->w * (size_t)info->h * 4) return -1;
+        made = hle_tree_silhouette_from_rgba(&sil, px, bytes, info->w, info->h, 1) ? 1 : -1;
+    }
+    if (made < 0) return -1;
+    if (F->nspecies == F->capspecies) {
+        int cap = F->capspecies ? F->capspecies * 2 : 8;
+        HleForestSpecies *grown = realloc(F->species, sizeof *grown * (size_t)cap);
+        if (!grown) { hle_tree_silhouette_free(&sil); return -1; }
+        F->species = grown; F->capspecies = cap;
+    }
+    HleForestSpecies *sp = &F->species[F->nspecies];
+    memset(sp, 0, sizeof *sp);
+    sp->key = key; sp->shape = shape; sp->silhouette = sil;
+    if (!hle_tree_meshes_build(&sp->meshes, shape, &sp->silhouette, key)) { hle_tree_silhouette_free(&sp->silhouette); return -1; }
+    /* the meshes into their vertex buffer now; the CPU copy goes (the web build's view memory is small) */
+    glGenBuffers(1, &sp->vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, sp->vbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(sizeof(float) * (size_t)(sp->meshes.nfloats > 4 ? sp->meshes.nfloats : 4)), sp->meshes.floats,
+                 GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    free(sp->meshes.floats);
+    sp->meshes.floats = NULL;
+    return F->nspecies++;
+}
+
+/* ---- per frame ---- */
+
+typedef struct { V3 world, gameWorld; V2 st; float rgba[4]; } ForestVertex;
+
+static float vertex_float(const uint8_t *verts, int v, int k)
+{
+    float x;
+    memcpy(&x, verts + (size_t)v * HLE_VERTEX_STRIDE + (size_t)k * 4, 4);
+    return x;
+}
+static ForestVertex read_vertex(const uint8_t *cur, const uint8_t *game, int v)
+{
+    ForestVertex o;
+    o.world = v3(vertex_float(cur, v, 6), vertex_float(cur, v, 7), vertex_float(cur, v, 8));
+    o.gameWorld = v3(vertex_float(game, v, 6), vertex_float(game, v, 7), vertex_float(game, v, 8));
+    o.st = v2(vertex_float(cur, v, 4), vertex_float(cur, v, 5));
+    const uint8_t *c = cur + (size_t)v * HLE_VERTEX_STRIDE + 36;
+    for (int k = 0; k < 4; k++) o.rgba[k] = (float)c[k] / 255;
+    return o;
+}
+
+/* column-major 4 x 4 (m[col * 4 + row]) times (x, y, z, 1) */
+static void m4_point(const float m[16], V3 p, float out[4])
+{
+    for (int r = 0; r < 4; r++) out[r] = m[r] * p.x + m[4 + r] * p.y + m[8 + r] * p.z + m[12 + r];
+}
+static int m4_invert(const float m[16], float out[16])
+{
+    double a[4][8];
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) { a[r][c] = m[c * 4 + r]; a[r][c + 4] = r == c; }
+    for (int c = 0; c < 4; c++) {
+        int piv = c;
+        for (int r = c; r < 4; r++) if (fabs(a[r][c]) > fabs(a[piv][c])) piv = r;
+        if (fabs(a[piv][c]) < 1e-20) return 0;
+        for (int k = 0; k < 8; k++) { double t = a[c][k]; a[c][k] = a[piv][k]; a[piv][k] = t; }
+        for (int r = 0; r < 4; r++) if (r != c) {
+            double q = a[r][c] / a[c][c];
+            for (int k = 0; k < 8; k++) a[r][k] -= q * a[c][k];
+        }
+    }
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) out[c * 4 + r] = (float)(a[r][c + 4] / a[r][r]);
+    return 1;
+}
+
+/* The world -> framebuffer clip map of a call, fitted by least squares from its vertices (`input` world positions to `output`
+ * clip positions), column-major; 0 when the call's vertices do not fit one projection (RHLEForest.fitClip). */
+static int fit_clip(const HleFrame *f, int call, const uint8_t *input, const uint8_t *output, float M[16])
+{
+    const HleCall *c = &f->calls[call];
+    double ata[16] = { 0 }, atb[4][4] = { { 0 } };
+    int n = 0, nsamples = 0;
+    float sampleWorld[64][3], sampleClip[64][4];
+    int end = c->firstDraw + c->drawCount < f->ndraws ? c->firstDraw + c->drawCount : f->ndraws;
+    for (int di = c->firstDraw; di < end; di++) {
+        const HleDraw *d = &f->draws[di];
+        if (d->kind != 0 || d->n == 0 || d->first + d->n > (uint32_t)f->nverts) continue;
+        int step = d->n / 24 > 1 ? (int)(d->n / 24) : 1;
+        for (int v = (int)d->first; v < (int)(d->first + d->n); v += step) {
+            double x[4] = { vertex_float(input, v, 6), vertex_float(input, v, 7), vertex_float(input, v, 8), 1.0 };
+            double y[4] = { vertex_float(output, v, 0), vertex_float(output, v, 1), vertex_float(output, v, 2), vertex_float(output, v, 3) };
+            for (int a = 0; a < 4; a++) {
+                for (int b = 0; b < 4; b++) ata[a * 4 + b] += x[a] * x[b];
+                for (int r = 0; r < 4; r++) atb[r][a] += x[a] * y[r];
+            }
+            n++;
+            if (nsamples < 64) {
+                for (int k = 0; k < 3; k++) sampleWorld[nsamples][k] = (float)x[k];
+                for (int k = 0; k < 4; k++) sampleClip[nsamples][k] = (float)y[k];
+                nsamples++;
+            }
+        }
+    }
+    if (n < 8) return 0;
+    for (int r = 0; r < 4; r++) {
+        double A[16], b[4];
+        memcpy(A, ata, sizeof A);
+        memcpy(b, atb[r], sizeof b);
+        for (int col = 0; col < 4; col++) {
+            int piv = col;
+            for (int q = col; q < 4; q++) if (fabs(A[q * 4 + col]) > fabs(A[piv * 4 + col])) piv = q;
+            if (!(fabs(A[piv * 4 + col]) > 1e-9 * (fabs(A[0]) > 1 ? fabs(A[0]) : 1))) return 0;
+            if (piv != col) {
+                for (int k = 0; k < 4; k++) { double t = A[col * 4 + k]; A[col * 4 + k] = A[piv * 4 + k]; A[piv * 4 + k] = t; }
+                double t = b[col]; b[col] = b[piv]; b[piv] = t;
+            }
+            for (int q = 0; q < 4; q++) if (q != col) {
+                double k = A[q * 4 + col] / A[col * 4 + col];
+                for (int j = 0; j < 4; j++) A[q * 4 + j] -= k * A[col * 4 + j];
+                b[q] -= k * b[col];
+            }
+        }
+        for (int k = 0; k < 4; k++) M[k * 4 + r] = (float)(b[k] / A[k * 4 + k]);
+    }
+    /* it must give the vertices' own positions */
+    for (int s = 0; s < nsamples; s++) {
+        float p[4];
+        m4_point(M, v3(sampleWorld[s][0], sampleWorld[s][1], sampleWorld[s][2]), p);
+        float d2 = 0;
+        for (int k = 0; k < 4; k++) d2 += (p[k] - sampleClip[s][k]) * (p[k] - sampleClip[s][k]);
+        if (sqrtf(d2) > 0.05f * maxf(1, fabsf(sampleClip[s][3]))) return 0;
+    }
+    return 1;
+}
+
+/* The camera of a world -> clip map (RHLECamera(projection:)): where clip x, y and w vanish; 0 when degenerate. */
+static int camera_eye(const float M[16], float eye[3])
+{
+    float x[4] = { M[0], M[4], M[8], M[12] }, y[4] = { M[1], M[5], M[9], M[13] }, w[4] = { M[3], M[7], M[11], M[15] };
+    float det = x[0] * (y[1] * w[2] - y[2] * w[1]) - x[1] * (y[0] * w[2] - y[2] * w[0]) + x[2] * (y[0] * w[1] - y[1] * w[0]);
+    if (fabsf(det) <= 1e-12f) return 0;
+    float bx = -x[3], by = -y[3], bw = -w[3];
+    eye[0] = (bx * (y[1] * w[2] - y[2] * w[1]) - x[1] * (by * w[2] - y[2] * bw) + x[2] * (by * w[1] - y[1] * bw)) / det;
+    eye[1] = (x[0] * (by * w[2] - y[2] * bw) - bx * (y[0] * w[2] - y[2] * w[0]) + x[2] * (y[0] * bw - by * w[0])) / det;
+    eye[2] = (x[0] * (y[1] * bw - by * w[1]) - x[1] * (y[0] * bw - by * w[0]) + bx * (y[0] * w[1] - y[1] * w[0])) / det;
+    V3 fwd = normalize3(v3(w[0], w[1], w[2])), r = v3(x[0], x[1], x[2]), u = v3(y[0], y[1], y[2]);
+    r = sub3(r, mul3(fwd, dot3(r, fwd)));
+    u = sub3(u, mul3(fwd, dot3(u, fwd)));
+    return length3(r) > 1e-9f && length3(u) > 1e-9f;
+}
+
+/* The model-space position (the call's model -> world inverted) of a world point of the game frame's own vertices, in half
+ * units: the game's model coordinates are whole or half numbers, so this is exact and stable frame to frame. */
+static void model_key(V3 world, const float inverse[16], int32_t out[3])
+{
+    float m[4];
+    m4_point(inverse, world, m);
+    for (int k = 0; k < 3; k++) out[k] = (int32_t)roundf(m[k] * 2);
+}
+
+/* a tree to add to the draw's list: its species, variant, level, instance */
+typedef struct { int species, variant, level; HleTreeInstance instance; } TreeEntry;
+
+typedef struct {
+    HleForest *F;
+    const float *M;
+    TreeEntry *list;
+    int n, cap, failed;
+} DrawTrees;
+
+static void push_entry(DrawTrees *t, const TreeEntry *e)
+{
+    if (t->failed) return;
+    if (t->n == t->cap) {
+        int cap = t->cap ? t->cap * 2 : 256;
+        TreeEntry *grown = realloc(t->list, sizeof *grown * (size_t)cap);
+        if (!grown) { t->failed = 1; return; }
+        t->list = grown; t->cap = cap;
+    }
+    t->list[t->n++] = *e;
+}
+
+/* Add a tree: its level of detail by screen height; just above each switch the finer level dissolves into the coarser one (a
+ * dither: the finer keeps the clusters / pixels whose hash is under `fade`, the coarser the others). */
+static void add_tree(DrawTrees *t, int species, uint64_t seed, const HleTreeInstance *instance, float height)
+{
+    const float *M = t->M;
+    V3 base = v3(instance->base[0], instance->base[1], instance->base[2]);
+    float w = M[3] * base.x + M[7] * base.y + M[11] * base.z + M[15];
+    float yScale = length3(v3(M[1], M[5], M[9]));
+    float size = height * yScale / maxf(1, w) / 2;
+    int variant = (int)(seed % (uint64_t)HLE_TREE_VARIANTS);
+    int level = 2;
+    if (size > HLE_FOREST_LOD_NEAR) level = 0; else if (size > HLE_FOREST_LOD_FAR) level = 1;
+    float fade = 1;
+    if (level < 2) {
+        float x = logf(size / (level == 0 ? HLE_FOREST_LOD_NEAR : HLE_FOREST_LOD_FAR)) / logf(HLE_FOREST_LOD_BAND);
+        if (x < 1) fade = maxf(0, x);
+    }
+    TreeEntry e = { species, variant, level, *instance };
+    e.instance.axisX[3] = fade;
+    push_entry(t, &e);
+    if (fade < 1) {
+        TreeEntry c = { species, variant, level + 1, *instance };
+        c.instance.axisX[3] = fade + 2;
+        push_entry(t, &c);
+    }
+}
+
+static int grow_array(void **p, int *cap, int need, size_t size)
+{
+    if (need <= *cap) return 1;
+    int c = *cap ? *cap : 16;
+    while (c < need) c *= 2;
+    void *grown = realloc(*p, size * (size_t)c);
+    if (!grown) return 0;
+    *p = grown; *cap = c;
+    return 1;
+}
+
+/* ---- walls ---- */
+
+/* A wall quad: its two ends (bottom and top corners), texel t at each corner, the vertex colours. */
+typedef struct {
+    ForestVertex bottom[2], top[2];   /* [end A, end B] */
+    float tBottom[2], tTop[2];
+} WallQuad;
+
+typedef struct { float shift[2], origin[2]; } TexelMap;
+static V2 texel_of(const TexelMap *m, V2 st) { return v2(st.x * m->shift[0] - m->origin[0] + 0.5f, st.y * m->shift[1] - m->origin[1] + 0.5f); }
+
+static int same_corner(const ForestVertex *a, const ForestVertex *b) { return distance3(a->world, b->world) < 0.5f; }
+
+/* stable insertion sort of a few vertices by texel s (axis 0) or t (axis 1) */
+static void sort_by_texel(ForestVertex *v, int n, const TexelMap *m, int axis)
+{
+    for (int i = 1; i < n; i++) {
+        ForestVertex x = v[i];
+        V2 tx = texel_of(m, x.st);
+        float key = axis ? tx.y : tx.x;
+        int j = i - 1;
+        while (j >= 0) {
+            V2 ty = texel_of(m, v[j].st);
+            if (!((axis ? ty.y : ty.x) > key)) break;
+            v[j + 1] = v[j];
+            j--;
+        }
+        v[j + 1] = x;
+    }
+}
+
+/* The strip draw's quads: triangles paired by a shared edge (a lone triangle is completed as a parallelogram); each end is the
+ * pair of corners at one end of the texture's s. */
+static int wall_quads(const ForestVertex *tris, int ntris, const TexelMap *tm, WallQuad *out)
+{
+    unsigned char *used = calloc((size_t)(ntris > 0 ? ntris : 1), 1);
+    if (!used) return 0;
+    int nq = 0;
+    for (int i = 0; i < ntris; i++) {
+        if (used[i]) continue;
+        used[i] = 1;
+        ForestVertex corners[4];
+        int nc = 3;
+        memcpy(corners, &tris[i * 3], sizeof(ForestVertex) * 3);
+        for (int j = 0; j < ntris; j++) {
+            if (used[j]) continue;
+            int shared = 0;
+            for (int k = 0; k < 3; k++) {
+                int in = 0;
+                for (int c = 0; c < 3; c++) if (same_corner(&corners[c], &tris[j * 3 + k])) in = 1;
+                shared += in;
+            }
+            if (shared != 2) continue;
+            used[j] = 1;
+            for (int k = 0; k < 3; k++) {
+                int in = 0;
+                for (int c = 0; c < 3; c++) if (same_corner(&corners[c], &tris[j * 3 + k])) in = 1;
+                if (!in) { corners[nc++] = tris[j * 3 + k]; break; }
+            }
+            break;
+        }
+        if (nc == 3) {   /* the 4th corner: across the longest edge (the quad's diagonal) */
+            static const int EDGES[3][3] = { { 0, 1, 2 }, { 1, 2, 0 }, { 0, 2, 1 } };
+            int e = 0;
+            for (int k = 1; k < 3; k++)
+                if (distance3(corners[EDGES[e][0]].world, corners[EDGES[e][1]].world) <
+                    distance3(corners[EDGES[k][0]].world, corners[EDGES[k][1]].world)) e = k;
+            const ForestVertex *a = &corners[EDGES[e][0]], *c = &corners[EDGES[e][1]], *b = &corners[EDGES[e][2]];
+            ForestVertex d;
+            d.world = sub3(add3(a->world, c->world), b->world);
+            d.gameWorld = sub3(add3(a->gameWorld, c->gameWorld), b->gameWorld);
+            d.st = v2(a->st.x + c->st.x - b->st.x, a->st.y + c->st.y - b->st.y);
+            for (int k = 0; k < 4; k++) d.rgba[k] = (a->rgba[k] + c->rgba[k]) / 2;
+            corners[nc++] = d;
+        }
+        if (nc != 4) continue;
+        sort_by_texel(corners, 4, tm, 0);
+        ForestVertex endA[2] = { corners[0], corners[1] }, endB[2] = { corners[2], corners[3] };
+        sort_by_texel(endA, 2, tm, 1);
+        sort_by_texel(endB, 2, tm, 1);
+        if (!(distance3(endA[0].world, endB[0].world) > 1)) continue;
+        WallQuad *q = &out[nq++];
+        q->bottom[0] = endA[0]; q->bottom[1] = endB[0]; q->top[0] = endA[1]; q->top[1] = endB[1];
+        q->tBottom[0] = texel_of(tm, endA[0].st).y; q->tBottom[1] = texel_of(tm, endB[0].st).y;
+        q->tTop[0] = texel_of(tm, endA[1].st).y; q->tTop[1] = texel_of(tm, endB[1].st).y;
+    }
+    free(used);
+    return nq;
+}
+
+static int wall_end_joined(HleForest *F, const WallQuad *q, int e, const int32_t model[3], int64_t entry, const WallQuad *all, int nall)
+{
+    int32_t key[4] = { model[0], model[1], model[2], (int32_t)entry };
+    for (int k = 0; k < F->njoined; k++)
+        if (memcmp(F->joinedEnds[k], key, sizeof key) == 0) return 1;
+    V3 p = q->bottom[e].world;
+    int hit = 0;
+    for (int k = 0; k < nall && !hit; k++) {
+        const WallQuad *o = &all[k];
+        int other = o->bottom[0].world.x != q->bottom[0].world.x || o->bottom[0].world.y != q->bottom[0].world.y ||
+                    o->bottom[0].world.z != q->bottom[0].world.z || o->bottom[1].world.x != q->bottom[1].world.x ||
+                    o->bottom[1].world.y != q->bottom[1].world.y || o->bottom[1].world.z != q->bottom[1].world.z;
+        if (other && (distance3(o->bottom[0].world, p) < 2 || distance3(o->bottom[1].world, p) < 2)) hit = 1;
+    }
+    if (hit && grow_array((void **)&F->joinedEnds, &F->capjoined, F->njoined + 1, sizeof *F->joinedEnds))
+        memcpy(F->joinedEnds[F->njoined++], key, sizeof key);
+    return hit;
+}
+
+/* one wall-layer vertex as an RDLF record (40 bytes: framebuffer clip through m, st, world, rgba) */
+static void layer_record(uint8_t *out, const float m[16], V3 w, V2 st, const float rgba[4])
+{
+    float p[4];
+    m4_point(m, w, p);
+    float floats[9] = { p[0], p[1], p[2], p[3], st.x, st.y, w.x, w.y, w.z };
+    memcpy(out, floats, sizeof floats);
+    for (int k = 0; k < 4; k++) out[36 + k] = (uint8_t)minf(255, maxf(0, rgba[k] * 255));
+}
+
+/* A wall's depth (RHLEForest.wallLayers): 3 layers of its own strip behind it, each further back from the road, a little taller,
+ * its texture shifted along by a seeded amount (the repeats do not line up) and darker; an open end steps in from layer to layer
+ * (a taper, no slab). The strip's canopy line becomes overlapping canopy lines at different depths that move against each other.
+ * Appends 18 records per layer to F's layer records (positions through M) and their previous positions (through P). */
+static int wall_layers(HleForest *F, const WallQuad *q, const WallQuad *all, int nall, const float M[16], const float P[16],
+                       const TexelMap *tm, float textureWidth, const float inverse[16], int64_t entry, const float eye[3], V3 sun)
+{
+    V3 a = q->bottom[0].world, b = q->bottom[1].world;
+    V3 along = sub3(b, a);
+    float length = length2(along.x, along.z);
+    float height = (distance3(q->top[0].world, a) + distance3(q->top[1].world, b)) / 2;
+    if (!(length > 1) || !(height > 1)) return 1;
+    V3 behind = normalize3(v3(-along.z, 0, along.x));
+    if (dot3(behind, sub3(div3(add3(a, b), 2), v3(eye[0], eye[1], eye[2]))) < 0) behind = neg3(behind);
+    int32_t modelA[3], modelB[3];
+    model_key(q->bottom[0].gameWorld, inverse, modelA);
+    model_key(q->bottom[1].gameWorld, inverse, modelB);
+    int openA = !wall_end_joined(F, q, 0, modelA, entry, all, nall);
+    int openB = !wall_end_joined(F, q, 1, modelB, entry, all, nall);
+    int64_t values[7] = { entry, modelA[0], modelA[1], modelA[2], modelB[0], modelB[1], modelB[2] };
+    HleForestRandom rng = random_from(hle_forest_hash(values, 7));
+    float lit = 1 + 0.2f * (dot3(neg3(behind), sun) - 0.2f);   /* the gentle sun on the wall's face (toward the road) */
+    size_t need = F->nlayerBytes + 3 * 6 * HLE_VERTEX_STRIDE;
+    if (need > F->caplayerBytes) {
+        size_t cap = F->caplayerBytes ? F->caplayerBytes * 2 : 64 * 1024;
+        while (cap < need) cap *= 2;
+        uint8_t *grown = realloc(F->layerBytes, cap), *grownPrev = grown ? realloc(F->layerPrevBytes, cap) : NULL;
+        if (grown) F->layerBytes = grown;
+        if (!grown || !grownPrev) return 0;
+        F->layerPrevBytes = grownPrev; F->caplayerBytes = cap;
+    }
+    for (int k = 1; k <= 3; k++) {
+        float layer = (float)k;
+        static const float RISE[4] = { 0, 0.35f, 0.6f, 0.9f };
+        float depth = height * layer, taller = 1 + RISE[k];   /* well behind it and well above it: a skyline of several lines */
+        float sShift = RANGE(&rng, 0.2f, 0.8f) * textureWidth / maxf(tm->shift[0], 1e-6f);
+        float shade = powf(0.8f, layer) * lit;
+        float inset = minf(0.45f, height * 0.2f * layer / length);
+        float u0 = openA ? inset : 0, u1 = openB ? 1 - inset : 1;
+        /* the corners: end A bottom, end B bottom, end B top, end A top */
+        V3 w[4];
+        V2 st[4];
+        float rgba[4][4];
+        static const int END[4] = { 0, 1, 1, 0 }, TOP[4] = { 0, 0, 1, 1 };
+        for (int c = 0; c < 4; c++) {
+            float u = END[c] == 0 ? u0 : u1;
+            V3 bw = add3(q->bottom[0].world, mul3(sub3(q->bottom[1].world, q->bottom[0].world), u));
+            V3 tw = add3(q->top[0].world, mul3(sub3(q->top[1].world, q->top[0].world), u));
+            const ForestVertex *v = TOP[c] ? q->top : q->bottom;
+            st[c] = v2(v[0].st.x + (v[1].st.x - v[0].st.x) * u + sShift, v[0].st.y + (v[1].st.y - v[0].st.y) * u + 0);
+            float colour[4];
+            for (int i = 0; i < 4; i++) colour[i] = v[0].rgba[i] + (v[1].rgba[i] - v[0].rgba[i]) * u;
+            rgba[c][0] = colour[0] * shade; rgba[c][1] = colour[1] * shade; rgba[c][2] = colour[2] * shade; rgba[c][3] = colour[3];
+            w[c] = add3(TOP[c] ? add3(bw, mul3(sub3(tw, bw), taller)) : bw, mul3(behind, depth));
+        }
+        static const int ORDER[6] = { 0, 1, 2, 0, 2, 3 };
+        for (int i = 0; i < 6; i++) {
+            int c = ORDER[i];
+            layer_record(F->layerBytes + F->nlayerBytes, M, w[c], st[c], rgba[c]);
+            layer_record(F->layerPrevBytes + F->nlayerBytes, P, w[c], st[c], rgba[c]);
+            F->nlayerBytes += HLE_VERTEX_STRIDE;
+        }
+    }
+    return 1;
+}
+
+/* ---- trees (crossed cards) ---- */
+
+/* a card: its triangle's texel -> world map, its trunk at the ground (world and model key), its colours at the bottom and top */
+typedef struct { V3 base, ts, tt; int32_t model[3]; float bottom[4], top[4]; } Card;
+
+static int leafy_along_view(void)
+{
+    static int known, along;
+    if (!known) { const char *e = getenv("RUSH_TREES_LEAFY"); along = e && strcmp(e, "view") == 0; known = 1; }
+    return along;
+}
+
+static int card_before(const Card *a, const Card *b)
+{
+    if (a->model[0] != b->model[0]) return a->model[0] < b->model[0];
+    if (a->model[1] != b->model[1]) return a->model[1] < b->model[1];
+    return a->model[2] < b->model[2];
+}
+
+static void plant_trees(DrawTrees *t, const ForestVertex *tris, int ntris, const TexelMap *tm, int species, const float inverse[16],
+                        int64_t entry, uint64_t textureKey, float texW)
+{
+    HleForest *F = t->F;
+    const HleForestSpecies *sp = &F->species[species];
+    const HleTreeSilhouette *sil = &sp->silhouette;
+    Card *cards = malloc(sizeof *cards * (size_t)(ntris > 0 ? ntris : 1));
+    unsigned char *used = calloc((size_t)(ntris > 0 ? ntris : 1), 1);
+    int *group = malloc(sizeof(int) * (size_t)(ntris > 0 ? ntris : 1));
+    if (!cards || !used || !group) { free(cards); free(used); free(group); t->failed = 1; return; }
+    int ncards = 0;
+    /* each triangle's texel -> world map (a card's two triangles give the same one), the card's trunk at the ground */
+    for (int i = 0; i < ntris; i++) {
+        const ForestVertex *tri = &tris[i * 3];
+        V2 ta = texel_of(tm, tri[0].st), tb = texel_of(tm, tri[1].st), tc = texel_of(tm, tri[2].st);
+        V2 e1 = v2(tb.x - ta.x, tb.y - ta.y), e2 = v2(tc.x - ta.x, tc.y - ta.y);
+        float det = e1.x * e2.y - e1.y * e2.x;
+        if (!(fabsf(det) > 1e-3f)) continue;
+        V3 w1 = sub3(tri[1].world, tri[0].world), w2 = sub3(tri[2].world, tri[0].world);
+        V3 ts = div3(sub3(mul3(w1, e2.y), mul3(w2, e1.y)), det), tt = div3(sub3(mul3(w2, e1.x), mul3(w1, e2.x)), det);
+        V3 o = sub3(sub3(tri[0].world, mul3(ts, ta.x)), mul3(tt, ta.y));
+        V3 g1 = sub3(tri[1].gameWorld, tri[0].gameWorld), g2 = sub3(tri[2].gameWorld, tri[0].gameWorld);
+        V3 gts = div3(sub3(mul3(g1, e2.y), mul3(g2, e1.y)), det), gtt = div3(sub3(mul3(g2, e1.x), mul3(g1, e2.x)), det);
+        V3 go = sub3(sub3(tri[0].gameWorld, mul3(gts, ta.x)), mul3(gtt, ta.y));
+        if (!(length3(tt) > 1e-3f) || !(length3(ts) > 1e-3f)) continue;
+        V3 base = add3(o, mul3(ts, sil->trunkS));
+        int duplicate = 0;
+        for (int k = 0; k < ncards && !duplicate; k++) if (distance3(cards[k].base, base) < 1) duplicate = 1;
+        if (duplicate) continue;
+        ForestVertex sorted[3] = { tri[0], tri[1], tri[2] };
+        sort_by_texel(sorted, 3, tm, 1);
+        Card *c = &cards[ncards++];
+        c->base = base; c->ts = ts; c->tt = tt;
+        model_key(add3(go, mul3(gts, sil->trunkS)), inverse, c->model);
+        memcpy(c->bottom, sorted[0].rgba, sizeof c->bottom);
+        memcpy(c->top, sorted[2].rgba, sizeof c->top);
+    }
+    /* trees: cards whose trunks meet; the canonical card (smallest model position) places it */
+    for (int k = 0; k < ncards; k++) {
+        if (used[k]) continue;
+        float halfWidth = length3(cards[k].ts) * texW / 2;
+        int ng = 0;
+        group[ng++] = k;
+        used[k] = 1;
+        for (int m = 0; m < ncards; m++) {
+            if (used[m]) continue;
+            V3 dd = sub3(cards[m].base, cards[k].base);
+            if (length2(dd.x, dd.z) < halfWidth * 0.3f) { group[ng++] = m; used[m] = 1; }
+        }
+        Card canonical = cards[group[0]];
+        for (int g = 1; g < ng; g++) if (card_before(&cards[group[g]], &canonical)) canonical = cards[group[g]];
+        /* the trunk: where the cards' trunks are, on average (the game's cards cross a little off the trunk) */
+        V3 sum = v3(0, 0, 0);
+        for (int g = 0; g < ng; g++) sum = add3(sum, cards[group[g]].base);
+        canonical.base = div3(sum, (float)ng);
+        const Card *c = &canonical;
+        int64_t values[5] = { entry, c->model[0], c->model[1], c->model[2], (int64_t)textureKey };
+        uint64_t seed = hle_forest_hash(values, 5);
+        HleForestRandom rng = random_from(seed);
+        /* the tree's axes are the canonical card's: x along its s, z along its normal */
+        float hs = RANGE(&rng, 0.97f, 1.03f);
+        V3 across = v3(c->ts.x, 0, c->ts.z);
+        HleTreeInstance inst;
+        memset(&inst, 0, sizeof inst);
+        inst.base[0] = c->base.x; inst.base[1] = c->base.y; inst.base[2] = c->base.z; inst.base[3] = UNIT(&rng);
+        inst.axisX[0] = across.x; inst.axisX[1] = across.y; inst.axisX[2] = across.z;
+        inst.axisY[0] = c->tt.x * hs; inst.axisY[1] = c->tt.y * hs; inst.axisY[2] = c->tt.z * hs;
+        /* pines: the art projected along the view (axisY.w 1); leafy trees: along the cards' normals, fixed in the world
+         * (RUSH_TREES_LEAFY=view: along the view too, for comparison frames) */
+        inst.axisY[3] = sp->shape == HLE_TREE_PINE || leafy_along_view() ? 1 : 0;
+        inst.axisZ[0] = -across.z; inst.axisZ[2] = across.x;
+        memcpy(inst.colourBottom, c->bottom, sizeof inst.colourBottom);
+        memcpy(inst.colourTop, c->top, sizeof inst.colourTop);
+        memcpy(inst.canopy, sp->meshes.canopy, sizeof inst.canopy);
+        add_tree(t, species, seed >> 8, &inst, length3(c->tt) * sil->canopyTop);
+    }
+    free(cards); free(used); free(group);
+}
+
+static int entry_before(const TreeEntry *a, const TreeEntry *b)
+{
+    return a->variant != b->variant ? a->variant < b->variant : a->level < b->level;
+}
+
+/* stable merge sort of a draw's trees by (variant, level) */
+static void sort_entries(TreeEntry *v, TreeEntry *tmp, int n)
+{
+    if (n < 2) return;
+    int h = n / 2;
+    sort_entries(v, tmp, h);
+    sort_entries(v + h, tmp, n - h);
+    int i = 0, j = h, k = 0;
+    while (i < h && j < n) tmp[k++] = entry_before(&v[j], &v[i]) ? v[j++] : v[i++];
+    while (i < h) tmp[k++] = v[i++];
+    while (j < n) tmp[k++] = v[j++];
+    memcpy(v, tmp, sizeof *v * (size_t)n);
+}
+
+
+int hle_forest_prepare(HleForest *F, HleTexCache *textures, const HleFrame *f, const uint8_t *vertices, const uint8_t *previous, const unsigned char *filter,
+                       int filterKeep, const HleWidePlacement *placements, float squeeze)
+{
+    if (F->failed || !vertices) return 0;
+    /* the candidates: the tree and wall draws the pass draws */
+    uint64_t key = 0;
+    int ncandidates = 0;
+    for (int i = 0; i < f->ndraws; i++) {
+        const HleDraw *d = &f->draws[i];
+        if (d->call < 0 || d->call >= f->ncalls) continue;
+        if (filter && (filter[i] != 0) != (filterKeep != 0)) continue;
+        if (hle_forest_kind(f, d, NULL) != HLE_FOREST_NONE && d->first + d->n <= (uint32_t)f->nverts) ncandidates++;
+    }
+    if (ncandidates == 0) return 0;
+    /* the same frame and vertices as the last pass: the same instances */
+    key = (uint64_t)ncandidates * 31 + (uint64_t)(previous ? (size_t)f->nverts * HLE_VERTEX_STRIDE : 0);
+    for (int i = 0; i < f->ndraws; i++) {
+        const HleDraw *d = &f->draws[i];
+        if (d->call < 0 || d->call >= f->ncalls) continue;
+        if (filter && (filter[i] != 0) != (filterKeep != 0)) continue;
+        if (hle_forest_kind(f, d, NULL) == HLE_FOREST_NONE || d->first + d->n > (uint32_t)f->nverts) continue;
+        int step = d->n / 4 > 1 ? (int)(d->n / 4) : 1;
+        for (int v = (int)d->first; v < (int)(d->first + d->n); v += step) {
+            uint32_t w0, w6;
+            memcpy(&w0, vertices + (size_t)v * HLE_VERTEX_STRIDE, 4);
+            memcpy(&w6, vertices + (size_t)v * HLE_VERTEX_STRIDE + 24, 4);
+            key = (key ^ (uint64_t)(w0 ^ (w6 << 1))) * 0x100000001B3ull;
+        }
+    }
+    if (F->cacheValid && F->cacheSerial == f->serial && F->cacheKey == key) return F->nplans > 0;
+    F->cacheValid = 0;
+    if (!grow_array((void **)&F->planOf, &F->capPlanOf, f->ndraws, sizeof(int))) return 0;
+    memset(F->planOf, 0, sizeof(int) * (size_t)f->ndraws);
+    F->nplans = 0; F->nbatches = 0; F->ninstances = 0; F->nlayerBytes = 0;
+    float sunLength = sqrtf(F->sunDirection[0] * F->sunDirection[0] + F->sunDirection[1] * F->sunDirection[1] + F->sunDirection[2] * F->sunDirection[2]);
+    V3 sun = sunLength > 0 ? v3(F->sunDirection[0] / sunLength, F->sunDirection[1] / sunLength, F->sunDirection[2] / sunLength) : v3(0, 1, 0);
+    float brightest = maxf(F->sunColor[0], maxf(F->sunColor[1], F->sunColor[2]));
+    if (brightest <= 0) brightest = 1;
+    /* the clip maps per call: 0 not fitted yet, 1 fitted, -1 does not fit */
+    signed char *fitted = calloc((size_t)(f->ncalls > 0 ? f->ncalls : 1), 1);
+    float (*clips)[2][16] = malloc(sizeof *clips * (size_t)(f->ncalls > 0 ? f->ncalls : 1));
+    unsigned char *hasPrevious = calloc((size_t)(f->ncalls > 0 ? f->ncalls : 1), 1);
+    ForestVertex *tris = NULL;
+    int captris = 0;
+    WallQuad *quads = NULL;
+    DrawTrees trees = { F, NULL, NULL, 0, 0, 0 };
+    TreeEntry *scratch = NULL;
+    int capscratch = 0, ok = fitted && clips && hasPrevious;
+    for (int i = 0; ok && i < f->ndraws; i++) {
+        const HleDraw *d = &f->draws[i];
+        if (d->call < 0 || d->call >= f->ncalls) continue;
+        if (filter && (filter[i] != 0) != (filterKeep != 0)) continue;
+        int shape = 0, kind = hle_forest_kind(f, d, &shape);
+        if (kind == HLE_FOREST_NONE || d->first + d->n > (uint32_t)f->nverts) continue;
+        if (fitted[d->call] == 0) {
+            fitted[d->call] = fit_clip(f, d->call, vertices, vertices, clips[d->call][0]) ? 1 : -1;
+            if (fitted[d->call] == 1 && previous)
+                hasPrevious[d->call] = (unsigned char)fit_clip(f, d->call, vertices, previous, clips[d->call][1]);
+        }
+        if (fitted[d->call] != 1) continue;
+        const float *M = clips[d->call][0];
+        float eye[3], prevEye[3];
+        if (!camera_eye(M, eye)) continue;
+        const HleTile *tile = d->ntiles > 0 ? &d->tiles[0] : NULL;
+        TexelMap tm;
+        tm.shift[0] = tile ? (tile->shifts == 0 ? 1 : tile->shifts <= 10 ? 1.0f / (float)(1 << tile->shifts) : (float)(1 << (16 - tile->shifts))) : 1;
+        tm.shift[1] = tile ? (tile->shiftt == 0 ? 1 : tile->shiftt <= 10 ? 1.0f / (float)(1 << tile->shiftt) : (float)(1 << (16 - tile->shiftt))) : 1;
+        tm.origin[0] = tile ? (float)tile->uls / 4 : 0;
+        tm.origin[1] = tile ? (float)tile->ult / 4 : 0;
+        HleForestU u;
+        memset(&u, 0, sizeof u);
+        memcpy(u.clip, M, sizeof u.clip);
+        if (hasPrevious[d->call]) { memcpy(u.prevClip, clips[d->call][1], sizeof u.prevClip); u.xform[2] = 1; }
+        else memcpy(u.prevClip, M, sizeof u.prevClip);
+        if (!(hasPrevious[d->call] && camera_eye(clips[d->call][1], prevEye))) memcpy(prevEye, eye, sizeof eye);
+        u.prevEye[0] = prevEye[0]; u.prevEye[1] = prevEye[1]; u.prevEye[2] = prevEye[2];
+        const HleWidePlacement *wp = placements ? &placements[i] : NULL;
+        u.xform[0] = wp && wp->hasScale ? wp->scale : squeeze;
+        u.xform[1] = wp ? wp->offset : 0;
+        u.xform[3] = (float)(F->frameNumber % 1024);
+        u.sun[0] = sun.x; u.sun[1] = sun.y; u.sun[2] = sun.z; u.sun[3] = 0.75f;
+        for (int k = 0; k < 3; k++) { float tint = F->sunColor[k] / brightest; u.sunTint[k] = 1 + (tint - 1) * 0.6f; }
+        u.sunTint[3] = 0.45f;
+        u.sky[0] = 1.22f; u.sky[1] = 1.22f; u.sky[2] = 1.24f; u.sky[3] = 0.3f;
+        u.ground[0] = 1.0f; u.ground[1] = 0.98f; u.ground[2] = 0.94f; u.ground[3] = 0.4f;
+        u.tile0[0] = tm.shift[0]; u.tile0[1] = tm.shift[1]; u.tile0[2] = tm.origin[0]; u.tile0[3] = tm.origin[1];
+        u.eye[0] = eye[0]; u.eye[1] = eye[1]; u.eye[2] = eye[2];
+        int ntris = 0;
+        for (uint32_t v = d->first; v + 2 < d->first + d->n; v += 3) ntris++;
+        if (!grow_array((void **)&tris, &captris, ntris * 3 > 0 ? ntris * 3 : 1, sizeof *tris)) { ok = 0; break; }
+        for (int k = 0; k < ntris * 3; k++) tris[k] = read_vertex(vertices, f->verts, (int)d->first + k);
+        float inverse[16];
+        if (!m4_invert(f->calls[d->call].mv, inverse)) memset(inverse, 0, sizeof inverse);
+        int oi = f->calls[d->call].objectIndex;
+        int64_t entry = oi >= 0 && oi < f->nobjs ? (int64_t)f->objects[oi].entry : 0;
+        int ti = d->tex[0];
+        trees.M = M;
+        trees.n = 0;
+        int wall = kind == HLE_FOREST_WALL;
+        size_t layerStart = F->nlayerBytes;
+        if (!wall) {
+            int sp = tree_species(F, textures, f, ti, shape);
+            if (sp < 0) continue;
+            plant_trees(&trees, tris, ntris, &tm, sp, inverse, entry, f->tex[ti].key, (float)f->tex[ti].w);
+        } else {   /* the strip as the game draws it, and its layers behind it */
+            free(quads);
+            quads = malloc(sizeof *quads * (size_t)(ntris > 0 ? ntris : 1));
+            if (!quads) { ok = 0; break; }
+            int nq = wall_quads(tris, ntris, &tm, quads);
+            const float *P = hasPrevious[d->call] ? clips[d->call][1] : M;
+            for (int k = 0; k < nq && ok; k++)
+                ok = wall_layers(F, &quads[k], quads, nq, M, P, &tm, (float)f->tex[ti].w, inverse, entry, eye, sun);
+            if (!ok) break;
+        }
+        if (trees.failed) { ok = 0; break; }
+        /* batches: by variant and level */
+        if (!grow_array((void **)&scratch, &capscratch, trees.n > 0 ? trees.n : 1, sizeof *scratch)) { ok = 0; break; }
+        sort_entries(trees.list, scratch, trees.n);
+        if (!grow_array((void **)&F->plans, &F->capplans, F->nplans + 1, sizeof *F->plans) ||
+            !grow_array((void **)&F->instances, &F->capinstances, F->ninstances + trees.n, sizeof *F->instances) ||
+            !grow_array((void **)&F->batches, &F->capbatches, F->nbatches + trees.n, sizeof *F->batches)) { ok = 0; break; }
+        HleForestPlan *plan = &F->plans[F->nplans];
+        plan->u = u;
+        plan->wall = wall;
+        plan->layerFirst = (int)(layerStart / HLE_VERTEX_STRIDE);
+        plan->layerCount = (int)((F->nlayerBytes - layerStart) / HLE_VERTEX_STRIDE);
+        plan->firstBatch = F->nbatches;
+        plan->nbatches = 0;
+        plan->instances = trees.n;
+        for (int k = 0; k < trees.n; k++) {
+            const TreeEntry *e = &trees.list[k];
+            HleForestBatch *last = plan->nbatches ? &F->batches[F->nbatches - 1] : NULL;
+            if (last && last->variant == e->variant && last->level == e->level && last->species == e->species) {
+                last->instanceCount++;
+            } else {
+                HleForestBatch *nb = &F->batches[F->nbatches++];
+                nb->species = e->species; nb->variant = e->variant; nb->level = e->level;
+                nb->firstInstance = F->ninstances; nb->instanceCount = 1;
+                plan->nbatches++;
+            }
+            F->instances[F->ninstances++] = e->instance;
+        }
+        F->planOf[i] = ++F->nplans;
+    }
+    free(fitted); free(clips); free(hasPrevious); free(tris); free(quads); free(trees.list); free(scratch);
+    if (!ok) { F->nplans = 0; memset(F->planOf, 0, sizeof(int) * (size_t)f->ndraws); return 0; }
+    F->cacheValid = 1; F->cacheSerial = f->serial; F->cacheKey = key;
+    return F->nplans > 0;
+}
+
+int hle_forest_plan(const HleForest *F, int draw) { return F->planOf ? F->planOf[draw] - 1 : -1; }
+
+/* ---- GL ---- */
+
+#ifndef APIENTRYP
+#define APIENTRYP *
+#endif
+typedef void (APIENTRYP ForestAttribDivisorProc)(GLuint index, GLuint divisor);
+typedef void (APIENTRYP ForestDrawArraysInstancedProc)(GLenum mode, GLint first, GLsizei count, GLsizei instances);
+typedef void (APIENTRYP ForestBindBufferRangeProc)(GLenum target, GLuint index, GLuint buffer, GLintptr offset, GLsizeiptr size);
+static ForestAttribDivisorProc forest_glVertexAttribDivisor;
+static ForestDrawArraysInstancedProc forest_glDrawArraysInstanced;
+static ForestBindBufferRangeProc forest_glBindBufferRange;
+
+enum { TREE_INSTANCE_FLOATS = 28, TREE_ATTRIB_FIRST_INSTANCE = 5 };
+
+/* The forest's GL objects and programs, made on first use; 0 = the forest cannot be drawn here (the game's cards are). */
+int hle_forest_gl_ready(HleRenderer *r)
+{
+    HleForest *F = &r->forest;
+    if (F->failed) return 0;
+    if (F->vao) return 1;
+#ifdef __EMSCRIPTEN__
+    forest_glVertexAttribDivisor = glVertexAttribDivisor;   /* WebGL 2: linked */
+    forest_glDrawArraysInstanced = glDrawArraysInstanced;
+    forest_glBindBufferRange = glBindBufferRange;
+#else
+    forest_glVertexAttribDivisor = (ForestAttribDivisorProc)SDL_GL_GetProcAddress("glVertexAttribDivisor");
+    forest_glDrawArraysInstanced = (ForestDrawArraysInstancedProc)SDL_GL_GetProcAddress("glDrawArraysInstanced");
+    forest_glBindBufferRange = (ForestBindBufferRangeProc)SDL_GL_GetProcAddress("glBindBufferRange");
+#endif
+    F->treeProg = hle_shaders_tree_program(0);
+    F->treeLookProg = hle_shaders_tree_program(1);
+    F->shadowProg = hle_shaders_tree_shadow_program();
+    if (!forest_glVertexAttribDivisor || !forest_glDrawArraysInstanced || !forest_glBindBufferRange || !F->treeProg || !F->treeLookProg || !F->shadowProg) {
+        fprintf(stderr, "[hle] volumetric trees unavailable (programs or entry points missing): the game's cards are drawn\n");
+        F->failed = 1;
+        return 0;
+    }
+    F->treeLookLoc[0] = glGetUniformLocation(F->treeLookProg, "u_viewKick");
+    F->treeLookLoc[1] = glGetUniformLocation(F->treeLookProg, "u_viewJitter");
+    F->shadowLightLoc = glGetUniformLocation(F->shadowProg, "u_light");
+    glGenVertexArrays(1, &F->vao);
+    glGenBuffers(1, &F->instanceVbo);
+    glGenBuffers(1, &F->ubo);
+    glBindVertexArray(F->vao);
+    for (GLuint a = 0; a < (GLuint)TREE_ATTRIB_FIRST_INSTANCE + 7; a++) glEnableVertexAttribArray(a);
+    for (GLuint a = 0; a < 7; a++) forest_glVertexAttribDivisor(TREE_ATTRIB_FIRST_INSTANCE + a, 1);
+    glBindVertexArray(0);
+    size_t align = r->ubo_align > 0 ? (size_t)r->ubo_align : 256;   /* GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT (hle_renderer_init) */
+    F->uboStride = (sizeof(HleForestU) + align - 1) / align * align;
+    return 1;
+}
+
+/* This encode's instances and plan uniforms into their buffers (before the draws). */
+void hle_forest_upload(HleRenderer *r)
+{
+    HleForest *F = &r->forest;
+    if (!F->vao || F->nplans == 0) return;
+    glBindBuffer(GL_ARRAY_BUFFER, F->instanceVbo);
+    size_t ibytes = sizeof(HleTreeInstance) * (size_t)F->ninstances;
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(ibytes > 16 ? ibytes : 16), NULL, GL_STREAM_DRAW);   /* orphan */
+    if (ibytes) glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)ibytes, F->instances);
+    size_t ubytes = F->uboStride * (size_t)F->nplans;
+    uint8_t *stage = calloc(1, ubytes);
+    if (stage) {
+        for (int k = 0; k < F->nplans; k++) memcpy(stage + F->uboStride * (size_t)k, &F->plans[k].u, sizeof(HleForestU));
+        glBindBuffer(GL_UNIFORM_BUFFER, F->ubo);
+        glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)ubytes, stage, GL_STREAM_DRAW);
+        free(stage);
+    }
+}
+
+/* Draw the trees of plan `planIndex` (a tree draw) in instanced batches, with the bound draw uniforms (binding 0), textures and
+ * render state; in the look's shadow pass into the shadow map. Leaves the program and vertex array changed (the caller restores its
+ * own). A wall's strip and layers are frame vertices: hle_render.c draws them. */
+void hle_forest_draw(HleRenderer *r, int planIndex)
+{
+    HleForest *F = &r->forest;
+    if (!F->vao || planIndex < 0 || planIndex >= F->nplans) return;
+    const HleForestPlan *plan = &F->plans[planIndex];
+    const int lookScene = r->pass.pass == HLE_PASS_LOOK_SCENE, lookShadow = r->pass.pass == HLE_PASS_LOOK_SHADOW;
+    if (plan->nbatches == 0) return;
+    forest_glBindBufferRange(GL_UNIFORM_BUFFER, 1, F->ubo, (GLintptr)(F->uboStride * (size_t)planIndex), (GLsizeiptr)sizeof(HleForestU));
+    if (lookShadow) {
+        glUseProgram(F->shadowProg);
+        glUniformMatrix4fv(F->shadowLightLoc, 1, GL_FALSE, r->pass.light);
+    } else if (lookScene) {
+        glUseProgram(F->treeLookProg);
+        glUniform4fv(F->treeLookLoc[0], 1, r->pass.kick);
+        glUniform4fv(F->treeLookLoc[1], 1, r->pass.jitter);
+    } else {
+        glUseProgram(F->treeProg);
+    }
+    glBindVertexArray(F->vao);
+    int boundSpecies = -1;
+    for (int b = 0; b < plan->nbatches; b++) {
+        const HleForestBatch *batch = &F->batches[plan->firstBatch + b];
+        const HleForestSpecies *sp = &F->species[batch->species];
+        if (batch->species != boundSpecies) {   /* the mesh: position, normal, texel, card, (ao, kind, seed, size) */
+            const GLsizei stride = HLE_TREE_VERTEX_FLOATS * sizeof(float);
+            glBindBuffer(GL_ARRAY_BUFFER, sp->vbo);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (const void *)0);
+            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (const void *)(3 * sizeof(float)));
+            glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (const void *)(6 * sizeof(float)));
+            glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, stride, (const void *)(8 * sizeof(float)));
+            glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, stride, (const void *)(10 * sizeof(float)));
+            boundSpecies = batch->species;
+        }
+        /* the batch's instances (no base instance in WebGL 2 / GLES 3.0: the attributes start at its first instance instead) */
+        glBindBuffer(GL_ARRAY_BUFFER, F->instanceVbo);
+        size_t first = sizeof(HleTreeInstance) * (size_t)batch->firstInstance;
+        for (GLuint a = 0; a < 7; a++)
+            glVertexAttribPointer(TREE_ATTRIB_FIRST_INSTANCE + a, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(HleTreeInstance),
+                                  (const void *)(first + a * 4 * sizeof(float)));
+        int count = sp->meshes.count[batch->variant][batch->level];
+        forest_glDrawArraysInstanced(GL_TRIANGLES, sp->meshes.first[batch->variant][batch->level], count, batch->instanceCount);
+        r->stats.triangles += count / 3 * batch->instanceCount;
+    }
+}
+
+void hle_forest_free(HleForest *F)
+{
+    for (int k = 0; k < F->nspecies; k++) {
+        HleForestSpecies *sp = &F->species[k];
+        if (sp->vbo) glDeleteBuffers(1, &sp->vbo);
+        free(sp->meshes.floats);
+        hle_tree_silhouette_free(&sp->silhouette);
+    }
+    free(F->species); free(F->joinedEnds); free(F->planOf); free(F->plans); free(F->batches); free(F->instances);
+    if (F->instanceVbo) glDeleteBuffers(1, &F->instanceVbo);
+    if (F->ubo) glDeleteBuffers(1, &F->ubo);
+    if (F->vao) glDeleteVertexArrays(1, &F->vao);
+    GLuint progs[3] = { F->treeProg, F->treeLookProg, F->shadowProg };
+    for (int k = 0; k < 3; k++) if (progs[k]) glDeleteProgram(progs[k]);
+    free(F->layerBytes); free(F->layerPrevBytes);
+    memset(F, 0, sizeof *F);
+}

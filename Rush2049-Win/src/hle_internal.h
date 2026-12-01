@@ -330,6 +330,8 @@ typedef struct {
     int reflections;        /* RHLEConfig.reflections: with high quality, car paint reflections (1, the default; RUSH_REFLECTIONS=0 off) */
     int roundSky;           /* RHLEConfig.roundSky: with high quality, the sky drawn round (hle_sky.c; 1, the default; RUSH_ROUND_SKY=0 off) */
     int skySeams;           /* RHLEConfig.skySeams: with the round sky, clamped panels from padded textures (1; RUSH_SKY_SEAMS=0 off) */
+    int trees3D;            /* RHLEConfig.trees3D: with high quality, volumetric trees and forest walls (hle_forest.c; 1, the default;
+                               RUSH_TREES3D=0 keeps the game's crossed cards and flat strips) */
 } HleConfig;
 
 /* ---- the round sky (hle_sky.c, RHLESkyDome.swift, RHLESkySeams.swift) ---- */
@@ -369,6 +371,94 @@ GLuint hle_sky_panel_texture(struct HleRenderer *r, const HleFrame *f, int panel
 void hle_sky_panels_end_frame(struct HleRenderer *r);
 void hle_sky_free(struct HleRenderer *r);
 
+/* ---- volumetric trees and forest walls (hle_forest.c, RHLEForest.swift, RHLEForestShaders.swift) ---- */
+enum { HLE_TREE_PINE = 0, HLE_TREE_LEAFY = 1 };
+enum { HLE_FOREST_NONE = 0, HLE_FOREST_TREE = 1, HLE_FOREST_WALL = 2 };
+enum { HLE_TREE_LEVELS = 3, HLE_TREE_VARIANTS = 4, HLE_TREE_VERTEX_FLOATS = 14 };
+/* levels of detail by the tree's screen height (a share of the view's height): finer above lodNear / lodFar, the finer level
+ * dissolving into the coarser over a factor lodBand above each switch */
+#define HLE_FOREST_LOD_NEAR 0.11f
+#define HLE_FOREST_LOD_FAR 0.035f
+#define HLE_FOREST_LOD_BAND 1.3f
+/* A tree / wall draw of frame f: HLE_FOREST_TREE (crossed cards) or _WALL (a forest strip), *shape its trees' HLE_TREE_*; else NONE. */
+int hle_forest_kind(const HleFrame *f, const HleDraw *d, int *shape);
+/* the deterministic generator (RHLEForestRandom, SplitMix64) and hash: the same trees on every machine and every frame */
+typedef struct { uint64_t state; } HleForestRandom;
+void hle_forest_random_init(HleForestRandom *r, uint64_t seed);
+uint64_t hle_forest_random_next(HleForestRandom *r);
+float hle_forest_random_unit(HleForestRandom *r);                     /* 0 ..< 1 */
+float hle_forest_random_range(HleForestRandom *r, float a, float b);
+uint64_t hle_forest_hash(const int64_t *values, int n);
+/* a tree texture's silhouette in game texels, t = 0 at the ground (RHLETreeSilhouette) */
+typedef struct {
+    int width, height;      /* the image's size (its rows are the silhouette's rows) */
+    float scale;            /* image pixels per game texel (a replacement image larger than the game's texture), 1 the game's own */
+    float trunkS, trunkRadius;
+    float canopyBottom, canopyTop;
+    float *radius;          /* per row: the canopy's half width (smoothed over 3 rows) */
+    float *rowMin, *rowMax; /* per row: the opaque texels' first and last column (-1: an empty row) */
+} HleTreeSilhouette;
+/* from an RGBA image (bytes long) w x h, `scale` image pixels per game texel. 0 = out of memory. */
+int hle_tree_silhouette_from_rgba(HleTreeSilhouette *s, const uint8_t *rgba, size_t bytes, int w, int h, float scale);
+void hle_tree_silhouette_free(HleTreeSilhouette *s);
+/* a species' meshes: variants x levels in one array of HLE_TREE_VERTEX_FLOATS-float vertices (position, volume normal, texel, card
+ * (the trunk's column, the shell's slide), ambient occlusion, kind, seed, size); the canopy ellipsoid (centre height, vertical
+ * radius, horizontal radius) and the tree's top, texel units */
+typedef struct {
+    float *floats;
+    int nfloats, cap;
+    int first[HLE_TREE_VARIANTS][HLE_TREE_LEVELS], count[HLE_TREE_VARIANTS][HLE_TREE_LEVELS];
+    float canopy[4];
+} HleTreeMeshes;
+int hle_tree_meshes_build(HleTreeMeshes *m, int shape, const HleTreeSilhouette *s, uint64_t seed);
+/* one tree to draw (7 vec4, per-instance attributes 5..11): its base (world) and seed, its axes (world units per texel unit;
+ * axisX.w the level dissolve), its colours at the ground and the top (the game's vertex colours), its canopy ellipsoid */
+typedef struct { float base[4], axisX[4], axisY[4], axisZ[4], colourBottom[4], colourTop[4], canopy[4]; } HleTreeInstance;
+/* std140 uniform block "ForestU" (binding 1; RHLEForestU without its unused strip), 256 bytes */
+typedef struct {
+    float clip[16];         /* world -> framebuffer clip (the call's, fitted from its vertices), column-major */
+    float prevClip[16];     /* world now -> framebuffer clip 1/60 s earlier (the look's motion) */
+    float xform[4];         /* x scale, x shift (the 4:3 squeeze or the race layout's placement), 1 = prevClip valid, frame number */
+    float sun[4];           /* toward the sun (world), strength */
+    float sunTint[4];       /* the sun's tint, the diffuse wrap */
+    float sky[4];           /* ambient from above, how much occlusion darkens */
+    float ground[4];        /* ambient from below, back-light translucency */
+    float tile0[4];         /* the draw's tile 0: shift factors, uls / ult (texels) */
+    float eye[4];           /* the camera (world) */
+    float prevEye[4];       /* the camera 1/60 s earlier (the eye-facing clusters' previous corners) */
+} HleForestU;
+typedef struct { int species, variant, level, firstInstance, instanceCount; } HleForestBatch;
+/* what a tree / wall draw draws: its uniforms, its instance batches; a wall's layers (vertices in the layer records) */
+typedef struct { HleForestU u; int wall; int layerFirst, layerCount; int firstBatch, nbatches, instances; } HleForestPlan;
+/* a species: its silhouette, its meshes (their floats freed once in vbo: only the ranges stay) */
+typedef struct { uint64_t key; int shape; HleTreeSilhouette silhouette; HleTreeMeshes meshes; GLuint vbo; } HleForestSpecies;
+typedef struct {
+    HleForestSpecies *species;
+    int nspecies, capspecies;
+    int32_t (*joinedEnds)[4];   /* wall ends seen joined to another wall quad (model corner, object): they never taper */
+    int njoined, capjoined;
+    float sunDirection[3], sunColor[3];   /* the sun (the look's venue) */
+    int frameNumber;        /* the dither's frame number (the look's) */
+    /* the last prepare: per draw its plan + 1 (0 none), the plans, batches and instances */
+    int cacheValid;
+    uint64_t cacheSerial, cacheKey;
+    int *planOf;
+    int capPlanOf;
+    HleForestPlan *plans;
+    int nplans, capplans;
+    HleForestBatch *batches;
+    int nbatches, capbatches;
+    HleTreeInstance *instances;
+    int ninstances, capinstances;
+    uint8_t *layerBytes, *layerPrevBytes;   /* the walls' layers: RDLF vertex records, and the same 1/60 s earlier */
+    size_t nlayerBytes, caplayerBytes;
+    /* GL: made on first use */
+    int failed;
+    GLuint vao, instanceVbo, ubo;
+    size_t uboStride;
+    GLuint treeProg, treeLookProg, shadowProg;
+    GLint treeLookLoc[2], shadowLightLoc;
+} HleForest;
 /* ---- the widescreen race layout (hle_widescreen.c, RHLEWidescreen.swift) ---- */
 typedef struct {
     int hasScale;           /* 1: x' = x * scale + offset (a stretched fill); 0: the 4:3 squeeze, then + offset (NDC) */
@@ -398,7 +488,7 @@ typedef struct {
     float fog[4];           /* mul, ofs, x scale (the 4:3 squeeze or the race layout's), x offset (race layout; NDC) */
 } HleGlbU;
 
-enum { HLE_SOURCE_FRAME = 0, HLE_SOURCE_SMOOTH = 1, HLE_SOURCE_MODEL = 2 };
+enum { HLE_SOURCE_FRAME = 0, HLE_SOURCE_SMOOTH = 1, HLE_SOURCE_MODEL = 2, HLE_SOURCE_FOREST = 3 };
 
 typedef struct {
     uint32_t first, n;      /* FRAME: vertices of the frame; SMOOTH: first vertex in the smoothing buffer, triangles */
@@ -407,6 +497,7 @@ typedef struct {
     int glb;                /* MODEL: index in the frame's HleGlbU list */
     int blend, zcmp, zupd;
     int call;               /* the draw's object call (the look: a GLB / smoothed call's motion), -1 none */
+    int forestPlan;         /* FOREST: the draw's plan in HleRenderer.forest (hle_forest_draw) */
     int sx, sy, sw, sh;     /* GL scissor (bottom-left origin) */
     GLuint tex[8], samp[8];
     int alphaToCoverage;
@@ -522,6 +613,7 @@ typedef struct HleRenderer {
     HleSkyPanelTexture *skyPanels;   /* its padded panel textures (RHLESkySeams) */
     int nskyPanels, capskyPanels;
     uint64_t skyFrame;      /* encodes so far (the padded textures' last use) */
+    HleForest forest;       /* the volumetric trees (high quality, config.trees3D): species, wall joins, the encode's instances */
     GLint envFaceVPLoc, envPassLoc;   /* uniforms of the program: the environment face's view-projection, 1 in the environment pass */
 } HleRenderer;
 
@@ -567,8 +659,28 @@ GLuint hle_shaders_look_program(void);
 GLuint hle_shaders_look_glb_program(void);
 GLuint hle_shaders_shadow_program(void);
 GLuint hle_shaders_shadow_glb_program(void);
+/* the volumetric trees (hle_forest.c; RHLEForestShaders): a tree mesh per instance (look 1: the look's scene pass), the trees in the
+ * look's shadow map */
+GLuint hle_shaders_tree_program(int look);
+GLuint hle_shaders_tree_shadow_program(void);
 /* the GLB substitutes' program: rhle_vs_glb with the same combiner (attributes 0 position, 1 TEXCOORD_0, 2 COLOR_0, 3 normal) */
 GLuint hle_shaders_glb_program(void);
+
+/* ---- the volumetric forest's frame (hle_forest.c) ----
+ * hle_forest_prepare: the plans of the tree / wall draws the pass draws (filter[i] == filterKeep; NULL all) from this refresh's
+ * vertex records and those 1/60 s earlier (NULL: no motion); 1 = some (cached while the frame, pass and vertices stay).
+ * The tree species' silhouettes come from `textures`' replacement images when they are larger. hle_forest_plan: draw i's plan,
+ * -1 none. hle_forest_gl_ready: the GL objects and programs (made on first use); 0 = the forest
+ * cannot be drawn here. hle_forest_upload: the encode's instances and uniforms into their buffers. hle_forest_draw: one tree plan
+ * with the bound draw uniforms, textures and render state (program and vertex array left changed); a wall's layers are drawn by
+ * the caller from F->layerBytes, appended after the frame's vertices. */
+int  hle_forest_prepare(HleForest *F, HleTexCache *textures, const HleFrame *f, const uint8_t *vertices, const uint8_t *previous, const unsigned char *filter,
+                        int filterKeep, const HleWidePlacement *placements, float squeeze);
+int  hle_forest_plan(const HleForest *F, int draw);
+int  hle_forest_gl_ready(HleRenderer *r);
+void hle_forest_upload(HleRenderer *r);
+void hle_forest_draw(HleRenderer *r, int planIndex);
+void hle_forest_free(HleForest *F);
 
 /* ---- the look (hle_look.c) ----
  * hle_look_new: the GL objects (NULL: the look cannot run here: no float render targets or float blending). hle_look_draw: the frame's

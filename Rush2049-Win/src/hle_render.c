@@ -75,6 +75,11 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     r->config.roundSky = !(sky && strcmp(sky, "0") == 0);
     const char *seams = getenv("RUSH_SKY_SEAMS");   /* comparison frames: RUSH_SKY_SEAMS=0, the round sky's panels clamped at their edges */
     r->config.skySeams = !(seams && strcmp(seams, "0") == 0);
+    const char *trees = getenv("RUSH_TREES3D");   /* comparison frames: RUSH_TREES3D=0, the game's crossed-card trees and flat forest walls */
+    r->config.trees3D = !(trees && strcmp(trees, "0") == 0);
+    static const float defaultSun[3] = { 0.40f, 0.70f, 0.35f }, defaultSunColor[3] = { 1.0f, 0.85f, 0.65f };   /* until the look sets its venue's */
+    memcpy(r->forest.sunDirection, defaultSun, sizeof defaultSun);
+    memcpy(r->forest.sunColor, defaultSunColor, sizeof defaultSunColor);
     if (!hle_glBindBufferRange) hle_glBindBufferRange = (PFNGLBINDBUFFERRANGEPROC)SDL_GL_GetProcAddress("glBindBufferRange");
     if (!hle_glBindBufferRange) { fprintf(stderr, "[hle] missing entry point glBindBufferRange\n"); return -1; }
     r->prog = hle_shaders_program();
@@ -158,6 +163,7 @@ void hle_renderer_free(HleRenderer *r)
     free(r->smoothTris);
     free(r->glyph_verts);
     hle_sky_free(r);
+    hle_forest_free(&r->forest);
     for (int k = 0; k < HLE_SAMPLER_KEYS; k++) if (r->samplers[k]) glDeleteSamplers(1, &r->samplers[k]);
     if (r->msaaFbo) glDeleteFramebuffers(1, &r->msaaFbo);
     if (r->resolveFbo) glDeleteFramebuffers(1, &r->resolveFbo);
@@ -731,7 +737,9 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     int roundSky = r->config.highQuality && r->config.roundSky && hle_sky_build(&r->sky, &r->skyAxis, f, vdata);
 
     /* prepare pass: states, textures, scissor, uniforms (staged for one UBO upload) */
-    int nprep = f->ndraws + modelPrimitives + (roundSky ? r->sky.nspans : 0);
+    size_t skyBytes = roundSky ? r->sky.nbytes : 0;   /* the round sky's vertices after the frame's */
+    /* (a forest wall: one more prepared draw, its layers) */
+    int nprep = f->ndraws + modelPrimitives + (roundSky ? r->sky.nspans : 0) + (r->config.highQuality && r->config.trees3D ? f->ndraws : 0);
     if (!reserve_prepared(r, nprep)) { hle_tex_end_frame(&r->textures); return; }
     size_t need = (size_t)(nprep > 0 ? nprep : 1) * r->ubo_stride;
     int np = 0, skyPanelMade = 0;
@@ -748,6 +756,11 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         if (L->valid) placements = L->p;
     }
     r->layoutViewWidening = placements ? r->layout.maxViewWidening : 1;
+    /* high quality: the volumetric trees and forest walls of the draws this pass draws (hle_forest.c): a tree draw is one prepared
+     * draw of its plan; a wall draw is drawn as it is, then its layers (vertex records after the frame's and the round sky's) */
+    const int forest = r->config.highQuality && r->config.trees3D && hle_forest_gl_ready(r) &&
+                       hle_forest_prepare(&r->forest, &r->textures, f, vdata, r->pass.pass == HLE_PASS_LOOK_SCENE ? r->pass.prevVerts : NULL, r->pass.filter,
+                                          r->pass.filterKeep, placements, squeeze);
     /* car paint reflections: the environment (unit 8) and this frame's camera / SHEEN shells / car bodies */
     const HleEnvScene *scene = hle_env_reflecting(r) && hle_env_ready(r) ? hle_env_scene(r, f, f->verts) : NULL;
     for (int i = 0; i < f->ndraws; i++) {
@@ -776,6 +789,30 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         if ((uint64_t)d->first + d->n > (uint64_t)f->nverts) { r->stats.drawsSkipped++; continue; }
         HleDrawState s;
         hle_draw_state(r, d, sx, &s);
+        int forestPlan = forest ? hle_forest_plan(&r->forest, i) : -1;
+        const HleForestPlan *wallPlan = forestPlan >= 0 && r->forest.plans[forestPlan].wall ? &r->forest.plans[forestPlan] : NULL;
+        if (wallPlan && r->pass.pass == HLE_PASS_LOOK_SHADOW) continue;   /* a wall casts no shadow (its trees are its own picture) */
+        if (forestPlan >= 0 && !wallPlan) {   /* a tree draw as the forest: the draw's state, textures, fog and scissor, drawn opaque */
+            if (r->pass.pass == HLE_PASS_LOOK_SCENE) set_look_targets(r, &s, 0);
+            HlePrepared *p = &r->prep[np];
+            memset(p, 0, sizeof *p);
+            p->call = d->call;
+            hle_bind_tiles(r, f, d, &s, p);
+            const HleWidePlacement *wp = placements ? &placements[i] : NULL;
+            s.u.xf[0] = wp && wp->hasScale ? wp->scale : squeeze;
+            s.u.xf[1] = wp ? wp->offset : 0;
+            if (r->config.pixelFog && d->pixelFog) { s.u.fogp[0] = 1; s.u.fogp[1] = d->fogMul; s.u.fogp[2] = d->fogOfs; }
+            if (r->pass.pass == HLE_PASS_LOOK_SHADOW) { p->sx = 0; p->sy = 0; p->sw = width; p->sh = height; }
+            else if (!scissor_rect(d, width, height, sx, sy, squeeze, wp, p)) { r->stats.drawsSkipped++; continue; }
+            p->source = HLE_SOURCE_FOREST;
+            p->forestPlan = forestPlan;
+            p->blend = BLEND_OPAQUE; p->zcmp = s.zcmp; p->zupd = s.zupd; p->alphaToCoverage = s.alphaToCoverage;
+            memcpy(r->ustage + (size_t)np * r->ubo_stride, &s.u, sizeof s.u);
+            np++;
+            r->stats.drawsSubmitted++;
+            r->stats.uberDraws++;
+            continue;
+        }
         if (r->pass.pass == HLE_PASS_LOOK_SHADOW && !casts_shadow(&s)) continue;
         if (r->pass.pass == HLE_PASS_LOOK_SCENE)
             set_look_targets(r, &s, d->call >= 0 && d->call < f->ncalls && r->pass.carCall && r->pass.carCall[d->call]);
@@ -841,6 +878,16 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         np++;
         if (p->source == HLE_SOURCE_FRAME) r->stats.triangles += (int)(d->n / 3);
         r->stats.uberDraws++;   /* every draw uses the uber combiner in this port */
+        if (wallPlan && wallPlan->layerCount > 0) {   /* a forest wall's layers behind it, with its state */
+            HlePrepared *q = &r->prep[np];
+            *q = *p;
+            q->source = HLE_SOURCE_FRAME;
+            q->first = (uint32_t)(f->nverts + (int)(skyBytes / HLE_VERTEX_STRIDE) + wallPlan->layerFirst);
+            q->n = (uint32_t)wallPlan->layerCount;
+            memcpy(r->ustage + (size_t)np * r->ubo_stride, &s.u, sizeof s.u);
+            np++;
+            r->stats.triangles += wallPlan->layerCount / 3;
+        }
     }
 
     /* GL state for the pass */
@@ -865,16 +912,20 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     if (scene) { glActiveTexture(GL_TEXTURE0 + HLE_ENV_TEXTURE_UNIT); glBindTexture(GL_TEXTURE_CUBE_MAP, r->env.cube); }
     glBindVertexArray(r->vao);
     glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
-    size_t skyBytes = roundSky ? r->sky.nbytes : 0;   /* the round sky's vertices after the frame's */
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vbytes + skyBytes > 16 ? vbytes + skyBytes : 16), NULL, GL_STREAM_DRAW);   /* orphan */
+    size_t layerBytes = forest ? r->forest.nlayerBytes : 0;   /* the forest walls' layers after the round sky's */
+    size_t allBytes = vbytes + skyBytes + layerBytes;
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(allBytes > 16 ? allBytes : 16), NULL, GL_STREAM_DRAW);   /* orphan */
     if (vbytes) glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)vbytes, vdata);
     if (skyBytes) glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)vbytes, (GLsizeiptr)skyBytes, r->sky.bytes);
+    if (layerBytes) glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)(vbytes + skyBytes), (GLsizeiptr)layerBytes, r->forest.layerBytes);
     if (lookScene) {   /* attribute 4: the positions 1/60 s earlier (or the vertices themselves: no motion); the round sky's as they are */
         if (r->pass.prevVbo && r->pass.prevVerts) {
             glBindBuffer(GL_ARRAY_BUFFER, r->pass.prevVbo);
-            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vbytes + skyBytes > 16 ? vbytes + skyBytes : 16), NULL, GL_STREAM_DRAW);
+            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(allBytes > 16 ? allBytes : 16), NULL, GL_STREAM_DRAW);
             if (vbytes) glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)vbytes, r->pass.prevVerts);
             if (skyBytes) glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)vbytes, (GLsizeiptr)skyBytes, r->sky.bytes);
+            if (layerBytes)
+                glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)(vbytes + skyBytes), (GLsizeiptr)layerBytes, r->forest.layerPrevBytes);
         }
         glBindBuffer(GL_ARRAY_BUFFER, r->pass.prevVbo && r->pass.prevVerts ? r->pass.prevVbo : r->vbo);
         glEnableVertexAttribArray(4);
@@ -888,6 +939,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)need, NULL, GL_STREAM_DRAW);
     if (np) glBufferSubData(GL_UNIFORM_BUFFER, 0, (GLsizeiptr)((size_t)np * r->ubo_stride), r->ustage);
 
+    if (forest) hle_forest_upload(r);   /* the forest's instances and uniforms */
     if (lookShadow) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.5f, 1.0f); }   /* the shadow map's bias */
     int curBlend = -1, curZc = -1, curZu = -1, curA2c = 0;
     int curSource = HLE_SOURCE_FRAME;
@@ -915,6 +967,14 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         }
         texValid = 1;
         hle_glBindBufferRange(GL_UNIFORM_BUFFER, 0, r->ubo, (GLintptr)((size_t)j * r->ubo_stride), (GLsizeiptr)sizeof(HleDrawU));
+        if (p->source == HLE_SOURCE_FOREST) {   /* the forest (its own programs and vertex array), then this pass's back */
+            hle_forest_draw(r, p->forestPlan);
+            glUseProgram(curSource == HLE_SOURCE_MODEL ? modelProg : frameProg);
+            if (curSource == HLE_SOURCE_SMOOTH) { glBindVertexArray(r->smoothVao); glBindBuffer(GL_ARRAY_BUFFER, r->smoothVbo); }
+            else { glBindVertexArray(r->vao); glBindBuffer(GL_ARRAY_BUFFER, r->vbo); }
+            curPrimitive = NULL;
+            continue;
+        }
         if (lookScene) {   /* the draw's motion: the previous positions (draw list), else its call's own */
             float m[4] = { 0, 0, p->source == HLE_SOURCE_FRAME && r->pass.prevVbo && r->pass.prevVerts ? 1.0f : 0.0f, 0 };
             if (p->source != HLE_SOURCE_FRAME && r->pass.callMotion && p->call >= 0 && p->call < f->ncalls) {
@@ -985,6 +1045,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     glDisable(GL_DEPTH_CLAMP);
     if (cull) glEnable(GL_CULL_FACE);
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, 0);
+    if (forest) glBindBufferBase(GL_UNIFORM_BUFFER, 1, 0);
     glBindBuffer(GL_UNIFORM_BUFFER, 0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
