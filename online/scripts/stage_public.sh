@@ -7,7 +7,8 @@
 #   public/index.html          the page. It has a <base href="/b/<build>/"> so every file it loads comes from that build's folder, and
 #                              its default is this origin's lobby (RUSH_ONLINE_LOBBY: the ONLINE screens) unless the URL sets it.
 #   public/b/<build>/          rush2049.{js,wasm,data}, rush2049_pack.data + pack.json (the remaster pack, Rush2049-Mac/Resources/pack),
-#                              shell.js, audio-worklet.js, online-page.js. <build> is a hash of their content, so vercel.json serves
+#                              shell.js, audio-worklet.js, online-page.js, build-id.json, rush2049.host_statics.json. <build> is a
+#                              hash of their content, so vercel.json serves
 #                              them as immutable and a new build never mixes with a cached old one.
 # Older build folders in public/b/ are removed. The staged files are build output: the repository's .gitignore keeps them out of git,
 # and online/.vercelignore does not exclude them, so `vercel deploy` uploads them. The match module (rush2049_match.*) is not staged: it is the lobby's run checker
@@ -24,7 +25,9 @@ if [ "${1:-}" != "--no-build" ]; then
   "$ROOT/web/build.sh" page
 fi
 
-FILES=(rush2049.js rush2049.wasm rush2049.data shell.js audio-worklet.js online-page.js)
+# the page's files; online-page.js reads build-id.json (the lobby's build check) and rush2049.host_statics.json (what a match
+# snapshot leaves out)
+FILES=(rush2049.js rush2049.wasm rush2049.data shell.js audio-worklet.js online-page.js build-id.json rush2049.host_statics.json)
 [ -f "$BUILD/rush2049_pack.data" ] && FILES+=(rush2049_pack.data pack.json)
 for f in "${FILES[@]}" index.html; do
   [ -f "$BUILD/$f" ] || { echo "error: $BUILD/$f is missing (build the web app first)"; exit 1; }

@@ -109,8 +109,8 @@ export async function startRollbackTest(app: App): Promise<void> {
       m._web_snapshot_exclude(p, j.ranges.length);
       m._web_free(p);
     }
-    const every = Number(s.RUSH_SNAPSHOT_EVERY || 5);
-    const snapshots = new LinearMemorySnapshots(m, LinearMemorySnapshots.ringFor(10, every), every);
+    const snapshotEvery = Number(s.RUSH_SNAPSHOT_EVERY || 5);   // not `every`: that is the rollback interval (0 = the control run)
+    const snapshots = new LinearMemorySnapshots(m, LinearMemorySnapshots.ringFor(10, snapshotEvery), snapshotEvery);
     m.rushSnapshotImports = snapshots.imports();
     const timeline = new WasmGameTimeline(m, () => 0);
     timeline.snapshots = snapshots;
