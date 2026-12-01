@@ -167,7 +167,11 @@ public final class RHLERenderer {
     /// The round sky's axis in the sky model's space (RHLESkyDome), kept across frames.
     let skyAxis = RHLESkyAxis()
     /// The volumetric trees (high quality, config.trees3D): species meshes, wall joins, the frame's instances.
-    private(set) lazy var forest = RHLEForest(device: device)
+    private(set) lazy var forest: RHLEForest = {
+        let f = RHLEForest(device: device)
+        f.replacement = { [unowned self] key in self.textures.replacementFile(key) }
+        return f
+    }()
     /// The forest of the last encode (nil: none drawn), for the cost table.
     private(set) var lastForest: RHLEForestFrame?
     /// Per-pixel fog parameters of the last frame encoded (high quality; RHLEPixelFog), kept while the frame stays.
