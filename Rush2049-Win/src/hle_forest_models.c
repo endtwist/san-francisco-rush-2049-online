@@ -528,7 +528,8 @@ void hle_forest_draw_models(HleRenderer *r, const HleForestPlan *plan)
         const HleTreeModel *m = &F->library->models[batch->model];
         int impostor = batch->level >= 2;
         /* shadows from the meshes (LOD0 / LOD1) only: an impostor is a far tree whose shadow covers a few texels of the map */
-        if (shadow && impostor) continue;
+        if (shadow && (impostor || batch->shadowCount == 0)) continue;
+        const int instances = shadow ? batch->shadowCount : batch->instanceCount;
         GLuint prog = shadow ? F->modelShadowProg : F->modelProg[impostor][look];
         if (prog != bound) {
             glUseProgram(prog);
@@ -567,11 +568,11 @@ void hle_forest_draw_models(HleRenderer *r, const HleForestPlan *plan)
             glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (const void *)24);
             if (p->ibo) {
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, p->ibo);
-                model_glDrawElementsInstanced(GL_TRIANGLES, p->count, GL_UNSIGNED_INT, (const void *)0, batch->instanceCount);
+                model_glDrawElementsInstanced(GL_TRIANGLES, p->count, GL_UNSIGNED_INT, (const void *)0, instances);
             } else {
-                model_glDrawArraysInstanced(GL_TRIANGLES, 0, p->count, batch->instanceCount);
+                model_glDrawArraysInstanced(GL_TRIANGLES, 0, p->count, instances);
             }
-            r->stats.triangles += p->count / 3 * batch->instanceCount;
+            r->stats.triangles += p->count / 3 * instances;
         }
     }
     glBindVertexArray(0);

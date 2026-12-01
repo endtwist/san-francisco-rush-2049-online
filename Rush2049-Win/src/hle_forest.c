@@ -633,8 +633,8 @@ static void model_key(V3 world, const float inverse[16], int32_t out[3])
 /* a tree to add to the draw's list: its species, variant, level, instance */
 typedef struct { int species, variant, level; HleTreeInstance instance; } TreeEntry;
 
-/* a model tree to add: its model, level, instance */
-typedef struct { int model, level; HleTreeModelInstance instance; } ModelEntry;
+/* a model tree to add: its model, level, instance; whether it casts a shadow */
+typedef struct { int model, level, casts; HleTreeModelInstance instance; } ModelEntry;
 
 typedef struct {
     HleForest *F;
@@ -643,7 +643,8 @@ typedef struct {
     int n, cap, failed;
     ModelEntry *models;     /* the draw's model trees */
     int nmodels, capmodels;
-    V3 eye;                 /* the camera (the clearance dissolve) */
+    V3 eye;                 /* the camera (the clearance dissolve, the shadow casters) */
+    V3 sun;                 /* toward the sun, unit (the shadow casters) */
     HleWallTreeColumn *collect;   /* a wall column being planted: every tree offered, as planted (the cache) */
     int offered, offScreen, atEye;   /* RUSH_TREE_DEBUG counts */
 #ifdef HLE_FOREST_TEST
@@ -705,12 +706,25 @@ static int grow_array(void **p, int *cap, int need, size_t size)
 
 /* ---- model trees (RHLEForestModels.swift: hle_forest_models.c holds the library, textures and draws) ---- */
 
-static void push_model(DrawTrees *t, int model, int level, const HleTreeModelInstance *instance)
+static void push_model(DrawTrees *t, int model, int level, int casts, const HleTreeModelInstance *instance)
 {
     if (t->failed) return;
     if (!grow_array((void **)&t->models, &t->capmodels, t->nmodels + 1, sizeof *t->models)) { t->failed = 1; return; }
     ModelEntry *e = &t->models[t->nmodels++];
-    e->model = model; e->level = level; e->instance = *instance;
+    e->model = model; e->level = level; e->casts = casts; e->instance = *instance;
+}
+
+/* Whether a tree's shadow on the ground (its foot to where the sun puts its top; `up` foot to top, `sun` toward the sun) comes
+ * within HLE_TREE_SHADOW_RADIUS of `eye` across the ground (RHLEForest.shadowNearEye). */
+static int shadow_near_eye(V3 base, V3 up, V3 sun, V3 eye)
+{
+    float rx = up.x, rz = up.z;
+    if (sun.y > 1e-3f) { rx -= sun.x * (up.y / sun.y); rz -= sun.z * (up.y / sun.y); }
+    float length = length2(rx, rz);
+    if (length > HLE_TREE_SHADOW_REACH) { rx *= HLE_TREE_SHADOW_REACH / length; rz *= HLE_TREE_SHADOW_REACH / length; }
+    float ex = eye.x - base.x, ez = eye.z - base.z, rr = rx * rx + rz * rz;
+    float along = rr > 0 ? minf(1, maxf(0, (ex * rx + ez * rz) / rr)) : 0;
+    return length2(ex - rx * along, ez - rz * along) <= HLE_TREE_SHADOW_RADIUS;
 }
 
 /* Add a model tree (RHLEForest.prepare addModel): off screen (the game's view, a margin for the shadows and the widescreen
@@ -761,11 +775,13 @@ static void add_model(DrawTrees *t, int model, const HleTreeModel *m, const HleT
     float eyeHeight = dot3(sub3(t->eye, base), axisY) / maxf(1e-3f, dot3(axisY, axisY));
     float clearance = eyeHeight < -0.05f || eyeHeight > 1.05f ? 1 : (length2(t->eye.x - base.x, t->eye.z - base.z) - crown) / (crown * 0.2f);
     if (clearance <= 0) { t->atEye++; return; }
+    /* shadows from the meshes whose shadow comes within HLE_TREE_SHADOW_RADIUS of the camera only */
+    int casts = level < 2 && shadow_near_eye(base, axisY, t->sun, t->eye);
     HleTreeModelInstance a = *instance;
-    if (clearance < 1) { a.axisX[3] = clearance * fade; push_model(t, model, level, &a); return; }
+    if (clearance < 1) { a.axisX[3] = clearance * fade; push_model(t, model, level, casts, &a); return; }
     a.axisX[3] = fade;
-    push_model(t, model, level, &a);
-    if (fade < 1) { HleTreeModelInstance b = *instance; b.axisX[3] = fade + 2; push_model(t, model, level + 1, &b); }
+    push_model(t, model, level, casts, &a);
+    if (fade < 1) { HleTreeModelInstance b = *instance; b.axisX[3] = fade + 2; push_model(t, model, level + 1, casts && level + 1 < 2, &b); }
 }
 
 /* A model tree's instance (RHLEForest.modelInstance): its foot at base, height tall along up, width times its own width, turned by
@@ -1483,9 +1499,10 @@ static int own_fit(const HleFrame *f, int call, const uint8_t *vertices, signed 
 static int model_before(const HleTreeModelLibrary *lib, const ModelEntry *a, const ModelEntry *b)
 {
     int c = strcmp(lib->models[a->model].id, lib->models[b->model].id);
-    return c != 0 ? c < 0 : a->level < b->level;
+    if (c != 0) return c < 0;
+    return a->level != b->level ? a->level < b->level : a->casts > b->casts;
 }
-/* stable merge sort of a draw's model trees by (model id, level) */
+/* stable merge sort of a draw's model trees by (model id, level, the shadow casters first: the shadow pass draws those only) */
 static void sort_models(const HleTreeModelLibrary *lib, ModelEntry *v, ModelEntry *tmp, int n)
 {
     if (n < 2) return;
@@ -1705,6 +1722,7 @@ int hle_forest_prepare(HleForest *F, HleTexCache *textures, const HleFrame *f, c
         trees.n = 0;
         trees.nmodels = 0;
         trees.eye = v3(eye[0], eye[1], eye[2]);
+        trees.sun = sun;
         const HleTreeModelMap *modelIds = F->library ? hle_tree_models_map(F->library, kind == HLE_FOREST_WALL ? HLE_TREE_MAP_WALLS : HLE_TREE_MAP_TREES, f->tex[ti].key) : NULL;
         if (modelIds && modelIds->n == 0) modelIds = NULL;
         int understory = 0;
@@ -1790,8 +1808,11 @@ int hle_forest_prepare(HleForest *F, HleTexCache *textures, const HleFrame *f, c
                 else {
                     HleTreeModelBatch *nb = &F->modelBatches[F->nmodelBatches++];
                     nb->model = e->model; nb->level = e->level; nb->firstInstance = F->nmodelInstances; nb->instanceCount = 1;
+                    nb->shadowCount = 0;
                     plan->nmodelBatches++;
+                    last = nb;
                 }
+                if (e->casts) last->shadowCount++;
                 F->modelInstances[F->nmodelInstances++] = e->instance;
             }
         }

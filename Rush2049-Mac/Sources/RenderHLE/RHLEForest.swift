@@ -801,7 +801,7 @@ final class RHLEForest {
                         var a = instance; a.axisX.w = fade; list.append((sp, variant, level, a))
                         if fade < 1 { var b = instance; b.axisX.w = fade + 2; list.append((sp, variant, level + 1, b)) }
                     }
-                    var modelList: [(RHLETreeModel, Int, RHLETreeModelInstance)] = []   // model, level, instance
+                    var modelList: [(RHLETreeModel, Int, RHLETreeModelInstance, Bool)] = []   // model, level, instance, casts a shadow
                     let yScale = simd_length(SIMD3(M.columns.0.y, M.columns.1.y, M.columns.2.y))
                     // `finest`: the finest level the tree may take (a wall's back rows: never LOD0, they stand behind others)
                     func addModel(_ m: RHLETreeModel, _ t: RHLETreeModelInstance, height: Float, finest: Int = 0) {
@@ -834,12 +834,14 @@ final class RHLEForest {
                         let up = SIMD3(t.axisY.x, t.axisY.y, t.axisY.z), eyeHeight = simd_dot(cam.eye - SIMD3(t.base.x, t.base.y, t.base.z), up) / max(1e-3, simd_dot(up, up))
                         let clearance = eyeHeight < -0.05 || eyeHeight > 1.05 ? Float(1) : (simd_length(toEye) - crown) / (crown * 0.2)
                         if clearance <= 0 { debugCounts.atEye += 1; return }
+                        // shadows from the meshes whose shadow comes within modelShadowRadius of the camera only
+                        let casts = level < 2 && RHLEForest.shadowNearEye(base: SIMD3(t.base.x, t.base.y, t.base.z), up: up, sun: sun, eye: cam.eye)
                         if clearance < 1 {
-                            var a = t; a.axisX.w = clearance * fade; modelList.append((m, level, a))
+                            var a = t; a.axisX.w = clearance * fade; modelList.append((m, level, a, casts))
                             return
                         }
-                        var a = t; a.axisX.w = fade; modelList.append((m, level, a))
-                        if fade < 1 { var b = t; b.axisX.w = fade + 2; modelList.append((m, level + 1, b)) }
+                        var a = t; a.axisX.w = fade; modelList.append((m, level, a, casts))
+                        if fade < 1 { var b = t; b.axisX.w = fade + 2; modelList.append((m, level + 1, b, casts && level + 1 < 2)) }
                     }
                     let modelIds: [String] = {
                         guard let lib = modelLibrary else { return [] }
@@ -1031,14 +1033,17 @@ final class RHLEForest {
                         instances.append(inst)
                     }
                     out.plans[i]?.batches = batches
-                    modelList.sort { ($0.0.id, $0.1) < ($1.0.id, $1.1) }
+                    // by model and level, the shadow casters first in each batch (the shadow pass draws those only)
+                    modelList.sort { ($0.0.id, $0.1, $0.3 ? 0 : 1) < ($1.0.id, $1.1, $1.3 ? 0 : 1) }
                     var modelBatches: [RHLETreeModelBatch] = []
-                    for (m, level, inst) in modelList {
+                    for (m, level, inst, casts) in modelList {
                         if let last = modelBatches.last, last.model === m, last.level == level {
                             modelBatches[modelBatches.count - 1].instanceCount += 1
                         } else {
-                            modelBatches.append(RHLETreeModelBatch(model: m, level: level, firstInstance: modelInstances.count, instanceCount: 1))
+                            modelBatches.append(RHLETreeModelBatch(model: m, level: level, firstInstance: modelInstances.count, instanceCount: 1,
+                                                                   shadowCount: 0))
                         }
+                        if casts { modelBatches[modelBatches.count - 1].shadowCount += 1 }
                         modelInstances.append(inst)
                     }
                     out.plans[i]?.modelBatches = modelBatches

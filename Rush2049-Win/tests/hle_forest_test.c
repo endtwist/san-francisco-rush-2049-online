@@ -163,7 +163,7 @@ static void model_trees(const char *folder)
         char line[4096] = "mips";
         hle_tree_mip_chain(img, w, h, 1, mips_level, line);
         printf("%s\n", line);
-        CHECK(strstr(line, " 1:512x512:16775048:15870841 ") && strstr(line, " 5:32x32:66407:62347 ") && strstr(line, " 10:1x1:127:62"));
+        CHECK(strstr(line, " 1:256x256:4345786:4324399 ") && strstr(line, " 4:32x32:67862:67779 ") && strstr(line, " 9:1x1:127:67"));   /* the shipped 512 px texture */
         free(img);
     }
     uint8_t *px = colour_image(32);
@@ -255,6 +255,22 @@ static void model_trees(const char *folder)
             float fade = kept ? t.models[0].instance.axisX[3] : 0;
             printf("eye case %d kept %d fade %.3f\n", k, kept, fade);
             CHECK(kept == cases[k].kept && (!kept || fabsf(fade - cases[k].fade) < 0.02f));
+            free(t.models);
+        }
+        /* shadow casters: a mesh tree within HLE_TREE_SHADOW_RADIUS of the eye across the ground; one beyond it with the sun
+         * overhead casts none; the same tree with a low sun behind it, its shadow (100 tall: 333 long) toward the eye, casts */
+        for (int k = 0; k < 3; k++) {
+            DrawTrees t;
+            memset(&t, 0, sizeof t);
+            float persp[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0 };
+            t.M = persp; t.eye = v3(0, 50, 0);
+            t.sun = k == 2 ? v3(0, 0.287348f, 0.957826f) : v3(0, 1, 0);
+            HleTreeModelInstance moved = mi;
+            moved.base[2] = k ? 1300 : 300;
+            add_model(&t, 0, fir, &moved, k ? 1000 : 100, 0);   /* the far one taller: it still takes a mesh level */
+            int level = t.nmodels > 0 ? t.models[0].level : -1, casts = t.nmodels > 0 && t.models[0].casts;
+            printf("shadow case %d level %d casts %d\n", k, level, casts);
+            CHECK(level >= 0 && level < 2 && casts == (k != 1));
             free(t.models);
         }
     }

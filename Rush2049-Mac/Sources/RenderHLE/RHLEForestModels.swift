@@ -196,6 +196,7 @@ struct RHLETreeModelBatch {
     var model: RHLETreeModel
     var level: Int
     var firstInstance: Int, instanceCount: Int
+    var shadowCount: Int   // the first shadowCount instances cast a shadow (RHLEForest.modelShadowRadius)
 }
 
 /// The palette a model tree is tinted toward: the mean foliage and bark colours of the game's art.
@@ -237,6 +238,22 @@ struct RHLETreePalette {
 extension RHLEForest {
     /// Levels by screen height (lodSize): LOD0 above modelNear, LOD1 above modelFar, else the impostor.
     static let modelNear: Float = 0.2, modelFar: Float = 0.06
+    /// A model tree whose shadow stays farther than this from the camera (world units, across the ground) casts none: three
+    /// quarters of the shadow map's half extent (RHLELook.shadowHalfExtent). A shadow is taken to reach at most modelShadowReach.
+    static let modelShadowRadius: Float = 1200, modelShadowReach: Float = 3200
+
+    /// Whether a tree's shadow on the ground (its foot to where the sun puts its top: `up` is the trunk, foot to top, and `sun`
+    /// points at the sun) comes within modelShadowRadius of `eye` across the ground (x, z).
+    static func shadowNearEye(base: SIMD3<Float>, up: SIMD3<Float>, sun: SIMD3<Float>, eye: SIMD3<Float>) -> Bool {
+        let foot = SIMD2(base.x, base.z), top = base + up
+        var reach = SIMD2(top.x, top.z) - foot
+        if sun.y > 1e-3 { reach -= SIMD2(sun.x, sun.z) * (up.y / sun.y) }
+        let length = simd_length(reach)
+        if length > modelShadowReach { reach *= modelShadowReach / length }
+        let toEye = SIMD2(eye.x, eye.z) - foot
+        let along = simd_dot(reach, reach) > 0 ? simd_clamp(simd_dot(toEye, reach) / simd_dot(reach, reach), 0, 1) : 0
+        return simd_length(toEye - reach * along) <= modelShadowRadius
+    }
 
     /// A model tree's instance: its foot at `base`, `height` tall along `up`, `width` times its own width, turned by `angle`.
     static func modelInstance(_ m: RHLETreeModel, base: SIMD3<Float>, up: SIMD3<Float>, height: Float, width: Float, angle: Float,
@@ -374,7 +391,7 @@ extension RHLERenderer {
         for b in plan.modelBatches {
             let impostor = b.level >= 2
             // shadows from the meshes (LOD0 / LOD1) only: an impostor is a far tree whose shadow covers a few texels of the map
-            if shadow && impostor { continue }
+            if shadow && (impostor || b.shadowCount == 0) { continue }
             let vertex = impostor ? "rhle_vs_tree_impostor"
                                   : (shadow ? "rhle_vs_tree_model_shadow" : "rhle_vs_tree_model")
             let ps = shadow ? treeModelShadowPipeline(vertex: vertex)
@@ -392,6 +409,7 @@ extension RHLERenderer {
                 stats.triangles += 2 * b.instanceCount
                 continue
             }
+            let instances = shadow ? b.shadowCount : b.instanceCount
             for part in b.model.lods[b.level] {
                 var info = SIMD4<Float>(part.foliage ? 1 : 0, s.alphaToCoverage ? 1 : 0, b.model.mixed ? 1 : 0, 0)
                 enc.setVertexBytes(&info, length: 16, index: 5)
@@ -400,11 +418,11 @@ extension RHLERenderer {
                 enc.setFragmentTexture(part.texture ?? forest.whiteTexture, index: 0)
                 if let indices = part.indices {
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: part.count, indexType: .uint32, indexBuffer: indices, indexBufferOffset: 0,
-                                              instanceCount: b.instanceCount, baseVertex: 0, baseInstance: b.firstInstance)
+                                              instanceCount: instances, baseVertex: 0, baseInstance: b.firstInstance)
                 } else {
-                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: part.count, instanceCount: b.instanceCount, baseInstance: b.firstInstance)
+                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: part.count, instanceCount: instances, baseInstance: b.firstInstance)
                 }
-                stats.triangles += part.count / 3 * b.instanceCount
+                stats.triangles += part.count / 3 * instances
             }
         }
         enc.setVertexBuffer(ring[ringIndex], offset: 0, index: 0)   // the draw-list vertices again

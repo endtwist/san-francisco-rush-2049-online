@@ -480,7 +480,8 @@ void hle_tree_palette(HleTreePalette *p, const uint8_t *rgba, int w, int h, floa
  * x.w the level fade, y.w the crown's bottom, z.w the model's radius, model units); the foliage's and the bark's palette colours (w:
  * the model's mean brightness); the game's vertex colours at the bottom and top */
 typedef struct { float base[4], axisX[4], axisY[4], axisZ[4], foliage[4], bark[4], colourBottom[4], colourTop[4]; } HleTreeModelInstance;
-typedef struct { int model, level, firstInstance, instanceCount; } HleTreeModelBatch;   /* level 0 LOD0, 1 LOD1, 2 impostor */
+/* level 0 LOD0, 1 LOD1, 2 impostor; the first shadowCount instances cast a shadow (HLE_TREE_SHADOW_RADIUS) */
+typedef struct { int model, level, firstInstance, instanceCount, shadowCount; } HleTreeModelBatch;
 /* A wall column's model trees kept in world space across frames (RHLEForest.WallTree / WallTreeColumn): the game culls a strip on its
  * own 4:3 view and swaps objects by distance, so a strip beside the view or one the camera is passing stops being drawn while its
  * trees are still in sight. Kept until the camera has been away from them for HLE_WALL_TREE_LIFE look frames, or until another column
@@ -490,6 +491,10 @@ typedef struct { uint64_t key; HleWallTree *trees; int n, cap; int seen; float a
 enum { HLE_WALL_TREE_LIFE = 180 };
 #define HLE_TREE_MODEL_NEAR 0.2f
 #define HLE_TREE_MODEL_FAR 0.06f
+/* a model tree whose shadow stays farther than this from the camera (world units, across the ground) casts none; a shadow is
+ * taken to reach at most HLE_TREE_SHADOW_REACH (RHLEForest.modelShadowRadius, modelShadowReach) */
+#define HLE_TREE_SHADOW_RADIUS 1200.0f
+#define HLE_TREE_SHADOW_REACH 3200.0f
 /* what a tree / wall draw draws: its uniforms, its instance batches; a wall's layers (vertices in the layer records); its model
  * trees' batches; a wall with model trees draws its strip (vertices first .. first + n) as the understory at their feet */
 typedef struct {
