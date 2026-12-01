@@ -1245,6 +1245,8 @@ int gcb_view_regions(GcbRegion *out, int max)
         region_add(&l, p, n);
         pool_peaks_region(&p, &n);   /* the scene node and sound pools' peaks and run-out log (native/pool_peaks.h) */
         region_add(&l, p, n);
+        rdl_host_view_region(&p, &n);   /* the host view (gcb_hle_set_aspect, gcb_hle_set_view_margin): this machine's window and look */
+        region_add(&l, p, n);
     }
     gc_audio_view_regions(region_add, &l);
     audio_task_view_regions(region_add, &l);
