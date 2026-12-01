@@ -209,6 +209,14 @@ class Digits(unittest.TestCase):
                     self.assertTrue((box[:, :gl] == 0).all())
                 if gr:
                     self.assertTrue((box[:, box.shape[1] - gr:] == 0).all())
+            # the speedometer draws each digit over a dim '8' at the same position: every digit, cut from its cell and
+            # placed as the game places it, lights only the '8''s ink, whatever its N64 box's width ('1' is narrower,
+            # quiver20's '5' wider)
+            metrics = hud.read_bytes(os.path.join(fonts.RES, metrics_res + '.bin'))
+            by_code = {code: records[tuple(glyphs[code][1:])] for code in glyphs if glyphs[code][0] == 0}
+            misses = hud.ghost_misses(page, by_code, metrics)
+            self.assertEqual(set(misses), set('0123456789'), font_res)
+            self.assertEqual(misses, dict.fromkeys('0123456789', 0), font_res)
             # the image keeps the page layout on top, its height a multiple of the scale
             self.assertEqual(out[pages[0].key][0].shape[1], pages[0].width * S)
             self.assertEqual(out[pages[0].key][0].shape[0] % S, 0)
