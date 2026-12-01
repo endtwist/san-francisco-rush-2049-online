@@ -488,8 +488,9 @@ typedef struct { float base[4], axisX[4], axisY[4], axisZ[4], foliage[4], bark[4
 typedef struct { int model, level, firstInstance, instanceCount, shadowCount; } HleTreeModelBatch;
 /* A wall column's model trees kept in world space across frames (RHLEForest.WallTree / WallTreeColumn): the game culls a strip on its
  * own 4:3 view and swaps objects by distance, so a strip beside the view or one the camera is passing stops being drawn while its
- * trees are still in sight. Kept until the camera has been away from them for HLE_WALL_TREE_LIFE look frames, or until another column
- * stands where they do. */
+ * trees are still in sight. Drawn whenever one of them is in a view (each view's frustum, as every model tree is tested), however long
+ * ago the game drew their strip; dropped when none of them has been in a view for HLE_WALL_TREE_LIFE refreshes, when another column
+ * stands where they do, or when the track changes. */
 typedef struct { int model; HleTreeModelInstance instance; float height; int finest; } HleWallTree;
 /* Where a frame's world positions are in the game's world (RHLEFrameSpace): (game - eye) * 16, x negated unless the track is mirrored */
 typedef struct { float eye[3]; float xSign; } HleFrameSpace;
@@ -499,10 +500,13 @@ int hle_frame_space(const HleFrame *f, int view, const float (*eyes)[3], int ney
 void hle_frame_space_game(const HleFrameSpace *s, const float p[3], float out[3]);
 void hle_frame_space_frame(const HleFrameSpace *s, const float g[3], float out[3]);
 /* a column's trees and ends where they were planted, and that view's space (the frame's positions move with the eye) */
-typedef struct { uint64_t key; HleWallTree *trees; int n, cap; int seen; float a[2], b[2]; HleFrameSpace space; } HleWallTreeColumn;
+typedef struct { uint64_t key; HleWallTree *trees; int n, cap; int inView; float a[2], b[2]; HleFrameSpace space; } HleWallTreeColumn;
 enum { HLE_WALL_TREE_LIFE = 180 };
 #define HLE_TREE_MODEL_NEAR 0.2f
 #define HLE_TREE_MODEL_FAR 0.06f
+/* how far past its widest vertex a tree's leaves reach into the view when the eye is beside them (their cards, the near plane): the
+ * eye-inside dissolve starts there (RHLEForest.leafReach) */
+#define HLE_TREE_LEAF_REACH 1.1f
 /* a model tree whose shadow stays farther than this from the camera (world units, across the ground) casts none; a shadow is
  * taken to reach at most HLE_TREE_SHADOW_REACH (RHLEForest.modelShadowRadius, modelShadowReach) */
 #define HLE_TREE_SHADOW_RADIUS 1200.0f
@@ -563,7 +567,7 @@ typedef struct {
     HleTrackPaths paths;                  /* the track's paths (hle_forest_set_track_paths, game units): the model trees keep off the road */
     float shownEyes[4][3];                /* the views' eyes this refresh's vertices were drawn at (the host's interpolation; RHLEForest.shownEyes) */
     int nshownEyes;                       /* 0: the frame's own */
-    int frameNumber;        /* the dither's frame number (the look's) */
+    int frameNumber;        /* the refresh number (the host's, every refresh: the dither and the kept wall trees' clock) */
     /* the last prepare: per draw its plan + 1 (0 none), the plans, batches and instances */
     int cacheValid;
     uint64_t cacheSerial, cacheKey;

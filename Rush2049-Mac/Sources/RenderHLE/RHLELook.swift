@@ -450,7 +450,7 @@ public final class RHLELook {
         r.carCalls = cars
         r.lookHidden = fx.contains(.shadows) ? hidden : []
         r.lookLightGain = venue.lightGain
-        r.forest.sunDirection = venue.sunDirection; r.forest.sunColor = venue.sunColor; r.forest.frameNumber = frameNumber
+        r.forest.sunDirection = venue.sunDirection; r.forest.sunColor = venue.sunColor
 
         func run(_ name: String, _ body: (MTLCommandBuffer) -> Void) {
             if !timing { body(cb); return }

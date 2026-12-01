@@ -201,7 +201,6 @@ final class HLEView {
         var info = GcbViewLook()
         gcb_view_look(&info)
         look.venueIndex = Int(info.venue)
-        rhle.forest.setTrackPaths(info.venue < 6 ? HLEView.trackPaths() : [])   // a race track's paths (venues 0-5); an arena keeps every tree
         look.speed = info.speed
         look.boosting = info.boost_pad != 0
         let now = CACurrentMediaTime()
@@ -256,6 +255,11 @@ final class HLEView {
     var syncBuild = false
 
     func update(frameNo: Int, every: Int = 30) {
+        // the model trees' clock and the track's paths: every refresh, in a race or not (the attract demo draws without the look)
+        rhle.forest.frameNumber = frameNo
+        var info = GcbViewLook()
+        gcb_view_look(&info)
+        rhle.forest.setTrackPaths(info.venue < 6 ? HLEView.trackPaths() : [])   // a race track's paths (venues 0-5); an arena keeps every tree
         if syncBuild { buildLatched(); return }
         guard !building else { return }
         let every = 1   // the boot path: probe at every display frame (a new game frame about every 2 fields)

@@ -234,19 +234,19 @@ static void model_trees(const char *folder)
         if (ci < 3) CHECK(t.ncaptured == trees[ci] && fabs(sum - sums[ci]) <= 1e-6 * sums[ci]);
         free(t.captured); free(t.capturedHeight); free(t.capturedModel); free(t.models);
     }
-    /* the eye dissolve (574a30a30): only while the eye is inside the tree (height 0..1.05, nearer the trunk than the crown radius),
-     * over a fifth of the radius; the column cache's coverage test */
+    /* the eye dissolve (574a30a30): only while the eye is inside the tree (height 0..1.05), from the reach of its outermost leaves
+     * (HLE_TREE_LEAF_REACH times its widest vertex, at least 1.2 crown radii) in to the crown radius; the column cache's coverage test */
     if (fir) {
         HleTreeModelInstance mi;
         float bottom[4] = { 1, 1, 1, 1 };
         model_instance(&mi, fir, v3(0, 0, 0), v3(0, 1, 0), 100, 1, 0, 0.5f, &pal, bottom, bottom);
-        float crown = fir->crownRadius * 100;
+        float crown = fir->crownRadius * 100, leafEdge = fmaxf(crown * 1.2f, fir->radius * 100 * HLE_TREE_LEAF_REACH);
         float persp[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0 };   /* clip w = z: the trees ahead of the eye */
         struct { V3 eye; int kept; float fade; } cases[4] = {
             { { 0, 50, -0.5f * crown }, 0, 0 },          /* inside the crown */
             { { 0, 120, -0.5f * crown }, 1, 1 },         /* above the tree: whole */
-            { { 0, 50, -1.1f * crown }, 1, 0.5f },       /* half way through the dissolve band (radius .. 1.2 radius) */
-            { { 0, 50, -1.5f * crown }, 1, 1 },          /* outside it */
+            { { 0, 50, -0.5f * (crown + leafEdge) }, 1, 0.5f },   /* half way through the dissolve band (crown radius .. leaf edge) */
+            { { 0, 50, -1.2f * leafEdge }, 1, 1 },                /* outside it */
         };
         for (int k = 0; k < 4; k++) {
             DrawTrees t;
@@ -329,6 +329,16 @@ static void model_trees(const char *folder)
             t.paths.paths = &road.paths; t.paths.space = NULL;
             CHECK(beside_track(&t.paths, 0, 0));
         }
+        /* the kept wall trees stood on this track: the same paths again keep them, another track's drop them */
+        road.wallTreeColumns = calloc(1, sizeof *road.wallTreeColumns);
+        road.wallTreeColumns[0].trees = calloc(1, sizeof *road.wallTreeColumns[0].trees);
+        road.nwallTreeColumns = road.capwallTreeColumns = 1;
+        hle_forest_set_track_paths(&road, paths, counts, 1);
+        CHECK(road.nwallTreeColumns == 1);
+        for (int k = 0; k < 80; k++) loop[k] += 1000;
+        hle_forest_set_track_paths(&road, paths, counts, 1);
+        CHECK(road.nwallTreeColumns == 0);
+        free(road.wallTreeColumns);
         track_paths_free(&road.paths);
     }
     /* the strip art's opaque top (wall_canopy): a 4-texel strip whose columns' tops are 10, 20, 0, 30 over a quad of t 0..40 (s 0..8:
