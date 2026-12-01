@@ -111,7 +111,7 @@ class Game {
         }
         if AppSettings.unlockAll {      // NEW, not original behaviour
             gcb_set_unlock_all_option(1)
-            FileHandle.standardError.write(Data("[boot] option Unlock all on (NEW, not original behaviour): every track, arena, car and car part available (the game's ALL CARS / ALL TRACKS / ALL PARTS), the CHEATS menu revealed; nothing of it is saved (RUSH_UNLOCK_ALL=0 turns it off)\n".utf8))
+            FileHandle.standardError.write(Data("[boot] option Unlock all on (NEW, not original behaviour): every track, arena, car and car part available (the game's ALL CARS / ALL TRACKS / ALL PARTS); nothing of it is saved (RUSH_UNLOCK_ALL=0 turns it off)\n".utf8))
         }
         // controller accessories: RUSH_PAK (default "1:mem": a Controller Pak in controller 1,
         // its 32 KB image in ~/Library/Application Support/Rush2049), before power-on.

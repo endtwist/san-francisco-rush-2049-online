@@ -21,7 +21,7 @@
  *   --local-seats    instead of one remote seat per peer run: for each listed seat, a peer that has every other seat remote and late
  *   --view       the renderer feed and the mixer run as in the app (frames recorded, audio mixed) in the reference and in "now" fields
  *   --hash-out   writes "field hash" per reference field
- *   --unlock-all the apps' "Unlock all" option (gcb_set_unlock_all_option: every venue and car open, the CHEATS menu revealed): the quick
+ *   --unlock-all the apps' "Unlock all" option (gcb_set_unlock_all_option: every venue and car open): the quick
  *                start then takes no CHEATS step
  *   --view-seat  the seat this machine watches (gcb_set_view_seat): two runs on different seats must hash alike (run them without ASLR)
  *   --view-detail  the high-quality view detail (gcb_set_view_detail: longer LOD switch and draw distances in the view passes): with --view,

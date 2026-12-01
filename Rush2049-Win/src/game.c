@@ -275,7 +275,7 @@ static int show_exit_game(void) { return env_is("RUSH_SHOW_EXIT_GAME", "1"); }
 /* NEW, NOT original behaviour: the ONLINE screens (MAIN MENU row 5). RUSH_ONLINE=1. */
 static int online_screens(void) { return env_is("RUSH_ONLINE", "1"); }
 /* NEW, NOT original behaviour: "Unlock all": every track, arena, car and car part available
- * (the game's own ALL CARS / ALL TRACKS / ALL PARTS switches), and the CHEATS menu with every cheat revealed; nothing of it is saved.
+ * (the game's own ALL CARS / ALL TRACKS / ALL PARTS switches); nothing of it is saved, and the CHEATS menu stays hidden.
  * RUSH_UNLOCK_ALL=1 / 0 turns it on / off. Unset, the build decides: RUSH_UNLOCK_ALL_DEFAULT, 1 in the web build (web/build.sh
  * WEB_UNLOCK_ALL), 0 here. On the web the page's ?RUSH_UNLOCK_ALL=0 also writes /unlock/off (web/shell/shell.js), a file-system
  * switch like the pack's /pack/off. */
@@ -344,7 +344,7 @@ static void start_boot(void)
     }
     if (unlock_all()) {
         gcb_set_unlock_all_option(1);
-        fprintf(stderr, "[boot] option Unlock all on (NEW, not original behaviour): every track, arena, car and car part available (the game's ALL CARS / ALL TRACKS / ALL PARTS), the CHEATS menu revealed; nothing of it is saved\n");
+        fprintf(stderr, "[boot] option Unlock all on (NEW, not original behaviour): every track, arena, car and car part available (the game's ALL CARS / ALL TRACKS / ALL PARTS); nothing of it is saved\n");
     }
     /* controller accessories: RUSH_PAK (default "1:mem": a Controller Pak in controller 1, its
      * 32 KB image in the app's data folder %APPDATA%\Rush2049\Rush2049), before power-on.

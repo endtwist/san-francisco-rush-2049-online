@@ -135,7 +135,7 @@ build_app() {
   # the bridge with the Mac GameCoreBridge target's flags (Rush2049-Win/build.sh CFLAGS_GCB); the host with the Windows app's
   local CFLAGS_GCB="-O2 -std=gnu11 -ffp-contract=off -fwrapv -fno-strict-aliasing -w -I$GC -I$GC/core -I$GC_RT -I$MAC/GameCoreBridge/include"
   local CFLAGS_APP="-O2 -std=gnu11 -Wall -Wno-unused-function -sUSE_SDL=2 -I$MAC/GameCoreBridge/include -I$WIN -I$GC"
-  # "Unlock all" is on by default in the web app (every track, arena, car and part; the CHEATS menu; Rush2049-Win/src/game.c unlock_all):
+  # "Unlock all" is on by default in the web app (every track, arena, car and part; Rush2049-Win/src/game.c unlock_all):
   # WEB_UNLOCK_ALL=0 (the environment) builds an app with it off by default. Page side only: the match instance never sets the option.
   CFLAGS_APP="$CFLAGS_APP -DRUSH_UNLOCK_ALL_DEFAULT=${WEB_UNLOCK_ALL:-1}"
   echo "[web] app: bridge + host"
