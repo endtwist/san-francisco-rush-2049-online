@@ -39,6 +39,8 @@ static const ForestKey TREE_KEYS[] = {
     { 0x97253C1C14F9CA21ull, HLE_TREE_LEAFY }, { 0x0389603161FC28EBull, HLE_TREE_LEAFY }, { 0x751E15ADFD210AE3ull, HLE_TREE_LEAFY },
     { 0x3B6DA6709950890Dull, HLE_TREE_LEAFY }, { 0x74F74F02E76E112Bull, HLE_TREE_LEAFY },
     { 0xAA30779771C63B24ull, HLE_TREE_LEAFY },   /* track 3's orange autumn tree (N64 art only) */
+    { 0x27CA0C8AA8FF80C2ull, HLE_TREE_PINE }, { 0x6928450A9B9B7C24ull, HLE_TREE_PINE },   /* cypresses */
+    { 0xE7FD813C8AC981EFull, HLE_TREE_LEAFY },
 };
 /* forest-wall strip textures and the shape of the trees grown along them */
 static const ForestKey WALL_KEYS[] = {
@@ -47,6 +49,7 @@ static const ForestKey WALL_KEYS[] = {
     { 0xA5E1CFEBE70D763Dull, HLE_TREE_PINE },    /* track 3 (a wall's end piece) */
     { 0x958D91694FFC4166ull, HLE_TREE_PINE },    /* track 3 */
     { 0x38F27B8E8A824DEAull, HLE_TREE_LEAFY },   /* track 2 */
+    { 0x37FA2D82FB78C85Bull, HLE_TREE_PINE }, { 0xC66A8D09260BA875ull, HLE_TREE_PINE }, { 0xD20126E512688591ull, HLE_TREE_LEAFY },
 };
 
 int hle_forest_kind(const HleFrame *f, const HleDraw *d, int *shape)
