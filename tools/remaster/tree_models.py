@@ -16,14 +16,15 @@ PACK_DIR/models/trees/.
 Output, PACK_DIR/models/trees/ (the renderer's model forest, RHLEForestModels.swift):
   <id>/lod0.glb, lod1.glb          the tree, Y up, the trunk's foot at the origin, 1 unit tall; LOD0 within the near budget,
                                    LOD1 simplified (decimated, or the pack's own coarser mesh)
-  <id>/<id>_<material>.png         base colour with the cut-out in alpha, <= 1024 px, transparent texels dilated
+  <id>/<id>_<material>.png         base colour with the cut-out in alpha, transparent texels dilated, foliage <= 512 px and bark
+                                   <= 256 px, palette PNG (pngquant); a texture another tree has already: that tree's file
   <id>/impostor_color.png, impostor_normal.png
-                                   8 views round the trunk (4 x 2 tiles of 256 px), colour and the GLB-frame normal
+                                   8 views round the trunk (4 x 2 tiles of 128 px), colour (palette PNG) and the GLB-frame normal
   trees.json                       the models (materials: texture, mean colour, foliage or bark; radius; crown; impostor),
                                    the game's tree textures (tile-0 key) and forest walls mapped to their models
   CREDITS.md                       each pack's file and source; licence fields for the owner to fill in
 """
-import argparse, json, os, shutil, subprocess, sys, tempfile, zipfile
+import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile, zipfile
 
 import numpy as np
 from PIL import Image
@@ -97,6 +98,11 @@ FOLIAGE_FILL = {'broad_stylized01': 1.4, 'broad_green04': 1.4, 'broad_autumn_bro
                 'forest_autumn': 1.3, 'fir_5': 1.25, 'fir_6': 1.25}
 # Bark materials whose texture carries a cut-out (so they would be taken for foliage) and whose name does not say bark.
 BARK_MATERIALS = {'broad_green04': ['tree-04']}
+# The shipped textures (the web page downloads the pack): the longer side of a foliage and a bark texture, and an impostor view's tile.
+FOLIAGE_PX, BARK_PX, IMPOSTOR_TILE_PX = 512, 256, 128
+# pngquant's quality range for the colour textures (palette PNG with alpha: libimagequant's dithered 256 colours); the impostor
+# normal maps stay true colour (quantised normals band in the lighting).
+QUANTISE_QUALITY = '70-95'
 
 # Game tree textures (tile-0 key, as RHLEForestCatalog) -> models. Keys left out keep the game's cards (no good model):
 # umbrella pines DC68FEB75B32EAE2 / 910605771435C1BA, the birches 04C48B7E06843C40 /
@@ -159,6 +165,61 @@ def dilate(path, rounds=16):
         if known.all(): break
     rgb[~known] = rgb[known].mean(axis=0)
     Image.fromarray(np.dstack([rgb, a]).clip(0, 255).astype(np.uint8), 'RGBA').save(path)
+
+
+def shrink(path, longest):
+    """Downscale the image so its longer side is at most `longest` (Lanczos); its size afterwards (unchanged when small enough)."""
+    im = Image.open(path)
+    w, h = im.size
+    scale = longest / max(w, h)
+    if scale >= 1: return [w, h]
+    size = [max(1, round(w * scale)), max(1, round(h * scale))]
+    im.convert('RGBA').resize(size, Image.LANCZOS).save(path, optimize=True)
+    return size
+
+
+def quantise(path):
+    """A colour texture as a palette PNG (pngquant: 256 colours with alpha, dithered) with 8 bits per index, which both PNG readers
+    take (the GL hosts' png_decode reads 8-bit PNGs only). Kept as it was when pngquant cannot reach the quality or the file would
+    grow (its exit codes 98 and 99 leave the file untouched)."""
+    if Image.open(path).mode == 'P': return
+    subprocess.run(['pngquant', '--force', '--skip-if-larger', '--quality', QUANTISE_QUALITY, '--speed', '1', '--strip',
+                    '--output', path, path], timeout=300)
+    with open(path, 'rb') as f: bit_depth = f.read(25)[24]   # IHDR: a small palette gets 1, 2 or 4 bits from pngquant
+    if bit_depth != 8: Image.open(path).save(path, bits=8, optimize=True)
+
+
+def texels_key(path):
+    im = Image.open(path).convert('RGBA')
+    return (im.size, hashlib.sha1(im.tobytes()).hexdigest())
+
+
+def web_textures(out, metas):
+    """Every built tree's textures at their shipped size (FOLIAGE_PX, BARK_PX, IMPOSTOR_TILE_PX), the colour ones quantised, and a
+    texture with the same texels in several trees (the christmas pack's firs, the forest pack's far atlases) kept once: the others'
+    materials name the first one's file by its path in models/trees and their copies are removed. Running it again changes nothing."""
+    if not shutil.which('pngquant'): sys.exit('tree_models.py: pngquant not found (brew install pngquant)')
+    first_by_texels = {}
+    for tid, meta in metas.items():
+        for m in meta['materials'].values():
+            if '/' in m['texture']:   # already another tree's file
+                first_by_texels.setdefault(texels_key(os.path.join(out, m['texture'])), m['texture'])
+                continue
+            path = os.path.join(out, tid, m['texture'])
+            m['size'] = shrink(path, FOLIAGE_PX if m['foliage'] else BARK_PX)
+            quantise(path)   # before comparing: a tree rebuilt alone (--only) then matches the quantised first copy
+            key = texels_key(path)
+            if key in first_by_texels:
+                os.remove(path)
+                m['texture'] = first_by_texels[key]
+            else:
+                first_by_texels[key] = f'{tid}/{m["texture"]}'
+        imp = meta['impostor']
+        for name in ('color', 'normal'):
+            shrink(os.path.join(out, tid, imp[name]), IMPOSTOR_TILE_PX * max(imp['grid']))
+        imp['tile'] = min(imp['tile'], IMPOSTOR_TILE_PX)
+        quantise(os.path.join(out, tid, imp['color']))
+        with open(os.path.join(out, tid, 'tree.json'), 'w') as f: json.dump(meta, f, indent=1)
 
 
 def extract(zip_path, folder):
@@ -227,22 +288,27 @@ def main():
             if r.returncode != 0 or len(done) != len(todo):
                 sys.stderr.write(r.stdout[-4000:] + r.stderr[-4000:])
                 sys.exit(f'tree_models.py: Blender failed on {pack}')
-    models = {}
+    metas = {}
     for pack, trees in TREES.items():
         for tid, _, _ in trees:
             meta_path = os.path.join(out, tid, 'tree.json')
             if not os.path.exists(meta_path): continue
             meta = json.load(open(meta_path))
-            if not args.maps_only:   # the built trees' textures are dilated already
-                for m in meta['materials'].values():
-                    dilate(os.path.join(out, tid, m['texture']))
-                dilate(os.path.join(out, tid, meta['impostor']['color']))
             meta['pack'] = pack
-            meta['lods'] = [f'{tid}/lod0.glb', f'{tid}/lod1.glb']
-            for m in meta['materials'].values(): m['texture'] = f'{tid}/{m["texture"]}'
-            meta['impostor']['color'] = f'{tid}/{meta["impostor"]["color"]}'
-            meta['impostor']['normal'] = f'{tid}/{meta["impostor"]["normal"]}'
-            models[tid] = meta
+            if not args.maps_only:   # the built trees' textures are dilated already (and at their shipped size)
+                for m in meta['materials'].values():
+                    if '/' not in m['texture']: dilate(os.path.join(out, tid, m['texture']))
+                dilate(os.path.join(out, tid, meta['impostor']['color']))
+            metas[tid] = meta
+    if not args.maps_only: web_textures(out, metas)
+    models = {}
+    for tid, meta in metas.items():
+        meta['lods'] = [f'{tid}/lod0.glb', f'{tid}/lod1.glb']
+        for m in meta['materials'].values():
+            if '/' not in m['texture']: m['texture'] = f'{tid}/{m["texture"]}'   # with a folder: another tree's (web_textures)
+        meta['impostor']['color'] = f'{tid}/{meta["impostor"]["color"]}'
+        meta['impostor']['normal'] = f'{tid}/{meta["impostor"]["normal"]}'
+        models[tid] = meta
     for table in (SPECIES, WALLS, WALLS_FAR):
         for key, ids in table.items():
             missing = [i for i in ids if i not in models]

@@ -257,8 +257,9 @@ public enum RHLEImage {
         guard let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let w = img.width, h = img.height
         // Exact path: 8-bit RGBA / RGB / gray(+alpha) PNG data, straight alpha, no colour management.
-        // (Drawing through CGContext premultiplies and loses low-alpha texels.)
-        if img.bitsPerComponent == 8, let cf = img.dataProvider?.data, let p = CFDataGetBytePtr(cf) {
+        // (Drawing through CGContext premultiplies and loses low-alpha texels.) A palette PNG without transparency comes as one
+        // index byte per texel (an indexed colour space): drawn below. With transparency ImageIO expands it to straight RGBA.
+        if img.bitsPerComponent == 8, img.colorSpace?.model != .indexed, let cf = img.dataProvider?.data, let p = CFDataGetBytePtr(cf) {
             let bpp = img.bitsPerPixel / 8, row = img.bytesPerRow
             let ai = img.alphaInfo
             let order = img.bitmapInfo.intersection(.byteOrderMask)
