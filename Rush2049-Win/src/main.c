@@ -4,6 +4,7 @@
  *
  *   RUSH_SHOT="120:a.png,600:b.png"  screenshot at display frames 120 / 600
  *   RUSH_SHOT_QUIT=1                 quit after the last screenshot
+ *   RUSH_WINDOW=1280x720             the window size (default 1500x940, within the display)
  *   RUSH_QUIT_AFTER=<seconds>        quit after that much wall time */
 #include <SDL.h>
 #include "gl.h"
@@ -71,6 +72,8 @@ int main(int argc, char **argv)
         if (ww > dm.w - 40) ww = dm.w - 40;
         if (wh > dm.h - 80) wh = dm.h - 80;
     }
+    const char *winSize = getenv("RUSH_WINDOW");   /* RUSH_WINDOW=WxH: the window's size (comparison frames, as the Mac app's) */
+    if (winSize) { int w = 0, h = 0; if (sscanf(winSize, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) { ww = w; wh = h; } }
     if (app_background()) SDL_SetHint("SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN", "1");   /* automated runs: never take focus */
     SDL_Window *win = SDL_CreateWindow("San Francisco Rush 2049", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh,
                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);

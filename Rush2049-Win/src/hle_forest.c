@@ -713,8 +713,9 @@ static void push_model(DrawTrees *t, int model, int level, const HleTreeModelIns
 
 /* Add a model tree (RHLEForest.prepare addModel): off screen (the game's view, a margin for the shadows and the widescreen
  * placement) not drawn; its level by screen height (LOD0 above modelNear, LOD1 above modelFar, else the impostor), the finer level
- * dissolving into the coarser over lodBand above each switch; a tree whose crown reaches the eye dissolves away. */
-static void add_model(DrawTrees *t, int model, const HleTreeModel *m, const HleTreeModelInstance *instance, float height)
+ * dissolving into the coarser over lodBand above each switch, no finer than `finest`; a tree whose crown reaches the eye dissolves
+ * away. */
+static void add_model(DrawTrees *t, int model, const HleTreeModel *m, const HleTreeModelInstance *instance, float height, int finest)
 {
 #ifdef HLE_FOREST_TEST
     if (t->capture) {
@@ -738,6 +739,7 @@ static void add_model(DrawTrees *t, int model, const HleTreeModel *m, const HleT
     float size = height * yScale / maxf(1, w) / 2;
     int level = 2;
     if (size > HLE_TREE_MODEL_NEAR) level = 0; else if (size > HLE_TREE_MODEL_FAR) level = 1;
+    if (level < finest) level = finest;   /* (a wall's back two rows never take LOD0) */
     float fade = 1;
     if (level < 2) {
         float x = logf(size / (level == 0 ? HLE_TREE_MODEL_NEAR : HLE_TREE_MODEL_FAR)) / logf(HLE_FOREST_LOD_BAND);
@@ -803,6 +805,13 @@ static const HleTreePalette *texture_palette(HleForest *F, HleTexCache *textures
     free(img);
     e->ok = 1;
     return &e->p;
+}
+
+static int debug_models(void)
+{
+    static int known, on;
+    if (!known) { const char *e = getenv("RUSH_TREE_DEBUG"); on = e && strcmp(e, "1") == 0; known = 1; }
+    return on;
 }
 
 /* RUSH_TREE_FORCE=ID (dev): every mapped game tree drawn as that model (the trunk close-up sheet); -2 not set */
@@ -1193,7 +1202,7 @@ static void wall_trees(DrawTrees *t, const WallQuad *q, const WallQuad *all, int
                 }
                 HleTreeModelInstance inst;
                 model_instance(&inst, m, foot, up, h, width, angle, seed, palette, bottom, top);
-                add_model(t, model, m, &inst, h);
+                add_model(t, model, m, &inst, h, row >= 2 ? 1 : 0);
             }
             x += step * RANGE(&rng, 0.7f, 1.3f);
         }
@@ -1361,7 +1370,13 @@ static void plant_trees(DrawTrees *t, const ForestVertex *tris, int ntris, const
                 float seedUnit = UNIT(&rng);
                 HleTreeModelInstance mi;
                 model_instance(&mi, m, foot, up, height, width, angle, seedUnit, palette, c->bottom, c->top);
-                add_model(t, pick, m, &mi, height);
+                add_model(t, pick, m, &mi, height, 0);
+                if (debug_models()) {   /* RUSH_TREE_DEBUG=1: each mapped game tree's model, size and screen place (stderr) */
+                    float footClip[4];
+                    m4_point(t->M, foot, footClip);
+                    fprintf(stderr, "[trees] %s key %016llX cards %d height %.0f width %.2f foot %.2f,%.2f\n", m->id, (unsigned long long)textureKey, ng,
+                            height, width, footClip[0] / footClip[3], footClip[1] / footClip[3]);
+                }
                 continue;
             }
         }
