@@ -21,8 +21,8 @@
  *      chain (reference, slot, data link, block) is there: the game's own 0x800F2A28 (app_unlock_recompute, a direct call).
  *   The game also runs 0x800F2A28 itself when the PLAYERS screen is left (game/boot/boot_players.c)
  *   and after every race (results flow 0x800F5F90), with the switches already on.
- * Not set: the CHEATS menu switch 0x801164A1 and 0x801148E4 (the backdoor's "do not save the ghost"
- * flag, read by the results flow 0x800F64D4): saving stays exactly as without the option. */
+ * Not set: the CHEATS menu switch 0x801164A1 (the main menu shows no CHEATS row) and 0x801148E4 (the backdoor's "do not save the ghost" flag, read by the results flow 0x800F64D4): saving stays exactly as
+ * without the option. */
 #ifndef GCB_UNLOCK_ALL_H
 #define GCB_UNLOCK_ALL_H
 

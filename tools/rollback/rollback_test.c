@@ -21,11 +21,17 @@
  *   --local-seats    instead of one remote seat per peer run: for each listed seat, a peer that has every other seat remote and late
  *   --view       the renderer feed and the mixer run as in the app (frames recorded, audio mixed) in the reference and in "now" fields
  *   --hash-out   writes "field hash" per reference field
+ *   --unlock-all the apps' "Unlock all" option (gcb_set_unlock_all_option: every venue and car open): the quick
+ *                start then takes no CHEATS step
  *   --view-seat  the seat this machine watches (gcb_set_view_seat): two runs on different seats must hash alike (run them without ASLR)
  *   --view-detail  the high-quality view detail (gcb_set_view_detail: longer LOD switch and draw distances in the view passes): with --view,
  *                a run with it must hash as a run without it
  *   --view-margin  the high-quality look's wider clip (gcb_hle_set_view_margin(1.15): the interpreter's x / y clip for the FOV kick):
  *                with --view, a run with it must hash as a run without it
+ *   --host-view-jitter  the peer runs set the host's view settings before every field they simulate, re-simulations included, each
+ *                field differently (gcb_hle_set_aspect 4:3 / 16:9 / 21:9, gcb_hle_set_view_margin 1 / 1.15 and, in a seat match (--cars),
+ *                gcb_set_view_detail 0 / 1), as a peer's window and high-quality look set them whenever it draws; the reference sets none:
+ *                the hashes must still agree
  *   --view-state-out DIR / --view-state-in DIR   the view state before every reference field, written / put in from another run
  *                (view_state_swap: the simulation never reads it)
  * Every run first checks the region lists' contract: gcb_view_regions(NULL, 0) and the others return the count a full call writes ("REGIONS").
@@ -91,6 +97,7 @@ typedef struct Options {
     int view_seat;                                /* --view-seat S: the seat this machine watches (gcb_set_view_seat) */
     int view_detail;                              /* --view-detail: gcb_set_view_detail(1) */
     int view_margin;                              /* --view-margin: gcb_hle_set_view_margin(1.15) */
+    int host_view_jitter;                         /* --host-view-jitter: the peer runs change the host view settings at every field */
     const char *dump_dir;                         /* --dump-dir DIR --dump-from F: the hashed bytes after reference fields F .. F+3, DIR/FIELD.bin */
     long dump_from;
     const char *view_state_out;                   /* --view-state-out DIR: the view state (gcb_view_state_regions) before every reference field */
@@ -98,6 +105,7 @@ typedef struct Options {
     int circuit_race;                             /* --circuit-race R: a circuit series' race (the direct start) */
     int venue_given;                              /* --venue was given (else --mode picks its first venue) */
     int scramble_handles;                         /* --scramble-handles random | unvoiced (sound_handles_scramble) */
+    int unlock_all;                               /* --unlock-all: the apps' "Unlock all" option (gcb_set_unlock_all_option), on by default in the online version's apps */
     int trace_seat;                               /* --trace-seat S: the seat's car every 60 reference fields (TRACE lines) */
     int direct;                                   /* --direct: the direct start (game/race/match_start.h) instead of the menu presses */
     int mode;                                     /* --mode race|circuit|battle|stunt|obstacle (default: from the venue) */
@@ -214,10 +222,24 @@ static int match_field(long f, const Pad *pads, int all_events)
     return rc;
 }
 
+/* --host-view-jitter: the host's view settings before a peer's field, different from field to field and from one simulation of a field to
+ * the next (the count of fields this run simulated), as a peer's drawing sets them at its own times */
+static void host_view_jitter(long f)
+{
+    static const float aspects[] = { 4.0f / 3.0f, 16.0f / 9.0f, 21.0f / 9.0f };
+    uint32_t h = mix32((uint32_t)f * 2654435761u ^ (uint32_t)(T->ticks + T->resim_fields) * 40503u);
+    gcb_hle_set_aspect(aspects[h % 3]);
+    gcb_hle_set_view_margin(h >> 8 & 1 ? 1.15f : 1.0f);
+    /* the view detail only in a seat match, as every online match is: outside one it also picks the frame's display-list block
+     * (frontend/gfx_frame_begin.c frame_needs_wide_block), which the task record keeps */
+    if (T->opt.cars > 0) gcb_set_view_detail((int)(h >> 9 & 1));
+}
+
 /* one field of a peer: its pads, the tick (its snapshot goes into the ring) and its hash */
 static int peer_field(long f, const Pad *pads)
 {
     memcpy(T->predicted[f], pads, sizeof(Pad) * MAX_SEATS);
+    if (T->opt.host_view_jitter) host_view_jitter(f);
     double t0 = now_ms();
     int resim = tick_of(f) <= T->ticks_highest;
     if (match_field(f, pads, 0) != 0) return -1;
@@ -375,8 +397,10 @@ static int parse(int argc, char **argv, Options *o)
         if (!strcmp(a, "--view")) { o->view = 1; continue; }
         if (!strcmp(a, "--view-detail")) { o->view_detail = 1; continue; }
         if (!strcmp(a, "--view-margin")) { o->view_margin = 1; continue; }
+        if (!strcmp(a, "--host-view-jitter")) { o->host_view_jitter = 1; continue; }
         if (!strcmp(a, "--diagnose")) { o->diagnose = 1; continue; }
         if (!strcmp(a, "--direct")) { o->direct = 1; continue; }
+        if (!strcmp(a, "--unlock-all")) { o->unlock_all = 1; continue; }
         if (!v) return -1;
         if (!strcmp(a, "--venue")) { o->venue = atoi(v); o->venue_given = 1; }
         else if (!strcmp(a, "--car")) o->car = atoi(v);
@@ -552,6 +576,7 @@ int main(int argc, char **argv)
     }
     gcb_set_view_seat(o->view_seat);
     gcb_set_view_detail(o->view_detail);
+    gcb_set_unlock_all_option(o->unlock_all);
     gcb_hle_set_view_margin(o->view_margin ? 1.15f : 1.0f);
     machine_snapshot_ring_ops(&T->ring, RING);
     GcbSnapshotOps ops = { T->ring.user, timed_save, timed_restore, ops_hash };

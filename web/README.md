@@ -73,7 +73,8 @@ Settings come from the URL query. They are the other hosts' environment variable
 | `RUSH_SHOT=600:title.png,1500:race.png` | capture those display frames (downloaded; `window.rushShots` in automation) |
 | `RUSH_WINDOW_SIZE=1500x940` | the drawing size (default 640x480) |
 | `RUSH_BOOT_SCRIPT_LINES=300 1000 0 0 6` | a pad script (tools/playable/scripts format, lines separated by `;`) |
-| `RUSH_AUTOGAS=1`, `RUSH_AUTOPILOT=1`, `RUSH_ONLINE=1`, `RUSH_UNLOCK_ALL=1`, `RUSH_PAK=none`, `RUSH_AUDIO=0` | as on the Windows app (a Controller Pak in port 1 is the default: START then opens the main menu, so the attract demo needs `RUSH_PAK=none`, as the scripted sessions run) |
+| `RUSH_AUTOGAS=1`, `RUSH_AUTOPILOT=1`, `RUSH_ONLINE=1`, `RUSH_PAK=none`, `RUSH_AUDIO=0` | as on the Windows app (a Controller Pak in port 1 is the default: START then opens the main menu, so the attract demo needs `RUSH_PAK=none`, as the scripted sessions run) |
+| `RUSH_UNLOCK_ALL=0` | "Unlock all" off. It is on by default in the web app (`web/build.sh`: `WEB_UNLOCK_ALL=0` builds it off): every track, circuit, arena, OBSTACLE, car and car part (the CHEATS menu stays hidden); nothing is saved. The page turns it off through the file system (`/unlock/off`), like `RUSH_PACK=0`. The match instance never sets it: an online match or a leaderboard run starts the race directly with any track and car |
 
 Keys: arrows / WASD steer (gas and brake in a race), Return = START, X = A, Escape = B, Space / Z = Z, Q / E = L / R,
 I J K L = C buttons.

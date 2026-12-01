@@ -336,6 +336,9 @@ typedef struct {
 } RdlHostView;
 const RdlHostView *rdl_host_view(void);
 void rdl_set_host_view(const RdlHostView *v);
+/* NEW (online): where the host view is kept, for the view regions (gcb_view_regions): each machine sets it from its own window and look,
+ * whenever it draws, so snapshots leave it out and the state hash skips it */
+void rdl_host_view_region(const void **p, size_t *n);
 /* The scenery-mask call the scene walker port makes (rdl_hostcull.c):
  * trk_scenery_cull(vp, eye, force_all) with force_all from the host view
  * (wider than 4:3 and scenery_force_all). Needs game/track at link time.

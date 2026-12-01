@@ -13,6 +13,14 @@ static RdlHostView g_view = { 4.0f / 3.0f, 0, 1.0f };
 
 const RdlHostView *rdl_host_view(void) { return &g_view; }
 
+/* NEW (online): the host view is this machine's (its window's aspect, the look's margin), set by its drawing at its own times: a view
+ * region (gcb_view_regions), out of the snapshots and the state hash */
+void rdl_host_view_region(const void **p, size_t *n)
+{
+    *p = &g_view;
+    *n = sizeof g_view;
+}
+
 void rdl_set_host_view(const RdlHostView *v)
 {
     if (!v) { g_view.aspect = 4.0f / 3.0f; g_view.scenery_force_all = 0; g_view.margin = 1.0f; return; }

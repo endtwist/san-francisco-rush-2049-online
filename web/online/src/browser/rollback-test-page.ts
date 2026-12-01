@@ -9,6 +9,8 @@
  * A run with rollbacks must draw the same pixels at every tick and pull the same audio as a run without: a rollback
  * restores the game's state only, never the renderer's, SDL's or the audio output's (web/tools/host_statics.py). With
  * RUSH_ROLLBACK_EXCLUDE_HOST=0 the snapshots keep the host's statics, the control that shows what that exclusion is for.
+ * Every draw is also checked to leave the hashed state as it was (the state hash before and after web_match_frame): a page draws
+ * at its own times, so a draw that wrote a hashed byte would split two peers (drawWrites, firstDrawWriteTick).
  * window.rushRollbackTest holds the results.
  */
 import { OnlineSeatKind, emptyMatch, emptySeat } from '../online-types.js';
@@ -55,6 +57,9 @@ interface TestState {
   /** Milliseconds spent in the game's ticks (advance, its snapshot saves and hashes included), and in drawing. */
   tickMs: number;
   drawMs: number;
+  /** The draws after which the state hash differed from the one before it, and the tick of the first. */
+  drawWrites: number;
+  firstDrawWriteTick: number;
 }
 
 export async function startRollbackTest(app: App): Promise<void> {
@@ -77,6 +82,8 @@ export async function startRollbackTest(app: App): Promise<void> {
     snapshotBytes: 0,
     tickMs: 0,
     drawMs: 0,
+    drawWrites: 0,
+    firstDrawWriteTick: -1,
   };
   (window as unknown as { rushRollbackTest: TestState }).rushRollbackTest = out;
   try {
@@ -102,11 +109,16 @@ export async function startRollbackTest(app: App): Promise<void> {
       m._web_snapshot_exclude(p, j.ranges.length);
       m._web_free(p);
     }
-    const every = Number(s.RUSH_SNAPSHOT_EVERY || 5);
-    const snapshots = new LinearMemorySnapshots(m, LinearMemorySnapshots.ringFor(10, every), every);
+    const snapshotEvery = Number(s.RUSH_SNAPSHOT_EVERY || 5);   // not `every`: that is the rollback interval (0 = the control run)
+    const snapshots = new LinearMemorySnapshots(m, LinearMemorySnapshots.ringFor(10, snapshotEvery), snapshotEvery);
     m.rushSnapshotImports = snapshots.imports();
     const timeline = new WasmGameTimeline(m, () => 0);
     timeline.snapshots = snapshots;
+    const liveHashAt = m._web_malloc(8);
+    const liveHash = () => {
+      m._gcb_web_live_hash!(liveHashAt);
+      return new BigUint64Array(m.HEAPU8.buffer, liveHashAt, 1)[0];
+    };
     // a solo race: TRACK 1, one lap, one human seat
     const match = emptyMatch();
     Object.assign(match, { valid: 1, match_id: 'rollback-test', race_no: 1, mode: 0, track: 0, laps: 1, seed: 2049 });
@@ -157,9 +169,11 @@ export async function startRollbackTest(app: App): Promise<void> {
           out.resimulated += t - from + 1;
         }
         if (t % 30 === 0) out.stateHashes[String(t)] = timeline.stateHash(t).toString(16);
+        const beforeDraw = liveHash();
         const d0 = performance.now();
         out.pixelHashes.push(m._web_match_frame(1) >>> 0);
         out.drawMs += performance.now() - d0;
+        if (liveHash() !== beforeDraw && out.drawWrites++ === 0) out.firstDrawWriteTick = t;
         app.audioPump(m);
         out.ticks = t + 1;
         if (t % 60 === 0) app.status(`rollback test: tick ${t}, rollbacks ${out.rollbacks}`);

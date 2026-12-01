@@ -75,6 +75,9 @@ assets/models/zxside.png
 /online/node_modules/
 /online/.vercel/
 /online/.env*.local
+# the staged web app (online/scripts/stage_public.sh): build output, deployed from the working tree, not committed
+/online/public/index.html
+/online/public/b/
 /online/.env
 
 # rush-rewrite build output (tools/refactor/build.sh)

@@ -42,7 +42,7 @@ It follows the owner's decisions (plans/online.md later sections):
 | `lib/protocol/`     | Peer protocol, transport-agnostic and pure: `wire.ts` (binary format), `host.ts` (input timeline), `timeline.ts` (canonical log, prediction / rollback bookkeeping), `session.ts` (one peer, host or not), `migration.ts`, `desync.ts`, `clock.ts`, `match.ts`.                                       |
 | `dev/server.ts`     | Local HTTP server around the same router (`npm run dev`).                                                                                                                                                                                                                                             |
 | `test/`             | Unit tests, the 16-player HTTP integration harness, and the 16-peer network simulation (`test/sim/`).                                                                                                                                                                                                 |
-| `public/`           | Static output. A placeholder for now; the web build goes here later.                                                                                                                                                                                                                                  |
+| `public/`           | Static output: the staged web app (`scripts/stage_public.sh`; build output, not committed).                                                                                                                                                                                                           |
 
 ## Endpoints
 
@@ -412,10 +412,16 @@ RUSH_RESOURCES=../Rush2049-Mac/Resources npx vitest run test/leaderboards-real.t
 3. **TURN.** In the Cloudflare dashboard go to Realtime → TURN Server and create a TURN key. Then, in Vercel →
    Settings → Environment Variables, add `CLOUDFLARE_TURN_KEY_ID` and `CLOUDFLARE_TURN_KEY_API_TOKEN` (the key's API
    token) as **Sensitive**, for Production (and Preview if wanted).
-4. Deploy. `GET /api/health` should show `"store":"upstash","turnConfigured":true,"invitesRequired":true`. Leave the deployment
+4. Stage the web app into `public/` (build output, not committed): `online/scripts/stage_public.sh` builds the browser app
+   (`web/build.sh app page`; emsdk as in web/README.md) and writes `public/index.html` plus `public/b/<build>/` (the app, its
+   resources and the built-in remaster pack, about 55 MB). `vercel.json` serves `public/b/` as immutable. Then deploy from `online/`
+   with the CLI (`vercel deploy --prod`): the upload is the working tree (`.vercelignore` does not exclude `public/`), and Vercel
+   compiles `api/`. A Git-integration build would not have `public/`, since the web build needs emsdk. CLI uploads are capped at
+   100 MB of source files on Hobby and 1 GB on Pro (https://vercel.com/docs/limits).
+5. Deploy. `GET /api/health` should show `"store":"upstash","turnConfigured":true,"invitesRequired":true`. Leave the deployment
    public (no Vercel password or deployment protection): invites guard online play. Make the testers' links with
    `scripts/invites.mjs` ("Invites" above).
-5. Optional: Vercel Firewall rate-limit rules for `/api/*` as a second layer, and a spend cap on the Upstash
+6. Optional: Vercel Firewall rate-limit rules for `/api/*` as a second layer, and a spend cap on the Upstash
    database.
 
 ## Cost estimate (rough, unverified; re-check current prices)
