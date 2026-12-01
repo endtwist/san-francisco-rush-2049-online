@@ -669,6 +669,7 @@ struct RHLETrackPaths {
     }
 
     var isEmpty: Bool { segments.isEmpty }
+    var segmentCount: Int { segments.count }
 
     /// The nearest path point within `reach` of `p` (x, z) and its distance; nil when none is that near.
     func nearest(_ p: SIMD2<Float>, reach: Float) -> (point: SIMD2<Float>, distance: Float)? {

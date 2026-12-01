@@ -498,7 +498,12 @@ final class RHLEForest {
     /// Sets the track's paths (x, z polylines: the minimap's route first); kept as they are when they have not changed.
     func setTrackPaths(_ paths: [[SIMD2<Float>]]) {
         let p = RHLETrackPaths(paths)
-        if p.signature != trackPaths.signature { trackPaths = p; wallSides = [:] }
+        if p.signature != trackPaths.signature {
+            trackPaths = p; wallSides = [:]
+            if RHLEForest.debugModels {
+                FileHandle.standardError.write(Data("[trees] track paths: \(paths.map { $0.count }) points, \(p.segmentCount) segments\n".utf8))
+            }
+        }
     }
     var sunColor = SIMD3<Float>(1.0, 0.85, 0.65)
     var frameNumber = 0
