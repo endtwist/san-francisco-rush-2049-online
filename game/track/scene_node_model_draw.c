@@ -27,6 +27,7 @@
 #include "render/scene_native.h"
 #include "native/layout.h"
 #include "render/view_detail.h"
+#include "render/ghost_car.h"   /* car_bodies_model_skipped */
 f32 pp_atan2f(f32 y, f32 x);
 
 
@@ -101,13 +102,17 @@ s32 scene_node_model_draw(GfxCmd **gp, const ModelRec *parent, s32 count, s32 fl
         z = offset[2];
         track_render.last_distance = sqrtf((x * x + y * y) + z * z);
     }
-    if (node->flags & (256u << (view & 31)))
+    if (node->flags & (256u << (view & 31))) {
+        car_bodies_model_skipped(node, view);
         return 0;
+    }
     /* the host's view detail (NEW; 1 and 1 = the ROM): this runs only in the view pass (render_view -> scene_walk) */
     const ViewDetail *detail = view_detail();
     if (ARRAY_AT(set->level, lod).dist != 0.0f
-        && ARRAY_AT(set->level, lod).dist * node->scaleA * detail->draw_distance_scale < track_render.last_distance)
+        && ARRAY_AT(set->level, lod).dist * node->scaleA * detail->draw_distance_scale < track_render.last_distance) {
+        car_bodies_model_skipped(node, view);   /* NEW: tests (render/ghost_car.h); nothing else changes */
         return 0;
+    }
     if (node->flags & NODE_LEVEL_FORCED) {
         lod = (s32)(node->flags & 3);
         if (lod >= set->nlevels)
@@ -116,8 +121,10 @@ s32 scene_node_model_draw(GfxCmd **gp, const ModelRec *parent, s32 count, s32 fl
         while (lod != 0 && track_render.last_distance < ARRAY_AT(set->level, lod - 1).dist * node->scaleA * detail->lod_distance_scale)
             lod--;
     }
-    if (ARRAY_AT(set->level, lod).dl == NULL && ARRAY_AT(set->level, lod).raw_dl == 0)
+    if (ARRAY_AT(set->level, lod).dl == NULL && ARRAY_AT(set->level, lod).raw_dl == 0) {
+        car_bodies_model_skipped(node, view);
         return 0;
+    }
     camera = &ARRAY_AT(views, view);
     if (node->flags & NODE_FACE_CAMERA) {
         GuLookAt *lights = gfx3d_lookat_slot();   /* the frame block's next look-at record (native/gfx3d.h) */

@@ -431,6 +431,28 @@ EMSCRIPTEN_KEEPALIVE void web_view_car_state(unsigned out)
     o[5] = game_car[car & 15].render_state; o[6] = game_car[car & 15].place_locked; o[7] = c.place; o[8] = (int32_t)(c.speed + 0.5f);
 }
 
+/* what decides whether car `car`'s body is drawn (debugging the frames a test captures), as i32 at out: Car.in_game (-1: no such
+ * car), CarData.flags, collidable, colour alpha (CarData.color), in_tunnel, render_state, view_slot, the flags word of its root scene
+ * node (car_part_slots[car].model_nodes[0]: bit 31 hides it everywhere, bit 8 + v in view v) and of its body node
+ * (car_part_slots[car].node), Car.respawn, Car.done_b, Car.hide_car, the slot's kind (SlotStatus.kind: 0 drone, 6 human), Car.clock and
+ * CarData.collide_time in ms, the game's frame counter (framecount) (16 words) */
+EMSCRIPTEN_KEEPALIVE void web_car_body_state(int car, unsigned out)
+{
+    int32_t *o = (int32_t *)(uintptr_t)out;
+    memset(o, 0, 16 * sizeof *o);
+    if (car < 0 || car >= race_car_slots()) { o[0] = -1; return; }
+    const CarData *c = &game_car[car];
+    const Car *m = &cars[car];
+    const CarPartSlot *s = &car_part_slots[car];
+    o[0] = m->in_game; o[1] = (int32_t)c->flags; o[2] = c->collidable; o[3] = (int32_t)c->color; o[4] = c->in_tunnel;
+    o[5] = c->render_state; o[6] = c->view_slot;
+    o[7] = s->model_nodes[0] > 0 ? (int32_t)models[s->model_nodes[0]].flags : 0;
+    o[8] = s->node > 0 ? (int32_t)models[s->node].flags : 0;
+    o[9] = m->respawn; o[10] = m->done_b; o[11] = m->hide_car;
+    o[12] = slots[car].kind; o[13] = (int32_t)(m->clock * 1000.0f); o[14] = (int32_t)(c->collide_time * 1000.0f);
+    o[15] = (int32_t)framecount;
+}
+
 /* ---- leaderboard runs (web/online/src/leaderboard-run.ts; web/README.md "Leaderboards") ----
  * A run for the boards is a match of one human seat from the direct start (gcb.h GcbMatchConfig.direct): single race, practice or stunt,
  * played on this page alone. Its board's rules are fixed here, so every run of a board starts alike and replays alike (the lobby's
@@ -528,6 +550,12 @@ EMSCRIPTEN_KEEPALIVE void web_ghost_set(int active, unsigned pose)
 
 /* the models the ghost car's walks drew so far (a test checks that a ghost was drawn) */
 EMSCRIPTEN_KEEPALIVE int web_ghost_models_drawn(void) { return ghost_car_models_drawn(); }
+
+/* the car bodies the views drew (render/ghost_car.h car_bodies_counts) as CAR_BODIES_COUNTS i32 at out: frames checked, frames with a
+ * racing car's body missing, the last frame's cars with a missing body (bit per car), its ghosting cars, its racing cars, the models the
+ * ghosting cars' translucent walks drew so far, the ghosting cars' frames, those with the body shown, the runs of shown frames, those
+ * shorter than one and a half fields, the cars drawn beyond their cull distance */
+EMSCRIPTEN_KEEPALIVE void web_car_bodies(unsigned out) { car_bodies_counts((s32 *)(uintptr_t)out); }
 
 /* where the game is, as i32 at out: [0] the game state word (gcb_game_state: the race states 0x00040000 .. 0x02000000, the front end
  * below them), [1] the post-race screen's mode (results_screen_mode: 3 the high-score entry, 5 the top-5 table). A board run from the

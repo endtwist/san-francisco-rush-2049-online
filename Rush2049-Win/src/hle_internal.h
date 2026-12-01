@@ -299,6 +299,7 @@ typedef struct {
     int drawsSubmitted, drawsSkipped, triangles;
     int generatedDraws, uberDraws, unmodelled;
     int objectsHidden, callsSubstituted, trianglesSmoothed;
+    int carBodies, carBodiesDrawn;   /* car body calls with a GLB substitute and a draw in the pass; those whose substitute was drawn */
     double smoothMs;
     int texturesBound, texturesSubstituted;
     int pipelines;
@@ -702,6 +703,7 @@ typedef struct HleRenderer {
     int (*paintIndex)(uint16_t color);   /* the N64 paint colour index of an RGBA5551 colour (-1 none): gcb_paint_index */
     /* this frame's substitutes and smoothed draws */
     const HleModel **callModel;          /* per call: its substitute, or NULL */
+    unsigned char *callModelDrawn;       /* per call: its substitute prepared in this pass (at the first of its draws the pass draws) */
     int callModelCap;
     HleGlbU *glbU;
     int nglbU, glbUCap;

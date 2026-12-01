@@ -244,6 +244,10 @@ EMSCRIPTEN_KEEPALIVE unsigned web_match_frame(int want_hash)
  * the environment (which a match hashes), so peers may choose differently. */
 EMSCRIPTEN_KEEPALIVE void web_set_high_quality(int on) { game_set_high_quality(on); }
 
+/* the last frame drawn: its car body calls with a GLB substitute and a draw in the scene, and those whose substitute was drawn (2 i32 at
+ * out; tests: every one drawn) */
+EMSCRIPTEN_KEEPALIVE void web_render_car_bodies(unsigned out) { game_car_bodies((int *)(uintptr_t)out); }
+
 /* the screens' instance is paused while the match instance runs: on its return, the keys pressed meanwhile are forgotten */
 EMSCRIPTEN_KEEPALIVE void web_input_flush(void)
 {

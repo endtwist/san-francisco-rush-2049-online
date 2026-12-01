@@ -35,5 +35,7 @@ void host_gamepad_rumble(int on);   /* the Rumble Pak's motor on the controller,
 
 /* High quality (hle.h): the user's choice, 1 / 0, or -1 = the default (on with a texture pack); applies to the live view at once */
 void game_set_high_quality(int on);
+/* the last frame drawn: its car body calls with a GLB substitute and a draw in the scene (out[0]), those whose substitute was drawn (out[1]) */
+void game_car_bodies(int out[2]);
 
 #endif

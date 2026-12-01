@@ -62,7 +62,18 @@ type AppModule = ScreensModuleExports &
     _web_heap_zone(zone: number, outPtr: number): void;
     _web_view_counts(outPtr: number): void;
     _web_view_car_state(outPtr: number): void;
+    _web_car_body_state(car: number, outPtr: number): void;
+    _web_car_bodies(outPtr: number): void;
+    _web_render_car_bodies(outPtr: number): void;
   };
+
+/** The car bodies a match's views drew (window.rushOnline.carBodies): web_car_bodies (the game's side) and web_render_car_bodies (the
+ * renderer's, summed over the frames drawn). */
+interface CarBodyCounts {
+  frames: number; framesMissing: number; missingCars: number; ghosting: number; racing: number; ghostModels: number;
+  graceFrames: number; graceShown: number; shownRuns: number; shortRuns: number; farCars: number;
+  renderedBodies: number; renderedBodiesMissing: number; renderFramesMissing: number;
+}
 
 /** web/shell/shell.js window.RushApp */
 interface RushApp {
@@ -107,6 +118,15 @@ interface PageState {
   captureNext(name: string): void;
   /** The watched car when the match frame `name` was captured (null: not captured yet, or a screens frame). */
   shotCar(name: string): unknown;
+  /** RUSH_CAR_PROBE=N: every N-th match frame drawn, what decides each car's body (web_car_body_state), with the tick. */
+  carProbe(): unknown[];
+  /** The car bodies the match's views drew (web_car_bodies), per match: frames checked, frames with a racing car's body missing, the cars
+   * missing in the last such frame (bit per car), the last frame's ghosting cars and racing cars, the ghosting cars' translucent models;
+   * the ghosting cars' frames, those with the body shown, the runs of shown frames and those shorter than 1.5 fields; the renderer's car body calls
+   * with a GLB substitute over the frames drawn, those it did not draw, and the frames with one it did not draw (web_render_car_bodies). */
+  carBodies(): CarBodyCounts[];
+  /** RUSH_CAR_PROBE: every car's body state when the match frame `name` was captured. */
+  shotBodies(name: string): unknown;
   memory(): MemoryReport;
   /** The screens' host state (rooms, room, match, results). */
   lobby(): unknown;
@@ -195,6 +215,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     matches: [],
     captureNext: (name) => pendingCaptures.push(name),
     shotCar: (name) => shotCars[name] ?? null,
+    carProbe: () => carProbeSamples,
+    carBodies: () => carBodyCounts,
+    shotBodies: (name) => shotBodies[name] ?? null,
     memory: () => memoryReport(),
     lobby: () => structuredClone(host.state),
     recordsWhere: -1,
@@ -272,10 +295,18 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   /** The next capture asked for is taken of the frame the module draws next (web_capture_next; it lands in window.rushShots). */
   /** The watched car when each match frame was captured (name -> web_view_car_state), set by the match instance. */
   const shotCars: Record<string, unknown> = {};
-  function requestCapture(m: AppModule, carState?: () => unknown) {
+  /** RUSH_CAR_PROBE samples (tests: web/test/online_e2e.mjs --car-probe) */
+  const carProbeEvery = Number(settings.RUSH_CAR_PROBE || 0);
+  const carProbeSamples: unknown[] = [];
+  const shotBodies: Record<string, unknown> = {};
+  /** web_car_bodies of each match this page played, the last frame's (window.rushOnline.carBodies) */
+  const carBodyCounts: CarBodyCounts[] = [];
+  let carProbeFrames = 0;
+  function requestCapture(m: AppModule, carState?: () => unknown, carBodies?: () => unknown) {
     const name = pendingCaptures.shift();
     if (!name) return;
     if (carState) shotCars[name] = carState();
+    if (carBodies && carProbeEvery > 0) shotBodies[name] = carBodies();
     const bytes = new TextEncoder().encode(`${name}.png`);
     const p = m._web_malloc(bytes.length + 1);
     m.HEAPU8.set(bytes, p);
@@ -448,7 +479,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat}`);
       const m = await app.createInstance({
         canvas: this.canvas,
-        env: { RUSH_MATCH_INSTANCE: '1' },
+        // RUSH_GHOSTING (view only: how a car in its grace period after a re-placement is drawn, render/ghost_car.h) is the one page
+        // setting it takes
+        env: { RUSH_MATCH_INSTANCE: '1', ...(settings.RUSH_GHOSTING ? { RUSH_GHOSTING: settings.RUSH_GHOSTING } : {}) },
         label: 'match',
         pak: false,
         inheritSettings: false,
@@ -601,9 +634,11 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           if (n.type === 'host-change') console.log(`[online] host: seat ${n.seat}, term ${n.epoch}, from tick ${n.tick}`);
         }
         const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
-        requestCapture(m, () => this.carState());
+        requestCapture(m, () => this.carState(), () => this.carBodies());
         const d0 = performance.now();
         const pixels = m._web_match_frame(wantHash);
+        if (carProbeEvery > 0 && ++carProbeFrames % carProbeEvery === 0) carProbeSamples.push(this.carBodies());
+        this.countCarBodies();
         const drawMs = performance.now() - d0;
         this.timing.drawMs += drawMs;
         this.frameWork[Math.min(400, Math.floor((stepMs + drawMs) * 4))]++;
@@ -647,6 +682,58 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     }
 
     /** The watched car now (web_view_car_state): what a frame drawn now shows of it (camera 4: the wreck camera). */
+    private bodyCounts: CarBodyCounts | null = null;
+
+    /** web_car_bodies after a frame drawn: this match's entry of window.rushOnline.carBodies, and a console line at each frame with a
+     * racing car's body missing (the views left its root hidden) */
+    countCarBodies() {
+      const m = this.module!;
+      if (!m._web_car_bodies) return;
+      const p = m._web_malloc(11 * 4);
+      m._web_car_bodies(p);
+      const v = new Int32Array(m.HEAPU8.buffer, p, 11);
+      const now = { frames: v[0], framesMissing: v[1], missingCars: v[2] >>> 0, ghosting: v[3] >>> 0, racing: v[4], ghostModels: v[5],
+                    graceFrames: v[6], graceShown: v[7], shownRuns: v[8], shortRuns: v[9], farCars: v[10] >>> 0,
+                    renderedBodies: 0, renderedBodiesMissing: 0, renderFramesMissing: 0 };
+      // the renderer's side (web_render_car_bodies): the car body calls with a GLB substitute in the frame drawn, and those it drew
+      let renderedBodies = 0, missing = 0;
+      if (m._web_render_car_bodies) {
+        m._web_render_car_bodies(p);
+        const rv = new Int32Array(m.HEAPU8.buffer, p, 2);
+        renderedBodies = rv[0];
+        missing = rv[0] - rv[1];
+      }
+      m._web_free(p);
+      const before = this.bodyCounts;
+      const rendered = {
+        renderedBodies: (before?.renderedBodies ?? 0) + renderedBodies,
+        renderedBodiesMissing: (before?.renderedBodiesMissing ?? 0) + missing,
+        renderFramesMissing: (before?.renderFramesMissing ?? 0) + (missing > 0 ? 1 : 0),
+      };
+      if (missing > 0 && !(before && before.renderFramesMissing > 0))
+        console.error(`[online] car body not drawn by the renderer: ${missing} of ${renderedBodies} at tick ${this.run!.timeline.simulatedTick}`);
+      Object.assign(now, rendered);
+      if (!this.bodyCounts) carBodyCounts.push((this.bodyCounts = now));
+      else if (now.framesMissing > this.bodyCounts.framesMissing)
+        console.error(`[online] car body missing: cars 0x${now.missingCars.toString(16)} at tick ${this.run!.timeline.simulatedTick}`);
+      Object.assign(this.bodyCounts, now);
+    }
+
+    /** Every car's body state now (web_car_body_state: 16 i32 each), with the simulated tick. */
+    carBodies() {
+      const m = this.module!;
+      const p = m._web_malloc(16 * 4);
+      const cars: number[][] = [];
+      for (let car = 0; car < 16; car++) {
+        m._web_car_body_state(car, p);
+        const v = Array.from(new Int32Array(m.HEAPU8.buffer, p, 16));
+        if (v[0] === -1) break;
+        cars.push(v);
+      }
+      m._web_free(p);
+      return { tick: this.run!.timeline.simulatedTick, cars };
+    }
+
     carState() {
       const m = this.module!;
       const p = m._web_malloc(9 * 4);

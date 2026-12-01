@@ -646,6 +646,7 @@ public final class RHLERenderer {
         lastForest = forestFrame
         var zimg: UInt32 = 0
         let lastCimg = frame.draws.last?.cimgAddr ?? 0
+        var modelsDrawn = Set<Int>()   // the calls whose GLB substitute this pass has drawn
         for (i, d) in frame.draws.enumerated() {
             if let only = onlyDraw, i > only { break }
             if d.n == 0 { stats.drawsSkipped += 1; continue }
@@ -657,9 +658,12 @@ public final class RHLERenderer {
             if d.kind == 2 && d.cimgAddr == zimg && zimg != 0 { stats.drawsSkipped += 1; continue }   // z clear
             if d.kind == 0 && firstScenePlacement == nil { let p = placement(i); firstScenePlacement = (p.scale ?? squeeze, p.offset) }
             if d.call >= 0, let m = subst[d.call] {
-                let c = frame.calls[d.call]
-                if i == c.firstDraw { drawModel(m, call: c, callIndex: d.call, frame: frame, enc: enc, width: width, height: height, sx: sx, sy: sy,
-                                                squeeze: squeeze, placement: placement(i)) }
+                // at the first of the call's draws this pass draws: its first draw may be empty (every triangle culled by the
+                // interpreter) or left out of the pass, and the GLB was then never drawn
+                if modelsDrawn.insert(d.call).inserted {
+                    drawModel(m, call: frame.calls[d.call], callIndex: d.call, frame: frame, enc: enc, width: width, height: height, sx: sx,
+                              sy: sy, squeeze: squeeze, placement: placement(i))
+                }
                 continue
             }
             if let ff = forestFrame, let plan = ff.plans[i] {

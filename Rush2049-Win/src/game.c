@@ -588,6 +588,8 @@ long game_field(void)
 
 int game_wants_quit(void) { return G.quit; }
 
+void game_car_bodies(int out[2]) { hle_car_bodies(G.hle, out); }
+
 void game_set_high_quality(int on)
 {
     hle_set_high_quality_choice(on);

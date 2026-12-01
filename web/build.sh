@@ -193,7 +193,7 @@ PY
   fi
   echo "[web] app: link -> build/rush2049.{js,wasm}"
   local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
-  EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_set_high_quality,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending"
+  EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_set_high_quality,_web_render_car_bodies,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending"
   EXPORTS="$EXPORTS,_web_records_publish,_web_records_take_action,_web_records_record_size,_web_records_where"
   EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_online_create_track,_web_game_state,_web_instance_release,_web_capture_next,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
   # MODULARIZE: one page runs two instances of the app (the ONLINE screens, then the match: web/online/src/browser/online-page.ts),
@@ -232,7 +232,7 @@ MATCH_EXPORTS="$MATCH_EXPORTS,_web_match_simulated_tick,_web_match_over,_web_mal
 # the match from the ONLINE screens' request, and its results (web_match.c)
 ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_online_record_size,_web_autopilot_stick,_web_match_frame_recording,_web_view_counts"
 # desync diagnosis: the live hash, what the hash leaves out, what a byte of the state is (web_match.c)
-ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes,_web_describe_address,_web_view_car_state"
+ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes,_web_describe_address,_web_view_car_state,_web_car_body_state,_web_car_bodies"
 # leaderboard runs: the solo start, its result, the car's pose and the ghost car (web_match.c "leaderboard runs")
 ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_begin_solo,_web_solo_result,_web_car_pose,_web_ghost_set,_web_ghost_models_drawn,_web_solo_phase"
 
