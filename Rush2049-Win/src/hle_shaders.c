@@ -79,31 +79,53 @@
 "    vec4 tile0;             // the draw's tile 0: shift factors, uls / ult\n" \
 "    vec4 eye;               // the camera (world)\n" \
 "    vec4 prevEye;           // the camera 1/60 s earlier\n" \
+"    vec4 strip;             // a wall's understory: cut line t, ragged amplitude, darkening\n" \
 "} F;\n"
 
-/* the kinds of a tree mesh's vertices and their cut-outs */
+/* the kinds of a tree mesh's vertices (6 a revolved shell, 7 its opaque core, 8 a leafy tree's art card) */
 #define HLE_TREE_KINDS \
-"bool tree_is_cluster(float kind) { return (kind > 0.5 && kind < 1.5) || (kind > 3.5 && kind < 5.5); }\n" \
-"float tree_angle(vec2 v) { return v.x == 0.0 && v.y == 0.0 ? 0.0 : atan(v.y, v.x); }   // Metal's atan2(0, 0) = 0\n" \
-"// the cut-out of a cluster or shell (signed: > 0 inside; card in [-1, 1] for a cluster): kind 1 a leaf cluster (round, lobed),\n" \
-"// kind 4 a needle spray (wide, drooping, many points), kind 5 a pine's leader (tall, narrow), kind 2 a cone tier's ragged lower\n" \
-"// edge (card.x around, card.y 0 at the apex .. 1 at the rim), others whole (kinds 6 and 7: a revolved shell, its core)\n" \
-"float tree_mask(float kind, float seed, vec2 card) {\n" \
-"    float s = seed * 6.2831853;\n" \
-"    float a = tree_angle(card);\n" \
-"    float leaf = 0.80 + 0.11 * sin(a * 5.0 + s) + 0.07 * sin(a * 9.0 + s * 2.7) + 0.04 * sin(a * 17.0 + s * 5.1) - length(card);\n" \
-"    vec2 c = vec2(card.x, card.y + 0.18 * card.x * card.x);     // droops at its ends\n" \
-"    float b = tree_angle(c);\n" \
-"    float spray = 0.80 + 0.06 * sin(b * 5.0 + s) + 0.09 * abs(sin(b * 15.0 + s * 2.3)) + 0.07 * abs(sin(b * 31.0 + s * 4.1)) - 0.08\n" \
-"                - length(c * vec2(0.9, 2.1));\n" \
-"    float leader = 0.75 + 0.1 * sin(a * 9.0 + s) + 0.06 * sin(a * 15.0 + s * 1.9) - length(card * vec2(1.8, 0.95));\n" \
-"    float u = card.x * 6.2831853;\n" \
-"    float rim = 0.72 + 0.10 * sin(u * 7.0 + s) + 0.08 * abs(sin(u * 23.0 + s * 3.0)) + 0.05 * abs(sin(u * 53.0 + s * 1.7)) - card.y;\n" \
-"    if (kind > 0.5 && kind < 1.5) return leaf;\n" \
-"    if (kind > 5.5) return 1.0;\n" \
-"    if (kind > 4.5) return leader;\n" \
-"    if (kind > 3.5) return spray;\n" \
-"    return kind > 1.5 && kind < 2.5 ? rim : 1.0;\n" \
+"bool tree_is_art_card(float kind) { return kind > 7.5 && kind < 8.5; }\n" \
+
+#define HLE_LOOK_HASH \
+"float look_hash(uvec2 p, uint s) {\n" \
+"    uint h = p.x * 1973u + p.y * 9277u + s * 26699u + 0x9E37u;\n" \
+"    h = (h ^ (h >> 13)) * 0x5bd1e995u; h ^= h >> 15; h *= 0x27d4eb2du; h ^= h >> 16;\n" \
+"    return float(h & 0xFFFFFFu) / 16777216.0;\n" \
+"}\n"
+
+/* the model trees' fragment inputs and colour (RHLEForestModels tree_model_lit / tree_model_foliage, the same constants) */
+#define HLE_TREE_MODEL_FS \
+"uniform vec4 u_part;          // mesh: foliage, -, mixed, -; impostor: 1, mixed, tile size, bottom (model units)\n" \
+"flat in vec3 v_crown;         // the crown's centre (world)\n" \
+"flat in vec4 v_target;        // the foliage's palette colour, w: the model's mean foliage brightness\n" \
+"flat in vec4 v_targetBark;    // the same for the bark\n" \
+"flat in vec2 v_crownFade;     // the crown's radius (world), the level fade\n" \
+"flat in vec4 v_views;         // impostors: the two nearest views and the blend toward the second\n" \
+"flat in vec3 v_ax, v_ay, v_az;   // impostors: the model's axes (unit, world)\n" \
+"vec3 g_model_normal;\n" \
+"// colour: the texel recoloured toward the species' palette (foliage or bark), the game's vertex colours, the sun; foliage normals bent\n" \
+"// toward the crown's sphere and darker inside it. n comes back as lit (the look's normal target).\n" \
+"vec3 tree_model_lit(vec3 albedo, inout vec3 n, float foliage) {\n" \
+"    vec3 toCentre = v_wpos - v_crown;\n" \
+"    float dist = length(toCentre) / v_crownFade.x;\n" \
+"    vec3 sphere = dist > 1e-4 ? toCentre / (dist * v_crownFade.x) : vec3(0.0, 1.0, 0.0);\n" \
+"    n = normalize(mix(n, sphere, 0.6 * foliage));\n" \
+"    float ao = mix(1.0, mix(0.8, 1.1, clamp(dist, 0.0, 1.0)), foliage);\n" \
+"    vec3 L = F.sun.xyz;\n" \
+"    float diffuse = clamp((dot(n, L) + F.sunTint.w) / (1.0 + F.sunTint.w), 0.0, 1.0);\n" \
+"    vec3 ambient = mix(F.ground.rgb, F.sky.rgb, n.y * 0.5 + 0.5) * ao;\n" \
+"    vec3 light = ambient + F.sunTint.rgb * (F.sun.w * (diffuse - 0.3));\n" \
+"    // the palette's colour at the texel's own brightness (relative to the model's mean; foliage at 70% of its contrast), a tenth of\n" \
+"    // the texel's own hue kept; foliage a quarter brighter (the models' crowns measured 20% darker than the game's cards)\n" \
+"    vec4 target = mix(v_targetBark, v_target, foliage);\n" \
+"    float rel = mix(1.0, dot(albedo, vec3(0.3, 0.59, 0.11)) / target.w, mix(1.0, 0.7, foliage));\n" \
+"    vec3 tinted = mix(target.rgb * rel, albedo * (dot(target.rgb, vec3(0.3, 0.59, 0.11)) / target.w), 0.1);\n" \
+"    return tinted * mix(1.0, 1.25, foliage) * v_shade.rgb * light;\n" \
+"}\n" \
+"// how much a texel is foliage: its material's (or the impostor mask's) say, and in a one-texture model (mixed) only where it is\n" \
+"// greener than red (trunks are brown and keep the bark colour)\n" \
+"float tree_model_foliage(float material, float mixed, vec3 albedo) {\n" \
+"    return mixed > 0.5 ? material * smoothstep(-0.03, 0.03, albedo.g - albedo.r) : material;\n" \
 "}\n"
 
 /* a tree mesh's vertex (attributes 0-4) and its instance (attributes 5-11, one per instance), placed in the world */
@@ -111,8 +133,8 @@
 "layout(location = 0) in vec3 a_pos;        // texel units: x, z about the trunk, y up from the ground\n" \
 "layout(location = 1) in vec3 a_normal;     // the canopy volume's normal\n" \
 "layout(location = 2) in vec2 a_texel;      // the texel it samples\n" \
-"layout(location = 3) in vec2 a_card;       // the card / shell coordinate of its cut-out\n" \
-"layout(location = 4) in vec4 a_extra;      // ambient occlusion, kind, card seed, cluster half width\n" \
+"layout(location = 3) in vec2 a_card;       // the card coordinate (an art card: its s / t in [0, 1]; a shell: the trunk's column, its slide)\n" \
+"layout(location = 4) in vec4 a_extra;      // ambient occlusion, kind, card seed, -\n" \
 "layout(location = 5) in vec4 i_base;       // the tree's base (world), seed\n" \
 "layout(location = 6) in vec4 i_axisX;      // world units per texel unit; w the level dissolve\n" \
 "layout(location = 7) in vec4 i_axisY;\n" \
@@ -120,7 +142,10 @@
 "layout(location = 9) in vec4 i_colourBottom;\n" \
 "layout(location = 10) in vec4 i_colourTop;\n" \
 "layout(location = 11) in vec4 i_canopy;    // canopy ellipsoid: centre height, vertical radius, horizontal radius; the tree's top\n" \
-"struct TreeInstance { vec4 base, axisX, axisY, axisZ, colourBottom, colourTop, canopy; };\n" \
+"layout(location = 12) in uvec4 i_cornersA; // a leafy tree's game cards' vertex colours (RGBA8, r low): bottom left, bottom right,\n" \
+"layout(location = 13) in uvec4 i_cornersB; //   top left, top right in the card's s / t\n" \
+"layout(location = 14) in vec4 i_secondCard; // its second game card: trunk point x, z (texel units from the base), angle\n" \
+"struct TreeInstance { vec4 base, axisX, axisY, axisZ, colourBottom, colourTop, canopy; uvec4 cornersA, cornersB; vec4 secondCard; };\n" \
 "vec3 tree_world(TreeInstance t, vec3 p) { return t.base.xyz + t.axisX.xyz * p.x + t.axisY.xyz * p.y + t.axisZ.xyz * p.z; }\n" \
 "// a direction from the tree's texel space to the world (normals: the axes are orthogonal, scaled)\n" \
 "vec3 tree_normal(TreeInstance t, vec3 n) {\n" \
@@ -141,19 +166,27 @@
 "    float depth = clamp(max(exitT, 0.0) * sqrt(a), 0.0, 2.0);\n" \
 "    return exp(-1.0 * depth);\n" \
 "}\n" \
-"// a cluster's corner: its centre (world) moved across the plane facing `toward` by card * halfWidth (texel units -> world)\n" \
-"vec3 tree_cluster_corner(TreeInstance t, vec3 centre, vec2 card, float halfWidth, vec3 toward) {\n" \
-"    vec3 right = cross(vec3(0.0, 1.0, 0.0), toward);\n" \
-"    right = dot(right, right) > 1e-8 ? normalize(right) : vec3(1.0, 0.0, 0.0);\n" \
-"    vec3 up = cross(toward, right);\n" \
-"    // across by the tree's horizontal texel size, up by its vertical one (the game's cards stretch their texels upright)\n" \
-"    return centre + (right * (card.x * length(t.axisX.xyz)) + up * (card.y * length(t.axisY.xyz))) * halfWidth;\n" \
-"}\n" \
 "// a revolved shell's texel s: its row's middle plus the vertex's place across the view from `toward` (texel units)\n" \
 "float tree_view_s(TreeInstance t, vec3 p, float rowMiddle, vec3 toward) {\n" \
 "    vec3 right = cross(vec3(0.0, 1.0, 0.0), toward);\n" \
 "    right = dot(right, right) > 1e-8 ? normalize(right) : vec3(1.0, 0.0, 0.0);\n" \
 "    return rowMiddle + (p.x * dot(t.axisX.xyz, right) + p.z * dot(t.axisZ.xyz, right)) / length(t.axisX.xyz);\n" \
+"}\n" \
+"// a leafy tree's art card: its vertex (u across the card, height, depth along the card's normal) turned to the card's angle and\n" \
+"// moved to its trunk point (normal.x: 0 the canonical game card at the base, 1 the second game card (secondCard: its trunk point\n" \
+"// x, z and angle), between them a card between the two; plus normal.y to the angle), in the tree's texel space\n" \
+"vec3 tree_art_card_local(TreeInstance t, vec3 p, vec3 n) {\n" \
+"    float a = n.x * t.secondCard.z + n.y;\n" \
+"    vec2 d = vec2(cos(a), sin(a));\n" \
+"    vec2 o = t.secondCard.xy * n.x;\n" \
+"    return vec3(d.x * p.x - d.y * p.z + o.x, p.y, d.y * p.x + d.x * p.z + o.y);\n" \
+"}\n" \
+"vec4 tree_unpack(uint c) { return vec4(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u), float(c >> 24)) / 255.0; }\n" \
+"// a game card's vertex colours (RGBA8 corners: bottom left, bottom right, top left, top right in its s / t) at f in [0, 1]^2\n" \
+"vec4 tree_card_colour(uvec4 c, vec2 f) {\n" \
+"    vec4 b = mix(tree_unpack(c.x), tree_unpack(c.y), f.x);\n" \
+"    vec4 t = mix(tree_unpack(c.z), tree_unpack(c.w), f.x);\n" \
+"    return mix(b, t, f.y);\n" \
 "}\n" \
 "const float tree_depth_scale = 0.55;\n"
 
@@ -312,11 +345,14 @@ HLE_FOREST_BLOCK
 "in vec3 v_localNormal;\n"
 "flat in float v_viewProjected;\n"
 HLE_TREE_KINDS
-"float look_hash(uvec2 p, uint s) {\n"
-"    uint h = p.x * 1973u + p.y * 9277u + s * 26699u + 0x9E37u;\n"
-"    h = (h ^ (h >> 13)) * 0x5bd1e995u; h ^= h >> 15; h *= 0x27d4eb2du; h ^= h >> 16;\n"
-"    return float(h & 0xFFFFFFu) / 16777216.0;\n"
-"}\n"
+HLE_LOOK_HASH
+"#endif\n"
+"#if defined(RHLE_TREE_MODEL) || defined(RHLE_UNDERSTORY)\n"   /* the model trees (hle_forest_models.c), a wall's understory */
+HLE_FOREST_BLOCK
+HLE_LOOK_HASH
+"#endif\n"
+"#ifdef RHLE_TREE_MODEL\n"
+HLE_TREE_MODEL_FS
 "#endif\n"
 "\n"
 "vec2 g_dsx, g_dsy;       // dFdx/dFdy(st) at the pixel centre, uniform control flow\n"
@@ -428,7 +464,11 @@ HLE_TREE_KINDS
 "#ifdef RHLE_LOOK\n"
 "    // the normal (the GLB's, else the triangle's, turned toward the eye at the origin) and the motion; alpha 0 (a draw that is not a\n"
 "    // surface) leaves the targets as they are under the alpha / additive blend\n"
+"#ifdef RHLE_TREE_MODEL\n"
+"    vec3 n = g_model_normal;   // the model tree's lit normal (its look normal target)\n"
+"#else\n"
 "    vec3 n = dot(v_wnrm, v_wnrm) > 1e-8 ? v_wnrm : cross(g_wpos_dx, g_wpos_dy);\n"
+"#endif\n"
 "    n = dot(n, n) > 1e-20 ? normalize(n) : vec3(0.0, 1.0, 0.0);\n"
 "    if (dot(n, v_wpos) > 0.0) n = -n;\n"
 "    vec2 motion = vec2(0.0);\n"
@@ -556,11 +596,60 @@ HLE_TREE_KINDS
 "    return clamp(vec4(rgb, al), 0.0, 1.0);\n"
 "}\n"
 "\n"
+"#ifdef RHLE_TREE_MODEL\n"
+"// A model tree's fragment (RHLEForestModels rhle_fs_tree_model / rhle_fs_tree_impostor): the texel recoloured, lit, the draw's\n"
+"// fog, alpha path and blender (rhle_finish); the levels dissolved. Every derivative before the first discard.\n"
+"void main() {\n"
+"    g_dsx = dFdx(v_st_center); g_dsy = dFdy(v_st_center);\n"
+"    g_zslope = max(abs(dFdx(FRAG_Z)), abs(dFdy(FRAG_Z)));\n"
+"    g_wpos_dx = dFdx(v_wpos); g_wpos_dy = dFdy(v_wpos);\n"
+"#ifdef RHLE_TREE_IMPOSTOR\n"
+"    // between two views: a per-pixel dither by the angle (TAA blends it), no pop as the eye goes round\n"
+"    float k = look_hash(uvec2(gl_FragCoord.xy) + 3u, uint(F.xform.w) + 5u) < v_views.z ? v_views.y : v_views.x;\n"
+"    vec2 scale = vec2(0.25, 0.5);\n"
+"    vec2 uv = (vec2(mod(k, 4.0), floor(k / 4.0)) + clamp(v_st, 0.002, 0.998)) * scale;\n"
+"    vec2 dx = g_dsx * scale, dy = g_dsy * scale;   // the tile's own derivatives (no jump between tiles)\n"
+"    vec4 texel = textureGrad(x0, uv, dx, dy);\n"
+"    vec4 nm = textureGrad(x1, uv, dx, dy);\n"
+"    vec3 nl = nm.xyz * 2.0 - 1.0;\n"
+"    vec3 n = normalize(v_ax * nl.x + v_ay * nl.y + v_az * nl.z + 1e-5);\n"
+"    float foliage = tree_model_foliage(nm.a, u_part.y, texel.rgb);\n"
+"#else\n"
+"    vec4 texel = textureGrad(x0, v_st, g_dsx, g_dsy);\n"
+"    // multisampled (alpha to coverage): a hard cut, every sample or none (a soft ramp leaves thin leaves part covered, and TAA and\n"
+"    // the motion blur then thin them to a mist); TAA smooths the edges\n"
+"    if (u.lod.z != 0) texel.a = texel.a >= 0.5 ? 1.0 : 0.0;\n"
+"    vec3 n = normalize(v_wnrm);\n"
+"    if (!gl_FrontFacing) n = -n;\n"
+"    float foliage = tree_model_foliage(u_part.x, u_part.z, texel.rgb);\n"
+"#endif\n"
+"    vec3 col = tree_model_lit(texel.rgb, n, foliage);\n"
+"    vec4 cmb = vec4(col, texel.a);\n"
+"    g_alpha_width = fwidth(cmb.a);\n"
+"    g_model_normal = n;\n"
+"    // the finer level keeps the pixels whose hash is under the fade, the coarser one (fade + 2) the rest\n"
+"    float h = look_hash(uvec2(gl_FragCoord.xy), uint(F.xform.w));\n"
+"    float fade = v_crownFade.y;\n"
+"    if (fade < 1.5 ? h >= fade : h < fade - 2.0) discard;\n"
+"    vec4 shade = v_shade;\n"
+"    if (u.fogp.x > 0.5) shade.a = clamp((2.0 * FRAG_Z - 1.0) * u.fogp.y + u.fogp.z, 0.0, 255.0) / 255.0;\n"
+"    if (u.lod.z == 0 && cmb.a < 0.5) discard;\n"
+"    rhle_finish(cmb, shade, FRAG_Z);\n"
+"}\n"
+"#else\n"
 "// Uber combiner: any key, selectors from uniforms.\n"
 "void main() {\n"
 "    g_dsx = dFdx(v_st_center); g_dsy = dFdy(v_st_center);\n"
 "    g_zslope = max(abs(dFdx(FRAG_Z)), abs(dFdy(FRAG_Z)));\n"
 "    g_wpos_dx = dFdx(v_wpos); g_wpos_dy = dFdy(v_wpos);\n"
+"#ifdef RHLE_UNDERSTORY\n"
+"    // a forest wall's strip under its model trees (RHLEForestShaders rhle_fs_wall_understory): kept below a ragged line well under\n"
+"    // its canopy, spiky like the tops of the trees behind it (abs of sines: points up), darker toward the line\n"
+"    vec2 utc = v_st * u.tile[0].xy - u.tile[0].zw + 0.5;\n"
+"    float uline = F.strip.x + F.strip.y * (0.5 * sin(utc.x * 0.37 + 1.3) + 0.6 * abs(sin(utc.x * 1.9 + 0.4)) + 0.4 * abs(sin(utc.x * 4.3)) - 0.5);\n"
+"    float um = uline - utc.y;\n"
+"    float umWidth = fwidth(um);\n"
+"#endif\n"
 "#ifdef RHLE_TREE\n"
 "    // a revolved shell of a leafy tree: the art projected flat along the two card normals it faces most (fixed in the world,\n"
 "    // mirrored on the back), blended by its normal: from each card's own view the tree is the game's picture, between them a\n"
@@ -583,7 +672,7 @@ HLE_TREE_KINDS
 "    vec4 t0, t1; float lodfrac;\n"
 "    rhle_texels(v_st, t0, t1, lodfrac, true, true);\n"
 "#ifdef RHLE_TREE\n"
-"    if (v_info.x > 5.5 && v_viewProjected < 0.5) {\n"
+"    if (v_info.x > 5.5 && v_info.x < 7.5 && v_viewProjected < 0.5) {\n"
 "        vec2 dsx = g_dsx, dsy = g_dsy;\n"
 "        vec4 tz, tx, unused; float lz, lx;\n"
 "        g_dsx = stZdx; g_dsy = stZdy;\n"
@@ -596,6 +685,9 @@ HLE_TREE_KINDS
 "#endif\n"
 "    vec4 shade = v_shade;\n"
 "    if (u.fogp.x > 0.5) shade.a = clamp((2.0 * FRAG_Z - 1.0) * u.fogp.y + u.fogp.z, 0.0, 255.0) / 255.0;\n"   /* per-pixel fog */
+"#ifdef RHLE_UNDERSTORY\n"
+"    shade.rgb *= mix(1.0, F.strip.z, smoothstep(uline * 0.45, uline, utc.y));\n"
+"#endif\n"
 "    vec4 cmb;\n"
 "    if (cyc == 2) {\n"
 "        cmb = t0;                                          // copy mode\n"
@@ -604,25 +696,33 @@ HLE_TREE_KINDS
 "        if (cyc == 1) cmb = combine(u.c1, u.a1, cmb, t0, t1, shade, lodfrac);\n"
 "    }\n"
 "#ifdef RHLE_TREE\n"
-"    // a shell seen edge on would be a streak of stretched texels: it thins away (the clusters round it face the eye)\n"
 "    vec3 ng = cross(g_wpos_dx, g_wpos_dy);\n"
 "    float facing = dot(ng, ng) > 1e-20 ? abs(dot(normalize(ng), normalize(v_wpos - F.eye.xyz))) : 1.0;\n"
-"    float edgeOn = v_info.x > 1.5 && v_info.x < 3.5 ? 0.6 * (1.0 - smoothstep(0.08, 0.3, facing)) : 0.0;\n"
-"    float mask = tree_mask(v_info.x, v_info.y, v_card) - edgeOn;\n"
-"    cmb.a = min(cmb.a, clamp(0.5 + mask / max(fwidth(mask), 1e-4), 0.0, 1.0));\n"
-"    if (v_info.x > 6.5) cmb.a = 1.0;   // the opaque core\n"
+"    if (v_info.x > 6.5 && v_info.x < 7.5) cmb.a = 1.0;   // the opaque core\n"
+"#endif\n"
+"#ifdef RHLE_UNDERSTORY\n"
+"    cmb.a = min(cmb.a, clamp(0.5 + um / max(umWidth, 1e-4), 0.0, 1.0));\n"
 "#endif\n"
 "    g_alpha_width = fwidth(cmb.a);\n"
 "#ifdef RHLE_TREE\n"
-"    // the levels' dissolve: the finer level keeps the pixels whose hash is under the fade, the coarser one (fade + 2) the rest (a\n"
-"    // cluster goes or comes whole, by its own seed: no speckle for TAA to smear; shells and trunks by a pixel hash); after every\n"
-"    // derivative (uniform control flow)\n"
+"    // the levels' dissolve: the finer level keeps the pixels whose hash is under the fade, the coarser one (fade + 2) the rest;\n"
+"    // after every derivative (uniform control flow)\n"
 "    float fade = v_info.z;\n"
-"    float h = tree_is_cluster(v_info.x) ? fract(v_info.y * 7.31 + 0.13) : look_hash(uvec2(gl_FragCoord.xy), uint(F.xform.w));\n"
+"    float h = look_hash(uvec2(gl_FragCoord.xy), uint(F.xform.w));\n"
 "    if (fade < 1.5 ? h >= fade : h < fade - 2.0) discard;\n"
+"    // an added art card seen obliquely would be a squeezed, streaky copy of the picture: it shows only while it faces the eye well,\n"
+"    // dissolving between (the game's own cards stay, as in the game); and its sides (the art runs into the texture's edges: a\n"
+"    // straight cut) are frayed away, a ragged inset per texel row\n"
+"    if (tree_is_art_card(v_info.x) && v_info.y >= 9.5) {\n"
+"        if (facing < 0.5 + 0.2 * look_hash(uvec2(gl_FragCoord.xy) + 7u, uint(F.xform.w))) discard;\n"
+"        float row = floor(v_card.y * 64.0);\n"
+"        float inset = 0.14 + 0.12 * fract(sin(row * 12.9898 + floor(v_info.y) * 3.7) * 43758.5453);\n"
+"        if (min(v_card.x, 1.0 - v_card.x) < inset) discard;\n"
+"    }\n"
 "#endif\n"
 "    rhle_finish(rhle_reflect(cmb, v_st), shade, FRAG_Z);\n"
-"}\n";
+"}\n"
+"#endif\n";
 
 static GLuint program_with(const char *what, const char *vs, const char *fs)
 {
@@ -697,12 +797,12 @@ GLuint hle_shaders_shadow_glb_program(void) { return program_with("hle look shad
 
 /* ---- the volumetric forest (hle_forest.c; RHLEForestShaders.swift) ----
  * rhle_vs_tree: a tree mesh's vertex per instance. A revolved shell (kinds 6, 7) of a pine is a little shallower along the view and
- * takes its texel s from its place across the view (the game's picture as the eye sees it); a leafy tree's art is projected in the
- * fragment program along the cards' normals. Lit by the sun with the canopy volume's normal (sky / ground ambient darkened inside the
+ * takes its texel s from its place across the view (the game's picture as the eye sees it); a leafy tree's art cards (kind 8) are
+ * turned to their game card's angle and lit round the canopy sphere with the cards' own vertex colours. Lit by the sun with the canopy volume's normal (sky / ground ambient darkened inside the
  * canopy, the sun wrapped round the volume and through it, a little back-light at thin edges; half of it on a revolved shell, whose
- * texture's own shading leads), coloured with the game's vertex colours from the ground to the top. Cluster kinds (1, 4, 5) face
- * the eye (1/60 s earlier: the eye then). Its fragments are the draw-list fragment program with RHLE_TREE (the draw's own combiner,
- * fog and cut-out, the masks, the opaque core, the levels of detail dissolved). */
+ * texture's own shading leads), coloured with the game's vertex colours from the ground to the top. Its fragments
+ * are the draw-list fragment program with RHLE_TREE (the draw's own combiner, fog and cut-out, the opaque core, the added art cards'
+ * oblique dissolve and frayed sides, the levels of detail dissolved). */
 static const char *hle_vs_tree_src =
 "#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
 "out float v_zprime;\n"
@@ -722,12 +822,19 @@ HLE_LOOK_VIEW
 "out vec3 v_localNormal;\n"
 "flat out float v_viewProjected;   // 1: the art projected along the view (pines), 0: along the cards' normals (leafy trees)\n"
 "void main() {\n"
-"    TreeInstance t = TreeInstance(i_base, i_axisX, i_axisY, i_axisZ, i_colourBottom, i_colourTop, i_canopy);\n"
+"    TreeInstance t = TreeInstance(i_base, i_axisX, i_axisY, i_axisZ, i_colourBottom, i_colourTop, i_canopy, i_cornersA, i_cornersB, i_secondCard);\n"
 "    vec3 p = a_pos;\n"
 "    vec4 extra = a_extra;\n"
+"    vec3 localNormal = a_normal;\n"
+"    if (tree_is_art_card(extra.y)) {\n"
+"        p = tree_art_card_local(t, p, a_normal);\n"
+"        // the canopy sphere's normal (the cards light as one soft volume)\n"
+"        vec3 q = vec3(p.x / t.canopy.z, (p.y - t.canopy.x) / t.canopy.y, p.z / t.canopy.z);\n"
+"        localNormal = dot(q, q) > 1e-6 ? normalize(q) : vec3(0.0, 1.0, 0.0);\n"
+"    }\n"
 "    vec3 centre = tree_world(t, p);\n"
 "    vec3 w = centre, wPrev = centre;\n"
-"    if (extra.y > 5.5 && t.axisY.w > 0.5) {\n"
+"    if (extra.y > 5.5 && extra.y < 7.5 && t.axisY.w > 0.5) {\n"
 "        // a revolved pine is a little shallower along the view than across it: up close its near side does not swell past the\n"
 "        // game's picture (perspective), and it keeps its depth for occlusion, parallax and light\n"
 "        vec3 axisPoint = t.base.xyz + t.axisY.xyz * p.y;\n"
@@ -741,10 +848,7 @@ HLE_LOOK_VIEW
 "        towardPrev = dot(towardPrev, towardPrev) > 1e-6 ? normalize(towardPrev) : toward;\n"
 "        wPrev = axisPoint + offset - towardPrev * (dot(offset, towardPrev) * (1.0 - tree_depth_scale));\n"
 "    }\n"
-"    if (tree_is_cluster(extra.y)) {   // it faces the eye: 1/60 s earlier it faced the eye then\n"
-"        w = tree_cluster_corner(t, centre, a_card, extra.w, normalize(F.eye.xyz - centre));\n"
-"        wPrev = tree_cluster_corner(t, centre, a_card, extra.w, normalize(F.prevEye.xyz - centre));\n"
-"    }\n"
+
 "    vec4 c = F.clip * vec4(w, 1.0);\n"
 "    c.x = c.x * F.xform.x + F.xform.y * c.w;\n"
 "#ifdef RHLE_LOOK\n"
@@ -757,6 +861,19 @@ HLE_LOOK_VIEW
 "    } else {\n"
 "        v_lookPrev = c;\n"
 "    }\n"
+"#endif\n"
+"    if (tree_is_art_card(extra.y) && extra.z > 9.5) {\n"
+"        // an added card is depth-tested as though a canopy radius farther from the eye: it shows through the game cards' gaps and\n"
+"        // round them, never over their foliage (its place, and so its parallax, is its own)\n"
+"        vec3 away = normalize(w - F.eye.xyz) * (t.canopy.z * length(t.axisX.xyz));\n"
+"        vec4 back = F.clip * vec4(w + away, 1.0);\n"
+"        back.x = back.x * F.xform.x + F.xform.y * back.w;\n"
+"#ifdef RHLE_LOOK\n"
+"        back = look_view(back);\n"
+"#endif\n"
+"        c.z = back.w > 1e-6 ? min(back.z / back.w, 1.0) * c.w : c.z;\n"
+"    }\n"
+"#ifdef RHLE_LOOK\n"
 "    c.xy += u_viewJitter.xy * c.w;\n"
 "#endif\n"
 "#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
@@ -767,16 +884,16 @@ HLE_LOOK_VIEW
 "#endif\n"
 "    gl_Position = c;\n"
 "    vec2 texel = a_texel - 0.5;                       // texel space -> the tile's coordinate (texel centres at whole numbers)\n"
-"    if (extra.y > 5.5 && t.axisY.w > 0.5) {   // a pine: the card's picture as the eye sees it, one view direction for the whole tree\n"
+"    if (extra.y > 5.5 && extra.y < 7.5 && t.axisY.w > 0.5) {   // a pine: the card's picture as the eye sees it, one view direction\n"
 "        vec3 centreAxis = t.base.xyz + t.axisY.xyz * t.canopy.x;\n"
 "        texel.x = tree_view_s(t, p, a_card.x, normalize(F.eye.xyz - centreAxis)) + a_card.y - 0.5;\n"
-"    } else if (extra.y > 5.5) {\n"
+"    } else if (extra.y > 5.5 && extra.y < 7.5) {\n"
 "        texel.x = a_card.x + a_card.y + p.x - 0.5;   // a leafy tree: the fragment projects the art (fixed in the world)\n"
 "    }\n"
 "    v_st = (texel + F.tile0.zw) / F.tile0.xy;\n"
 "    v_st_center = v_st;\n"
 "    v_wpos = w;\n"
-"    vec3 n = tree_normal(t, a_normal);\n"
+"    vec3 n = tree_normal(t, localNormal);\n"
 "    v_wnrm = n;\n"
 "    vec3 L = F.sun.xyz;\n"
 "    float diffuse = clamp((dot(n, L) + F.sunTint.w) / (1.0 + F.sunTint.w), 0.0, 1.0);\n"
@@ -787,17 +904,24 @@ HLE_LOOK_VIEW
 "    // about 1 on average (the game's colours are the tree's mean light): the sun lifts the lit side and lowers the far side\n"
 "    vec3 light = ambient + F.sunTint.rgb * (F.sun.w * (diffuse * through - 0.3) + back);\n"
 "    if (extra.y > 5.5 && extra.y < 6.5) light = 1.0 + (light - 1.0) * 0.5;   // a revolved tree: its texture's own shading leads\n"
+"    // a leafy tree's cards: the game card's brightness, a gentle sun round the volume, the inner cards a little darker (untinted:\n"
+"    // the art's own colours; the sun only lifts and lowers it a little round the volume)\n"
+"    if (tree_is_art_card(extra.y)) light = vec3((1.0 + (dot(light, vec3(0.3, 0.59, 0.11)) - 1.0) * 0.3) * (1.0 - 0.5 * extra.x));\n"
 "    vec4 col = mix(t.colourBottom, t.colourTop, clamp(p.y / max(t.canopy.w, 1.0), 0.0, 1.0));\n"
+"    if (tree_is_art_card(extra.y)) {   // the game cards' own vertex colours across the card (a card between them: both)\n"
+"        vec2 f = clamp(a_card, 0.0, 1.0);\n"
+"        vec4 ca = tree_card_colour(t.cornersA, f), cb = tree_card_colour(t.cornersB, f);\n"
+"        col = vec4(mix(ca, cb, clamp(a_normal.x, 0.0, 1.0)).rgb, col.a);\n"
+"    }\n"
 "    v_shade = vec4(col.rgb * light, col.a);\n"
 "    v_card = a_card;\n"
 "    v_info = vec3(extra.y, extra.z + t.base.w, t.axisX.w);\n"
 "    v_local = vec3(p.x + a_card.y, p.y, p.z);   // the inner shells' slide moves their art\n"
-"    v_localNormal = a_normal;\n"
+"    v_localNormal = localNormal;\n"
 "    v_viewProjected = t.axisY.w;\n"
 "}\n";
 
-/* rhle_vs_tree_shadow / rhle_fs_tree_shadow: the trees in the look's shadow map, clusters facing the sun, alpha-tested (texels and
- * cut-outs); of a level dissolve only the finer level casts. */
+/* rhle_vs_tree_shadow / rhle_fs_tree_shadow: the trees in the look's shadow map, alpha-tested (texels); of a level dissolve only the finer level casts. */
 static const char *hle_vs_tree_shadow_src =
 HLE_FOREST_BLOCK
 HLE_TREE_VERTEX
@@ -807,14 +931,16 @@ HLE_TREE_KINDS
 "out vec2 v_card;\n"
 "flat out vec2 v_info;\n"
 "void main() {\n"
-"    TreeInstance t = TreeInstance(i_base, i_axisX, i_axisY, i_axisZ, i_colourBottom, i_colourTop, i_canopy);\n"
-"    vec3 w = tree_world(t, a_pos);\n"
-"    if (tree_is_cluster(a_extra.y)) w = tree_cluster_corner(t, w, a_card, a_extra.w, F.sun.xyz);\n"
-"    vec4 p = u_light * vec4(w, 1.0);\n"
-"    p.z = 2.0 * p.z - p.w;\n"
-"    gl_Position = t.axisX.w > 1.5 ? vec4(0.0, 0.0, -2.0, 1.0) : p;   // the coarser level of a dissolve: the finer one casts\n"
+"    TreeInstance t = TreeInstance(i_base, i_axisX, i_axisY, i_axisZ, i_colourBottom, i_colourTop, i_canopy, i_cornersA, i_cornersB, i_secondCard);\n"
+"    vec3 p = a_pos;\n"
+"    if (tree_is_art_card(a_extra.y)) p = tree_art_card_local(t, p, a_normal);\n"
+"    vec3 w = tree_world(t, p);\n"
+
+"    vec4 lp = u_light * vec4(w, 1.0);\n"
+"    lp.z = 2.0 * lp.z - lp.w;\n"
+"    gl_Position = t.axisX.w > 1.5 ? vec4(0.0, 0.0, -2.0, 1.0) : lp;   // the coarser level of a dissolve: the finer one casts\n"
 "    vec2 texel = a_texel - 0.5;\n"
-"    if (a_extra.y > 5.5) texel.x = (t.axisY.w > 0.5 ? tree_view_s(t, a_pos, a_card.x, F.sun.xyz)   // as the sun sees it\n"
+"    if (a_extra.y > 5.5 && a_extra.y < 7.5) texel.x = (t.axisY.w > 0.5 ? tree_view_s(t, a_pos, a_card.x, F.sun.xyz)   // as the sun sees it\n"
 "                                                   : a_card.x + a_pos.x) + a_card.y - 0.5;\n"
 "    v_st = (texel + F.tile0.zw) / F.tile0.xy;\n"
 "    v_card = a_card;\n"
@@ -829,8 +955,8 @@ HLE_TREE_KINDS
 "flat in vec2 v_info;\n"
 "out vec4 o_color;\n"
 "void main() {\n"
-"    if (tree_mask(v_info.x, v_info.y, v_card) < 0.0) discard;\n"
-"    if (v_info.x < 6.5 && u.tsize[0].w > 0.5) {   // (the core: opaque)\n"
+
+"    if ((v_info.x < 6.5 || v_info.x > 7.5) && u.tsize[0].w > 0.5) {   // (the core: opaque)\n"
 "        vec2 tc = v_st * u.tile[0].xy - u.tile[0].zw;\n"
 "        if (u.tsize[0].z > 0.5) tc += 0.5;\n"
 "        if (texture(x0, tc / u.tsize[0].xy).a < 0.5) discard;\n"
@@ -858,3 +984,154 @@ GLuint hle_shaders_tree_program(int look)
                 : defined_program("hle tree", "#define RHLE_TREE\n", hle_vs_tree_src, hle_fs_src);
 }
 GLuint hle_shaders_tree_shadow_program(void) { return program_with("hle look tree shadow", hle_vs_tree_shadow_src, hle_fs_tree_shadow_src); }
+
+/* ---- the model trees (hle_forest_models.c; RHLEForestModels.swift, the same constants) ----
+ * rhle_vs_tree_model: a model level's vertex per instance (attributes 0-2 the GLB vertex, 3-10 the instance); with RHLE_TREE_IMPOSTOR
+ * rhle_vs_tree_impostor: a quad per instance from gl_VertexID facing the eye about the tree's axis, the two nearest of 8 views. The
+ * fragments are the draw-list fragment program with RHLE_TREE_MODEL (and RHLE_TREE_IMPOSTOR). */
+static const char *hle_vs_tree_model_src =
+"#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
+"out float v_zprime;\n"
+"#endif\n"
+HLE_FOREST_BLOCK
+HLE_LOOK_VIEW
+"layout(location = 3) in vec4 i_base;          // the trunk's foot (world), a seed\n"
+"layout(location = 4) in vec4 i_axisX;         // the model's x in the world (scaled), w: the level fade\n"
+"layout(location = 5) in vec4 i_axisY;         // its y (up; the tree's height), w: the crown's bottom (model units)\n"
+"layout(location = 6) in vec4 i_axisZ;         // its z, w: the model's radius (model units)\n"
+"layout(location = 7) in vec4 i_foliage;       // the foliage's palette colour, w: the model's mean foliage brightness\n"
+"layout(location = 8) in vec4 i_bark;          // the bark's\n"
+"layout(location = 9) in vec4 i_colourBottom;  // the game's vertex colours\n"
+"layout(location = 10) in vec4 i_colourTop;\n"
+"uniform vec4 u_part;\n"
+"centroid out vec2 v_st;\n"
+"centroid out vec4 v_shade;\n"
+"out vec2 v_st_center;\n"
+"centroid out vec3 v_wpos;\n"
+"centroid out vec3 v_wnrm;\n"
+"flat out vec3 v_crown;\n"
+"flat out vec4 v_target;\n"
+"flat out vec4 v_targetBark;\n"
+"flat out vec2 v_crownFade;\n"
+"flat out vec4 v_views;\n"
+"flat out vec3 v_ax, v_ay, v_az;\n"
+"vec3 tree_model_world(vec3 p) { return i_base.xyz + i_axisX.xyz * p.x + i_axisY.xyz * p.y + i_axisZ.xyz * p.z; }\n"
+"vec3 tree_model_normal(vec3 n) {\n"
+"    return normalize(i_axisX.xyz * (n.x / dot(i_axisX.xyz, i_axisX.xyz)) + i_axisY.xyz * (n.y / dot(i_axisY.xyz, i_axisY.xyz))\n"
+"                     + i_axisZ.xyz * (n.z / dot(i_axisZ.xyz, i_axisZ.xyz)));\n"
+"}\n"
+"// the parts every model tree vertex shares: clip position and motion (static: the camera's alone), colour, crown, gains\n"
+"void tree_model_common(vec3 w, vec3 wPrev, float height) {\n"
+"    vec4 c = F.clip * vec4(w, 1.0);\n"
+"    c.x = c.x * F.xform.x + F.xform.y * c.w;\n"
+"#ifdef RHLE_LOOK\n"
+"    c = look_view(c);\n"
+"    v_lookCur = c;\n"
+"    if (F.xform.z > 0.5) {\n"
+"        vec4 q = F.prevClip * vec4(wPrev, 1.0);\n"
+"        q.x = q.x * F.xform.x + F.xform.y * q.w;\n"
+"        v_lookPrev = look_view(q);\n"
+"    } else {\n"
+"        v_lookPrev = c;\n"
+"    }\n"
+"    c.xy += u_viewJitter.xy * c.w;\n"
+"#endif\n"
+"#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
+"    v_zprime = c.z;\n"
+"    c.z = 0.0;\n"
+"#else\n"
+"    c.z = 2.0 * c.z - c.w;\n"
+"#endif\n"
+"    gl_Position = c;\n"
+"    v_wpos = w;\n"
+"    v_shade = mix(i_colourBottom, i_colourTop, clamp(height, 0.0, 1.0));\n"
+"    v_crown = tree_model_world(vec3(0.0, (i_axisY.w + 1.0) * 0.5, 0.0));\n"
+"    v_target = i_foliage;\n"
+"    v_targetBark = i_bark;\n"
+"    v_crownFade = vec2(max(i_axisZ.w * length(i_axisX.xyz), max((1.0 - i_axisY.w) * 0.5 * length(i_axisY.xyz), 1e-3)), i_axisX.w);\n"
+"    v_views = vec4(0.0);\n"
+"    v_ax = normalize(i_axisX.xyz); v_ay = normalize(i_axisY.xyz); v_az = normalize(i_axisZ.xyz);\n"
+"}\n"
+"#ifdef RHLE_TREE_IMPOSTOR\n"
+"// An impostor: a quad standing on the trunk's foot, facing the eye about the tree's axis, size x size model units from bottom up\n"
+"// (u_part.zw); the eye's direction picks the two nearest of the 8 baked views (view k seen from (sin a, 0, cos a) in the model's\n"
+"// frame, a = k * 45 degrees).\n"
+"const vec2 tree_quad[6] = vec2[6](vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));\n"
+"vec3 tree_impostor_point(vec3 toward, vec2 q) {\n"
+"    vec3 ay = normalize(i_axisY.xyz);\n"
+"    vec3 e = toward - ay * dot(toward, ay);\n"
+"    e = dot(e, e) > 1e-8 ? normalize(e) : normalize(i_axisZ.xyz);\n"
+"    return i_base.xyz + cross(ay, e) * ((q.x - 0.5) * u_part.z * length(i_axisX.xyz)) + i_axisY.xyz * (u_part.w + q.y * u_part.z);\n"
+"}\n"
+"float tree_angle(vec2 v) { return v.x == 0.0 && v.y == 0.0 ? 0.0 : atan(v.y, v.x); }   // Metal's atan2(0, 0) = 0\n"
+"void main() {\n"
+"    vec2 q = tree_quad[gl_VertexID];\n"
+"    vec3 toward = F.eye.xyz - i_base.xyz;\n"
+"    vec3 w = tree_impostor_point(toward, q);\n"
+"    vec3 wPrev = tree_impostor_point(F.prevEye.xyz - i_base.xyz, q);   // as it faced the eye 1/60 s earlier\n"
+"    tree_model_common(w, wPrev, u_part.w + q.y * u_part.z);\n"
+"    float f = fract(tree_angle(vec2(dot(toward, normalize(i_axisZ.xyz)), dot(toward, normalize(i_axisX.xyz)))) / 6.2831853 + 1.0) * 8.0;\n"
+"    float k0 = floor(f);\n"
+"    v_views = vec4(k0, mod(k0 + 1.0, 8.0), f - k0, 0.0);\n"
+"    v_st = vec2(q.x, 1.0 - q.y);\n"
+"    v_st_center = v_st;\n"
+"    vec3 e = toward - v_ay * dot(toward, v_ay);\n"
+"    v_wnrm = dot(e, e) > 1e-8 ? normalize(e) : v_az;\n"
+"}\n"
+"#else\n"
+"layout(location = 0) in vec3 a_pos;\n"
+"layout(location = 1) in vec3 a_normal;\n"
+"layout(location = 2) in vec2 a_uv;\n"
+"void main() {\n"
+"    vec3 w = tree_model_world(a_pos);\n"
+"    tree_model_common(w, w, a_pos.y);\n"
+"    v_st = a_uv;\n"
+"    v_st_center = a_uv;\n"
+"    v_wnrm = tree_model_normal(a_normal);\n"
+"}\n"
+"#endif\n";
+
+/* rhle_vs_tree_model_shadow / rhle_fs_tree_model_shadow: a mesh level from the sun, alpha-tested; the coarser level of a dissolve
+ * does not cast */
+static const char *hle_vs_tree_model_shadow_src =
+"layout(location = 0) in vec3 a_pos;\n"
+"layout(location = 2) in vec2 a_uv;\n"
+"layout(location = 3) in vec4 i_base;\n"
+"layout(location = 4) in vec4 i_axisX;\n"
+"layout(location = 5) in vec4 i_axisY;\n"
+"layout(location = 6) in vec4 i_axisZ;\n"
+"uniform mat4 u_light;\n"
+"out vec2 v_st;\n"
+"void main() {\n"
+"    vec4 p = u_light * vec4(i_base.xyz + i_axisX.xyz * a_pos.x + i_axisY.xyz * a_pos.y + i_axisZ.xyz * a_pos.z, 1.0);\n"
+"    p.z = 2.0 * p.z - p.w;\n"
+"    gl_Position = i_axisX.w > 1.5 ? vec4(0.0, 0.0, -2.0, 1.0) : p;\n"
+"    v_st = a_uv;\n"
+"}\n";
+static const char *hle_fs_tree_model_shadow_src =
+"uniform sampler2D x0;\n"
+"in vec2 v_st;\n"
+"out vec4 o_color;\n"
+"void main() {\n"
+"    if (texture(x0, v_st).a < 0.5) discard;\n"
+"    o_color = vec4(0.0);\n"
+"}\n";
+
+GLuint hle_shaders_tree_model_program(int impostor, int look)
+{
+    static const char *names[2][2] = { { "hle tree model", "hle look tree model" }, { "hle tree impostor", "hle look tree impostor" } };
+    static const char *defines[2][2] = {
+        { "#define RHLE_TREE_MODEL\n", "#define RHLE_LOOK\n#define RHLE_TREE_MODEL\n" },
+        { "#define RHLE_TREE_MODEL\n#define RHLE_TREE_IMPOSTOR\n", "#define RHLE_LOOK\n#define RHLE_TREE_MODEL\n#define RHLE_TREE_IMPOSTOR\n" } };
+    return defined_program(names[impostor][look], defines[impostor][look], hle_vs_tree_model_src, hle_fs_src);
+}
+GLuint hle_shaders_tree_model_shadow_program(void)
+{
+    return program_with("hle look tree model shadow", hle_vs_tree_model_shadow_src, hle_fs_tree_model_shadow_src);
+}
+/* a forest wall's strip cut down to the understory (RHLEForestShaders rhle_fs_wall_understory): the draw-list vertex program */
+GLuint hle_shaders_understory_program(int look)
+{
+    return look ? defined_program("hle look understory", "#define RHLE_LOOK\n#define RHLE_UNDERSTORY\n", hle_vs_src, hle_fs_src)
+                : defined_program("hle understory", "#define RHLE_UNDERSTORY\n", hle_vs_src, hle_fs_src);
+}
