@@ -84,6 +84,7 @@
 /* the kinds of a tree mesh's vertices and their cut-outs */
 #define HLE_TREE_KINDS \
 "bool tree_is_cluster(float kind) { return (kind > 0.5 && kind < 1.5) || (kind > 3.5 && kind < 5.5); }\n" \
+"bool tree_is_art_card(float kind) { return kind > 7.5 && kind < 8.5; }\n" \
 "float tree_angle(vec2 v) { return v.x == 0.0 && v.y == 0.0 ? 0.0 : atan(v.y, v.x); }   // Metal's atan2(0, 0) = 0\n" \
 "// the cut-out of a cluster or shell (signed: > 0 inside; card in [-1, 1] for a cluster): kind 1 a leaf cluster (round, lobed),\n" \
 "// kind 4 a needle spray (wide, drooping, many points), kind 5 a pine's leader (tall, narrow), kind 2 a cone tier's ragged lower\n" \
@@ -120,7 +121,10 @@
 "layout(location = 9) in vec4 i_colourBottom;\n" \
 "layout(location = 10) in vec4 i_colourTop;\n" \
 "layout(location = 11) in vec4 i_canopy;    // canopy ellipsoid: centre height, vertical radius, horizontal radius; the tree's top\n" \
-"struct TreeInstance { vec4 base, axisX, axisY, axisZ, colourBottom, colourTop, canopy; };\n" \
+"layout(location = 12) in uvec4 i_cornersA; // a leafy tree's game cards' vertex colours (RGBA8, r low): bottom left, bottom right,\n" \
+"layout(location = 13) in uvec4 i_cornersB; //   top left, top right in the card's s / t\n" \
+"layout(location = 14) in vec4 i_secondCard; // its second game card: trunk point x, z (texel units from the base), angle\n" \
+"struct TreeInstance { vec4 base, axisX, axisY, axisZ, colourBottom, colourTop, canopy; uvec4 cornersA, cornersB; vec4 secondCard; };\n" \
 "vec3 tree_world(TreeInstance t, vec3 p) { return t.base.xyz + t.axisX.xyz * p.x + t.axisY.xyz * p.y + t.axisZ.xyz * p.z; }\n" \
 "// a direction from the tree's texel space to the world (normals: the axes are orthogonal, scaled)\n" \
 "vec3 tree_normal(TreeInstance t, vec3 n) {\n" \
@@ -154,6 +158,22 @@
 "    vec3 right = cross(vec3(0.0, 1.0, 0.0), toward);\n" \
 "    right = dot(right, right) > 1e-8 ? normalize(right) : vec3(1.0, 0.0, 0.0);\n" \
 "    return rowMiddle + (p.x * dot(t.axisX.xyz, right) + p.z * dot(t.axisZ.xyz, right)) / length(t.axisX.xyz);\n" \
+"}\n" \
+"// a leafy tree's art card: its vertex (u across the card, height, depth along the card's normal) turned to the card's angle and\n" \
+"// moved to its trunk point (normal.x: 0 the canonical game card at the base, 1 the second game card (secondCard: its trunk point\n" \
+"// x, z and angle), between them a card between the two; plus normal.y to the angle), in the tree's texel space\n" \
+"vec3 tree_art_card_local(TreeInstance t, vec3 p, vec3 n) {\n" \
+"    float a = n.x * t.secondCard.z + n.y;\n" \
+"    vec2 d = vec2(cos(a), sin(a));\n" \
+"    vec2 o = t.secondCard.xy * n.x;\n" \
+"    return vec3(d.x * p.x - d.y * p.z + o.x, p.y, d.y * p.x + d.x * p.z + o.y);\n" \
+"}\n" \
+"vec4 tree_unpack(uint c) { return vec4(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u), float(c >> 24)) / 255.0; }\n" \
+"// a game card's vertex colours (RGBA8 corners: bottom left, bottom right, top left, top right in its s / t) at f in [0, 1]^2\n" \
+"vec4 tree_card_colour(uvec4 c, vec2 f) {\n" \
+"    vec4 b = mix(tree_unpack(c.x), tree_unpack(c.y), f.x);\n" \
+"    vec4 t = mix(tree_unpack(c.z), tree_unpack(c.w), f.x);\n" \
+"    return mix(b, t, f.y);\n" \
 "}\n" \
 "const float tree_depth_scale = 0.55;\n"
 
@@ -583,7 +603,7 @@ HLE_TREE_KINDS
 "    vec4 t0, t1; float lodfrac;\n"
 "    rhle_texels(v_st, t0, t1, lodfrac, true, true);\n"
 "#ifdef RHLE_TREE\n"
-"    if (v_info.x > 5.5 && v_viewProjected < 0.5) {\n"
+"    if (v_info.x > 5.5 && v_info.x < 7.5 && v_viewProjected < 0.5) {\n"
 "        vec2 dsx = g_dsx, dsy = g_dsy;\n"
 "        vec4 tz, tx, unused; float lz, lx;\n"
 "        g_dsx = stZdx; g_dsy = stZdy;\n"
@@ -610,7 +630,7 @@ HLE_TREE_KINDS
 "    float edgeOn = v_info.x > 1.5 && v_info.x < 3.5 ? 0.6 * (1.0 - smoothstep(0.08, 0.3, facing)) : 0.0;\n"
 "    float mask = tree_mask(v_info.x, v_info.y, v_card) - edgeOn;\n"
 "    cmb.a = min(cmb.a, clamp(0.5 + mask / max(fwidth(mask), 1e-4), 0.0, 1.0));\n"
-"    if (v_info.x > 6.5) cmb.a = 1.0;   // the opaque core\n"
+"    if (v_info.x > 6.5 && v_info.x < 7.5) cmb.a = 1.0;   // the opaque core\n"
 "#endif\n"
 "    g_alpha_width = fwidth(cmb.a);\n"
 "#ifdef RHLE_TREE\n"
@@ -620,6 +640,15 @@ HLE_TREE_KINDS
 "    float fade = v_info.z;\n"
 "    float h = tree_is_cluster(v_info.x) ? fract(v_info.y * 7.31 + 0.13) : look_hash(uvec2(gl_FragCoord.xy), uint(F.xform.w));\n"
 "    if (fade < 1.5 ? h >= fade : h < fade - 2.0) discard;\n"
+"    // an added art card seen obliquely would be a squeezed, streaky copy of the picture: it shows only while it faces the eye well,\n"
+"    // dissolving between (the game's own cards stay, as in the game); and its sides (the art runs into the texture's edges: a\n"
+"    // straight cut) are frayed away, a ragged inset per texel row\n"
+"    if (tree_is_art_card(v_info.x) && v_info.y >= 9.5) {\n"
+"        if (facing < 0.5 + 0.2 * look_hash(uvec2(gl_FragCoord.xy) + 7u, uint(F.xform.w))) discard;\n"
+"        float row = floor(v_card.y * 64.0);\n"
+"        float inset = 0.14 + 0.12 * fract(sin(row * 12.9898 + floor(v_info.y) * 3.7) * 43758.5453);\n"
+"        if (min(v_card.x, 1.0 - v_card.x) < inset) discard;\n"
+"    }\n"
 "#endif\n"
 "    rhle_finish(rhle_reflect(cmb, v_st), shade, FRAG_Z);\n"
 "}\n";
@@ -722,12 +751,19 @@ HLE_LOOK_VIEW
 "out vec3 v_localNormal;\n"
 "flat out float v_viewProjected;   // 1: the art projected along the view (pines), 0: along the cards' normals (leafy trees)\n"
 "void main() {\n"
-"    TreeInstance t = TreeInstance(i_base, i_axisX, i_axisY, i_axisZ, i_colourBottom, i_colourTop, i_canopy);\n"
+"    TreeInstance t = TreeInstance(i_base, i_axisX, i_axisY, i_axisZ, i_colourBottom, i_colourTop, i_canopy, i_cornersA, i_cornersB, i_secondCard);\n"
 "    vec3 p = a_pos;\n"
 "    vec4 extra = a_extra;\n"
+"    vec3 localNormal = a_normal;\n"
+"    if (tree_is_art_card(extra.y)) {\n"
+"        p = tree_art_card_local(t, p, a_normal);\n"
+"        // the canopy sphere's normal (the cards light as one soft volume)\n"
+"        vec3 q = vec3(p.x / t.canopy.z, (p.y - t.canopy.x) / t.canopy.y, p.z / t.canopy.z);\n"
+"        localNormal = dot(q, q) > 1e-6 ? normalize(q) : vec3(0.0, 1.0, 0.0);\n"
+"    }\n"
 "    vec3 centre = tree_world(t, p);\n"
 "    vec3 w = centre, wPrev = centre;\n"
-"    if (extra.y > 5.5 && t.axisY.w > 0.5) {\n"
+"    if (extra.y > 5.5 && extra.y < 7.5 && t.axisY.w > 0.5) {\n"
 "        // a revolved pine is a little shallower along the view than across it: up close its near side does not swell past the\n"
 "        // game's picture (perspective), and it keeps its depth for occlusion, parallax and light\n"
 "        vec3 axisPoint = t.base.xyz + t.axisY.xyz * p.y;\n"
@@ -757,6 +793,19 @@ HLE_LOOK_VIEW
 "    } else {\n"
 "        v_lookPrev = c;\n"
 "    }\n"
+"#endif\n"
+"    if (tree_is_art_card(extra.y) && extra.z > 9.5) {\n"
+"        // an added card is depth-tested as though a canopy radius farther from the eye: it shows through the game cards' gaps and\n"
+"        // round them, never over their foliage (its place, and so its parallax, is its own)\n"
+"        vec3 away = normalize(w - F.eye.xyz) * (t.canopy.z * length(t.axisX.xyz));\n"
+"        vec4 back = F.clip * vec4(w + away, 1.0);\n"
+"        back.x = back.x * F.xform.x + F.xform.y * back.w;\n"
+"#ifdef RHLE_LOOK\n"
+"        back = look_view(back);\n"
+"#endif\n"
+"        c.z = back.w > 1e-6 ? min(back.z / back.w, 1.0) * c.w : c.z;\n"
+"    }\n"
+"#ifdef RHLE_LOOK\n"
 "    c.xy += u_viewJitter.xy * c.w;\n"
 "#endif\n"
 "#ifdef RUSH_DEPTH_CLAMP_IN_SHADER\n"
@@ -767,16 +816,16 @@ HLE_LOOK_VIEW
 "#endif\n"
 "    gl_Position = c;\n"
 "    vec2 texel = a_texel - 0.5;                       // texel space -> the tile's coordinate (texel centres at whole numbers)\n"
-"    if (extra.y > 5.5 && t.axisY.w > 0.5) {   // a pine: the card's picture as the eye sees it, one view direction for the whole tree\n"
+"    if (extra.y > 5.5 && extra.y < 7.5 && t.axisY.w > 0.5) {   // a pine: the card's picture as the eye sees it, one view direction\n"
 "        vec3 centreAxis = t.base.xyz + t.axisY.xyz * t.canopy.x;\n"
 "        texel.x = tree_view_s(t, p, a_card.x, normalize(F.eye.xyz - centreAxis)) + a_card.y - 0.5;\n"
-"    } else if (extra.y > 5.5) {\n"
+"    } else if (extra.y > 5.5 && extra.y < 7.5) {\n"
 "        texel.x = a_card.x + a_card.y + p.x - 0.5;   // a leafy tree: the fragment projects the art (fixed in the world)\n"
 "    }\n"
 "    v_st = (texel + F.tile0.zw) / F.tile0.xy;\n"
 "    v_st_center = v_st;\n"
 "    v_wpos = w;\n"
-"    vec3 n = tree_normal(t, a_normal);\n"
+"    vec3 n = tree_normal(t, localNormal);\n"
 "    v_wnrm = n;\n"
 "    vec3 L = F.sun.xyz;\n"
 "    float diffuse = clamp((dot(n, L) + F.sunTint.w) / (1.0 + F.sunTint.w), 0.0, 1.0);\n"
@@ -787,12 +836,20 @@ HLE_LOOK_VIEW
 "    // about 1 on average (the game's colours are the tree's mean light): the sun lifts the lit side and lowers the far side\n"
 "    vec3 light = ambient + F.sunTint.rgb * (F.sun.w * (diffuse * through - 0.3) + back);\n"
 "    if (extra.y > 5.5 && extra.y < 6.5) light = 1.0 + (light - 1.0) * 0.5;   // a revolved tree: its texture's own shading leads\n"
+"    // a leafy tree's cards: the game card's brightness, a gentle sun round the volume, the inner cards a little darker (untinted:\n"
+"    // the art's own colours; the sun only lifts and lowers it a little round the volume)\n"
+"    if (tree_is_art_card(extra.y)) light = vec3((1.0 + (dot(light, vec3(0.3, 0.59, 0.11)) - 1.0) * 0.3) * (1.0 - 0.5 * extra.x));\n"
 "    vec4 col = mix(t.colourBottom, t.colourTop, clamp(p.y / max(t.canopy.w, 1.0), 0.0, 1.0));\n"
+"    if (tree_is_art_card(extra.y)) {   // the game cards' own vertex colours across the card (a card between them: both)\n"
+"        vec2 f = clamp(a_card, 0.0, 1.0);\n"
+"        vec4 ca = tree_card_colour(t.cornersA, f), cb = tree_card_colour(t.cornersB, f);\n"
+"        col = vec4(mix(ca, cb, clamp(a_normal.x, 0.0, 1.0)).rgb, col.a);\n"
+"    }\n"
 "    v_shade = vec4(col.rgb * light, col.a);\n"
 "    v_card = a_card;\n"
 "    v_info = vec3(extra.y, extra.z + t.base.w, t.axisX.w);\n"
 "    v_local = vec3(p.x + a_card.y, p.y, p.z);   // the inner shells' slide moves their art\n"
-"    v_localNormal = a_normal;\n"
+"    v_localNormal = localNormal;\n"
 "    v_viewProjected = t.axisY.w;\n"
 "}\n";
 
@@ -807,14 +864,16 @@ HLE_TREE_KINDS
 "out vec2 v_card;\n"
 "flat out vec2 v_info;\n"
 "void main() {\n"
-"    TreeInstance t = TreeInstance(i_base, i_axisX, i_axisY, i_axisZ, i_colourBottom, i_colourTop, i_canopy);\n"
-"    vec3 w = tree_world(t, a_pos);\n"
+"    TreeInstance t = TreeInstance(i_base, i_axisX, i_axisY, i_axisZ, i_colourBottom, i_colourTop, i_canopy, i_cornersA, i_cornersB, i_secondCard);\n"
+"    vec3 p = a_pos;\n"
+"    if (tree_is_art_card(a_extra.y)) p = tree_art_card_local(t, p, a_normal);\n"
+"    vec3 w = tree_world(t, p);\n"
 "    if (tree_is_cluster(a_extra.y)) w = tree_cluster_corner(t, w, a_card, a_extra.w, F.sun.xyz);\n"
-"    vec4 p = u_light * vec4(w, 1.0);\n"
-"    p.z = 2.0 * p.z - p.w;\n"
-"    gl_Position = t.axisX.w > 1.5 ? vec4(0.0, 0.0, -2.0, 1.0) : p;   // the coarser level of a dissolve: the finer one casts\n"
+"    vec4 lp = u_light * vec4(w, 1.0);\n"
+"    lp.z = 2.0 * lp.z - lp.w;\n"
+"    gl_Position = t.axisX.w > 1.5 ? vec4(0.0, 0.0, -2.0, 1.0) : lp;   // the coarser level of a dissolve: the finer one casts\n"
 "    vec2 texel = a_texel - 0.5;\n"
-"    if (a_extra.y > 5.5) texel.x = (t.axisY.w > 0.5 ? tree_view_s(t, a_pos, a_card.x, F.sun.xyz)   // as the sun sees it\n"
+"    if (a_extra.y > 5.5 && a_extra.y < 7.5) texel.x = (t.axisY.w > 0.5 ? tree_view_s(t, a_pos, a_card.x, F.sun.xyz)   // as the sun sees it\n"
 "                                                   : a_card.x + a_pos.x) + a_card.y - 0.5;\n"
 "    v_st = (texel + F.tile0.zw) / F.tile0.xy;\n"
 "    v_card = a_card;\n"
@@ -830,7 +889,7 @@ HLE_TREE_KINDS
 "out vec4 o_color;\n"
 "void main() {\n"
 "    if (tree_mask(v_info.x, v_info.y, v_card) < 0.0) discard;\n"
-"    if (v_info.x < 6.5 && u.tsize[0].w > 0.5) {   // (the core: opaque)\n"
+"    if ((v_info.x < 6.5 || v_info.x > 7.5) && u.tsize[0].w > 0.5) {   // (the core: opaque)\n"
 "        vec2 tc = v_st * u.tile[0].xy - u.tile[0].zw;\n"
 "        if (u.tsize[0].z > 0.5) tc += 0.5;\n"
 "        if (texture(x0, tc / u.tsize[0].xy).a < 0.5) discard;\n"

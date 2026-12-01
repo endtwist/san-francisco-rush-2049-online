@@ -411,9 +411,15 @@ typedef struct {
     float canopy[4];
 } HleTreeMeshes;
 int hle_tree_meshes_build(HleTreeMeshes *m, int shape, const HleTreeSilhouette *s, uint64_t seed);
-/* one tree to draw (7 vec4, per-instance attributes 5..11): its base (world) and seed, its axes (world units per texel unit;
- * axisX.w the level dissolve), its colours at the ground and the top (the game's vertex colours), its canopy ellipsoid */
-typedef struct { float base[4], axisX[4], axisY[4], axisZ[4], colourBottom[4], colourTop[4], canopy[4]; } HleTreeInstance;
+/* one tree to draw (10 vec4, per-instance attributes 5..14): its base (world) and seed, its axes (world units per texel unit;
+ * axisX.w the level dissolve), its colours at the ground and the top (the game's vertex colours), its canopy ellipsoid; a leafy
+ * tree's two game cards' vertex colours (RGBA8, r in the low byte: bottom left, bottom right, top left, top right) and its second
+ * game card (its trunk point x, z in the tree's texel units from the base, its angle) */
+typedef struct {
+    float base[4], axisX[4], axisY[4], axisZ[4], colourBottom[4], colourTop[4], canopy[4];
+    uint32_t cornersA[4], cornersB[4];
+    float secondCard[4];
+} HleTreeInstance;
 /* std140 uniform block "ForestU" (binding 1; RHLEForestU without its unused strip), 256 bytes */
 typedef struct {
     float clip[16];         /* world -> framebuffer clip (the call's, fitted from its vertices), column-major */
@@ -430,6 +436,7 @@ typedef struct {
 typedef struct { int species, variant, level, firstInstance, instanceCount; } HleForestBatch;
 /* what a tree / wall draw draws: its uniforms, its instance batches; a wall's layers (vertices in the layer records) */
 typedef struct { HleForestU u; int wall; int layerFirst, layerCount; int firstBatch, nbatches, instances; } HleForestPlan;
+typedef struct { uint64_t key; float band; } HleWallBand;
 /* a species: its silhouette, its meshes (their floats freed once in vbo: only the ranges stay) */
 typedef struct { uint64_t key; int shape; HleTreeSilhouette silhouette; HleTreeMeshes meshes; GLuint vbo; } HleForestSpecies;
 typedef struct {
@@ -437,6 +444,8 @@ typedef struct {
     int nspecies, capspecies;
     int32_t (*joinedEnds)[4];   /* wall ends seen joined to another wall quad (model corner, object): they never taper */
     int njoined, capjoined;
+    HleWallBand *wallBands; /* forest strip textures' canopy bands (texel rows), by key */
+    int nwallBands, capwallBands;
     float sunDirection[3], sunColor[3];   /* the sun (the look's venue) */
     int frameNumber;        /* the dither's frame number (the look's) */
     /* the last prepare: per draw its plan + 1 (0 none), the plans, batches and instances */

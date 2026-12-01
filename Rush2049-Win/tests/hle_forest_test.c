@@ -5,7 +5,7 @@
  *
  * The expected numbers come from a small Swift program built with the Swift files of Rush2049-Mac/Sources/RenderHLE that does what
  * main() does here (RHLEForestRandom(12345) ..., RHLETreeSilhouette and RHLETreeMeshBuilder.buildRevolved over the same images),
- * at commit 77e4dedc9.
+ * at commit 77e4dedc9 (the leafy trees' art cards at 252ba760e).
  *
  *   Rush2049-Win/tests/run.sh builds and runs it. */
 #include "hle_internal.h"
@@ -105,13 +105,17 @@ int main(void)
     /* the game's own 32 x 64 texture as a pine and as a leafy tree (no core), and a replacement image twice its size */
     static const Expected gamePine = { 32, HLE_TREE_PINE, 1, 16, 3.1f, 10, 56, { 2, 31 }, { 12.55f, 19.45f }, { 36864, 8760, 1800 },
                                        16838727.361946, 825106095.987652, { 33, 23, 16, 56 } };
-    static const Expected gameLeafy = { 32, HLE_TREE_LEAFY, 1, 16, 3.1f, 10, 56, { 2, 31 }, { 12.55f, 19.45f }, { 29184, 6360, 1080 },
-                                        12997677.098415, 636980434.534405, { 33, 23, 16, 56 } };
+    /* a leafy tree: its art cards (buildArtCards, 747d5bd28) */
+    static const Expected gameLeafy = { 32, HLE_TREE_LEAFY, 1, 16, 3.1f, 10, 56, { 2, 31 }, { 12.55f, 19.45f }, { 3456, 432, 96 },
+                                        1640085.848149, 80412362.912171, { 33, 23, 16, 56 } };
     static const Expected replacementPine = { 64, HLE_TREE_PINE, 2, 16, 2, 10, 60.5f, { 0, 32 }, { 12.55f, 19.45f }, { 39936, 9360, 1872 },
                                               18797094.832900, 921117900.842197, { 35.25f, 25.25f, 16, 60.5f } };
+    static const Expected replacementLeafy = { 64, HLE_TREE_LEAFY, 2, 16, 2, 10, 60.5f, { 0, 32 }, { 12.55f, 19.45f }, { 3456, 432, 96 },
+                                               1644382.086644, 80622672.430554, { 35.25f, 25.25f, 16, 60.5f } };
     check_species(&gamePine);
     check_species(&gameLeafy);
     check_species(&replacementPine);
+    check_species(&replacementLeafy);
 
     if (failures) { fprintf(stderr, "hle_forest_test: %d failure(s)\n", failures); return 1; }
     printf("hle_forest_test: ok\n");
