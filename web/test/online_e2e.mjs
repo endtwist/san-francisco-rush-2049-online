@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { packFiles, storePack } from './pack_store.mjs';
 import { checkInviteTaken, inviteCodeFor, openInvite } from './invite_link.mjs';
+import { audioTap, loudest } from './audio_tap.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 const N = Number(args.pages || 2);
@@ -56,6 +57,9 @@ const desyncAt = Number(args['desync-at'] || 9000);
 // --viewports 720x560,1280x600: each page's window size, in page order (the last one for the pages after it); default 720x560 for all.
 // With high quality the drawing follows the window's shape (web/shell/shell.js sizeCanvas): peers then draw at different aspects.
 const viewports = (args.viewports || '720x560').split(',').map((v) => v.split('x').map(Number)).map(([width, height]) => ({ width, height }));
+// --sound 1: the pages play their sound through a real AudioContext (not RUSH_AUDIO_CAPTURE's hash), and mid-race every page's output
+// must not be silent (an AnalyserNode on the mixer's worklet node: web/test/audio_tap.mjs)
+const sound = args.sound === '1';
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
@@ -102,11 +106,12 @@ for (let i = 0; i < N; i++) {
   page.on('crash', () => { log.push('CRASH'); console.log(`page${i}: the page crashed`); });
   // --pack DIR: the pack in every page's store (view only: the match must hash the same with it); --pack-pages 0,1 for some only
   if (args.pack && (!args['pack-pages'] || args['pack-pages'].split(',').map(Number).includes(i))) await storePack(page, webUrl, pack);
+  if (sound) await page.addInitScript(audioTap, { gate: false });
   const inviteHow = i % 2 ? 'page' : 'link';
   const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
     ...inviteQuery,
-    RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: '1', RUSH_AUDIO_CAPTURE: '1', RUSH_PAK: 'none',
+    RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
     ...(args['debug-stacks'] ? { RUSH_DEBUG_STACKS: '1' } : {}),   // --debug-stacks 1: the compare keeps the fiber stacks' live frames
@@ -442,6 +447,12 @@ try {
       say(`page${p.i} shot ${t}: ${JSON.stringify(car)}`);
     }));
   say('mid-race frames captured');
+  if (sound) {
+    report.midRaceSound = await Promise.all(live.map(async (p) => ({ page: p.i, ...(await loudest(p.page, 3000)) })));
+    say(`mid-race sound: ${JSON.stringify(report.midRaceSound)}`);
+    for (const r of report.midRaceSound)
+      if (r.state !== 'running' || !(r.maxRms > 0.005)) report.failures.push(`page${r.page}: silent mid-race (${r.state}, RMS ${r.maxRms})`);
+  }
   report.midRaceMemory = await memoryProbe(live);
   say(`mid-race memory: ${JSON.stringify(report.midRaceMemory)}`);
   // --profile 1: each page's CPU profile for --profile-s seconds (default 8): the functions with the most self time, and the whole

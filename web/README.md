@@ -213,7 +213,13 @@ node web/test/online_e2e.mjs --pages 2 --invite $CODE --out /tmp/online-e2e/run 
 
 Other cases: `--close-page 0 --close-at 1500` (the host's tab closes; the lobby moves the host term and a drone takes the seat over),
 `--stall-page 0 --stall-ms 3000` (the host's tab freezes), `--desync-page I --desync-at T` (a forced desync, above), `--race-shots
-T1,T2` (frames of every page at those ticks), `--debug-tick T [--debug-stacks 1]` (where two pages' states differ, named).
+T1,T2` (frames of every page at those ticks), `--debug-tick T [--debug-stacks 1]` (where two pages' states differ, named), `--sound 1`
+(a real AudioContext on every page instead of the sample hash: each page's output must not be silent mid-race).
+
+`web/test/human_e2e.mjs --invite $CODE` plays the page's first minutes the way a person does: a click, then Return and the arrows,
+with the page's defaults (a Controller Pak, real sound, the browsers' autoplay rule in force). Return on the MAIN MENU's ONLINE row
+must open the ONLINE screens; one page creates a room, a second joins it from BROWSE ROOMS, and a page without an invite stays on
+the ONLINE screens with YOU NEED AN INVITE LINK. The first page's sound must start with its first click and not be silent.
 
 Each page is its own browser context. The pages drive the ONLINE screens with keys (NAME, CREATE ROOM or BROWSE ROOMS, READY,
 START RACE), race with the drone pilot over WebRTC with a 40 + 0..30 ms link, and must end at ONLINE RESULTS with the same results
