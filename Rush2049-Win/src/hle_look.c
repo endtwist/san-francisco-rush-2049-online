@@ -1050,6 +1050,12 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     if (shadows) flags |= FLAG_SHADOWS;
     if (v.wetness > 0 && oneView) flags |= FLAG_REFLECTIONS;
     if (prev) flags |= FLAG_MOTION;
+    /* RUSH_LOOK_OFF=shadows,ssr,fog,taa,motion,bloom (dev, comparison frames): those effects off */
+    const char *off = getenv("RUSH_LOOK_OFF");
+    if (off) {
+        static const char *names[6] = { "shadows", "ssr", "fog", "taa", "motion", "bloom" };
+        for (int k = 0; k < 6; k++) if (strstr(off, names[k])) flags &= ~(1 << k);
+    }
     u.flags[0] = flags;
     const char *dbg = getenv("RUSH_LOOK_DEBUG");
     u.flags[1] = dbg && strcmp(dbg, "motion") == 0;

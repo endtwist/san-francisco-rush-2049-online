@@ -337,11 +337,13 @@ static int load_model(HleTreeModelLibrary *lib, HleTreeModel *m)
                     glBindBuffer(GL_ARRAY_BUFFER, p->vbo);
                     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(sizeof(HleGlbVertex) * (size_t)(g->vertexCount > 0 ? g->vertexCount : 1)), g->vertices, GL_STATIC_DRAW);
                     glBindBuffer(GL_ARRAY_BUFFER, 0);
-                    if (g->indices) {
+                    if (g->indices) {   /* (WebGL fixes a buffer's kind at its first binding: an element array from the start; no vertex
+                                         * array bound, whose element binding this would change) */
+                        glBindVertexArray(0);
                         glGenBuffers(1, &p->ibo);
-                        glBindBuffer(GL_ARRAY_BUFFER, p->ibo);   /* (bound to an element array in the model vertex array at draw time) */
-                        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(sizeof(uint32_t) * (size_t)(g->indexCount > 0 ? g->indexCount : 1)), g->indices, GL_STATIC_DRAW);
-                        glBindBuffer(GL_ARRAY_BUFFER, 0);
+                        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, p->ibo);
+                        glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(sizeof(uint32_t) * (size_t)(g->indexCount > 0 ? g->indexCount : 1)), g->indices, GL_STATIC_DRAW);
+                        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
                     }
                 } else {
                     p->ibo = g->indices ? 1 : 0;
