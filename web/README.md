@@ -75,6 +75,9 @@ Settings come from the URL query. They are the other hosts' environment variable
 | `RUSH_BOOT_SCRIPT_LINES=300 1000 0 0 6` | a pad script (tools/playable/scripts format, lines separated by `;`) |
 | `RUSH_AUTOGAS=1`, `RUSH_AUTOPILOT=1`, `RUSH_ONLINE=1`, `RUSH_PAK=none`, `RUSH_AUDIO=0` | as on the Windows app (a Controller Pak in port 1 is the default: START then opens the main menu, so the attract demo needs `RUSH_PAK=none`, as the scripted sessions run) |
 | `RUSH_UNLOCK_ALL=0` | "Unlock all" off. It is on by default in the web app (`web/build.sh`: `WEB_UNLOCK_ALL=0` builds it off): every track, circuit, arena, OBSTACLE, car and car part (the CHEATS menu stays hidden); nothing is saved. The page turns it off through the file system (`/unlock/off`), like `RUSH_PACK=0`. The match instance never sets it: an online match or a leaderboard run starts the race directly with any track and car |
+| `dev=1` | the developer controls: the status line, the texture pack picker ("Choose folder…") and the High quality checkbox. Without it they are hidden |
+| `RUSH_GATE=1` / `RUSH_GATE=0` | the start gate ("Press any key to start") shown / skipped. Default: shown, except under automation (`navigator.webdriver`), where it passes at once |
+| `RUSH_PACK=0`, `RUSH_HQ=1` / `0` | the built-in remaster pack off; high quality on / off. They override the settings panel's Graphics choice (Enhanced: pack and high quality, the default; Original: neither) |
 
 Keys: arrows / WASD steer (gas and brake in a race), Return = START, X = A, Escape = B, Space / Z = Z, Q / E = L / R,
 I J K L = C buttons.
@@ -85,6 +88,29 @@ Headless frames, using Chromium through Playwright (installed under `/tmp/online
 (cd /tmp/online-tools/pw && npm install playwright@1.49.1 && PLAYWRIGHT_BROWSERS_PATH=$PWD/browsers npx playwright install chromium)
 node web/test/browser_capture.mjs --query 'RUSH_VENUE=track1&RUSH_AUTOGAS=1&RUSH_SHOT=1500:race.png' --out /tmp/shots
 ```
+
+## The page
+
+`shell/index.html` is the whole page; the game's canvas fills the window. `shell/site.js` and `shell/site.css` are the site around
+the game, with no game logic:
+- **Loading screen:** the title screen's art (`title.png`, drawn from the pack's textures by `tools/title_art.py` at build
+  time, without what the game draws over it) and one progress bar
+  over the module's code (`rush2049.wasm`, fetched and compiled once by the page for every instance) and the resources bundles
+  (the file packager's `setStatus`).
+- **Start gate:** "Press any key to start" once the first instance is ready, before its first frame. The key, click or gamepad
+  button also starts the audio (the browsers' autoplay rule). `RushApp.userStarted` (`shell/shell.js`) is a promise of that
+  moment.
+- **Touch-only devices** get a note that the game needs a keyboard or a gamepad before anything downloads; "Continue anyway"
+  or a connected gamepad goes on.
+- **Settings** (the gear in the corner, shown while the pointer moves): Graphics (Enhanced / Original, kept in this browser,
+  applied on restart), fullscreen, the controls.
+- **Controls help:** F1, and shown on its own for the first three visits. The glyphs are Kenney's Input Prompts (CC0), in
+  `shell/prompts.svg`, written by `tools/input_prompts.py` from the pack's zip.
+- **Invites:** a toast when an invite link is accepted or does not work, and when online play needs one (`GET /api/invite`).
+  The invite query is dropped from the address bar at once.
+- `og.png` (the link preview: the same art, `tools/title_art.py`), `shell/favicon.svg` and `shell/icon-180.png` are served
+  from the site's root
+  (`online/scripts/stage_public.sh`).
 
 ## Determinism
 
