@@ -342,6 +342,21 @@ int app_unlock_switches_apply(void)
     return changed;
 }
 
+/* the CHEATS menu (the main menu's CHEATS row) and every item of the CHEATS screen revealed, as their codes would reveal them; the values stay
+ * as they are (every cheat off until it is switched on) */
+int app_cheats_reveal_apply(void)
+{
+    int changed = cheat_menu_on != 1;
+    size_t i;
+
+    cheat_menu_on = 1;
+    for (i = 0; i < sizeof cheat_revealed / sizeof cheat_revealed[0]; i++) {
+        if (cheat_revealed[i] != 1) changed = 1;
+        cheat_revealed[i] = 1;
+    }
+    return changed;
+}
+
 /* every active player's profile reference -> slot -> data link -> profile block: the chain unl_recompute reads. A player whose slot has no data link
  * ends the chain there (no profile loaded); a missing reference or slot, or a link without its block, is a chain the recompute cannot read yet. */
 int app_unlock_players_ready(void)

@@ -84,9 +84,11 @@ These are off by default because they aren't part of the original game:
 - `RUSH_SHOW_EXIT_GAME=1` shows a hidden EXIT GAME item in the main menu.
 - `RUSH_ONLINE=1` adds an ONLINE item to the main menu. In the native apps the screens run against a demo lobby; online play itself
   runs in the web build (below).
-- `RUSH_UNLOCK_ALL=1` unlocks everything: all tracks, stunt arenas, OBSTACLE, battle arenas, cars and car
-  parts. It switches on the game's own ALL CARS, ALL TRACKS and ALL PARTS cheats, and none of it is saved
-  to the Controller Pak, so turning it off brings back your real progress.
+- "Unlock all" is on by default in the web build and the Mac app: all tracks, circuits, stunt arenas, OBSTACLE, battle arenas,
+  cars and car parts, and the CHEATS menu with every cheat revealed (all of them off). It switches on the game's own ALL CARS,
+  ALL TRACKS and ALL PARTS cheats, and none of it is saved to the Controller Pak, so turning it off brings back your real
+  progress. `RUSH_UNLOCK_ALL=0` turns it off (Mac: also `defaults write Rush2049 UnlockAll -bool NO`; web: `?RUSH_UNLOCK_ALL=0`,
+  or a build made with `WEB_UNLOCK_ALL=0 web/build.sh`). On Windows it stays opt-in: `RUSH_UNLOCK_ALL=1`.
 
 ### High-resolution texture pack (from your own discs)
 

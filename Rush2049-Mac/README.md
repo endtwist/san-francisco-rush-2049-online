@@ -26,10 +26,10 @@ reads state and draws.
   the desktop. `RUSH_ONLINE=1` (or `defaults write Rush2049 Online -bool YES`)
   turns MAIN MENU row 5 into ONLINE, which opens the planned online screens built on
   the game's own menu code (demo data, no networking yet; NEW, references/front-end-screens.md).
-  `RUSH_UNLOCK_ALL=1` (or `defaults write Rush2049 UnlockAll -bool YES`) makes
-  everything available: every track, stunt arena, OBSTACLE, battle arena, car,
-  circuit and car part, through the game's own ALL CARS / ALL TRACKS / ALL PARTS
-  cheat switches; nothing of it is saved on the Controller Pak (NEW, references/unlocks-and-cheats.md). The Controller Pak manager (hold START from power-on) is the
+  "Unlock all" is ON by default in this version (NEW, references/unlocks-and-cheats.md): everything is available: every track,
+  stunt arena, OBSTACLE, battle arena, car, circuit and car part, through the game's own ALL CARS / ALL TRACKS / ALL PARTS
+  cheat switches, and the CHEATS menu with every cheat revealed (all of them off); nothing of it is saved on the Controller Pak.
+  `RUSH_UNLOCK_ALL=0` (or `defaults write Rush2049 UnlockAll -bool NO`) turns it off. The Controller Pak manager (hold START from power-on) is the
   ROM's own but not reached by the port yet.
 - Display: the view is drawn from a display link (macOS 14+) and the game is granted one VI field per refresh, counted from the
   link's target timestamp (two after a refresh the system dropped). `RUSH_FULLSCREEN=1` (or `defaults write Rush2049

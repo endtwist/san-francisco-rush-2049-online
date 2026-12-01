@@ -351,6 +351,12 @@
             m.ENV.RUSH_BOOT_SCRIPT = '/boot_script.txt';
           }
           installTexturePack(m);   // view only: the same game state on every peer with or without it
+          // ?RUSH_UNLOCK_ALL=0: the app's "Unlock all" (on in this build) off, through the file system like /pack/off
+          // (Rush2049-Win/src/game.c unlock_all); the match instance never sets the option
+          if (settings.RUSH_UNLOCK_ALL === '0') {
+            try { m.FS.mkdir('/unlock'); } catch (e) { /* exists */ }
+            m.FS.writeFile('/unlock/off', '');
+          }
           m.FS.mkdir('/shots');
           m.FS.mkdir('/pak');
           if (opts.pak !== false) {

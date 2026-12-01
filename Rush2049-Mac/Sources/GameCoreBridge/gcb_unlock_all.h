@@ -21,14 +21,18 @@
  *      chain (reference, slot, data link, block) is there: the game's own 0x800F2A28 (app_unlock_recompute, a direct call).
  *   The game also runs 0x800F2A28 itself when the PLAYERS screen is left (game/boot/boot_players.c)
  *   and after every race (results flow 0x800F5F90), with the switches already on.
- * Not set: the CHEATS menu switch 0x801164A1 and 0x801148E4 (the backdoor's "do not save the ghost"
- * flag, read by the results flow 0x800F64D4): saving stays exactly as without the option. */
+ *   4. the apps' option (gcb_set_unlock_all_option) also reveals the CHEATS menu (the main menu's CHEATS row, 0x801164A1) and every
+ *      item of the CHEATS screen (0x8011648C + i), as their button codes would; every cheat stays off until it is switched on there.
+ *      The headless runner's --unlock-all sets gcb_ua_on alone: its scripted sessions see the main menu they always saw.
+ * Not set: 0x801148E4 (the backdoor's "do not save the ghost" flag, read by the results flow 0x800F64D4): saving stays exactly as
+ * without the option. */
 #ifndef GCB_UNLOCK_ALL_H
 #define GCB_UNLOCK_ALL_H
 
 #include "native/app.h"
 
 static volatile int gcb_ua_on;          /* the option */
+static volatile int gcb_ua_cheats;      /* the apps' option: the CHEATS menu and its items revealed too (step 4) */
 static int gcb_ua_busy, gcb_ua_owed;
 static uint32_t gcb_ua_last_state = 0xFFFFFFFFu;
 static long gcb_ua_applied, gcb_ua_recomputes;
@@ -48,6 +52,7 @@ static void gcb_ua_frame(void)
         gcb_ua_applied++;
         gcb_ua_owed = 1;
     }
+    if (gcb_ua_cheats) app_cheats_reveal_apply();
     if (st == 0x10u && gcb_ua_last_state != 0x10u) gcb_ua_owed = 1;
     gcb_ua_last_state = st;
     if (gcb_ua_owed && gcb_ua_menu_state(st) && app_unlock_players_ready()) {

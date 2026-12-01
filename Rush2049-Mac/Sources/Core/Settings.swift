@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - App settings for the optional, non-original extras
 //
-// Off by default; with every option off the game behaves as the ROM does.
+// Off by default (except "Unlock all", on in this version); with every option off the game behaves as the ROM does.
 // Each option is read from the environment first, then from the user defaults
 // of the app (`defaults write Rush2049 <key> -bool YES`).
 enum AppSettings {
@@ -26,9 +26,14 @@ enum AppSettings {
 
     /// "Unlock all" (NEW, NOT original behaviour; references/unlocks-and-cheats.md): every track, stunt arena, OBSTACLE, battle
     /// arena, car, circuit and car part is available from the start, through the game's own ALL CARS /
-    /// ALL TRACKS / ALL PARTS cheat switches (gcb_set_unlock_all_option). Nothing of it is saved on the
-    /// Controller Pak. Boot path only. RUSH_UNLOCK_ALL=1, or the user default UnlockAll.
-    static var unlockAll: Bool { flag(env: "RUSH_UNLOCK_ALL", key: "UnlockAll") }
+    /// ALL TRACKS / ALL PARTS cheat switches, and the CHEATS menu is there with every cheat revealed (gcb_set_unlock_all_option).
+    /// Nothing of it is saved on the Controller Pak. Boot path only.
+    /// ON BY DEFAULT in this (online) version: RUSH_UNLOCK_ALL=0, or `defaults write Rush2049 UnlockAll -bool NO`, turns it off.
+    static var unlockAll: Bool {
+        if let e = ProcessInfo.processInfo.environment["RUSH_UNLOCK_ALL"] { return e != "0" }
+        if UserDefaults.standard.object(forKey: "UnlockAll") != nil { return UserDefaults.standard.bool(forKey: "UnlockAll") }
+        return true
+    }
 
     /// "Texture pack" (NEW, NOT original art): a folder whose textures/<KEY>.png (and textures/aliases.json)
     /// replace the game's textures, and whose models/<OBJ>[_LOD<n>][@paint<k>].glb replace objects (the car bodies), before the resources folder's, e.g. the high-resolution pack that

@@ -6,7 +6,7 @@
 //   web/serve.py &                                                      # the web build on :8049
 //   (cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 ONLINE_DEV_INVITE=<code> npm run dev) &   # the lobby on :8787
 //   node web/test/online_e2e.mjs --pages 2 --invite <code> --out /tmp/online-e2e/run [--delay 40 --jitter 30 --loss 0] [--laps 1]
-//        [--timeout 900]
+//        [--track T] [--car C] [--timeout 900]
 //
 // The lobby needs an invite (online/lib/server/invites.ts; <code>: 32 base64url characters, e.g. from
 // `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`). Even pages open the lobby's /i/<code> link,
@@ -35,6 +35,9 @@ const laps = Number(args.laps || 1);
 // --track T: the room's track (the CREATE ROOM screen's TRACK row, race 0-5; default: the screen's own). The room races 16 cars: the
 // screen's MAX PLAYERS 16 with AI FILL on.
 const track = args.track !== undefined ? Number(args.track) : null;
+// --car C: every page picks car C (0-12) with CHANGE CAR in the room lobby, the game's own car select, before READY. The cars 6-12 are
+// the ones a fresh profile has locked: the app's "Unlock all" (on by default) lists them.
+const car = args.car !== undefined ? Number(args.car) : null;
 // --close-page I --close-at T: page I's tab closes once it reaches tick T; the host takes its seat over, and the race must still
 // finish on the other pages with equal hashes and results. Page 0 is the host: closing it moves the host term (the lobby's
 // host-lost arbiter) to another page, which then takes page 0's seat over.
@@ -274,7 +277,36 @@ async function rename(p) {
   throw new Error(`page${p.i}: NAME did not change`);
 }
 
-const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, track, ok: false, failures: [] };
+const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, track, car, ok: false, failures: [] };
+
+// the car select's D-right presses from its first car (car 2) to each car, with every car unlocked (Rush2049-Mac/Sources/GameCoreBridge/
+// gcb.c sa_build: the ALL CARS order 2 3 0 1 7 4 5 6 8 9 10 11 12)
+const CAR_RIGHTS_ALL_CARS = [2, 3, 0, 1, 5, 6, 7, 4, 8, 9, 10, 11, 12];
+const LOBBY_ROW = { READY: 0, CAR: 1 };
+
+/** CHANGE CAR in the room lobby: the game's car select, D-right to `want` from the list's first car, A; the lobby must then show the
+ * seat with that car. A busy page may miss a press: the whole pick is tried again (from the list's first car each time). */
+async function changeCar(p, want) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await selectRow(p, SC.LOBBY, LOBBY_ROW.CAR);
+    await act(p, 'KeyX', 'the car select', (s) => s.where === -1);
+    await fieldsPass(p, await fieldOf(p), 120, 30000);   // the car select's set-up and fly-in
+    for (let k = 0; k < CAR_RIGHTS_ALL_CARS[want]; k++) { await press(p, 'ArrowRight'); await fieldsPass(p, await fieldOf(p), 20); }
+    await fieldsPass(p, await fieldOf(p), 30);
+    await capture(p, `car_select_${attempt}`);
+    await act(p, 'KeyX', 'back to the room lobby', (s) => screenOf(s.where) === SC.LOBBY, 4, 15000);
+    const end = Date.now() + 8000;
+    while (Date.now() < end) {
+      const s = await state(p);
+      const seat = s.lobby.room.seats[s.lobby.room.your_seat];
+      if (seat && seat.car === want) { say(`page${p.i}: CHANGE CAR -> car ${want}`); return; }
+      await sleep(200);
+    }
+    const s = await state(p);
+    say(`page${p.i}: the seat has car ${s.lobby.room.seats[s.lobby.room.your_seat]?.car}, not ${want} (attempt ${attempt + 1}); again`);
+  }
+  throw new Error(`page${p.i}: CHANGE CAR to car ${want} did not happen`);
+}
 
 /** Mid-race memory of every live page: the renderer processes' resident sizes, and each page's JS heap (CDP) and Wasm memories. */
 async function memoryProbe(live) {
@@ -326,6 +358,7 @@ try {
       `max players ${hs.lobby.room.settings.max_seats ?? hs.lobby.room.settings.maxSeats}, AI fill ${hs.lobby.room.settings.ai_fill ?? hs.lobby.room.settings.aiFill}`);
   if (track !== null && hs.lobby.room.settings.track !== track) throw new Error(`the room has track ${hs.lobby.room.settings.track}, not ${track}`);
   if (hs.lobby.room.settings.laps !== laps) throw new Error(`the room has ${hs.lobby.room.settings.laps} laps, not ${laps}`);
+  if (car !== null) await changeCar(host, car);
   await capture(host, 'lobby');
 
   // the others browse and join it, then READY
@@ -337,7 +370,8 @@ try {
     for (let k = 0; k < index; k++) await press(p, 'ArrowDown');
     const joined = await act(p, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
     if (joined.lobby.room.id !== hs.lobby.room.id) throw new Error(`page${p.i} joined room ${joined.lobby.room.name}, not page0's`);
-    await selectRow(p, SC.LOBBY, 0);
+    if (car !== null) await changeCar(p, car);
+    await selectRow(p, SC.LOBBY, LOBBY_ROW.READY);
     await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);   // a press toggles: give a busy page time to show it
     say(`page${p.i}: joined and ready (seat ${(await state(p)).lobby.room.your_seat})`);
   }
