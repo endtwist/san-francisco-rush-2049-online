@@ -10,8 +10,10 @@
 //   host-kept the same rollbacks with snapshots that keep the host's statics (SDL, the renderer, the audio output): what the
 //             exclusion is for.
 // Passes when "rollback" draws the same pixels after every tick as "control" (hash of the drawn framebuffer), pulls the same audio
-// stream (hash of every sample the page pulled from the mixer) and has the same state hashes. "host-kept" is reported, not required
-// to differ. Writes <out>/report.json and the last frame of each run.
+// stream (hash of every sample the page pulled from the mixer) and has the same state hashes, and when no draw of any run changed the
+// state hash (a page draws at its own times: a draw that wrote a hashed byte splits peers). "host-kept" is reported, not required to
+// differ. --hq 1: high quality on (the look, its wider clip, the view detail), --window-size WxH: the drawing size. Writes
+// <out>/report.json and the last frame of each run.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +23,8 @@ const url = args.url || 'http://localhost:8049/';
 const ticks = Number(args.ticks || 900), every = Number(args.every || 7), depth = Number(args.depth || 8);
 const out = args.out || '/tmp/online-e2e/rollback';
 const players = String(args.players || 1);   // 2+: more human seats (gas held), as an online race
-const extraAll = { ...(args.events ? { RUSH_ROLLBACK_EVENTS: '1' } : {}), ...(args.deep ? { RUSH_ROLLBACK_DEEP: '1' } : {}) };   // takeover / park events; rollbacks to the start
+const extraAll = { ...(args.events ? { RUSH_ROLLBACK_EVENTS: '1' } : {}), ...(args.deep ? { RUSH_ROLLBACK_DEEP: '1' } : {}),   // takeover / park events; rollbacks to the start
+                   ...(args.hq ? { RUSH_HQ: String(args.hq) } : {}), ...(args['window-size'] ? { RUSH_WINDOW_SIZE: args['window-size'] } : {}) };
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
 const { chromium } = require('playwright');
@@ -40,7 +43,8 @@ async function run(name, extra) {
   fs.writeFileSync(path.join(out, `${name}.log`), log.join('\n') + '\n');
   if (r.finalFrame) fs.writeFileSync(path.join(out, `${name}_last.png`), Buffer.from(r.finalFrame.split(',')[1], 'base64'));
   await page.context().close();
-  console.log(`${name}: ${r.error ? 'ERROR ' + r.error : `${r.ticks} ticks, ${r.rollbacks} rollbacks (${r.resimulated} ticks again), audio ${r.audio.frames} frames hash ${r.audio.hash.toString(16)}; ${(r.tickMs / (r.ticks + r.resimulated)).toFixed(2)} ms per tick simulated, ${(r.drawMs / r.ticks).toFixed(2)} ms per frame drawn`}`);
+  console.log(`${name}: ${r.error ? 'ERROR ' + r.error : `${r.ticks} ticks, ${r.rollbacks} rollbacks (${r.resimulated} ticks again), audio ${r.audio.frames} frames hash ${r.audio.hash.toString(16)}; ` +
+    `${r.drawWrites} draws changed the state hash${r.drawWrites ? ` (the first at tick ${r.firstDrawWriteTick})` : ''}; ${(r.tickMs / (r.ticks + r.resimulated)).toFixed(2)} ms per tick simulated, ${(r.drawMs / r.ticks).toFixed(2)} ms per frame drawn`}`);
   return r;
 }
 
@@ -67,9 +71,11 @@ const report = {
   snapshot: { ranges: rollback.snapshotRanges, bytes: rollback.snapshotBytes, rangesHostKept: hostKept.snapshotRanges, bytesHostKept: hostKept.snapshotBytes },
   rollbackVsControl: compare(control, rollback),
   hostKeptVsControl: compare(control, hostKept),
+  drawWrites: { control: control.drawWrites, rollback: rollback.drawWrites, hostKept: hostKept.drawWrites },
 };
 const c = report.rollbackVsControl;
-report.ok = !c.error && c.frames === ticks && c.pixelDiffs === 0 && c.stateDiffs === 0 && c.audioSame && rollback.rollbacks > 0;
+report.ok = !c.error && c.frames === ticks && c.pixelDiffs === 0 && c.stateDiffs === 0 && c.audioSame && rollback.rollbacks > 0 &&
+  control.drawWrites === 0 && rollback.drawWrites === 0 && hostKept.drawWrites === 0;
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report, null, 2));
 console.log(report.ok ? 'PASS: rollbacks leave the drawing and the sound as they are' : 'FAIL');
