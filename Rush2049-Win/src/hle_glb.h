@@ -37,6 +37,7 @@ typedef struct {
     int hasColor, hasNormal;
     int n64Tile;            /* extras.rhle_n64_tile: game-textured, drawn as the call's draw on that tile; -1 = own texture */
     int glass;              /* the material's name marks glass (WIND, WINS, BKWS, GLASS; RHLEEnvironmentScene.isGlass) */
+    char *material;         /* the material's name (malloc'd), NULL none */
 } HleGlbPrimitive;
 
 typedef struct {

@@ -9,6 +9,9 @@
  *
  *   Rush2049-Win/tests/run.sh builds and runs it. */
 #include "hle_internal.h"
+#include "util.h"
+#define HLE_FOREST_TEST 1
+#include "../src/hle_forest.c"   /* its static functions too (wall_trees, model_instance, ...) */
 
 #include <math.h>
 #include <stdio.h>
@@ -25,6 +28,18 @@ const uint8_t *hle_frame_pixels(const HleFrame *f, int i, uint32_t *bytes) { (vo
 unsigned char *hle_tex_image(HleTexCache *c, int i, const HleFrame *f, int *w, int *h) { (void)c; (void)i; (void)f; *w = *h = 0; return NULL; }
 GLuint hle_shaders_tree_program(int look) { (void)look; return 0; }
 GLuint hle_shaders_tree_shadow_program(void) { return 0; }
+/* the GL 1.1 functions (opengl32 / libGL; never called here) */
+void APIENTRY glBindTexture(GLenum target, GLuint texture) { (void)target; (void)texture; }
+void APIENTRY glDeleteTextures(GLsizei n, const GLuint *textures) { (void)n; (void)textures; }
+void APIENTRY glDrawArrays(GLenum mode, GLint first, GLsizei count) { (void)mode; (void)first; (void)count; }
+void APIENTRY glGenTextures(GLsizei n, GLuint *textures) { (void)n; (void)textures; }
+void APIENTRY glPixelStorei(GLenum pname, GLint param) { (void)pname; (void)param; }
+void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format,
+                           GLenum type, const GLvoid *pixels) { (void)target; (void)level; (void)internalformat; (void)width; (void)height; (void)border; (void)format; (void)type; (void)pixels; }
+void APIENTRY glTexParameteri(GLenum target, GLenum pname, GLint param) { (void)target; (void)pname; (void)param; }
+GLuint hle_shaders_tree_model_program(int impostor, int look) { (void)impostor; (void)look; return 0; }
+GLuint hle_shaders_tree_model_shadow_program(void) { return 0; }
+GLuint hle_shaders_understory_program(int look) { (void)look; return 0; }
 
 static int failures;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
@@ -89,7 +104,136 @@ static void check_species(const Expected *e)
     hle_tree_silhouette_free(&s);
 }
 
-int main(void)
+/* ---- the model trees' CPU side (RUSH_TREE_PACK: a models/trees folder), printed as the Swift reference program prints it ---- */
+static void f6(char *out, float v) { sprintf(out, "%.6g", v); }
+static void mips_level(void *ctx, int k, int w, int h, const uint8_t *px)
+{
+    char *line = ctx;
+    long long a = 0, c = 0;
+    for (int i = 0; i < w * h; i++) { a += px[i * 4 + 3]; c += px[i * 4]; }
+    sprintf(line + strlen(line), " %d:%dx%d:%lld:%lld", k, w, h, a, c);
+}
+static uint8_t *colour_image(int w)
+{
+    int h = w * 2;
+    uint8_t *px = calloc((size_t)w * (size_t)h * 4, 1);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int opaque = y < 20 ? (x >= 14 && x <= 17) : abs(x - 16) <= (int)((float)(64 - y) * 0.28f) + 1;
+            if (opaque) {
+                uint8_t *t = px + ((size_t)y * (size_t)w + (size_t)x) * 4;
+                t[0] = (uint8_t)((x * 7 + y * 3) % 200); t[1] = (uint8_t)((x * 3 + y * 5) % 220 + 20); t[2] = (uint8_t)((x + y) % 90); t[3] = 255;
+            }
+        }
+    return px;
+}
+static ForestVertex wall_vertex(V3 p, float c) { ForestVertex v; memset(&v, 0, sizeof v); v.world = p; v.gameWorld = p; v.rgba[0] = c; v.rgba[1] = c * 0.9f; v.rgba[2] = c * 0.8f; v.rgba[3] = 1; return v; }
+static WallQuad wall_quad(V3 a, V3 b, float h, float ta, float tb)
+{
+    WallQuad q;
+    q.bottom[0] = wall_vertex(a, 0.6f); q.bottom[1] = wall_vertex(b, 0.7f);
+    q.top[0] = wall_vertex(add3(a, v3(0, h, 0)), 0.9f); q.top[1] = wall_vertex(add3(b, v3(0, h, 0)), 1.0f);
+    q.tBottom[0] = q.tBottom[1] = ta; q.tTop[0] = q.tTop[1] = tb;
+    return q;
+}
+/* The expected numbers: the Swift reference program (RHLETreeModelLibrary, RHLETreePalette, RHLEForest.modelInstance / wallColumns /
+ * wallTrees at 252ba760e) over the test pack's models/trees (34 models). */
+static void model_trees(const char *folder)
+{
+    HleTreeModelLibrary *lib = hle_tree_models_open(folder, 0);
+    CHECK(lib != NULL);
+    if (!lib) return;
+    char a[16][32];
+    static const char *ids[6] = { "fir_1", "broad_green04", "forest_tall", "forest_far_1", "palm_a", "broad_stylized01" };
+    for (int i = 0; i < 6; i++) {
+        HleTreeModel *m = hle_tree_model(lib, hle_tree_model_index(lib, ids[i]));
+        if (!m) { printf("model %s nil\n", ids[i]); failures++; continue; }
+        f6(a[0], m->radius); f6(a[1], m->crownBottom); f6(a[2], m->crownRadius); f6(a[3], m->impostorSize); f6(a[4], m->impostorBottom);
+        for (int k = 0; k < 3; k++) { f6(a[5 + k], m->foliageMean[k]); f6(a[8 + k], m->barkMean[k]); }
+        if (i == 0) CHECK(fabsf(m->crownRadius - 0.177193f) < 1e-6f && m->triangles[0] == 6633 && m->triangles[1] == 700 && !m->mixed);
+        if (i == 3) CHECK(m->mixed && fabsf(m->crownRadius - 0.120326f) < 1e-6f);
+        printf("model %s radius %s crownBottom %s crownRadius %s imp %s %s mixed %d tris %d %d parts %d %d foliage %s %s %s bark %s %s %s\n", ids[i],
+               a[0], a[1], a[2], a[3], a[4], m->mixed, m->triangles[0], m->triangles[1], m->nparts[0], m->nparts[1], a[5], a[6], a[7], a[8], a[9], a[10]);
+    }
+    char path[1400];
+    snprintf(path, sizeof path, "%s/fir_1/fir_1_Brunches_Mat.png", folder);
+    int w = 0, h = 0;
+    unsigned char *img = png_load(path, &w, &h);
+    if (img) {
+        char line[4096] = "mips";
+        hle_tree_mip_chain(img, w, h, 1, mips_level, line);
+        printf("%s\n", line);
+        CHECK(strstr(line, " 1:512x512:16775048:15870841 ") && strstr(line, " 5:32x32:66407:62347 ") && strstr(line, " 10:1x1:127:62"));
+        free(img);
+    }
+    uint8_t *px = colour_image(32);
+    HleTreePalette pal, palWall;
+    hle_tree_palette(&pal, px, 32, 64, -1);
+    hle_tree_palette(&palWall, px, 32, 64, 40);
+    free(px);
+    CHECK(fabsf(pal.foliage[1] - 0.536915f) < 1e-6f && fabsf(pal.bark[0] - 0.531373f) < 1e-6f && fabsf(palWall.bark[2] - 0.292694f) < 1e-6f);
+    const HleTreePalette *ps[2] = { &pal, &palWall };
+    for (int i = 0; i < 2; i++) {
+        for (int k = 0; k < 3; k++) { f6(a[k], ps[i]->foliage[k]); f6(a[3 + k], ps[i]->bark[k]); }
+        printf("palette%s %s %s %s %s %s %s\n", i ? " wall" : "", a[0], a[1], a[2], a[3], a[4], a[5]);
+    }
+    HleTreeModel *fir = hle_tree_model(lib, hle_tree_model_index(lib, "fir_1"));
+    if (fir) {
+        HleTreeModelInstance t;
+        float bottom[4] = { 0.5f, 0.6f, 0.7f, 1 }, top[4] = { 0.8f, 0.9f, 1, 0.5f };
+        model_instance(&t, fir, v3(10, 2, -30), v3(0.1f, 1, 0), 120, 1.2f, 2.5f, 0.25f, &pal, bottom, top);
+        const float *v[8] = { t.base, t.axisX, t.axisY, t.axisZ, t.foliage, t.bark, t.colourBottom, t.colourTop };
+        printf("instance");
+        for (int k = 0; k < 8; k++) {
+            for (int c = 0; c < 4; c++) f6(a[c], v[k][c]);
+            printf("%s %s %s %s %s", k ? " |" : "", a[0], a[1], a[2], a[3]);
+        }
+        printf("\n");
+    }
+    WallQuad quads[4] = { wall_quad(v3(0, 0, 0), v3(300, 0, 0), 200, 64, 32), wall_quad(v3(300, 0, 0), v3(600, 10, 50), 180, 64, 32),
+                          wall_quad(v3(0, 200, 0), v3(300, 200, 0), 150, 32, 0), wall_quad(v3(5000, 0, 0), v3(5400, 10, 0), 150, 64, 0) };
+    WallQuad columns[4];
+    int nc = wall_columns(quads, 4, columns);
+    printf("columns %d", nc);
+    for (int k = 0; k < nc; k++) { f6(a[0], columns[k].top[0].world.y); f6(a[1], columns[k].tTop[0]); printf(" %s:%s", a[0], a[1]); }
+    printf("\n");
+    HleForest F;
+    memset(&F, 0, sizeof F);
+    F.library = lib;
+    const HleTreeModelMap *wallIds = hle_tree_models_map(lib, HLE_TREE_MAP_WALLS, 0x18BA175BA2D14107ull);
+    const HleTreeModelMap *farIds = hle_tree_models_map(lib, HLE_TREE_MAP_WALLS_FAR, 0x18BA175BA2D14107ull);
+    float identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    float M[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    for (int ci = 0; ci < nc; ci++) {
+        DrawTrees t;
+        memset(&t, 0, sizeof t);
+        t.F = &F; t.M = M; t.eye = v3(100, 50, -500);
+        /* every tree kept (the Swift reference prints wallTrees' instances before addModel's culling) */
+        t.capture = 1;
+        wall_trees(&t, &columns[ci], columns, nc, wallIds, farIds, lib, &palWall, identity, 7, t.eye);
+        double sum = 0;
+        char first[2][256] = { "", "" };
+        for (int n = 0; n < t.ncaptured; n++) {
+            const HleTreeModelInstance *x = &t.captured[n];
+            const float *v[8] = { x->base, x->axisX, x->axisY, x->axisZ, x->foliage, x->bark, x->colourBottom, x->colourTop };
+            for (int k = 0; k < 8; k++) sum += (double)(v[k][0] + 2 * v[k][1] + 3 * v[k][2] + 4 * v[k][3]) * (double)(k + 1) * (double)(n % 7 + 1);
+            sum += (double)t.capturedHeight[n];
+            if (n < 2) {
+                f6(a[0], t.capturedHeight[n]); for (int c = 0; c < 4; c++) f6(a[1 + c], x->base[c]); f6(a[5], x->axisX[0]); f6(a[6], x->axisX[2]);
+                snprintf(first[n], sizeof first[n], "%s h %s base %s %s %s %s ax %s %s", lib->models[t.capturedModel[n]].id, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+            }
+        }
+        printf("wall %d trees %d sum %.4f %s ; %s\n", ci, t.ncaptured, sum, first[0], first[1]);
+        static const int trees[3] = { 9, 18, 33 };
+        static const double sums[3] = { 136727.4919, 99848.1616, 799803.8981 };
+        if (ci < 3) CHECK(t.ncaptured == trees[ci] && fabs(sum - sums[ci]) <= 1e-6 * sums[ci]);
+        free(t.captured); free(t.capturedHeight); free(t.capturedModel); free(t.models);
+    }
+    free(F.wallSides);
+    hle_tree_models_free(lib);
+}
+
+int main(int argc, char **argv)
 {
     /* the generator and hash: exactly the Swift's */
     HleForestRandom r;
@@ -117,6 +261,7 @@ int main(void)
     check_species(&replacementPine);
     check_species(&replacementLeafy);
 
+    if (argc > 1 && argv[1][0]) model_trees(argv[1]);
     if (failures) { fprintf(stderr, "hle_forest_test: %d failure(s)\n", failures); return 1; }
     printf("hle_forest_test: ok\n");
     return 0;

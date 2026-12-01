@@ -132,6 +132,8 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
 
     hle_tex_init(&r->textures, resources, texture_pack);
     hle_models_init(&r->models, resources, texture_pack);
+    r->forest.resources = resources ? strdup(resources) : NULL;   /* where models/trees/trees.json is looked for */
+    r->forest.pack = texture_pack ? strdup(texture_pack) : NULL;
     hle_smooth_init(&r->smoothing, resources, texture_pack, 4);
     r->config.substituteModels = 1;
     r->config.smoothBodies = 1;
@@ -791,6 +793,8 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         hle_draw_state(r, d, sx, &s);
         int forestPlan = forest ? hle_forest_plan(&r->forest, i) : -1;
         const HleForestPlan *wallPlan = forestPlan >= 0 && r->forest.plans[forestPlan].wall ? &r->forest.plans[forestPlan] : NULL;
+        /* a wall with model trees: drawn by the forest (its understory, the trees; in the shadow pass the trees alone) */
+        if (wallPlan && (wallPlan->understory || wallPlan->nmodelBatches > 0)) wallPlan = NULL;
         if (wallPlan && r->pass.pass == HLE_PASS_LOOK_SHADOW) continue;   /* a wall casts no shadow (its trees are its own picture) */
         if (forestPlan >= 0 && !wallPlan) {   /* a tree draw as the forest: the draw's state, textures, fog and scissor, drawn opaque */
             if (r->pass.pass == HLE_PASS_LOOK_SCENE) set_look_targets(r, &s, 0);
@@ -939,7 +943,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
     glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)need, NULL, GL_STREAM_DRAW);
     if (np) glBufferSubData(GL_UNIFORM_BUFFER, 0, (GLsizeiptr)((size_t)np * r->ubo_stride), r->ustage);
 
-    if (forest) hle_forest_upload(r);   /* the forest's instances and uniforms */
+    if (forest) { hle_forest_upload(r); hle_forest_models_upload(r); }   /* the forest's instances and uniforms, the model trees' */
     if (lookShadow) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.5f, 1.0f); }   /* the shadow map's bias */
     int curBlend = -1, curZc = -1, curZu = -1, curA2c = 0;
     int curSource = HLE_SOURCE_FRAME;
@@ -969,6 +973,7 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         hle_glBindBufferRange(GL_UNIFORM_BUFFER, 0, r->ubo, (GLintptr)((size_t)j * r->ubo_stride), (GLsizeiptr)sizeof(HleDrawU));
         if (p->source == HLE_SOURCE_FOREST) {   /* the forest (its own programs and vertex array), then this pass's back */
             hle_forest_draw(r, p->forestPlan);
+            texValid = 0;   /* (the model trees bind their own textures and samplers) */
             glUseProgram(curSource == HLE_SOURCE_MODEL ? modelProg : frameProg);
             if (curSource == HLE_SOURCE_SMOOTH) { glBindVertexArray(r->smoothVao); glBindBuffer(GL_ARRAY_BUFFER, r->smoothVbo); }
             else { glBindVertexArray(r->vao); glBindBuffer(GL_ARRAY_BUFFER, r->vbo); }

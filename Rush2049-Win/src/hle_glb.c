@@ -265,7 +265,7 @@ static int read_primitive(HleGlbModel *m, const Reader *r, const Js *pr, const f
         if ((v = member(ex, "rhle_draw")) && v->type == JS_NUM) p.drawIndex = (int)v->num;
         if ((v = member(ex, "rhle_n64_tile")) && v->type == JS_NUM) p.n64Tile = (int)v->num;
         const Js *name = member(mat, "name");
-        if (name && name->type == JS_STR) p.glass = material_is_glass(name->str);
+        if (name && name->type == JS_STR) { p.glass = material_is_glass(name->str); p.material = strdup(name->str); }
         const Js *paint = member(ex, "rhle_paint");
         const Js *pbr = member(mat, "pbrMetallicRoughness");
         const Js *f = member(pbr, "baseColorFactor");
@@ -285,7 +285,7 @@ static int read_primitive(HleGlbModel *m, const Reader *r, const Js *pr, const f
         }
     }
     HleGlbPrimitive *g = realloc(m->primitives, sizeof *g * (size_t)(m->nprimitives + 1));
-    if (!g) { free(p.vertices); free(p.indices); *error = "out of memory"; return -1; }
+    if (!g) { free(p.vertices); free(p.indices); free(p.material); *error = "out of memory"; return -1; }
     m->primitives = g;
     g[m->nprimitives++] = p;
     return 0;
@@ -383,7 +383,9 @@ int hle_glb_read(const char *path, HleGlbModel *out, const char **error)
 void hle_glb_free(HleGlbModel *m)
 {
     if (!m) return;
-    for (int i = 0; i < m->nprimitives; i++) { free(m->primitives[i].vertices); free(m->primitives[i].indices); }
+    for (int i = 0; i < m->nprimitives; i++) {
+        free(m->primitives[i].vertices); free(m->primitives[i].indices); free(m->primitives[i].material);
+    }
     free(m->primitives);
     for (int t = 0; t < m->ntextures; t++) free(m->textures[t].paintMap);
     free(m->textures);

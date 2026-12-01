@@ -420,7 +420,7 @@ typedef struct {
     uint32_t cornersA[4], cornersB[4];
     float secondCard[4];
 } HleTreeInstance;
-/* std140 uniform block "ForestU" (binding 1; RHLEForestU without its unused strip), 256 bytes */
+/* std140 uniform block "ForestU" (binding 1; RHLEForestU, strip last), 272 bytes */
 typedef struct {
     float clip[16];         /* world -> framebuffer clip (the call's, fitted from its vertices), column-major */
     float prevClip[16];     /* world now -> framebuffer clip 1/60 s earlier (the look's motion) */
@@ -432,10 +432,64 @@ typedef struct {
     float tile0[4];         /* the draw's tile 0: shift factors, uls / ult (texels) */
     float eye[4];           /* the camera (world) */
     float prevEye[4];       /* the camera 1/60 s earlier (the eye-facing clusters' previous corners) */
+    float strip[4];         /* a wall's understory: cut line t, ragged amplitude, darkening (RHLEForestU.strip) */
 } HleForestU;
 typedef struct { int species, variant, level, firstInstance, instanceCount; } HleForestBatch;
-/* what a tree / wall draw draws: its uniforms, its instance batches; a wall's layers (vertices in the layer records) */
-typedef struct { HleForestU u; int wall; int layerFirst, layerCount; int firstBatch, nbatches, instances; } HleForestPlan;
+/* ---- model trees (hle_forest_models.c, RHLEForestModels.swift): the pack's models/trees/trees.json ---- */
+/* one mesh part of a model level: its buffers (HleGlbVertex), index count (indexed) or vertex count, texture, foliage or bark */
+typedef struct { GLuint vbo, ibo; int count; GLuint texture; int foliage; } HleTreeModelPart;
+typedef struct {
+    char *id;
+    int state;              /* 0 not loaded yet, 1 loaded, -1 failed */
+    HleTreeModelPart *parts[2];   /* LOD0, LOD1: bark first, then the cut-out foliage */
+    int nparts[2];
+    int triangles[2];
+    float radius, crownBottom, crownRadius;   /* model units (the model is 1 tall); crownRadius: 85% of LOD0's foliage vertices nearer */
+    GLuint impostorColor, impostorNormal;     /* 4 x 2 views; colour (keepCoverage mips), normal + foliage mask */
+    float impostorSize, impostorBottom;
+    int mixed;              /* trunk and foliage in one texture (no bark material): bark told from foliage per texel */
+    float foliageMean[3], barkMean[3];        /* mean texel colours (stored values, 0..1) */
+} HleTreeModel;
+typedef struct { uint64_t key; int *models; int n; } HleTreeModelMap;   /* a texture key -> model indices */
+typedef struct {
+    char *folder;           /* <pack or resources>/models/trees */
+    void *json;             /* the parsed trees.json (Js), its model entries read on first use */
+    HleTreeModel *models;
+    int nmodels;
+    HleTreeModelMap *maps[3];   /* trees, walls, walls_far */
+    int nmaps[3];
+    int gl;                 /* upload to GL (0: the CPU tests) */
+} HleTreeModelLibrary;
+enum { HLE_TREE_MAP_TREES = 0, HLE_TREE_MAP_WALLS = 1, HLE_TREE_MAP_WALLS_FAR = 2 };
+/* the library of folder (NULL: none: no trees.json, or RUSH_TREE_MODELS=0) */
+HleTreeModelLibrary *hle_tree_models_open(const char *folder, int gl);
+void hle_tree_models_free(HleTreeModelLibrary *lib);
+/* the model indices a texture key maps to (map HLE_TREE_MAP_*), NULL none */
+const HleTreeModelMap *hle_tree_models_map(const HleTreeModelLibrary *lib, int map, uint64_t key);
+/* model k, loaded on first use; NULL when it does not load */
+HleTreeModel *hle_tree_model(HleTreeModelLibrary *lib, int k);
+int hle_tree_model_index(const HleTreeModelLibrary *lib, const char *id);
+/* An RGBA image's mip chain (RHLETreeModelLibrary.texture): box-filtered levels down to 1 x 1; keepCoverage: each level's alpha
+ * scaled so that as many texels pass the 0.5 cut as in the full image. level(ctx, k, w, h, rgba) gets each level; 0 = out of memory. */
+int hle_tree_mip_chain(const uint8_t *rgba, int w, int h, int keepCoverage, void (*level)(void *ctx, int k, int w, int h, const uint8_t *px), void *ctx);
+/* the palette a model tree is tinted toward (RHLETreePalette): from an image whose rows run from the ground up; band >= 0: a wall
+ * strip's band (its first row with sky) */
+typedef struct { float foliage[3], bark[3]; } HleTreePalette;
+void hle_tree_palette(HleTreePalette *p, const uint8_t *rgba, int w, int h, float band);
+/* one model tree to draw (8 vec4, RHLETreeModelInstance): the trunk's foot (world) and a seed; the model's axes in the world (scaled;
+ * x.w the level fade, y.w the crown's bottom, z.w the model's radius, model units); the foliage's and the bark's palette colours (w:
+ * the model's mean brightness); the game's vertex colours at the bottom and top */
+typedef struct { float base[4], axisX[4], axisY[4], axisZ[4], foliage[4], bark[4], colourBottom[4], colourTop[4]; } HleTreeModelInstance;
+typedef struct { int model, level, firstInstance, instanceCount; } HleTreeModelBatch;   /* level 0 LOD0, 1 LOD1, 2 impostor */
+#define HLE_TREE_MODEL_NEAR 0.2f
+#define HLE_TREE_MODEL_FAR 0.06f
+/* what a tree / wall draw draws: its uniforms, its instance batches; a wall's layers (vertices in the layer records); its model
+ * trees' batches; a wall with model trees draws its strip (vertices first .. first + n) as the understory at their feet */
+typedef struct {
+    HleForestU u; int wall; int layerFirst, layerCount; int firstBatch, nbatches, instances;
+    int firstModelBatch, nmodelBatches, understory;
+    uint32_t first, n;
+} HleForestPlan;
 typedef struct { uint64_t key; float band; } HleWallBand;
 /* a species: its silhouette, its meshes (their floats freed once in vbo: only the ranges stay) */
 typedef struct { uint64_t key; int shape; HleTreeSilhouette silhouette; HleTreeMeshes meshes; GLuint vbo; } HleForestSpecies;
@@ -446,6 +500,19 @@ typedef struct {
     int njoined, capjoined;
     HleWallBand *wallBands; /* forest strip textures' canopy bands (texel rows), by key */
     int nwallBands, capwallBands;
+    /* model trees (hle_forest_models.c): the library (NULL none), wall quads' sides away from the road (by quad seed, fixed when
+     * first seen), tree / strip palettes by key; the last prepare's model instances and batches */
+    HleTreeModelLibrary *library;
+    int libraryTried;
+    char *resources, *pack;  /* where models/trees/trees.json is looked for (the pack's first) */
+    struct HleWallSide { uint64_t seed; float side; } *wallSides;
+    int nwallSides, capwallSides;
+    struct HleForestPalette { uint64_t key; int ok; HleTreePalette p; } *palettes;
+    int npalettes, cappalettes;
+    HleTreeModelInstance *modelInstances;
+    int nmodelInstances, capmodelInstances;
+    HleTreeModelBatch *modelBatches;
+    int nmodelBatches, capmodelBatches;
     float sunDirection[3], sunColor[3];   /* the sun (the look's venue) */
     int frameNumber;        /* the dither's frame number (the look's) */
     /* the last prepare: per draw its plan + 1 (0 none), the plans, batches and instances */
@@ -467,6 +534,12 @@ typedef struct {
     size_t uboStride;
     GLuint treeProg, treeLookProg, shadowProg;
     GLint treeLookLoc[2], shadowLightLoc;
+    /* model trees' GL objects (made on first use): programs [mesh, impostor] x [normal, look], the shadow program, the understory
+     * [normal, look]; their u_part / look uniforms; vertex arrays, the instance buffer, the sampler, a white texture */
+    int modelFailed;
+    GLuint modelProg[2][2], modelShadowProg, understoryProg[2];
+    GLint modelPartLoc[2][2], modelLookLoc[2][2][2], modelShadowLightLoc, understoryLookLoc[2][3];
+    GLuint modelVao, impostorVao, modelInstanceVbo, modelSampler, whiteTexture;
 } HleForest;
 /* ---- the widescreen race layout (hle_widescreen.c, RHLEWidescreen.swift) ---- */
 typedef struct {
@@ -672,6 +745,11 @@ GLuint hle_shaders_shadow_glb_program(void);
  * look's shadow map */
 GLuint hle_shaders_tree_program(int look);
 GLuint hle_shaders_tree_shadow_program(void);
+/* the model trees (RHLEForestModels): a mesh level or the impostor per instance (look 1: the look's scene pass), their shadow (meshes
+ * only), a wall's strip cut down to the understory */
+GLuint hle_shaders_tree_model_program(int impostor, int look);
+GLuint hle_shaders_tree_model_shadow_program(void);
+GLuint hle_shaders_understory_program(int look);
 /* the GLB substitutes' program: rhle_vs_glb with the same combiner (attributes 0 position, 1 TEXCOORD_0, 2 COLOR_0, 3 normal) */
 GLuint hle_shaders_glb_program(void);
 
@@ -689,6 +767,13 @@ int  hle_forest_plan(const HleForest *F, int draw);
 int  hle_forest_gl_ready(HleRenderer *r);
 void hle_forest_upload(HleRenderer *r);
 void hle_forest_draw(HleRenderer *r, int planIndex);
+/* the model trees of a plan (hle_forest_models.c), after its trees / understory, with the bound draw uniforms and render state;
+ * binds its own textures and samplers on units 0 and 1 */
+void hle_forest_draw_models(HleRenderer *r, const HleForestPlan *plan);
+void hle_forest_models_free(HleForest *F);
+void hle_forest_models_upload(HleRenderer *r);
+/* a wall plan's strip as the understory (the frame's vertex array and buffer bound after it) */
+void hle_forest_draw_understory(HleRenderer *r, const HleForestPlan *plan);
 void hle_forest_free(HleForest *F);
 
 /* ---- the look (hle_look.c) ----
