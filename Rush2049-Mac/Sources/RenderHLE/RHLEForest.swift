@@ -243,10 +243,10 @@ struct RHLETreeMeshBuilder {
         // core so the sky never shows through the middle
         let shells: [(scale: Float, ao: Float, kind: Float)] = [
             [(1, 0.05, RHLETreeMeshVertex.revolvedShell), (0.8, 0.25, RHLETreeMeshVertex.revolvedShell),
-             (0.6, 0.45, RHLETreeMeshVertex.revolvedShell), (0.45, 0.85, RHLETreeMeshVertex.revolvedCore)],
-            [(1, 0.05, RHLETreeMeshVertex.revolvedShell), (0.72, 0.35, RHLETreeMeshVertex.revolvedShell),
-             (0.45, 0.85, RHLETreeMeshVertex.revolvedCore)],
-            [(1, 0.1, RHLETreeMeshVertex.revolvedShell), (0.5, 0.85, RHLETreeMeshVertex.revolvedCore)]][level]
+             (0.6, 0.45, RHLETreeMeshVertex.revolvedShell), (0.45, 0.6, RHLETreeMeshVertex.revolvedCore)],
+            [(1, 0.05, RHLETreeMeshVertex.revolvedShell), (0.72, 0.3, RHLETreeMeshVertex.revolvedShell),
+             (0.45, 0.6, RHLETreeMeshVertex.revolvedCore)],
+            [(1, 0.1, RHLETreeMeshVertex.revolvedShell), (0.5, 0.6, RHLETreeMeshVertex.revolvedCore)]][level]
         // rings at the row centres, every rowStep rows, over the rows that have opaque texels
         var rows: [Int] = []
         var y = 0
@@ -276,7 +276,8 @@ struct RHLETreeMeshBuilder {
             guard shellRows.count >= 2 else { continue }
             for (ri, r) in shellRows.enumerated() {
                 let rPrev = shellRows[max(0, ri - 1)], rNext = shellRows[min(shellRows.count - 1, ri + 1)]
-                let radius = halfWidth(r) * shell.scale
+                // below the canopy only the trunk (its few branch-tip texels are no part of the hull)
+                let radius = (Float(r) < s.canopyBottom * s.scale ? min(halfWidth(r), s.trunkRadius) : halfWidth(r)) * shell.scale
                 let slope = (halfWidth(rNext) - halfWidth(rPrev)) * shell.scale / max(1e-3, s.rowT(rNext) - s.rowT(rPrev))
                 rings.append((0...segments).map { j in
                     let a = (Float(j) / Float(segments) + turn) * 2 * .pi
@@ -598,6 +599,8 @@ final class RHLEForest {
     var sunColor = SIMD3<Float>(1.0, 0.85, 0.65)
     var frameNumber = 0
 
+    /// The last prepare's cost: CPU ms, tree instances, triangles added (trees and wall layers) (RUSH_LOOK_TIMES).
+    private(set) var lastCost: (cpuMs: Double, instances: Int, triangles: Int) = (0, 0, 0)
     /// The replacement image of a texture key (the texture cache's pack / resources lookup), set by the renderer.
     var replacement: (UInt64) -> URL? = { _ in nil }
 
@@ -846,7 +849,7 @@ final class RHLEForest {
                             used[k] = true
                             for m in cards.indices where !used[m] {
                                 let dd = cards[m].base - cards[k].base
-                                if simd_length(SIMD2(dd.x, dd.z)) < halfWidth * 0.45 { group.append(m); used[m] = true }
+                                if simd_length(SIMD2(dd.x, dd.z)) < halfWidth * 0.3 { group.append(m); used[m] = true }
                             }
                             func before(_ a: Card, _ b: Card) -> Bool {
                                 if a.model.x != b.model.x { return a.model.x < b.model.x }
@@ -858,14 +861,15 @@ final class RHLEForest {
                             c.base = group.map { cards[$0].base }.reduce(SIMD3<Float>(), +) / Float(group.count)
                             let seed = RHLEForestRandom.hash([entry, Int64(c.model.x), Int64(c.model.y), Int64(c.model.z), Int64(bitPattern: f.textures[ti].key)])
                             var rng = RHLEForestRandom(seed)
-                            let yaw = rng.range(0, 2 * .pi)
-                            let hs = rng.range(0.94, 1.06), ws = rng.range(0.9, 1.1)
-                            let across = simd_length(SIMD2(c.ts.x, c.ts.z)) * ws
+                            // the tree's axes are the canonical card's: x along its s, z along its normal (the art is projected
+                            // along the cards' normals, fixed in the world)
+                            let hs = rng.range(0.97, 1.03)
+                            let across = SIMD3(c.ts.x, 0, c.ts.z)
                             var inst = RHLETreeInstance()
                             inst.base = SIMD4(c.base, rng.unit())
-                            inst.axisX = SIMD4(cos(yaw) * across, 0, sin(yaw) * across, 0)
+                            inst.axisX = SIMD4(across, 0)
                             inst.axisY = SIMD4(c.tt * hs, 0)
-                            inst.axisZ = SIMD4(-sin(yaw) * across, 0, cos(yaw) * across, 0)
+                            inst.axisZ = SIMD4(-across.z, 0, across.x, 0)
                             inst.colourBottom = c.bottom; inst.colourTop = c.top
                             inst.canopy = sp.canopy
                             add(sp, seed: seed >> 8, instance: inst, height: simd_length(c.tt) * sil.canopyTop)
@@ -913,6 +917,8 @@ final class RHLEForest {
         }
         out.instanceCount = instances.count
         out.cpuMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+        lastCost = (out.cpuMs, instances.count, out.plans.values.reduce(0) { total, plan in
+            total + plan.batches.reduce(0) { $0 + $1.species.ranges[$1.variant][$1.level].count / 3 * $1.instanceCount } + plan.layers.count / 3 })
         cache = (f, key, out)
         return out
     }
@@ -986,7 +992,8 @@ final class RHLEForest {
         let lit = 1 + 0.2 * (simd_dot(-behind, sun) - 0.2)
         for k in 1...3 {
             let layer = Float(k)
-            let depth = height * 0.16 * layer, taller = 1 + 0.1 * layer
+            let rise: [Float] = [0, 0.35, 0.6, 0.9]
+            let depth = height * layer, taller: Float = 1 + rise[k]   // well behind it and well above it: a skyline of several lines
             let sShift = rng.range(0.2, 0.8) * textureWidth / max(shift.x, 1e-6)
             let shade = powf(0.8, layer) * lit
             let inset = min(0.45, height * 0.2 * layer / length)

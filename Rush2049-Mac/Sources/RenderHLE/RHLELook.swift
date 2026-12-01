@@ -615,6 +615,10 @@ public final class RHLELook {
         output = final
         if timing && frameNumber % 30 == 0 {
             FileHandle.standardError.write(Data(("[look] stage ms:" + stageMs.map { String(format: " %@ %.3f", $0.0, $0.1) }.joined() + "\n").utf8))
+            if r.config.highQuality && r.config.trees3D {
+                let c = r.forest.lastCost
+                FileHandle.standardError.write(Data(String(format: "[look] trees: prepare %.3f ms CPU, %d instances, %d triangles\n", c.cpuMs, c.instances, c.triangles).utf8))
+            }
         }
         return true
     }
