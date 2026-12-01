@@ -618,6 +618,20 @@ static u32 edge_alpha(f32 y)
     if (y < -120.0f) return pp_f2i_u8(255.0f - (-120.0f - y) * 255.0f / 40.0f);
     return 255;
 }
+/* The pills' half widths at scale 1 and depth 300, in the game's x units (measured: BUTTON_S1 is the MAIN MENU's pill, BUTTON_S3
+ * the OPTIONS screen's wide label pill), and where the spinning cursor and a pill's text sit in it, as on the MAIN MENU: the
+ * cursor's centre PILL_CURSOR_INSET in from the pill's left end, the text centred in the space right of the cursor (from
+ * PILL_TEXT_LEFT in to PILL_TEXT_RIGHT in from the right end), so the cursor never covers a letter. */
+#define PILL_S1_HALF       95.0f
+#define PILL_S3_HALF       131.5f
+#define PILL_CURSOR_INSET  17.5f
+#define PILL_TEXT_LEFT     32.0f
+#define PILL_TEXT_RIGHT    10.0f
+/* the lobby's and the results' rows under the table: the MAIN MENU's pill at full size, 40 apart as every menu's rows */
+#define HROW_TOP     -76.0f
+#define HROW_SPACING 40.0f
+/* the x (depth 300) of the centre of a single pill's text: the middle of the space right of the cursor, whatever the pill's width */
+static f32 pill_text_x(f32 pill_x) { return pill_x + (PILL_TEXT_LEFT - PILL_TEXT_RIGHT) * 0.5f; }
 static f32 g_rowy[MAXROWS], g_rowx[MAXROWS];
 static u32 g_rowa[MAXROWS];
 static void hide_rows(void)
@@ -641,14 +655,14 @@ static void update_pills(void)
     if (g_hrow) {                                              /* lobby / results: compact rows under the table */
         for (int i = 0; i < g_nrows; i++) {
             ease_flip(R_ROW + i, i == sel && !g_pick);
-            g_rowx[i] = 0.0f; g_rowy[i] = -71.0f - 32.0f * (f32)i; g_rowa[i] = 255;
-            row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, 0.78f, REC(R_ROW + i)->angle, 255);
+            g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - HROW_SPACING * (f32)i; g_rowa[i] = 255;
+            row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, 1.0f, REC(R_ROW + i)->angle, 255);
         }
         OnlineRec *r = REC(R_CURSOR);
         f32 ty = g_rowy[sel] * 0.75f, cy = r->xf.pos_y;
         f32 ny = g_snap ? ty : follow(&g_spd[1], cy, ty, 180.0f, 540.0f, 0);
-        /* inside the left end of the compact pill (300 x 0.78 wide at depth 300), at the cursor's depth 225 */
-        obj_pos(R_CURSOR, (g_rowx[sel] - 150.0f * 0.78f + 52.0f) * 0.75f, ny, 225.0f);
+        /* inside the left end of the pill (depth 300), at the cursor's depth 225 (x and y scaled 225 / 300) */
+        obj_pos(R_CURSOR, (g_rowx[sel] - PILL_S1_HALF + PILL_CURSOR_INSET) * 0.75f, ny, 225.0f);
         obj_show(R_CURSOR, !g_pick);
         return;
     }
@@ -689,9 +703,10 @@ static void update_pills(void)
     /* cursor follows the selected row, at depth 225 (y scaled 225 / 300), left of the pill */
     {
         OnlineRec *r = REC(R_CURSOR);
-        /* inside the left end of the selected pill, as on OPTIONS (pill 300 wide at depth 300 -> depth 225 is x 0.75;
-         * OPTIONS: label pill at x -90 -> -160). Centred single pills (x 0) put it at -99, not OPTIONS' -160. */
-        f32 cx = (g_rowx[sel] - 150.0f + 18.0f) * 0.75f - (g_rows[sel].kind == 1 ? 1.0f : 0.0f);
+        /* inside the left end of the selected pill (depth 300 -> depth 225 is x 0.75): a label + value row as on OPTIONS
+         * (label pill at x -90 -> -160), a single pill as on the MAIN MENU (PILL_CURSOR_INSET in, its text right of it) */
+        f32 cx = g_rows[sel].kind == 1 ? (g_rowx[sel] - 150.0f + 18.0f) * 0.75f - 1.0f
+                                       : (g_rowx[sel] - PILL_S3_HALF + PILL_CURSOR_INSET) * 0.75f;
         f32 ty = sely * 0.75f, cy = r->xf.pos_y;
         f32 ny = g_snap ? ty : follow(&g_spd[1], cy, ty, 180.0f, 540.0f, 0);
         obj_pos(R_CURSOR, cx, ny, 225.0f);
@@ -1015,9 +1030,12 @@ static void draw_rows(void)
         text_shadow.shadow_color_b = text_defaults.menu_shadow_b;
         colour(ang < HALF_PI ? 1 : 0x16);
         s32 x, y;
-        proj(&r->xf.pos_x, &x, &y);
-        if (g_hrow || g_rows[i].kind == 0) text_c(x, y, hstr(g_rows[i].label));
-        else {
+        if (g_hrow || g_rows[i].kind == 0) {          /* centred in the space right of the cursor */
+            const f32 at[3] = { pill_text_x(r->xf.pos_x), r->xf.pos_y, r->xf.pos_z };
+            proj(at, &x, &y);
+            text_c(x, y, hstr(g_rows[i].label));
+        } else {
+            proj(&r->xf.pos_x, &x, &y);
             text_at(x - 55, y, hstr(g_rows[i].label));
             text_at(x + 90, y, hstr(g_rows[i].value));
         }
