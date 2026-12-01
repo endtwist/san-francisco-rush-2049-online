@@ -475,6 +475,21 @@ final class RHLEForest {
     /// Forest strip textures' canopy bands (texel rows), by key.
     private var wallBands: [UInt64: Float] = [:]
     private var cache: (frame: RHLEFrame, key: UInt64, result: RHLEForestFrame)?
+    /// A wall column's model trees, kept in world space across frames: the game culls a strip on its own 4:3 view and swaps
+    /// objects by distance, so a strip beside the view (still in the widescreen picture, its taller back rows above it) or one
+    /// the camera is passing stops being drawn while its trees are still in sight. They stay until the camera has been away
+    /// from them for `wallTreeLife` frames (3 s), or until another column stands where they do (the strip drawn again, or as another
+    /// object).
+    struct WallTree { let model: RHLETreeModel; let instance: RHLETreeModelInstance; let height: Float; let finest: Int }
+    struct WallTreeColumn { var trees: [WallTree]; var seen: Int; let a: SIMD2<Float>, b: SIMD2<Float> }
+    private var wallTreeColumns: [UInt64: WallTreeColumn] = [:]
+    static let wallTreeLife = 180
+    /// A wall column's key in the cache: its texture, its object and its foot's corners in model space (half units: exact and
+    /// the same every frame, whatever the refresh's world positions round to).
+    static func wallColumnKey(_ q: WallQuad, texture: UInt64, inverse: simd_float4x4, entry: Int64) -> UInt64 {
+        let a = modelKey(q.bottom[0].gameWorld, inverse: inverse), b = modelKey(q.bottom[1].gameWorld, inverse: inverse)
+        return RHLEForestRandom.hash([Int64(bitPattern: texture), entry] + [a.x, a.y, a.z, b.x, b.y, b.z].map { Int64($0) })
+    }
     /// The sun (the look's venue) and the dither's frame number.
     var sunDirection = SIMD3<Float>(0.40, 0.70, 0.35)
     var sunColor = SIMD3<Float>(1.0, 0.85, 0.65)
@@ -655,6 +670,7 @@ final class RHLEForest {
         if let c = cache, c.frame === f, c.key == key { return c.result }
         let t0 = CFAbsoluteTimeGetCurrent()
         let out = RHLEForestFrame()
+        var debugCounts = (offered: 0, offScreen: 0, atEye: 0)
         var instances: [RHLETreeInstance] = []
         var modelInstances: [RHLETreeModelInstance] = []
         var layerRecords = Data(), layerPrevious = Data()
@@ -715,6 +731,33 @@ final class RHLEForest {
                     wallQuadsOf[i] = RHLEForest.wallQuads(tris, texel: texelMap(d))
                 }
                 let wallColumns = RHLEForest.wallColumns(wallQuadsOf.keys.sorted().flatMap { wallQuadsOf[$0]! })
+                // the columns drawn this frame (their cache keys) and the cached ones that are not: those are drawn with the first
+                // forest draw's plan, unless a column of this frame stands where they do
+                var drawnColumns = Set<UInt64>()
+                func callEntry(_ call: Int) -> Int64 {
+                    Int64(f.objects.indices.contains(f.calls[call].objectIndex) ? Int(f.objects[f.calls[call].objectIndex].entry) : 0)
+                }
+                for (di, qs) in wallQuadsOf {
+                    let d = f.draws[di], tex = f.textures[d.tex[0]].key
+                    for c in RHLEForest.wallColumns(qs, among: wallColumns) {
+                        drawnColumns.insert(RHLEForest.wallColumnKey(c, texture: tex, inverse: f.calls[d.call].mv.inverse, entry: callEntry(d.call)))
+                    }
+                }
+                let segments = wallColumns.map { (SIMD2($0.bottom[0].world.x, $0.bottom[0].world.z), SIMD2($0.bottom[1].world.x, $0.bottom[1].world.z)) }
+                func covered(_ c: WallTreeColumn) -> Bool {
+                    let mid = (c.a + c.b) / 2, reach = max(1, simd_distance(c.a, c.b) * 0.25)
+                    return segments.contains { s in
+                        let d = s.1 - s.0, t = simd_dot(d, d) > 1e-6 ? min(1, max(0, simd_dot(mid - s.0, d) / simd_dot(d, d))) : 0
+                        return simd_distance(s.0 + d * t, mid) < reach
+                    }
+                }
+                wallTreeColumns = wallTreeColumns.filter { frameNumber - $0.value.seen <= RHLEForest.wallTreeLife || drawnColumns.contains($0.key) }
+                // (a pass that draws only some of the frame's draws and none of its walls, e.g. the reflections', takes none)
+                var orphans = modelLibrary == nil || (filter != nil && wallQuadsOf.isEmpty) ? [] : wallTreeColumns.filter { !drawnColumns.contains($0.key) && !covered($0.value) }.sorted { $0.key < $1.key }.map { $0.value }
+                if RHLEForest.debugModels {
+                    FileHandle.standardError.write(Data(String(format: "[trees] cache frame %d columns %d drawn %d cached %d orphans %d (%d trees)\n", frameNumber, wallColumns.count,
+                        drawnColumns.count, wallTreeColumns.count, orphans.count, orphans.reduce(0) { $0 + $1.trees.count }).utf8))
+                }
                 for (i, kind) in candidates {
                     let d = f.draws[i]
                     guard let (M, P) = clip(d.call), let cam = RHLECamera(projection: M) else { continue }
@@ -762,11 +805,12 @@ final class RHLEForest {
                     let yScale = simd_length(SIMD3(M.columns.0.y, M.columns.1.y, M.columns.2.y))
                     // `finest`: the finest level the tree may take (a wall's back rows: never LOD0, they stand behind others)
                     func addModel(_ m: RHLETreeModel, _ t: RHLETreeModelInstance, height: Float, finest: Int = 0) {
+                        debugCounts.offered += 1
                         // off screen (the game's view, a margin for the shadows and the widescreen placement): not drawn
                         let mid = SIMD3(t.base.x, t.base.y, t.base.z) + SIMD3(t.axisY.x, t.axisY.y, t.axisY.z) * 0.5
                         let c = M * SIMD4(mid, 1)
                         let reach = height * 0.8 * yScale
-                        if c.w + reach < 0 || c.x - reach > c.w * 1.6 || c.x + reach < -c.w * 1.6 || c.y - reach > c.w * 1.3 || c.y + reach < -c.w * 1.3 { return }
+                        if c.w + reach < 0 || c.x - reach > c.w * 1.6 || c.x + reach < -c.w * 1.6 || c.y - reach > c.w * 1.3 || c.y + reach < -c.w * 1.3 { debugCounts.offScreen += 1; return }
                         let size = lodSize(SIMD3(t.base.x, t.base.y, t.base.z), height: height)
                         var level = 2
                         if size > RHLEForest.modelNear { level = 0 } else if size > RHLEForest.modelFar { level = 1 }
@@ -783,12 +827,13 @@ final class RHLEForest {
                                 m.id, f.textures[ti].key, level, height, foot.x / foot.w, foot.y / foot.w, top.x / top.w, top.y / top.w,
                                 t.foliage.x, t.foliage.y, t.foliage.z).utf8))
                         }
-                        // a tree the camera passes through or under (its crown reaches the eye: the game's card was beside the view
-                        // or off it) dissolves away: its leaves would hang dark and torn across the top and sides of the picture
+                        // a tree the camera passes through (the eye inside its crown or trunk: the game's card was beside the view or
+                        // off it) dissolves away over the last fifth of a crown radius; any tree the eye is not inside stays whole
                         let crown = m.crownRadius * simd_length(SIMD3(t.axisX.x, t.axisX.y, t.axisX.z))
                         let toEye = SIMD2(cam.eye.x - t.base.x, cam.eye.z - t.base.z)
-                        let clearance = (simd_length(toEye) - crown * 1.1) / (crown * 0.6)
-                        if clearance <= 0 { return }
+                        let up = SIMD3(t.axisY.x, t.axisY.y, t.axisY.z), eyeHeight = simd_dot(cam.eye - SIMD3(t.base.x, t.base.y, t.base.z), up) / max(1e-3, simd_dot(up, up))
+                        let clearance = eyeHeight < -0.05 || eyeHeight > 1.05 ? Float(1) : (simd_length(toEye) - crown) / (crown * 0.2)
+                        if clearance <= 0 { debugCounts.atEye += 1; return }
                         if clearance < 1 {
                             var a = t; a.axisX.w = clearance * fade; modelList.append((m, level, a))
                             return
@@ -944,9 +989,13 @@ final class RHLEForest {
                                         f.textures[ti].key, i, quads.count, pts.map { String(format: "%.2f,%.2f", $0.x / $0.w, $0.y / $0.w) }.joined(separator: " "),
                                         q.tBottom[0], q.tTop[0], q.tBottom[1], q.tTop[1], band, f.textures[ti].h).utf8))
                                 }
+                                var trees: [WallTree] = []
                                 wallTrees(q, all: wallColumns, ids: modelIds, farIds: lib.wallsFar[f.textures[ti].key] ?? [], library: lib, palette: pal, inverse: inverse, entry: entry, eye: cam.eye) { m, t, h, row in
+                                    trees.append(WallTree(model: m, instance: t, height: h, finest: row >= 2 ? 1 : 0))
                                     addModel(m, t, height: h, finest: row >= 2 ? 1 : 0)
                                 }
+                                wallTreeColumns[RHLEForest.wallColumnKey(q, texture: f.textures[ti].key, inverse: inverse, entry: entry)] = WallTreeColumn(trees: trees, seen: frameNumber,
+                                    a: SIMD2(q.bottom[0].world.x, q.bottom[0].world.z), b: SIMD2(q.bottom[1].world.x, q.bottom[1].world.z))
                             }
                             var plan = RHLEForestDrawPlan(uniforms: u, batches: [], wall: true, instances: 0)
                             // the strip's dense body kept to the trunks under the front row's crowns (a third of its canopy band: a
@@ -964,6 +1013,11 @@ final class RHLEForest {
                         plan.layers = (first, layerRecords.count / RHLEFrame.vertexStride - first)
                         out.plans[i] = plan
                         }
+                    }
+                    // the cached wall trees whose strip is not drawn this frame: with this draw's plan (the first that has one)
+                    if out.plans[i] != nil && !orphans.isEmpty {
+                        for c in orphans { for t in c.trees { addModel(t.model, t.instance, height: t.height, finest: t.finest) } }
+                        orphans = []
                     }
                     // batches: by variant and level
                     list.sort { ($0.1, $0.2) < ($1.1, $1.2) }
@@ -993,6 +1047,8 @@ final class RHLEForest {
             }
         }
         if RHLEForest.debugModels {
+            FileHandle.standardError.write(Data(String(format: "[trees] frame %d candidates %d plans %d models offered %d off-screen %d at the eye %d drawn %d\n",
+                frameNumber, candidates.count, out.plans.count, debugCounts.offered, debugCounts.offScreen, debugCounts.atEye, modelInstances.count).utf8))
             for (i, _) in candidates where out.plans[i] == nil {
                 let d = f.draws[i]
                 FileHandle.standardError.write(Data(String(format: "[trees] unplanned draw %d call %d key %016llX n %d (no projection fit)\n", i, d.call, f.textures[d.tex[0]].key, d.n).utf8))
