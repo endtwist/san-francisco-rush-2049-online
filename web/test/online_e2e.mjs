@@ -284,14 +284,17 @@ const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, track, 
 const CAR_RIGHTS_ALL_CARS = [2, 3, 0, 1, 5, 6, 7, 4, 8, 9, 10, 11, 12];
 const LOBBY_ROW = { READY: 0, CAR: 1 };
 
-/** CHANGE CAR in the room lobby: the game's car select, D-right to `want` from the list's first car, A; the lobby must then show the
- * seat with that car. A busy page may miss a press: the whole pick is tried again (from the list's first car each time). */
+/** CHANGE CAR in the room lobby: the game's car select (it opens on the seat's car), D-right to `want`, A; the lobby must then show the
+ * seat with that car. A busy page may miss a press: the pick is tried again from the car the seat then has (the list wraps). */
 async function changeCar(p, want) {
   for (let attempt = 0; attempt < 3; attempt++) {
     await selectRow(p, SC.LOBBY, LOBBY_ROW.CAR);
     await act(p, 'KeyX', 'the car select', (s) => s.where === -1);
     await fieldsPass(p, await fieldOf(p), 120, 30000);   // the car select's set-up and fly-in
-    for (let k = 0; k < CAR_RIGHTS_ALL_CARS[want]; k++) { await press(p, 'ArrowRight'); await fieldsPass(p, await fieldOf(p), 20); }
+    const st = await state(p);
+    const from = attempt === 0 ? 2 : st.lobby.room.seats[st.lobby.room.your_seat]?.car ?? 2;   // a fresh page's car select opens on car 2
+    const rights = (CAR_RIGHTS_ALL_CARS[want] - CAR_RIGHTS_ALL_CARS[from] + 13) % 13;
+    for (let k = 0; k < rights; k++) { await press(p, 'ArrowRight'); await fieldsPass(p, await fieldOf(p), 20); }
     await fieldsPass(p, await fieldOf(p), 30);
     await capture(p, `car_select_${attempt}`);
     await act(p, 'KeyX', 'back to the room lobby', (s) => screenOf(s.where) === SC.LOBBY, 4, 15000);
