@@ -12,9 +12,10 @@ shapes (supersampled coverage, SUPERSAMPLE x SUPERSAMPLE samples per texel), not
 Every replacement keeps its N64 texture's layout, scaled by SCALE: the game samples it with the same rectangles.
   - Digit pages (DIGIT_FONTS, N64 font resources quiver12/16/20; the Dreamcast fonts DIGITMD/LG/XL are the same design at
     2x): each glyph the Dreamcast outline of the same glyph, traced from the disc's texels (trace; needs --dc), scaled
-    by one factor per font so the digits keep the Dreamcast proportions and every segment end its Dreamcast shape; where
-    a digit is wider than the N64 glyph box allows (box less its gutters), the font is drawn smaller as a whole, never
-    narrower (digit_pages).
+    by one factor per font so the digits keep the Dreamcast proportions and every segment end its Dreamcast shape. The
+    game draws each speedometer digit over a dim '8' at the same position, so every digit and '-' is lit segments of one
+    frame, placed so that it lands on the '8''s wherever the game puts the two glyphs (draw_offset); a digit wider than
+    its N64 box overhangs it, never drawn narrower (digit_pages).
   - ODOMETER (resource 64, 16x88, two columns of rolling digit cells): the game draws 16x8 windows of it at every row
     offset as the digits roll, each window its own key; the strip is redrawn whole and every window cut from it (odometer).
   - SPEEDBG, SPEEDBG2, ELAPSEBG, ELAPSEBG2 (the frames), RADAR_LG and RADAR_MD (the progress bars, one to three and four
@@ -571,10 +572,21 @@ DIGIT_FONTS = [
     ('DIGITLG', '023_font_quiver16', '039_fontmetrics_quiver16'),
     ('DIGITXL', '026_font_quiver20', '042_fontmetrics_quiver20'),
 ]
+HEADER_FIXED_WIDTH = 6  # font metrics header bytes (native/loaders/nl_gen.h NlFontHdr): the monospace advance
+HEADER_MONOSPACE = 9
 TRACE_UP = 16          # the Dreamcast glyph's coverage is followed at 1/16 texel
 TRACE_LEVEL = 0.5      # the outline: where the (bilinear) coverage crosses one half
 MIN_EDGE = 0.8         # Dreamcast texels: the shortest edge a traced outline keeps (square_up)
 TRACE_TOLERANCE = 0.3  # Dreamcast texels an outline's straight runs may stray from the texels' edge positions
+
+
+def draw_offset(header, box_width):
+    """N64 texels from the game's draw position to the left of a glyph box box_width texels wide: a monospace font
+    centres each box in its fixed advance, (fixed_width - box_width) / 2 rounded down (game/frontend/text_glyphs_emit.c);
+    a proportional one starts every box at the draw position."""
+    if header[HEADER_MONOSPACE]:
+        return (header[HEADER_FIXED_WIDTH] - box_width) // 2
+    return 0
 
 
 def trace(glyph):
@@ -786,9 +798,10 @@ def digit_pages(dc_files, review=None):
 
     Every glyph is drawn at one scale per font, the digits as tall as the N64's '8' ink: digits and '-' from the segment
     design (SegmentDesign, its ends fitted to each Dreamcast digit), '.' and ':' the disc's blocks, '/' the disc outline,
-    'X' (a solid block) the N64's ink box; a glyph the Dreamcast font lacks keeps the N64's. In its N64 box a digit's cell
-    (the Dreamcast '8' ink box) is centred, the '1''s ends at the N64 ink's right edge; '.', ':', '-' and '/' are centred
-    on the N64 glyph's ink; all stand on the same rows.
+    'X' (a solid block) the N64's ink box; a glyph the Dreamcast font lacks keeps the N64's. The digits and '-' share one
+    frame (the Dreamcast '8' ink box): centred in the '8''s N64 box, and in every other digit's box at the place that the
+    game's draw position puts it (draw_offset), so a digit drawn where the dim '8' is lights exactly that '8''s segments,
+    whatever its N64 box's width; '.', ':' and '/' are centred on the N64 glyph's ink; all stand on the same rows.
 
     Each glyph is drawn twice: clipped into the page layout (scale x the N64 page, its gutters empty: any rectangle that is
     not a glyph box samples it), and whole in a cell of its own packed below the layout, the N64 box grown as far as the
@@ -804,7 +817,8 @@ def digit_pages(dc_files, review=None):
         font = DigitFont(*dc)
         design = SegmentDesign.measure(*dc)
         pages = fonts.n64_pages(font_res)
-        n64_glyphs = fonts.glyph_records(read_bytes(os.path.join(fonts.RES, metrics_res + '.bin')))
+        metrics = read_bytes(os.path.join(fonts.RES, metrics_res + '.bin'))
+        n64_glyphs = fonts.glyph_records(metrics)
         page_alpha = [p.alpha for p in pages]
         s = SCALE
         b8 = n64_glyphs[ord('8')]
@@ -812,6 +826,9 @@ def digit_pages(dc_files, review=None):
         n64_top, n64_bottom = rows8[0] * s, rows8[1] * s           # in the '8' box
         k = (n64_bottom - n64_top) / font.H
         top = (n64_top + n64_bottom) / 2 - font.H * k / 2           # the '8' ink top in its box, centred on the N64's
+        # the digits' frame left, from the game's draw position (output texels): centred in the '8''s box
+        eight_width = b8[3] - b8[1] + 1
+        frame_left = draw_offset(metrics, eight_width) * s + (eight_width * s - font.W * k) / 2
         covs = [np.zeros((p.height * s, p.width * s)) for p in pages]
         cells = [[] for _ in pages]
         notes = {'scale': SCALE, 'dc_digit': [font.W, font.H], 'texels_per_dc_texel': round(k, 3), 'drawn': [], 'n64': [],
@@ -825,7 +842,7 @@ def digit_pages(dc_files, review=None):
             gl, gr, gt, gb = fonts.gutters(n64_glyphs, code)
             n64_box = page_alpha[b][y0:y1 + 1, x0:x1 + 1]
             n64_ink = fonts.ink_box(page_alpha[b], (b, x0, y0, x1, y1))
-            draw = glyph_drawing(ch, code, font, design, k, top, bw, n64_ink)
+            draw = glyph_drawing(ch, code, font, design, k, top, frame_left - draw_offset(metrics, x1 - x0 + 1) * s, n64_ink)
             if draw is None:
                 big = np.kron(n64_box, np.ones((s, s)))
                 covs[b][y0 * s:(y1 + 1) * s, x0 * s:(x1 + 1) * s] = big
@@ -876,9 +893,9 @@ def digit_pages(dc_files, review=None):
     return out
 
 
-def glyph_drawing(ch, code, font, design, k, top, bw, n64_ink):
+def glyph_drawing(ch, code, font, design, k, top, frame_left, n64_ink):
     """draw(height, width, dx, dy) -> coverage of the glyph with its N64 box's top-left at (dx, dy), or None (no
-    Dreamcast glyph: the N64's stays)."""
+    Dreamcast glyph: the N64's stays). frame_left: the digits' frame left in this glyph's box (output texels)."""
     s = SCALE
     if not n64_ink:
         return None
@@ -889,8 +906,6 @@ def glyph_drawing(ch, code, font, design, k, top, bw, n64_ink):
     if ch.isdigit() or ch == '-':
         # the segment design (traced outlines of even the 40-point digits lose their one-texel gaps at the middle joints
         # to the texels: spurs and merged segments)
-        frame_w = font.W * k
-        frame_left = n64_ink[0][1] * s - frame_w if ch == '1' else (bw - frame_w) / 2
         lit = design.lit[ch] if ch.isdigit() else 'g'
         return lambda h, w, dx, dy: coverage(h, w, design.inside(lit, frame_left + dx, top + dy, k))
     if code in font.ink:
@@ -929,6 +944,34 @@ def pack_cells(page, layout, page_cells):
         image[cy:cy + h, cx:cx + w] = cell
         records.append([x0, y0, x1, y1, cx / s, cy / s, (cx + w) / s, (cy + h) / s, gl / s, gt / s, gr / s, gb / s])
     return image, records
+
+
+def glyph_as_drawn(image_alpha, record, metrics, scale=SCALE):
+    """(coverage, left, top): a glyph's cell cut from a replacement page image, as the renderer draws it when the game
+    draws the glyph at a position: left and top in replacement texels from that position (the box at draw_offset, the
+    cell past it by the record's overhang). record: a glyph_boxes.json record."""
+    x0, y0, x1, y1, u0, v0, u1, v1, gl, gt, gr, gb = record
+    cell = image_alpha[int(round(v0 * scale)):int(round(v1 * scale)), int(round(u0 * scale)):int(round(u1 * scale))]
+    return cell, int(round((draw_offset(metrics, x1 - x0 + 1) - gl) * scale)), int(round(-gt * scale))
+
+
+def ghost_misses(image_alpha, records, metrics, scale=SCALE):
+    """{digit: replacement texels} of each digit drawn where the game draws it over the dim '8' (the speedometer) that
+    are lit where the '8' is not: 0 when every lit segment lies on the '8''s. records: {code: glyph_boxes.json record}."""
+    out = {}
+    eight, ex, ey = glyph_as_drawn(image_alpha, records[ord('8')], metrics, scale)
+    for d in '0123456789':
+        if ord(d) not in records:
+            continue
+        cov, x, y = glyph_as_drawn(image_alpha, records[ord(d)], metrics, scale)
+        left, top = min(x, ex), min(y, ey)
+        width = max(x + cov.shape[1], ex + eight.shape[1]) - left
+        height = max(y + cov.shape[0], ey + eight.shape[0]) - top
+        ghost, lit = np.zeros((height, width)), np.zeros((height, width))
+        ghost[ey - top:ey - top + eight.shape[0], ex - left:ex - left + eight.shape[1]] = eight
+        lit[y - top:y - top + cov.shape[0], x - left:x - left + cov.shape[1]] = cov
+        out[d] = int((lit - ghost > 0.25).sum())
+    return out
 
 
 def glyph_check(font, design):
