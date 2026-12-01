@@ -91,7 +91,8 @@ LOD0_TRIS, LOD1_TRIS = 7000, 700
 # Game tree textures (tile-0 key, as RHLEForestCatalog) -> models. Keys left out keep the game's cards (no good model):
 # umbrella pines DC68FEB75B32EAE2 / 910605771435C1BA, the birches 04C48B7E06843C40 /
 # 0389603161FC28EB / 934F6F1C0AC1E1AB, and 751E15ADFD210AE3 (N64 art only).
-FIRS = ['fir_1', 'fir_2', 'fir_3', 'fir_5', 'fir_6', 'pine_full', 'pine_round', 'pine_stylized', 'fir_cards']
+# the game's dense layered firs: the densest conifers (the Christmas firs' see-through LOD1 only as the fullest ones)
+FIRS = ['pine_full', 'pine_round', 'pine_stylized', 'fir_cards', 'fir_5', 'fir_6', 'forest_mid']
 SPECIES = {
     'DF104537324CEF21': FIRS, '72D269A74C4B9EEB': FIRS, 'A800C505A3A256D7': FIRS,
     '8B44DF6C1EE7798D': ['pine_sparse'],
@@ -102,6 +103,7 @@ SPECIES = {
     'B5253340A1D833B3': ['broad_autumn_brown05'],
     '97253C1C14F9CA21': ['broad_green04'],
     '737C77ABE8C6D1A4': ['palm_a', 'palm_b', 'palm_c'],
+    'AA30779771C63B24': ['broad_autumn_yellow03', 'broad_autumn_brown05', 'forest_autumn'],   # track 3's orange tree
 }
 # Forest walls (strip key) -> the trees of their rows.
 # conifer walls: the forest pack's tall conifers first (the owner's choice for the walls), with the firs for variety

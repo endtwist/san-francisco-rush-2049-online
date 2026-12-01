@@ -35,6 +35,7 @@ enum RHLEForestCatalog {
         0x934F6F1C0AC1E1AB: .leafy, 0xA16C85AF7ED681EA: .leafy, 0x403F415644727DD5: .leafy, 0x737C77ABE8C6D1A4: .leafy,
         0xB5253340A1D833B3: .leafy, 0x97253C1C14F9CA21: .leafy, 0x0389603161FC28EB: .leafy, 0x751E15ADFD210AE3: .leafy,
         0x3B6DA6709950890D: .leafy, 0x74F74F02E76E112B: .leafy,
+        0xAA30779771C63B24: .leafy,   // track 3's orange autumn tree (N64 art only)
     ]
     /// Forest-wall strip textures and the shape of the trees grown along them.
     static let walls: [UInt64: Shape] = [
@@ -703,6 +704,25 @@ final class RHLEForest {
 
     /// RUSH_TREE_DEBUG=1: each model tree's model, level, height and screen place (stderr).
     static let debugModels = ProcessInfo.processInfo.environment["RUSH_TREE_DEBUG"] == "1"
+    /// RUSH_TREE_DEBUG=1: the frame's cut-out textures outside the catalog (key, size, opaque share, mean opaque colour), to find
+    /// tree textures it does not know yet.
+    static func listCutOutTextures(_ f: RHLEFrame) {
+        var seen = Set<UInt64>()
+        for d in f.draws where d.kind == 0 {
+            guard let i = d.tex.first, i >= 0, i < f.textures.count else { continue }
+            let info = f.textures[i]
+            guard !seen.contains(info.key), RHLEForestCatalog.trees[info.key] == nil, RHLEForestCatalog.walls[info.key] == nil,
+                  let px = f.decodedPixels(i), px.count >= info.w * info.h * 4 else { continue }
+            seen.insert(info.key)
+            var n = 0, sum = SIMD3<Float>()
+            for k in 0..<(info.w * info.h) where px[k * 4 + 3] >= 128 { n += 1; sum += SIMD3(Float(px[k * 4]), Float(px[k * 4 + 1]), Float(px[k * 4 + 2])) }
+            let opaque = Float(n) / Float(info.w * info.h)
+            guard opaque > 0.2, opaque < 0.8 else { continue }
+            let m = sum / Float(max(1, n)) / 255
+            FileHandle.standardError.write(Data(String(format: "[trees] cut-out %016llX %dx%d opaque %.2f mean %.2f %.2f %.2f\n",
+                                                       info.key, info.w, info.h, opaque, m.x, m.y, m.z).utf8))
+        }
+    }
     static let lodNear: Float = 0.11, lodFar: Float = 0.035, lodBand: Float = 1.3
 
     // MARK: species
@@ -820,6 +840,7 @@ final class RHLEForest {
     /// The trees and walls of the draws `filter` lets through. `vertices`: this refresh's records; `previous`: the same 1/60 s
     /// earlier (the look's motion) or nil.
     func prepare(_ f: RHLEFrame, vertices: Data, previous: Data?, filter: ((Int) -> Bool)?, placement: (Int) -> (Float, Float)) -> RHLEForestFrame? {
+        if RHLEForest.debugModels { RHLEForest.listCutOutTextures(f) }
         var candidates: [(Int, RHLEForestCatalog.Kind)] = []
         for (i, d) in f.draws.enumerated() where d.call >= 0 && d.call < f.calls.count {
             if let flt = filter, !flt(i) { continue }
@@ -1062,7 +1083,9 @@ final class RHLEForest {
                                 }
                             }
                             var plan = RHLEForestDrawPlan(uniforms: u, batches: [], wall: true, instances: 0)
-                            plan.uniforms.strip = SIMD4(band * 0.4, band * 0.12, 0.45, 0)
+                            // the strip's dense body kept up to about half its canopy band (no gaps at the foot of the rows), darker
+                            // toward its ragged top; the model trees' crowns make the skyline above it
+                            plan.uniforms.strip = SIMD4(band * 0.55, band * 0.1, 0.6, 0)
                             plan.understory = true
                             out.plans[i] = plan
                         } else {
@@ -1405,7 +1428,7 @@ extension RHLERenderer {
             enc.setDepthStencilState(depthState(compare: true, update: true))
             enc.setDepthBias(1, slopeScale: 1.5, clamp: 0)
             enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: width, height: height))
-            drawTreeModels(plan, forest: ff, state: s, enc: enc)
+            defer { drawTreeModels(plan, forest: ff, state: s, enc: enc) }
             guard !plan.batches.isEmpty, let ps = forestShadowPipeline() else { return }
             enc.setRenderPipelineState(ps)
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
@@ -1415,10 +1438,10 @@ extension RHLERenderer {
         guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false, scissorX: scissorX) else { return }
         enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
         enc.setFragmentBytes(&u, length: MemoryLayout<RHLEForestU>.stride, index: 1)
-        drawTreeModels(plan, forest: ff, state: s, enc: enc)
+        // the model trees last: they bind their own textures over the draw's tiles
+        defer { drawTreeModels(plan, forest: ff, state: s, enc: enc) }
         if plan.understory {
-            // the strip cut down to the dark understory at the model trees' feet (drawn before it: the trees first, so the strip's
-            // own state is set last for nothing else)
+            // the strip cut down to the dark understory at the model trees' feet
             guard let ps = pipeline(fragment: "rhle_fs_wall_understory", blend: .opaque, glb: false, alphaToCoverage: s.alphaToCoverage,
                                     writesDepth: s.writesDepth, lookTargets: s.lookTargets, vertex: "rhle_vs") else { return }
             enc.setRenderPipelineState(ps)

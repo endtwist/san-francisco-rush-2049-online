@@ -36,6 +36,8 @@ final class RHLETreeModel {
     let impostorColor: MTLTexture, impostorNormal: MTLTexture
     /// The impostor tile's side and its bottom (model units).
     let impostorSize: Float, impostorBottom: Float
+    /// Trunk and foliage in one texture (no bark material): bark is told from foliage per texel (browner than green).
+    var mixed: Bool { !lods[0].contains { !$0.foliage } }
     /// The mean colour of the foliage and bark texels (stored values, 0..1).
     let foliageMean: SIMD3<Float>, barkMean: SIMD3<Float>
 
@@ -251,9 +253,9 @@ extension RHLEForest {
         return t
     }
 
-    /// The forest strip's rows of trees along wall quad `q`: 3 rows behind its foot (row k at 0.12 / 0.42 / 0.75 of the wall's
-    /// height back), trees about the wall's height (taller further back), spaced a little closer than their crowns' width, each
-    /// row offset half a step from the one in front, the back row from `farIds` when given; an open end (no quad joined to it) tapers: shorter, back rows stopping
+    /// The forest strip's rows of trees along wall quad `q`: 4 rows behind its foot (0.1 / 0.32 / 0.55 / 0.8 of the wall's
+    /// height back), trees about the wall's height (taller further back), spaced well inside their crowns' width (dense), each
+    /// row offset half a step from the one in front, the back two rows from `farIds` when given; an open end (no quad joined to it) tapers: shorter, back rows stopping
     /// earlier. Everything comes from the quad's model position (the same trees every frame and on every machine).
     func wallTrees(_ q: WallQuad, all: [WallQuad], ids: [String], farIds: [String], library: RHLETreeModelLibrary, palette: RHLETreePalette,
                    inverse: simd_float4x4, entry: Int64, eye: SIMD3<Float>,
@@ -282,12 +284,12 @@ extension RHLEForest {
         let near = ids.compactMap { library.model($0) }
         let far = farIds.compactMap { library.model($0) }
         guard !near.isEmpty else { return }
-        for row in 0..<3 {
-            let models = row == 2 && !far.isEmpty ? far : near
+        for row in 0..<4 {
+            let models = row >= 2 && !far.isEmpty ? far : near
             var rng = RHLEForestRandom(quadSeed &+ UInt64(row) &* 0x9E37)
-            let depth = height * [0.12, 0.42, 0.75][row]
-            let sizes: [(Float, Float)] = [(0.72, 1.0), (0.88, 1.15), (1.0, 1.35)]
-            let step = height * [0.34, 0.38, 0.42][row]
+            let depth = height * [0.1, 0.32, 0.55, 0.8][row]
+            let sizes: [(Float, Float)] = [(0.72, 1.0), (0.85, 1.12), (0.95, 1.25), (1.05, 1.4)]
+            let step = height * [0.22, 0.24, 0.26, 0.3][row]
             var x = step * (0.5 * Float(row) + rng.range(0, 0.4))
             while x < length {
                 let distEnd = min(openA ? x : .infinity, openB ? length - x : .infinity)
@@ -295,7 +297,8 @@ extension RHLEForest {
                 let taper = distEnd.isInfinite ? 1 : min(1, distEnd / taperLength)
                 let m = models[Int(rng.next() % UInt64(models.count))]
                 let h = height * rng.range(sizes[row].0, sizes[row].1) * (0.55 + 0.45 * taper)
-                let angle = rng.range(0, 2 * .pi), width = rng.range(0.9, 1.12), seed = rng.unit()
+                // the far rows' ready-made trees are slim: wider, so their crowns meet
+                let angle = rng.range(0, 2 * .pi), width = rng.range(0.9, 1.12) * (row >= 2 && !far.isEmpty ? 1.4 : 1), seed = rng.unit()
                 let lateral = rng.range(-0.08, 0.08) * height
                 if row == 0 || taper > 0.3 {
                     let u = x / length
@@ -360,7 +363,7 @@ extension RHLERenderer {
             guard let p = ps else { continue }
             enc.setRenderPipelineState(p)
             if impostor {
-                var part = SIMD4<Float>(1, 0, b.model.impostorSize, b.model.impostorBottom)
+                var part = SIMD4<Float>(1, b.model.mixed ? 1 : 0, b.model.impostorSize, b.model.impostorBottom)
                 enc.setVertexBytes(&part, length: 16, index: 5)
                 enc.setFragmentBytes(&part, length: 16, index: 5)
                 enc.setFragmentTexture(b.model.impostorColor, index: 0)
@@ -370,7 +373,7 @@ extension RHLERenderer {
                 continue
             }
             for part in b.model.lods[b.level] {
-                var info = SIMD4<Float>(part.foliage ? 1 : 0, s.alphaToCoverage ? 1 : 0, 0, 0)
+                var info = SIMD4<Float>(part.foliage ? 1 : 0, s.alphaToCoverage ? 1 : 0, b.model.mixed ? 1 : 0, 0)
                 enc.setVertexBytes(&info, length: 16, index: 5)
                 enc.setFragmentBytes(&info, length: 16, index: 5)
                 enc.setVertexBuffer(part.vertices, offset: 0, index: 0)
@@ -506,6 +509,11 @@ extension RHLEForest {
         float3 tinted = mix(target.rgb * rel, albedo * (dot(target.rgb, float3(0.3, 0.59, 0.11)) / target.w), 0.25);
         return tinted * in.shade.rgb * light;
     }
+    // how much a texel is foliage: its material's (or the impostor mask's) say, and in a one-texture model (`mixed`) only where
+    // it is greener than red (trunks are brown and keep the bark colour)
+    static float tree_model_foliage(float material, float mixed, float3 albedo) {
+        return mixed > 0.5 ? material * smoothstep(-0.03, 0.03, albedo.g - albedo.r) : material;
+    }
     static FOut tree_model_finish(RHLETreeModelOut in, float4 cmb, float3 n, constant RHLEDrawU &u) {
         VOut v;
         v.pos = in.pos; v.st = in.uv; v.stCenter = in.uv; v.shade = in.shade; v.wpos = in.wpos; v.wnrm = n;
@@ -524,12 +532,13 @@ extension RHLEForest {
         if (part.y > 0.5) texel.a = saturate((texel.a - 0.5) / max(fwidth(texel.a), 1e-3) + 0.5);
         float3 n = normalize(in.wnrm);
         if (!front) n = -n;
-        float3 col = tree_model_lit(in, texel.rgb, n, part.x, F);
+        float3 col = tree_model_lit(in, texel.rgb, n, tree_model_foliage(part.x, part.z, texel.rgb), F);
         return tree_model_finish(in, float4(col, texel.a), n, u);
     }
 
     fragment FOut rhle_fs_tree_impostor(RHLETreeModelOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]], constant RHLEForestU &F [[buffer(1)]],
-                                        texture2d<float> colour [[texture(0)]], texture2d<float> normals [[texture(1)]], sampler smp [[sampler(0)]]) {
+                                        constant float4 &part [[buffer(5)]], texture2d<float> colour [[texture(0)]],
+                                        texture2d<float> normals [[texture(1)]], sampler smp [[sampler(0)]]) {
         tree_model_dissolve(in.pos, in.crownFade.y, F);
         // between two views: a per-pixel dither by the angle (TAA blends it), no pop as the eye goes round
         float k = look_hash(uint2(in.pos.xy) + 3u, uint(F.xform.w) + 5u) < in.views.z ? in.views.y : in.views.x;
@@ -540,7 +549,7 @@ extension RHLEForest {
         float4 nm = normals.sample(smp, uv, gradient2d(dx, dy));
         float3 nl = nm.xyz * 2.0 - 1.0;
         float3 n = normalize(in.ax * nl.x + in.ay * nl.y + in.az * nl.z + 1e-5);
-        float3 col = tree_model_lit(in, texel.rgb, n, nm.a, F);
+        float3 col = tree_model_lit(in, texel.rgb, n, tree_model_foliage(nm.a, part.y, texel.rgb), F);
         return tree_model_finish(in, float4(col, texel.a), n, u);
     }
 
