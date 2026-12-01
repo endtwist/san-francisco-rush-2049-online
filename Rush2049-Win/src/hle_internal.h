@@ -86,6 +86,10 @@ typedef struct HleFrame {
     uint32_t pixelBase;
     HleObject *objects;     /* nobjs: the GLB substitutes, smoothed bodies and car reflections find objects by name */
     HleCall *calls;         /* ncalls */
+    /* the views the frame was drawn with (gcb_hle_snapshot_views; RHLEFrame.viewEyes): each view's eye in game units, in the order the
+     * frame draws them; the frame's world positions are (position - eye) * 16, x negated unless mirrored. nviewEyes 0: not known */
+    float viewEyes[4][3];
+    int nviewEyes, mirrored;
 } HleFrame;
 
 enum { HLE_VERTEX_STRIDE = 40 };
@@ -487,7 +491,15 @@ typedef struct { int model, level, firstInstance, instanceCount, shadowCount; } 
  * trees are still in sight. Kept until the camera has been away from them for HLE_WALL_TREE_LIFE look frames, or until another column
  * stands where they do. */
 typedef struct { int model; HleTreeModelInstance instance; float height; int finest; } HleWallTree;
-typedef struct { uint64_t key; HleWallTree *trees; int n, cap; int seen; float a[2], b[2]; } HleWallTreeColumn;
+/* Where a frame's world positions are in the game's world (RHLEFrameSpace): (game - eye) * 16, x negated unless the track is mirrored */
+typedef struct { float eye[3]; float xSign; } HleFrameSpace;
+#define HLE_FRAME_SPACE_SCALE 16.0f
+/* the space of view `view` of frame f (eyes: the refresh's interpolated eyes, NULL the frame's own); 0 when the frame's views are not known */
+int hle_frame_space(const HleFrame *f, int view, const float (*eyes)[3], int neyes, HleFrameSpace *out);
+void hle_frame_space_game(const HleFrameSpace *s, const float p[3], float out[3]);
+void hle_frame_space_frame(const HleFrameSpace *s, const float g[3], float out[3]);
+/* a column's trees and ends where they were planted, and that view's space (the frame's positions move with the eye) */
+typedef struct { uint64_t key; HleWallTree *trees; int n, cap; int seen; float a[2], b[2]; HleFrameSpace space; } HleWallTreeColumn;
 enum { HLE_WALL_TREE_LIFE = 180 };
 #define HLE_TREE_MODEL_NEAR 0.2f
 #define HLE_TREE_MODEL_FAR 0.06f
@@ -495,7 +507,7 @@ enum { HLE_WALL_TREE_LIFE = 180 };
  * taken to reach at most HLE_TREE_SHADOW_REACH (RHLEForest.modelShadowRadius, modelShadowReach) */
 #define HLE_TREE_SHADOW_RADIUS 1200.0f
 #define HLE_TREE_SHADOW_REACH 3200.0f
-/* no model tree's foot nearer the track's paths than HLE_TREE_ROAD_CLEARANCE (half the road and a margin) or farther than
+/* no model tree's foot nearer the track's paths than HLE_TREE_ROAD_CLEARANCE (frame units, 16 to a game unit: half the road and a margin) or farther than
  * HLE_TREE_BACKDROP_DISTANCE (a backdrop strip: nothing is drawn between the road and its foot); a wall whose column ends are all
  * past it keeps the game's strip (RHLEForest.roadClearance, backdropDistance) */
 #define HLE_TREE_ROAD_CLEARANCE 450.0f
@@ -541,7 +553,9 @@ typedef struct {
     HleWallTreeColumn *wallTreeColumns;   /* the wall columns' cached trees (keyed by texture, object and model-space foot) */
     int nwallTreeColumns, capwallTreeColumns;
     float sunDirection[3], sunColor[3];   /* the sun (the look's venue) */
-    HleTrackPaths paths;                  /* the track's paths (hle_forest_set_track_paths): the model trees keep off the road */
+    HleTrackPaths paths;                  /* the track's paths (hle_forest_set_track_paths, game units): the model trees keep off the road */
+    float shownEyes[4][3];                /* the views' eyes this refresh's vertices were drawn at (the host's interpolation; RHLEForest.shownEyes) */
+    int nshownEyes;                       /* 0: the frame's own */
     int frameNumber;        /* the dither's frame number (the look's) */
     /* the last prepare: per draw its plan + 1 (0 none), the plans, batches and instances */
     int cacheValid;
@@ -808,6 +822,11 @@ void hle_forest_free(HleForest *F);
 void hle_forest_set_track_paths(HleForest *F, const float *const *paths, const int *counts, int npaths);
 /* The nearest path point within `reach` of (x, z): 1 and its point and distance, 0 when none (RHLETrackPaths.nearest). */
 int hle_track_paths_nearest(const HleTrackPaths *p, float x, float z, float reach, float *px, float *pz, float *distance);
+/* The track's paths as one view of a frame sees them (RHLETrackPathsInView): (x, z), reach, the point and distance in the frame's world
+ * units; nothing near when `space` is NULL (the frame's place in the world is not known). */
+typedef struct { const HleTrackPaths *paths; const HleFrameSpace *space; } HleTrackPathsInView;
+int hle_track_paths_in_view_empty(const HleTrackPathsInView *p);
+int hle_track_paths_in_view_nearest(const HleTrackPathsInView *p, float x, float z, float reach, float *px, float *pz, float *distance);
 
 /* ---- the look (hle_look.c) ----
  * hle_look_new: the GL objects (NULL: the look cannot run here: no float render targets or float blending). hle_look_draw: the frame's

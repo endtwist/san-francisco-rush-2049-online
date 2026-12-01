@@ -123,6 +123,11 @@ void *gcb_hle_snapshot(void);              /* the pages the frame reads, recorde
 void gcb_hle_set_build_on_record(int on);
 int   gcb_hle_take_built(uint8_t **out, size_t *len, void **blend, uint32_t *task);
 void  gcb_hle_snapshot_free(void *snap);
+/* The views a frame was drawn with, recorded with it at the RSP start: each view's eye in game units (a frame's world positions are
+ * (position - eye) * 16, x negated unless `mirrored`), views in the order the frame draws them. */
+typedef struct { int count; int mirrored; float eye[4][3]; } GcbFrameViews;
+void  gcb_hle_snapshot_views(void *snap, GcbFrameViews *out);   /* a snapshot's (before the build releases it); zeros for NULL */
+int   gcb_hle_take_built_views(uint8_t **out, size_t *len, void **blend, uint32_t *task, GcbFrameViews *views);   /* gcb_hle_take_built and its views */
 int   gcb_hle_build(void *snap, uint32_t task, uint8_t **packed, size_t *len);
 void  gcb_hle_free(void *p);
 void  gcb_hle_set_aspect(float aspect);

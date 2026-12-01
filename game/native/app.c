@@ -278,6 +278,14 @@ int app_track_path(int path, float *xz, int max)
     return n;
 }
 
+int app_view_eyes(float (*eyes)[3], int max, int *mirrored)
+{
+    int n = (int)nviews < max ? (int)nviews : max;
+    for (int v = 0; v < n; v++) for (int k = 0; k < 3; k++) eyes[v][k] = views[v].eye[k];
+    *mirrored = mirror_b.mirrored != 0;
+    return n;
+}
+
 size_t app_car_state_size(void) { return sizeof(Car) + sizeof(CarData); }
 
 void app_car_state_save(int i, void *dst)

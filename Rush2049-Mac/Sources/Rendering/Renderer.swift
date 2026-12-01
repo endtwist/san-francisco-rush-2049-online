@@ -176,6 +176,13 @@ final class HLEView {
         return previousVertices
     }
 
+    /// A built frame's views (gcb_hle_snapshot_views: the eyes it was drawn with), for the model trees.
+    static func setViews(_ f: RHLEFrame, _ v: GcbFrameViews) {
+        let eyes = [v.eye.0, v.eye.1, v.eye.2, v.eye.3].prefix(Int(max(0, min(4, v.count))))
+        f.viewEyes = eyes.map { SIMD3($0.0, $0.1, $0.2) }
+        f.mirrored = v.mirrored != 0
+    }
+
     /// The track's paths (gcb_track_path: the minimap's route, then the AI's route lists) as x / z polylines, for the model trees.
     static func trackPaths() -> [[SIMD2<Float>]] {
         var xz = [Float](repeating: 0, count: 2 * 4096)
@@ -232,12 +239,15 @@ final class HLEView {
         var blob: UnsafeMutablePointer<UInt8>? = nil
         var len = 0
         var bh: UnsafeMutableRawPointer? = nil
+        var views = GcbFrameViews()
+        gcb_hle_snapshot_views(l.snap, &views)
         _ = gcb_hle_build_ex(l.snap, l.task, &blob, &len, &bh)
         let data = blob.map { Data(bytes: $0, count: len) }
         gcb_hle_free(blob)
         if let p = ProcessInfo.processInfo.environment["RUSH_HLE_RDLF"], let d = data { try? d.write(to: URL(fileURLWithPath: p)) }   // dev: the last frame built
         buildMs = (CACurrentMediaTime() - t0) * 1000
         if let f = data.flatMap({ try? RHLEFrame(packed: $0) }) {
+            HLEView.setViews(f, views)
             frame = f; builds += 1
             push(Built(frame: f, blend: bh, tick: 0, source: l.source, session: 0))
         } else if let bh = bh { gcb_hle_blend_free(bh) }
@@ -266,10 +276,13 @@ final class HLEView {
             var blob: UnsafeMutablePointer<UInt8>? = nil
             var len = 0
             var bh: UnsafeMutableRawPointer? = nil
+            var views = GcbFrameViews()
+            gcb_hle_snapshot_views(snap, &views)
             _ = gcb_hle_build_ex(snap, t, &blob, &len, &bh)
             let data = blob.map { Data(bytes: $0, count: len) }
             gcb_hle_free(blob)
             let f = data.flatMap { try? RHLEFrame(packed: $0) }
+            if let f = f { HLEView.setViews(f, views) }
             let ms = (CACurrentMediaTime() - t0) * 1000
             DispatchQueue.main.async {
                 guard let self = self else { if let bh = bh { gcb_hle_blend_free(bh) }; return }
@@ -325,6 +338,7 @@ final class HLEView {
         clock.present(presentTick)
         var k = factor(at: presentTick)
         if k == nil && syncBuild && fixedStepInterp && newFrameRefresh && interpEnabled { k = 0.5 }
+        rhle.forest.shownEyes = nil
         guard let t = k, t < 1, let p = prevB, let c = curB, let pb = p.blend, let cb = c.blend, c.frame === frame else { refreshVertices = nil; return nil }
         if !pairMatched { var st = GcbBlendStats(); gcb_hle_blend_match(pb, cb, &st); pairMatched = true }
         let n = Int(gcb_hle_blend_nverts(cb)) * RHLEFrame.vertexStride
@@ -333,6 +347,10 @@ final class HLEView {
         let rc = vbuf.withUnsafeMutableBytes { gcb_hle_blend_verts(pb, cb, Float(t), $0.baseAddress!.assumingMemoryBound(to: UInt8.self), n, &st) }
         guard rc >= 0 else { refreshVertices = nil; return nil }
         lastFactor = t; blendStats.verts_blended = st.verts_blended
+        // the views' eyes where the blended matrices put them (the model trees' place in the game's world)
+        if p.frame.viewEyes.count == c.frame.viewEyes.count, p.frame.mirrored == c.frame.mirrored {
+            rhle.forest.shownEyes = zip(p.frame.viewEyes, c.frame.viewEyes).map { simd_mix($0, $1, SIMD3(repeating: Float(t))) }
+        }
         refreshVertices = vbuf
         return vbuf
     }

@@ -90,6 +90,9 @@ int app_road_point(int i, int *x, int *z);       /* the x and z of road point i 
 /* The track's paths as x / z pairs into xz (at most max points; the number written): path 0 the minimap's route (route_pts, a loop),
  * 1..4 the AI's route lists (routes[]); 0 for a path the track does not have. Read only (the view: the model trees keep off the road). */
 int app_track_path(int path, float *xz, int max);
+/* The views the last frame was drawn with (render_view): each view's eye (game units: the frame's world positions are (position - eye) * 16,
+ * x negated unless the track is mirrored) into eyes[view] (at most max views); *mirrored = the mirrored track's flag. The number of views. */
+int app_view_eyes(float (*eyes)[3], int max, int *mirrored);
 
 
 /* the car record around the car update the bridge guards: a fault inside the update restores the car and its player's race record */

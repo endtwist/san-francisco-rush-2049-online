@@ -116,6 +116,10 @@ public final class RHLEFrame {
     public let vertexCount: Int
     /// Raw 40-byte vertex records (f32 pos[4], f32 st[2], f32 world[3], u8 rgba[4]).
     public let vertexData: Data
+    /// The views the frame was drawn with (the host's gcb_hle_snapshot_views): each view's eye in game units, in the order the frame draws
+    /// the views; the frame's world positions are (position - eye) * 16, x negated unless `mirrored`. Empty: not known.
+    public var viewEyes: [SIMD3<Float>] = []
+    public var mirrored = false
     let blob: Data
     let pixelBase: Int
 

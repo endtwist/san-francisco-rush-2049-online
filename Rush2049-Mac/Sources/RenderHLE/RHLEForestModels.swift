@@ -241,15 +241,16 @@ extension RHLEForest {
     /// A model tree whose shadow stays farther than this from the camera (world units, across the ground) casts none: three
     /// quarters of the shadow map's half extent (RHLELook.shadowHalfExtent). A shadow is taken to reach at most modelShadowReach.
     static let modelShadowRadius: Float = 1200, modelShadowReach: Float = 3200
-    /// No model tree's foot within this of the track's paths (world units across the ground): half the road and a margin.
+    /// No model tree's foot within this of the track's paths (frame units across the ground, 16 to a game unit: 28 game units; the AI's
+    /// route lists run 20-30 game units either side of the minimap's route): half the road and a margin.
     static let roadClearance: Float = 450
-    /// No model tree's foot farther than this from the track's paths: past it a wall is a backdrop the game draws with nothing between
+    /// No model tree's foot farther than this from the track's paths (frame units: 500 game units): past it a wall is a backdrop the game draws with nothing between
     /// the road and its foot, and its trees would stand at the road's far edge; such a wall keeps the game's strip.
     static let backdropDistance: Float = 8000
 
     /// Whether a tree's foot (x, z) may stand there: beside the track, off the road (roadClearance .. backdropDistance from its
     /// paths). Anywhere when the host gave no paths.
-    static func besideTrack(_ foot: SIMD2<Float>, _ paths: RHLETrackPaths) -> Bool {
+    static func besideTrack(_ foot: SIMD2<Float>, _ paths: RHLETrackPathsInView) -> Bool {
         if paths.isEmpty { return true }
         guard let n = paths.nearest(foot, reach: backdropDistance) else { return false }
         return n.distance >= roadClearance
@@ -291,7 +292,7 @@ extension RHLEForest {
     /// row offset half a step from the one in front, the back two rows from `farIds` when given; an open end (no quad joined to it) tapers: shorter, back rows stopping
     /// earlier. Everything comes from the quad's model position (the same trees every frame and on every machine).
     func wallTrees(_ q: WallQuad, all: [WallQuad], ids: [String], farIds: [String], library: RHLETreeModelLibrary, palette: RHLETreePalette,
-                   inverse: simd_float4x4, entry: Int64, eye: SIMD3<Float>, paths: RHLETrackPaths,
+                   inverse: simd_float4x4, entry: Int64, eye: SIMD3<Float>, paths: RHLETrackPathsInView,
                    add: (RHLETreeModel, RHLETreeModelInstance, Float, Int) -> Void) {
         let a = q.bottom[0].world, b = q.bottom[1].world
         let along = b - a
@@ -636,19 +637,55 @@ extension RHLEForest {
     """
 }
 
-/// The track's paths across the ground (x, z): the minimap's route (a loop) and the AI's route lists (gcb_track_path), in a grid of
+/// Where a frame's world positions are in the game's world: the game draws each view relative to its eye, 16 frame units to a game unit, x
+/// negated unless the track is mirrored (render_view: the modelview's identity with x flipped, the eye's translation in every object's
+/// matrix). Model trees are planted in the frame's positions; the track's paths and anything kept from frame to frame are the game's.
+struct RHLEFrameSpace {
+    static let scale: Float = 16
+    let eye: SIMD3<Float>, xSign: Float
+    /// The space of `view` of frame `f` (`eyes`: the views' eyes at the refresh's interpolation, else the frame's own); nil when the host
+    /// did not give the frame's views.
+    init?(_ f: RHLEFrame, view: Int, eyes: [SIMD3<Float>]? = nil) {
+        let e = eyes ?? f.viewEyes
+        guard e.indices.contains(view) else { return nil }
+        eye = e[view]; xSign = f.mirrored ? 1 : -1
+    }
+    init(eye: SIMD3<Float>, xSign: Float) { self.eye = eye; self.xSign = xSign }
+    func game(_ p: SIMD3<Float>) -> SIMD3<Float> { eye + SIMD3(p.x * xSign, p.y, p.z) / RHLEFrameSpace.scale }
+    func frame(_ g: SIMD3<Float>) -> SIMD3<Float> { let d = (g - eye) * RHLEFrameSpace.scale; return SIMD3(d.x * xSign, d.y, d.z) }
+}
+
+/// The track's paths as one view of a frame sees them: points and distances in the frame's world units (x, z).
+struct RHLETrackPathsInView {
+    let paths: RHLETrackPaths
+    let space: RHLEFrameSpace?
+    /// No paths, or the frame's place in the world is not known: nothing to keep off.
+    var isEmpty: Bool { space == nil || paths.isEmpty }
+    func nearest(_ p: SIMD2<Float>, reach: Float) -> (point: SIMD2<Float>, distance: Float)? {
+        guard let s = space else { return nil }
+        let g = s.game(SIMD3(p.x, 0, p.y))
+        guard let n = paths.nearest(SIMD2(g.x, g.z), reach: reach / RHLEFrameSpace.scale) else { return nil }
+        let q = s.frame(SIMD3(n.point.x, s.eye.y, n.point.y))
+        return (SIMD2(q.x, q.z), n.distance * RHLEFrameSpace.scale)
+    }
+}
+
+/// The track's paths across the ground (x, z, game units): the minimap's route (a loop) and the AI's route lists (gcb_track_path), in a grid of
 /// their segments: how far a point is from the nearest path, and that path's nearest point. The model trees keep off the road with it.
 struct RHLETrackPaths {
     static let cell: Float = 1024
     private var segments: [(SIMD2<Float>, SIMD2<Float>)] = []
     private var grid: [SIMD2<Int32>: [Int32]] = [:]
     let signature: Int
+    /// The paths as given (RUSH_TREE_OVERLAY's dump).
+    let debugPaths: [[SIMD2<Float>]]
 
     /// `paths[0]` is the minimap's route, closed (its last point joins its first); the others are open. A venue without a minimap
     /// route (an arena) has no track: no paths.
     init(_ paths: [[SIMD2<Float>]]) {
         var h = Hasher()
         let paths = (paths.first?.count ?? 0) >= 2 ? paths : []
+        debugPaths = paths
         for (k, p) in paths.enumerated() {
             for q in p { h.combine(q.x); h.combine(q.y) }
             guard p.count >= 2 else { continue }

@@ -729,8 +729,18 @@ typedef struct HleSnap {
     float clip_y;                   /* and the y clip scale (the high-quality look's view margin) */
     RdlObjMapEntry *objmap;         /* the track scene's object identity, made from the native state when the frame was recorded */
     uint32_t nobjmap;
+    GcbFrameViews views;            /* the views the frame was drawn with (app_view_eyes) */
     int refs;
 } HleSnap;
+static void record_views(GcbFrameViews *v)
+{
+    memset(v, 0, sizeof *v);
+    v->count = app_view_eyes(v->eye, 4, &v->mirrored);
+}
+void gcb_hle_snapshot_views(void *snap, GcbFrameViews *out)
+{
+    if (snap) *out = ((HleSnap *)snap)->views; else memset(out, 0, sizeof *out);
+}
 static void fill_live(void *user, uint32_t phys, uint8_t *dst)
 {
     (void)user;
@@ -748,6 +758,7 @@ static HleSnap *hle_record(RdlMemory *mem, uint32_t task)
     s->clip_y = rdl_host_clip_y_scale();
     s->objmap = (RdlObjMapEntry *)malloc(GCB_OBJMAP_MAX * sizeof *s->objmap);
     s->nobjmap = s->objmap ? rdl_live_track_objmap(s->objmap, GCB_OBJMAP_MAX) : 0;
+    record_views(&s->views);
     uint32_t dl, ds;
     rdl_task_dl(mem, task, &dl, &ds, NULL, NULL);
     RdlParams p; memset(&p, 0, sizeof p);
@@ -784,15 +795,20 @@ static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, s
 
 /* build at the RSP start (gcb_hle_set_build_on_record): the newest built frame, until gcb_hle_take_built takes it (view state) */
 static int g_build_on_record;
-static struct { uint8_t *blob; size_t len; void *blend; uint32_t task; int draws; } g_built;
+static struct { uint8_t *blob; size_t len; void *blend; uint32_t task; int draws; GcbFrameViews views; } g_built;
 void gcb_hle_set_build_on_record(int on) { g_build_on_record = on != 0; }
 int gcb_hle_take_built(uint8_t **out, size_t *len, void **blend, uint32_t *task)
+{
+    return gcb_hle_take_built_views(out, len, blend, task, NULL);
+}
+int gcb_hle_take_built_views(uint8_t **out, size_t *len, void **blend, uint32_t *task, GcbFrameViews *views)
 {
     pthread_mutex_lock(&g_bm);
     int draws = g_built.blob ? g_built.draws : 0;
     if (g_built.blob) {
         *out = g_built.blob; *len = g_built.len; *blend = g_built.blend;
         if (task) *task = g_built.task;
+        if (views) *views = g_built.views;
     }
     memset(&g_built, 0, sizeof g_built);
     pthread_mutex_unlock(&g_bm);
@@ -809,12 +825,14 @@ static void hle_boot_build(uint32_t task)
     s->clip_y = rdl_host_clip_y_scale();
     s->objmap = (RdlObjMapEntry *)malloc(GCB_OBJMAP_MAX * sizeof *s->objmap);
     s->nobjmap = s->objmap ? rdl_live_track_objmap(s->objmap, GCB_OBJMAP_MAX) : 0;
+    record_views(&s->views);
+    GcbFrameViews views = s->views;
     ++g_hle_records;
     uint8_t *blob = NULL; size_t len = 0; void *blend = NULL;
     int draws = gcb_hle_build_ex_unscoped(s, task, &blob, &len, &blend);   /* releases s */
     if (!blob) return;
     if (g_built.blob) { free(g_built.blob); if (g_built.blend) rdl_blend_free((RdlBlendFrame *)g_built.blend); }
-    g_built.blob = blob; g_built.len = len; g_built.blend = blend; g_built.task = task; g_built.draws = draws;
+    g_built.blob = blob; g_built.len = len; g_built.blend = blend; g_built.task = task; g_built.draws = draws; g_built.views = views;
 }
 
 static void hle_boot_record(uint32_t task)

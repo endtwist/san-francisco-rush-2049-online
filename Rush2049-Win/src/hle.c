@@ -73,6 +73,7 @@ struct HleView {
     uint32_t latchedTask;
     uint64_t latchedHash;
     int latchedSource;
+    GcbFrameViews latchedViews;     /* the latched built frame's views (buildOnRecord) */
     /* the web build: the bridge builds each frame at its RSP start (gcb_hle_set_build_on_record); the latch takes the built frame */
     int buildOnRecord;
     uint8_t *latchedBlob;
@@ -112,6 +113,15 @@ struct HleView {
 
 /* ---- worker (Swift: queue.async) ---- */
 
+/* A built frame's views (gcb_hle_snapshot_views: the eyes it was drawn with), for the model trees. */
+static void set_frame_views(HleFrame *f, const GcbFrameViews *v)
+{
+    if (!f) return;
+    f->nviewEyes = v->count < 0 ? 0 : v->count > 4 ? 4 : v->count;
+    memcpy(f->viewEyes, v->eye, sizeof f->viewEyes);
+    f->mirrored = v->mirrored;
+}
+
 static int worker_main(void *arg)
 {
     HleView *h = arg;
@@ -132,8 +142,11 @@ static int worker_main(void *arg)
         uint8_t *blob = NULL;
         size_t len = 0;
         void *bh = NULL;
+        GcbFrameViews views;
+        gcb_hle_snapshot_views(snap, &views);
         (void)gcb_hle_build_ex(snap, t, &blob, &len, &bh);   /* releases snap */
         HleFrame *f = blob ? hle_frame_parse(blob, len) : NULL;   /* takes blob */
+        set_frame_views(f, &views);
         double ms = (now_s() - t0) * 1000;
 
         SDL_LockMutex(h->mx);
@@ -403,7 +416,9 @@ static void latch_built(HleView *h)
     size_t len = 0;
     void *bh = NULL;
     uint32_t task = h->task;
-    int draws = gcb_hle_take_built(&blob, &len, &bh, &task);
+    GcbFrameViews views;
+    memset(&views, 0, sizeof views);
+    int draws = gcb_hle_take_built_views(&blob, &len, &bh, &task, &views);
     if (!blob) return;   /* no gfx task started since the last latch: the frame shown stays */
     if (draws <= 0) { gcb_hle_free(blob); if (bh) gcb_hle_blend_free(bh); return; }
     h->draws = draws;
@@ -414,6 +429,7 @@ static void latch_built(HleView *h)
     h->latchedBlend = bh;
     h->latchedTask = task;
     h->latchedSource = 3;
+    h->latchedViews = views;
     h->hasLatched = 1;
 }
 
@@ -451,6 +467,7 @@ static void build_latched(HleView *h)
     h->hasLatched = 0;
     if (h->latchedBlob) {   /* built at the gfx task's start (buildOnRecord) */
         HleFrame *f = hle_frame_parse(h->latchedBlob, h->latchedLen);   /* takes the blob */
+        set_frame_views(f, &h->latchedViews);
         void *bh = h->latchedBlend;
         h->latchedBlob = NULL;
         h->latchedBlend = NULL;
@@ -464,8 +481,11 @@ static void build_latched(HleView *h)
     uint8_t *blob = NULL;
     size_t len = 0;
     void *bh = NULL;
+    GcbFrameViews views;
+    gcb_hle_snapshot_views(snap, &views);
     (void)gcb_hle_build_ex(snap, h->latchedTask, &blob, &len, &bh);   /* releases snap */
     HleFrame *f = blob ? hle_frame_parse(blob, len) : NULL;            /* takes blob */
+    set_frame_views(f, &views);
     h->buildMs = (now_s() - t0) * 1000;
     install(h, f, bh, 0, h->latchedSource, 0);
     h->shownHash = h->latchedHash;
@@ -534,6 +554,7 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
     memset(&h->rhle.stats, 0, sizeof h->rhle.stats);
     const uint8_t *verts = NULL;
     h->lastFactor = 1;
+    h->rhle.forest.nshownEyes = 0;
     if (has_tick) { h->lastPresentTick = present_tick; h->hasLastPresent = 1; }
     double k = factor_at(h, has_tick, present_tick);
     if (k >= 0 && k < 1 && h->curB.frame == f) {
@@ -547,6 +568,13 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
             memset(&st, 0, sizeof st);
             int rc = gcb_hle_blend_verts(h->prevB.blend, h->curB.blend, (float)k, h->vbuf, n, &st);
             if (rc >= 0) { verts = h->vbuf; h->lastFactor = k; h->blendStats.verts_blended = st.verts_blended; }
+            /* the views' eyes where the blended matrices put them (the model trees' place in the game's world) */
+            const HleFrame *pf = h->prevB.frame;
+            if (rc >= 0 && pf && pf->nviewEyes == f->nviewEyes && pf->mirrored == f->mirrored) {
+                for (int v = 0; v < f->nviewEyes; v++)
+                    for (int c = 0; c < 3; c++) h->rhle.forest.shownEyes[v][c] = pf->viewEyes[v][c] + (f->viewEyes[v][c] - pf->viewEyes[v][c]) * (float)k;
+                h->rhle.forest.nshownEyes = f->nviewEyes;
+            }
             /* Swift: RHLERenderer.encode uses the replacement only when its size matches the frame's */
             if (verts && n != (size_t)f->nverts * HLE_VERTEX_STRIDE) verts = NULL;
         }
