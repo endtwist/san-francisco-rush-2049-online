@@ -184,7 +184,7 @@ def more_colour_depth(work, key, c):
     """Whether a same-resolution colour match is used for its colour depth (DEPTH_*)."""
     if c['kind'] == 'structure' or c['cc'] < DEPTH_CC or c['mae'] > DEPTH_MAE:
         return False
-    n = colour_count(load_rgba(os.path.join(N64_TEXTURES, key + '.png')))
+    n = colour_count(load_rgba(n64_png(key)))
     return n <= DEPTH_MAX_N64_COLOURS and colour_count(replacement_image(work, key, c)) >= DEPTH_RATIO * n
 
 
@@ -246,7 +246,7 @@ def cmd_match(args):
                 continue
             if geo.get(k) and accepted_geometry(geo[k]) and texels(geo[k]) > n64_texels(venue, k):
                 continue
-            t = matcher.Target(k, load_rgba(os.path.join(N64_TEXTURES, k + '.png')))
+            t = matcher.Target(k, load_rgba(n64_png(k)))
             if not t.flat:
                 todo[k] = t
         first, _ = venue_sets(venue, index)
@@ -279,10 +279,10 @@ def match_geometry(args, venue, dc_index):
                                            n64_size, worlds)
     for k in sorted(found):
         c = found[k]
-        if c is None or not os.path.exists(os.path.join(N64_TEXTURES, k + '.png')):
+        if c is None or not os.path.exists(n64_png(k)):
             found[k] = None
             continue
-        n64 = load_rgba(os.path.join(N64_TEXTURES, k + '.png'))
+        n64 = load_rgba(n64_png(k))
         src = load_rgba(os.path.join(args.work, 'sources', c['source']))
         geometry.refine(c, n64, src, c['offsets_voted'])
         if c['mae'] > ACCEPT_MAE:
@@ -296,7 +296,7 @@ def match_geometry(args, venue, dc_index):
 
 def n64_size(key, cache={}):
     if key not in cache:
-        with Image.open(os.path.join(N64_TEXTURES, key + '.png')) as im:
+        with Image.open(n64_png(key)) as im:
             cache[key] = im.size
     return cache[key]
 
@@ -516,7 +516,7 @@ def replacement_image(work, key, c, cache={}):
     if not n64_cut and src_has_alpha:
         # the N64 texture is opaque: so is its replacement (an arcade sign's see-through background stays the N64's solid one).
         # The colour a see-through texel stores is never shown on the disc and can be anything (CONS128_01's magenta), so those
-        # texels take the colour of the nearest texel that is shown, or the N64 texels where none is.
+        # texels take the N64's own texels there (SCOTLATTICE's dark holes, FENCEA's mesh background).
         img = opaque_over_hidden(img, n64)
     elif n64_cut and not src_has_alpha:
         # keep the N64 alpha, upsampled to the replacement's size: nearest for a cut-out (0 / 255), bilinear for translucency
@@ -535,16 +535,12 @@ SHOWN_ALPHA = 128
 
 def opaque_over_hidden(img, n64):
     """img made opaque for an opaque N64 key: the texels the source shows (alpha >= SHOWN_ALPHA) keep their colour, the
-    see-through ones take the nearest shown texel's colour (all see-through: the N64 texels, upsampled)."""
-    from scipy import ndimage
+    see-through ones take the N64 texels at that place (upsampled bilinearly to the replacement's size)."""
     hidden = img[..., 3] < SHOWN_ALPHA
     out = img.copy()
-    if hidden.all():
-        up = Image.fromarray(n64).resize((img.shape[1], img.shape[0]), Image.BILINEAR)
-        out[..., :3] = np.asarray(up)[..., :3]
-    elif hidden.any():
-        _, (iy, ix) = ndimage.distance_transform_edt(hidden, return_indices=True)
-        out[..., :3] = img[iy, ix, :3]
+    if hidden.any():
+        up = np.asarray(Image.fromarray(n64).resize((img.shape[1], img.shape[0]), Image.BILINEAR))
+        out[hidden, :3] = up[hidden, :3]
     out[..., 3] = 255
     return out
 
@@ -814,8 +810,7 @@ def cmd_area(args):
             sum(status[k].startswith('replaced') for k, _, _ in rows), len(rows)))
         detail += ['', '## %s' % venue, '', '| # | key | size | visible | drawn | status |', '|---|---|---|---|---|---|']
         for i, (k, v, d) in enumerate(rows[:args.top]):
-            size = 'x'.join(map(str, Image.open(os.path.join(N64_TEXTURES, k + '.png')).size)) \
-                if os.path.exists(os.path.join(N64_TEXTURES, k + '.png')) else '-'
+            size = 'x'.join(map(str, Image.open(n64_png(k)).size)) if os.path.exists(n64_png(k)) else '-'
             detail.append('| %d | %s | %s | %.1f%% | %.1f%% | %s |' % (i + 1, k, size, 100.0 * v / total, 100.0 * d / total, status[k]))
     out = os.path.join(args.work, args.report)
     open(out, 'w').write('\n'.join(lines + detail) + '\n')

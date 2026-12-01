@@ -1,0 +1,568 @@
+{
+ "0496A0AF978B5D3C": "ODOMETER window",
+ "053FFEAE8E6B7ADB": "ODOMETER window",
+ "06357BEC34B6E275": "MAP_LG track 4 forward mirrored",
+ "0744E9CE180CA0EA": "MAP_MD track 3 forward mirrored",
+ "094DC7702F6C60CC": "ODOMETER window",
+ "0B7F6B615325FAD2": "ODOMETER window",
+ "0EB151E0609F210D": "ODOMETER window",
+ "0F510796D041000B": "MAP_MD track 1 backward",
+ "13BD527B79DD31CB": "MAP_LG track 6 forward",
+ "196B3F1DC974CBED": "ODOMETER window",
+ "19AD21BEFB158FF0": "MAP_MD track 2 backward",
+ "1C6883F2D227C24B": "ODOMETER window",
+ "1E0A43E12CC01F8C": "MAP_MD track 2 forward",
+ "1EFE50D67EA570B3": "024_font_quiver12 <- DIGITMD",
+ "2AD1F40D05563A46": "ODOMETER window",
+ "2C038DB5065EE50A": "ODOMETER window",
+ "2E4BE247CF1D786B": "ODOMETER window",
+ "2E7D8BF09D1E8AAC": "ODOMETER window",
+ "2FE2AED2610E4CD3": "ODOMETER window",
+ "30714C47CFF72DA9": "ODOMETER window",
+ "3260DDE5F2339A80": "MAP_LG track 6 forward mirrored",
+ "335DC4E06933C8E1": "ODOMETER window",
+ "34E05BEBDB0E5BA6": "ODOMETER window",
+ "35B8128AA501D2C7": "ODOMETER window",
+ "368931BF63940113": "ODOMETER window",
+ "368F48CDD91F0E8E": "MAP_MD track 6 forward",
+ "3A96B9A190B83FCB": "SPEEDBG2",
+ "3AB5483768F5BFBB": "ODOMETER window",
+ "3B0929D323BD18F8": "MAP_LG track 2 backward mirrored",
+ "3ECEEE0E1F28601B": "ODOMETER window",
+ "427376CCBA270047": "026_font_quiver20 <- DIGITXL",
+ "4698BB22C3BA580A": "MAP_LG track 1 forward",
+ "47319F801C3B2F7E": "ODOMETER window",
+ "498A938D4BE233E2": "MAP_MD track 5 forward mirrored",
+ "49AA08114613D347": "ODOMETER window",
+ "4C2B5EDF27D6377C": "MAP_MD track 2 forward mirrored",
+ "50EF08D081FB6B6E": "MAP_LG track 4 backward mirrored",
+ "520E78D448315954": "ODOMETER window",
+ "52F48A97386977C5": "MAP_LG track 4 forward",
+ "53EC7D8B88917397": "ODOMETER window",
+ "56343C9925C2B640": "MAP_LG track 2 forward",
+ "57D90D70A4AB9A97": "MAPDOT",
+ "57E34AD2E0092301": "ODOMETER window",
+ "599AD6E0B91F29C8": "ODOMETER window",
+ "62AB41AFF98DD348": "ODOMETER window",
+ "62B4963A7C7385BB": "RADARBLIP",
+ "67C661483D81D53A": "MAP_MD track 6 backward mirrored",
+ "685DDAA1B9F1C425": "ODOMETER window",
+ "68D897F9275CA416": "ELAPSEBG",
+ "69C0B5057826B74F": "ODOMETER window",
+ "6A0FD478B8959911": "MAP_LG track 1 backward mirrored",
+ "6AC08EE3E4AEFB32": "MAP_LG track 2 forward mirrored",
+ "6B8D1B833EA81405": "MAP_LG track 2 backward",
+ "6E7B3B32DF758818": "MAP_MD track 1 backward mirrored",
+ "6F033D72069CDFCE": "ODOMETER window",
+ "6F2570F5DA870A90": "ODOMETER window",
+ "6F935047E263E4FA": "ODOMETER window",
+ "7009F55E7020E66E": "MAP_MD track 1 forward",
+ "70EB43F14499B909": "ODOMETER window",
+ "77627365AEDB666D": "ODOMETER window",
+ "77B33F1E82E4D780": "MAP_LG track 5 forward mirrored",
+ "77FECDE42A2140AC": "ODOMETER window",
+ "781E30E9764EA315": "ODOMETER window",
+ "7BBE313161ECA49B": "ODOMETER window",
+ "7FC5EF738ED06D7D": "ODOMETER window",
+ "80D7DD852508F9FE": "MAP_LG track 6 backward",
+ "81A69DDF2A32A225": "ODOMETER window",
+ "82EEA8A75D2878A6": "ODOMETER window",
+ "8704BAFA2B6FC0A9": "ODOMETER window",
+ "87AC52A58531AB0C": "MAP_LG track 6 backward mirrored",
+ "892E6A7D834550BB": "SPEEDBG",
+ "8B256A9F24D602EC": "ODOMETER window",
+ "8BFFDECE11B939FB": "ODOMETER window",
+ "8CDAD359BC5CBD57": "ODOMETER window",
+ "8DCE357758D407C5": "ODOMETER window",
+ "8F6AB3E4AF51941B": "ODOMETER window",
+ "9002D80AAE5CACAE": "ODOMETER window",
+ "90B282B4ACE74AA0": "ODOMETER window",
+ "90D810B653EFC16B": "MAP_MD track 1 forward mirrored",
+ "92041B4CD722218A": "MAP_MD track 5 forward",
+ "92752D0B73813126": "ODOMETER window",
+ "9475152005B2873F": "MAP_LG track 3 forward mirrored",
+ "94FECC75B92BC6F4": "ODOMETER window",
+ "96342ECC5D96E8AD": "ODOMETER window",
+ "963F4022530C5BED": "MAP_MD track 6 forward mirrored",
+ "984C7AE146D5EE6A": "MAP_LG track 5 forward",
+ "9DC6983260FA2462": "ODOMETER window",
+ "9FF77C57517CA019": "ODOMETER window",
+ "A368CD7DE28DB464": "ODOMETER window",
+ "A38731822756985E": "RADAR_MD",
+ "A41B9944F1D07547": "MAP_LG track 4 backward",
+ "A71DE3E419BA2478": "MAP_LG track 1 backward",
+ "AA0B1FCF70C7EA63": "ODOMETER window",
+ "AB08CE118E969F9D": "ODOMETER window",
+ "AC425C9016C74F5F": "ODOMETER window",
+ "ACC743C967935125": "023_font_quiver16 <- DIGITLG",
+ "ADE1C708F05791FE": "ODOMETER window",
+ "B0281A1D740D8B9B": "MAP_MD track 4 forward mirrored",
+ "B06996DDE21154BD": "ODOMETER window",
+ "B3E166C594CB1701": "ODOMETER window",
+ "B589AD60CC711541": "ODOMETER window",
+ "B75C07832E1A4F2D": "ODOMETER window",
+ "B83CA3CF168D15FA": "ODOMETER window",
+ "BDD4005240604CAF": "ODOMETER window",
+ "BE55804CD12E17AC": "ELAPSEBG2",
+ "C275360235F84F10": "ODOMETER window",
+ "C74E86479C68B90C": "ODOMETER window",
+ "C83637B4C526B2E1": "ODOMETER window",
+ "C86BA50EF654DCCE": "ODOMETER window",
+ "C86ED4FA2987AE80": "MAP_MD track 2 backward mirrored",
+ "C934D6395B1B8114": "ODOMETER window",
+ "D3855A632B59EF0C": "ODOMETER window",
+ "D427F6F93A412A6D": "RADAR_LG",
+ "DC15E1FEE3668EE1": "ODOMETER window",
+ "DC3A5D367EA9928B": "ODOMETER window",
+ "DCEC9B491868CE44": "MAP_MD track 3 forward",
+ "DF757981CA4FB8BB": "MAP_MD track 4 forward",
+ "E4C0DCC5D6BB622B": "ODOMETER window",
+ "E6F2DDCC355DCFBC": "ODOMETER window",
+ "EA84925A96F5A03A": "ODOMETER window",
+ "EAD686FA8DD2B648": "ODOMETER window",
+ "ED9BF9379061C2AB": "ODOMETER window",
+ "EE78D83029E2D226": "ODOMETER window",
+ "EFDD929BFEC6F9C2": "MAP_LG track 1 forward mirrored",
+ "F1D132C73F1DDFBD": "ODOMETER window",
+ "F8344A73F6E1ED15": "ODOMETER window",
+ "FA624E9C1B17D0E1": "MAP_MD track 6 backward",
+ "FBCE93A3BBB9BF25": "MAP_LG track 3 forward",
+ "FC2B121F78569822": "ODOMETER window",
+ "digits 023_font_quiver16": {
+  "check": {
+   "-": 0.0786,
+   ".": 0.0164,
+   "/": 0.0696,
+   "0": 0.0586,
+   "1": 0.0651,
+   "2": 0.0772,
+   "3": 0.0803,
+   "4": 0.0922,
+   "5": 0.0733,
+   "6": 0.0753,
+   "7": 0.0996,
+   "8": 0.0773,
+   "9": 0.0745,
+   ":": 0.0343,
+   "X": 0.008
+  },
+  "dc_digit": [
+   13,
+   23
+  ],
+  "drawn": [
+   ".",
+   "/",
+   "0",
+   "1",
+   "2",
+   "3",
+   "4",
+   "5",
+   "6",
+   "7",
+   "8",
+   "9",
+   ":",
+   "X"
+  ],
+  "keys": [
+   "ACC743C967935125"
+  ],
+  "n64": [],
+  "overhang": {
+   ".": [
+    0.25,
+    0.0,
+    0.0,
+    0.25
+   ],
+   "/": [
+    1.25,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "0": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "1": [
+    0.0,
+    0.0,
+    0.125,
+    0.0
+   ],
+   "2": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "3": [
+    0.0,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "4": [
+    0.125,
+    0.0,
+    0.125,
+    0.0
+   ],
+   "5": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "6": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "7": [
+    0.0,
+    0.0,
+    0.125,
+    0.0
+   ],
+   "8": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "9": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   ":": [
+    0.25,
+    0.0,
+    0.0,
+    0.25
+   ],
+   "X": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ]
+  },
+  "scale": 8,
+  "segment_thickness": [
+   3.6,
+   3.53,
+   3.73,
+   3.73
+  ],
+  "segments": {
+   "0": "abcdef",
+   "1": "bc",
+   "2": "abdeg",
+   "3": "abcdg",
+   "4": "bcfg",
+   "5": "acdfg",
+   "6": "acdefg",
+   "7": "abc",
+   "8": "abcdefg",
+   "9": "abcdfg"
+  },
+  "texels_per_dc_texel": 4.174
+ },
+ "digits 024_font_quiver12": {
+  "check": {
+   "-": 0.1077,
+   ".": 0.0341,
+   "/": 0.0636,
+   "0": 0.0792,
+   "1": 0.0709,
+   "2": 0.0948,
+   "3": 0.0954,
+   "4": 0.0741,
+   "5": 0.1092,
+   "6": 0.0936,
+   "7": 0.0838,
+   "8": 0.0943,
+   "9": 0.1156,
+   ":": 0.0682,
+   "X": 0.0003
+  },
+  "dc_digit": [
+   10,
+   18
+  ],
+  "drawn": [
+   "-",
+   ".",
+   "/",
+   "0",
+   "1",
+   "2",
+   "3",
+   "4",
+   "5",
+   "6",
+   "7",
+   "8",
+   "9",
+   ":",
+   "X"
+  ],
+  "keys": [
+   "1EFE50D67EA570B3"
+  ],
+  "n64": [],
+  "overhang": {
+   ".": [
+    0.375,
+    0.0,
+    0.0,
+    0.25
+   ],
+   "/": [
+    2.0,
+    0.0,
+    0.0,
+    0.25
+   ],
+   "0": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "1": [
+    0.0,
+    0.0,
+    0.125,
+    0.0
+   ],
+   "2": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "3": [
+    0.0,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "4": [
+    0.125,
+    0.0,
+    0.125,
+    0.0
+   ],
+   "5": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "6": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "7": [
+    0.0,
+    0.0,
+    0.125,
+    0.0
+   ],
+   "8": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   "9": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ],
+   ":": [
+    0.375,
+    0.0,
+    0.0,
+    0.25
+   ],
+   "X": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ]
+  },
+  "scale": 8,
+  "segment_thickness": [
+   2.82,
+   2.8,
+   2.8,
+   2.6
+  ],
+  "segments": {
+   "0": "abcdef",
+   "1": "bc",
+   "2": "abdeg",
+   "3": "abcdg",
+   "4": "bcfg",
+   "5": "acdfg",
+   "6": "acdefg",
+   "7": "abc",
+   "8": "abcdefg",
+   "9": "abcdfg"
+  },
+  "texels_per_dc_texel": 4.0
+ },
+ "digits 026_font_quiver20": {
+  "check": {
+   "-": 0.1017,
+   ".": 0.0116,
+   "/": 0.0742,
+   "0": 0.0744,
+   "1": 0.0737,
+   "2": 0.0806,
+   "3": 0.1031,
+   "4": 0.0959,
+   "5": 0.0758,
+   "6": 0.0796,
+   "7": 0.0907,
+   "8": 0.0915,
+   "9": 0.0852,
+   ":": 0.0301,
+   "X": 0.0
+  },
+  "dc_digit": [
+   17,
+   29
+  ],
+  "drawn": [
+   ".",
+   "0",
+   "1",
+   "2",
+   "3",
+   "4",
+   "5",
+   "6",
+   "7",
+   "8",
+   "9",
+   ":",
+   "X"
+  ],
+  "keys": [
+   "427376CCBA270047"
+  ],
+  "n64": [
+   "/"
+  ],
+  "overhang": {
+   ".": [
+    0.375,
+    0.0,
+    0.0,
+    0.25
+   ],
+   "0": [
+    0.25,
+    0.0,
+    0.25,
+    0.125
+   ],
+   "2": [
+    0.25,
+    0.0,
+    0.25,
+    0.125
+   ],
+   "3": [
+    0.0,
+    0.0,
+    0.25,
+    0.125
+   ],
+   "4": [
+    0.25,
+    0.0,
+    0.25,
+    0.0
+   ],
+   "5": [
+    0.0,
+    0.0,
+    0.0,
+    0.125
+   ],
+   "6": [
+    0.25,
+    0.0,
+    0.25,
+    0.125
+   ],
+   "7": [
+    0.0,
+    0.0,
+    0.25,
+    0.0
+   ],
+   "8": [
+    0.25,
+    0.0,
+    0.25,
+    0.125
+   ],
+   "9": [
+    0.25,
+    0.0,
+    0.25,
+    0.125
+   ],
+   ":": [
+    0.375,
+    0.0,
+    0.0,
+    0.25
+   ],
+   "X": [
+    0.125,
+    0.0,
+    0.125,
+    0.125
+   ]
+  },
+  "scale": 8,
+  "segment_thickness": [
+   4.51,
+   4.41,
+   4.61,
+   4.6
+  ],
+  "segments": {
+   "0": "abcdef",
+   "1": "bc",
+   "2": "abdeg",
+   "3": "abcdg",
+   "4": "bcfg",
+   "5": "acdfg",
+   "6": "acdefg",
+   "7": "abc",
+   "8": "abcdefg",
+   "9": "abcdfg"
+  },
+  "texels_per_dc_texel": 3.862
+ }
+}

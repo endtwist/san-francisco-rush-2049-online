@@ -1,6 +1,6 @@
 // web/test/browser_capture.mjs -- runs the web build in headless Chromium and saves the frames it captures.
 //
-//   node web/test/browser_capture.mjs --url http://localhost:8049/ --query 'RUSH_SHOT=600:attract.png' --out DIR [--timeout 300]
+//   node web/test/browser_capture.mjs --url http://localhost:8049/ --query 'RUSH_SHOT=600:attract.png' --out DIR [--timeout 300] [--gl metal]
 //
 // Needs Playwright (PLAYWRIGHT_DIR: the folder whose node_modules holds it, default /tmp/online-tools/pw) and its Chromium
 // (PLAYWRIGHT_BROWSERS_PATH, default /tmp/online-tools/pw/browsers). The page runs with RUSH_FIXEDSTEP=1 (one field per display
@@ -22,7 +22,9 @@ const { chromium } = require('playwright');
 const wanted = (new URLSearchParams(query).get('RUSH_SHOT') || '').split(',').filter(Boolean).map((s) => s.split(':')[1].split('/').pop());
 fs.mkdirSync(out, { recursive: true });
 
-const browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+// --gl metal: the GPU (ANGLE on Metal) instead of SwiftShader, for large high-quality captures
+const glArgs = args.gl === 'metal' ? ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'];
+const browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', ...glArgs] });
 const page = await browser.newPage({ viewport: { width: 800, height: 640 } });
 const log = [];
 page.on('console', (m) => { log.push(m.text()); if (/error|abort|failed|\[shot\]|\[gl\]|\[boot\]|\[audio\]/i.test(m.text())) console.log('page: ' + m.text()); });
