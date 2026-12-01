@@ -2012,10 +2012,11 @@ static int track_cell(float v, float origin) { return (int)floorf((v - origin) /
 
 void hle_forest_set_track_paths(HleForest *F, const float *const *paths, const int *counts, int npaths)
 {
+    if (npaths < 1 || counts[0] < 2) npaths = 0;   /* a venue without a minimap route (an arena) has no track: no paths */
     uint64_t h = 1469598103934665603ull;
     for (int k = 0; k < npaths; k++)
         for (int i = 0; i < 2 * counts[k]; i++) { uint32_t b; memcpy(&b, &paths[k][i], 4); h = (h ^ b) * 1099511628211ull; }
-    if (h == F->paths.signature && (F->paths.nsegments > 0 || h == 0)) return;
+    if (h == F->paths.signature) return;
     HleTrackPaths *p = &F->paths;
     track_paths_free(p);
     p->signature = h;

@@ -245,7 +245,7 @@ extension RHLEForest {
     static let roadClearance: Float = 450
     /// No model tree's foot farther than this from the track's paths: past it a wall is a backdrop the game draws with nothing between
     /// the road and its foot, and its trees would stand at the road's far edge; such a wall keeps the game's strip.
-    static let backdropDistance: Float = 6000
+    static let backdropDistance: Float = 8000
 
     /// Whether a tree's foot (x, z) may stand there: beside the track, off the road (roadClearance .. backdropDistance from its
     /// paths). Anywhere when the host gave no paths.
@@ -644,9 +644,11 @@ struct RHLETrackPaths {
     private var grid: [SIMD2<Int32>: [Int32]] = [:]
     let signature: Int
 
-    /// `paths[0]` is the minimap's route, closed (its last point joins its first); the others are open.
+    /// `paths[0]` is the minimap's route, closed (its last point joins its first); the others are open. A venue without a minimap
+    /// route (an arena) has no track: no paths.
     init(_ paths: [[SIMD2<Float>]]) {
         var h = Hasher()
+        let paths = (paths.first?.count ?? 0) >= 2 ? paths : []
         for (k, p) in paths.enumerated() {
             for q in p { h.combine(q.x); h.combine(q.y) }
             guard p.count >= 2 else { continue }

@@ -510,12 +510,12 @@ void hle_update(HleView *h, int frame_no)
 }
 
 /* The track's paths for the model trees (gcb_track_path: the minimap's route, then the AI's route lists; RHLEForest.setTrackPaths). */
-static void set_track_paths(HleView *h)
+static void set_track_paths(HleView *h, int raceTrack)
 {
     static float xz[5][2 * 4096];
     const float *paths[5];
     int counts[5];
-    for (int k = 0; k < 5; k++) { counts[k] = gcb_track_path(k, xz[k], 4096); paths[k] = xz[k]; }
+    for (int k = 0; k < 5; k++) { counts[k] = raceTrack ? gcb_track_path(k, xz[k], 4096) : 0; paths[k] = xz[k]; }
     hle_forest_set_track_paths(&h->rhle.forest, paths, counts, 5);
 }
 
@@ -572,7 +572,7 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
         memset(&in, 0, sizeof in);
         GcbViewLook info;
         gcb_view_look(&info);
-        set_track_paths(h);
+        set_track_paths(h, info.venue < 6);   /* a race track's paths (venues 0-5); an arena keeps every tree */
         in.venue = info.venue; in.speed = info.speed; in.boosting = info.boost_pad != 0;
         uint64_t t = SDL_GetPerformanceCounter();
         in.refreshInterval = h->syncBuild || !h->lastRefreshTicks ? 1.0 / 60 : (double)(t - h->lastRefreshTicks) / (double)SDL_GetPerformanceFrequency();

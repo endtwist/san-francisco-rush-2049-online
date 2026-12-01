@@ -194,7 +194,7 @@ final class HLEView {
         var info = GcbViewLook()
         gcb_view_look(&info)
         look.venueIndex = Int(info.venue)
-        rhle.forest.setTrackPaths(HLEView.trackPaths())
+        rhle.forest.setTrackPaths(info.venue < 6 ? HLEView.trackPaths() : [])   // a race track's paths (venues 0-5); an arena keeps every tree
         look.speed = info.speed
         look.boosting = info.boost_pad != 0
         let now = CACurrentMediaTime()

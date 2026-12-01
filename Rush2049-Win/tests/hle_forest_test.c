@@ -289,7 +289,7 @@ static void model_trees(const char *folder)
         hle_forest_set_track_paths(&road, paths, counts, 1);
         float d = -1;
         CHECK(hle_track_paths_nearest(&road.paths, 0, -4800, 1000, NULL, NULL, &d) && fabsf(d - 200) < 1e-3f);
-        static const float feet[3] = { 5300, 6000, 13000 };   /* the foot's x (z 300 ahead of the eye): on the road, beside it, a backdrop */
+        static const float feet[3] = { 5300, 6000, 14000 };   /* the foot's x (z 300 ahead of the eye): on the road, beside it, a backdrop */
         for (int k = 0; k < 3; k++) {
             DrawTrees t;
             memset(&t, 0, sizeof t);

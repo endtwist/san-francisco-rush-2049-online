@@ -499,7 +499,7 @@ enum { HLE_WALL_TREE_LIFE = 180 };
  * HLE_TREE_BACKDROP_DISTANCE (a backdrop strip: nothing is drawn between the road and its foot); a wall whose column ends are all
  * past it keeps the game's strip (RHLEForest.roadClearance, backdropDistance) */
 #define HLE_TREE_ROAD_CLEARANCE 450.0f
-#define HLE_TREE_BACKDROP_DISTANCE 6000.0f
+#define HLE_TREE_BACKDROP_DISTANCE 8000.0f
 #define HLE_TRACK_PATH_CELL 1024.0f
 /* The track's paths across the ground (RHLETrackPaths): their segments (ax, az, bx, bz) in a grid of HLE_TRACK_PATH_CELL cells over
  * their bounds (cellStart[c] .. cellStart[c + 1] index cellSegments). */
@@ -803,7 +803,7 @@ void hle_forest_models_upload(HleRenderer *r);
 /* a wall plan's strip as the understory (the frame's vertex array and buffer bound after it) */
 void hle_forest_draw_understory(HleRenderer *r, const HleForestPlan *plan);
 void hle_forest_free(HleForest *F);
-/* The track's paths (x / z pairs: paths[k] with counts[k] points, path 0 the minimap's route, a loop): kept as they are when unchanged
+/* The track's paths (x / z pairs: paths[k] with counts[k] points, path 0 the minimap's route, a loop; none without it, an arena): kept as they are when unchanged
  * (RHLEForest.setTrackPaths); the wall sides decided before are forgotten when they change. */
 void hle_forest_set_track_paths(HleForest *F, const float *const *paths, const int *counts, int npaths);
 /* The nearest path point within `reach` of (x, z): 1 and its point and distance, 0 when none (RHLETrackPaths.nearest). */
