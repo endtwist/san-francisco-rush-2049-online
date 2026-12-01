@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Model trees for the optional remaster pack, built from the owner's downloaded tree packs.
 
-  tree_models.py --src ~/Downloads/trees --out PACK_DIR [--blender PATH] [--only ID[,ID...]]
+  tree_models.py --src ~/Downloads/trees [--out PACK_DIR] [--blender PATH] [--only ID[,ID...]]
+  tree_models.py --maps-only [--out PACK_DIR]
+
+PACK_DIR defaults to the pack the repository ships, Rush2049-Mac/Resources/pack: the Mac app and the GL hosts use it by default,
+and web/build.sh bundles it (rush2049_pack.data, at /res/pack). --maps-only rewrites trees.json from the trees already built
+there (the game-texture tables below changed, no model did): no Blender, no SRC.
 
 SRC holds the packs as downloaded (zips and one .blend, CREDITS.md in the output names them). Each zip is extracted into a
 new empty folder under a temporary directory; Blender opens or imports the sources headless with --disable-autoexec (nothing
 inside a pack is run) and tree_models_blender.py writes each tree. Nothing from SRC is committed: everything goes to
-PACK_DIR/models/trees/, which build_pack.sh copies into the pack.
+PACK_DIR/models/trees/.
 
 Output, PACK_DIR/models/trees/ (the renderer's model forest, RHLEForestModels.swift):
   <id>/lod0.glb, lod1.glb          the tree, Y up, the trunk's foot at the origin, 1 unit tall; LOD0 within the near budget,
@@ -168,17 +173,20 @@ def extract(zip_path, folder):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--src', required=True)
-    ap.add_argument('--out', required=True, help='pack folder (writes models/trees/)')
+    ap.add_argument('--src')
+    ap.add_argument('--out', default=os.path.join(HERE, '..', '..', 'Rush2049-Mac', 'Resources', 'pack'),
+                    help='pack folder (writes models/trees/; default: the repository\'s built-in pack)')
+    ap.add_argument('--maps-only', action='store_true', help='rewrite trees.json from the built trees (no Blender, no --src)')
     ap.add_argument('--blender')
     ap.add_argument('--only', help='comma-separated tree ids to rebuild')
     args = ap.parse_args()
-    blender = find_blender(args.blender)
-    out = os.path.join(args.out, 'models', 'trees')
+    if not args.maps_only and not args.src: ap.error('--src is required (or --maps-only)')
+    blender = None if args.maps_only else find_blender(args.blender)
+    out = os.path.join(os.path.abspath(args.out), 'models', 'trees')
     os.makedirs(out, exist_ok=True)
     only = set(args.only.split(',')) if args.only else None
     with tempfile.TemporaryDirectory(prefix='tree_models_') as tmp:
-        for pack, trees in TREES.items():
+        for pack, trees in ([] if args.maps_only else TREES.items()):
             todo = [t for t in trees if only is None or t[0] in only]
             if not todo: continue
             info = PACKS[pack]
@@ -219,9 +227,10 @@ def main():
             meta_path = os.path.join(out, tid, 'tree.json')
             if not os.path.exists(meta_path): continue
             meta = json.load(open(meta_path))
-            for m in meta['materials'].values():
-                dilate(os.path.join(out, tid, m['texture']))
-            dilate(os.path.join(out, tid, meta['impostor']['color']))
+            if not args.maps_only:   # the built trees' textures are dilated already
+                for m in meta['materials'].values():
+                    dilate(os.path.join(out, tid, m['texture']))
+                dilate(os.path.join(out, tid, meta['impostor']['color']))
             meta['pack'] = pack
             meta['lods'] = [f'{tid}/lod0.glb', f'{tid}/lod1.glb']
             for m in meta['materials'].values(): m['texture'] = f'{tid}/{m["texture"]}'

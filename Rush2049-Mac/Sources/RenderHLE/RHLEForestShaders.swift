@@ -1,8 +1,8 @@
 // RenderHLE — the volumetric forest's shaders (RHLEForest; high quality, view only). Part of the renderer's library
 // (RHLEShaders.librarySource, after the look's shaders: it uses the draw list's structs, the uber combiner and look_hash).
 //   rhle_vs_tree / rhle_fs_tree                 a tree mesh per instance: lit by the sun with the canopy volume's normal, its
-//                                               texels and the draw's own combiner, fog and alpha cut-out, cards masked into
-//                                               leaf clusters and needle sprays, the levels of detail dissolved by a dither
+//                                               texels and the draw's own combiner, fog and alpha cut-out, the levels of
+//                                               detail dissolved by a dither (the trees the pack's models do not map)
 //   rhle_vs_tree_shadow / rhle_fs_tree_shadow   the trees in the look's shadow map
 //   rhle_fs_wall_understory                     a forest wall's strip, cut down below a ragged line and darker toward it
 // The GL / WebGL 2 port is in Rush2049-Win/src/hle_forest.c, with the same constants.
@@ -61,35 +61,6 @@ extension RHLEForest {
         float depth = clamp(max(exitT, 0.0) * sqrt(a), 0.0, 2.0);
         return exp(-1.0 * depth);
     }
-    // the cut-out of a cluster or shell (signed: > 0 inside; card in [-1, 1] for a cluster): kind 1 a leaf cluster (round, lobed),
-    // kind 4 a needle spray (wide, drooping, many points), kind 5 a pine's leader
-    // (tall, narrow), kind 2 a cone tier's ragged lower edge (card.x around, card.y 0 at the
-    // apex .. 1 at the rim), others whole
-    static float tree_mask(float kind, float seed, float2 card) {
-        float s = seed * 6.2831853;
-        float a = atan2(card.y, card.x);
-        float leaf = 0.80 + 0.11 * sin(a * 5.0 + s) + 0.07 * sin(a * 9.0 + s * 2.7) + 0.04 * sin(a * 17.0 + s * 5.1) - length(card);
-        float2 c = float2(card.x, card.y + 0.18 * card.x * card.x);     // droops at its ends
-        float b = atan2(c.y, c.x);
-        float spray = 0.80 + 0.06 * sin(b * 5.0 + s) + 0.09 * abs(sin(b * 15.0 + s * 2.3)) + 0.07 * abs(sin(b * 31.0 + s * 4.1)) - 0.08
-                    - length(c * float2(0.9, 2.1));
-        float leader = 0.75 + 0.1 * sin(a * 9.0 + s) + 0.06 * sin(a * 15.0 + s * 1.9) - length(card * float2(1.8, 0.95));
-        float u = card.x * 6.2831853;
-        float rim = 0.72 + 0.10 * sin(u * 7.0 + s) + 0.08 * abs(sin(u * 23.0 + s * 3.0)) + 0.05 * abs(sin(u * 53.0 + s * 1.7)) - card.y;
-        if (kind > 0.5 && kind < 1.5) return leaf;
-        if (kind > 5.5) return 1.0;
-        if (kind > 4.5) return leader;
-        if (kind > 3.5) return spray;
-        return kind > 1.5 && kind < 2.5 ? rim : 1.0;
-    }
-    // a cluster's corner: its centre (world) moved across the plane facing `toward` by card * halfWidth (texel units -> world)
-    static float3 tree_cluster_corner(RHLETreeInstance t, float3 centre, float2 card, float halfWidth, float3 toward) {
-        float3 right = cross(float3(0.0, 1.0, 0.0), toward);
-        right = dot(right, right) > 1e-8 ? normalize(right) : float3(1.0, 0.0, 0.0);
-        float3 up = cross(toward, right);
-        // across by the tree's horizontal texel size, up by its vertical one (the game's cards stretch their texels upright)
-        return centre + (right * (card.x * length(t.axisX.xyz)) + up * (card.y * length(t.axisY.xyz))) * halfWidth;
-    }
     // a revolved shell's texel s: its row's middle plus the vertex's place across the view from `toward` (texel units)
     static float tree_view_s(RHLETreeInstance t, float3 p, float rowMiddle, float3 toward) {
         float3 right = cross(float3(0.0, 1.0, 0.0), toward);
@@ -113,7 +84,6 @@ extension RHLEForest {
         return mix(b, t, f.y);
     }
     constant float tree_depth_scale = 0.55;
-    static bool tree_is_cluster(float kind) { return (kind > 0.5 && kind < 1.5) || (kind > 3.5 && kind < 5.5); }
 
     vertex RHLETreeOut rhle_vs_tree(const device RHLETreeVertex *mesh [[buffer(0)]], constant RHLEForestU &F [[buffer(1)]],
                                     constant RHLEViewU &view [[buffer(2)]], const device RHLETreeInstance *trees [[buffer(4)]],
@@ -145,10 +115,6 @@ extension RHLEForest {
             towardPrev.y = 0.0;
             towardPrev = dot(towardPrev, towardPrev) > 1e-6 ? normalize(towardPrev) : toward;
             wPrev = axisPoint + offset - towardPrev * (dot(offset, towardPrev) * (1.0 - tree_depth_scale));
-        }
-        if (tree_is_cluster(extra.y)) {   // it faces the eye: 1/60 s earlier it faced the eye then (its true motion for TAA and blur)
-            w = tree_cluster_corner(t, centre, float2(v.card), extra.w, normalize(F.eye.xyz - centre));
-            wPrev = tree_cluster_corner(t, centre, float2(v.card), extra.w, normalize(F.prevEye.xyz - centre));
         }
         float4 c = F.clip * float4(w, 1.0);
         c.x = c.x * F.xform.x + F.xform.y * c.w;
@@ -216,8 +182,7 @@ extension RHLEForest {
                                RHLE_TEX_PARAMS) {
         // the levels' dissolve: the finer level keeps the pixels whose hash is under the fade, the coarser one (fade + 2) the rest
         float fade = in.info.z;
-        // (a cluster goes or comes whole, by its own seed: no speckle for TAA to smear; shells and trunks by a pixel hash)
-        float h = tree_is_cluster(in.info.x) ? fract(in.info.y * 7.31 + 0.13) : look_hash(uint2(in.pos.xy), uint(F.xform.w));
+        float h = look_hash(uint2(in.pos.xy), uint(F.xform.w));
         if (fade < 1.5 ? h >= fade : h < fade - 2.0) discard_fragment();
         VOut v;
         v.pos = in.pos; v.st = in.st; v.shade = in.shade; v.stCenter = in.stCenter; v.wpos = in.wpos; v.wnrm = in.wnrm;
@@ -240,12 +205,8 @@ extension RHLEForest {
         float4 shade = rhle_shade(v, u);
         float4 cmb = combine(u.c0, u.a0, float4(0.0), t0, t1, shade, u, lodfrac);
         if (u.mode.x == 1) cmb = combine(u.c1, u.a1, cmb, t0, t1, shade, u, lodfrac);
-        // a shell seen edge on would be a streak of stretched texels: it thins away (the clusters round it face the eye)
         float3 ng = cross(dfdx(in.wpos), dfdy(in.wpos));
         float facing = dot(ng, ng) > 1e-20 ? abs(dot(normalize(ng), normalize(in.wpos - F.eye.xyz))) : 1.0;
-        float edgeOn = in.info.x > 1.5 && in.info.x < 3.5 ? 0.6 * (1.0 - smoothstep(0.08, 0.3, facing)) : 0.0;
-        float m = tree_mask(in.info.x, in.info.y, in.card) - edgeOn;
-        cmb.a = min(cmb.a, saturate(0.5 + m / max(fwidth(m), 1e-4)));
         if (in.info.x > 6.5 && in.info.x < 7.5) cmb.a = 1.0;   // the opaque core
         // an added art card seen obliquely would be a squeezed, streaky copy of the picture: it shows only while it faces the eye
         // well, dissolving between (the game's own cards stay, as in the game)
@@ -270,7 +231,6 @@ extension RHLEForest {
         float3 p = float3(v.pos);
         if (tree_is_art_card(extra.y)) p = tree_art_card_local(t, p, float3(v.normal));
         float3 w = tree_world(t, p);
-        if (tree_is_cluster(extra.y)) w = tree_cluster_corner(t, w, float2(v.card), extra.w, F.sun.xyz);   // clusters face the sun
         o.pos = view.light * float4(w, 1.0);
         float2 texel = float2(v.texel) - 0.5;
         if (extra.y > 5.5 && extra.y < 7.5) texel.x = (t.axisY.w > 0.5 ? tree_view_s(t, float3(v.pos), float2(v.card).x, F.sun.xyz)   // as the sun sees it
@@ -284,7 +244,6 @@ extension RHLEForest {
     fragment void rhle_fs_tree_shadow(RHLETreeShadowOut in [[stage_in]], constant RHLEDrawU &u [[buffer(0)]],
                                       texture2d<float> x0 [[texture(0)]], sampler s0 [[sampler(0)]]) {
         RHLEGrad g; g.dx = float2(0.0); g.dy = float2(0.0); g.use = false;
-        if (tree_mask(in.info.x, in.info.y, in.card) < 0.0) discard_fragment();
         if ((in.info.x < 6.5 || in.info.x > 7.5) && u.tsize[0].w > 0.5 && sample_tile(x0, s0, in.st, u.tile[0], u.tsize[0], g).a < 0.5) discard_fragment();
     }
 
