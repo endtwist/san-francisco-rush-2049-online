@@ -233,7 +233,7 @@ struct RHLETreePalette {
 
 extension RHLEForest {
     /// Levels by screen height (lodSize): LOD0 above modelNear, LOD1 above modelFar, else the impostor.
-    static let modelNear: Float = 0.14, modelFar: Float = 0.04
+    static let modelNear: Float = 0.2, modelFar: Float = 0.06
 
     /// A model tree's instance: its foot at `base`, `height` tall along `up`, `width` times its own width, turned by `angle`.
     static func modelInstance(_ m: RHLETreeModel, base: SIMD3<Float>, up: SIMD3<Float>, height: Float, width: Float, angle: Float,
@@ -359,7 +359,9 @@ extension RHLERenderer {
         let shadow = pass == .lookShadow
         for b in plan.modelBatches {
             let impostor = b.level >= 2
-            let vertex = impostor ? (shadow ? "rhle_vs_tree_impostor_shadow" : "rhle_vs_tree_impostor")
+            // shadows from the meshes (LOD0 / LOD1) only: an impostor is a far tree whose shadow covers a few texels of the map
+            if shadow && impostor { continue }
+            let vertex = impostor ? "rhle_vs_tree_impostor"
                                   : (shadow ? "rhle_vs_tree_model_shadow" : "rhle_vs_tree_model")
             let ps = shadow ? treeModelShadowPipeline(vertex: vertex)
                             : pipeline(fragment: impostor ? "rhle_fs_tree_impostor" : "rhle_fs_tree_model", blend: .opaque, glb: false,
@@ -570,18 +572,6 @@ extension RHLEForest {
         o.pos = view.light * float4(tree_model_world(t, float3(mesh[vid].pos)), 1.0);
         o.uv = float2(mesh[vid].uv);
         if (t.axisX.w > 1.5) o.pos = float4(0.0, 0.0, -2.0, 1.0);   // the coarser level of a dissolve: the finer one casts
-        return o;
-    }
-    vertex RHLETreeModelShadowOut rhle_vs_tree_impostor_shadow(constant RHLEForestU &F [[buffer(1)]], constant RHLEViewU &view [[buffer(2)]],
-                                                               const device RHLETreeModelInstance *trees [[buffer(4)]], constant float4 &part [[buffer(5)]],
-                                                               uint vid [[vertex_id]], uint iid [[instance_id]]) {
-        RHLETreeModelShadowOut o;
-        RHLETreeModelInstance t = trees[iid];
-        float2 q = tree_quad[vid];
-        o.pos = view.light * float4(tree_impostor_point(t, F.sun.xyz, q, part), 1.0);   // facing the sun, its nearest view
-        float k = fmod(round(tree_impostor_view(t, F.sun.xyz)), 8.0);
-        o.uv = (float2(fmod(k, 4.0), floor(k / 4.0)) + float2(q.x, 1.0 - q.y)) * float2(0.25, 0.5);
-        if (t.axisX.w > 1.5) o.pos = float4(0.0, 0.0, -2.0, 1.0);
         return o;
     }
     fragment void rhle_fs_tree_model_shadow(RHLETreeModelShadowOut in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler smp [[sampler(0)]]) {
