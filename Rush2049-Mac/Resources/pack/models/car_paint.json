@@ -1,0 +1,5682 @@
+[
+ {
+  "car": 1,
+  "n64_car_index": 0,
+  "triangles": {
+   "FRAME1": 230,
+   "HOOD": 81
+  },
+  "texels": 171008,
+  "design": {
+   "C1_BAKREAR": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C1_BKVENT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C1_BKWS1": [
+    "base",
+    "PJ1",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C1_BKWS2": [
+    "base",
+    "PJ1",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C1_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C1_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C1_CONESDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7"
+   ],
+   "C1_CONETOP": [
+    "base"
+   ],
+   "C1_DKRAS": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C1_FEND": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C1_FTWIND": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C1_LOWSDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C1_LOWTOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C1_MIRROR": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C1_SCPSD": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C1_SM_SDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C1_SPSDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C1_SUSPEN": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C1_TAIL02": [
+    "base",
+    "PJ1",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C1_TAIL02_B": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C1_TAILSUPRT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C1_TLGHT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C1_TOP01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C1_TOP02": [
+    "base",
+    "PJ1",
+    "PJ5",
+    "PJ6"
+   ],
+   "C1_TOP04": [
+    "base",
+    "PJ5"
+   ],
+   "C1_TOP05": [
+    "base",
+    "PJ5"
+   ],
+   "C1_WINSD1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C1_WINSDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "ROADLIGHT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 19579,
+    "n64_median": 0.588,
+    "dc_median": 0.705,
+    "scale": 0.834
+   },
+   "primary/luminance": {
+    "texels": 5644,
+    "n64_median": 0.684,
+    "dc_median": 0.914,
+    "scale": 0.834
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.827
+   },
+   "second/luminance": {
+    "texels": 18149,
+    "n64_median": 0.684,
+    "dc_median": 0.827,
+    "scale": 0.827
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.697
+   },
+   "third/luminance": {
+    "texels": 1932,
+    "n64_median": 0.438,
+    "dc_median": 0.628,
+    "scale": 0.697
+   }
+  },
+  "textures": {
+   "C1_BAKREAR": {
+    "fixed": 3700,
+    "baked": 396
+   },
+   "C1_BKVENT": {
+    "fixed": 4096
+   },
+   "C1_BKWS1": {
+    "second": 2028,
+    "primary": 5,
+    "fixed": 15
+   },
+   "C1_BKWS2": {
+    "second": 825,
+    "fixed": 5,
+    "primary": 1218
+   },
+   "C1_BOTM": {
+    "fixed": 15435,
+    "baked": 949
+   },
+   "C1_BRAKE": {
+    "fixed": 4096
+   },
+   "C1_CONESDE": {
+    "second": 640,
+    "primary": 1408
+   },
+   "C1_CONETOP": {
+    "second": 701,
+    "fixed": 46,
+    "primary": 277
+   },
+   "C1_DKRAS": {
+    "primary": 1024
+   },
+   "C1_FEND": {
+    "second": 902,
+    "fixed": 3,
+    "primary": 3191
+   },
+   "C1_FTWIND": {
+    "primary": 16384
+   },
+   "C1_LOWSDE": {
+    "primary": 633,
+    "fixed": 391
+   },
+   "C1_LOWTOP": {
+    "primary": 1292,
+    "fixed": 756
+   },
+   "C1_MIRROR": {
+    "primary": 1024
+   },
+   "C1_SCPSD": {
+    "baked": 1024,
+    "primary": 7816,
+    "third": 2423,
+    "second": 5092,
+    "fixed": 29
+   },
+   "C1_SM_SDE": {
+    "primary": 3270,
+    "fixed": 51,
+    "second": 775
+   },
+   "C1_SPSDE": {
+    "primary": 68,
+    "second": 1525,
+    "fixed": 65,
+    "baked": 390
+   },
+   "C1_SUSPEN": {
+    "fixed": 2013,
+    "baked": 35
+   },
+   "C1_TAIL02": {
+    "second": 7188,
+    "primary": 9188,
+    "fixed": 8
+   },
+   "C1_TAIL02_B": {
+    "fixed": 2048
+   },
+   "C1_TAILSUPRT": {
+    "fixed": 935,
+    "baked": 89
+   },
+   "C1_TLGHT": {
+    "primary": 1347,
+    "fixed": 12,
+    "baked": 689
+   },
+   "C1_TOP01": {
+    "primary": 2048
+   },
+   "C1_TOP02": {
+    "second": 1204,
+    "primary": 611,
+    "baked": 210,
+    "fixed": 23
+   },
+   "C1_TOP04": {
+    "primary": 2048
+   },
+   "C1_TOP05": {
+    "primary": 2048
+   },
+   "C1_WINSD1": {
+    "primary": 2048
+   },
+   "C1_WINSDE": {
+    "primary": 4095,
+    "fixed": 1
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   },
+   "ROADLIGHT": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 2,
+  "n64_car_index": 1,
+  "triangles": {
+   "FRAME1": 235,
+   "HOOD": 37
+  },
+  "texels": 160768,
+  "design": {
+   "C12A_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12A_BRAKE_2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12_BKTP1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12_BKTP1C": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12_SCOOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C12_SDE01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12_SDE02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C12_SDE03": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C12_SDE04": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C12_SDE05": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C12_SDE06": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C12_SDE07": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C12_SDE08": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C12_TLGHT1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12_TLGHT2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12_TLGHT3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12_TLGHT4": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12_TPHD1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C12_WIN1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C_12LOWB": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C_12LOWFNT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C_12LOWSIDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C_12LOWTOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C_12_TOPSCOOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C_12_TPSCOOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "ROADLIGHT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 22734,
+    "n64_median": 0.666,
+    "dc_median": 0.798,
+    "scale": 0.835
+   },
+   "primary/luminance": {
+    "texels": 163,
+    "n64_median": 0.664,
+    "dc_median": 0.425,
+    "scale": 0.835
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.708
+   },
+   "second/luminance": {
+    "texels": 10994,
+    "n64_median": 0.504,
+    "dc_median": 0.713,
+    "scale": 0.708
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.835
+   },
+   "third/luminance": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.835
+   }
+  },
+  "textures": {
+   "C12A_BRAKE": {
+    "fixed": 4096
+   },
+   "C12A_BRAKE_2": {
+    "fixed": 4096
+   },
+   "C12_BKTP1": {
+    "fixed": 4022,
+    "second": 2523,
+    "primary": 9839
+   },
+   "C12_BKTP1C": {
+    "primary": 2048
+   },
+   "C12_BOTM": {
+    "baked": 15128,
+    "fixed": 1256
+   },
+   "C12_SCOOP": {
+    "primary": 686,
+    "fixed": 18,
+    "second": 1344
+   },
+   "C12_SDE01": {
+    "primary": 1619,
+    "second": 429
+   },
+   "C12_SDE02": {
+    "primary": 403,
+    "second": 1634,
+    "fixed": 11
+   },
+   "C12_SDE03": {
+    "primary": 881,
+    "second": 353,
+    "baked": 172,
+    "fixed": 642
+   },
+   "C12_SDE04": {
+    "primary": 611,
+    "second": 714,
+    "fixed": 656,
+    "baked": 67
+   },
+   "C12_SDE05": {
+    "primary": 1164,
+    "fixed": 210,
+    "second": 674
+   },
+   "C12_SDE06": {
+    "primary": 702,
+    "fixed": 249,
+    "second": 1097
+   },
+   "C12_SDE07": {
+    "second": 875,
+    "primary": 1172,
+    "fixed": 1
+   },
+   "C12_SDE08": {
+    "primary": 355,
+    "second": 1668,
+    "fixed": 25
+   },
+   "C12_TLGHT1": {
+    "primary": 1596,
+    "fixed": 452
+   },
+   "C12_TLGHT2": {
+    "primary": 1729,
+    "fixed": 288,
+    "baked": 31
+   },
+   "C12_TLGHT3": {
+    "primary": 707,
+    "fixed": 29,
+    "second": 1312
+   },
+   "C12_TLGHT4": {
+    "primary": 779,
+    "fixed": 104,
+    "second": 1165
+   },
+   "C12_TPHD1": {
+    "second": 5433,
+    "primary": 9950,
+    "fixed": 911,
+    "baked": 90
+   },
+   "C12_WIN1": {
+    "primary": 3905,
+    "fixed": 2,
+    "baked": 12477
+   },
+   "C_12LOWB": {
+    "primary": 563,
+    "fixed": 461
+   },
+   "C_12LOWFNT": {
+    "primary": 454,
+    "fixed": 570
+   },
+   "C_12LOWSIDE": {
+    "primary": 546,
+    "fixed": 478
+   },
+   "C_12LOWTOP": {
+    "primary": 1022,
+    "fixed": 1026
+   },
+   "C_12_TOPSCOOP": {
+    "baked": 1864,
+    "fixed": 184
+   },
+   "C_12_TPSCOOP": {
+    "baked": 2048
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   },
+   "ROADLIGHT": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 3,
+  "n64_car_index": 2,
+  "triangles": {
+   "FRAME1": 207,
+   "HOOD": 20
+  },
+  "texels": 104448,
+  "design": {
+   "C3_BDYSCOOP01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_BKVENT01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_BRAKE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_ENGINE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_ENGINETOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_ENGINETOP01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_ENG_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_LID01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_LOWBACK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_LOWNOSE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_LOWNOSE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_LOWSIDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_LOWTOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_SDE01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_SDE02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_TAILCNR": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_TAILIGHT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_TPBDY1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_TPBDY2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_TPBDY3": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_WINDOW01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C3_WINDOW02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 5370,
+    "n64_median": 0.603,
+    "dc_median": 0.81,
+    "scale": 0.745
+   },
+   "primary/luminance": {
+    "texels": 159,
+    "n64_median": 0.34,
+    "dc_median": 0.533,
+    "scale": 0.745
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 1.135
+   },
+   "second/luminance": {
+    "texels": 583,
+    "n64_median": 0.434,
+    "dc_median": 0.382,
+    "scale": 1.135
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.745
+   },
+   "third/luminance": {
+    "texels": 36,
+    "n64_median": 0.621,
+    "dc_median": 0.543,
+    "scale": 0.745
+   }
+  },
+  "textures": {
+   "C3_BDYSCOOP01": {
+    "fixed": 1576,
+    "baked": 472
+   },
+   "C3_BKVENT01": {
+    "fixed": 2048
+   },
+   "C3_BRAKE": {
+    "fixed": 2048
+   },
+   "C3_BRAKE2": {
+    "fixed": 2048
+   },
+   "C3_ENGINE": {
+    "baked": 3269,
+    "fixed": 827
+   },
+   "C3_ENGINETOP": {
+    "fixed": 12870,
+    "baked": 3514
+   },
+   "C3_ENGINETOP01": {
+    "fixed": 2048
+   },
+   "C3_ENG_BOTM": {
+    "baked": 15783,
+    "fixed": 601
+   },
+   "C3_LID01": {
+    "fixed": 1628,
+    "baked": 420
+   },
+   "C3_LOWBACK": {
+    "fixed": 512
+   },
+   "C3_LOWNOSE": {
+    "primary": 702,
+    "fixed": 295,
+    "baked": 27
+   },
+   "C3_LOWNOSE2": {
+    "primary": 526,
+    "fixed": 498
+   },
+   "C3_LOWSIDE": {
+    "fixed": 841,
+    "primary": 183
+   },
+   "C3_LOWTOP": {
+    "primary": 96,
+    "fixed": 416
+   },
+   "C3_SDE01": {
+    "baked": 623,
+    "fixed": 828,
+    "third": 28,
+    "primary": 569
+   },
+   "C3_SDE02": {
+    "primary": 1326,
+    "fixed": 59,
+    "second": 663
+   },
+   "C3_TAILCNR": {
+    "primary": 1972,
+    "fixed": 76
+   },
+   "C3_TAILIGHT": {
+    "fixed": 2048
+   },
+   "C3_TPBDY1": {
+    "primary": 582,
+    "fixed": 831,
+    "baked": 635
+   },
+   "C3_TPBDY2": {
+    "primary": 1716,
+    "fixed": 332
+   },
+   "C3_TPBDY3": {
+    "primary": 757,
+    "second": 1291
+   },
+   "C3_WINDOW01": {
+    "baked": 2020,
+    "fixed": 28
+   },
+   "C3_WINDOW02": {
+    "baked": 1751,
+    "fixed": 297
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 4,
+  "n64_car_index": 3,
+  "triangles": {
+   "FRAME1": 181,
+   "HOOD": 29
+  },
+  "texels": 114432,
+  "design": {
+   "C4_BF1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_BF2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_BP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_BRAKE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_BW1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7"
+   ],
+   "C4_ENGINE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_EXHAUST": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_LOWBACK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_LOWSDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_LOWTOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_NOSE01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_NOSE02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_PANEL01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7"
+   ],
+   "C4_PANEL02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7"
+   ],
+   "C4_ROOF01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5"
+   ],
+   "C4_SIDE01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7"
+   ],
+   "C4_SIDE02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7"
+   ],
+   "C4_SIDE03": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_SIDE05": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_SIDE06": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7"
+   ],
+   "C4_SIDE07": [
+    "base",
+    "PJ2",
+    "PJ5"
+   ],
+   "C4_TAIL": [
+    "base",
+    "PJ6"
+   ],
+   "C4_VENT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7"
+   ],
+   "C4_WR1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_WS1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C4_WS2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "ROADLIGHT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 18492,
+    "n64_median": 0.35,
+    "dc_median": 0.738,
+    "scale": 0.475
+   },
+   "primary/luminance": {
+    "texels": 3036,
+    "n64_median": 0.25,
+    "dc_median": 0.515,
+    "scale": 0.475
+   },
+   "second/fit": {
+    "texels": 3,
+    "n64_median": 0.493,
+    "dc_median": 0.821,
+    "scale": 0.964
+   },
+   "second/luminance": {
+    "texels": 1861,
+    "n64_median": 0.686,
+    "dc_median": 0.712,
+    "scale": 0.964
+   },
+   "third/fit": {
+    "texels": 85,
+    "n64_median": 0.665,
+    "dc_median": 1.771,
+    "scale": 0.749
+   },
+   "third/luminance": {
+    "texels": 749,
+    "n64_median": 0.569,
+    "dc_median": 0.76,
+    "scale": 0.749
+   }
+  },
+  "textures": {
+   "C4_BF1": {
+    "primary": 1400,
+    "fixed": 55,
+    "second": 395,
+    "baked": 53,
+    "third": 145
+   },
+   "C4_BF2": {
+    "fixed": 1981,
+    "baked": 67
+   },
+   "C4_BOTM": {
+    "fixed": 15277,
+    "baked": 1107
+   },
+   "C4_BP": {
+    "primary": 2027,
+    "fixed": 21
+   },
+   "C4_BRAKE": {
+    "fixed": 1024
+   },
+   "C4_BRAKE2": {
+    "fixed": 1024
+   },
+   "C4_BW1": {
+    "primary": 1464,
+    "fixed": 584
+   },
+   "C4_ENGINE": {
+    "primary": 998,
+    "fixed": 911,
+    "baked": 139
+   },
+   "C4_EXHAUST": {
+    "baked": 1322,
+    "fixed": 726
+   },
+   "C4_LOWBACK": {
+    "primary": 41,
+    "fixed": 215
+   },
+   "C4_LOWSDE": {
+    "primary": 509,
+    "fixed": 515
+   },
+   "C4_LOWTOP": {
+    "primary": 374,
+    "fixed": 138
+   },
+   "C4_NOSE01": {
+    "primary": 1339,
+    "baked": 314,
+    "fixed": 98,
+    "third": 33,
+    "second": 264
+   },
+   "C4_NOSE02": {
+    "primary": 1537,
+    "fixed": 249,
+    "baked": 262
+   },
+   "C4_PANEL01": {
+    "primary": 2042,
+    "fixed": 6
+   },
+   "C4_PANEL02": {
+    "primary": 2044,
+    "fixed": 4
+   },
+   "C4_ROOF01": {
+    "primary": 2025,
+    "fixed": 23
+   },
+   "C4_SIDE01": {
+    "primary": 1511,
+    "fixed": 86,
+    "second": 451
+   },
+   "C4_SIDE02": {
+    "primary": 2048
+   },
+   "C4_SIDE03": {
+    "primary": 1491,
+    "second": 456,
+    "fixed": 10,
+    "baked": 91
+   },
+   "C4_SIDE05": {
+    "primary": 1546,
+    "third": 361,
+    "fixed": 28,
+    "second": 113,
+    "fixes": [
+     {
+      "fix": "n64 labels: the band and its lines around the side vent, as the N64 draws them",
+      "texels": 2048
+     }
+    ]
+   },
+   "C4_SIDE06": {
+    "primary": 1831,
+    "fixed": 74,
+    "third": 143,
+    "fixes": [
+     {
+      "fix": "n64 labels: the band's end behind the side vent",
+      "texels": 2048
+     }
+    ]
+   },
+   "C4_SIDE07": {
+    "primary": 2048
+   },
+   "C4_TAIL": {
+    "fixed": 68,
+    "primary": 1803,
+    "baked": 177,
+    "fixes": [
+     {
+      "fix": "n64 labels: the rear band and its lines run straight across the tail, around the light pods",
+      "texels": 1728
+     },
+     {
+      "fix": "unpainted: the round tail-light pods stand where the N64 has its red fins: drawn as the Dreamcast lights",
+      "texels": 124
+     },
+     {
+      "fix": "unpainted: the pods' highlights",
+      "texels": 6
+     }
+    ]
+   },
+   "C4_VENT": {
+    "primary": 2036,
+    "fixed": 12
+   },
+   "C4_WR1": {
+    "primary": 563,
+    "fixed": 1301,
+    "baked": 184
+   },
+   "C4_WS1": {
+    "primary": 1746,
+    "baked": 278,
+    "fixed": 24
+   },
+   "C4_WS2": {
+    "primary": 1252,
+    "fixed": 796
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   },
+   "ROADLIGHT": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 5,
+  "n64_car_index": 4,
+  "triangles": {
+   "FRAME1": 221,
+   "HOOD": 24
+  },
+  "texels": 116224,
+  "design": {
+   "BRAKE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_HOOD01": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_HOOD02": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_HOOD03": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_HOOD04": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_LOWBACK": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C5_LOWSIDE": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_LOWTOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_NOSE01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_SIDE01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_SIDE02": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C5_SIDE03": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_SIDE04": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C5_SIDE05": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C5_SIDE06": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C5_SIDE07": [
+    "base",
+    "PJ2",
+    "PJ4"
+   ],
+   "C5_SIDE08": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C5_SPS": [
+    "base",
+    "PJ1",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_TAILSPRT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_TE1": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C5_TE2": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C5_TE3": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C5_TE4": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C5_TOP01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_TOP02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_TOP03": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_TOP04": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_VENT01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "ROADLIGHT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 10693,
+    "n64_median": 0.5,
+    "dc_median": 0.882,
+    "scale": 0.567
+   },
+   "primary/luminance": {
+    "texels": 1192,
+    "n64_median": 0.11,
+    "dc_median": 0.878,
+    "scale": 0.567
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.737
+   },
+   "second/luminance": {
+    "texels": 17410,
+    "n64_median": 0.254,
+    "dc_median": 0.344,
+    "scale": 0.737
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.567
+   },
+   "third/luminance": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.567
+   }
+  },
+  "textures": {
+   "BRAKE2": {
+    "fixed": 4096
+   },
+   "C5_BOTM": {
+    "fixed": 14946,
+    "baked": 1438
+   },
+   "C5_HOOD01": {
+    "primary": 1443,
+    "fixed": 59,
+    "second": 485,
+    "baked": 61
+   },
+   "C5_HOOD02": {
+    "primary": 1824,
+    "fixed": 141,
+    "baked": 83
+   },
+   "C5_HOOD03": {
+    "primary": 2040,
+    "fixed": 8
+   },
+   "C5_HOOD04": {
+    "primary": 2048
+   },
+   "C5_LOWBACK": {
+    "primary": 453,
+    "fixed": 59
+   },
+   "C5_LOWSIDE": {
+    "primary": 727,
+    "fixed": 297
+   },
+   "C5_LOWTOP": {
+    "primary": 398,
+    "fixed": 114
+   },
+   "C5_NOSE01": {
+    "second": 1024
+   },
+   "C5_SIDE01": {
+    "primary": 2048
+   },
+   "C5_SIDE02": {
+    "primary": 643,
+    "fixed": 90,
+    "second": 1315
+   },
+   "C5_SIDE03": {
+    "primary": 1184,
+    "second": 864
+   },
+   "C5_SIDE04": {
+    "second": 2032,
+    "primary": 8,
+    "fixed": 8
+   },
+   "C5_SIDE05": {
+    "primary": 1026,
+    "second": 1022
+   },
+   "C5_SIDE06": {
+    "second": 1980,
+    "fixed": 7,
+    "primary": 61
+   },
+   "C5_SIDE07": {
+    "primary": 562,
+    "second": 1456,
+    "fixed": 30
+   },
+   "C5_SIDE08": {
+    "second": 2000,
+    "primary": 45,
+    "fixed": 3
+   },
+   "C5_SPS": {
+    "primary": 1024
+   },
+   "C5_TAILSPRT": {
+    "fixed": 1024
+   },
+   "C5_TE1": {
+    "second": 1620,
+    "fixed": 312,
+    "primary": 116
+   },
+   "C5_TE2": {
+    "second": 1935,
+    "fixed": 70,
+    "primary": 43
+   },
+   "C5_TE3": {
+    "second": 2009,
+    "fixed": 22,
+    "primary": 17
+   },
+   "C5_TE4": {
+    "second": 1186,
+    "primary": 217,
+    "fixed": 645
+   },
+   "C5_TOP01": {
+    "primary": 1301,
+    "second": 747
+   },
+   "C5_TOP02": {
+    "primary": 1994,
+    "fixed": 20,
+    "baked": 34
+   },
+   "C5_TOP03": {
+    "primary": 605,
+    "second": 1199,
+    "fixed": 244
+   },
+   "C5_TOP04": {
+    "primary": 1279,
+    "fixed": 7,
+    "second": 762
+   },
+   "C5_VENT01": {
+    "second": 512
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   },
+   "ROADLIGHT": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 6,
+  "n64_car_index": 5,
+  "triangles": {
+   "FRAME1": 191,
+   "HOOD": 173
+  },
+  "texels": 122880,
+  "design": {
+   "BRAKE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_TRIM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_2049": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_BACKWIN": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_BELT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_BLOTOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_BLOWER": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_FRONT01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_FRONT02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_FRONTW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_FTSPR": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_HEAD": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_HOOD01": [
+    "base",
+    "PJ2",
+    "PJ3"
+   ],
+   "C6_HOOD02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_HOODLTCH": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_HUB": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_LOWBACK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_LOWF": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_LOWSIDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_LOWTOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_ROOF": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_SIDE02": [
+    "base",
+    "PJ2",
+    "PJ3"
+   ],
+   "C6_SIDE03": [
+    "base",
+    "PJ2",
+    "PJ3"
+   ],
+   "C6_SIDE04": [
+    "base",
+    "PJ2",
+    "PJ3"
+   ],
+   "C6_SIDE05": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ8"
+   ],
+   "C6_SIDE06": [
+    "base",
+    "PJ2",
+    "PJ3"
+   ],
+   "C6_SIDE08": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_SPRCHG": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_TAIL01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_TAIL02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_TRUNK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "ROADLIGHT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 17218,
+    "n64_median": 0.465,
+    "dc_median": 0.926,
+    "scale": 0.502
+   },
+   "primary/luminance": {
+    "texels": 1127,
+    "n64_median": 0.152,
+    "dc_median": 0.378,
+    "scale": 0.502
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.502
+   },
+   "second/luminance": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.502
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.502
+   },
+   "third/luminance": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.502
+   }
+  },
+  "textures": {
+   "BRAKE2": {
+    "fixed": 4096
+   },
+   "C10_TRIM": {
+    "fixed": 1024
+   },
+   "C6_2049": {
+    "fixed": 170,
+    "baked": 342
+   },
+   "C6_BACKWIN": {
+    "primary": 1168,
+    "fixed": 22,
+    "baked": 858
+   },
+   "C6_BELT": {
+    "fixed": 931,
+    "baked": 93
+   },
+   "C6_BLOTOP": {
+    "baked": 1024
+   },
+   "C6_BLOWER": {
+    "fixed": 550,
+    "baked": 76,
+    "primary": 1422
+   },
+   "C6_BOTM": {
+    "fixed": 15161,
+    "baked": 1223
+   },
+   "C6_BRAKE": {
+    "fixed": 1024
+   },
+   "C6_FRONT01": {
+    "primary": 1006,
+    "fixed": 512,
+    "baked": 530
+   },
+   "C6_FRONT02": {
+    "primary": 712,
+    "fixed": 1310,
+    "baked": 26
+   },
+   "C6_FRONTW": {
+    "primary": 1028,
+    "baked": 1020
+   },
+   "C6_FTSPR": {
+    "fixed": 1893,
+    "baked": 2203
+   },
+   "C6_HEAD": {
+    "fixed": 2048
+   },
+   "C6_HOOD01": {
+    "primary": 1984,
+    "fixed": 64
+   },
+   "C6_HOOD02": {
+    "primary": 2048
+   },
+   "C6_HOODLTCH": {
+    "fixed": 1024
+   },
+   "C6_HUB": {
+    "baked": 572,
+    "fixed": 452
+   },
+   "C6_LOWBACK": {
+    "primary": 171,
+    "fixed": 85
+   },
+   "C6_LOWF": {
+    "primary": 114,
+    "fixed": 142
+   },
+   "C6_LOWSIDE": {
+    "primary": 672,
+    "fixed": 352
+   },
+   "C6_LOWTOP": {
+    "primary": 1811,
+    "fixed": 237
+   },
+   "C6_ROOF": {
+    "primary": 2048
+   },
+   "C6_SIDE02": {
+    "primary": 2034,
+    "fixed": 14
+   },
+   "C6_SIDE03": {
+    "primary": 1315,
+    "fixed": 733
+   },
+   "C6_SIDE04": {
+    "primary": 2042,
+    "fixed": 6
+   },
+   "C6_SIDE05": {
+    "primary": 1622,
+    "fixed": 4,
+    "baked": 422
+   },
+   "C6_SIDE06": {
+    "primary": 2048
+   },
+   "C6_SIDE08": {
+    "primary": 1986,
+    "fixed": 62
+   },
+   "C6_SPRCHG": {
+    "fixed": 882,
+    "baked": 1166
+   },
+   "C6_TAIL01": {
+    "primary": 793,
+    "fixed": 1230,
+    "baked": 25
+   },
+   "C6_TAIL02": {
+    "primary": 1708,
+    "fixed": 41,
+    "baked": 299
+   },
+   "C6_TRUNK": {
+    "primary": 2048
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   },
+   "ROADLIGHT": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 7,
+  "n64_car_index": 6,
+  "triangles": {
+   "FRAME1": 235,
+   "HOOD": 35
+  },
+  "texels": 92672,
+  "design": {
+   "C10_TRIM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_B1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_B2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_F": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_LIGHT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_LOWB": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_LOWF": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_LOWS": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_LOWT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_S1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_S2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_S3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_S4": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C7_S5": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C7_S6": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C7_S7": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C7_S8": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C7_T1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C7_T2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ6",
+    "PJ7"
+   ],
+   "C7_T3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_T4": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_T5": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_T6": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_T7": [
+    "base",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C7_T8": [
+    "base",
+    "PJ1",
+    "PJ6",
+    "PJ7"
+   ],
+   "C8_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 18013,
+    "n64_median": 0.402,
+    "dc_median": 0.828,
+    "scale": 0.486
+   },
+   "primary/luminance": {
+    "texels": 158,
+    "n64_median": 0.184,
+    "dc_median": 0.267,
+    "scale": 0.486
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.467
+   },
+   "second/luminance": {
+    "texels": 6781,
+    "n64_median": 0.309,
+    "dc_median": 0.661,
+    "scale": 0.467
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.486
+   },
+   "third/luminance": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.486
+   }
+  },
+  "textures": {
+   "C10_TRIM": {
+    "fixed": 1024
+   },
+   "C7_B1": {
+    "second": 1458,
+    "fixed": 497,
+    "primary": 28,
+    "baked": 65
+   },
+   "C7_B2": {
+    "second": 1855,
+    "fixed": 191,
+    "primary": 2
+   },
+   "C7_BRAKE": {
+    "fixed": 1024
+   },
+   "C7_F": {
+    "primary": 1867,
+    "fixed": 110,
+    "baked": 71
+   },
+   "C7_LIGHT": {
+    "fixed": 256
+   },
+   "C7_LOWB": {
+    "primary": 446,
+    "fixed": 66
+   },
+   "C7_LOWF": {
+    "primary": 222,
+    "fixed": 34
+   },
+   "C7_LOWS": {
+    "primary": 839,
+    "fixed": 185
+   },
+   "C7_LOWT": {
+    "primary": 387,
+    "fixed": 125
+   },
+   "C7_S1": {
+    "second": 2011,
+    "fixed": 37
+   },
+   "C7_S2": {
+    "primary": 14,
+    "second": 2034
+   },
+   "C7_S3": {
+    "primary": 2030,
+    "fixed": 18
+   },
+   "C7_S4": {
+    "second": 2026,
+    "primary": 22
+   },
+   "C7_S5": {
+    "primary": 2048
+   },
+   "C7_S6": {
+    "primary": 2044,
+    "fixed": 4
+   },
+   "C7_S7": {
+    "primary": 2048
+   },
+   "C7_S8": {
+    "primary": 2048
+   },
+   "C7_T1": {
+    "primary": 1792,
+    "fixed": 256
+   },
+   "C7_T2": {
+    "primary": 2048
+   },
+   "C7_T3": {
+    "primary": 160,
+    "fixed": 1888
+   },
+   "C7_T4": {
+    "primary": 2048
+   },
+   "C7_T5": {
+    "baked": 2048
+   },
+   "C7_T6": {
+    "primary": 930,
+    "baked": 1118
+   },
+   "C7_T7": {
+    "primary": 1816,
+    "fixed": 10,
+    "baked": 222
+   },
+   "C7_T8": {
+    "primary": 2046,
+    "fixed": 2
+   },
+   "C8_BOTM": {
+    "fixed": 15147,
+    "baked": 1237
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 8,
+  "n64_car_index": 7,
+  "triangles": {
+   "FRAME1": 185,
+   "HOOD": 26
+  },
+  "texels": 98304,
+  "design": {
+   "BRAKE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_TRIM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_B1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_B2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_B3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_B4": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_LOWB": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_LOWF": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ6",
+    "PJ7"
+   ],
+   "C8_LOWS": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_LOWT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ7"
+   ],
+   "C8_S1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_S2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_S3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_S4": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ7"
+   ],
+   "C8_S5": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ7"
+   ],
+   "C8_S6": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_S7": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_S8": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_T1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ7"
+   ],
+   "C8_T2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ6",
+    "PJ7"
+   ],
+   "C8_T3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_T4": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_T5": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_T6": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C8_W": [
+    "base",
+    "PJ1",
+    "PJ4",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 10258,
+    "n64_median": 0.512,
+    "dc_median": 0.815,
+    "scale": 0.628
+   },
+   "primary/luminance": {
+    "texels": 49,
+    "n64_median": 0.072,
+    "dc_median": 0.347,
+    "scale": 0.628
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.55
+   },
+   "second/luminance": {
+    "texels": 11177,
+    "n64_median": 0.381,
+    "dc_median": 0.692,
+    "scale": 0.55
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.651
+   },
+   "third/luminance": {
+    "texels": 2971,
+    "n64_median": 0.477,
+    "dc_median": 0.733,
+    "scale": 0.651
+   }
+  },
+  "textures": {
+   "BRAKE2": {
+    "fixed": 4096
+   },
+   "C10_TRIM": {
+    "fixed": 1024
+   },
+   "C8_B1": {
+    "second": 1562,
+    "fixed": 200,
+    "baked": 255,
+    "primary": 31
+   },
+   "C8_B2": {
+    "second": 1714,
+    "fixed": 51,
+    "primary": 177,
+    "baked": 106
+   },
+   "C8_B3": {
+    "second": 1750,
+    "fixed": 54,
+    "primary": 244
+   },
+   "C8_B4": {
+    "primary": 101,
+    "second": 1847,
+    "fixed": 24,
+    "baked": 76
+   },
+   "C8_BOTM": {
+    "fixed": 15306,
+    "baked": 1078
+   },
+   "C8_BRAKE": {
+    "fixed": 2048
+   },
+   "C8_LOWB": {
+    "primary": 502,
+    "fixed": 10
+   },
+   "C8_LOWF": {
+    "primary": 371,
+    "fixed": 141
+   },
+   "C8_LOWS": {
+    "primary": 637,
+    "fixed": 387
+   },
+   "C8_LOWT": {
+    "primary": 1380,
+    "fixed": 668
+   },
+   "C8_S1": {
+    "primary": 2048
+   },
+   "C8_S2": {
+    "primary": 1667,
+    "second": 325,
+    "fixed": 56
+   },
+   "C8_S3": {
+    "primary": 1436,
+    "baked": 150,
+    "third": 462
+   },
+   "C8_S4": {
+    "primary": 637,
+    "fixed": 71,
+    "third": 1340
+   },
+   "C8_S5": {
+    "third": 617,
+    "second": 756,
+    "primary": 675
+   },
+   "C8_S6": {
+    "second": 1698,
+    "primary": 151,
+    "third": 169,
+    "fixed": 30
+   },
+   "C8_S7": {
+    "second": 1489,
+    "primary": 411,
+    "third": 148
+   },
+   "C8_S8": {
+    "second": 1993,
+    "primary": 44,
+    "fixed": 11
+   },
+   "C8_T1": {
+    "primary": 559,
+    "baked": 1329,
+    "third": 160
+   },
+   "C8_T2": {
+    "primary": 1348,
+    "baked": 540,
+    "third": 160
+   },
+   "C8_T3": {
+    "primary": 860,
+    "baked": 1188
+   },
+   "C8_T4": {
+    "primary": 2048
+   },
+   "C8_T5": {
+    "primary": 1724,
+    "fixed": 148,
+    "baked": 176
+   },
+   "C8_T6": {
+    "second": 1207,
+    "primary": 332,
+    "fixed": 509
+   },
+   "C8_W": {
+    "primary": 1024
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 9,
+  "n64_car_index": 8,
+  "triangles": {
+   "FRAME1": 222,
+   "HOOD": 22
+  },
+  "texels": 97280,
+  "design": {
+   "BRAKE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C13_TRIM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_B1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_B2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_B3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_F1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_F2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_F3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_LOWB": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_LOWF": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_LOWS": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_LOWT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_ROOF": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ4",
+    "PJ5",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S10": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S11": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S4": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S5": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S6": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S7": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S8": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C9_S9": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 10730,
+    "n64_median": 0.684,
+    "dc_median": 0.994,
+    "scale": 0.688
+   },
+   "primary/luminance": {
+    "texels": 6082,
+    "n64_median": 0.059,
+    "dc_median": 0.641,
+    "scale": 0.688
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.688
+   },
+   "second/luminance": {
+    "texels": 5223,
+    "n64_median": 0.434,
+    "dc_median": 0.63,
+    "scale": 0.688
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.982
+   },
+   "third/luminance": {
+    "texels": 1542,
+    "n64_median": 0.621,
+    "dc_median": 0.633,
+    "scale": 0.982
+   }
+  },
+  "textures": {
+   "BRAKE2": {
+    "fixed": 4096
+   },
+   "C13_TRIM": {
+    "fixed": 1024
+   },
+   "C9_B1": {
+    "primary": 1816,
+    "fixed": 232
+   },
+   "C9_B2": {
+    "primary": 265,
+    "fixed": 87,
+    "third": 1696
+   },
+   "C9_B3": {
+    "second": 1702,
+    "fixed": 253,
+    "primary": 67,
+    "third": 26
+   },
+   "C9_BOTM": {
+    "fixed": 14280,
+    "baked": 2104
+   },
+   "C9_BRAKE": {
+    "fixed": 1024
+   },
+   "C9_F1": {
+    "primary": 1881,
+    "fixed": 167
+   },
+   "C9_F2": {
+    "primary": 2028,
+    "fixed": 20
+   },
+   "C9_F3": {
+    "second": 794,
+    "primary": 3189,
+    "fixed": 113
+   },
+   "C9_LOWB": {
+    "primary": 900,
+    "fixed": 124
+   },
+   "C9_LOWF": {
+    "primary": 490,
+    "fixed": 22
+   },
+   "C9_LOWS": {
+    "primary": 887,
+    "fixed": 137
+   },
+   "C9_LOWT": {
+    "primary": 417,
+    "fixed": 95
+   },
+   "C9_ROOF": {
+    "primary": 2048
+   },
+   "C9_S1": {
+    "primary": 1979,
+    "fixed": 69
+   },
+   "C9_S10": {
+    "primary": 2048
+   },
+   "C9_S11": {
+    "primary": 1747,
+    "second": 301
+   },
+   "C9_S2": {
+    "primary": 2048
+   },
+   "C9_S3": {
+    "second": 2038,
+    "fixed": 10
+   },
+   "C9_S4": {
+    "primary": 2048
+   },
+   "C9_S5": {
+    "primary": 2039,
+    "fixed": 9
+   },
+   "C9_S6": {
+    "second": 2048
+   },
+   "C9_S7": {
+    "primary": 2048
+   },
+   "C9_S8": {
+    "primary": 2040,
+    "fixed": 8
+   },
+   "C9_S9": {
+    "second": 2048
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 10,
+  "n64_car_index": 9,
+  "triangles": {
+   "FRAME1": 263,
+   "HOOD": 19
+  },
+  "texels": 303360,
+  "design": {
+   "BRAKE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_B1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ6",
+    "PJ7"
+   ],
+   "C10_B2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ6",
+    "PJ7"
+   ],
+   "C10_B3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ8"
+   ],
+   "C10_B4": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ8"
+   ],
+   "C10_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_BRAKELIGHT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_FRONT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_HOOD": [
+    "base",
+    "PJ1",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6"
+   ],
+   "C10_LOWB": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3"
+   ],
+   "C10_LOWF": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_LOWS": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3"
+   ],
+   "C10_LOWT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ8"
+   ],
+   "C10_LOWW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_SIDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4"
+   ],
+   "C10_T1": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_T2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_T3": [
+    "base",
+    "PJ1",
+    "PJ3",
+    "PJ6",
+    "PJ8"
+   ],
+   "C10_T4": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ6",
+    "PJ7"
+   ],
+   "C10_T5": [
+    "base",
+    "PJ1"
+   ],
+   "C10_T6": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_TRIM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_W": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C10_WIN": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ7"
+   ],
+   "C10_WING": [
+    "base",
+    "PJ1",
+    "PJ2"
+   ],
+   "C5_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 97030,
+    "n64_median": 0.559,
+    "dc_median": 0.975,
+    "scale": 0.573
+   },
+   "primary/luminance": {
+    "texels": 24006,
+    "n64_median": 0.496,
+    "dc_median": 0.874,
+    "scale": 0.573
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.373
+   },
+   "second/luminance": {
+    "texels": 552,
+    "n64_median": 0.309,
+    "dc_median": 0.828,
+    "scale": 0.373
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.71
+   },
+   "third/luminance": {
+    "texels": 24641,
+    "n64_median": 0.309,
+    "dc_median": 0.435,
+    "scale": 0.71
+   }
+  },
+  "textures": {
+   "BRAKE2": {
+    "fixed": 4096
+   },
+   "C10_B1": {
+    "third": 640,
+    "primary": 1408,
+    "fixes": [
+     {
+      "fix": "third: the rear face up to the top of the tail lights: third colour, one straight edge",
+      "texels": 1722
+     },
+     {
+      "fix": "primary: the rear face above the tail lights: body colour",
+      "texels": 314
+     }
+    ]
+   },
+   "C10_B2": {
+    "primary": 1840,
+    "fixed": 208,
+    "fixes": [
+     {
+      "fix": "third: the centre of the rear face up to the top of the tail lights: third colour",
+      "texels": 1026
+     },
+     {
+      "fix": "primary: the centre of the rear face above the tail lights: body colour",
+      "texels": 525
+     }
+    ]
+   },
+   "C10_B3": {
+    "third": 2042,
+    "fixed": 6,
+    "fixes": [
+     {
+      "fix": "unpainted: the exhaust tips: chrome, no paint",
+      "texels": 27
+     }
+    ]
+   },
+   "C10_B4": {
+    "third": 2048
+   },
+   "C10_BRAKE": {
+    "fixed": 1024
+   },
+   "C10_BRAKELIGHT": {
+    "third": 315,
+    "primary": 585,
+    "baked": 90,
+    "fixed": 34,
+    "fixes": [
+     {
+      "fix": "unpainted: the tail lights: no paint",
+      "texels": 1024
+     }
+    ]
+   },
+   "C10_FRONT": {
+    "primary": 155,
+    "third": 1030,
+    "fixed": 109,
+    "second": 754
+   },
+   "C10_HOOD": {
+    "primary": 16384
+   },
+   "C10_LOWB": {
+    "primary": 344,
+    "fixed": 168
+   },
+   "C10_LOWF": {
+    "primary": 375,
+    "fixed": 137
+   },
+   "C10_LOWS": {
+    "primary": 848,
+    "fixed": 176
+   },
+   "C10_LOWT": {
+    "primary": 827,
+    "fixed": 197
+   },
+   "C10_LOWW": {
+    "primary": 64,
+    "fixed": 192
+   },
+   "C10_SIDE": {
+    "third": 41396,
+    "primary": 24079,
+    "fixed": 32,
+    "baked": 29
+   },
+   "C10_T1": {
+    "primary": 51552,
+    "baked": 13984
+   },
+   "C10_T2": {
+    "primary": 7196,
+    "baked": 9188
+   },
+   "C10_T3": {
+    "primary": 16384
+   },
+   "C10_T4": {
+    "primary": 3894,
+    "baked": 12490
+   },
+   "C10_T5": {
+    "primary": 16384
+   },
+   "C10_T6": {
+    "primary": 2048
+   },
+   "C10_TRIM": {
+    "fixed": 1024
+   },
+   "C10_W": {
+    "primary": 1024
+   },
+   "C10_WIN": {
+    "primary": 256,
+    "baked": 768
+   },
+   "C10_WING": {
+    "primary": 16383,
+    "fixed": 1
+   },
+   "C5_BOTM": {
+    "fixed": 14711,
+    "baked": 1673
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 11,
+  "n64_car_index": 10,
+  "triangles": {
+   "FRAME1": 468,
+   "HOOD": 18
+  },
+  "texels": 271104,
+  "design": {
+   "BRAKE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C11_2049": [
+    "base",
+    "PJ5"
+   ],
+   "C11_AXLE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C11_BACK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ5"
+   ],
+   "C11_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C11_COVER": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C11_FRAME": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C11_FRONT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6"
+   ],
+   "C11_GRILL": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ8"
+   ],
+   "C11_HOOD": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6"
+   ],
+   "C11_LOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ5",
+    "PJ6"
+   ],
+   "C11_LOW2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ8"
+   ],
+   "C11_LOW3": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6"
+   ],
+   "C11_LOW4": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7"
+   ],
+   "C11_LOW5": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6"
+   ],
+   "C11_ROOF": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ8"
+   ],
+   "C11_SIDE01": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ5"
+   ],
+   "C11_SIDE02": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ4",
+    "PJ5"
+   ],
+   "C11_STEP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C11_TAIL": [
+    "base",
+    "PJ1",
+    "PJ4"
+   ],
+   "C11_TRIM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C6_BLOSDE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 66490,
+    "n64_median": 0.402,
+    "dc_median": 0.932,
+    "scale": 0.432
+   },
+   "primary/luminance": {
+    "texels": 9415,
+    "n64_median": 0.246,
+    "dc_median": 0.42,
+    "scale": 0.432
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.312
+   },
+   "second/luminance": {
+    "texels": 12861,
+    "n64_median": 0.24,
+    "dc_median": 0.77,
+    "scale": 0.312
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.432
+   },
+   "third/luminance": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.432
+   }
+  },
+  "textures": {
+   "BRAKE2": {
+    "fixed": 4096
+   },
+   "C11_2049": {
+    "baked": 3213,
+    "fixed": 883
+   },
+   "C11_AXLE": {
+    "baked": 1017,
+    "fixed": 7
+   },
+   "C11_BACK": {
+    "primary": 9270,
+    "baked": 7110,
+    "fixed": 4
+   },
+   "C11_BRAKE": {
+    "fixed": 2048
+   },
+   "C11_COVER": {
+    "baked": 16325,
+    "fixed": 59,
+    "fixes": [
+     {
+      "fix": "colour n64: the truck bed: the N64's black, with the Dreamcast liner's grain",
+      "texels": 16384
+     }
+    ]
+   },
+   "C11_FRAME": {
+    "baked": 3880,
+    "fixed": 12504
+   },
+   "C11_FRONT": {
+    "primary": 13405,
+    "fixed": 2979,
+    "fixes": [
+     {
+      "fix": "colour (None, 0, 0): the windshield: dark glass, no paint showing through",
+      "texels": 10135
+     }
+    ]
+   },
+   "C11_GRILL": {
+    "second": 7206,
+    "primary": 2032,
+    "baked": 6375,
+    "fixed": 771
+   },
+   "C11_HOOD": {
+    "primary": 16384
+   },
+   "C11_LOW": {
+    "primary": 1700,
+    "fixed": 2396
+   },
+   "C11_LOW2": {
+    "primary": 2902,
+    "fixed": 1194
+   },
+   "C11_LOW3": {
+    "primary": 698,
+    "fixed": 1350
+   },
+   "C11_LOW4": {
+    "primary": 265,
+    "fixed": 759
+   },
+   "C11_LOW5": {
+    "primary": 352,
+    "fixed": 160
+   },
+   "C11_ROOF": {
+    "primary": 16029,
+    "baked": 252,
+    "fixed": 103
+   },
+   "C11_SIDE01": {
+    "primary": 29918,
+    "second": 23583,
+    "fixed": 12035
+   },
+   "C11_SIDE02": {
+    "primary": 5163,
+    "second": 1642,
+    "fixed": 9532,
+    "baked": 47,
+    "fixes": [
+     {
+      "fix": "second: the rear bumper corners: the N64's second colour, like its lower body",
+      "texels": 1200
+     }
+    ]
+   },
+   "C11_STEP": {
+    "fixed": 1024
+   },
+   "C11_TAIL": {
+    "primary": 16276,
+    "baked": 56,
+    "fixed": 52
+   },
+   "C11_TRIM": {
+    "fixed": 256
+   },
+   "C6_BLOSDE": {
+    "baked": 1024
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 12,
+  "n64_car_index": 11,
+  "triangles": {
+   "FRAME1": 293,
+   "HOOD": 23
+  },
+  "texels": 388096,
+  "design": {
+   "BRAKE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12A_LOWB": [
+    "base",
+    "PJ4",
+    "PJ5",
+    "PJ8"
+   ],
+   "C12A_LOWF": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12A_LOWS": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12A_LOWT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12A_SIDE": [
+    "base",
+    "PJ5",
+    "PJ8"
+   ],
+   "C12A_TOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C12_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 27752,
+    "n64_median": 0.59,
+    "dc_median": 1.107,
+    "scale": 0.533
+   },
+   "primary/luminance": {
+    "texels": 15852,
+    "n64_median": 0.809,
+    "dc_median": 0.929,
+    "scale": 0.533
+   },
+   "second/fit": {
+    "texels": 7705,
+    "n64_median": 0.465,
+    "dc_median": 0.999,
+    "scale": 0.465
+   },
+   "second/luminance": {
+    "texels": 17514,
+    "n64_median": 0.371,
+    "dc_median": 0.36,
+    "scale": 0.465
+   },
+   "third/fit": {
+    "texels": 23554,
+    "n64_median": 0.621,
+    "dc_median": 1.023,
+    "scale": 0.607
+   },
+   "third/luminance": {
+    "texels": 38263,
+    "n64_median": 0.621,
+    "dc_median": 0.725,
+    "scale": 0.607
+   }
+  },
+  "textures": {
+   "BRAKE2": {
+    "fixed": 4096
+   },
+   "C12A_LOWB": {
+    "primary": 1796,
+    "fixed": 252
+   },
+   "C12A_LOWF": {
+    "primary": 737,
+    "fixed": 287
+   },
+   "C12A_LOWS": {
+    "fixed": 231,
+    "primary": 793
+   },
+   "C12A_LOWT": {
+    "primary": 784,
+    "fixed": 240
+   },
+   "C12A_SIDE": {
+    "primary": 223658,
+    "fixed": 12036,
+    "baked": 4172,
+    "second": 21526,
+    "third": 752,
+    "fixes": [
+     {
+      "fix": "n64 labels: the rear panel in the N64's bands: second-colour bumper, body-colour strip, third-colour boot face; the Dreamcast's dotted decal on the boot face stays in the boot's colour",
+      "texels": 65536
+     },
+     {
+      "fix": "unpainted: the number plate",
+      "texels": 3440
+     },
+     {
+      "fix": "unpainted: the plate lamps and the boot emblem: chrome",
+      "texels": 3144
+     },
+     {
+      "fix": "unpainted: the tail-light bar across the boot",
+      "texels": 1608
+     }
+    ]
+   },
+   "C12A_TOP": {
+    "third": 46972,
+    "fixed": 16356,
+    "primary": 609,
+    "second": 806,
+    "baked": 793
+   },
+   "C12_BRAKE": {
+    "fixed": 2048
+   },
+   "C5_BOTM": {
+    "fixed": 14220,
+    "baked": 2164
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   }
+  }
+ },
+ {
+  "car": 13,
+  "n64_car_index": 12,
+  "triangles": {
+   "FRAME1": 239,
+   "HOOD": 43
+  },
+  "texels": 405504,
+  "design": {
+   "BRAKE2": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C13_BACK": [
+    "base",
+    "PJ1",
+    "PJ6"
+   ],
+   "C13_BRAKE": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C13_LOW": [
+    "base",
+    "PJ1",
+    "PJ6"
+   ],
+   "C13_LOWF": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C13_LOWT": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C13_SIDE": [
+    "base",
+    "PJ1"
+   ],
+   "C13_TOP": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ6"
+   ],
+   "C13_TRIM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "C5_BOTM": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "HEADLIGHT_GLOW": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ],
+   "RIMHULK": [
+    "base",
+    "PJ1",
+    "PJ2",
+    "PJ3",
+    "PJ4",
+    "PJ5",
+    "PJ6",
+    "PJ7",
+    "PJ8"
+   ]
+  },
+  "main_design": [
+   "base",
+   "PJ1",
+   "PJ2",
+   "PJ3",
+   "PJ4",
+   "PJ5",
+   "PJ6",
+   "PJ7",
+   "PJ8"
+  ],
+  "calibration": {
+   "primary/fit": {
+    "texels": 40565,
+    "n64_median": 0.559,
+    "dc_median": 0.967,
+    "scale": 0.577
+   },
+   "primary/luminance": {
+    "texels": 119603,
+    "n64_median": 0.408,
+    "dc_median": 0.605,
+    "scale": 0.577
+   },
+   "second/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.577
+   },
+   "second/luminance": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.577
+   },
+   "third/fit": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.577
+   },
+   "third/luminance": {
+    "texels": 0,
+    "n64_median": null,
+    "dc_median": null,
+    "scale": 0.577
+   }
+  },
+  "textures": {
+   "BRAKE2": {
+    "fixed": 4096
+   },
+   "C13_BACK": {
+    "primary": 13805,
+    "fixed": 495,
+    "baked": 2084,
+    "fixes": [
+     {
+      "fix": "colour (None, 0, 0): the grille between the tail lights: neutral dark grey, as the N64's",
+      "texels": 2226
+     },
+     {
+      "fix": "unpainted: the outer tail light: amber, as the N64's",
+      "texels": 244
+     },
+     {
+      "fix": "colour (42, 66, 50): the inner tail light: the N64's bright red",
+      "texels": 270
+     },
+     {
+      "fix": "colour (None, 0, 0): the outlets under the bumper: neutral, not the default livery's blue",
+      "texels": 2364
+     }
+    ]
+   },
+   "C13_BRAKE": {
+    "fixed": 1024
+   },
+   "C13_LOW": {
+    "primary": 2046,
+    "fixed": 2050
+   },
+   "C13_LOWF": {
+    "primary": 934,
+    "fixed": 90
+   },
+   "C13_LOWT": {
+    "primary": 874,
+    "fixed": 150
+   },
+   "C13_SIDE": {
+    "primary": 197222,
+    "fixed": 64871,
+    "baked": 51,
+    "fixes": [
+     {
+      "fix": "colour (None, 0, 0): the side windows and windshield: dark grey glass",
+      "texels": 2011
+     }
+    ]
+   },
+   "C13_TOP": {
+    "primary": 51801,
+    "fixed": 13735,
+    "fixes": [
+     {
+      "fix": "colour (None, 0, 0): the engine-cover and rear windows: the N64's dark grey glass, not blue",
+      "texels": 10639
+     }
+    ]
+   },
+   "C13_TRIM": {
+    "fixed": 1024
+   },
+   "C5_BOTM": {
+    "fixed": 13987,
+    "baked": 2397
+   },
+   "HEADLIGHT_GLOW": {
+    "fixed": 16384
+   },
+   "RIMHULK": {
+    "fixed": 16384
+   }
+  }
+ }
+]
