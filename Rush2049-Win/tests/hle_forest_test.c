@@ -1,0 +1,119 @@
+/* Rush2049-Win/tests/hle_forest_test.c — tests of the volumetric forest's CPU code (src/hle_forest.c, no GL context): the generator
+ * and hash, the silhouettes and the revolved species meshes, against the numbers the Swift implementation (RHLEForest.swift) gives
+ * for the same inputs. The trees must stand in the same places with the same shapes on Metal and GL: the generator and hash
+ * exactly, the silhouettes and the meshes' vertex counts exactly, the meshes' checksums to float rounding.
+ *
+ * The expected numbers come from a small Swift program built with the Swift files of Rush2049-Mac/Sources/RenderHLE that does what
+ * main() does here (RHLEForestRandom(12345) ..., RHLETreeSilhouette and RHLETreeMeshBuilder.buildRevolved over the same images),
+ * at commit 77e4dedc9.
+ *
+ *   Rush2049-Win/tests/run.sh builds and runs it. */
+#include "hle_internal.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* the GL entry points and the renderer's other files (hle_forest.c's GL code is linked but not called) */
+#ifndef __EMSCRIPTEN__
+#define RUSH_GL_DEF(type, name) type rgl_##name;
+RUSH_GL_FUNCS(RUSH_GL_DEF)
+#undef RUSH_GL_DEF
+#endif
+const uint8_t *hle_frame_pixels(const HleFrame *f, int i, uint32_t *bytes) { (void)f; (void)i; *bytes = 0; return NULL; }
+unsigned char *hle_tex_image(HleTexCache *c, int i, const HleFrame *f, int *w, int *h) { (void)c; (void)i; (void)f; *w = *h = 0; return NULL; }
+GLuint hle_shaders_tree_program(int look) { (void)look; return 0; }
+GLuint hle_shaders_tree_shadow_program(void) { return 0; }
+
+static int failures;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
+
+static uint32_t bits(float x) { uint32_t b; memcpy(&b, &x, 4); return b; }
+
+/* a synthetic tree texture w x 2w (w a multiple of 32): a trunk, then a canopy narrowing upward, ragged rows, two stray branch tips
+ * in a trunk row; at 64 px a little extra raggedness (a replacement image's own detail) */
+static uint8_t *tree_image(int w)
+{
+    int h = w * 2, k = w / 32;
+    uint8_t *px = calloc((size_t)w * (size_t)h * 4, 1);
+    if (!px) return NULL;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int gy = y / k, gx = x / k, opaque;
+            if (gy < 10) opaque = (gx >= 14 && gx <= 17) || (gy == 6 && (gx == 3 || gx == 28));
+            else {
+                int half = (int)((float)(64 - gy) * 0.28f) + 1 + (gy % 5 == 0 ? 1 : 0) + (y % 3 == 0 && k > 1 ? 1 : 0);
+                opaque = abs(gx - 16) <= half;
+            }
+            if (opaque) px[((size_t)y * (size_t)w + (size_t)x) * 4 + 3] = 255;
+        }
+    return px;
+}
+
+/* the Swift's numbers for one image: the silhouette, vertex counts per level (every variant), the sum of every float and a
+ * position-weighted sum (index % 97 + 1), the canopy */
+typedef struct {
+    int width, shape;
+    float scale, trunkS, trunkRadius, canopyBottom, canopyTop, row20[2], row6[2];
+    int counts[3];
+    double sum, weighted;
+    float canopy[4];
+} Expected;
+
+static void check_species(const Expected *e)
+{
+    uint8_t *px = tree_image(e->width);
+    HleTreeSilhouette s;
+    CHECK(px && hle_tree_silhouette_from_rgba(&s, px, (size_t)e->width * (size_t)e->width * 8, e->width, e->width * 2, e->scale));
+    free(px);
+    int r6 = 6 * (int)e->scale;
+    printf("scale %g %s: trunk s %g radius %g canopy %g..%g row 20 %g..%g row %d %g..%g\n", e->scale, e->shape == HLE_TREE_PINE ? "pine" : "leafy", s.trunkS, s.trunkRadius, s.canopyBottom, s.canopyTop,
+           s.rowMin[20], s.rowMax[20], r6, s.rowMin[r6], s.rowMax[r6]);
+    CHECK(s.trunkS == e->trunkS && s.trunkRadius == e->trunkRadius && s.canopyBottom == e->canopyBottom && s.canopyTop == e->canopyTop);
+    CHECK(s.rowMin[20] == e->row20[0] && s.rowMax[20] == e->row20[1] && s.rowMin[r6] == e->row6[0] && s.rowMax[r6] == e->row6[1]);
+    HleTreeMeshes m;
+    CHECK(hle_tree_meshes_build(&m, e->shape, &s, 0x507FA5BC03278EA3ull));
+    double sum = 0, weighted = 0;
+    for (int i = 0; i < m.nfloats; i++) { sum += m.floats[i]; weighted += (double)m.floats[i] * (double)(i % 97 + 1); }
+    int countsOk = 1;
+    for (int v = 0; v < HLE_TREE_VARIANTS; v++)
+        for (int l = 0; l < HLE_TREE_LEVELS; l++) if (m.count[v][l] != e->counts[l]) countsOk = 0;
+    printf("  counts %d,%d,%d sum %.6f weighted %.6f canopy %g %g %g %g\n", m.count[0][0], m.count[0][1], m.count[0][2], sum, weighted,
+           m.canopy[0], m.canopy[1], m.canopy[2], m.canopy[3]);
+    CHECK(countsOk);
+    CHECK(fabs(sum - e->sum) <= 1e-5 * fabs(e->sum));
+    CHECK(fabs(weighted - e->weighted) <= 1e-5 * fabs(e->weighted));
+    for (int k = 0; k < 4; k++) CHECK(fabsf(m.canopy[k] - e->canopy[k]) <= 1e-4f * fmaxf(1, fabsf(e->canopy[k])));
+    free(m.floats);
+    hle_tree_silhouette_free(&s);
+}
+
+int main(void)
+{
+    /* the generator and hash: exactly the Swift's */
+    HleForestRandom r;
+    hle_forest_random_init(&r, 12345);
+    CHECK(hle_forest_random_next(&r) == 3778200017661327597ull);
+    CHECK(hle_forest_random_next(&r) == 2205171434679333405ull);
+    CHECK(hle_forest_random_next(&r) == 3248800117070709450ull);
+    CHECK(bits(hle_forest_random_unit(&r)) == 1057080038u);
+    CHECK(bits(hle_forest_random_range(&r, -3, 5)) == 3197862320u);
+    int64_t values[5] = { 1, -2, 3, INT64_MAX, (int64_t)0xDF104537324CEF21ull };
+    CHECK(hle_forest_hash(values, 5) == 10839578122979441910ull);
+
+    /* the game's own 32 x 64 texture as a pine and as a leafy tree (no core), and a replacement image twice its size */
+    static const Expected gamePine = { 32, HLE_TREE_PINE, 1, 16, 3.1f, 10, 56, { 2, 31 }, { 12.55f, 19.45f }, { 36864, 8760, 1800 },
+                                       16838727.361946, 825106095.987652, { 33, 23, 16, 56 } };
+    static const Expected gameLeafy = { 32, HLE_TREE_LEAFY, 1, 16, 3.1f, 10, 56, { 2, 31 }, { 12.55f, 19.45f }, { 29184, 6360, 1080 },
+                                        12997677.098415, 636980434.534405, { 33, 23, 16, 56 } };
+    static const Expected replacementPine = { 64, HLE_TREE_PINE, 2, 16, 2, 10, 60.5f, { 0, 32 }, { 12.55f, 19.45f }, { 39936, 9360, 1872 },
+                                              18797094.832900, 921117900.842197, { 35.25f, 25.25f, 16, 60.5f } };
+    check_species(&gamePine);
+    check_species(&gameLeafy);
+    check_species(&replacementPine);
+
+    if (failures) { fprintf(stderr, "hle_forest_test: %d failure(s)\n", failures); return 1; }
+    printf("hle_forest_test: ok\n");
+    return 0;
+}
