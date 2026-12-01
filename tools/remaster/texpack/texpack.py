@@ -516,7 +516,7 @@ def replacement_image(work, key, c, cache={}):
     if not n64_cut and src_has_alpha:
         # the N64 texture is opaque: so is its replacement (an arcade sign's see-through background stays the N64's solid one).
         # The colour a see-through texel stores is never shown on the disc and can be anything (CONS128_01's magenta), so those
-        # texels take the colour of the nearest texel that is shown, or the N64 texels where none is.
+        # texels take the N64's own texels there (SCOTLATTICE's dark holes, FENCEA's mesh background).
         img = opaque_over_hidden(img, n64)
     elif n64_cut and not src_has_alpha:
         # keep the N64 alpha, upsampled to the replacement's size: nearest for a cut-out (0 / 255), bilinear for translucency
@@ -535,16 +535,12 @@ SHOWN_ALPHA = 128
 
 def opaque_over_hidden(img, n64):
     """img made opaque for an opaque N64 key: the texels the source shows (alpha >= SHOWN_ALPHA) keep their colour, the
-    see-through ones take the nearest shown texel's colour (all see-through: the N64 texels, upsampled)."""
-    from scipy import ndimage
+    see-through ones take the N64 texels at that place (upsampled bilinearly to the replacement's size)."""
     hidden = img[..., 3] < SHOWN_ALPHA
     out = img.copy()
-    if hidden.all():
-        up = Image.fromarray(n64).resize((img.shape[1], img.shape[0]), Image.BILINEAR)
-        out[..., :3] = np.asarray(up)[..., :3]
-    elif hidden.any():
-        _, (iy, ix) = ndimage.distance_transform_edt(hidden, return_indices=True)
-        out[..., :3] = img[iy, ix, :3]
+    if hidden.any():
+        up = np.asarray(Image.fromarray(n64).resize((img.shape[1], img.shape[0]), Image.BILINEAR))
+        out[hidden, :3] = up[hidden, :3]
     out[..., 3] = 255
     return out
 

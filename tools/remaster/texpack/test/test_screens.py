@@ -77,14 +77,16 @@ class ScreensVenue(unittest.TestCase):
         self.assertTrue((out[..., :3] == (200, 100, 50)).all())
 
     def test_opaque_key_hides_see_through_colour(self):
-        # an opaque N64 key: the source's see-through texels take the nearest shown colour, never their stored one
-        n64 = np.full((2, 2, 4), 255, np.uint8)
+        # an opaque N64 key: the source's see-through texels take the N64's texels there, never their stored colour
+        n64 = np.zeros((2, 2, 4), np.uint8)
+        n64[...] = (40, 80, 120, 255)
         img = np.zeros((4, 4, 4), np.uint8)
         img[...] = (255, 0, 255, 0)              # magenta, hidden
         img[:, :2] = (10, 20, 30, 255)
         out = texpack.opaque_over_hidden(img, n64)
         self.assertTrue((out[..., 3] == 255).all())
-        self.assertTrue((out[..., :3] == (10, 20, 30)).all())
+        self.assertTrue((out[:, :2, :3] == (10, 20, 30)).all())
+        self.assertTrue((out[:, 2:, :3] == (40, 80, 120)).all())
         self.assertEqual(texpack.hidden_colour_texels(img, n64), 8)
 
     def test_opaque_key_all_see_through_takes_n64(self):

@@ -36,6 +36,7 @@
  "887E7478DD4A88E9": "geometry: BADWALL1, a different sign",
  "8A5C1C84588993DF": "geometry: FERRY_06, different windows",
  "8B1BDDADC35E5005": "screens: SELTITLELEFT, black where the N64 has the title bar edge",
+ "90DCA0B86589C888": "geometry: MTLPOLE (fixed decode), the pole's sides are black where the N64's are grey",
  "931FAFDE5320753A": "screens: a 16x2 olive sliver matched to a blurred SHEEN5 crop",
  "9626F2B407CF3239": "geometry: AL_TOPLGHTSD is see-through where the N64 is solid",
  "99EEB66E8D66892E": "geometry: BLUESTEEL_04, a riveted plate where the N64 is plain",
@@ -44,6 +45,7 @@
  "A6B1B60713DCC559": "geometry: PYRAMID1, the stripes run the other way",
  "A7464BEA52C47703": "track5: a see-through gradient (85x43) matched to a TM_BUILD2C corner; nothing of the picture is checkable",
  "AA98355C534F46D3": "geometry: RIPSTR2A, a different picture",
+ "AEC640E6E360C34E": "geometry: MTLPOLE (fixed decode), black with diagonal lines where the N64 has a diamond grid panel",
  "B0783C9A64A0F7D2": "geometry: MG_POSTER2, a different crop",
  "B375B37854482735": "geometry: AL_MOON repeats two moons where the N64 has one",
  "B3CD76F470927954": "geometry: GLASS02 is dark and opaque where the N64 is see-through",
@@ -74,6 +76,7 @@
  "EEBD568CD41FECBA": "screens: a 2x16 striped sliver matched to a TPIC6 crop, too little to check",
  "EEE03F90187798C3": "geometry: SLIMJIMDC, a dragon logo where the N64 has Slim Jim",
  "F0AF290978537D5F": "geometry: KA_MACHINE, a different panel",
+ "F6C1205EE6809D6A": "geometry: CONS128_01, green panels where the N64 building is grey (its hidden magenta no longer shows)",
  "FA8C33C5889A71A1": "screens: the arcade track-select gradient is not the N64 grey shape",
  "FFBA8C36E94AC517": "screens: a flat yellow corner matched to the title splash"
 }
