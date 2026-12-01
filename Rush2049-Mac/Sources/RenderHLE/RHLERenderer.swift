@@ -170,6 +170,7 @@ public final class RHLERenderer {
     private(set) lazy var forest: RHLEForest = {
         let f = RHLEForest(device: device)
         f.replacement = { [unowned self] key in self.textures.replacementFile(key) }
+        f.modelFolder = treeModelFolder
         return f
     }()
     /// The forest of the last encode (nil: none drawn), for the cost table.
@@ -221,7 +222,15 @@ public final class RHLERenderer {
         set { models.setPack(newValue); reloadBodySmoothing() }
     }
 
-    func reloadBodySmoothing() { bodySmoothing = RHLEBodySmoothing(resources: models.resources, pack: models.pack) }
+    func reloadBodySmoothing() {
+        bodySmoothing = RHLEBodySmoothing(resources: models.resources, pack: models.pack)
+        forest.modelFolder = treeModelFolder
+    }
+    /// The model trees' folder (RHLEForestModels): the pack's models/trees/ when it has trees.json, else the resources folder's.
+    var treeModelFolder: URL? {
+        [models.pack, models.resources].compactMap { $0?.appendingPathComponent("models/trees") }
+            .first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("trees.json").path) }
+    }
 
     public init?(device: MTLDevice? = nil, colorFormat: MTLPixelFormat = .rgba8Unorm, depthFormat: MTLPixelFormat = .depth32Float,
                  sampleCount: Int = 1, resources: URL? = nil, precompile: Bool = true) {

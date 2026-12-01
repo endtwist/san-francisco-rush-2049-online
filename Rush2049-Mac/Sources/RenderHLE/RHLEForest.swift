@@ -628,12 +628,17 @@ struct RHLEForestDrawPlan {
     var instances: Int
     /// A wall's layers behind its strip: their vertex records in the frame's layer buffers (first vertex, count).
     var layers: (first: Int, count: Int) = (0, 0)
+    /// Model trees (RHLEForestModels): their batches in the frame's model instance buffer; a wall with them draws its strip as
+    /// the understory at their feet.
+    var modelBatches: [RHLETreeModelBatch] = []
+    var understory = false
 }
 final class RHLEForestFrame {
     var plans: [Int: RHLEForestDrawPlan] = [:]
     /// Wall layers: RDLF vertex records, and the same with the positions 1/60 s earlier (the look's motion).
     var layerBuffer: MTLBuffer?, layerPreviousBuffer: MTLBuffer?
     var instanceBuffer: MTLBuffer?
+    var modelInstanceBuffer: MTLBuffer?
     var instanceCount = 0
     var cpuMs = 0.0
 }
@@ -643,7 +648,36 @@ final class RHLEForest {
     let device: MTLDevice
     private var species: [UInt64: RHLEForestSpecies] = [:]
     private var instanceRing: [MTLBuffer] = []
+    private var modelRing: [MTLBuffer] = []
+    private var modelRingIndex = 0
     private var ringIndex = 0
+    /// The model trees of the pack (RHLEForestModels), from `modelFolder` (its models/trees/); RUSH_TREE_MODELS=0: none.
+    private(set) var modelLibrary: RHLETreeModelLibrary?
+    var modelFolder: URL? {
+        didSet {
+            guard modelFolder != oldValue else { return }
+            let off = ProcessInfo.processInfo.environment["RUSH_TREE_MODELS"] == "0"
+            modelLibrary = off ? nil : modelFolder.flatMap { RHLETreeModelLibrary(folder: $0, device: device) }
+            cache = nil
+        }
+    }
+    /// Wall quads' sides away from the road (by quad seed), fixed when first seen; tree and strip palettes by texture key.
+    var wallSides: [UInt64: Float] = [:]
+    var palettes: [UInt64: RHLETreePalette?] = [:]
+    lazy var modelSampler: MTLSamplerState = {
+        let d = MTLSamplerDescriptor()
+        d.minFilter = .linear; d.magFilter = .linear; d.mipFilter = .linear
+        d.sAddressMode = .repeat; d.tAddressMode = .repeat
+        d.maxAnisotropy = 8
+        return device.makeSamplerState(descriptor: d)!
+    }()
+    lazy var whiteTexture: MTLTexture = {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        let t = device.makeTexture(descriptor: d)!
+        var white: UInt32 = 0xFFFF_FFFF
+        t.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &white, bytesPerRow: 4)
+        return t
+    }()
     /// Wall ends that were seen joined to another wall quad (model corner, object): they never taper.
     private var joinedEnds = Set<SIMD4<Int32>>()
     /// Forest strip textures' canopy bands (texel rows), by key.
@@ -667,6 +701,8 @@ final class RHLEForest {
         return rho * (2 / .pi) * asin(sin(atan2(p.z, p.x)))
     }
 
+    /// RUSH_TREE_DEBUG=1: each model tree's model, level, height and screen place (stderr).
+    static let debugModels = ProcessInfo.processInfo.environment["RUSH_TREE_DEBUG"] == "1"
     static let lodNear: Float = 0.11, lodFar: Float = 0.035, lodBand: Float = 1.3
 
     // MARK: species
@@ -803,6 +839,7 @@ final class RHLEForest {
         let t0 = CFAbsoluteTimeGetCurrent()
         let out = RHLEForestFrame()
         var instances: [RHLETreeInstance] = []
+        var modelInstances: [RHLETreeModelInstance] = []
         var layerRecords = Data(), layerPrevious = Data()
         let sun = simd_normalize(sunDirection)
         let tint = sunColor / max(sunColor.x, max(sunColor.y, sunColor.z))
@@ -870,6 +907,37 @@ final class RHLEForest {
                         var a = instance; a.axisX.w = fade; list.append((sp, variant, level, a))
                         if fade < 1 { var b = instance; b.axisX.w = fade + 2; list.append((sp, variant, level + 1, b)) }
                     }
+                    var modelList: [(RHLETreeModel, Int, RHLETreeModelInstance)] = []   // model, level, instance
+                    let yScale = simd_length(SIMD3(M.columns.0.y, M.columns.1.y, M.columns.2.y))
+                    func addModel(_ m: RHLETreeModel, _ t: RHLETreeModelInstance, height: Float) {
+                        // off screen (the game's view, a margin for the shadows and the widescreen placement): not drawn
+                        let mid = SIMD3(t.base.x, t.base.y, t.base.z) + SIMD3(t.axisY.x, t.axisY.y, t.axisY.z) * 0.5
+                        let c = M * SIMD4(mid, 1)
+                        let reach = height * 0.8 * yScale
+                        if c.w + reach < 0 || c.x - reach > c.w * 1.6 || c.x + reach < -c.w * 1.6 || c.y - reach > c.w * 1.3 || c.y + reach < -c.w * 1.3 { return }
+                        let size = lodSize(SIMD3(t.base.x, t.base.y, t.base.z), height: height)
+                        var level = 2
+                        if size > RHLEForest.modelNear { level = 0 } else if size > RHLEForest.modelFar { level = 1 }
+                        var fade: Float = 1
+                        if level < 2 {
+                            let x = log(size / (level == 0 ? RHLEForest.modelNear : RHLEForest.modelFar)) / log(RHLEForest.lodBand)
+                            if x < 1 { fade = max(0, x) }
+                        }
+                        if RHLEForest.debugModels {
+                            let top = M * SIMD4(SIMD3(t.base.x, t.base.y, t.base.z) + SIMD3(t.axisY.x, t.axisY.y, t.axisY.z), 1)
+                            let foot = M * SIMD4(SIMD3(t.base.x, t.base.y, t.base.z), 1)
+                            FileHandle.standardError.write(Data(String(format: "[trees] %@ key %016llX level %d height %.0f foot %.2f,%.2f top %.2f,%.2f target %.2f %.2f %.2f\n",
+                                m.id, f.textures[ti].key, level, height, foot.x / foot.w, foot.y / foot.w, top.x / top.w, top.y / top.w,
+                                t.foliage.x, t.foliage.y, t.foliage.z).utf8))
+                        }
+                        var a = t; a.axisX.w = fade; modelList.append((m, level, a))
+                        if fade < 1 { var b = t; b.axisX.w = fade + 2; modelList.append((m, level + 1, b)) }
+                    }
+                    let modelIds: [String] = {
+                        guard let lib = modelLibrary else { return [] }
+                        if case .wall = kind { return lib.walls[f.textures[ti].key] ?? [] }
+                        return lib.trees[f.textures[ti].key] ?? []
+                    }()
                     switch kind {
                     case .tree(let shape):
                         guard let sp = treeSpecies(f.textures[ti].key, shape: shape, frame: f, texture: ti) else { continue }
@@ -950,6 +1018,23 @@ final class RHLEForest {
                                 }
                                 return SIMD4(pack(card.corners[0] ?? mean), pack(card.corners[1] ?? mean), pack(card.corners[2] ?? mean), pack(card.corners[3] ?? mean))
                             }
+                            if let lib = modelLibrary, !modelIds.isEmpty,
+                               let pal = palette(f.textures[ti].key, frame: f, texture: ti, band: nil) {
+                                // a model tree at the cards' trunk: the art's canopy height, its canopy width, a seeded model and turn
+                                let foot = group.map { cards[$0].base }.reduce(SIMD3<Float>(), +) / Float(group.count)
+                                let m = lib.model(modelIds[Int(rng.next() % UInt64(modelIds.count))])
+                                if let m = m {
+                                    let height = simd_length(c.tt) * sil.canopyTop * rng.range(0.94, 1.06)
+                                    let gameWidth = 2 * sil.maxRadius * simd_length(c.ts)
+                                    let width = min(shape == .pine ? 1.35 : 1.8, max(0.75, gameWidth / max(1e-3, 2 * m.crownRadius * height)))
+                                    // upright in the world (the game's trees are; a card's t can lean with its texel map)
+                                    let up = abs(c.tt.y) > 0.5 * simd_length(c.tt) ? SIMD3<Float>(0, c.tt.y < 0 ? -1 : 1, 0) : c.tt
+                                    addModel(m, RHLEForest.modelInstance(m, base: foot, up: up, height: height, width: width,
+                                                                         angle: rng.range(0, 2 * .pi), seed: rng.unit(), palette: pal,
+                                                                         bottom: c.bottom, top: c.top), height: height)
+                                    continue
+                                }
+                            }
                             var inst = RHLETreeInstance()
                             inst.base = SIMD4(c.base, rng.unit())
                             inst.axisX = SIMD4(across, 0)
@@ -969,6 +1054,18 @@ final class RHLEForest {
                         let quads = RHLEForest.wallQuads(tris, texel: texel)
                         let band = wallBand(f.textures[ti].key, frame: f, texture: ti)
                         let first = layerRecords.count / RHLEFrame.vertexStride
+                        if let lib = modelLibrary, !modelIds.isEmpty,
+                           let pal = palette(f.textures[ti].key, frame: f, texture: ti, band: band) {
+                            for q in quads {
+                                wallTrees(q, all: quads, ids: modelIds, farIds: lib.wallsFar[f.textures[ti].key] ?? [], library: lib, palette: pal, inverse: inverse, entry: entry, eye: cam.eye) { m, t, h in
+                                    addModel(m, t, height: h)
+                                }
+                            }
+                            var plan = RHLEForestDrawPlan(uniforms: u, batches: [], wall: true, instances: 0)
+                            plan.uniforms.strip = SIMD4(band * 0.4, band * 0.12, 0.45, 0)
+                            plan.understory = true
+                            out.plans[i] = plan
+                        } else {
                         for q in quads {
                             wallLayers(q, all: quads, clip: M, previousClip: P ?? M, shift: shift, textureWidth: texW, band: band, inverse: inverse,
                                        entry: entry, textureKey: f.textures[ti].key, eye: cam.eye, sun: sun, into: &layerRecords, previous: &layerPrevious)
@@ -976,6 +1073,7 @@ final class RHLEForest {
                         var plan = RHLEForestDrawPlan(uniforms: u, batches: [], wall: true, instances: 0)
                         plan.layers = (first, layerRecords.count / RHLEFrame.vertexStride - first)
                         out.plans[i] = plan
+                        }
                     }
                     // batches: by variant and level
                     list.sort { ($0.1, $0.2) < ($1.1, $1.2) }
@@ -989,7 +1087,18 @@ final class RHLEForest {
                         instances.append(inst)
                     }
                     out.plans[i]?.batches = batches
-                    out.plans[i]?.instances = list.count
+                    modelList.sort { ($0.0.id, $0.1) < ($1.0.id, $1.1) }
+                    var modelBatches: [RHLETreeModelBatch] = []
+                    for (m, level, inst) in modelList {
+                        if let last = modelBatches.last, last.model === m, last.level == level {
+                            modelBatches[modelBatches.count - 1].instanceCount += 1
+                        } else {
+                            modelBatches.append(RHLETreeModelBatch(model: m, level: level, firstInstance: modelInstances.count, instanceCount: 1))
+                        }
+                        modelInstances.append(inst)
+                    }
+                    out.plans[i]?.modelBatches = modelBatches
+                    out.plans[i]?.instances = list.count + modelList.count
                 }
             }
         }
@@ -1006,10 +1115,20 @@ final class RHLEForest {
             out.layerBuffer = device.makeBuffer(bytes: [UInt8](layerRecords), length: layerRecords.count, options: .storageModeShared)
             out.layerPreviousBuffer = device.makeBuffer(bytes: [UInt8](layerPrevious), length: layerPrevious.count, options: .storageModeShared)
         }
-        out.instanceCount = instances.count
+        if !modelInstances.isEmpty {
+            let n = modelInstances.count * MemoryLayout<RHLETreeModelInstance>.stride
+            if modelRing.count < 8 { modelRing.append(device.makeBuffer(length: max(n, 65536), options: .storageModeShared)!) }
+            modelRingIndex = (modelRingIndex + 1) % 8
+            let r = modelRingIndex % modelRing.count
+            if modelRing[r].length < n { modelRing[r] = device.makeBuffer(length: n * 3 / 2, options: .storageModeShared)! }
+            modelInstances.withUnsafeBytes { modelRing[r].contents().copyMemory(from: $0.baseAddress!, byteCount: n) }
+            out.modelInstanceBuffer = modelRing[r]
+        }
+        out.instanceCount = instances.count + modelInstances.count
         out.cpuMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
-        lastCost = (out.cpuMs, instances.count, out.plans.values.reduce(0) { total, plan in
-            total + plan.batches.reduce(0) { $0 + $1.species.ranges[$1.variant][$1.level].count / 3 * $1.instanceCount } + plan.layers.count / 3 })
+        lastCost = (out.cpuMs, out.instanceCount, out.plans.values.reduce(0) { total, plan in
+            total + plan.batches.reduce(0) { $0 + $1.species.ranges[$1.variant][$1.level].count / 3 * $1.instanceCount } + plan.layers.count / 3
+                + plan.modelBatches.reduce(0) { $0 + ($1.level >= 2 ? 2 : $1.model.triangles[$1.level]) * $1.instanceCount } })
         cache = (f, key, out)
         return out
     }
@@ -1243,7 +1362,8 @@ final class RHLEForest {
 
 extension RHLEForest {
     /// The forest's pipelines (fragment, vertex function): trees, and a wall's understory strip.
-    static let pipelineFunctions = [("rhle_fs_tree", "rhle_vs_tree"), ("rhle_fs_wall_understory", "rhle_vs")]
+    static let pipelineFunctions = [("rhle_fs_tree", "rhle_vs_tree"), ("rhle_fs_wall_understory", "rhle_vs"),
+                                    ("rhle_fs_tree_model", "rhle_vs_tree_model"), ("rhle_fs_tree_impostor", "rhle_vs_tree_impostor")]
 }
 
 extension RHLERenderer {
@@ -1282,11 +1402,12 @@ extension RHLERenderer {
             enc.setVertexBuffer(ring[ringIndex], offset: 0, index: 0)   // the draw-list vertices again
         }
         if pass == .lookShadow {
-            guard let ps = forestShadowPipeline() else { return }
-            enc.setRenderPipelineState(ps)
             enc.setDepthStencilState(depthState(compare: true, update: true))
             enc.setDepthBias(1, slopeScale: 1.5, clamp: 0)
             enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: width, height: height))
+            drawTreeModels(plan, forest: ff, state: s, enc: enc)
+            guard !plan.batches.isEmpty, let ps = forestShadowPipeline() else { return }
+            enc.setRenderPipelineState(ps)
             enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
             drawTrees()
             return
@@ -1294,6 +1415,21 @@ extension RHLERenderer {
         guard setState(s, d: d, enc: enc, width: width, height: height, sx: sx, sy: sy, squeeze: squeeze, glb: false, scissorX: scissorX) else { return }
         enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
         enc.setFragmentBytes(&u, length: MemoryLayout<RHLEForestU>.stride, index: 1)
+        drawTreeModels(plan, forest: ff, state: s, enc: enc)
+        if plan.understory {
+            // the strip cut down to the dark understory at the model trees' feet (drawn before it: the trees first, so the strip's
+            // own state is set last for nothing else)
+            guard let ps = pipeline(fragment: "rhle_fs_wall_understory", blend: .opaque, glb: false, alphaToCoverage: s.alphaToCoverage,
+                                    writesDepth: s.writesDepth, lookTargets: s.lookTargets, vertex: "rhle_vs") else { return }
+            enc.setRenderPipelineState(ps)
+            enc.setFragmentBytes(&s.u, length: MemoryLayout<RHLEDrawU>.stride, index: 0)
+            enc.setFragmentBytes(&u, length: MemoryLayout<RHLEForestU>.stride, index: 1)
+            var xform = SIMD4<Float>(u.xform.x, u.xform.y, 0, 0)
+            enc.setVertexBytes(&xform, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+            enc.drawPrimitives(type: .triangle, vertexStart: d.first, vertexCount: d.n)
+            stats.triangles += d.n / 3
+            return
+        }
         if plan.wall {
             // the strip as the game draws it, then its layers behind it with the same state
             var xform = SIMD4<Float>(u.xform.x, u.xform.y, 0, 0)

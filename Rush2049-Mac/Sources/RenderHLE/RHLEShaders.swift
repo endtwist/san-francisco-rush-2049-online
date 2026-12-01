@@ -16,7 +16,7 @@
 // app target.
 
 enum RHLEShaders {
-    static var librarySource: String { prelude + vertex + uber + RHLELook.shaderSource + RHLEForest.shaderSource + RHLECombinersGen.source }
+    static var librarySource: String { prelude + vertex + uber + RHLELook.shaderSource + RHLEForest.shaderSource + RHLEForest.modelShaderSource + RHLECombinersGen.source }
 
     static let prelude = """
     #include <metal_stdlib>
