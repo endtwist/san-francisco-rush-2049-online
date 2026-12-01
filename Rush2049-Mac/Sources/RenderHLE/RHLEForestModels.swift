@@ -262,7 +262,7 @@ extension RHLEForest {
     /// earlier. Everything comes from the quad's model position (the same trees every frame and on every machine).
     func wallTrees(_ q: WallQuad, all: [WallQuad], ids: [String], farIds: [String], library: RHLETreeModelLibrary, palette: RHLETreePalette,
                    inverse: simd_float4x4, entry: Int64, eye: SIMD3<Float>,
-                   add: (RHLETreeModel, RHLETreeModelInstance, Float) -> Void) {
+                   add: (RHLETreeModel, RHLETreeModelInstance, Float, Int) -> Void) {
         let a = q.bottom[0].world, b = q.bottom[1].world
         let along = b - a
         let length = simd_length(SIMD2(along.x, along.z))
@@ -326,7 +326,7 @@ extension RHLEForest {
                     let shade = powf(0.9, Float(row))
                     let tint = SIMD4<Float>(shade, shade, shade, 1)
                     add(m, RHLEForest.modelInstance(m, base: foot, up: up, height: h, width: width, angle: angle, seed: seed, palette: palette,
-                                                    bottom: bottom * tint, top: top * tint), h)
+                                                    bottom: bottom * tint, top: top * tint), h, row)
                 }
                 x += step * rng.range(0.7, 1.3)
             }

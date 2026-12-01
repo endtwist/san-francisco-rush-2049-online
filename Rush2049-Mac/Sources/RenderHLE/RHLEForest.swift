@@ -760,7 +760,8 @@ final class RHLEForest {
                     }
                     var modelList: [(RHLETreeModel, Int, RHLETreeModelInstance)] = []   // model, level, instance
                     let yScale = simd_length(SIMD3(M.columns.0.y, M.columns.1.y, M.columns.2.y))
-                    func addModel(_ m: RHLETreeModel, _ t: RHLETreeModelInstance, height: Float) {
+                    // `finest`: the finest level the tree may take (a wall's back rows: never LOD0, they stand behind others)
+                    func addModel(_ m: RHLETreeModel, _ t: RHLETreeModelInstance, height: Float, finest: Int = 0) {
                         // off screen (the game's view, a margin for the shadows and the widescreen placement): not drawn
                         let mid = SIMD3(t.base.x, t.base.y, t.base.z) + SIMD3(t.axisY.x, t.axisY.y, t.axisY.z) * 0.5
                         let c = M * SIMD4(mid, 1)
@@ -769,6 +770,7 @@ final class RHLEForest {
                         let size = lodSize(SIMD3(t.base.x, t.base.y, t.base.z), height: height)
                         var level = 2
                         if size > RHLEForest.modelNear { level = 0 } else if size > RHLEForest.modelFar { level = 1 }
+                        level = max(level, finest)
                         var fade: Float = 1
                         if level < 2 {
                             let x = log(size / (level == 0 ? RHLEForest.modelNear : RHLEForest.modelFar)) / log(RHLEForest.lodBand)
@@ -942,8 +944,8 @@ final class RHLEForest {
                                         f.textures[ti].key, i, quads.count, pts.map { String(format: "%.2f,%.2f", $0.x / $0.w, $0.y / $0.w) }.joined(separator: " "),
                                         q.tBottom[0], q.tTop[0], q.tBottom[1], q.tTop[1], band, f.textures[ti].h).utf8))
                                 }
-                                wallTrees(q, all: wallColumns, ids: modelIds, farIds: lib.wallsFar[f.textures[ti].key] ?? [], library: lib, palette: pal, inverse: inverse, entry: entry, eye: cam.eye) { m, t, h in
-                                    addModel(m, t, height: h)
+                                wallTrees(q, all: wallColumns, ids: modelIds, farIds: lib.wallsFar[f.textures[ti].key] ?? [], library: lib, palette: pal, inverse: inverse, entry: entry, eye: cam.eye) { m, t, h, row in
+                                    addModel(m, t, height: h, finest: row >= 2 ? 1 : 0)
                                 }
                             }
                             var plan = RHLEForestDrawPlan(uniforms: u, batches: [], wall: true, instances: 0)
