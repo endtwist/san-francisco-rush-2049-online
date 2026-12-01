@@ -59,6 +59,14 @@
   ],
   "rewrites": [
     {
+      "source": "/admin",
+      "destination": "/api/admin-page"
+    },
+    {
+      "source": "/api/admin/:action",
+      "destination": "/api/admin?_action=:action"
+    },
+    {
       "source": "/i/:code",
       "destination": "/api/invite?code=:code"
     },

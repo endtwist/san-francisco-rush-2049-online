@@ -2,3 +2,5 @@ node_modules/
 dist/
 .vercel/
 package-lock.json
+# the staged site (scripts/stage_public.sh): build output
+public/

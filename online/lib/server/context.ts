@@ -27,7 +27,16 @@ export interface ServerConfig {
   maxConcurrentReplays: number;
   /** Rate limits: [max requests, window seconds]. */
   limits: Record<
-    'ip' | 'session' | 'mutate' | 'create' | 'signal' | 'turn' | 'submit' | 'revalidate' | 'invite',
+    | 'ip'
+    | 'session'
+    | 'mutate'
+    | 'create'
+    | 'signal'
+    | 'turn'
+    | 'submit'
+    | 'revalidate'
+    | 'invite'
+    | 'adminAuth',
     [number, number]
   >;
 }
@@ -59,6 +68,8 @@ export const DEFAULT_SERVER_CONFIG: ServerConfig = {
     revalidate: [12, 60],
     // invite link redemptions per IP, failed ones included
     invite: [10, 300],
+    // failed admin token checks per IP (admin.ts): past this, the IP's admin calls get 429 without a check
+    adminAuth: [10, 900],
   },
 };
 

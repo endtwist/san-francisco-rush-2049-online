@@ -224,7 +224,7 @@ Revoking or expiring an invite ends every session made under it: each instance r
 You make, list and revoke invites with `scripts/invites.mjs`, run from `online/` after `npm install`. It talks to the
 deployment's Redis with the same environment variables as the functions (`KV_REST_API_URL` / `KV_REST_API_TOKEN`, or the
 `UPSTASH_REDIS_REST_*` pair). It reads them from the shell, or from the file `vercel env pull` writes (`.env.local` in `online/`),
-or from `--env-file <path>`. There is no admin web page or admin API.
+or from `--env-file <path>`.
 
 ```sh
 cd online
@@ -234,6 +234,33 @@ node scripts/invites.mjs create --label "BLAKE" --max-uses 2 --expires 14d --hos
 node scripts/invites.mjs list       # id, status (active, revoked, expired, used up), uses/max, created, expires, label
 node scripts/invites.mjs revoke i2b3c4d5e6f7
 ```
+
+**Remote admin.** When the Redis variables are Vercel "sensitive" env vars, `vercel env pull` writes them blank and the script
+above can't reach Redis. Then use the deployment's admin API (`lib/server/admin.ts`) instead: set `ADMIN_TOKEN` on the project
+(32 random bytes, base64url: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`) and redeploy.
+
+```sh
+export ADMIN_TOKEN=...                       # or --token <token>; or ADMIN_TOKEN in --env-file / .env.local
+node scripts/invites.mjs create --label "ALEX" --max-uses 2 --expires 14d --remote https://<deployment>
+node scripts/invites.mjs list --remote https://<deployment>
+node scripts/invites.mjs revoke i2b3c4d5e6f7 --remote https://<deployment>
+```
+
+`INVITE_REMOTE=https://<deployment>` can stand in for `--remote`. The same operations are on a page at `https://<deployment>/admin`:
+paste the token (it is kept in that tab's sessionStorage only), then create an invite (label, max uses, expiry) and copy its
+link, list the invites, and revoke one. The page itself holds no secrets.
+
+| method | path                | body                          | answer                                                                       |
+| ------ | ------------------- | ----------------------------- | ---------------------------------------------------------------------------- |
+| GET    | `/api/admin/list`   | –                             | `{invites}`: each record with `uses` and `status`, never a code              |
+| POST   | `/api/admin/create` | `{label, maxUses?, expires?}` | 201 `{id, code, link, invite}`; `expires`: `14d`, `48h`, `90m`, a date or ms |
+| POST   | `/api/admin/revoke` | `{id}`                        | `{invite}`; 404 `invite_not_found`                                           |
+| GET    | `/admin`            | –                             | the admin page                                                               |
+
+Every call needs `Authorization: Bearer <ADMIN_TOKEN>`, compared by SHA-256 in constant time. With `ADMIN_TOKEN` unset, all of
+these paths answer 404. Failed auth is rate limited per IP (10 in 15 minutes; past that, 429 without a check). The answers are
+`no-store`, carry no CORS headers, and no token or code is logged. The link's origin is `INVITE_BASE_URL` if set, else the host
+the request came to. `vercel.json` rewrites `/api/admin/:action` to `api/admin.ts` and `/admin` to `api/admin-page.ts`.
 
 `create` prints the link once; send it to the tester. `--expires` takes `14d`, `48h`, `90m` or a date. `INVITE_BASE_URL` can
 stand in for `--host`. Locally, `npm run dev` makes one invite at start and prints its link (`ONLINE_DEV_INVITE=<code>` chooses the

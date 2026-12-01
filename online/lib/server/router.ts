@@ -4,6 +4,7 @@
  * either form, so routing does not depend on how the platform passes the path.
  */
 import { PROTOCOL_VERSION } from '../protocol/types.js';
+import { handleAdmin, isAdminPath } from './admin.js';
 import { defaultContext, type Ctx } from './context.js';
 import {
   HttpError,
@@ -91,6 +92,8 @@ function segments(url: URL): string[] {
 const room = (r: Parameters<typeof memberView>[0]) => ({ room: memberView(r) });
 
 export async function handle(req: Request, ctx: Ctx = defaultContext()): Promise<Response> {
+  // the admin (admin.ts) answers on its own: no CORS headers, ever
+  if (isAdminPath(new URL(req.url))) return handleAdmin(req, ctx);
   const cors = corsHeaders(ctx, req);
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   let res: Response;
