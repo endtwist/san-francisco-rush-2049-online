@@ -203,8 +203,8 @@ struct RHLETreePalette {
     var foliage: SIMD3<Float>, bark: SIMD3<Float>
 
     /// From an image whose rows run from the ground up: bark is the opaque texels below the first row at least 40% as wide as the
-    /// widest, foliage those from it up. A wall strip (`band`: its first row with sky): foliage from 55% of the band up, and its
-    /// "bark" the foliage's brightness.
+    /// widest, foliage those from it up, bark brown at those texels' brightness. A wall strip (`band`: its first row with sky):
+    /// foliage from 55% of the band up, and its bark at the foliage's brightness.
     init(rgba: [UInt8], width w: Int, height h: Int, band: Float? = nil) {
         var counts = [Int](repeating: 0, count: h)
         for y in 0..<h { for x in 0..<w where rgba[(y * w + x) * 4 + 3] >= 128 { counts[y] += 1 } }
@@ -220,7 +220,10 @@ struct RHLETreePalette {
             }
         }
         foliage = nf > 0 ? f / nf : SIMD3(0.3, 0.45, 0.2)
-        bark = nb > 0 && band == nil ? b / nb : SIMD3(0.36, 0.28, 0.2) * (simd_dot(foliage, SIMD3(0.3, 0.59, 0.11)) / 0.29)
+        // bark: always brown, at the brightness of the art's trunk texels (low leaves in the art's trunk rows made it green)
+        let brown = SIMD3<Float>(0.36, 0.28, 0.2)
+        let barkLuma = nb > 0 && band == nil ? RHLETreePalette.luma(b / nb) : RHLETreePalette.luma(foliage)
+        bark = brown * (barkLuma / RHLETreePalette.luma(brown))
     }
 
     static func luma(_ c: SIMD3<Float>) -> Float { simd_dot(c, SIMD3(0.3, 0.59, 0.11)) }
