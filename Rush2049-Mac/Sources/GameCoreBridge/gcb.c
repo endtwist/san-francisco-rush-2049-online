@@ -387,7 +387,7 @@ static volatile int g_exit_game_opt, g_exit_game_req;
  * of it is saved on the Controller Pak. The code is shared with the headless runner
  * (tools/playable/run --unlock-all): gcb_unlock_all.h. Boot path only. */
 #include "gcb_unlock_all.h"
-void gcb_set_unlock_all_option(int on) { gcb_ua_on = on != 0; }
+void gcb_set_unlock_all_option(int on) { gcb_ua_on = on != 0; gcb_ua_cheats = on != 0; }
 void gcb_unlock_all_counts(long *applied, long *recomputes)
 {
     if (applied) *applied = gcb_ua_applied;
@@ -547,6 +547,7 @@ void gcb_boot_info(GcbBootInfo *o)
  *   [battle: D-right = 2 players] A -> players screen, A (battle: A on pad 2 too) -> SELECT MODE D-down x {race 0, battle 3, stunt 4,
  *   obstacle 5} A -> SELECT TRACK D-right x (venue - the mode's first venue) A -> car select D-right x the car's position in the screen's
  *   own car order (fresh profile 2 3 0 1 4 5; with ALL CARS 2 3 0 1 7 4 5 6 8 9 10 11 12) A (battle: pad 2 first).
+ *   With the "Unlock all" option (gcb_set_unlock_all_option) nothing is locked: no CHEATS step, and the ALL CARS order.
  * After the last press the host pads take over: the race that the load starts is played on the boot path. */
 enum { QS_RACE = 0, QS_STUNT = 1, QS_BATTLE = 2, QS_OBSTACLE = 3 };
 typedef struct { int path, venue, car, players; } QuickStart;
@@ -592,8 +593,10 @@ static void sa_build(void)
     static const int cm[13] = { 2, 3, 0, 1, 4, 5, -1, -1, -1, -1, -1, -1, -1 };          /* fresh profile */
     static const int cma[13] = { 2, 3, 0, 1, 5, 6, 7, 4, 8, 9, 10, 11, 12 };             /* with ALL CARS */
     int path = g_qs.path, v = g_qs.venue;
-    int locked_v = v == 4 || v == 5 || (v >= 10 && v <= 13) || (v >= 15 && v <= 18);
-    int locked_c = g_qs.car >= 6;
+    /* with the "Unlock all" option every venue and car is open from power-on (gcb_unlock_all.h): no CHEATS screen, the ALL CARS order */
+    int locked_v = !gcb_ua_on && (v == 4 || v == 5 || (v >= 10 && v <= 13) || (v >= 15 && v <= 18));
+    int locked_c = !gcb_ua_on && g_qs.car >= 6;
+    int all_cars = gcb_ua_on || locked_c;
     g_sa_np = 0;
     u32 f = 300;
     sa_add(&f, 0x1000, 6, 60, 0); sa_add(&f, 0x1000, 6, 60, 0);   /* START x2 -> main menu (~362) */
@@ -629,7 +632,7 @@ static void sa_build(void)
     sa_add(&f, 0x8000, 6, 100, 0);                             /* A -> car select */
     for (int k = (two ? 1 : 0); k >= 0; k--) {
         int c = g_qs.car < 0 ? 2 : g_qs.car > 12 ? 12 : g_qs.car;
-        int mv = locked_c ? cma[c] : cm[c];
+        int mv = all_cars ? cma[c] : cm[c];
         if (mv < 0) mv = 0;
         for (int i = 0; i < mv; i++) sa_add(&f, 0x0100, 6, 40, k);
     }

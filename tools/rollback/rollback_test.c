@@ -21,6 +21,8 @@
  *   --local-seats    instead of one remote seat per peer run: for each listed seat, a peer that has every other seat remote and late
  *   --view       the renderer feed and the mixer run as in the app (frames recorded, audio mixed) in the reference and in "now" fields
  *   --hash-out   writes "field hash" per reference field
+ *   --unlock-all the apps' "Unlock all" option (gcb_set_unlock_all_option: every venue and car open, the CHEATS menu revealed): the quick
+ *                start then takes no CHEATS step
  *   --view-seat  the seat this machine watches (gcb_set_view_seat): two runs on different seats must hash alike (run them without ASLR)
  *   --view-detail  the high-quality view detail (gcb_set_view_detail: longer LOD switch and draw distances in the view passes): with --view,
  *                a run with it must hash as a run without it
@@ -98,6 +100,7 @@ typedef struct Options {
     int circuit_race;                             /* --circuit-race R: a circuit series' race (the direct start) */
     int venue_given;                              /* --venue was given (else --mode picks its first venue) */
     int scramble_handles;                         /* --scramble-handles random | unvoiced (sound_handles_scramble) */
+    int unlock_all;                               /* --unlock-all: the apps' "Unlock all" option (gcb_set_unlock_all_option), on by default in the online version's apps */
     int trace_seat;                               /* --trace-seat S: the seat's car every 60 reference fields (TRACE lines) */
     int direct;                                   /* --direct: the direct start (game/race/match_start.h) instead of the menu presses */
     int mode;                                     /* --mode race|circuit|battle|stunt|obstacle (default: from the venue) */
@@ -377,6 +380,7 @@ static int parse(int argc, char **argv, Options *o)
         if (!strcmp(a, "--view-margin")) { o->view_margin = 1; continue; }
         if (!strcmp(a, "--diagnose")) { o->diagnose = 1; continue; }
         if (!strcmp(a, "--direct")) { o->direct = 1; continue; }
+        if (!strcmp(a, "--unlock-all")) { o->unlock_all = 1; continue; }
         if (!v) return -1;
         if (!strcmp(a, "--venue")) { o->venue = atoi(v); o->venue_given = 1; }
         else if (!strcmp(a, "--car")) o->car = atoi(v);
@@ -552,6 +556,7 @@ int main(int argc, char **argv)
     }
     gcb_set_view_seat(o->view_seat);
     gcb_set_view_detail(o->view_detail);
+    gcb_set_unlock_all_option(o->unlock_all);
     gcb_hle_set_view_margin(o->view_margin ? 1.15f : 1.0f);
     machine_snapshot_ring_ops(&T->ring, RING);
     GcbSnapshotOps ops = { T->ring.user, timed_save, timed_restore, ops_hash };

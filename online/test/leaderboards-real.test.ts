@@ -182,5 +182,66 @@ describe.skipIf(!modulePath)(
       const fwd = await handle(new Request('http://test/api/leaderboards/race-time.t2.forward'), ctx);
       expect(((await fwd.json()) as { total: number }).total).toBe(0);
     }, 600_000);
+
+    it('verifies runs with what a fresh save has locked: TRACK 6 in PANTHER, STUNT 4 in VENOM', async () => {
+      // every track, arena and car is open in the online version ("Unlock all", references/unlocks-and-cheats.md); a run starts the race
+      // directly, so the boards take them as they take the others
+      const verifier = new WasmRunVerifier(modulePath!, resources);
+      const ctx = makeContext({ env: {}, store: new MemoryStore(), verifier });
+      let ip = 0;
+      const post = async (setup: RunSetup, pads: number[], claim: Record<string, number>) => {
+        const res = await handle(
+          new Request('http://test/api/leaderboards/submit', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-forwarded-for': `10.7.0.${++ip}`,
+              cookie: await inviteCookie(ctx),
+            },
+            body: JSON.stringify({
+              secret: 'real-module-test-secret-unlocked-0123456789',
+              name: 'UNLOCKED',
+              buildId: await verifier.buildId(),
+              setup,
+              ticks: pads.length,
+              log: await encodeInputLog(pads),
+              claim,
+            }),
+          }),
+          ctx,
+        );
+        return { status: res.status, body: (await res.json()) as Record<string, any> };
+      };
+      const race: RunSetup = { mode: 'race', track: 5, direction: 'forward', car: 12, paint: 1, seed: 6006 };
+      const r = await playRun(race);
+      expect(r.result.timeMs).toBeGreaterThan(0);
+      const raced = await post(race, r.pads, { timeMs: r.result.timeMs, bestLapMs: r.result.bestLapMs });
+      expect(raced.status).toBe(201);
+      expect(raced.body.boards.map((b: any) => b.board)).toEqual([
+        'race-time.t6.forward',
+        'race-lap.t6.forward',
+      ]);
+      console.log(
+        `[leaderboards] track 6, car 12: ${r.pads.length} ticks, ${r.result.timeMs} ms, verified in ${raced.body.replayMs} ms`,
+      );
+      const stunt: RunSetup = {
+        mode: 'stunt',
+        track: 3,
+        direction: 'forward',
+        car: 9,
+        paint: -1,
+        seed: 4004,
+      };
+      const s = await playRun(stunt);
+      expect(s.result.overTick).toBe(s.pads.length - 1);
+      const scored = await post(stunt, s.pads, { stuntScore: s.result.stuntScore });
+      expect(scored.status).toBe(201);
+      expect(scored.body.boards).toEqual([
+        expect.objectContaining({ board: 'stunt.a4', value: s.result.stuntScore }),
+      ]);
+      console.log(
+        `[leaderboards] stunt 4, car 9: ${s.pads.length} ticks, score ${s.result.stuntScore}, verified in ${scored.body.replayMs} ms`,
+      );
+    }, 600_000);
   },
 );

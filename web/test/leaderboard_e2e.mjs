@@ -1,6 +1,6 @@
 // web/test/leaderboard_e2e.mjs -- the leaderboards end to end, on this machine: two headless Chromium pages of the web build
 // (?RUSH_LEADERBOARD=<lobby>), each its own browser context (its own storage, so its own player secret):
-//   1. page A races TRACK 1 forward (the drone pilot's steering, gas held) and submits; the lobby replays the run and posts it;
+//   1. page A races TRACK 1 (--track) forward (the drone pilot's steering, gas held) and submits; the lobby replays the run and posts it;
 //      the board shows A's entry (frame: board.png);
 //   2. page B cannot take A's name (name_taken), then races A's ghost: the entry's input log replayed by a hidden second instance
 //      in lockstep with B's own run, A's car drawn into B's view (frames at --shots ticks). B's run is submitted and verified too,
@@ -12,7 +12,7 @@
 //   (cd online && RUSH_MATCH_MODULE=../web/build/rush2049_match.mjs RUSH_RESOURCES=../Rush2049-Mac/Resources \
 //      ONLINE_ALLOWED_ORIGINS=http://localhost:8149 ONLINE_DEV_INVITE=<code> PORT=8887 npm run dev) &
 //   node web/test/leaderboard_e2e.mjs --url http://localhost:8149/ --lobby http://localhost:8887 --invite <code> --out /tmp/lb-e2e
-//        [--gl metal]
+//        [--gl metal] [--track T --car C]
 //
 // The boards' writes need an invite (online/lib/server/invites.ts): every page opens the lobby's /i/<code> link first
 // (web/test/invite_link.mjs).
@@ -87,11 +87,13 @@ const savePng = (name, bytes) => fs.writeFileSync(path.join(out, name), Buffer.f
 const report = { webUrl, lobbyUrl, gl: args.gl || 'swiftshader', ok: false };
 let failed = [];
 try {
-  const setup = { mode: 'race', track: 0, direction: 'forward', car: 2, paint: -1, seed: 0x2049 };
+  // --track T --car C: page A's run on that track (0-5) in that car (0-12); a fresh save has TRACK 5 / 6 and cars 6-12 locked, the
+  // online version has them open ("Unlock all")
+  const setup = { mode: 'race', track: Number(args.track ?? 0), direction: 'forward', car: Number(args.car ?? 2), paint: -1, seed: 0x2049 };
   // ---- 1. page A races and posts
   const a = await openPage('A', 'ALPHA', { RUSH_LB_TICKS_PER_FRAME: String(fast) });
   report.buildId = await a.page.evaluate(() => window.rushLeaderboard.buildId);
-  say(`page A up (build ${report.buildId}); racing TRACK 1 forward at ${fast} ticks a frame`);
+  say(`page A up (build ${report.buildId}); racing TRACK ${setup.track + 1} forward in car ${setup.car} at ${fast} ticks a frame`);
   await a.page.evaluate((s) => { void window.rushLeaderboard.startRun(s); }, setup);
   await sleep(1000);
   await waitIdle(a, 'run');

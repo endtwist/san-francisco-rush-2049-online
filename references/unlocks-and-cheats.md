@@ -317,9 +317,11 @@ game draws `Built 07-17-00 02:26:18`.
 
 ## Addition of the apps: "unlock all"
 
-This is not part of the original game. The Mac and Windows apps of this project have an opt-in option,
-`RUSH_UNLOCK_ALL=1` (on the Mac also the user default `UnlockAll`), that unlocks everything for the
-current session without touching the save.
+This is not part of the original game. The apps of this project have an option, `RUSH_UNLOCK_ALL`, that
+unlocks everything for the current session without touching the save. In this (online) version it is on by
+default in the web app and the Mac app, and opt-in on Windows (`RUSH_UNLOCK_ALL=1`). Off switches:
+`RUSH_UNLOCK_ALL=0`; on the Mac also the user default `UnlockAll` = NO; on the web `?RUSH_UNLOCK_ALL=0`
+(the page writes `/unlock/off`) or a build made with `WEB_UNLOCK_ALL=0 web/build.sh`.
 
 It uses the game's own mechanism, the same one the developer-name backdoor uses: it sets ALL CARS
 (s16 0x801164C0), ALL TRACKS (0x801164C2) and ALL PARTS (0x801164C4) to 1. It does not set the CHEATS
@@ -332,8 +334,22 @@ menu byte 0x801164A1 or 0x801148E4, so ghost saving behaves as normal.
 - Result: every track, arena, stunt arena and OBSTACLE, all 13 cars, all 4 circuits, every car part
   except the two BATTLE transmissions. The CONGRATULATIONS screen does not appear for these, because
   the arrays are already full before the race.
+- The apps' option also reveals the CHEATS menu (main-menu row 6, s8 0x801164A1) and every item of the
+  CHEATS screen (s8 0x8011648C + i), as their button codes would. Every cheat stays off until it is switched
+  on there. The headless runner's `--unlock-all` does not reveal them, so its scripted sessions see the main
+  menu they always saw.
+- The developer quick start (`RUSH_VENUE`) takes no CHEATS step with the option on, and walks the car
+  list in its ALL CARS order.
 - Nothing reaches the Controller Pak: the switches and arrays are not part of the profile. Turning the
   option off brings back the real progress. Each car's stored set-up keeps the parts chosen, as with
   the original CHEATS screen.
+- Online: a match (and a leaderboard run) starts the race directly (`gcb_match_config_from_online`), with
+  any of the 13 cars and any track, circuit, battle arena or stunt arena the room names; its Wasm instance
+  never sets the option, so no unlock state differs between peers. The option opens the choices on the
+  page: the ONLINE screens' CHANGE CAR runs the game's own car select, which lists all 13 cars with it on.
+- Not unlocks, so unchanged: mirror and backward (track options, always offered), the paint jobs (each
+  car's paints are always offered; in BATTLE the cars wear team colours unless the BATTLE PAINT SHOP cheat
+  is on, which the revealed CHEATS menu now offers), and the BATTLE transmissions (the game forces them
+  off even with ALL PARTS).
 
 The code is `Rush2049-Mac/Sources/GameCoreBridge/gcb_unlock_all.h`, shared by both apps.
