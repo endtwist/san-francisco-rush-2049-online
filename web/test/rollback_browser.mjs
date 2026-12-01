@@ -12,7 +12,7 @@
 // Passes when "rollback" draws the same pixels after every tick as "control" (hash of the drawn framebuffer), pulls the same audio
 // stream (hash of every sample the page pulled from the mixer) and has the same state hashes, and when no draw of any run changed the
 // state hash (a page draws at its own times: a draw that wrote a hashed byte splits peers). "host-kept" is reported, not required to
-// differ. --hq 1: high quality on (the look, its wider clip, the view detail), --window-size WxH: the drawing size. Writes
+// differ (its hash covers the host's statics, so its draws do change it). --hq 1: high quality on (the look, its wider clip, the view detail), --window-size WxH: the drawing size. Writes
 // <out>/report.json and the last frame of each run.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -75,7 +75,7 @@ const report = {
 };
 const c = report.rollbackVsControl;
 report.ok = !c.error && c.frames === ticks && c.pixelDiffs === 0 && c.stateDiffs === 0 && c.audioSame && rollback.rollbacks > 0 &&
-  control.drawWrites === 0 && rollback.drawWrites === 0 && hostKept.drawWrites === 0;
+  control.drawWrites === 0 && rollback.drawWrites === 0;   // host-kept hashes the host's statics too, which every draw writes
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report, null, 2));
 console.log(report.ok ? 'PASS: rollbacks leave the drawing and the sound as they are' : 'FAIL');
