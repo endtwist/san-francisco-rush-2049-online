@@ -53,6 +53,9 @@ const stallMs = Number(args['stall-ms'] || 3000);
 // and agree again; its re-sync time is reported, and the desync notices of that one seat are expected
 const desyncPage = args['desync-page'] !== undefined ? Number(args['desync-page']) : -1;
 const desyncAt = Number(args['desync-at'] || 9000);
+// --viewports 720x560,1280x600: each page's window size, in page order (the last one for the pages after it); default 720x560 for all.
+// With high quality the drawing follows the window's shape (web/shell/shell.js sizeCanvas): peers then draw at different aspects.
+const viewports = (args.viewports || '720x560').split(',').map((v) => v.split('x').map(Number)).map(([width, height]) => ({ width, height }));
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
@@ -87,7 +90,7 @@ if (inviteCode) {
 
 const pages = [];
 for (let i = 0; i < N; i++) {
-  const ctx = await browser.newContext({ viewport: { width: 720, height: 560 } });
+  const ctx = await browser.newContext({ viewport: viewports[Math.min(i, viewports.length - 1)] });
   const page = await ctx.newPage();
   const log = [];
   page.on('console', (m) => {
