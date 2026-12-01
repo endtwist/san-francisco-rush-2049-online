@@ -277,16 +277,24 @@ extension RHLEForest {
             wallSides[quadSeed] = side
             behind *= side
         }
+        // an end another column (of any wall draw) continues from: within a few units across the ground (stacked or stepped
+        // strips meet at different heights)
         func joined(_ p: SIMD3<Float>) -> Bool {
-            all.contains { o in
-                (o.bottom[0].world != a || o.bottom[1].world != b) && (simd_distance(o.bottom[0].world, p) < 2 || simd_distance(o.bottom[1].world, p) < 2)
-            }
+            func near(_ o: SIMD3<Float>) -> Bool { simd_distance(SIMD2(o.x, o.z), SIMD2(p.x, p.z)) < 4 }
+            return all.contains { o in (o.bottom[0].world != a || o.bottom[1].world != b) && (near(o.bottom[0].world) || near(o.bottom[1].world)) }
         }
         let openA = !joined(a), openB = !joined(b)
         let up = simd_normalize((q.top[0].world - a + q.top[1].world - b) / 2)
         let near = ids.compactMap { library.model($0) }
         let far = farIds.compactMap { library.model($0) }
         guard !near.isEmpty else { return }
+        var placed = 0, outside = 0, tapered = 0
+        defer {
+            if RHLEForest.debugModels {
+                FileHandle.standardError.write(Data(String(format: "[trees] wall quad length %.0f height %.0f open %d%d placed %d outside %d tapered %d\n",
+                    length, height, openA ? 1 : 0, openB ? 1 : 0, placed, outside, tapered).utf8))
+            }
+        }
         for row in 0..<4 {
             let models = row >= 2 && !far.isEmpty ? far : near
             var rng = RHLEForestRandom(quadSeed &+ UInt64(row) &* 0x9E37)
@@ -303,11 +311,14 @@ extension RHLEForest {
                 // the far rows' ready-made trees are slim: wider, so their crowns meet
                 let angle = rng.range(0, 2 * .pi), width = rng.range(0.9, 1.12) * (row >= 2 && !far.isEmpty ? 1.4 : 1), seed = rng.unit()
                 let lateral = rng.range(-0.08, 0.08) * height
-                // at an open end the crown stays inside the strip: past its end the strip no longer hides the trunk and the
-                // leaves would float against the sky
-                let crown = m.crownRadius * h * width
+                // at an open end the crown stays mostly inside the strip: past its end the strip no longer hides the trunk
+                // and the leaves would float against the sky (a 40% overhang is the crown's thin edge; a tall, narrow strip
+                // piece still gets its trees, or its understory shows bare)
+                let crown = m.crownRadius * h * width * 0.6
                 let inside = (!openA || x >= crown) && (!openB || x <= length - crown)
+                if !inside { outside += 1 } else if !(row == 0 || taper > 0.3) { tapered += 1 }
                 if inside && (row == 0 || taper > 0.3) {
+                    placed += 1
                     let u = x / length
                     let foot = a + along * u + behind * (depth + lateral) - up * (0.04 * h)
                     let bottom = q.bottom[0].rgba + (q.bottom[1].rgba - q.bottom[0].rgba) * u

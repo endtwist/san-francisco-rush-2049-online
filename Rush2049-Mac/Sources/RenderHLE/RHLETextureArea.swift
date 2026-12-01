@@ -9,6 +9,9 @@
 //   # frames <n> cells_per_frame <GRID_W*GRID_H>
 //   key  visible  drawn  frames  w  h
 //
+// <path>.grid<n % 8>: the last 8 counted frames' visible key per grid cell (n: the frame count).
+// RUSH_TEXAREA_SKIP=<KEY>,... leaves those keys out (a near cut-out quad hiding what shows through it).
+// RUSH_TEXAREA_WIDE=<k>: the grid spans clip x -k..k (a widescreen view's sides).
 // RUSH_TEXAREA_FROM=<n> leaves out the first n frames (the menus before a quick-start race).
 // RUSH_TEXAREA_IMAGES=<dir> also writes each key's texels as decoded from the frame, <dir>/<KEY>.png, once.
 //
@@ -32,6 +35,10 @@ final class RHLETextureArea {
     var frames = 0
     var framesSkipped = 0
     let skipFrames: Int
+    /// RUSH_TEXAREA_SKIP=<KEY>,...: keys left out of the grid (a near cut-out quad hiding what shows through it).
+    let skipKeys: Set<UInt64>
+    /// RUSH_TEXAREA_WIDE=<k>: the grid spans clip x -k..k (a widescreen view reaches past the game's 4:3 x range).
+    let wide: Float
     var counting: Bool { framesSkipped >= skipFrames }
 
     /// The key that stands for untextured (shade or fill colour only) triangles.
@@ -41,6 +48,8 @@ final class RHLETextureArea {
         guard let p = environment["RUSH_TEXAREA"], !p.isEmpty else { return nil }
         path = p
         skipFrames = Int(environment["RUSH_TEXAREA_FROM"] ?? "") ?? 0
+        wide = Float(environment["RUSH_TEXAREA_WIDE"] ?? "").map { max(1, $0) } ?? 1
+        skipKeys = Set((environment["RUSH_TEXAREA_SKIP"] ?? "").split(separator: ",").compactMap { UInt64($0, radix: 16) })
         imageDir = environment["RUSH_TEXAREA_IMAGES"].flatMap { $0.isEmpty ? nil : $0 }
         if let d = imageDir { try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
     }
@@ -75,6 +84,7 @@ final class RHLETextureArea {
             if sizes[key] == nil { saveImage(key, d.tex[tile], frame: frame) }
             sizes[key] = (info.w, info.h)
         }
+        if skipKeys.contains(key) { return }
         let id: Int32
         if let i = frameKeyIndex[key] { id = i } else {
             id = Int32(frameKeys.count); frameKeys.append(key); frameKeyIndex[key] = id
@@ -88,7 +98,7 @@ final class RHLETextureArea {
                 let x = raw.loadUnaligned(fromByteOffset: o, as: Float.self), y = raw.loadUnaligned(fromByteOffset: o + 4, as: Float.self)
                 let z = raw.loadUnaligned(fromByteOffset: o + 8, as: Float.self), w = raw.loadUnaligned(fromByteOffset: o + 12, as: Float.self)
                 guard w > 1e-6 else { return nil }
-                return SIMD3((x / w * 0.5 + 0.5) * W, (0.5 - y / w * 0.5) * H, z / w)
+                return SIMD3((x / w / wide * 0.5 + 0.5) * W, (0.5 - y / w * 0.5) * H, z / w)
             }
             var t = 0
             while t + 2 < d.n {
@@ -131,7 +141,21 @@ final class RHLETextureArea {
             visible[k, default: 0] += counts[i]
             framesSeen[k, default: 0] += 1
         }
+        writeGrid()   // every frame: the last one is the screenshot's
         if frames % 30 == 0 { write() }
+    }
+
+    /// <path>.grid<n % 8>: counted frame n's visible key per cell (GRID_H lines of GRID_W keys, top row first), to tell which
+    /// texture fills a place in a screenshot.
+    func writeGrid() {
+        var s = ""
+        for y in 0..<RHLETextureArea.gridH {
+            s += (0..<RHLETextureArea.gridW).map { x -> String in
+                let o = owner[y * RHLETextureArea.gridW + x]
+                return o < 0 ? "-" : String(format: "%016llX", frameKeys[Int(o)])
+            }.joined(separator: " ") + "\n"
+        }
+        try? s.write(toFile: path + ".grid\(frames % 8)", atomically: true, encoding: .utf8)
     }
 
     func write() {

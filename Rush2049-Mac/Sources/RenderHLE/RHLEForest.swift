@@ -830,6 +830,24 @@ final class RHLEForest {
         return M
     }
 
+    /// Whether `m` maps every vertex of the call's triangle draws (world) to its clip position.
+    static func clipFits(_ f: RHLEFrame, call: Int, _ m: simd_float4x4, input: UnsafeRawBufferPointer, output: UnsafeRawBufferPointer) -> Bool {
+        let c = f.calls[call]
+        var n = 0
+        for di in c.firstDraw..<min(c.firstDraw + c.drawCount, f.draws.count) {
+            let d = f.draws[di]
+            guard d.kind == 0, d.n > 0, d.first + d.n <= f.vertexCount else { continue }
+            for v in d.first..<(d.first + d.n) {
+                let p = input.baseAddress!.advanced(by: v * RHLEFrame.vertexStride).assumingMemoryBound(to: Float.self)
+                let q = output.baseAddress!.advanced(by: v * RHLEFrame.vertexStride).assumingMemoryBound(to: Float.self)
+                let clip = SIMD4(q[0], q[1], q[2], q[3])
+                if simd_length(m * SIMD4(p[6], p[7], p[8], 1) - clip) > 0.05 * max(1, abs(clip.w)) { return false }
+                n += 1
+            }
+        }
+        return n >= 3
+    }
+
     /// The model-space position (the call's model -> world inverted) of a world point of the game frame's own vertices, in
     /// half units: the game's model coordinates are whole or half numbers, so this is exact and stable frame to frame.
     static func modelKey(_ world: SIMD3<Float>, inverse: simd_float4x4) -> SIMD3<Int32> {
@@ -842,7 +860,14 @@ final class RHLEForest {
     /// The trees and walls of the draws `filter` lets through. `vertices`: this refresh's records; `previous`: the same 1/60 s
     /// earlier (the look's motion) or nil.
     func prepare(_ f: RHLEFrame, vertices: Data, previous: Data?, filter: ((Int) -> Bool)?, placement: (Int) -> (Float, Float)) -> RHLEForestFrame? {
-        if RHLEForest.debugModels { RHLEForest.listCutOutTextures(f) }
+        if RHLEForest.debugModels {
+            RHLEForest.listCutOutTextures(f)
+            for (i, d) in f.draws.enumerated() where d.kind == 0 && d.n >= 3 && RHLEForestCatalog.kind(of: d, frame: f) == nil {
+                for (k, ti) in d.tex.enumerated() where ti >= 0 && ti < f.textures.count && (RHLEForestCatalog.walls[f.textures[ti].key] != nil || RHLEForestCatalog.trees[f.textures[ti].key] != nil) {
+                    FileHandle.standardError.write(Data(String(format: "[trees] missed draw %d tile %d key %016llX texTile %d tex %@\n", i, k, f.textures[ti].key, d.texTile, d.tex.map { String($0) }.joined(separator: ",")).utf8))
+                }
+            }
+        }
         var candidates: [(Int, RHLEForestCatalog.Kind)] = []
         for (i, d) in f.draws.enumerated() where d.call >= 0 && d.call < f.calls.count {
             if let flt = filter, !flt(i) { continue }
@@ -870,12 +895,30 @@ final class RHLEForest {
             f.vertexData.withUnsafeBytes { (game: UnsafeRawBufferPointer) in
                 let prevBytes = previous.flatMap { $0.count >= f.vertexCount * RHLEFrame.vertexStride ? $0 : nil }
                 var clips: [Int: (simd_float4x4, simd_float4x4?)?] = [:]
+                var ownFits: [Int: simd_float4x4?] = [:]   // calls' own fits (the fallback's search)
                 func clip(_ call: Int) -> (simd_float4x4, simd_float4x4?)? {
                     if let c = clips[call] { return c }
                     var r: (simd_float4x4, simd_float4x4?)? = nil
                     if let m = RHLEForest.fitClip(f, call: call, input: cur, output: cur) {
                         let p = prevBytes.flatMap { pb in pb.withUnsafeBytes { RHLEForest.fitClip(f, call: call, input: cur, output: $0) } }
                         r = (m, p)
+                    } else {
+                        // too few vertices, or one plane (a lone wall quad or card): its world -> clip map is not determined by
+                        // its own vertices. World positions share one camera per view, so a nearby call's map that gives this
+                        // call's vertices exactly is its map.
+                        let near = (1..<max(2, f.calls.count)).flatMap { k in [call - k, call + k] }.filter { $0 >= 0 && $0 < f.calls.count }
+                        for other in near {
+                            if ownFits[other] == nil { ownFits[other] = RHLEForest.fitClip(f, call: other, input: cur, output: cur) }
+                            guard let m = ownFits[other]!,
+                                  RHLEForest.clipFits(f, call: call, m, input: cur, output: cur) else { continue }
+                            let p = prevBytes.flatMap { pb in pb.withUnsafeBytes { o -> simd_float4x4? in
+                                guard let pm = RHLEForest.fitClip(f, call: other, input: cur, output: o),
+                                      RHLEForest.clipFits(f, call: call, pm, input: cur, output: o) else { return nil }
+                                return pm
+                            } }
+                            r = (m, p)
+                            break
+                        }
                     }
                     clips[call] = r
                     return r
@@ -887,6 +930,22 @@ final class RHLEForest {
                     return Vertex(world: SIMD3(p[6], p[7], p[8]), gameWorld: SIMD3(g[6], g[7], g[8]), st: SIMD2(p[4], p[5]),
                                   rgba: SIMD4(Float(c[0]), Float(c[1]), Float(c[2]), Float(c[3])) / 255)
                 }
+                // every wall draw's quads first: a wall's trees stand on its columns (bands of t stacked into one), and an end
+                // joined to a quad of another draw is no open end
+                func texelMap(_ d: RHLEDraw) -> (SIMD2<Float>) -> SIMD2<Float> {
+                    let tile = d.tiles.first
+                    let shift = SIMD2<Float>(tile.map { RHLERenderer.shiftFactor($0.shifts) } ?? 1, tile.map { RHLERenderer.shiftFactor($0.shiftt) } ?? 1)
+                    let origin = SIMD2<Float>(Float(tile?.uls ?? 0) / 4, Float(tile?.ult ?? 0) / 4)
+                    return { st in st * shift - origin + 0.5 }
+                }
+                var wallQuadsOf: [Int: [WallQuad]] = [:]
+                for (i, kind) in candidates {
+                    guard case .wall = kind else { continue }
+                    let d = f.draws[i]
+                    let tris = stride(from: d.first, to: d.first + d.n - 2, by: 3).map { [vertex($0), vertex($0 + 1), vertex($0 + 2)] }
+                    wallQuadsOf[i] = RHLEForest.wallQuads(tris, texel: texelMap(d))
+                }
+                let wallColumns = RHLEForest.wallColumns(wallQuadsOf.keys.sorted().flatMap { wallQuadsOf[$0]! })
                 for (i, kind) in candidates {
                     let d = f.draws[i]
                     guard let (M, P) = clip(d.call), let cam = RHLECamera(projection: M) else { continue }
@@ -1073,8 +1132,11 @@ final class RHLEForest {
                                 if let m = m {
                                     let height = simd_length(c.tt) * sil.canopyTop * rng.range(0.94, 1.06)
                                     let gameWidth = 2 * sil.maxRadius * simd_length(c.ts)
-                                    // a leafy tree at its art's full width (a broad card can be twice its model's own width)
-                                    let width = min(shape == .pine ? 1.35 : 2.3, max(0.75, gameWidth / max(1e-3, 2 * m.crownRadius * height)))
+                                    // a leafy tree of crossed cards at its art's full width (a broad card can be twice its model's own
+                                    // width); a lone card (the game shows it flat, often edge-on beside the view) no wider than a pine,
+                                    // or its round crown reaches far into a view the card never entered
+                                    let widest: Float = shape == .pine || group.count == 1 ? 1.35 : 2.3
+                                    let width = min(widest, max(0.75, gameWidth / max(1e-3, 2 * m.crownRadius * height)))
                                     // upright in the world (the game's trees are; a card's t can lean with its texel map)
                                     let up = abs(c.tt.y) > 0.5 * simd_length(c.tt) ? SIMD3<Float>(0, c.tt.y < 0 ? -1 : 1, 0) : c.tt
                                     addModel(m, RHLEForest.modelInstance(m, base: foot, up: up, height: height, width: width,
@@ -1099,20 +1161,27 @@ final class RHLEForest {
                         }
                         out.plans[i] = RHLEForestDrawPlan(uniforms: u, batches: [], wall: false, instances: 0)
                     case .wall:
-                        let quads = RHLEForest.wallQuads(tris, texel: texel)
+                        let quads = wallQuadsOf[i] ?? []
                         let band = wallBand(f.textures[ti].key, frame: f, texture: ti)
                         let first = layerRecords.count / RHLEFrame.vertexStride
                         if let lib = modelLibrary, !modelIds.isEmpty,
                            let pal = palette(f.textures[ti].key, frame: f, texture: ti, band: band) {
-                            for q in quads {
-                                wallTrees(q, all: quads, ids: modelIds, farIds: lib.wallsFar[f.textures[ti].key] ?? [], library: lib, palette: pal, inverse: inverse, entry: entry, eye: cam.eye) { m, t, h in
+                            for q in RHLEForest.wallColumns(quads, among: wallColumns) {
+                                if RHLEForest.debugModels {
+                                    let pts = [q.bottom[0], q.bottom[1], q.top[0], q.top[1]].map { M * SIMD4($0.world, 1) }
+                                    FileHandle.standardError.write(Data(String(format: "[trees] wall key %016llX draw %d quads %d corners %@ t %.1f..%.1f / %.1f..%.1f band %.1f texH %d\n",
+                                        f.textures[ti].key, i, quads.count, pts.map { String(format: "%.2f,%.2f", $0.x / $0.w, $0.y / $0.w) }.joined(separator: " "),
+                                        q.tBottom[0], q.tTop[0], q.tBottom[1], q.tTop[1], band, f.textures[ti].h).utf8))
+                                }
+                                wallTrees(q, all: wallColumns, ids: modelIds, farIds: lib.wallsFar[f.textures[ti].key] ?? [], library: lib, palette: pal, inverse: inverse, entry: entry, eye: cam.eye) { m, t, h in
                                     addModel(m, t, height: h)
                                 }
                             }
                             var plan = RHLEForestDrawPlan(uniforms: u, batches: [], wall: true, instances: 0)
-                            // the strip's dense body kept up to about half its canopy band (no gaps at the foot of the rows), darker
-                            // toward its ragged top; the model trees' crowns make the skyline above it
-                            plan.uniforms.strip = SIMD4(band * 0.55, band * 0.1, 0.6, 0)
+                            // the strip's dense body kept to the trunks under the front row's crowns (a third of its canopy band: a
+                            // strip seen close is thousands of units tall, and more of it shows as the flat strip between the crowns),
+                            // darker toward its ragged top; the model trees' crowns make the skyline above it
+                            plan.uniforms.strip = SIMD4(band * 0.32, band * 0.08, 0.45, 0)
                             plan.understory = true
                             out.plans[i] = plan
                         } else {
@@ -1150,6 +1219,12 @@ final class RHLEForest {
                     out.plans[i]?.modelBatches = modelBatches
                     out.plans[i]?.instances = list.count + modelList.count
                 }
+            }
+        }
+        if RHLEForest.debugModels {
+            for (i, _) in candidates where out.plans[i] == nil {
+                let d = f.draws[i]
+                FileHandle.standardError.write(Data(String(format: "[trees] unplanned draw %d call %d key %016llX n %d (no projection fit)\n", i, d.call, f.textures[d.tex[0]].key, d.n).utf8))
             }
         }
         guard !out.plans.isEmpty else { return nil }
@@ -1219,6 +1294,25 @@ final class RHLEForest {
                                   tBottom: [texel(endA[0].st).y, texel(endB[0].st).y], tTop: [texel(endA[1].st).y, texel(endB[1].st).y]))
         }
         return quads
+    }
+
+    /// A wall's columns: each quad that stands on no other (its bottom edge is
+    /// no other quad's top edge), reaching up through the quads stacked on it (a strip built in bands of t is one wall).
+    static func wallColumns(_ quads: [WallQuad]) -> [WallQuad] {
+        func meets(_ a: [Vertex], _ b: [Vertex]) -> Bool { simd_distance(a[0].world, b[0].world) < 2 && simd_distance(a[1].world, b[1].world) < 2 }
+        var columns: [WallQuad] = []
+        for q in quads where !quads.contains(where: { meets($0.top, q.bottom) }) {
+            var column = q, steps = 0
+            while steps < quads.count, let above = quads.first(where: { meets(column.top, $0.bottom) }) {
+                column.top = above.top; column.tTop = above.tTop; steps += 1
+            }
+            columns.append(column)
+        }
+        return columns
+    }
+    /// The columns of `all` that stand on one of `quads` (a draw's own columns, the bands of other draws included).
+    static func wallColumns(_ quads: [WallQuad], among all: [WallQuad]) -> [WallQuad] {
+        all.filter { c in quads.contains { simd_distance($0.bottom[0].world, c.bottom[0].world) < 0.01 && simd_distance($0.bottom[1].world, c.bottom[1].world) < 0.01 } }
     }
 
     /// A wall's depth: 3 layers of its own strip close behind it, each a little further back and darker, its texture shifted along
