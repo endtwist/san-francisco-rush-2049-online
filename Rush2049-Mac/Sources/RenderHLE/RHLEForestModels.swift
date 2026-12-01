@@ -241,6 +241,19 @@ extension RHLEForest {
     /// A model tree whose shadow stays farther than this from the camera (world units, across the ground) casts none: three
     /// quarters of the shadow map's half extent (RHLELook.shadowHalfExtent). A shadow is taken to reach at most modelShadowReach.
     static let modelShadowRadius: Float = 1200, modelShadowReach: Float = 3200
+    /// No model tree's foot within this of the track's paths (world units across the ground): half the road and a margin.
+    static let roadClearance: Float = 450
+    /// No model tree's foot farther than this from the track's paths: past it a wall is a backdrop the game draws with nothing between
+    /// the road and its foot, and its trees would stand at the road's far edge; such a wall keeps the game's strip.
+    static let backdropDistance: Float = 6000
+
+    /// Whether a tree's foot (x, z) may stand there: beside the track, off the road (roadClearance .. backdropDistance from its
+    /// paths). Anywhere when the host gave no paths.
+    static func besideTrack(_ foot: SIMD2<Float>, _ paths: RHLETrackPaths) -> Bool {
+        if paths.isEmpty { return true }
+        guard let n = paths.nearest(foot, reach: backdropDistance) else { return false }
+        return n.distance >= roadClearance
+    }
 
     /// Whether a tree's shadow on the ground (its foot to where the sun puts its top: `up` is the trunk, foot to top, and `sun`
     /// points at the sun) comes within modelShadowRadius of `eye` across the ground (x, z).
@@ -278,7 +291,7 @@ extension RHLEForest {
     /// row offset half a step from the one in front, the back two rows from `farIds` when given; an open end (no quad joined to it) tapers: shorter, back rows stopping
     /// earlier. Everything comes from the quad's model position (the same trees every frame and on every machine).
     func wallTrees(_ q: WallQuad, all: [WallQuad], ids: [String], farIds: [String], library: RHLETreeModelLibrary, palette: RHLETreePalette,
-                   inverse: simd_float4x4, entry: Int64, eye: SIMD3<Float>,
+                   inverse: simd_float4x4, entry: Int64, eye: SIMD3<Float>, paths: RHLETrackPaths,
                    add: (RHLETreeModel, RHLETreeModelInstance, Float, Int) -> Void) {
         let a = q.bottom[0].world, b = q.bottom[1].world
         let along = b - a
@@ -287,10 +300,13 @@ extension RHLEForest {
         guard length > 1, height > 1 else { return }
         let modelA = RHLEForest.modelKey(q.bottom[0].gameWorld, inverse: inverse), modelB = RHLEForest.modelKey(q.bottom[1].gameWorld, inverse: inverse)
         let quadSeed = RHLEForestRandom.hash([entry, Int64(modelA.x), Int64(modelA.y), Int64(modelA.z), Int64(modelB.x), Int64(modelB.y), Int64(modelB.z)])
-        // the side away from the road: decided the first time the quad is seen, kept (no flip as the camera passes)
+        // the side away from the road: away from the track's nearest path point (else from the eye where the quad is first seen),
+        // decided once and kept (no flip as the camera passes)
         var behind = simd_normalize(SIMD3(-along.z, 0, along.x))
         if let side = wallSides[quadSeed] { behind *= side } else {
-            let side: Float = simd_dot(behind, (a + b) / 2 - eye) < 0 ? -1 : 1
+            let mid = (a + b) / 2
+            let road = paths.nearest(SIMD2(mid.x, mid.z), reach: RHLEForest.backdropDistance).map { SIMD3($0.point.x, mid.y, $0.point.y) } ?? eye
+            let side: Float = simd_dot(behind, mid - road) < 0 ? -1 : 1
             wallSides[quadSeed] = side
             behind *= side
         }
@@ -338,6 +354,13 @@ extension RHLEForest {
                     placed += 1
                     let u = x / length
                     let foot = a + along * u + behind * (depth + lateral) - up * (0.04 * h)
+                    // behind the strip means no nearer the road than the strip: a row that reaches round a curve toward the
+                    // track (or across it) is cut there
+                    if !paths.isEmpty {
+                        let strip = a + along * u
+                        let stripRoad = paths.nearest(SIMD2(strip.x, strip.z), reach: RHLEForest.backdropDistance)?.distance ?? RHLEForest.backdropDistance
+                        if paths.nearest(SIMD2(foot.x, foot.z), reach: stripRoad - 50) != nil { outside += 1; x += step * rng.range(0.7, 1.3); continue }
+                    }
                     let bottom = q.bottom[0].rgba + (q.bottom[1].rgba - q.bottom[0].rgba) * u
                     let top = q.top[0].rgba + (q.top[1].rgba - q.top[0].rgba) * u
                     let shade = powf(0.9, Float(row))
@@ -611,4 +634,57 @@ extension RHLEForest {
     }
 
     """
+}
+
+/// The track's paths across the ground (x, z): the minimap's route (a loop) and the AI's route lists (gcb_track_path), in a grid of
+/// their segments: how far a point is from the nearest path, and that path's nearest point. The model trees keep off the road with it.
+struct RHLETrackPaths {
+    static let cell: Float = 1024
+    private var segments: [(SIMD2<Float>, SIMD2<Float>)] = []
+    private var grid: [SIMD2<Int32>: [Int32]] = [:]
+    let signature: Int
+
+    /// `paths[0]` is the minimap's route, closed (its last point joins its first); the others are open.
+    init(_ paths: [[SIMD2<Float>]]) {
+        var h = Hasher()
+        for (k, p) in paths.enumerated() {
+            for q in p { h.combine(q.x); h.combine(q.y) }
+            guard p.count >= 2 else { continue }
+            for i in 0..<(k == 0 ? p.count : p.count - 1) {
+                let a = p[i], b = p[(i + 1) % p.count]
+                if simd_distance(a, b) > 4 * RHLETrackPaths.cell { continue }   // a jump between pieces of a list, not road
+                let s = Int32(segments.count)
+                segments.append((a, b))
+                let lo = simd_min(a, b), hi = simd_max(a, b)
+                for x in Int32((lo.x / RHLETrackPaths.cell).rounded(.down))...Int32((hi.x / RHLETrackPaths.cell).rounded(.down)) {
+                    for z in Int32((lo.y / RHLETrackPaths.cell).rounded(.down))...Int32((hi.y / RHLETrackPaths.cell).rounded(.down)) {
+                        grid[SIMD2(x, z), default: []].append(s)
+                    }
+                }
+            }
+        }
+        signature = h.finalize()
+    }
+
+    var isEmpty: Bool { segments.isEmpty }
+
+    /// The nearest path point within `reach` of `p` (x, z) and its distance; nil when none is that near.
+    func nearest(_ p: SIMD2<Float>, reach: Float) -> (point: SIMD2<Float>, distance: Float)? {
+        guard reach >= 0, !segments.isEmpty else { return nil }
+        let lo = SIMD2<Int32>(Int32(((p.x - reach) / RHLETrackPaths.cell).rounded(.down)), Int32(((p.y - reach) / RHLETrackPaths.cell).rounded(.down)))
+        let hi = SIMD2<Int32>(Int32(((p.x + reach) / RHLETrackPaths.cell).rounded(.down)), Int32(((p.y + reach) / RHLETrackPaths.cell).rounded(.down)))
+        var best: (point: SIMD2<Float>, distance: Float)? = nil
+        for x in lo.x...hi.x {
+            for z in lo.y...hi.y {
+                for s in grid[SIMD2(x, z)] ?? [] {
+                    let (a, b) = segments[Int(s)]
+                    let ab = b - a, l2 = simd_dot(ab, ab)
+                    let t = l2 > 0 ? simd_clamp(simd_dot(p - a, ab) / l2, 0, 1) : 0
+                    let q = a + ab * t, d = simd_distance(p, q)
+                    if d <= reach && d < (best?.distance ?? .infinity) { best = (q, d) }
+                }
+            }
+        }
+        return best
+    }
 }

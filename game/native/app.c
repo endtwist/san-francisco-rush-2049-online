@@ -10,6 +10,7 @@
 #include "native/layout.h"
 #include "native/app.h"
 #include "native/gfx3d.h"
+#include "native/loaders/nl_gen.h"
 
 #define BRIDGE_MAX_CARS CAR_COUNT   /* every car of a race: 6 in the original, up to 16 in a 16-seat match */
 
@@ -258,6 +259,23 @@ int app_road_point(int i, int *x, int *z)
     *x = route_pts->pts[i].x;
     *z = route_pts->pts[i].z;
     return 1;
+}
+
+int app_track_path(int path, float *xz, int max)
+{
+    int n = 0;
+    if (path == 0) {
+        if (route_pts == NULL) return 0;
+        int count = (int)map_net, cap = (int)(sizeof route_pts->pts / sizeof route_pts->pts[0]);
+        for (int i = 0; i < count && i < cap && n < max; i++, n++) { xz[2 * n] = route_pts->pts[i].x; xz[2 * n + 1] = route_pts->pts[i].z; }
+        return n;
+    }
+    if (path < 1 || path > (int)(sizeof routes / sizeof routes[0])) return 0;
+    const Route *r = &routes[path - 1];
+    if (r->points == NULL) return 0;
+    int count = (int)(u16)(r->numPoints >> 16);
+    for (int i = 0; i < count && n < max; i++, n++) { xz[2 * n] = r->points[i].x; xz[2 * n + 1] = r->points[i].z; }
+    return n;
 }
 
 size_t app_car_state_size(void) { return sizeof(Car) + sizeof(CarData); }

@@ -1128,6 +1128,7 @@ void  gcb_checkpoint(int i, float p[3]) { app_checkpoint(i, p); }
 
 int gcb_car_body(int slot) { return app_car_body(slot); }
 int gcb_track_id(void) { return app_track_id(); }
+int gcb_track_path(int path, float *xz, int max) { return app_track_path(path, xz, max); }
 uint32_t gcb_game_state(void) { return app_game_state(); }
 uint32_t gcb_race_panel(void) { return app_race_panel(); }
 

@@ -176,6 +176,15 @@ final class HLEView {
         return previousVertices
     }
 
+    /// The track's paths (gcb_track_path: the minimap's route, then the AI's route lists) as x / z polylines, for the model trees.
+    static func trackPaths() -> [[SIMD2<Float>]] {
+        var xz = [Float](repeating: 0, count: 2 * 4096)
+        return (0..<5).map { path in
+            let n = Int(gcb_track_path(Int32(path), &xz, 4096))
+            return (0..<n).map { SIMD2(xz[2 * $0], xz[2 * $0 + 1]) }
+        }
+    }
+
     /// High quality in a race: draw the 3D view with the look into its own targets, in `commandBuffer` before the app's pass (the HUD
     /// pass, encode(into:), then draws the result and the HUD). False: the frame is drawn without the look.
     func encodeLook(_ commandBuffer: MTLCommandBuffer, width: Int, height: Int, presentTick: Double?) -> Bool {
@@ -185,6 +194,7 @@ final class HLEView {
         var info = GcbViewLook()
         gcb_view_look(&info)
         look.venueIndex = Int(info.venue)
+        rhle.forest.setTrackPaths(HLEView.trackPaths())
         look.speed = info.speed
         look.boosting = info.boost_pad != 0
         let now = CACurrentMediaTime()

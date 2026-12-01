@@ -81,6 +81,8 @@ const char *gcb_last_fault(void);
 /* car body index (0..12) of race slot i: Config.body 0x80153E88 + i*8 + 1 */
 int  gcb_car_body(int slot);
 int  gcb_track_id(void);                    /* 0x80151CE8 checkpoint header +0 */
+/* The track's paths as x / z pairs (app_track_path): 0 the minimap's route, 1..4 the AI's route lists; the number of points written. */
+int  gcb_track_path(int path, float *xz, int max);
 uint32_t gcb_game_state(void);              /* 0x801174B4 */
 /* the in-race panel kind 0x801170FC (pause_panel_setup stores it; references/input-and-controls.md): 0 = driving, 1 = the pause menu,
  * other values = its sub-screens / panels. While it is nonzero in a race state the game's own game_loop

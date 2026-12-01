@@ -495,6 +495,19 @@ enum { HLE_WALL_TREE_LIFE = 180 };
  * taken to reach at most HLE_TREE_SHADOW_REACH (RHLEForest.modelShadowRadius, modelShadowReach) */
 #define HLE_TREE_SHADOW_RADIUS 1200.0f
 #define HLE_TREE_SHADOW_REACH 3200.0f
+/* no model tree's foot nearer the track's paths than HLE_TREE_ROAD_CLEARANCE (half the road and a margin) or farther than
+ * HLE_TREE_BACKDROP_DISTANCE (a backdrop strip: nothing is drawn between the road and its foot); a wall whose column ends are all
+ * past it keeps the game's strip (RHLEForest.roadClearance, backdropDistance) */
+#define HLE_TREE_ROAD_CLEARANCE 450.0f
+#define HLE_TREE_BACKDROP_DISTANCE 6000.0f
+#define HLE_TRACK_PATH_CELL 1024.0f
+/* The track's paths across the ground (RHLETrackPaths): their segments (ax, az, bx, bz) in a grid of HLE_TRACK_PATH_CELL cells over
+ * their bounds (cellStart[c] .. cellStart[c + 1] index cellSegments). */
+typedef struct {
+    float *segments; int nsegments;
+    int *cellStart, *cellSegments; int cellsX, cellsZ; float x0, z0;
+    uint64_t signature;
+} HleTrackPaths;
 /* what a tree / wall draw draws: its uniforms, its instance batches; a wall's layers (vertices in the layer records); its model
  * trees' batches; a wall with model trees draws its strip (vertices first .. first + n) as the understory at their feet */
 typedef struct {
@@ -528,6 +541,7 @@ typedef struct {
     HleWallTreeColumn *wallTreeColumns;   /* the wall columns' cached trees (keyed by texture, object and model-space foot) */
     int nwallTreeColumns, capwallTreeColumns;
     float sunDirection[3], sunColor[3];   /* the sun (the look's venue) */
+    HleTrackPaths paths;                  /* the track's paths (hle_forest_set_track_paths): the model trees keep off the road */
     int frameNumber;        /* the dither's frame number (the look's) */
     /* the last prepare: per draw its plan + 1 (0 none), the plans, batches and instances */
     int cacheValid;
@@ -789,6 +803,11 @@ void hle_forest_models_upload(HleRenderer *r);
 /* a wall plan's strip as the understory (the frame's vertex array and buffer bound after it) */
 void hle_forest_draw_understory(HleRenderer *r, const HleForestPlan *plan);
 void hle_forest_free(HleForest *F);
+/* The track's paths (x / z pairs: paths[k] with counts[k] points, path 0 the minimap's route, a loop): kept as they are when unchanged
+ * (RHLEForest.setTrackPaths); the wall sides decided before are forgotten when they change. */
+void hle_forest_set_track_paths(HleForest *F, const float *const *paths, const int *counts, int npaths);
+/* The nearest path point within `reach` of (x, z): 1 and its point and distance, 0 when none (RHLETrackPaths.nearest). */
+int hle_track_paths_nearest(const HleTrackPaths *p, float x, float z, float reach, float *px, float *pz, float *distance);
 
 /* ---- the look (hle_look.c) ----
  * hle_look_new: the GL objects (NULL: the look cannot run here: no float render targets or float blending). hle_look_draw: the frame's

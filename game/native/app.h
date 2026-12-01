@@ -87,6 +87,9 @@ uint32_t app_game_state(void);
 uint32_t app_race_panel(void);                   /* the walk-disable word the race panel code reads */
 int app_road_points(void);                       /* number of road points, 0 when there is no road */
 int app_road_point(int i, int *x, int *z);       /* the x and z of road point i */
+/* The track's paths as x / z pairs into xz (at most max points; the number written): path 0 the minimap's route (route_pts, a loop),
+ * 1..4 the AI's route lists (routes[]); 0 for a path the track does not have. Read only (the view: the model trees keep off the road). */
+int app_track_path(int path, float *xz, int max);
 
 
 /* the car record around the car update the bridge guards: a fault inside the update restores the car and its player's race record */

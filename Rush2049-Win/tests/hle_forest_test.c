@@ -273,6 +273,37 @@ static void model_trees(const char *folder)
             CHECK(level >= 0 && level < 2 && casts == (k != 1));
             free(t.models);
         }
+        /* the track's paths: a tree whose foot is on the road (within HLE_TREE_ROAD_CLEARANCE) or past HLE_TREE_BACKDROP_DISTANCE is
+         * not planted; one beside the road is */
+        HleForest road;
+        memset(&road, 0, sizeof road);
+        float loop[80];   /* a square 10000 across, a point every 1000 (a route's points are close: a longer step is a jump) */
+        for (int k = 0; k < 40; k++) {
+            int side = k / 10, i = k % 10;
+            float s0 = -5000 + 1000 * (float)i;
+            loop[2 * k] = side == 0 ? s0 : side == 1 ? 5000 : side == 2 ? -s0 : -5000;
+            loop[2 * k + 1] = side == 0 ? -5000 : side == 1 ? s0 : side == 2 ? 5000 : -s0;
+        }
+        const float *paths[1] = { loop };
+        int counts[1] = { 40 };
+        hle_forest_set_track_paths(&road, paths, counts, 1);
+        float d = -1;
+        CHECK(hle_track_paths_nearest(&road.paths, 0, -4800, 1000, NULL, NULL, &d) && fabsf(d - 200) < 1e-3f);
+        static const float feet[3] = { 5300, 6000, 13000 };   /* the foot's x (z 300 ahead of the eye): on the road, beside it, a backdrop */
+        for (int k = 0; k < 3; k++) {
+            DrawTrees t;
+            memset(&t, 0, sizeof t);
+            float persp[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0 };
+            persp[12] = -feet[k];   /* the view centred on the tree */
+            t.F = &road; t.M = persp; t.eye = v3(feet[k], 50, 0); t.sun = v3(0, 1, 0);
+            HleTreeModelInstance moved = mi;
+            moved.base[0] = feet[k]; moved.base[2] = 300;
+            add_model(&t, 0, fir, &moved, 100, 0);
+            printf("road case %d planted %d\n", k, t.nmodels > 0);
+            CHECK((t.nmodels > 0) == (k == 1));
+            free(t.models);
+        }
+        track_paths_free(&road.paths);
     }
     HleWallTreeColumn cached = { 0 };
     cached.a[0] = 0; cached.a[1] = 0; cached.b[0] = 300; cached.b[1] = 0;
