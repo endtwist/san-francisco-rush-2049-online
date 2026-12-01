@@ -21,7 +21,8 @@
   const statusLine = document.getElementById('status');
   const firstCanvas = document.getElementById('canvas');
   const query = new URLSearchParams(location.search);
-  const settings = {};
+  // a deployment's defaults (online/scripts/stage_public.sh writes window.RUSH_SITE_DEFAULTS into its page), then the URL's
+  const settings = Object.assign({}, window.RUSH_SITE_DEFAULTS || {});
   for (const [k, v] of query) if (/^RUSH_[A-Z0-9_]+$/.test(k)) settings[k] = v;
 
   function status(text) { statusLine.textContent = text; }
