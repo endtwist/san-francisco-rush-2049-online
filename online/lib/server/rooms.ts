@@ -67,7 +67,7 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   mode: 'race',
   track: 2,
   laps: 3,
-  maxSeats: 16,
+  maxSeats: 8, // 8 cars by default (AI fill): a slow machine keeps up; a room may pick up to 16
   aiFill: true,
   aiLevel: 0,
   catchUp: true,

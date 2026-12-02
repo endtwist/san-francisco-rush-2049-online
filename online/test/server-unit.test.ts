@@ -123,7 +123,7 @@ describe('rooms', () => {
       region: 'europe',
     });
     expect(room.code).toMatch(/^[A-Z2-9]{6}$/);
-    expect(room.settings).toMatchObject({ mode: 'battle', track: 5, aiFill: false, maxSeats: 16 });
+    expect(room.settings).toMatchObject({ mode: 'battle', track: 5, aiFill: false, maxSeats: 8 });
     const list = await h.call('GET', '/api/rooms');
     expect(list.headers.get('cache-control')).toContain('s-maxage');
     expect(list.body.rooms.map((r: any) => r.name)).toEqual(['FRIDAY NIGHT']);
