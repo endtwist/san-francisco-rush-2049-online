@@ -337,11 +337,8 @@ typedef struct {
     int trees3D;            /* RHLEConfig.trees3D: with high quality, volumetric trees and forest walls (hle_forest.c; 1, the default;
                                RUSH_TREES3D=0 keeps the game's crossed cards and flat strips) */
     int backdrop;           /* RHLEConfig.backdrop: with high quality on a target wider than 4:3, outside the race layout, how the sides
-                               of a front-end screen with a full-screen background are filled (HLE_BACKDROP_*; hle_backdrop.c) */
+                               of a front-end screen with a full-screen background are filled from it, blurred (1; hle_backdrop.c) */
 } HleConfig;
-/* RHLEBackdropStyle: none (the sides left clear), tiled (the background continued outward: the menus), blurred (the background's
- * edges stretched, blurred and darkened: the title screen) */
-enum { HLE_BACKDROP_NONE = 0, HLE_BACKDROP_TILED = 1, HLE_BACKDROP_BLURRED = 2 };
 
 /* ---- the round sky (hle_sky.c, RHLESkyDome.swift, RHLESkySeams.swift) ---- */
 typedef struct {            /* one of the game's sky triangles (RHLESkyTriangle) */
@@ -620,8 +617,6 @@ void hle_wide_layout_free(HleWideLayout *L);
  * consecutive texture rectangles with one render state that tile the framebuffer, the runs before it that tile it without writing
  * depth, and the full-framebuffer fills before it. 1: keep[i] (ndraws entries) set for them; 0: no such background. */
 int hle_wide_backdrop_draws(const HleFrame *f, const uint8_t *verts, unsigned char *keep);
-/* 1: the background draws keep of f sample the title screen's art (its texture keys; blurred, whatever the game state says). */
-int hle_wide_backdrop_is_title(const HleFrame *f, const unsigned char *keep);
 
 /* the vertex program of a GLB substitute's draws: its uniforms (RHLEGlbU) */
 typedef struct {
@@ -707,11 +702,11 @@ typedef struct {
 /* ---- the front end's background on a wider target (hle_backdrop.c, RHLEBackdrop.swift) ---- */
 typedef struct {
     GLuint prog, vao;
-    GLint locPicture, locStyle, locShade;
+    GLint locPicture, locBlur, locShade;
     GLuint fbo, art, depth;     /* the 4:3 background picture (RGBA8, mipmapped) and its depth */
     int artW, artH, levels;
     unsigned char *keep;        /* per draw of keepFrame: 1 = a background draw */
-    int keepCap, keepFound, keepValid, keepTitle;   /* keepTitle: the background is the title screen's art */
+    int keepCap, keepFound, keepValid;
     uint64_t keepFrame;
     int ready;                  /* the picture is drawn for readyFrame at readyW x readyH */
     uint64_t readyFrame;

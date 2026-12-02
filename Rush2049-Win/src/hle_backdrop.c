@@ -2,11 +2,9 @@
  * picture). Port of Rush2049-Mac/Sources/RenderHLE/RHLEBackdrop.swift; see there for the rules:
  *  - the background (hle_wide_backdrop_draws) drawn alone into a 4:3 picture of the target's height (an encode of its draws into
  *    a mipmapped texture, at the start of the frame's encode);
- *  - tiled (the menus): copies of the picture's edge band laid outward, each overlapping the one before and cross-faded in over
- *    it, the first over the picture's edge mirrored;
- *  - blurred (the title): the picture's edge band stretched across each side, blurred (a coarse mip level, a 9 x 9 Gaussian of
- *    taps over it) and darkened toward the target's edge.
- * Drawn before the frame's draws, which cover the 4:3 picture as before. Off (config.backdrop none, high quality off, a 4:3 target,
+ *  - each side: the picture's edge band stretched across it, blurred (a coarse mip level, a 9 x 9 Gaussian of taps over it) and
+ *    darkened toward the target's edge (the title and the menus alike).
+ * Drawn before the frame's draws, which cover the 4:3 picture as before. Off (config.backdrop 0, high quality off, a 4:3 target,
  * the race layout, no full-screen background): nothing is drawn. */
 #include "hle_internal.h"
 #include <math.h>
@@ -14,11 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TILE_BAND 0.20f          /* tiled: the picture's edge band the sides are made of (picture widths) */
-#define SEAM_FADE 0.05f          /* tiled: the overlap of neighbouring copies, cross-faded (picture widths) */
-#define BLUR_BAND 0.10f          /* blurred: the edge band stretched across a side (picture widths) */
-#define BLUR_TEXELS_ACROSS 64.0f /* blurred: the blur's mip level is the one about this many texels across the picture */
-#define SHADE_NEAR 0.50f         /* blurred: the sides' brightness next to the picture */
+#define BLUR_BAND 0.10f          /* the edge band stretched across a side (picture widths) */
+#define BLUR_TEXELS_ACROSS 64.0f /* the blur's mip level is the one about this many texels across the picture */
+#define SHADE_NEAR 0.50f         /* the sides' brightness next to the picture */
 #define SHADE_FAR 0.28f          /* ... and at the target's edge */
 
 static const char *backdrop_vs =
@@ -30,29 +26,18 @@ static const char *backdrop_vs =
 static const char *backdrop_fs =
 "uniform sampler2D u_art;\n"
 "uniform vec4 u_picture;   // the picture's left edge and width on the target, the target's height and width (px)\n"
-"uniform vec4 u_style;     // style (1 tiled, 2 blurred), blur mip level, cross-fade width, edge band (picture widths)\n"
-"uniform vec4 u_shade;     // blurred: brightness at the picture's edge, at the target's edge\n"
+"uniform vec4 u_blur;      // the blur's mip level, the edge band stretched across a side (picture widths)\n"
+"uniform vec4 u_shade;     // the sides' brightness at the picture's edge, at the target's edge\n"
 "layout(location = 0) out vec4 o_color;\n"
 "void main() {\n"
 "    float p = (gl_FragCoord.x - u_picture.x) / u_picture.y;\n"
 "    float v = gl_FragCoord.y / u_picture.z;\n"
 "    bool left = p < 0.0;\n"
-"    float band = u_style.w;\n"
-"    if (u_style.x < 1.5) {\n"
-"        float fade = u_style.z, period = band - fade;\n"
-"        float d = left ? -p : p - 1.0;\n"
-"        float copy = floor(d / period), local = d - copy * period;\n"
-"        float here = band - local;\n"
-"        float before = copy < 0.5 ? local : fade - local;\n"
-"        vec2 a = vec2(left ? here : 1.0 - here, v), b = vec2(left ? before : 1.0 - before, v);\n"
-"        float w = smoothstep(0.0, fade, local);\n"
-"        o_color = vec4(mix(textureLod(u_art, b, 0.0).rgb, textureLod(u_art, a, 0.0).rgb, w), 1.0);\n"
-"        return;\n"
-"    }\n"
+"    float band = u_blur.y;\n"
 "    float sideWidth = left ? u_picture.x / u_picture.y : (u_picture.w - u_picture.x - u_picture.y) / u_picture.y;\n"
 "    float t = clamp((left ? -p : p - 1.0) / max(sideWidth, 1e-4), 0.0, 1.0);\n"
 "    float x = left ? t * band : 1.0 - t * band;\n"
-"    float lv = u_style.y;\n"
+"    float lv = u_blur.x;\n"
 "    vec2 texel = 1.0 / vec2(max(textureSize(u_art, int(lv)), ivec2(1)));\n"
 "    vec3 sum = vec3(0.0); float total = 0.0;\n"
 "    for (int j = -4; j <= 4; j++) {\n"
@@ -121,7 +106,7 @@ static int program_ready(HleBackdrop *b)
     b->prog = gl_program("hle backdrop", backdrop_vs, backdrop_fs);
     if (!b->prog) { fprintf(stderr, "[hle] front-end backdrop unavailable (shader failed)\n"); b->failed = 1; return 0; }
     b->locPicture = glGetUniformLocation(b->prog, "u_picture");
-    b->locStyle = glGetUniformLocation(b->prog, "u_style");
+    b->locBlur = glGetUniformLocation(b->prog, "u_blur");
     b->locShade = glGetUniformLocation(b->prog, "u_shade");
     glUseProgram(b->prog);
     glUniform1i(glGetUniformLocation(b->prog, "u_art"), 0);
@@ -134,7 +119,7 @@ void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, co
 {
     HleBackdrop *b = &r->backdrop;
     b->ready = 0;
-    if (b->encoding || !r->config.highQuality || r->config.backdrop == HLE_BACKDROP_NONE || r->config.raceLayout ||
+    if (b->encoding || !r->config.highQuality || !r->config.backdrop || r->config.raceLayout ||
         r->pass.pass != HLE_PASS_NORMAL || (float)width <= (float)height * 4.0f / 3.0f + 1) return;
     if (b->keepFrame != f->serial || !b->keepValid) {   /* the frame's background draws, once per frame */
         if (b->keepCap < f->ndraws) {
@@ -143,7 +128,6 @@ void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, co
             b->keep = k; b->keepCap = f->ndraws;
         }
         b->keepFound = hle_wide_backdrop_draws(f, f->verts, b->keep);
-        b->keepTitle = b->keepFound && hle_wide_backdrop_is_title(f, b->keep);
         b->keepFrame = f->serial; b->keepValid = 1;
     }
     if (!b->keepFound || !program_ready(b)) return;
@@ -194,17 +178,15 @@ void hle_backdrop_draw_sides(HleRenderer *r, const HleFrame *f, int width, int h
 {
     HleBackdrop *b = &r->backdrop;
     if (b->encoding || !b->ready || b->readyFrame != f->serial || b->readyW != width || b->readyH != height ||
-        r->config.backdrop == HLE_BACKDROP_NONE) return;
+        !r->config.backdrop) return;
     float x0, pw;
     picture_span(width, height, &x0, &pw);
     float lv = log2f(pw / BLUR_TEXELS_ACROSS);
     if (lv < 0) lv = 0;
     if (lv > (float)(b->levels - 1)) lv = (float)(b->levels - 1);
-    int style = b->keepTitle && b->keepFrame == f->serial ? HLE_BACKDROP_BLURRED : r->config.backdrop;   /* the title's art: blurred */
-    int tiled = style == HLE_BACKDROP_TILED;
     glUseProgram(b->prog);
     glUniform4f(b->locPicture, x0, pw, (float)height, (float)width);
-    glUniform4f(b->locStyle, (float)style, lv, SEAM_FADE, tiled ? TILE_BAND : BLUR_BAND);
+    glUniform4f(b->locBlur, lv, BLUR_BAND, 0, 0);
     glUniform4f(b->locShade, SHADE_NEAR, SHADE_FAR, 0, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, b->art);

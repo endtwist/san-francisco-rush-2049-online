@@ -69,8 +69,6 @@ struct LiveBlendClock {
 final class HLEView {
     /// The game states of a race under way (gcb_game_state): its first frame, racing (the pause menu included).
     static let raceFirstFrameState: UInt32 = 0x0020_0000, racingState: UInt32 = 0x0040_0000
-    /// The title screen's game state (fe_pak_check_screen; references/front-end-screens.md).
-    static let titleState: UInt32 = 0x4000_0000
     let rhle: RHLERenderer
     private let queue = DispatchQueue(label: "rush.hle", qos: .userInitiated)
     private var hash: UInt64 = 0
@@ -409,12 +407,12 @@ final class HLEView {
 
     /// The renderer's layout for a width x height target: widescreen (3D widened, 2D 4:3 centred); with high quality, in a race,
     /// the widescreen race layout (HUD at the edges, split-screen views widened), elsewhere the front end's background across the
-    /// sides: the title's blurred, the other screens' tiled (RHLEBackdrop).
+    /// sides, blurred (RHLEBackdrop).
     private func applyLayout(width: Int, height: Int) {
         rhle.config.aspect = Float(width) / Float(max(height, 1))
         let state = gcb_game_state()
         rhle.config.raceLayout = rhle.config.highQuality && (state == HLEView.raceFirstFrameState || state == HLEView.racingState)
-        rhle.config.backdrop = !rhle.config.highQuality || rhle.config.raceLayout ? .none : (state == HLEView.titleState ? .blurred : .tiled)
+        rhle.config.backdrop = rhle.config.highQuality && !rhle.config.raceLayout
     }
 
     /// High quality, a front-end screen on a wide target: its background drawn into the 4:3 picture the sides extend (before the

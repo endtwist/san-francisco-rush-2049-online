@@ -112,8 +112,8 @@ public struct RHLEConfig {
     /// Volumetric trees and forest walls with high quality (RHLEForest); false keeps the game's crossed cards and flat strips.
     public var trees3D = true
     /// High quality on a target wider than 4:3, outside the race layout: how the sides of a front-end screen with a full-screen
-    /// background are filled (RHLEBackdrop; the host chooses: the title blurred, the menus tiled). .none: left clear.
-    public var backdrop = RHLEBackdropStyle.none
+    /// background are filled from it, blurred and darkened (RHLEBackdrop; the host turns it on in the front end). false: left clear.
+    public var backdrop = false
     public init() {}
 }
 
