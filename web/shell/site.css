@@ -141,6 +141,18 @@ body.pointer-active .chrome, .chrome:focus-within { opacity: 1; transform: none;
 .segmented button:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; }
 .panel-foot { margin-top: 6px; font-size: 11px; letter-spacing: 0.06em; color: #5d6370; }
 
+/* ---- the race menu of an online match (web/online/src/browser/race-menu.ts): over the race, which runs on underneath */
+.race-menu { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 16px; background: radial-gradient(ellipse at center, rgba(2, 3, 6, 0.55), rgba(2, 3, 6, 0.2) 70%); animation: fade 0.2s var(--ease) both; }
+.race-menu[hidden] { display: none; }
+.race-menu-panel { --cut: 14px; width: min(340px, 100%); padding: 20px 24px 22px; text-align: center; animation: rise 0.25s var(--ease) both; }
+.race-menu-panel h2 { margin: 0; font: italic 800 24px/1 var(--font); letter-spacing: 0.1em; text-transform: uppercase; color: var(--silver); }
+.race-menu-panel h2::after { content: ""; display: block; width: 44px; height: 2px; margin: 10px auto 0; background: linear-gradient(90deg, transparent, var(--gold), transparent); }
+.race-menu-note { margin: 10px 0 16px; font-size: 12px; line-height: 1.45; letter-spacing: 0.04em; color: var(--muted); }
+.race-menu-list { display: grid; gap: 8px; }
+.race-menu-choice { width: 100%; padding: 11px 18px; font: italic 700 15px/1 var(--font); letter-spacing: 0.14em; }
+.race-menu-choice.selected { color: var(--ink); }
+.race-menu-choice.selected::after { background: linear-gradient(180deg, var(--gold-hi), var(--gold) 60%, #e0a400); }
+
 /* ---- toasts */
 .toasts { position: fixed; top: max(18px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 40; display: grid; gap: 10px; width: min(460px, calc(100vw - 32px)); pointer-events: none; }
 .toast { --cut: 10px; padding: 14px 18px 14px 22px; pointer-events: auto; animation: drop 0.45s var(--ease) both; transition: opacity 0.4s var(--ease), transform 0.4s var(--ease); }
