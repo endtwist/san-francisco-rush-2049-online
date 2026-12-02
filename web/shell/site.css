@@ -182,6 +182,6 @@ body.pointer-active .chrome, .chrome:focus-within { opacity: 1; transform: none;
   .loader-art { background-size: 170vw auto; background-position: 56% 8vh; }
 }
 
-/* ---- the room link (web/online browser/room-invite.ts): "Copy invite" over the ONLINE screens while the player is in a room */
-#copy-invite { position: fixed; top: max(16px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); z-index: 10; animation: rise 0.35s var(--ease) both; }
+/* ---- the room link (web/online browser/room-invite.ts): "Copy invite" over the ONLINE screens while the player is in a room; bottom-right, where the 4:3 lobby has only background art */
+#copy-invite { position: fixed; bottom: max(16px, env(safe-area-inset-bottom)); right: max(16px, env(safe-area-inset-right)); z-index: 10; animation: rise 0.35s var(--ease) both; }
 #copy-invite[hidden] { display: none; }
