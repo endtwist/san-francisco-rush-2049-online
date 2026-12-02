@@ -138,6 +138,10 @@ int  boot_pak_joybus(int port, const u8 *cmd, int tx, u8 *res, int rx);
 extern void (*boot_game_loop_hook)(void);
 /* the host's EXIT GAME hook (NULL in the game): called after the main menu's EXIT GAME item called the empty function (ROM: 0x800EE7AC) */
 extern void (*boot_exit_game_hook)(void);
+/* the host's start-at-the-title option (0 in the game; NEW, not original behaviour): the start-up screen (front-end state 2, the
+ * MIDWAY legal screen) requests the title at once on its first visit (boot_frontend.c fe_startup_screen). The web build's default. */
+extern int boot_startup_skip;
+void boot_startup_skip_set(int on);
 /* the host's code-image hook (NULL in the game): called when boot_res_load_code has loaded a code image (boot_res_overlay says which overlay
  * is resident), before the game's code runs on it */
 extern void (*boot_res_code_loaded_hook)(void);

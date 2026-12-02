@@ -295,6 +295,19 @@ static int unlock_all(void)
     return RUSH_UNLOCK_ALL_DEFAULT;
 }
 
+/* NEW, NOT original behaviour: "Start at the title": the MIDWAY legal screen is skipped, the game starts on its own title
+ * (gcb_set_start_at_title_option). RUSH_START_AT_TITLE=1 / 0 turns it on / off. Unset, the build decides: RUSH_START_AT_TITLE_DEFAULT,
+ * 1 in the web build (web/build.sh WEB_START_AT_TITLE), 0 here. Never with the quick start or a pad script: their presses are timed
+ * from power-on. */
+#ifndef RUSH_START_AT_TITLE_DEFAULT
+#define RUSH_START_AT_TITLE_DEFAULT 0
+#endif
+static int start_at_title(void)
+{
+    const char *e = env("RUSH_START_AT_TITLE");
+    return e ? strcmp(e, "0") != 0 : RUSH_START_AT_TITLE_DEFAULT;
+}
+
 /* the renderer (GL context current), created on first use */
 static HleView *hle_view(void)
 {
@@ -343,6 +356,10 @@ static void start_boot(void)
     if (online_screens()) {
         gcb_set_online_option(1);
         fprintf(stderr, "[boot] option Online on (NEW, not original behaviour): MAIN MENU row 5 ONLINE opens the online screens (demo data)\n");
+    }
+    if (start_at_title() && !G.quickStart && G.nscript == 0) {
+        gcb_set_start_at_title_option(1);
+        fprintf(stderr, "[boot] option Start at the title on (NEW, not original behaviour): no MIDWAY legal screen\n");
     }
     if (unlock_all()) {
         gcb_set_unlock_all_option(1);

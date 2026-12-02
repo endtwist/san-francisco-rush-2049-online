@@ -56,6 +56,8 @@ void pp_snd_cmd_post_music_stop(void);
 void pp_snd_cmd_post_stop_all(void);
 void pp_exit_game_hook(void);
 void (*boot_exit_game_hook)(void);   /* HOST (boot.h): NULL in the game */
+int boot_startup_skip;   /* HOST (boot.h): 0 in the game */
+void boot_startup_skip_set(int on) { boot_startup_skip = on != 0; }
 void pp_menu_input_sound_play(s32 arg0);
 void menu_input_sound_updown(s32 arg0);
 void menu_input_sound_leftright(s32 arg0);
@@ -94,7 +96,10 @@ static const u8 *lang_str(u32 off) { return lang_table_string(lang_text.strs, of
  * (pak_bytes_to_pages (0x810)), request state 0x04000000. Later passes: start the jingle (blit handle
  * startup_jingle, started flag) and a 3 s deadline; when it has passed (or the screen was left once
  * and a pad pressed an edge bit) stop the jingle and request state 0x40000000 (first time)
- * or 4. */
+ * or 4.
+ * NEW, not original behaviour: with the host's start-at-the-title option (boot_startup_skip, the web build's default) the first
+ * visit requests the title at once, after the first pass (the pak system and the held-START path are the game's): no MIDWAY
+ * screen, no jingle, no 3 s deadline. */
 void fe_startup_screen(void)
 {
     u32 req;
@@ -116,6 +121,11 @@ void fe_startup_screen(void)
             pp_set_next_game_state(0x04000000);
             return;
         }
+    }
+    if (boot_startup_skip != 0 && screen.left_once == 0) {   /* NEW, not original behaviour: the host's start at the title */
+        screen.left_once = 1;
+        pp_set_next_game_state(0x40000000);
+        return;
     }
     if (startup_jingle_started == 0) {
         startup_jingle = pp_NewMultiBlit(0, 0, startup_blits, 2);

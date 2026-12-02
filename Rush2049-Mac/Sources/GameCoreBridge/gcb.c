@@ -408,6 +408,8 @@ void gcb_set_exit_game_option(int on) { g_exit_game_opt = on != 0; }
 int  gcb_exit_game_requested(void) { return g_exit_game_req; }
 /* the ONLINE screens (NEW, opt-in; game/boot/boot_online.c, references/front-end-screens.md) */
 void gcb_set_online_option(int on) { boot_online_set(on); }
+/* start at the title (NEW, opt-in; game/boot/boot_frontend.c fe_startup_screen) */
+void gcb_set_start_at_title_option(int on) { boot_startup_skip_set(on); }
 /* the screens' host (gcb_online.h, game/boot/online_link.h) */
 void gcb_online_publish(const OnlineState *state) { online_link_publish(state); }
 int  gcb_online_take_action(OnlineAction *out) { return online_link_take_action(out); }

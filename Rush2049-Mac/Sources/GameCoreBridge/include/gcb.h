@@ -398,6 +398,10 @@ int  gcb_exit_game_requested(void);
  * built on the game's own menu machinery. Their data comes from the host in gcb_online.h (the demo provider unless
  * another is installed). Set before gcb_boot_start (boot path only). */
 void gcb_set_online_option(int on);
+/* NEW, NOT original behaviour (off by default; the web build's default): start at the title. The start-up screen (the MIDWAY legal
+ * screen, front-end state 2) requests the title at once on its first visit (game/boot/boot_frontend.c fe_startup_screen); the attract
+ * mode and the menus after it are the game's. Set before gcb_boot_start (boot path only). */
+void gcb_set_start_at_title_option(int on);
 /* NEW, NOT original behaviour (off by default; references/unlocks-and-cheats.md): "Unlock all". Every track (TRACK 1-6), stunt
  * arena (STUNT 1-4), OBSTACLE, battle arena (BATTLE 1-8), car, circuit and car part is available, as with
  * the CHEATS screen's ALL CARS / ALL TRACKS / ALL PARTS: the game's own switches (s16 0x801164C0/C2/C4)
