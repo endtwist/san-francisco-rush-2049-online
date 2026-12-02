@@ -233,13 +233,23 @@ static void take_shots(int W, int H)
         }
 }
 
+/* the drawing size: the canvas's own (its width and height attributes). SDL's window keeps the size it was made at (it is not
+ * SDL_WINDOW_RESIZABLE: the page sizes the canvas, web/shell/shell.js sizeCanvas), and the page changes that size after a window resize,
+ * a toggle of high quality or the frame governor's step to 1x density, which can come while the race has the screen and the screens'
+ * instance draws nothing. Drawing at SDL's stale size into a canvas of another size zoomed the screens (the corner of a 2x frame). */
+static void drawing_size(int *w, int *h)
+{
+    EM_ASM({ var c = Module.canvas; HEAP32[$0 >> 2] = c.width; HEAP32[$1 >> 2] = c.height; }, w, h);
+    if (*w <= 0 || *h <= 0) SDL_GL_GetDrawableSize(g_window, w, h);
+}
+
 /* draw the game's latest frame; with want_hash, the FNV-1a 32 of the drawn pixels (0 otherwise) */
 EMSCRIPTEN_KEEPALIVE unsigned web_match_frame(int want_hash)
 {
     if (!g_match_instance) return 0;
     game_latch();
     int W, H;
-    SDL_GL_GetDrawableSize(g_window, &W, &H);
+    drawing_size(&W, &H);
     game_render(W, H, 1.0f / 60.0f);
     g_frames++;
     unsigned hash = want_hash ? pixels_hash(W, H) : 0;
@@ -320,7 +330,7 @@ EMSCRIPTEN_KEEPALIVE void web_frame(void)
     }
     game_update(g_held, pressed);
     int W, H;
-    SDL_GL_GetDrawableSize(g_window, &W, &H);
+    drawing_size(&W, &H);
     game_render(W, H, 1.0f / 60.0f);
     g_frames++;
     take_shots(W, H);
