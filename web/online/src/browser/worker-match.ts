@@ -19,6 +19,7 @@ import { iceServers } from '../turn.js';
 import type { DatagramSender } from '../net-match.js';
 import { PageNetStats } from './net-stats-page.js';
 import { ConnectionLostNotice, NOTICE_AFTER_MS } from './connection-lost.js';
+import { RaceMenu, withoutPause, type RaceMenuState } from './race-menu.js';
 import type { LocalPad } from './local-pad.js';
 import type { AppModule, CarBodyCounts, MatchLog, PageState, RushApp } from './online-page.js';
 import type { FromSim, SimClock, SimRunSettings, SimState, ToSim, VenueTables } from './sim-messages.js';
@@ -104,6 +105,11 @@ export class WorkerMatch {
   private netStats: PageNetStats | null = null;
   private netStatsSent = false;
   private notice: ConnectionLostNotice | null = null;
+  /** START / Escape: the race menu over the running race (an online race never pauses); its car coasts while it is open. */
+  private menu: RaceMenu | null = null;
+  raceMenuState(): RaceMenuState | null {
+    return this.menu?.state ?? null;
+  }
   private frames = 0;
   private finishedAt = 0;
   private lastFrameAt = 0;
@@ -134,6 +140,7 @@ export class WorkerMatch {
       rollbackDepths: {}, ticks: -1, ticksSimulated: 0, overTick: null, results: null, notices: [], linkStates: {}, frames: 0,
       pixelHashes: {}, term: 0, hostChanges: [], events: [], canonicalGaps: [], beginMs: 0, lateMs: 0, stats: {}, desyncs: [],
       corrupted: null, connectionLost: { timesShown: 0, shownMs: 0, shown: false, left: false }, prewarmMs: 0, cpuBenchMs: 0,
+      leftRace: false,
     };
     ctx.page.matches.push(this.log);
     const screens = ctx.screensCanvas;
@@ -308,7 +315,13 @@ export class WorkerMatch {
       settings.RUSH_NETSTATS === '1');
     this.canonicalChangedAt = Date.now();
     this.lastDatagramAt = Date.now();
-    this.notice = new ConnectionLostNotice(document.body, () => void this.leave());
+    this.notice = new ConnectionLostNotice(document.body, () => void this.leave('connection lost'));
+    this.menu = new RaceMenu(document.body, {
+      openSettings: () => (window as unknown as { RushSite?: { openSettings(): void } }).RushSite?.openSettings(),
+      settingsOpen: () => !(document.getElementById('settings')?.hidden ?? true),
+      leave: () => void this.leave('left'),
+      available: () => !this.notice?.shown && !this.finishedAt,
+    });
     app.audioAttach(null);
     app.audioWorkerFeed((port, rate, sinc) => {
       this.audioSinc = sinc;
@@ -477,7 +490,7 @@ export class WorkerMatch {
     try {
       const now = Date.now();
       const f0 = performance.now();
-      this.post({ type: 'pad', input: this.ctx.pad.read() });
+      this.post({ type: 'pad', input: withoutPause(this.ctx.pad.read()), coast: !!this.menu?.isOpen });
       this.updateNotice(now);
       const capturing = this.ctx.capturePending();
       this.ctx.requestCapture(m, () => this.carState());
@@ -655,10 +668,14 @@ export class WorkerMatch {
       .finally(() => (probe.pending = false));
   }
 
-  private async leave() {
-    this.log.connectionLost = { ...this.log.connectionLost, left: true, shown: false };
+  /** The player left the race: gave up on a lost connection, or chose LEAVE RACE in the race menu (online-page.ts MatchInstance.leave). */
+  private async leave(why: 'connection lost' | 'left') {
+    if (why === 'connection lost') this.log.connectionLost = { ...this.log.connectionLost, left: true, shown: false };
+    else this.log.leftRace = true;
     await this.close();
-    await this.ctx.host.matchLeft().catch((e: Error) => console.warn(`[online] leaving the race: ${e.message}`));
+    await this.ctx.host
+      .matchLeft(why === 'connection lost' ? 'CONNECTION LOST: YOU LEFT THE RACE' : 'YOU LEFT THE RACE')
+      .catch((e: Error) => console.warn(`[online] leaving the race: ${e.message}`));
     this.ctx.backToScreens();
   }
 
@@ -744,6 +761,8 @@ export class WorkerMatch {
     this.netStats = null;
     this.notice?.remove();
     this.notice = null;
+    this.menu?.remove();
+    this.menu = null;
     try {
       await this.transport?.close();
     } catch {

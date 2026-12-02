@@ -3,7 +3,8 @@
 #
 #   online/scripts/stage_public.sh [--no-build]
 #
-# Builds the browser app (web/build.sh app page; the build's own -O3 link, no debug info) unless --no-build, then writes:
+# Type-checks web/online and online (tsc --noEmit: a type error stops it), builds the browser app (web/build.sh app page; the build's
+# own -O3 link, no debug info) unless --no-build, then writes:
 #   public/index.html          the page. It has a <base href="/b/<build>/"> so every file it loads comes from that build's folder, and
 #                              its default is this origin's lobby (RUSH_ONLINE_LOBBY: the ONLINE screens) unless the URL sets it.
 #   public/favicon.svg, icon-180.png, og.png   the site's icon and link preview image, at fixed addresses.
@@ -20,6 +21,11 @@ ONLINE="$(cd "$HERE/.." && pwd)"
 ROOT="$(cd "$ONLINE/.." && pwd)"
 BUILD="$ROOT/web/build"
 PUBLIC="$ONLINE/public"
+
+# a type error blocks staging: esbuild bundles the page without checking types (a WorkerMatch without raceMenuState once shipped)
+for pkg in "$ROOT/web/online" "$ONLINE"; do
+  (cd "$pkg" && npx tsc --noEmit -p .) || { echo "error: tsc --noEmit failed in $pkg: not staged"; exit 1; }
+done
 
 if [ "${1:-}" != "--no-build" ]; then
   "$ROOT/web/build.sh" app
