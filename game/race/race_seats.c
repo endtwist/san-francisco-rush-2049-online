@@ -423,22 +423,25 @@ const grid_ofs_t *grid_row(s32 row)
     return &ARRAY_AT(grid_ofs, row);   /* past every row: what the original's address names (overrun.h) */
 }
 
-/* NEW content (not in the original): the AI round-robin rows of 7 .. 16 AI cars. The original's rows 0 .. 6 spread the count over the fewest ticks
- * with at most 3 a tick, the larger shares first (4: 2 2, 5: 3 2, 6: 3 3); these do the same. */
+/* NEW content (not in the original): the AI round-robin rows of 7 .. 16 AI cars. Every row of the original's one-human table runs its AI cars in
+ * at most two ticks (4: 2 2, 5: 3 2, 6: 3 3), so each AI car steps every other tick, with a time step (car_timebase: the ticks since its last step)
+ * of two ticks. These keep that cycle of two ticks, with more cars a tick (the N64's limit of three a tick was its CPU's, not the game's):
+ * a cycle of three to six ticks (the rows' first version, at most three a tick) gave every AI car of a full field a time step of three to six
+ * ticks, so it moved that much further between its steps and met the player's car deep inside it (a light touch hit hard: a wreck). */
 #define AI_ROWS_ORIGINAL 7
-#define AI_ROW_COLUMNS 7
+#define AI_ROW_COLUMNS 3
 #define AI_ROWS_SEATS (RACE_SEATS + 1 - AI_ROWS_ORIGINAL)   /* rows 7 .. 16: every car of a 16-car match may be an AI car */
 static const s16 ai_schedule_seats[AI_ROWS_SEATS][AI_ROW_COLUMNS] = {
-    { 3, 2, 2, -1, -1, -1, -1 },   /*  7 */
-    { 3, 3, 2, -1, -1, -1, -1 },   /*  8 */
-    { 3, 3, 3, -1, -1, -1, -1 },   /*  9 */
-    { 3, 3, 2, 2, -1, -1, -1 },    /* 10 */
-    { 3, 3, 3, 2, -1, -1, -1 },    /* 11 */
-    { 3, 3, 3, 3, -1, -1, -1 },    /* 12 */
-    { 3, 3, 3, 2, 2, -1, -1 },     /* 13 */
-    { 3, 3, 3, 3, 2, -1, -1 },     /* 14 */
-    { 3, 3, 3, 3, 3, -1, -1 },     /* 15 */
-    { 3, 3, 3, 3, 2, 2, -1 },      /* 16 */
+    { 4, 3, -1 },   /*  7 */
+    { 4, 4, -1 },   /*  8 */
+    { 5, 4, -1 },   /*  9 */
+    { 5, 5, -1 },   /* 10 */
+    { 6, 5, -1 },   /* 11 */
+    { 6, 6, -1 },   /* 12 */
+    { 7, 6, -1 },   /* 13 */
+    { 7, 7, -1 },   /* 14 */
+    { 8, 7, -1 },   /* 15 */
+    { 8, 8, -1 },   /* 16 */
 };
 
 /* NEW content: the row of five AI cars with two or more humans (row 7 + 5), which the original never needs (a six-car race of two humans has

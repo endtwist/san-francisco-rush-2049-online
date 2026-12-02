@@ -148,8 +148,8 @@ const struct grid_ofs_t *grid_row(s32 row);
 f32 arena_seat_side_offset(s32 slot);
 
 /* The AI round-robin (sim_step.c): row = the AI car count, entry k = the AI cars updated in the k-th tick of a cycle, -1 ends the row. The
- * original's ai_schedule has rows 0 .. 6 (at most 3 a tick: 3, 2+2, 3+2, 3+3); rows of 7 .. 16 AI cars, in a match of more than six
- * cars, are new content following that rule (the original's table has more rows; a race of six cars reads them as before). */
+ * original's ai_schedule has rows 0 .. 6 (3, 2+2, 3+2, 3+3: every AI car steps every other tick); rows of 7 .. 16 AI cars, in a match of more
+ * than six cars, are new content with the same cycle of two ticks (the original's table has more rows; a race of six cars reads them as before). */
 s16 ai_schedule_entry(s32 row, s32 col);
 /* The rows the original adds to the AI count when two or more humans drive on this machine (rows 7 .. 11: at most two AI cars a tick, for the
  * split screen's frame time): 7. A match of more than six cars keeps the rows of the AI count (0 .. 16) whatever its human count: its humans are

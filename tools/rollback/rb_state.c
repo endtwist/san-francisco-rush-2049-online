@@ -14,8 +14,8 @@ static void car_line(FILE *f, long tick, int i)
                "tune=%d variant=%d style=%d laps=%d place=%d\n",
             tick, i, c->kind, c->s7CA, c->in_game, c->car_type, c->transmission_type, c->autotrans, c->tune_type, c->category, c->traction_type,
             c->mass_type, c->body_type, c->tune, c->variant, c->style, c->laps, d->place);
-    fprintf(f, "%ld car%d pos=%.4f,%.4f,%.4f vel=%.4f,%.4f,%.4f distance=%.4f\n", tick, i, c->reckonRWR[0], c->reckonRWR[1], c->reckonRWR[2],
-            c->RWV_x, c->RWV_y, c->RWV_z, d->distance);
+    fprintf(f, "%ld car%d pos=%.4f,%.4f,%.4f vel=%.4f,%.4f,%.4f distance=%.4f dt=%.4f\n", tick, i, c->reckonRWR[0], c->reckonRWR[1], c->reckonRWR[2],
+            c->RWV_x, c->RWV_y, c->RWV_z, d->distance, c->dt);
 }
 
 void race_state_write(FILE *f, long tick, int with_setup)
