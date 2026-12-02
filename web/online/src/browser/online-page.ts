@@ -348,6 +348,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   const carProbeEvery = Number(settings.RUSH_CAR_PROBE || 0);
   /** The match frames interpolate on the draw clock (MatchInstance.frame); RUSH_VIEW_INTERP=0 draws each as built. */
   const viewInterp = settings.RUSH_VIEW_INTERP !== '0';
+  /** A match page behind the clock skips draws to catch up (MatchInstance.frame). */
+  const catchUpSkip = settings.RUSH_CATCH_UP_SKIP !== '0';
+  const CATCH_UP_BEHIND_TICKS = 3, CATCH_UP_SKIP_MS = 100;
   const carProbeSamples: unknown[] = [];
   const shotBodies: Record<string, unknown> = {};
   /** web_car_bodies of each match this page played, the last frame's (window.rushOnline.carBodies) */
@@ -470,6 +473,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     private netStatsSent = false;
     /** When the last display frame ended (performance.now), for the frame governor. */
     private lastFrameAt = 0;
+    /** When the match frame was last drawn (Date.now), and the display frames that skipped the draw to catch up. */
+    private lastDrawAt = 0;
+    private drawsSkipped = 0;
 
     cutNetwork() {
       this.networkCut = true;
@@ -737,11 +743,19 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
         requestCapture(m, () => this.carState(), () => this.carBodies());
         const d0 = performance.now();
-        // the draw clock: the frames interpolate between the last two built at the timeline's tick now (?RUSH_VIEW_INTERP=0: drawn as built)
-        m._web_match_set_present_tick?.(viewInterp ? run.net.session.tickNow(performance.timeOrigin + performance.now()) : -1);
-        const pixels = m._web_match_frame(wantHash);
-        if (carProbeEvery > 0 && ++carProbeFrames % carProbeEvery === 0) carProbeSamples.push(this.carBodies());
-        this.countCarBodies();
+        // a page behind the clock (a slow machine catching up) gives the frame's time to the simulation: no draw while it is more than
+        // CATCH_UP_BEHIND_TICKS behind, for at most CATCH_UP_SKIP_MS at a time (?RUSH_CATCH_UP_SKIP=0: draws every frame)
+        const behind = run.net.session.tickNow(now) - run.timeline.simulatedTick;
+        const skipDraw = catchUpSkip && !wantHash && behind > CATCH_UP_BEHIND_TICKS && now - this.lastDrawAt < CATCH_UP_SKIP_MS;
+        let pixels = 0;
+        if (!skipDraw) {
+          // the draw clock: the frames interpolate between the last two built at the timeline's tick now (?RUSH_VIEW_INTERP=0: drawn as built)
+          m._web_match_set_present_tick?.(viewInterp ? run.net.session.tickNow(performance.timeOrigin + performance.now()) : -1);
+          pixels = m._web_match_frame(wantHash);
+          if (carProbeEvery > 0 && ++carProbeFrames % carProbeEvery === 0) carProbeSamples.push(this.carBodies());
+          this.countCarBodies();
+          this.lastDrawAt = now;
+        } else this.drawsSkipped++;
         const drawMs = performance.now() - d0;
         this.timing.drawMs += drawMs;
         this.frameWork[Math.min(400, Math.floor((stepMs + drawMs) * 4))]++;
@@ -1038,7 +1052,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.corrupted = run.corrupted;
       this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: run.snapshots.agreedTick ?? -2, agreedPromotions: run.snapshots.agreedPromotions, agreedMissed: run.snapshots.agreedMissed, agreedDropped: run.snapshots.agreedDropped, snapshotPeakKept: run.snapshots.peakKept, snapshotPeakUndoBytes: run.snapshots.peakUndoBytes, snapshotPeakKeptBytes: run.snapshots.peakKeptBytes, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
       this.log.heavyFrames = this.heavyFrames;
-      if (this.netStats && (this.frames % 30 === 0 || run.finished)) this.log.netStats = this.netStats.stats.summary();
+      if (this.netStats && (this.frames % 30 === 0 || run.finished)) this.log.netStats = { ...this.netStats.stats.summary(), drawsSkipped: this.drawsSkipped };
       this.log.cost = { all: { ...this.cost.all }, heavy: { ...this.cost.heavy }, ticksPerFrame: Object.fromEntries([...this.ticksPerFrame].map((n, i) => [String(i), n]).filter(([, n]) => n)) };
     }
 

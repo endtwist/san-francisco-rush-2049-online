@@ -1,7 +1,8 @@
 // web/shell/audio-worklet.js -- the audio output of the web host: plays the float stereo frames the page copies out of the game's
 // mixer ring (gcb_audio_render, game/audio/mixer.c) after every frame. A jitter buffer as the Windows host's SDL callback
 // (Rush2049-Win/src/audio.c): output starts once `prime` frames (about 50 ms) are queued; a render quantum that cannot be served
-// whole plays silence and primes again, so the game's sample stream is never split by a partial underrun.
+// whole plays silence and primes again, so the game's sample stream is never split by a partial underrun. The prime adapts to the
+// page's delivery (setPrime): a page whose pushes come in bursts (a slow machine's frames) gets a deeper buffer, at most 100 ms.
 //
 // The queue is kept near real time. The page pushes after every display frame, so the queue saw-tooths by a frame's worth of sound;
 // what stays queued at the bottom of that saw-tooth is standing latency. It grows whenever the page delivers a burst: a main-thread
@@ -27,9 +28,13 @@ class RushMixerOutput extends AudioWorkletProcessor {
     this.ring = new Float32Array(this.capacity * 2);
     this.read = 0;
     this.write = 0;
-    this.prime = Math.round(sampleRate * 0.05);
-    this.standingMax = Math.round(sampleRate * 0.08);
-    this.hardMax = Math.round(sampleRate * 0.2);
+    // the jitter buffer adapts to how bursty the page's pushes are: each underrun raises the prime by 10 ms (at most 100 ms), each
+    // 5 s without one lowers it by 10 ms (at least 50 ms); the trims keep the standing queue near it
+    this.primeMin = Math.round(sampleRate * 0.05);
+    this.primeMax = Math.round(sampleRate * 0.1);
+    this.primeStep = Math.round(sampleRate * 0.01);
+    this.calmFrames = 0;
+    this.setPrime(this.primeMin);
     this.priming = true;
     this.windowFrames = Math.round(sampleRate * STANDING_WINDOW);
     this.windowLeft = this.windowFrames;
@@ -46,6 +51,13 @@ class RushMixerOutput extends AudioWorkletProcessor {
   }
 
   queued() { return (this.write - this.read + this.capacity) % this.capacity; }
+
+  /** The queue output starts at; the standing level kept (prime + 30 ms) and the cut level (at least 200 ms). */
+  setPrime(frames) {
+    this.prime = frames;
+    this.standingMax = frames + Math.round(sampleRate * 0.03);
+    this.hardMax = Math.max(Math.round(sampleRate * 0.2), 2 * frames);
+  }
 
   push(samples) {
     const frames = samples.length / 2;
@@ -85,7 +97,11 @@ class RushMixerOutput extends AudioWorkletProcessor {
     if (q > this.stats.queuedMax) this.stats.queuedMax = q;
     if (this.priming && q >= this.prime) this.priming = false;
     if (this.priming || q < n) {
-      if (!this.priming) this.stats.underruns++;
+      if (!this.priming) {
+        this.stats.underruns++;
+        this.setPrime(Math.min(this.primeMax, this.prime + this.primeStep));
+        this.calmFrames = 0;
+      }
       this.priming = true;
       left.fill(0); right.fill(0);
       this.lastLeft = this.lastRight = 0;
@@ -105,6 +121,11 @@ class RushMixerOutput extends AudioWorkletProcessor {
       }
       this.lastLeft = left[n - 1];
       this.lastRight = right[n - 1];
+      this.calmFrames += n;
+      if (this.calmFrames >= 5 * sampleRate) {
+        this.calmFrames = 0;
+        this.setPrime(Math.max(this.primeMin, this.prime - this.primeStep));
+      }
       this.windowMin = Math.min(this.windowMin, this.queued());
       this.windowLeft -= n;
       if (this.windowLeft <= 0) {
@@ -115,7 +136,7 @@ class RushMixerOutput extends AudioWorkletProcessor {
     this.statsLeft -= n;
     if (this.statsLeft <= 0) {
       this.statsLeft = this.statsEvery;
-      this.port.postMessage({ queued: this.queued(), sampleRate, ...this.stats });
+      this.port.postMessage({ queued: this.queued(), prime: this.prime, sampleRate, ...this.stats });
       this.stats.queuedMax = 0;
     }
     return true;

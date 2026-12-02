@@ -420,7 +420,7 @@
         const s = e.data, ms = (frames) => Math.round((1000 * frames) / s.sampleRate), st = window.rushAudioStats;
         Object.assign(st, {
           queuedMs: ms(s.queued), queuedMaxMs: ms(s.queuedMax), trims: s.trims, trimmedMs: ms(s.trimmedFrames), underruns: s.underruns,
-          overflowMs: ms(s.overflowFrames), sampleRate: s.sampleRate,
+          overflowMs: ms(s.overflowFrames), primeMs: ms(s.prime), sampleRate: s.sampleRate,
           baseLatencyMs: Math.round(1000 * (ctx.baseLatency || 0)), outputLatencyMs: Math.round(1000 * (ctx.outputLatency || 0)),
           reports: st.reports + 1,
         });
