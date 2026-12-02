@@ -79,6 +79,10 @@ const randomNames = args['random-names'] === '1';
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 // --park 0,1: those pages do not drive (no autopilot, no input): their cars stay on the grid, as a player who stops
 const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number);
+// --keys-page I --keys-at T --keys K1,K2,..: keys page I presses mid-race (see the race below)
+const keysPage = args['keys-page'] !== undefined ? Number(args['keys-page']) : -1;
+const keysAt = Number(args['keys-at'] || 600);
+const keyList = String(args.keys ?? 'Enter').split(',').filter(Boolean);
 
 // The game's blink of a car in its grace period (cars/blink_resurrecting_cars.c, render/car_draw_cb.c), one step per frame of the N64's
 // (24 a second): the blink's flag is set on 3 steps of 4 before 2 s, 2 of 3 before 4 s, then 1 of 2; car_draw_cb toggles the body's hidden
@@ -568,6 +572,61 @@ try {
     await victim.page.evaluate((ms) => { const end = Date.now() + ms; while (Date.now() < end); }, stallMs);
     say(`page${stallPage}: running again`);
   }
+  // --keys-page I --keys-at T --keys K1,K2,..: page I presses those keys one after another once it reaches tick T (`wait<ms>` waits
+  // instead). After each step every page is screenshotted (<out>/keys<k>_page<i>.png, the DOM over the canvas) and its phase,
+  // tick and screen position are recorded (report.keySteps): what a key such as START (Enter) does to the race on every page.
+  if (keysPage >= 0 && keysPage < pages.length) {
+    const p = pages[keysPage];
+    await waitFor(p, `tick ${keysAt}`, (s) => s.last && s.last.ticks >= keysAt, 300000);
+    report.keySteps = [];
+    const snapshot = async (k, key) => {
+      const row = { step: k, key, pages: [] };
+      for (const q of pages.filter((x) => !x.closed)) {
+        const s = await state(q).catch(() => null);
+        row.pages.push({ page: q.i, phase: s?.phase, where: s?.where, tick: s?.last?.ticks, canonical: s?.last?.stats?.canonicalTick,
+                         menu: await q.page.evaluate(() => window.rushOnline.raceMenu?.() ?? null).catch(() => null) });
+        await q.page.screenshot({ path: path.join(out, `keys${k}_page${q.i}.png`) }).catch(() => {});
+      }
+      report.keySteps.push(row);
+      say(`keys step ${k} (${key}): ${row.pages.map((x) => `page${x.page} ${x.phase} tick ${x.tick} where ${x.where}${x.menu ? ' menu ' + JSON.stringify(x.menu) : ''}`).join(' | ')}`);
+    };
+    await snapshot(0, 'before');
+    let k = 1;
+    for (const key of keyList) {
+      if (key.startsWith('wait')) await sleep(Number(key.slice(4)));
+      else {
+        await p.page.keyboard.down(key);
+        await sleep(250);
+        await p.page.keyboard.up(key);
+        await sleep(1500);
+      }
+      await snapshot(k++, key);
+    }
+    // the race goes on everywhere while a race menu is open: every page racing, every page's tick past the step before's
+    for (let j = 1; j < report.keySteps.length; j++) {
+      const before = report.keySteps[j - 1], now = report.keySteps[j];
+      if (!now.pages.some((x) => x.menu?.open)) continue;
+      for (const x of now.pages) {
+        const was = before.pages.find((y) => y.page === x.page);
+        if (x.phase !== 'racing' || !(x.tick > (was?.tick ?? Infinity)))
+          report.failures.push(`keys step ${j}: page${x.page} ${x.phase} at tick ${x.tick} (was ${was?.tick}) with a race menu open`);
+      }
+    }
+    // LEAVE RACE: the page is back on the ONLINE screens (its room lobby, or the ONLINE menu with the room gone) while the race goes
+    // on for the others; its seat is checked as a closed page's is (a drone took it over, the results list it as DNF)
+    const after = await state(p);
+    if (after.phase === 'screens' && after.last?.leftRace) {
+      p.seat = after.last.seat;
+      p.leftLog = after.last;
+      p.closed = true;
+      const room = after.lobby.room;
+      report.leftPage = { page: p.i, seat: p.seat, atTick: after.last.ticks, where: after.where, screen: screenOf(after.where), inRoom: room.in_room,
+                          status: after.lobby.status };
+      fs.writeFileSync(path.join(out, `page${p.i}.log`), p.log.join('\n') + '\n');
+      say(`page${p.i}: left the race at tick ${after.last.ticks} (seat ${p.seat}); now on screen ${screenOf(after.where)}, in room ${room.in_room}, "${after.lobby.status}"`);
+      if (![SC.LOBBY, SC.ONLINE].includes(screenOf(after.where))) report.failures.push(`page${p.i}: after LEAVE RACE on screen ${screenOf(after.where)}, not the room lobby or ONLINE`);
+    }
+  }
   const live = pages.filter((p) => !p.closed);
   // mid-race frames: at tick 900 (page<i>_race.png), and at every tick of --race-shots T1,T2,.. (page<i>_race_<T>.png)
   const shotTicks = args['race-shots'] ? String(args['race-shots']).split(',').map(Number) : [];
@@ -777,16 +836,17 @@ try {
 
 const matches = logs.map((l) => l.match).filter(Boolean);
 const closed = pages.find((p) => p.closed);
+const left = pages.find((p) => p.leftLog);
 const expectLogs = N - (closed ? 1 : 0);
 if (matches.length !== expectLogs) report.failures.push(`${expectLogs - matches.length} page(s) have no match log`);
 report.closedPage = closed ? { page: closed.i, seat: closed.seat, atTick: closeAt } : null;
 report.stalledPage = stallPage >= 0 ? { page: stallPage, atTick: stallAt, ms: stallMs } : null;
-if (closed && matches[0]?.results) {   // the closed page's seat: its car still in the results (a drone drove it from the takeover)
+if (closed && matches[0]?.results) {   // the closed (or left) page's seat: its car in the results, driven by a drone from the takeover, listed as DNF
   const r = matches[0].results;
   const places = r.places.slice(0, r.count);
   report.closedSeatPlace = places.findIndex((x) => x.seat === closed.seat);
-  if (report.closedSeatPlace < 0 || !(places[report.closedSeatPlace].time_ms > 0))
-    report.failures.push(`the closed page's seat ${closed.seat} did not finish`);
+  if (report.closedSeatPlace < 0 || places[report.closedSeatPlace].kind !== 1 || places[report.closedSeatPlace].time_ms >= 0)
+    report.failures.push(`the closed page's seat ${closed.seat} is not in the results as DNF (${JSON.stringify(places[report.closedSeatPlace] ?? null)})`);
   const takeover = (matches[0].events || []).find((e) => e.type === 1 && e.seat === closed.seat);
   report.closedSeatTakeoverTick = takeover ? takeover.tick : null;
   if (!takeover) report.failures.push(`no drone took the closed page's seat ${closed.seat} over`);
@@ -829,6 +889,15 @@ if (desyncPage >= 0) {
 }
 let compared = 0;
 const mismatches = [];
+if (left) {   // the page that left: its hashes up to its leave against every page that raced on
+  for (const [b, m] of matches.entries())
+    for (const [t, h] of Object.entries(left.leftLog.hashes)) {
+      const o = m.hashes[t];
+      if (o === undefined) continue;
+      compared++;
+      if (o !== h) mismatches.push(`tick ${t}: page${left.i} ${h} match log ${b} ${o}`);
+    }
+}
 for (let a = 0; a < matches.length; a++)
   for (let b = a + 1; b < matches.length; b++)
     for (const [t, h] of Object.entries(matches[a].hashes)) {

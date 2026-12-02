@@ -36,6 +36,9 @@ import type { DatagramSender, DesyncRecord } from '../net-match.js';
 import type { OnlineResults } from '../online-types.js';
 import { LocalPad, autopilotPad } from './local-pad.js';
 import { ConnectionLostNotice, NOTICE_AFTER_MS } from './connection-lost.js';
+import { RaceMenu, withoutPause, type RaceMenuState } from './race-menu.js';
+import { markLeftSeats } from '../left-seats.js';
+import { NEUTRAL_INPUT } from '../../../../online/lib/protocol/types.js';
 import { LeaderboardClient, loadIdentity, saveIdentity } from '../leaderboard-client.js';
 import { RecordsHost } from '../records-host.js';
 import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port.js';
@@ -142,6 +145,8 @@ interface PageState {
   boardRuns: BoardRunLog[];
   /** Tests: the current match's datagrams stop both ways from now on (with the browser context offline, a page that lost its network). */
   cutNetwork(): void;
+  /** The race menu of the current match (race-menu.ts), null outside a race. */
+  raceMenu(): RaceMenuState | null;
 }
 
 interface MatchLog {
@@ -181,6 +186,8 @@ interface MatchLog {
   corrupted: { tick: number; address: number; what: string } | null;
   /** The "connection lost" notice: how many times it showed, for how long in all (ms), whether it is up now, whether the player left. */
   connectionLost: { timesShown: number; shownMs: number; shown: boolean; left: boolean };
+  /** The player left the race through the race menu's LEAVE RACE. */
+  leftRace: boolean;
   /** The renderer's warm-up before tick 0 (the race's first frame drawn while the clock has not started yet), ms. */
   prewarmMs: number;
 }
@@ -263,6 +270,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     records: () => structuredClone(records.state),
     boardRuns: [],
     cutNetwork: () => match?.cutNetwork(),
+    raceMenu: () => match?.raceMenuState() ?? null,
   };
   (window as unknown as { rushOnline: PageState }).rushOnline = page;
   const pendingCaptures: string[] = [];
@@ -462,6 +470,11 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.networkCut = true;
       console.log('[online] test: the network is cut');
     }
+    /** START / Escape: the race menu over the running race (an online race never pauses); its car coasts while it is open. */
+    private menu: RaceMenu | null = null;
+    raceMenuState(): RaceMenuState | null {
+      return this.menu?.state ?? null;
+    }
     private readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, drawMs: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0 };
     /** The work of each display frame (step + draw, ms) in 0.25 ms buckets up to 100 ms (the last bucket takes the rest): its p50 / p95 / p99. */
     private readonly frameWork = new Uint32Array(401);
@@ -520,6 +533,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         desyncs: [],
         corrupted: null,
         connectionLost: { timesShown: 0, shownMs: 0, shown: false, left: false },
+        leftRace: false,
         prewarmMs: 0,
       };
       page.matches.push(this.log);
@@ -608,7 +622,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         seat,
         transport: { send: (to, bytes) => !this.networkCut && sender.send(to, bytes) },
         serverOffsetMs: host.localMinusServerMs,
-        localPad: (run) => (autopilot ? autopilotPad(run.autopilotStick()) : pad.read()),
+        localPad: (run) => (this.menu?.isOpen ? NEUTRAL_INPUT : withoutPause(autopilot ? autopilotPad(run.autopilotStick()) : pad.read())),
         snapshotEvery: settings.RUSH_SNAPSHOT_EVERY ? Number(settings.RUSH_SNAPSHOT_EVERY) : 'frontier',
         maxTicksPerStep: Number(settings.RUSH_MAX_TICKS_PER_FRAME || 8),
         maxTicksWithFrame: Number(settings.RUSH_MAX_TICKS_WITH_FRAME || 4),
@@ -663,7 +677,13 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.canonicalChangedAt = Date.now();
       this.lastDatagramAt = Date.now();
       this.heartbeat = startHeartbeat(() => this.pumpBetweenFrames());
-      this.notice = new ConnectionLostNotice(document.body, () => void this.leave());
+      this.notice = new ConnectionLostNotice(document.body, () => void this.leave('connection lost'));
+      this.menu = new RaceMenu(document.body, {
+        openSettings: () => (window as unknown as { RushSite?: { openSettings(): void } }).RushSite?.openSettings(),
+        settingsOpen: () => !(document.getElementById('settings')?.hidden ?? true),
+        leave: () => void this.leave('left'),
+        available: () => !this.notice?.shown && !this.finishedAt,
+      });
       this.run.net.onDesync = (d, phase) => {
         if (phase === 'found')
           console.error(
@@ -937,13 +957,28 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         .finally(() => (probe.pending = false));
     }
 
-    /** The player gave up on a lost connection: the match instance goes, the lobby hears that this game left the race. */
-    private async leave() {
-      this.log.connectionLost = { ...this.log.connectionLost, left: true, shown: false };
+    /**
+     * The player left the race: gave up on a lost connection, or chose LEAVE RACE in the race menu. The match instance goes and the
+     * lobby hears that this game left the race; the other peers see the seat drop as for a lost connection (the drone takes it over,
+     * and their results list it as DNF: left-seats.ts). A host that leaves hands the match on as a host that drops does (the lobby's
+     * host-lost arbiter).
+     */
+    private async leave(why: 'connection lost' | 'left') {
+      if (why === 'connection lost') this.log.connectionLost = { ...this.log.connectionLost, left: true, shown: false };
+      else this.log.leftRace = true;
       this.sync();
       await this.close();
-      await host.matchLeft().catch((e: Error) => console.warn(`[online] leaving the race: ${e.message}`));
+      await host
+        .matchLeft(why === 'connection lost' ? 'CONNECTION LOST: YOU LEFT THE RACE' : 'YOU LEFT THE RACE')
+        .catch((e: Error) => console.warn(`[online] leaving the race: ${e.message}`));
       backToScreens();
+    }
+
+    /** The results at the race's end, with the seats that left marked DNF (the same on every peer: the canonical events). */
+    private finalResults(): OnlineResults | null {
+      const run = this.run!;
+      if (!run.results || run.overTick === null) return run.results;
+      return markLeftSeats(run.results, run.net.session.log.allEvents(), run.overTick);
     }
 
     private lobbyAsk: Promise<void> | null = null;
@@ -1001,7 +1036,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.ticks = run.timeline.simulatedTick;
       this.log.ticksSimulated = run.ticksSimulated;
       this.log.overTick = run.overTick;
-      this.log.results = run.results;
+      this.log.results = this.finalResults();
       this.log.frames = this.frames;
       this.log.hostSeat = run.net.session.hostSeat;
       this.log.term = run.net.session.epoch;
@@ -1025,7 +1060,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
 
     private async finish() {
       this.sync();
-      const results = this.run!.results!;
+      const results = this.finalResults()!;
       await host.matchFinished(results);
       page.phase = 'results-sent';
       await this.close();
@@ -1037,6 +1072,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.heartbeat = null;
       this.notice?.remove();
       this.notice = null;
+      this.menu?.remove();
+      this.menu = null;
       try {
         await this.transport?.close();
       } catch {

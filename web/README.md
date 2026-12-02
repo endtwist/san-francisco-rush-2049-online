@@ -240,7 +240,15 @@ node web/test/online_e2e.mjs --pages 2 --invite $CODE --out /tmp/online-e2e/run 
 Other cases: `--close-page 0 --close-at 1500` (the host's tab closes; the lobby moves the host term and a drone takes the seat over),
 `--stall-page 0 --stall-ms 3000` (the host's tab freezes), `--desync-page I --desync-at T` (a forced desync, above), `--race-shots
 T1,T2` (frames of every page at those ticks), `--debug-tick T [--debug-stacks 1]` (where two pages' states differ, named), `--sound 1`
-(a real AudioContext on every page instead of the sample hash: each page's output must not be silent mid-race).
+(a real AudioContext on every page instead of the sample hash: each page's output must not be silent mid-race), `--keys-page 1
+--keys-at 600 --keys Enter,wait3000,Enter` (page 1 presses those keys mid-race; every page is screenshotted after each step).
+
+An online race never pauses. START is kept out of the match's inputs: the game's own pause menu stops the race for every seat and
+gives its RESTART and QUIT to player 1. START or Escape opens the race menu on that page only (`web/online/src/browser/race-menu.ts`):
+RESUME, SETTINGS, LEAVE RACE. The race goes on underneath, and that page's car gets the neutral pad while the menu is open. LEAVE RACE
+asks first, then takes the page back to its room lobby. The others see the seat drop as they would a lost connection: a drone takes
+the car over (a host that leaves hands over as a host that drops does), and the results list the seat as DNF, after every car that
+finished (`web/online/src/left-seats.ts`). A seat taken over after a lost connection is listed as DNF the same way.
 
 `web/test/human_e2e.mjs --invite $CODE` plays the page's first minutes the way a person does: a click, then Return and the arrows,
 with the page's defaults (a Controller Pak, real sound, the browsers' autoplay rule in force). Return on the MAIN MENU's ONLINE row
