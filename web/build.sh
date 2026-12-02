@@ -138,6 +138,7 @@ build_app() {
   # "Unlock all" is on by default in the web app (every track, arena, car and part; Rush2049-Win/src/game.c unlock_all):
   # WEB_UNLOCK_ALL=0 (the environment) builds an app with it off by default. Page side only: the match instance never sets the option.
   CFLAGS_APP="$CFLAGS_APP -DRUSH_UNLOCK_ALL_DEFAULT=${WEB_UNLOCK_ALL:-1}"
+  CFLAGS_APP="$CFLAGS_APP -DRUSH_TREES3D_DEFAULT=${WEB_TREES3D:-0}"
   echo "[web] app: bridge + host"
   for f in gcb gcb_match gcb_online_match gcb_online_handoff gcb_dev_camera; do   # the bridge, its online match calls, the screens' hand-over, review runs' camera
     $CC $CFLAGS_GCB -c "$MAC/GameCoreBridge/$f.c" -o "$OBJ/$f.o"

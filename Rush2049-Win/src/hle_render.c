@@ -76,7 +76,10 @@ int hle_renderer_init(HleRenderer *r, const char *resources, const char *texture
     const char *seams = getenv("RUSH_SKY_SEAMS");   /* comparison frames: RUSH_SKY_SEAMS=0, the round sky's panels clamped at their edges */
     r->config.skySeams = !(seams && strcmp(seams, "0") == 0);
     const char *trees = getenv("RUSH_TREES3D");   /* comparison frames: RUSH_TREES3D=0, the game's crossed-card trees and flat forest walls */
-    r->config.trees3D = !(trees && strcmp(trees, "0") == 0);
+#ifndef RUSH_TREES3D_DEFAULT
+#define RUSH_TREES3D_DEFAULT 1
+#endif
+    r->config.trees3D = trees ? strcmp(trees, "0") != 0 : RUSH_TREES3D_DEFAULT;   /* the web build ships the game's own trees for now (RUSH_TREES3D_DEFAULT=0) */
     static const float defaultSun[3] = { 0.40f, 0.70f, 0.35f }, defaultSunColor[3] = { 1.0f, 0.85f, 0.65f };   /* until the look sets its venue's */
     memcpy(r->forest.sunDirection, defaultSun, sizeof defaultSun);
     memcpy(r->forest.sunColor, defaultSunColor, sizeof defaultSunColor);
