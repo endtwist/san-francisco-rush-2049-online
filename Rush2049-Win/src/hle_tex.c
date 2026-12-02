@@ -285,7 +285,7 @@ static HleTexEntry *add_entry(HleTexCache *c, HleTexEntry e)
 
 /* ---- frame bookkeeping ---- */
 
-void hle_tex_begin_frame(HleTexCache *c) { c->frame++; }
+void hle_tex_begin_frame(HleTexCache *c) { c->frame++; c->frameFileMs = 0; }
 
 static int cmp_last(const void *a, const void *b)
 {
@@ -402,58 +402,92 @@ unsigned char *hle_tex_image(HleTexCache *c, int i, const HleFrame *f, int *w, i
     return img;
 }
 
-const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f)
+/* A frame's replacement files load (PNG decode, upload, the mip chain) on the drawing thread: a frame that meets many new textures at once
+ * (a new part of the track, a slow machine) held its draw for hundreds of ms. Once a frame has spent this long on them, the next new
+ * textures are drawn from the frame's own texels (the same image for the resources folder's same-size files) and their files load on
+ * the following frames. */
+#define HLE_TEX_FILE_BUDGET_MS 4.0
+
+/* Key `info`'s texture into e (its file's replacement, else the frame's texels); with no time left this frame, the frame's texels as a
+ * provisional entry. */
+static void resolve(HleTexCache *c, const HleTexInfo *info, int i, const HleFrame *f, HleTexEntry *e)
 {
-    if (i < 0 || i >= f->ntex) return NULL;
-    const HleTexInfo *info = &f->tex[i];
-    int ix = table_find(c, info->key);
-    if (ix >= 0) {
-        c->entries[ix].lastFrame = c->frame;
-        c->stats.hits++;
-        return &c->entries[ix];
-    }
-    c->stats.misses++;
-    HleTexEntry e;
-    memset(&e, 0, sizeof e);
-    e.key = info->key;
-    e.lastFrame = c->frame;
     char path[1300];
     const char *file = folder_file(&c->pack, info->key, path, sizeof path);
     if (!file) file = folder_file(&c->resources, info->key, path, sizeof path);
+    if (file && c->frameFileMs >= HLE_TEX_FILE_BUDGET_MS) {
+        e->provisional = 1;
+        c->stats.deferred++;
+        file = NULL;
+    }
     if (file && c->highQuality) {
         double t0 = now_s();
         int slot = shared_file(c, file);
         if (slot) {
             const HleFileTex *ft = &c->files[slot - 1];
-            e.tex = ft->tex; e.sharedFile = slot; e.substituted = 1; e.mipmapped = 1; e.w = ft->w; e.h = ft->h;
-            e.upscaled = ft->w > info->w || ft->h > info->h;
+            e->tex = ft->tex; e->sharedFile = slot; e->substituted = 1; e->mipmapped = 1; e->w = ft->w; e->h = ft->h;
+            e->upscaled = ft->w > info->w || ft->h > info->h;
         }
-        c->stats.substituteMs += (now_s() - t0) * 1000.0;
+        double ms = (now_s() - t0) * 1000.0;
+        c->stats.substituteMs += ms;
+        c->frameFileMs += ms;
     } else if (file) {
         double t0 = now_s();
         int w = 0, h = 0;
         unsigned char *img = png_load(file, &w, &h);
         if (img && w > 0 && h > 0) {
             int big = w > info->w || h > info->h;
-            e.tex = upload(w, h, img, big);
-            if (e.tex) {
-                e.substituted = 1; e.mipmapped = big; e.w = w; e.h = h;
+            e->tex = upload(w, h, img, big);
+            if (e->tex) {
+                e->substituted = 1; e->mipmapped = big; e->w = w; e->h = h;
                 c->stats.substituted++;
                 c->stats.substitutedBytes += (long long)w * h * 4;
             }
         }
         free(img);
-        c->stats.substituteMs += (now_s() - t0) * 1000.0;
+        double ms = (now_s() - t0) * 1000.0;
+        c->stats.substituteMs += ms;
+        c->frameFileMs += ms;
     }
-    if (!e.tex && info->w > 0 && info->h > 0) {
+    if (!e->tex && info->w > 0 && info->h > 0) {
         uint32_t nb = 0;
         const uint8_t *px = hle_frame_pixels(f, i, &nb);
         if (px && nb >= (uint32_t)info->w * (uint32_t)info->h * 4u) {
-            if (c->highQuality) { e.tex = upload_with_chain(info->w, info->h, px); e.mipmapped = e.tex != 0; }
-            else e.tex = upload(info->w, info->h, px, 0);
-            e.w = info->w; e.h = info->h;
+            if (c->highQuality && !e->provisional) { e->tex = upload_with_chain(info->w, info->h, px); e->mipmapped = e->tex != 0; }
+            else e->tex = upload(info->w, info->h, px, 0);
+            e->w = info->w; e->h = info->h;
         }
     }
+}
+
+const HleTexEntry *hle_tex_get(HleTexCache *c, int i, const HleFrame *f)
+{
+    if (i < 0 || i >= f->ntex) return NULL;
+    const HleTexInfo *info = &f->tex[i];
+    int ix = table_find(c, info->key);
+    if (ix >= 0) {
+        HleTexEntry *have = &c->entries[ix];
+        have->lastFrame = c->frame;
+        c->stats.hits++;
+        if (have->provisional && c->frameFileMs < HLE_TEX_FILE_BUDGET_MS) {   /* its file's turn: the replacement takes its place */
+            HleTexEntry e;
+            memset(&e, 0, sizeof e);
+            e.key = info->key;
+            e.lastFrame = c->frame;
+            resolve(c, info, i, f, &e);
+            if (e.tex) {
+                glDeleteTextures(1, &have->tex);
+                *have = e;
+            }
+        }
+        return have;
+    }
+    c->stats.misses++;
+    HleTexEntry e;
+    memset(&e, 0, sizeof e);
+    e.key = info->key;
+    e.lastFrame = c->frame;
+    resolve(c, info, i, f, &e);
     if (!e.tex) return NULL;
     return add_entry(c, e);
 }

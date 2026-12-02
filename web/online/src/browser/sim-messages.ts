@@ -49,7 +49,7 @@ export type ToSim =
   /** The canonical start. */
   | { type: 'begin' }
   /** The renderer's warm-up frames (after the canonical start, once the drawing instance's build settings are in). */
-  | { type: 'warm-up' }
+  | { type: 'warm-up'; maxTicks: number; deadlineMs: number }
   /** The session's clock starts (the lobby's startAt reached on the page). */
   | { type: 'start'; now: number }
   /** The local pad (packed), read on the page once per display frame. */
@@ -117,6 +117,8 @@ export type FromSim =
       inputs: [number, number, number][];
       canons: [number, number][];
       notices: string[];
+      /** The local input's changes in this step: when (performance.timeOrigin + now, ms) and the tick it was scheduled for. */
+      inputChanges: [number, number][];
     }
   /** The race's log fields the worker keeps (MatchLog's: hashes, rollbacks, ticks, stats, costs, desyncs...), every so often. */
   | { type: 'log'; log: Record<string, unknown> }

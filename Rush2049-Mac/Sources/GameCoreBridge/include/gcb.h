@@ -352,6 +352,9 @@ int  gcb_match_advance(const GcbTickInputs *ti);          /* 0, or -1 when ti->t
 int  gcb_match_rollback_to(long tick);                    /* 0, or -1 when the state before tick was not kept */
 int  gcb_match_state_hash(long tick, uint64_t *out);      /* 1 when the hash after tick is held */
 int  gcb_match_reset_to_start(void);
+/* after a reset to the start that followed ticks nobody was shown (the renderer's warm-up before tick 0): the race's ticks are drawn and
+ * mixed from tick 0 on (not re-simulated with the view off) */
+void gcb_match_forget_shown(void);
 /* the seat this machine watches (OnlineMatch.your_seat; gcb_match_config_from_online sets it): its cameras, HUD, radar marker, listener and rumble follow that seat's car; the sim is
  * the same on every peer whichever seat each one watches. Call before gcb_match_begin (a change during a match takes effect at the next race's
  * start); -1: the game's own views (view v watches player v). Kept outside the game state (race_seats.h race_view_seat_set). */

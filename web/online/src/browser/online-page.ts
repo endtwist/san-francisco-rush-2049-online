@@ -385,6 +385,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     app, settings, page, host, client, pad, screensCanvas, hostStatics, carBodyCounts, carProbeEvery, carProbeSamples, shotCars,
     slowDeviceBenchMs: Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS), cpuBenchMs, fail, backToScreens,
     requestCapture: (m: AppModule, carState?: () => unknown) => requestCapture(m, carState),
+    capturePending: () => pendingCaptures.length > 0,
   });
   let screensFrames = 0;
 

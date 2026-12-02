@@ -23,7 +23,15 @@ declare const createRush: (opts: Record<string, unknown>) => Promise<SimModule>;
 interface SimModule extends OnlineMatchModule {
   HEAPU8: Uint8Array<ArrayBuffer>;
   ENV: Record<string, string>;
-  FS: { mkdir(p: string): void; writeFile(p: string, d: string): void };
+  FS: {
+    mkdir(p: string): void;
+    writeFile(p: string, d: string): void;
+    readdir(p: string): string[];
+    isDir(mode: number): boolean;
+    stat(p: string): { mode: number };
+    unlink(p: string): void;
+    rmdir(p: string): void;
+  };
   _web_snapshot_exclude(pairsPtr: number, count: number): number;
   _web_view_counts(outPtr: number): void;
   _web_car_bodies(outPtr: number): void;
@@ -74,6 +82,20 @@ class SimCore {
   private readonly heavySteps: Record<string, number>[] = [];
   private readonly ticksPerStep = new Uint32Array(41);
   private notices: string[] = [];
+  /** The local input's last value and its changes since the last step message (the input-to-display latency measure). */
+  private lastPad = -1;
+  private inputChanges: [number, number][] = [];
+  private notePad(input: number): number {
+    if (input !== this.lastPad && this.started) {
+      const session = this.run.net.session;
+      this.inputChanges.push([nowPrecise(), session.currentTick(Date.now()) + session.cfg.inputDelay]);
+    }
+    this.lastPad = input;
+    return input;
+  }
+  /** Diagnosis: the ticks of the steps held at the rollback window, and the steps over 50 ms (tick, ms); the first 200 of each. */
+  private readonly stallTicks: number[] = [];
+  private readonly longSteps: [number, number][] = [];
 
   async init(msg: Extract<ToSim, { type: 'init' }>) {
     this.settings = msg.settings;
@@ -103,6 +125,7 @@ class SimCore {
     });
     await mainDone;
     this.m = m;
+    removeTree(m, '/res/pack');   // the remaster pack is the renderer's, which this instance has not: its memory back
     if (msg.hostStatics.length) {
       const ptr = m._malloc(msg.hostStatics.length * 8);
       const words = new Uint32Array(m.HEAPU8.buffer, ptr, msg.hostStatics.length * 2);
@@ -131,7 +154,7 @@ class SimCore {
         },
       },
       serverOffsetMs: msg.serverOffsetMs,
-      localPad: (run) => (s.autopilot ? autopilotPad(run.autopilotStick()) : this.pad),
+      localPad: (run) => this.notePad(s.autopilot ? autopilotPad(run.autopilotStick()) : this.pad),
       snapshotEvery: s.snapshotEvery,
       maxTicksPerStep: s.maxTicksPerStep,
       maxTicksWithFrame: s.maxTicksWithFrame,
@@ -157,7 +180,9 @@ class SimCore {
     post({ type: 'begun', beginMs: Math.round(performance.now() - t0) });
   }
 
-  warmUp() {
+  /** The warm-up's frames: the race's first `maxTicks` (its fade-in, whose textures the page's renderer loads now, not in the race), or
+   *  up to the deadline (Date.now ms: the page's tick 0 less a margin). */
+  warmUp(maxTicks: number, deadlineMs: number) {
     // the renderer's warm-up (OnlineMatchRun.warmUpView): the race's first frames go to the page, whose drawing instance loads their
     // textures, models and shaders before tick 0; the machine is back at its start afterwards
     const w0 = performance.now();
@@ -165,6 +190,8 @@ class SimCore {
       this.run.warmUpView(
         () => this.postFrame(true),
         () => this.viewCounts(),
+        maxTicks,
+        { firstTextures: false, deadlineMs },
       ),
     );
     post({ type: 'warmed', ticks: warm.ticks, textures: warm.textures, ms: Math.round(performance.now() - w0) });
@@ -211,9 +238,12 @@ class SimCore {
     const r = this.slowly(() => run.step(now));
     const stepMs = performance.now() - s0;
     const stalled = session.stats.stalls !== stalls0;
+    if (stalled && this.stallTicks.length < 200) this.stallTicks.push(run.timeline.simulatedTick);
+    if (stepMs > 50 && this.longSteps.length < 200) this.longSteps.push([run.timeline.simulatedTick, Math.round(stepMs)]);
     this.steps++;
     this.trackGaps(now);
     for (const n of r.notices) this.notices.push(JSON.stringify(n, (_k, v) => (typeof v === 'bigint' ? v.toString(16) : v)));
+    this.watchCrash(r.rollback !== null ? (run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : 0) : 0);
     this.postFrame(false);
     this.pumpAudio();
     const depth = r.rollback !== null && run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : null;
@@ -249,11 +279,33 @@ class SimCore {
       inputs: this.inputs,
       canons: this.canons,
       notices: this.notices,
+      inputChanges: this.inputChanges,
     });
+    this.inputChanges = [];
     this.inputs = [];
     this.canons = [];
     this.notices = [];
     if (this.steps % LOG_EVERY_STEPS === 0 || run.finished) this.postLog();
+  }
+
+  /**
+   * Diagnosis of the local car's crashes (web_view_car_state: its crash byte and respawn counter, its speed): each crash's start as the
+   * step after which it shows, whether that step rolled back (a correction made the crash) and the speed in the step before it.
+   */
+  private crashWatch = { crash: 0, respawns: -1, speed: 0, ptr: 0 };
+  readonly crashes: { tick: number; canonical: number; rollbackDepth: number; speedBefore: number; speedAfter: number }[] = [];
+  private watchCrash(rollbackDepth: number) {
+    const m = this.m, w = this.crashWatch;
+    if (!w.ptr) w.ptr = m._malloc(9 * 4);
+    (m as unknown as { _web_view_car_state(p: number): void })._web_view_car_state(w.ptr);
+    const v = new Int32Array(m.HEAPU8.buffer, w.ptr, 9);
+    const crash = v[1], respawns = v[4], speed = v[8];
+    if (crash && !w.crash && this.crashes.length < 200)
+      this.crashes.push({ tick: this.run.timeline.simulatedTick, canonical: this.run.net.session.log.last, rollbackDepth,
+                          speedBefore: w.speed, speedAfter: speed });
+    w.crash = crash;
+    w.respawns = respawns;
+    w.speed = speed;
   }
 
   /** The newest built frame to the page (none: no new frame since the last), with the venue's tables before its first frame. */
@@ -364,6 +416,10 @@ class SimCore {
   stop() {
     if (this.stopped) return;
     if (this.run) this.postLog();
+    console.log(`[sim] local car crashes (tick canonical rollback-depth speed-before speed-after), respawns ${this.crashWatch.respawns}: ` +
+      this.crashes.map((c) => `${c.tick}/${c.canonical}/${c.rollbackDepth}/${c.speedBefore}/${c.speedAfter}`).join(' '));
+    console.log(`[sim] steps held at the rollback window (ticks): ${this.stallTicks.join(' ')}`);
+    console.log(`[sim] steps over 50 ms (tick:ms): ${this.longSteps.map(([t, ms]) => `${t}:${ms}`).join(' ')}`);
     this.stopped = true;
     this.run?.dispose();
   }
@@ -454,6 +510,8 @@ class SimCore {
         desyncs: run.net.desyncs.map((d) => ({ ...d })),
         corrupted: run.corrupted,
         canonicalGaps: this.canonicalGaps,
+        stallTicks: this.stallTicks,
+        longSteps: this.longSteps,
         stats: { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing,
                  steps: this.steps, framesRecorded: v.frames, framesSkipped: v.skipped, audioMixed: v.audioMixed, audioSkipped: v.audioSkipped,
                  texHits: v.texHits, texMisses: v.texMisses, texResets: v.texResets, hashesNotHeld: run.net.hashesNotHeld,
@@ -468,6 +526,23 @@ class SimCore {
       },
     });
   }
+}
+
+/** Removes a folder of the instance's file system and everything in it (nothing when it is not there). */
+function removeTree(m: SimModule, path: string) {
+  let names: string[];
+  try {
+    names = m.FS.readdir(path);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (name === '.' || name === '..') continue;
+    const child = `${path}/${name}`;
+    if (m.FS.isDir(m.FS.stat(child).mode)) removeTree(m, child);
+    else m.FS.unlink(child);
+  }
+  m.FS.rmdir(path);
 }
 
 function emptyCost(): StepCost {
@@ -500,7 +575,7 @@ self.onmessage = (e: MessageEvent<ToSim>) => {
         core.begin();
         break;
       case 'warm-up':
-        core.warmUp();
+        core.warmUp(msg.maxTicks, msg.deadlineMs);
         break;
       case 'start':
         core.start(msg.now);

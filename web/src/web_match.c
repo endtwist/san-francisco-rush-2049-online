@@ -218,6 +218,7 @@ EMSCRIPTEN_KEEPALIVE void web_view_counts(unsigned out)
 EMSCRIPTEN_KEEPALIVE void web_match_advance(unsigned tick_inputs) { g_result = gcb_match_advance((const GcbTickInputs *)(uintptr_t)tick_inputs); }
 EMSCRIPTEN_KEEPALIVE void web_match_rollback_to(int tick) { g_result = gcb_match_rollback_to(tick); }
 EMSCRIPTEN_KEEPALIVE void web_match_reset_to_start(void) { g_result = gcb_match_reset_to_start(); }
+EMSCRIPTEN_KEEPALIVE void web_match_forget_shown(void) { gcb_match_forget_shown(); }
 EMSCRIPTEN_KEEPALIVE int web_match_state_hash(int tick, unsigned out) { return gcb_match_state_hash(tick, (uint64_t *)(uintptr_t)out); }
 EMSCRIPTEN_KEEPALIVE int web_match_simulated_tick(void) { return (int)gcb_match_simulated_tick(); }
 EMSCRIPTEN_KEEPALIVE int web_match_over(void) { return gcb_match_over(); }

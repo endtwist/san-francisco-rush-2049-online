@@ -32,6 +32,8 @@ export interface OnlineMatchModule extends MatchModuleExports {
   _gcb_web_match_begin_online(resourcesPtr: number, onlineMatchPtr: number): number;
   /** gcb_match_results into the OnlineResults at outPtr; the number of places. */
   _gcb_web_match_results(onlineMatchPtr: number, outPtr: number): number;
+  /** After the warm-up's reset to the start: the race's ticks are drawn from tick 0 on (gcb_match_forget_shown; absent in an older module). */
+  _gcb_match_forget_shown?(): void;
   /** 0: the next ticks record no frame for the renderer (gcb_set_frame_recording). */
   _gcb_web_frame_recording(on: number): void;
   /** The drone pilot's stick X for the local player's car on controller `port`. */
@@ -253,6 +255,10 @@ export class OnlineMatchRun {
    * to take this one for gone) and once the links are up. Its clock is the lobby's startAt, so a late start catches up.
    */
   startSession(now: number): void {
+    // a race with no other human (the AI fills every other seat): no input is ever waited for or predicted, so the pad needs no delay;
+    // the request's delay (2 ticks) only made the player steer late
+    const humans = this.opts.request.seats.filter((s) => s.kind === 'human' || s.kind === 'parked').length;
+    const alone = humans <= 1 ? { inputDelay: 0, adaptiveInputDelay: false } : {};
     this.netMatch = new NetMatch({
       request: this.opts.request,
       seat: this.opts.seat,
@@ -260,7 +266,7 @@ export class OnlineMatchRun {
       transport: this.opts.transport,
       now,
       serverOffsetMs: this.opts.serverOffsetMs,
-      config: this.opts.config,
+      config: { ...this.opts.config, ...alone },
       maxTicksPerStep: this.opts.maxTicksPerStep,
       maxTicksWithFrame: this.opts.maxTicksWithFrame,
       answerAtOnce: this.opts.answerAtOnce,
@@ -297,13 +303,14 @@ export class OnlineMatchRun {
    * gcb_match_reset_to_start then restores the start (the desync re-sync's own way back). The race's real ticks up to there run as re-simulations (no frame recorded: the
    * first fields show the warm-up's last frame). Returns the ticks run and the textures loaded.
    */
-  warmUpView(draw: () => void, view: () => { frames: number; texMisses: number }, maxTicks = 12): { ticks: number; textures: number } {
+  warmUpView(draw: () => void, view: () => { frames: number; texMisses: number }, maxTicks = 12,
+             until: { firstTextures: boolean; deadlineMs: number } = { firstTextures: true, deadlineMs: Infinity }): { ticks: number; textures: number } {
     const seats = this.opts.request.seatCount;
     const start = view();
     let ticks = 0,
       textures = 0,
       frames = start.frames;
-    while (ticks < maxTicks && textures === 0) {
+    while (ticks < maxTicks && !(until.firstTextures && textures > 0) && Date.now() < until.deadlineMs) {
       this.timeline.advance({ tick: ticks, inputs: new Array<number>(seats).fill(0), events: [], canonical: false });
       ticks++;
       const now = view();
@@ -314,6 +321,7 @@ export class OnlineMatchRun {
       }
     }
     this.timeline.resetToStart();
+    this.m._gcb_match_forget_shown?.();   // the race's own first ticks are drawn and heard, not run again with the view off
     return { ticks, textures };
   }
 

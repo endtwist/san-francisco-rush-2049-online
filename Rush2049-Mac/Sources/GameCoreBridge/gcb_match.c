@@ -278,6 +278,13 @@ int gcb_match_reset_to_start(void)
     return 0;
 }
 
+void gcb_match_forget_shown(void)
+{
+    /* the renderer's warm-up before tick 0 (web/online OnlineMatchRun.warmUpView) ran ticks nobody was shown: after its reset to the start,
+     * the race's own ticks are drawn and mixed from tick 0 on, not run again with the view off */
+    g_host.highest = -1;
+}
+
 int gcb_circuit_points(int car) { return match_circuit_points(car); }
 int gcb_circuit_races(void) { return match_circuit_races(); }
 
