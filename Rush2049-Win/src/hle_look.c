@@ -49,6 +49,11 @@ static const float SHADOW_HALF_EXTENT = 1600.0f;
 static const float FOV_KICK = 0.115f;          /* clip x / y scaled by 1 - kick at full boost */
 static const float SHUTTER = 0.45f;            /* motion blur: the fraction of 1/60 s the shutter is open */
 static const float BLUR_MAX_PIXELS = 44.0f;    /* the longest streak at 1440 lines */
+/* motion blur by speed (the watched car's, the look's view-side input as for the shake): the shutter is SHUTTER at BLUR_SPEED_MID,
+ * BLUR_SCALE_TOP times it from BLUR_SPEED_TOP up, BLUR_SCALE_STILL times it standing, linear between; eased per refresh (no pops) */
+static const float BLUR_SPEED_MID = 120.0f, BLUR_SPEED_TOP = 220.0f;   /* world units a second: a race cruises at 170-220 */
+static const float BLUR_SCALE_STILL = 0.6f, BLUR_SCALE_TOP = 1.4f;
+static const float BLUR_SCALE_RATE = 2.0f;     /* per second: the eased scale covers this fraction of its gap */
 enum { FLAG_SHADOWS = 1, FLAG_REFLECTIONS = 2, FLAG_FOG = 4, FLAG_TAA = 8, FLAG_MOTION = 16, FLAG_BLOOM = 32 };
 
 float hle_look_view_margin(void) { return 1.0f / (1.0f - FOV_KICK) + 0.02f; }
@@ -172,6 +177,7 @@ struct HleLook {
     /* the view kick */
     float boostLevel, lastSpeed;
     double boostHold;
+    float blurScale;                    /* the eased motion blur scale by speed (blur_speed_scale); 0 before the first refresh */
     int frameNumber;
     int trace, timing;
     GLuint queries[2][MAX_STAGES];      /* GL_TIME_ELAPSED per stage, two frames' worth (WebGL hands a result over a frame later) */
@@ -848,6 +854,19 @@ static void view_kick(HleLook *L, const HleLookInputs *in, float kick[4])
     kick[3] = a * (sinf(t * 2.3f + 0.4f) * 0.6f + sinf(t * 4.3f + 2.1f) * 0.4f);
 }
 
+/* the motion blur's shutter scale by speed this refresh (see BLUR_SPEED_MID), eased from the last refresh's (RHLELook.blurSpeedScale) */
+static float blur_speed_scale(HleLook *L, const HleLookInputs *in)
+{
+    float dt = (float)(in->refreshInterval < 1.0 / 240 ? 1.0 / 240 : in->refreshInterval > 0.1 ? 0.1 : in->refreshInterval);
+    float s = in->speed < 0 ? 0 : in->speed;
+    float target = s < BLUR_SPEED_MID ? BLUR_SCALE_STILL + (1 - BLUR_SCALE_STILL) * s / BLUR_SPEED_MID
+                 : s < BLUR_SPEED_TOP ? 1 + (BLUR_SCALE_TOP - 1) * (s - BLUR_SPEED_MID) / (BLUR_SPEED_TOP - BLUR_SPEED_MID)
+                 : BLUR_SCALE_TOP;
+    float rate = dt * BLUR_SCALE_RATE;
+    L->blurScale = L->blurScale <= 0 ? target : L->blurScale + (target - L->blurScale) * (rate < 1 ? rate : 1);
+    return L->blurScale;
+}
+
 /* ---- passes ---- */
 static double now_ms(void)
 {
@@ -927,13 +946,14 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     Venue v = venue_preset(in->venue);
     float kick[4];
     view_kick(L, in, kick);
+    float blurScale = blur_speed_scale(L, in);
     float jitter[4] = { 0, 0, 0, 0 };
     int i8 = L->frameNumber % 8 + 1;
     jitter[0] = (halton(i8, 2) - 0.5f) * 2 / (float)W;
     jitter[1] = (halton(i8, 3) - 0.5f) * 2 / (float)H;   /* GL: y up (Metal: down); either way a sub-pixel offset */
     if (L->trace && L->frameNumber % 30 == 0)
-        fprintf(stderr, "[look] venue %d speed %.1f boost pad %d level %.2f shown fields %.1f kick %.3f\n", in->venue, in->speed, in->boosting,
-                L->boostLevel, in->shownFields, kick[0]);
+        fprintf(stderr, "[look] venue %d speed %.1f boost pad %d level %.2f shown fields %.1f kick %.3f blur %.2f\n", in->venue, in->speed,
+                in->boosting, L->boostLevel, in->shownFields, kick[0], blurScale);
 
     float xScale = (r->pass.hasFirstScene ? r->pass.firstSceneScale : (4.0f / 3.0f) / r->config.aspect) * kick[0];
     float sun[3] = { v.sun[0], v.sun[1], v.sun[2] };
@@ -1046,7 +1066,7 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     u.bloomP[0] = v.bloomThreshold; u.bloomP[1] = 0.5f; u.bloomP[2] = v.bloomIntensity;
     u.gradeP[0] = v.exposure; u.gradeP[1] = v.contrast; u.gradeP[2] = v.saturation; u.gradeP[3] = 0.2f;
     u.taaP[0] = 0.9f; u.taaP[1] = in->shownFields; u.taaP[2] = L->historyValid ? 1.0f : 0.0f;
-    u.mbP[0] = SHUTTER; u.mbP[1] = BLUR_MAX_PIXELS * (float)H / 1440;
+    u.mbP[0] = SHUTTER * blurScale; u.mbP[1] = BLUR_MAX_PIXELS * (blurScale > 1 ? blurScale : 1) * (float)H / 1440;
     int flags = FLAG_TAA | FLAG_BLOOM;
     if (oneView) flags |= FLAG_FOG;
     else u.sunColor[3] = 0;
