@@ -21,6 +21,7 @@ import { HttpError, bad, clientIp, errorResponse, json, notFound, readJson } fro
 import { INVITE_ID_RE, createInvite, listInvites, revokeInvite } from './invites.js';
 import { rateLimit } from './ratelimit.js';
 import { ADMIN_PAGE_HTML } from './admin-page.js';
+import { listNetStats } from './netstats.js';
 
 const ADMIN_HEADERS = {
   'cache-control': 'no-store',
@@ -116,6 +117,10 @@ async function route(req: Request, ctx: Ctx, adminToken: string): Promise<Respon
   const action = actionOf(url);
 
   if (action === 'list' && m === 'GET') return json({ invites: await listInvites(ctx) });
+
+  // the players' net stats of their races (netstats.ts), newest first
+  if (action === 'netstats' && m === 'GET')
+    return json({ reports: await listNetStats(ctx, Number(url.searchParams.get('limit') ?? 50)) });
 
   if (action === 'create' && m === 'POST') {
     const body = await readJson(req);

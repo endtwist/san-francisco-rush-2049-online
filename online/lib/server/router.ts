@@ -53,6 +53,7 @@ import {
 import { createSession, renameSession, requireSession, type Session } from './sessions.js';
 import { pollSignals, sendSignal } from './signal.js';
 import { mintTurn, turnConfigured } from './turn.js';
+import { MAX_NETSTATS_BODY, submitNetStats } from './netstats.js';
 
 export const VERSION = '0.1.0';
 
@@ -258,6 +259,11 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
       return json(await readBoard(ctx, a, url.searchParams), 200, {
         'cache-control': 'public, max-age=0, s-maxage=2, stale-while-revalidate=5',
       });
+  }
+
+  // a player's measured record of a race (netstats.ts), once at its end
+  if (area === 'netstats' && a === undefined && m === 'POST') {
+    return json(await submitNetStats(ctx, await auth(), await readJson(req, MAX_NETSTATS_BODY)), 201);
   }
 
   if (area === 'turn' && a === undefined && m === 'POST') {
