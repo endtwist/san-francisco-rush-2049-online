@@ -127,10 +127,15 @@ final class HLEView {
     var lookEnabled = false
     /// This refresh's vertex records (the draw-time interpolation, nil: the frame's own) and the same 1/60 s earlier.
     private var refreshVertices: Data?
+    /// The frame this refresh draws: the older frame of the pair while the refresh blends (its draw list moved toward the newer frame,
+    /// blendedVertices), else the newest frame as built.
+    private var refreshFrame: RHLEFrame?
     private var previousVertices = Data()
-    /// The newest frame's vertices at the older frame's transforms (the game's interpolation at t = 0), per frame pair.
+    /// The motion's other end for the frame drawn: its vertices at the other frame of the pair's transforms, per frame pair.
     private var pairStart: (frame: RHLEFrame, vertices: Data)?
+    /// The older frame's blend copy matched against the newer (the blend), the newer's against the older (the newest frame's motion).
     private var pairMatched = false
+    private var newerMatched = false
     /// VI fields between the last two built frames (the game frame's length; a new frame about every 2 fields).
     private var fieldsPerFrame = 2
     private var lastBuildField = -1
@@ -139,29 +144,35 @@ final class HLEView {
     private var lastShown: (Int, Double)?
 
     /// The positions 1/60 s before `current` (the refresh's vertices), from the game's own interpolation between the last two frames:
-    /// each vertex moves by (newest - at the older frame's transforms) per game frame, a game frame being `fieldsPerFrame` 1/60 s.
-    /// nil: no pair (the first frame, a cut).
-    private func previousPositions(current: Data) -> Data? {
-        guard let p = prevB, let c = curB, let pb = p.blend, let cb = c.blend, let f = frame, c.frame === f,
-              current.count == f.vertexData.count else { return nil }
+    /// each vertex moves by (the pair's newer pose - its older pose) per game frame, a game frame being `fieldsPerFrame` 1/60 s. `f` is
+    /// the frame drawn: the older one moved toward the newer, or the newest as built. nil: no pair (the first frame, a cut).
+    private func previousPositions(current: Data, frame f: RHLEFrame) -> Data? {
+        guard let p = prevB, let c = curB, let pb = p.blend, let cb = c.blend, current.count == f.vertexData.count else { return nil }
+        let fromOlder = f === p.frame && pairMatched
+        guard fromOlder || f === c.frame else { return nil }
         if pairStart?.frame !== f {
-            if !pairMatched { var st = GcbBlendStats(); gcb_hle_blend_match(pb, cb, &st); pairMatched = true }
-            let n = Int(gcb_hle_blend_nverts(cb)) * RHLEFrame.vertexStride
+            if !fromOlder && !newerMatched { var st = GcbBlendStats(); gcb_hle_blend_match(pb, cb, &st); newerMatched = true }
+            let n = Int(gcb_hle_blend_nverts(fromOlder ? pb : cb)) * RHLEFrame.vertexStride
             guard n == f.vertexData.count else { return nil }
-            var start = Data(count: n)
+            var end = Data(count: n)
             var st = GcbBlendStats()
-            let rc = start.withUnsafeMutableBytes { gcb_hle_blend_verts(pb, cb, 0, $0.baseAddress!.assumingMemoryBound(to: UInt8.self), n, &st) }
+            // the older frame's vertices at the newer frame's transforms, or the newer frame's at the older frame's
+            let rc = end.withUnsafeMutableBytes {
+                fromOlder ? gcb_hle_blend_verts(cb, pb, 0, $0.baseAddress!.assumingMemoryBound(to: UInt8.self), n, &st)
+                          : gcb_hle_blend_verts(pb, cb, 0, $0.baseAddress!.assumingMemoryBound(to: UInt8.self), n, &st)
+            }
             guard rc >= 0 else { return nil }
-            pairStart = (f, start)
+            pairStart = (f, end)
         }
-        guard let start = pairStart?.vertices else { return nil }
+        guard let other = pairStart?.vertices else { return nil }
         let step = 1 / Float(max(1, fieldsPerFrame))
         if previousVertices.count != current.count { previousVertices = Data(count: current.count) }
         let stride = RHLEFrame.vertexStride, count = current.count / stride
+        let older = fromOlder ? f.vertexData : other, newer = fromOlder ? other : f.vertexData
         previousVertices.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
             current.withUnsafeBytes { (cur: UnsafeRawBufferPointer) in
-                start.withUnsafeBytes { (a: UnsafeRawBufferPointer) in
-                    f.vertexData.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
+                older.withUnsafeBytes { (a: UnsafeRawBufferPointer) in
+                    newer.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
                         out.baseAddress!.copyMemory(from: cur.baseAddress!, byteCount: current.count)
                         for v in 0..<count {
                             let o = out.baseAddress!.advanced(by: v * stride).assumingMemoryBound(to: Float.self)
@@ -196,7 +207,7 @@ final class HLEView {
     /// pass, encode(into:), then draws the result and the HUD). False: the frame is drawn without the look.
     func encodeLook(_ commandBuffer: MTLCommandBuffer, width: Int, height: Int, presentTick: Double?) -> Bool {
         lookDrawn = false
-        guard lookEnabled, rhle.config.highQuality, rhle.config.raceLayout, let f = frame else { return false }
+        guard lookEnabled, rhle.config.highQuality, rhle.config.raceLayout, let newest = frame else { return false }
         let verts = blendedVertices(presentTick: presentTick)
         var info = GcbViewLook()
         gcb_view_look(&info)
@@ -207,7 +218,8 @@ final class HLEView {
         look.refreshInterval = lastRefreshTime > 0 ? min(0.1, now - lastRefreshTime) : 1.0 / 60
         if syncBuild { look.refreshInterval = 1.0 / 60 }   // fixed-step runs: one field per refresh
         lastRefreshTime = now
-        let prev = previousPositions(current: verts ?? f.vertexData)
+        let f = refreshFrame ?? newest   // the frame this refresh draws (blendedVertices)
+        let prev = previousPositions(current: verts ?? f.vertexData, frame: f)
         // how far the picture moved since the last refresh, in fields: whole game frames since then, and the change of the blend factor
         let shown = (builds, lastFactor)
         if let last = lastShown {
@@ -315,13 +327,14 @@ final class HLEView {
         let field = Int(bi.field)
         if lastBuildField >= 0 && field > lastBuildField { fieldsPerFrame = min(4, max(1, field - lastBuildField)) }
         lastBuildField = field
-        pairStart = nil; pairMatched = false
+        pairStart = nil; pairMatched = false; newerMatched = false
         clock.push(.init(tick: b.tick, source: b.source, session: b.session))
         if let old = prevB?.blend { gcb_hle_blend_free(old) }
         prevB = curB
         curB = b
         blendStats = GcbBlendStats()
-        if clock.pairable, let pb = prevB?.blend, let cb = b.blend { gcb_hle_blend_match(pb, cb, &blendStats); pairMatched = true }
+        // the pair is drawn from the older frame's draw list moved toward the newer (blendedVertices): the older matched against the newer
+        if clock.pairable, let pb = prevB?.blend, let cb = b.blend { gcb_hle_blend_match(cb, pb, &blendStats); pairMatched = true }
         newFrameRefresh = true
     }
 
@@ -343,13 +356,20 @@ final class HLEView {
         var k = factor(at: presentTick)
         if k == nil && syncBuild && fixedStepInterp && newFrameRefresh && interpEnabled { k = 0.5 }
         rhle.forest.shownEyes = nil
+        refreshFrame = frame
+        // Between the two frames the older frame's draw list is drawn, its vertices moved toward the newer frame's transforms (factor t).
+        // Each frame's list holds what the game drew for its own camera: the newer frame's, drawn from a camera up to a frame behind it,
+        // left out the road just behind its camera, which the earlier camera still sees at the bottom of the screen (a flat area of the
+        // clear colour; Rush2049-Win/src/hle.c hle_draw has the measurements). Moving forward from the older frame shows less near the camera.
         guard let t = k, t < 1, let p = prevB, let c = curB, let pb = p.blend, let cb = c.blend, c.frame === frame else { refreshVertices = nil; return nil }
-        if !pairMatched { var st = GcbBlendStats(); gcb_hle_blend_match(pb, cb, &st); pairMatched = true }
-        let n = Int(gcb_hle_blend_nverts(cb)) * RHLEFrame.vertexStride
+        if !pairMatched { var st = GcbBlendStats(); gcb_hle_blend_match(cb, pb, &st); pairMatched = true }
+        let n = Int(gcb_hle_blend_nverts(pb)) * RHLEFrame.vertexStride
+        guard n == p.frame.vertexData.count else { refreshVertices = nil; return nil }
         if vbuf.count != n { vbuf = Data(count: n) }
         var st = GcbBlendStats()
-        let rc = vbuf.withUnsafeMutableBytes { gcb_hle_blend_verts(pb, cb, Float(t), $0.baseAddress!.assumingMemoryBound(to: UInt8.self), n, &st) }
+        let rc = vbuf.withUnsafeMutableBytes { gcb_hle_blend_verts(cb, pb, Float(1 - t), $0.baseAddress!.assumingMemoryBound(to: UInt8.self), n, &st) }
         guard rc >= 0 else { refreshVertices = nil; return nil }
+        refreshFrame = p.frame
         lastFactor = t; blendStats.verts_blended = st.verts_blended
         // the views' eyes where the blended matrices put them (the model trees' place in the game's world)
         if p.frame.viewEyes.count == c.frame.viewEyes.count, p.frame.mirrored == c.frame.mirrored {
@@ -362,13 +382,14 @@ final class HLEView {
     /// Draw into the app's render pass (colour bgra8 + depth32F, drawable size).
     /// `presentTick`: gcb ticks + fraction at this display refresh (nil = no blend).
     func encode(into enc: MTLRenderCommandEncoder, width: Int, height: Int, presentTick: Double? = nil, times: FrameTimes = FrameTimes()) {
-        guard let f = frame else { return }
+        guard let newest = frame else { return }
         applyLayout(width: width, height: height)
         gcb_hle_set_aspect(max(rhle.config.aspect, 4.0 / 3.0 * (rhle.config.raceLayout ? rhle.layoutViewWidening : 1)))   // game/render host view (x clip), next build
         // the look's FOV kick and shake show past the game's frustum: the next build's x and y clip widened by the view margin
         gcb_hle_set_view_margin(lookEnabled && rhle.config.raceLayout ? RHLELook.viewMargin : 1)
         rhle.stats = RHLERenderStats()
         let verts = lookDrawn ? refreshVertices : blendedVertices(presentTick: presentTick)
+        let f = refreshFrame ?? newest   // the frame this refresh draws (blendedVertices)
         if traceInterp {
             encodes += 1
             if verts != nil { blendedEncodes += 1 }
