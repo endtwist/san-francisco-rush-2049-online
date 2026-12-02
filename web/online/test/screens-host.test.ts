@@ -21,10 +21,10 @@ beforeAll(async () => {
 });
 afterAll(() => lobby.close());
 
-async function player(name: string) {
+async function player(name: string, browserSecret?: string) {
   const port = new MemoryScreensPort();
   let clock = 0;
-  const host = new LobbyScreensHost(clientFor(lobby, ++ip), port, {
+  const host = new LobbyScreensHost(clientFor(lobby, ++ip, true, browserSecret), port, {
     pollMs: 1000,
     now: () => clock,
     region: OnlineRegion.EUROPE,
@@ -165,5 +165,28 @@ describe('LobbyScreensHost', () => {
     expect(statusOf(new LobbyError(400, 'room_name_charset', ''))).toBe('ROOM NAME NOT ALLOWED');
     expect(statusOf(new LobbyError(400, 'name_blocked', ''))).toBe('NAME NOT ALLOWED');
     expect(statusOf(new LobbyError(400, 'some_new_thing', ''))).toBe('SOME NEW THING');
+  });
+
+  it("a second tab of the same browser takes the seat; the first says so and sends no leave", async () => {
+    const secret = 's'.repeat(43);
+    const a = await player('ANNA');
+    const room = await a.act(OnlineActionKind.CREATE, (x) => {
+      x.text = 'TWO TABS';
+      x.settings = defaultSettings();
+    });
+    expect(room.status).toBe('');
+    const first = await player('TUNA', secret);
+    const joined = await first.act(OnlineActionKind.JOIN_CODE, (x) => (x.text = room.room.code));
+    expect(joined.status).toBe('');
+    expect(joined.room.your_seat).toBe(1);
+    const second = await player('TUNA', secret);
+    expect((await second.act(OnlineActionKind.JOIN_CODE, (x) => (x.text = room.room.code))).room.your_seat).toBe(1);
+    const lost = await first.poll();
+    expect(lost.connection).toBe(OnlineConnection.ERROR);
+    expect(lost.status).toBe('CONNECTION LOST: OPENED IN ANOTHER TAB');
+    expect(lost.room.in_room).toBe(0);
+    expect(first.host.leaveOnUnload(() => true)).toBe(false);
+    expect((await a.poll()).room.humans).toBe(2);
+    expect((await second.poll()).room).toMatchObject({ in_room: 1, humans: 2, your_seat: 1 });
   });
 });

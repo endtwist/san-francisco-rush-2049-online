@@ -47,6 +47,10 @@ const carOf = (i) => (carList ? carList[Math.min(i, carList.length - 1)] : null)
 // host-lost arbiter) to another page, which then takes page 0's seat over.
 const closePage = args['close-page'] !== undefined ? Number(args['close-page']) : -1;
 const closeAt = Number(args['close-at'] || 1500);
+// --rejoin-page I: once every page is ready, page I reloads its tab and joins the room again from BROWSE ROOMS. The browser is the
+// same lobby player (its stored identity), so the room lobby must show exactly N humans on every page, each name once
+// (<out>/page0_lobby_rejoined.png, page<I>_lobby_rejoined.png), and the race runs as usual.
+const rejoinPage = args['rejoin-page'] !== undefined ? Number(args['rejoin-page']) : -1;
 // --stall-page I --stall-at T --stall-ms MS: page I's main thread is held for MS ms once it reaches tick T (a frozen tab), then it
 // runs on; every page must still finish with equal hashes and results
 const stallPage = args['stall-page'] !== undefined ? Number(args['stall-page']) : -1;
@@ -445,7 +449,7 @@ try {
   await capture(host, 'lobby');
 
   // the others browse and join it, then READY
-  for (const p of pages.slice(1)) {
+  async function joinAndReady(p) {
     await enterBrowse(p);
     const listed = await waitFor(p, 'the room in the list', (s) => screenOf(s.where) === SC.BROWSE &&
       s.lobby.rooms.some((r) => r.id === hs.lobby.room.id), 30000);
@@ -454,12 +458,45 @@ try {
     const joined = await act(p, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
     if (joined.lobby.room.id !== hs.lobby.room.id) throw new Error(`page${p.i} joined room ${joined.lobby.room.name}, not page0's`);
     if (carOf(p.i) !== null) await changeCar(p, carOf(p.i));
-    await selectRow(p, SC.LOBBY, LOBBY_ROW.READY);
-    await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);   // a press toggles: give a busy page time to show it
+    if (joined.lobby.room.seats[joined.lobby.room.your_seat]?.ready !== 1) {   // a seat taken back may be ready already
+      await selectRow(p, SC.LOBBY, LOBBY_ROW.READY);
+      await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);   // a press toggles: give a busy page time to show it
+    }
     say(`page${p.i}: joined and ready (seat ${(await state(p)).lobby.room.your_seat})`);
   }
+  for (const p of pages.slice(1)) await joinAndReady(p);
   await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === N &&
     s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
+  if (rejoinPage > 0 && rejoinPage < pages.length) {
+    // the tab reloads (its pagehide beacon may leave first) and the same browser joins again: one seat, never two
+    const p = pages[rejoinPage];
+    const before = (await state(host)).lobby.room.seats.filter((x) => x.kind === 1).map((x) => x.name);
+    await p.page.reload();
+    say(`page${p.i}: reloaded`);
+    await toOnline(p);
+    await joinAndReady(p);
+    const humansOnEvery = async () => {
+      for (const q of pages) {
+        const room = (await state(q)).lobby.room;
+        const names = room.seats.filter((x) => x.kind === 1).map((x) => x.name);
+        if (room.humans !== N || names.length !== N || new Set(names).size !== N) return `page${q.i}: ${room.humans} humans (${names.join(', ')})`;
+      }
+      return null;
+    };
+    let wrong = 'not checked';
+    for (const end = Date.now() + 10000; Date.now() < end && wrong; await sleep(500)) wrong = await humansOnEvery();   // a poll a second
+    if (wrong) throw new Error(`after page${p.i} rejoined, the room lobby is wrong: ${wrong}`);
+    await waitFor(host, 'everyone ready again', (s) =>
+      s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
+    await sleep(1500);   // the screen draws the last poll
+    report.rejoin = {
+      page: p.i,
+      seatsBefore: before,
+      seatsAfter: await Promise.all(pages.map(async (q) => (await state(q)).lobby.room.seats.filter((x) => x.kind === 1).map((x) => x.name))),
+      shots: [await capture(host, 'lobby_rejoined'), await capture(p, 'lobby_rejoined')],
+    };
+    say(`page${p.i}: rejoined; every page's room lobby lists ${report.rejoin.seatsAfter[0].join(', ')} (${N} humans)`);
+  }
   if (randomNames) {
     // every page's random name in the host's room lobby (its seat list), each once
     const seated = (await state(host)).lobby.room.seats.filter((x) => x.kind === 1).map((x) => x.name);
