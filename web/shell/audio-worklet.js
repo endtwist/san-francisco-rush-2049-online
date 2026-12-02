@@ -2,17 +2,46 @@
 // mixer ring (gcb_audio_render, game/audio/mixer.c) after every frame. A jitter buffer as the Windows host's SDL callback
 // (Rush2049-Win/src/audio.c): output starts once `prime` frames (about 50 ms) are queued; a render quantum that cannot be served
 // whole plays silence and primes again, so the game's sample stream is never split by a partial underrun.
+//
+// The queue is kept near real time. The page pushes after every display frame, so the queue saw-tooths by a frame's worth of sound;
+// what stays queued at the bottom of that saw-tooth is standing latency. It grows whenever the page delivers a burst: a main-thread
+// stall followed by a catch-up (the game runs the missed fields at once after the queue has run dry and primed again), or an online
+// catch-up after a stall. Nothing consumes faster than real time, so without a trim every such burst stays as delay for the rest of
+// the session (1-2 s reported on a laptop). So:
+//   - the lowest queue level over each STANDING_WINDOW is the standing latency; above `standingMax` the oldest frames are dropped so
+//     that it is `prime` again (with a short crossfade from the last frame played: no click);
+//   - a queue above `hardMax` is cut to `prime` at once (a long stall's catch-up);
+// and every STATS_EVERY the processor posts its queue depth and counts to the page (shell.js window.rushAudioStats).
 'use strict';
 
+const STANDING_WINDOW = 0.5;   // s
+const STATS_EVERY = 0.25;      // s
+const FADE_FRAMES = 64;
+
 class RushMixerOutput extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
+    // processorOptions.trim false (?RUSH_AUDIO_TRIM=0): no trims, the queue as it was before them (for before/after measurements)
+    this.trim = !(options && options.processorOptions && options.processorOptions.trim === false);
     this.capacity = 1 << 16;                     // stereo frames
     this.ring = new Float32Array(this.capacity * 2);
     this.read = 0;
     this.write = 0;
     this.prime = Math.round(sampleRate * 0.05);
+    this.standingMax = Math.round(sampleRate * 0.08);
+    this.hardMax = Math.round(sampleRate * 0.2);
     this.priming = true;
+    this.windowFrames = Math.round(sampleRate * STANDING_WINDOW);
+    this.windowLeft = this.windowFrames;
+    this.windowMin = Infinity;
+    this.statsEvery = Math.round(sampleRate * STATS_EVERY);
+    this.statsLeft = this.statsEvery;
+    this.lastLeft = 0;
+    this.lastRight = 0;
+    this.fade = 0;                               // frames of crossfade left after a trim
+    this.fadeFromLeft = 0;
+    this.fadeFromRight = 0;
+    this.stats = { queuedMax: 0, trims: 0, trimmedFrames: 0, underruns: 0, overflowFrames: 0 };
     this.port.onmessage = (e) => this.push(e.data);
   }
 
@@ -21,26 +50,73 @@ class RushMixerOutput extends AudioWorkletProcessor {
   push(samples) {
     const frames = samples.length / 2;
     for (let i = 0; i < frames; i++) {
-      if (this.queued() === this.capacity - 1) this.read = (this.read + 1) % this.capacity;   // full: drop the oldest frame
+      if (this.queued() === this.capacity - 1) {   // full: drop the oldest frame
+        this.read = (this.read + 1) % this.capacity;
+        this.stats.overflowFrames++;
+      }
       this.ring[2 * this.write] = samples[2 * i];
       this.ring[2 * this.write + 1] = samples[2 * i + 1];
       this.write = (this.write + 1) % this.capacity;
     }
+    if (this.trim && this.queued() > this.hardMax) this.dropOldest(this.queued() - this.prime);
+  }
+
+  /** Drop the `frames` oldest queued frames, crossfading from the last frame played. */
+  dropOldest(frames) {
+    if (frames <= 0) return;
+    this.read = (this.read + frames) % this.capacity;
+    this.stats.trims++;
+    this.stats.trimmedFrames += frames;
+    this.fade = FADE_FRAMES;
+    this.fadeFromLeft = this.lastLeft;
+    this.fadeFromRight = this.lastRight;
+    this.restartWindow();
+  }
+
+  restartWindow() {
+    this.windowMin = Infinity;
+    this.windowLeft = this.windowFrames;
   }
 
   process(inputs, outputs) {
     const left = outputs[0][0], right = outputs[0][1] || outputs[0][0];
     const n = left.length;
-    if (this.priming && this.queued() >= this.prime) this.priming = false;
-    if (this.priming || this.queued() < n) {
+    const q = this.queued();
+    if (q > this.stats.queuedMax) this.stats.queuedMax = q;
+    if (this.priming && q >= this.prime) this.priming = false;
+    if (this.priming || q < n) {
+      if (!this.priming) this.stats.underruns++;
       this.priming = true;
       left.fill(0); right.fill(0);
-      return true;
+      this.lastLeft = this.lastRight = 0;
+      this.restartWindow();
+    } else {
+      for (let i = 0; i < n; i++) {
+        let l = this.ring[2 * this.read], r = this.ring[2 * this.read + 1];
+        if (this.fade > 0) {
+          const w = this.fade / FADE_FRAMES;
+          l = l * (1 - w) + this.fadeFromLeft * w;
+          r = r * (1 - w) + this.fadeFromRight * w;
+          this.fade--;
+        }
+        left[i] = l;
+        right[i] = r;
+        this.read = (this.read + 1) % this.capacity;
+      }
+      this.lastLeft = left[n - 1];
+      this.lastRight = right[n - 1];
+      this.windowMin = Math.min(this.windowMin, this.queued());
+      this.windowLeft -= n;
+      if (this.windowLeft <= 0) {
+        if (this.trim && this.windowMin > this.standingMax) this.dropOldest(this.windowMin - this.prime);
+        else this.restartWindow();
+      }
     }
-    for (let i = 0; i < n; i++) {
-      left[i] = this.ring[2 * this.read];
-      right[i] = this.ring[2 * this.read + 1];
-      this.read = (this.read + 1) % this.capacity;
+    this.statsLeft -= n;
+    if (this.statsLeft <= 0) {
+      this.statsLeft = this.statsEvery;
+      this.port.postMessage({ queued: this.queued(), sampleRate, ...this.stats });
+      this.stats.queuedMax = 0;
     }
     return true;
   }
