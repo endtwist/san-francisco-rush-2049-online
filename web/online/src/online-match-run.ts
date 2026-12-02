@@ -66,10 +66,13 @@ export interface StepCost {
   saves: number;
   saveMs: number;
   restoreMs: number;
+  /** The ticks simulated again (at or below the highest tick simulated before: a rollback's re-simulation) and their time. */
+  resimTicks: number;
+  resimMs: number;
 }
 
 export function emptyStepCost(): StepCost {
-  return { ticks: 0, hashTicks: 0, recordedTicks: 0, tickMs: 0, hashTickMs: 0, recordedTickMs: 0, saves: 0, saveMs: 0, restoreMs: 0 };
+  return { ticks: 0, hashTicks: 0, recordedTicks: 0, tickMs: 0, hashTickMs: 0, recordedTickMs: 0, saves: 0, saveMs: 0, restoreMs: 0, resimTicks: 0, resimMs: 0 };
 }
 
 export interface OnlineMatchRunOptions {
@@ -88,6 +91,8 @@ export interface OnlineMatchRunOptions {
   /** At most this many ticks per host frame (NetMatch maxTicksPerStep), and per host frame that shows a new frame (maxTicksWithFrame). */
   maxTicksPerStep?: number;
   maxTicksWithFrame?: number;
+  /** NetMatch answerAtOnce: the host sends the canonical ticks as soon as an input arrives. */
+  answerAtOnce?: boolean;
   /**
    * Which ticks' states to keep for rollbacks. 'frontier' (default): the newest canonical tick a step simulates (a rollback is
    * always to a tick after the newest canonical one, so the state there is the one it needs), and one tick in every
@@ -123,6 +128,10 @@ class WatchedTimeline implements GameTimeline {
     const ms = performance.now() - t0 - saveMs;
     cost.ticks++;
     cost.tickMs += ms;
+    if (inputs.tick <= this.run.highestTick) {
+      cost.resimTicks++;
+      cost.resimMs += ms;
+    } else this.run.highestTick = inputs.tick;
     cost.saveMs += saveMs;
     cost.saves += snaps.saves - saves0;
     if (recorded) {
@@ -189,6 +198,8 @@ export class OnlineMatchRun {
   /** The results at overTick. */
   results: OnlineResults | null = null;
   ticksSimulated = 0;
+  /** The highest tick simulated so far (a tick at or below it is simulated again). */
+  highestTick = -1;
   /** Where the last step's time went. */
   stepCost: StepCost = emptyStepCost();
   /** The protocol's hash interval (the C side hashes the state after every tick that is a multiple of it). */
@@ -250,6 +261,7 @@ export class OnlineMatchRun {
       config: this.opts.config,
       maxTicksPerStep: this.opts.maxTicksPerStep,
       maxTicksWithFrame: this.opts.maxTicksWithFrame,
+      answerAtOnce: this.opts.answerAtOnce,
     });
   }
 

@@ -44,14 +44,14 @@ try {
     samples.push(await page.evaluate(() => ({ ...window.rushAudioStats, state: window.RushApp.audio.ctx && window.RushApp.audio.ctx.state })));
   }
   const after = samples.slice(10).map((x) => x.queuedMaxMs).sort((a, b) => a - b);
-  const q = (p) => after[Math.min(after.length - 1, Math.floor(p * after.length))];
+  const at = (p) => after[Math.min(after.length - 1, Math.floor(p * after.length))];
   const last = samples[samples.length - 1];
   const result = { browser: which, hitchMs, hitchEvery, seconds, state: last.state, sampleRate: last.sampleRate, baseLatencyMs: last.baseLatencyMs,
-    outputLatencyMs: last.outputLatencyMs, queuePeakMs: { p50: q(0.5), p95: q(0.95), max: after[after.length - 1] }, lastQueuedMs: last.queuedMs,
+    outputLatencyMs: last.outputLatencyMs, queuePeakMs: { p50: at(0.5), p95: at(0.95), max: after[after.length - 1] }, lastQueuedMs: last.queuedMs,
     trims: last.trims, trimmedMs: last.trimmedMs, underruns: last.underruns, overflowMs: last.overflowMs,
     perMinute: [0, 1, 2].map((m) => samples.slice(m * 60, m * 60 + 60).reduce((a, x) => Math.max(a, x.queuedMaxMs), 0)) };
   console.log(JSON.stringify(result));
-  process.exitCode = q(0.95) > maxMs ? 1 : 0;
+  process.exitCode = at(0.95) > maxMs ? 1 : 0;
 } finally {
   await browser.close();
 }

@@ -270,10 +270,50 @@
   // ?RUSH_HQ=1 / 0 overrides it for this page. Unset: on when a texture pack is in use (a chosen one, or the built-in one).
   // The checkbox and its kept choice are developer controls (?dev=1); otherwise the graphics setting above decides.
   const HQ_KEY = 'rush2049-high-quality';
+  // ---- the frame governor: the default look scales to the device. A display frame's work (the game's step and draw in JavaScript and
+  // Wasm) and its interval are measured; when, over a GOVERNOR_WINDOW_MS window after the first GOVERNOR_WARMUP_MS, the frames do not keep
+  // up with the game's 60 Hz (interval p75 over GOVERNOR_INTERVAL_MS, under 40 frames a second, or work p75 over GOVERNOR_WORK_MS of a
+  // 16.7 ms frame; a faster display than 60 Hz asks no more: the game runs at 60), the look steps down: first the drawing at one
+  // pixel per CSS pixel (no 2x density), then high quality off (no MSAA, no SSR / TAA / motion blur / shadows: the original look, at
+  // 640x480). Only the default steps down: a high quality chosen by hand (?RUSH_HQ=1, the dev checkbox) stays; ?RUSH_AUTO_QUALITY=0
+  // turns the governor off. The density changes at once; high quality off applies to the next instance the page makes (the next online
+  // race, the next visit: kept in this browser), never to a game running: a running instance that changed its view detail mid-race left
+  // racing cars' bodies undrawn (online_e2e car body check). window.rushGovernor says what it measured and did.
+  const GOVERNOR_WARMUP_MS = 4000, GOVERNOR_WINDOW_MS = 2500, GOVERNOR_DENSITY_1X = 1, GOVERNOR_HQ_OFF = 2;
+  const GOVERNOR_INTERVAL_MS = 25, GOVERNOR_WORK_MS = 14;
+  const GOVERNOR_KEY = 'rush2049-auto-quality';
+  const governor = { level: 0, since: 0, intervals: [], work: [], steps: [], hqOff: false };
+  try { governor.hqOff = localStorage.getItem(GOVERNOR_KEY) === 'low' && settings.RUSH_AUTO_QUALITY !== '0'; } catch (e) { /* no storage */ }
+  if (governor.hqOff) governor.level = GOVERNOR_HQ_OFF;
+  window.rushGovernor = governor;
+  function quantile(xs, q) { const a = xs.slice().sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(q * a.length))] : 0; }
+  /** One display frame of the instance on screen: its work (ms) and its interval since the previous one (ms). */
+  function frameGovernor(workMs, intervalMs) {
+    if (settings.RUSH_AUTO_QUALITY === '0' || governor.level >= GOVERNOR_HQ_OFF) return;
+    const now = performance.now();
+    if (!governor.since) governor.since = now;
+    if (now - governor.since < GOVERNOR_WARMUP_MS || !(intervalMs > 0) || intervalMs > 1000) return;
+    governor.intervals.push(intervalMs);
+    governor.work.push(workMs);
+    if (now - governor.since < GOVERNOR_WARMUP_MS + GOVERNOR_WINDOW_MS) return;
+    const interval75 = quantile(governor.intervals, 0.75), work75 = quantile(governor.work, 0.75);
+    const behind = interval75 > GOVERNOR_INTERVAL_MS || work75 > GOVERNOR_WORK_MS;
+    governor.intervals = [];
+    governor.work = [];
+    governor.since = now - GOVERNOR_WARMUP_MS;   // the next window starts now
+    if (!behind || !highQualityOn() || highQualityChoice() === 1) return;
+    governor.level = (window.devicePixelRatio || 1) > 1 && governor.level < GOVERNOR_DENSITY_1X ? GOVERNOR_DENSITY_1X : GOVERNOR_HQ_OFF;
+    governor.steps.push({ atMs: Math.round(now), level: governor.level, interval75, work75 });
+    console.log(`[quality] frames behind the game's 60 Hz (interval p75 ${interval75.toFixed(1)} ms, work p75 ${work75.toFixed(1)} ms): ` +
+                (governor.level === GOVERNOR_HQ_OFF ? 'high quality off from the next game' : 'drawing at 1x density'));
+    if (governor.level === GOVERNOR_HQ_OFF) try { localStorage.setItem(GOVERNOR_KEY, 'low'); } catch (e) { /* this page only */ }
+    else sizeCanvas(firstCanvas);
+  }
   const liveInstances = new Set();
   function highQualityChoice() {
     if (settings.RUSH_HQ === '1' || settings.RUSH_HQ === '0') return Number(settings.RUSH_HQ);
     if (dev) try { const v = localStorage.getItem(HQ_KEY); if (v === '1' || v === '0') return Number(v); } catch (e) { /* no storage */ }
+    if (governor.hqOff) return 0;   // the frame governor turned the default high quality off on this device
     return -1;
   }
   function applyHighQuality(module) {
@@ -311,7 +351,7 @@
       return;
     }
     const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = governor.level >= GOVERNOR_DENSITY_1X ? 1 : Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     canvas.style.aspectRatio = w + ' / ' + h;
   }
@@ -355,6 +395,10 @@
   const audio = { ctx: null, node: null, module: null, capture: settings.RUSH_AUDIO_CAPTURE === '1' };
   const AUDIO_PULL_FRAMES = 2048;   // web_main.c WEB_AUDIO_FRAMES
   window.rushAudio = { frames: 0, hash: 2166136261 };
+  // the worklet's reports (every 250 ms): queue now and its peak since the last report (ms), trims, underruns, the context's latencies;
+  // queuedHistogram: the reports by peak queue, in 25 ms bins (the last bin: 250 ms and more)
+  window.rushAudioStats = { reports: 0, queuedMs: 0, queuedMaxMs: 0, peakQueuedMs: 0, trims: 0, trimmedMs: 0, underruns: 0,
+                            queuedHistogram: new Array(11).fill(0) };
   function audioRunning() { return audio.capture || (!!audio.node && audio.ctx.state === 'running'); }
   function audioContextStart() {
     if (audio.ctx || audio.capture || settings.RUSH_AUDIO === '0' || !window.AudioContext) return Promise.resolve();
@@ -368,8 +412,21 @@
     ctx.onstatechange = () => console.log('[audio] ' + ctx.state);
     audioResume();
     return ctx.audioWorklet.addModule('audio-worklet.js').then(() => {
-      const node = new AudioWorkletNode(ctx, 'rush-mixer-output', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+      const node = new AudioWorkletNode(ctx, 'rush-mixer-output', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+                                                                         processorOptions: { trim: settings.RUSH_AUDIO_TRIM !== '0' } });
       node.connect(ctx.destination);
+      // the worklet's queue (audio-worklet.js STATS_EVERY): how far the sound plays behind the game, for the net stats overlay and tests
+      node.port.onmessage = (e) => {
+        const s = e.data, ms = (frames) => Math.round((1000 * frames) / s.sampleRate), st = window.rushAudioStats;
+        Object.assign(st, {
+          queuedMs: ms(s.queued), queuedMaxMs: ms(s.queuedMax), trims: s.trims, trimmedMs: ms(s.trimmedFrames), underruns: s.underruns,
+          overflowMs: ms(s.overflowFrames), sampleRate: s.sampleRate,
+          baseLatencyMs: Math.round(1000 * (ctx.baseLatency || 0)), outputLatencyMs: Math.round(1000 * (ctx.outputLatency || 0)),
+          reports: st.reports + 1,
+        });
+        st.peakQueuedMs = Math.max(st.peakQueuedMs, st.queuedMaxMs);
+        st.queuedHistogram[Math.min(st.queuedHistogram.length - 1, Math.floor(st.queuedMaxMs / 25))]++;
+      };
       audio.node = node;
       if (audio.module) audioAttach(audio.module);
     }).catch((e) => console.warn('[audio] unavailable: ' + e));
@@ -506,6 +563,7 @@
       const settle = () => {
         if (!module || !mainDone) return;
         liveInstances.add(module);
+        if (governor.level >= GOVERNOR_HQ_OFF) governor.hqOff = true;   // a new instance: the governor's choice applies from its start
         applyHighQuality(module);
         resolve(module);
       };
@@ -574,7 +632,7 @@
     liveInstances.delete(module);
   }
 
-  window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump,
+  window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump, frameGovernor,
                      audioContextStart, audioRunning, pakSaver, audio, userStarted };
 
   site.deviceCheck().then(() => {
@@ -621,11 +679,14 @@
       audioAttach(module);
       audioContextStart();
       const savePak = pakSaver(module);
-      let frames = 0;
-      function frame() {
+      let frames = 0, lastFrameAt = 0;
+      function frame(at) {
+        const w0 = performance.now();
         pollGamepad(module);
         module._web_frame();
         audioPump(module);
+        frameGovernor(performance.now() - w0, lastFrameAt ? at - lastFrameAt : 0);
+        lastFrameAt = at;
         savePak();
         frames++;
         // the sound hint only where no gate press came first (?RUSH_GATE=0, automation): the gate's press already resumed it

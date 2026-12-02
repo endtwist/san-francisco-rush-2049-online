@@ -75,6 +75,9 @@ const randomNames = args['random-names'] === '1';
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 // --park 0,1: those pages do not drive (no autopilot, no input): their cars stay on the grid, as a player who stops
 const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number);
+// --throttle I:R[,I:R]: page I's CPU runs R times slower (DevTools Emulation.setCPUThrottlingRate; Chromium only), a weaker laptop
+const throttles = new Map(String(args.throttle ?? '').split(',').filter(Boolean).map((t) => t.split(':').map(Number)));
+// Every page's net stats (web/online/src/net-stats.ts) and sound queue (shell.js window.rushAudioStats) are in the report (netStats).
 
 // The game's blink of a car in its grace period (cars/blink_resurrecting_cars.c, render/car_draw_cb.c), one step per frame of the N64's
 // (24 a second): the blink's flag is set on 3 steps of 4 before 2 s, 2 of 3 before 4 s, then 1 of 2; car_draw_cb toggles the body's hidden
@@ -151,6 +154,11 @@ for (let i = 0; i < N; i++) {
   });
   page.on('pageerror', (e) => { log.push('PAGEERROR ' + e.message); console.log(`page${i} error: ${e.message}`); });
   page.on('crash', () => { log.push('CRASH'); console.log(`page${i}: the page crashed`); });
+  if (throttles.has(i)) {
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttles.get(i) });
+    say(`page${i}: CPU throttled ${throttles.get(i)}x`);
+  }
   // --pack DIR: the pack in every page's store (view only: the match must hash the same with it); --pack-pages 0,1 for some only
   if (args.pack && (!args['pack-pages'] || args['pack-pages'].split(',').map(Number).includes(i))) await storePack(page, webUrl, pack);
   if (sound) await page.addInitScript(audioTap, { gate: false });
@@ -703,7 +711,8 @@ for (const p of pages.filter((x) => !x.closed)) {
   const s = await state(p).catch(() => null);
   const mem = await p.page.evaluate(() => window.rushOnline && window.rushOnline.memory()).catch(() => null);
   const audio = await p.page.evaluate(() => window.rushAudio).catch(() => null);
-  logs.push({ page: p.i, yourPlace: s?.yourPlace, match: s?.last ?? null, phase: s?.phase, where: s?.where, name: s?.name, results: s?.lobby?.results ?? null, memory: mem, audio });
+  const audioStats = await p.page.evaluate(() => window.rushAudioStats).catch(() => null);
+  logs.push({ page: p.i, yourPlace: s?.yourPlace, match: s?.last ?? null, phase: s?.phase, where: s?.where, name: s?.name, results: s?.lobby?.results ?? null, memory: mem, audio, audioStats });
   fs.writeFileSync(path.join(out, `page${p.i}.log`), p.log.join('\n') + '\n');
   // every racing car's body drawn in every frame of view 0 (render/ghost_car.h ghosting_cars_counts)
   const bodies = await p.page.evaluate(() => window.rushOnline && window.rushOnline.carBodies()).catch(() => null);
@@ -832,6 +841,14 @@ for (const l of logs) {
 }
 say(`renderer warm-up before tick 0 (ms): ${logs.map((l) => l.match?.prewarmMs ?? '-').join(' / ')}; "connection lost" shown: ` +
     logs.map((l) => (l.match?.connectionLost ? `${l.match.connectionLost.timesShown}x ${Math.round(l.match.connectionLost.shownMs)} ms` : '-')).join(' / '));
+report.netStats = logs.map((l) => ({ page: l.page, seat: l.match?.seat, throttle: throttles.get(l.page) ?? 1, audio: l.audioStats, ...(l.match?.netStats ?? {}) }));
+for (const n of report.netStats) {
+  const j = n.jitterFt;
+  say(`page${n.page} net stats: frame p50/p95 ${n.frameIntervalMs?.p50}/${n.frameIntervalMs?.p95} ms, work p95 ${n.frameWorkMs?.p95} ms, rollbacks ${n.rollbacks} ` +
+      `(depth p50/p95 ${n.rollbackDepth?.p50}/${n.rollbackDepth?.p95}), resim p95 ${n.resimMs?.p95} ms, stall frames ${n.stallFrames}, freeze max ${n.shownGapMs?.max} ms, ` +
+      `canon lag p50/p95 ${n.canonLagTicks?.p50}/${n.canonLagTicks?.p95} t, behind p95 ${n.behindTicks?.p95} t, audio peak ${n.audio?.peakQueuedMs} ms ` +
+      `(trims ${n.audio?.trims}), jitter rms ft local/remote/ai ${j?.local?.rms}/${j?.remote?.rms}/${j?.ai?.rms}, >2ft ${j?.local?.over2ft}/${j?.remote?.over2ft}/${j?.ai?.over2ft}`);
+}
 report.ok = report.failures.length === 0;
 report.seconds = Number(((Date.now() - t0) / 1000).toFixed(1));
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
