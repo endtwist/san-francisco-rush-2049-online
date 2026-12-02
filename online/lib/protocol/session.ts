@@ -96,7 +96,26 @@ export interface SessionStats {
   stalls: number;
   /** Canonical ticks this peer dropped because a new host did not share them (0 when no canonical tick was ever replaced). */
   truncatedTicks: number;
+  /** Changes of the adaptive input delay (ProtocolConfig.adaptiveInputDelay). */
+  inputDelayChanges: number;
 }
+
+/**
+ * Measurement hooks (the web page's net stats). Times are in ticks of the timeline clock, fractional.
+ *  - inputArrived: an INPUT reached the host; `tick` is its newest tick, `lead` that tick minus the host's tick now (positive: early; the host
+ *    substitutes "repeat last" once its tick passes tick + maxLateTicks, so a lead below -maxLateTicks came too late);
+ *  - canonArrived: a canonical tick became contiguous at a peer; `lag` is the peer's tick now minus that tick.
+ */
+export interface SessionObserver {
+  inputArrived?(seat: number, tick: number, lead: number): void;
+  canonArrived?(tick: number, lag: number): void;
+}
+
+/** Adaptive input delay (ProtocolConfig.adaptiveInputDelay): this many of this peer's inputs substituted within LATE_WINDOW canonical
+ *  ticks raise the delay by a tick; ON_TIME_TICKS canonical ticks with none lower it by one. */
+const LATE_RAISE = 3;
+const LATE_WINDOW = 60;
+const ON_TIME_TICKS = 1800;
 
 /** Below this silence the host waits for a seat's input; above it the seat's ticks finalise at the deadline. */
 const CONNECTED_MS = 300;
@@ -156,10 +175,12 @@ export class NetSession {
     desyncsSelf: 0,
     stalls: 0,
     truncatedTicks: 0,
+    inputDelayChanges: 0,
   };
 
   constructor(opts: { match: MatchInfo; seat: number; now: number; config?: Partial<ProtocolConfig> }) {
     this.cfg = { ...DEFAULT_CONFIG, ...opts.config };
+    this.baseInputDelay = this.cfg.inputDelay;
     this.match = opts.match;
     this.seat = opts.seat;
     this.log = new CanonLog(opts.match.seatCount, opts.match.seatKinds);
@@ -331,6 +352,19 @@ export class NetSession {
     return this.hostCheckSince !== null;
   }
 
+  /** Measurement hooks (SessionObserver), or null. */
+  observer: SessionObserver | null = null;
+
+  /** The timeline's tick now, fractional (currentTick is its floor). */
+  tickNow(now: number): number {
+    return (this.hostClock(now) - this.match.startMs) / TICK_MS;
+  }
+
+  /** The clock's offset to the timeline host (ms; 0 on the host). */
+  get clockOffsetMs(): number {
+    return this.clock.offset;
+  }
+
   /** Host-side counters (substitutions, invalid and stale inputs per seat), when hosting. */
   get hostStats() {
     return this.host?.stats ?? null;
@@ -364,7 +398,15 @@ export class NetSession {
         if (m.epoch > this.epoch) this.acceptHost(from, m.epoch, now);
         else if (from !== this.hostSeat) return;
         this.lastHeardHost = now;
-        this.onCanon(from, m.epoch, m.base, m.ticks);
+        {
+          const before = this.log.last;
+          this.onCanon(from, m.epoch, m.base, m.ticks);
+          const observer = this.observer;
+          if (observer?.canonArrived && this.log.last > before) {
+            const at = this.tickNow(now);
+            for (let t = Math.max(before + 1, 0); t <= this.log.last; t++) observer.canonArrived(t, at - t);
+          }
+        }
         return;
       case MSG_HOST_CLAIM:
         if (this.claimWins(m.seat, m.epoch)) {
@@ -419,6 +461,10 @@ export class NetSession {
         }
         if (this.gather) this.gather.hellos.set(from, m.next); // it follows us: as good as a HELLO
         this.maybeReturn(from);
+        if (m.inputs.length && this.observer?.inputArrived) {
+          const newest = m.first + m.inputs.length - 1;
+          this.observer.inputArrived(from, newest, newest - this.tickNow(now));
+        }
         for (let i = 0; i < m.inputs.length; i++) {
           if (this.role === 'host') this.host!.submit(from, m.first + i, m.inputs[i]);
           else this.buffered.push({ seat: from, tick: m.first + i, input: m.inputs[i] });
@@ -491,7 +537,11 @@ export class NetSession {
     if (now - this.lastHeardHost > timeout) {
       if (this.cfg.hostArbiter === 'lobby') {
         const inStartGrace = this.hostClock(now) - this.match.startMs < this.cfg.startGraceMs;
-        if (!inStartGrace && now >= this.graceUntil && now - this.lastSilentNoticeMs >= this.cfg.hostTimeoutMs) {
+        if (
+          !inStartGrace &&
+          now >= this.graceUntil &&
+          now - this.lastSilentNoticeMs >= this.cfg.hostTimeoutMs
+        ) {
           this.lastSilentNoticeMs = now;
           const humans = this.humanSeats(this.log.kindsAfter(this.log.last));
           this.notices.push({
@@ -777,6 +827,54 @@ export class NetSession {
 
   private confirmLocal(rec: CanonTick) {
     if (this.predictor.confirm(rec)) this.setRollback(rec.tick);
+    if (this.role === 'peer' && this.cfg.adaptiveInputDelay) this.adaptInputDelay(rec);
+  }
+
+  /** The starting input delay (the floor of the adaptive one), and the adaptive delay's bookkeeping. */
+  private readonly baseInputDelay: number;
+  private late = { recent: [] as number[], since: 0, settledFrom: 0 };
+  private rttFloor = 0;
+
+  /**
+   * Adaptive input delay: a canonical tick that substituted this peer's input means it reached the host after the host's deadline.
+   * Ticks scheduled before the last change (below settledFrom) do not count: they were sent with the old delay.
+   */
+  private adaptInputDelay(rec: CanonTick) {
+    // the floor: half the round trip to the host, so an input reaches it before its tick (not within the host's grace after it, which
+    // holds that tick back for everyone)
+    const rtt = this.clock.rtt;
+    if (this.clock.synced && Number.isFinite(rtt)) {
+      const floor = Math.min(
+        this.cfg.maxInputDelay,
+        Math.max(this.baseInputDelay, Math.ceil(rtt / 2 / TICK_MS)),
+      );
+      this.rttFloor = floor;
+      if (floor > this.cfg.inputDelay) {
+        this.changeInputDelay(floor - this.cfg.inputDelay, rec.tick);
+        return;
+      }
+    }
+    const L = this.late;
+    if (rec.tick < L.settledFrom) return;
+    if (rec.substituted & (1 << this.seat)) {
+      L.recent.push(rec.tick);
+      while (L.recent.length && L.recent[0] <= rec.tick - LATE_WINDOW) L.recent.shift();
+      L.since = rec.tick;
+      if (L.recent.length >= LATE_RAISE && this.cfg.inputDelay < this.cfg.maxInputDelay)
+        this.changeInputDelay(+1, rec.tick);
+    } else if (
+      rec.tick - L.since >= ON_TIME_TICKS &&
+      this.cfg.inputDelay > Math.max(this.baseInputDelay, this.rttFloor)
+    ) {
+      this.changeInputDelay(-1, rec.tick);
+    }
+  }
+
+  private changeInputDelay(by: number, tick: number) {
+    this.cfg.inputDelay = Math.min(this.cfg.maxInputDelay, Math.max(1, this.cfg.inputDelay + by));
+    this.stats.inputDelayChanges++;
+    // what is scheduled already went out with the old delay: count from the first tick the new delay schedules
+    this.late = { recent: [], since: tick, settledFrom: Math.max(this.lastScheduled + 1, tick + 1) };
   }
 
   private setRollback(t: number) {

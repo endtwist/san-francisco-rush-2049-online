@@ -103,6 +103,11 @@ export interface NetMatchOptions {
    * build fall in different host frames.
    */
   maxTicksWithFrame?: number;
+  /**
+   * The host finalises and sends the canonical ticks as soon as a datagram arrives (NetMatch.receive runs the protocol), instead of at
+   * its next display frame: the canonical ticks reach the peers up to a host frame sooner, so their rollbacks are shallower.
+   */
+  answerAtOnce?: boolean;
 }
 
 /**
@@ -129,6 +134,7 @@ export class NetMatch {
   resyncs = 0;
   private readonly maxTicksPerStep: number;
   private readonly maxTicksWithFrame: number;
+  private readonly answerAtOnce: boolean;
   /** The host frames' mean interval (ms) and the time of the last step. */
   private frameIntervalMs = TICK_MS;
   private lastStepAt: number | null = null;
@@ -158,6 +164,7 @@ export class NetMatch {
     this.transport = opts.transport;
     this.maxTicksPerStep = opts.maxTicksPerStep ?? Infinity;
     this.maxTicksWithFrame = opts.maxTicksWithFrame ?? Infinity;
+    this.answerAtOnce = opts.answerAtOnce ?? false;
     this.session = new NetSession({
       match: matchInfoFromRequest(opts.request, opts.serverOffsetMs ?? 0),
       seat: opts.seat,
@@ -169,6 +176,7 @@ export class NetMatch {
   /** A datagram from `seat` arrived. */
   receive(seat: number, bytes: Uint8Array, now: number): void {
     this.session.receive(seat, bytes, now);
+    if (this.answerAtOnce && this.session.role === 'host') this.pump(now);
   }
 
   /**
