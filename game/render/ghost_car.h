@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include "native/types.h"
 #include "native/gbi.h"
+#include "render/ghosting_style.h"
 
 /* the ghost's pose: the 3x3 body->world rotation (row-major as Xform.m) and the world position; active 0 removes the ghost. `car` is the
  * car of this race whose model is drawn at the pose (the local player's) */
@@ -26,5 +27,38 @@ s32 ghost_car_models_drawn(void);   /* the models its walks drew so far */
 void ghost_car_region(const void **p, size_t *n);
 /* render_view: the ghost into view `view`'s display list, after the scene's root chain */
 void ghost_car_draw(GfxCmd **gp, s32 view);
+
+/*
+ * Cars in their grace period after a re-placement (NEW, not original behaviour). A car the game puts back on the road (car_respawn_start, or
+ * the stuck timer of race_car_reset_check: a car below 25 ft/s for 6 s) is not collidable for 5 s, and the game blinks its body meanwhile
+ * (blink_resurrecting_cars sets CarData.flags bit 3 on 3 frames of 4, then 2 of 3, then 1 of 2; car_draw_cb hides the car's root node on
+ * those frames). The N64 drew that at its own 20-30 frames a second; here a game frame is a 60 Hz field, so the body showed for single
+ * frames, which the high-quality look's temporal filter all but erased: a car with its arrow and its shadow and no body. render_view draws
+ * such a car's body in one of these styles (RUSH_GHOSTING: the host's ghosting_cars_style_set), the simulation untouched:
+ *   GHOSTING_TRANSLUCENT  every frame, translucent (the GHOST RACE's alpha 128), after the scene's root chain;
+ *   GHOSTING_BLINK        the game's own blink at the N64's frame rate (a step per 24th of a second of the car's own clock);
+ *   GHOSTING_ORIGINAL     as the game's blink leaves it.
+ */
+#define GHOSTING_CARS 16      /* the online version's race seats (race/race_seats.h RACE_SEATS) */
+#define CAR_BODIES_COUNTS 11
+/*
+ * Cars beyond their cull distance (NEW, not original behaviour). A car model's last level has a cull distance (600 for every car, 1200 with
+ * the high-quality view's draw distance): past it the game draws no body, while the car's player arrow and its blob shadow, other nodes, stay.
+ * On the N64 the fog hid that; the high-quality view draws the scenery far beyond it, so a car down the road was an arrow and a shadow with
+ * no body. With the high-quality view (view_detail draw_distance_scale > 1), render_view draws such a car's nodes at their last level.
+ */
+/* render_view, before the scene's root chain: the racing cars' roots and subtrees set up for this view (the ghosting cars hidden from the
+ * walk or, BLINK, shown or hidden for this step; a car beyond its cull distance at its last level), their flags kept */
+void car_bodies_view_begin(s32 view);
+/* scene_node_model_draw: a node whose model it did not draw (a racing car's root model skipped in view 0 is a missing body) */
+void car_bodies_model_skipped(const ModelRec *node, s32 view);
+/* render_view, after the scene's root chain: TRANSLUCENT, the ghosting cars drawn; every node's flags put back; view 0 also checks that
+ * every racing car's body was drawn (a racing car whose root the walk left hidden or skipped, or whose root model is not where the car is) */
+void car_bodies_view_end(GfxCmd **gp, s32 view);
+/* tests: frames checked, frames with a missing body, the last frame's cars with a missing body (bit per car), its ghosting cars (bit per
+ * car), its racing cars, the models the translucent walks drew so far; the ghosting cars' frames in view 0, those with the body shown, the
+ * runs of shown frames that ended while the car was ghosting, and those shorter than one and a half fields of the car's clock; the last
+ * frame's cars drawn beyond their cull distance (bit per car) */
+void car_bodies_counts(s32 out[CAR_BODIES_COUNTS]);
 
 #endif

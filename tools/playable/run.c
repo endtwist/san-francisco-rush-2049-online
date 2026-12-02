@@ -11,7 +11,7 @@
  *            [--dump-first STATE_HEX FILE] [--timeout SECONDS]
  *            [--dump-at FIELD FILE] [--poke-at FIELD ADDR_HEX BYTES_HEX]...   (development: plans/online.md mockups)
  *            [--ram-hash FILE] [--ram-dump-at FIELD PREFIX]   (G-ram, : per-field RDRAM + scratch hashes)
- *            [--frame-dump-at FIELD FILE]...   (needs -DGC_NATIVE: at FIELD, the 8 MB image the app's renderer reads, page by page as gcb.c
+ *            [--frame-dump-at FIELD FILE]...   (needs -DGC_NATIVE: at FIELD (written at the next gfx task), the 16 MB image the app's renderer reads, page by page as gcb.c
  *                         fill_live: the native state's page source (gfx_page_read: typed state, frame blocks and vertex buffers);
  *                         tools/render/rdl_dump reads it)
  *            [--native-image]   (G-ram adapter, needs -DGC_NATIVE: the RDRAM hash / dump of every field is taken from the image the
@@ -114,17 +114,84 @@ static u64 g_nat_ptr_fields, g_nat_ptr_tokens, g_nat_ptr_members, g_nat_ptr_null
 /* --frame-dump-at FIELD FILE, repeatable: one frame image per field */
 enum { FRAMEDUMPS_MAX = 256 };
 static const char *g_framedump_files[FRAMEDUMPS_MAX]; static u32 g_framedump_fields[FRAMEDUMPS_MAX]; static int g_nframedumps;
+static int g_framedump_due[FRAMEDUMPS_MAX];
 static void frame_dump(const char *file)
 {
-    enum { PAGE = 4096 };
-    u8 *img = calloc(1, GC_RDRAM_SIZE);
+    /* 16 MB, the 24-bit range the display list's address words reach (game/render/rdl.h RDL_MEM_SPACE): the console's 8 MB and,
+     * past it, the online version's wide frame blocks (native/gfx3d.h) */
+    enum { PAGE = 4096, SPACE = 0x1000000 };
+    u8 *img = calloc(1, SPACE);
     FILE *d;
-    for (u32 pa = 0; pa < GC_RDRAM_SIZE; pa += PAGE) {
+    for (u32 pa = 0; pa < SPACE; pa += PAGE) {
         gfx_page_read(pa, img + pa, PAGE);   /* the frame's memory as the RSP reads it (frame blocks and vertex buffers included) */
     }
-    if (!(d = fopen(file, "wb")) || fwrite(img, 1, GC_RDRAM_SIZE, d) != GC_RDRAM_SIZE) { fprintf(stderr, "run: cannot write %s\n", file); _exit(2); }
+    if (!(d = fopen(file, "wb")) || fwrite(img, 1, SPACE, d) != SPACE) { fprintf(stderr, "run: cannot write %s\n", file); _exit(2); }
     fclose(d);
     free(img);
+}
+/* FILE.frame/frame.rdlf: the frame's packed draw list as the app records and builds it (gcb.c hle_record / gcb_hle_build_ex: the pages
+ * from the live state, the track scene's object identity from the typed state), for tools/render/rhle_render; the app's RUSH_SHOT_FRAME=1 */
+#include "render/rdl.h"
+#include "render/rdl_live.h"
+#include "render/scene_native.h"
+#include "render/ghost_car.h"
+#include <sys/stat.h>
+static void out(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* with a frame dump: what decides each racing car's body (as web_car_body_state): "CARBODY car=.. kind=.. in_game=.. flags=.. color=..
+ * render_state=.. view_slot=.. root=<root node flags> body=<body node flags> respawn=.. hide=.." */
+static void frame_car_bodies(void)
+{
+    s32 counts[CAR_BODIES_COUNTS];
+
+    car_bodies_counts(counts);
+    out("CARBODIES frames=%d missing_frames=%d last_missing=%x\n", (int)counts[0], (int)counts[1], (unsigned)counts[2]);
+    for (int car = 0; car < num_cars && car < RACE_SEATS; car++) {
+        const CarData *c = &game_car[car];
+        const Car *m = &cars[car];
+        const CarPartSlot *s = &car_part_slots[car];
+        out("CARBODY car=%d kind=%d in_game=%d flags=%x color=%u render_state=%d view_slot=%d root=%08x body=%08x respawn=%d hide=%d tex=%u rootid=%u pos=%.0f,%.0f node=%.0f,%.0f\n", car,
+            (int)slots[car].kind, (int)m->in_game, (unsigned)c->flags, (unsigned)c->color, (int)c->render_state, (int)c->view_slot,
+            s->model_nodes[0] > 0 ? (unsigned)models[s->model_nodes[0]].flags : 0u, s->node > 0 ? (unsigned)models[s->node].flags : 0u,
+            (int)m->respawn, (int)m->hide_car, (unsigned)texframes[car * 3].res_id,
+            s->model_nodes[0] > 0 ? (unsigned)models[s->model_nodes[0]].id : 0u, c->pos[0], c->pos[2],
+            s->model_nodes[0] > 0 && models[s->model_nodes[0]].obj ? xform_pos(models[s->model_nodes[0]].obj, 0) : 0.0f,
+            s->model_nodes[0] > 0 && models[s->model_nodes[0]].obj ? xform_pos(models[s->model_nodes[0]].obj, 2) : 0.0f);
+    }
+}
+static void frame_page(void *user, uint32_t phys, uint8_t *dst) { (void)user; gfx_page_read(phys, dst, RDL_MEM_PAGE); }
+static void frame_pack(const char *file, uint32_t task)
+{
+    enum { OBJMAP_MAX = 8192 };
+    static RdlObjMapEntry objmap[OBJMAP_MAX];
+    char dir[1024], path[1100];
+    RdlMemory *mem = rdl_mem_new(frame_page, NULL);
+    if (!mem) return;
+    uint32_t nobjmap = rdl_live_track_objmap(objmap, OBJMAP_MAX), dl, ds;
+    rdl_task_dl(mem, task, &dl, &ds, NULL, NULL);
+    RdlParams p;
+    memset(&p, 0, sizeof p);
+    p.mem = mem; p.dl_start = dl; p.build_objects = 1; p.decode_textures = 1;
+    p.objmap = objmap; p.nobjmap = nobjmap;
+    p.clip_x_scale = rdl_host_clip_x_scale();
+    p.clip_y_scale = rdl_host_clip_y_scale();
+    RdlFrame fr;
+    memset(&fr, 0, sizeof fr);
+    uint8_t *blob = NULL;
+    size_t len = 0;
+    snprintf(dir, sizeof dir, "%s", file);
+    char *dot = strrchr(dir, '.');
+    if (dot && !strchr(dot, '/')) *dot = 0;
+    strncat(dir, ".frame", sizeof dir - strlen(dir) - 1);
+    if (rdl_run_frame(&p, &fr) >= 0 && rdl_pack_frame(&fr, &blob, &len) == 0) {
+        mkdir(dir, 0755);
+        snprintf(path, sizeof path, "%s/frame.rdlf", dir);
+        FILE *f = fopen(path, "wb");
+        if (!f || fwrite(blob, 1, len, f) != len) fprintf(stderr, "run: cannot write %s\n", path);
+        if (f) fclose(f);
+    }
+    free(blob);
+    rdl_frame_free(&fr);
+    rdl_mem_free(mem);
 }
 #include "kernel_image.c"
 static const u8 *native_image(u32 field)
@@ -168,7 +235,7 @@ static void ram_gate(u32 field)
     if (g_ramhash) gram_scan_field(field, gram_mask_rdram_known(raw, GC_RDRAM_SIZE));   /* gram.py --scan ($GRAM_SCAN) */
 #ifdef GC_NATIVE
     for (int k = 0; k < g_nframedumps; k++)
-        if (field == g_framedump_fields[k]) frame_dump(g_framedump_files[k]);
+        if (field == g_framedump_fields[k]) g_framedump_due[k] = 1;   /* written at the next gfx task (on_sp): the task is in the image then */
 #endif
     if (g_ramdump_prefix && field == g_ramdump_field) {
         char fn[1024]; FILE *d;
@@ -470,6 +537,10 @@ void realtime_pace(unsigned field, unsigned from);
 /* --seat-setups: each remote seat (past the local views) hands over its own choices, as the host's seat table would: car body seat % 13, the
  * first option of each part, paint seat % 4, the original's wheels, gearbox automatic, the name "SEAT n" */
 static int g_seat_setups;
+/* --seat-car SEAT:MODEL:PAINT (repeatable, with --seat-setups): that remote seat's car body and paint instead of seat % 13, seat % 4 */
+enum { SEAT_CARS_MAX = 16 };
+static int g_seat_cars[SEAT_CARS_MAX][3];
+static int g_nseat_cars;
 static void seat_setups_apply(void)
 {
     int first = seat_match.local > 0 ? seat_match.local : 1;
@@ -484,6 +555,12 @@ static void seat_setups_apply(void)
         setup->wheel_rear = 1.0f;
         snprintf((char *)setup->name, sizeof setup->name, "SEAT %d", seat + 1);
         setup->set = 1;
+    }
+    for (int k = 0; k < g_nseat_cars; k++) {
+        int seat = g_seat_cars[k][0];
+        if (seat < first || seat >= RACE_SEATS) continue;
+        seat_setup[seat].model = (s8)g_seat_cars[k][1];
+        seat_setup[seat].paint = (s8)g_seat_cars[k][2];
     }
 }
 
@@ -654,6 +731,20 @@ static void on_sp(void *user, const struct OSScTask *task, u32 type)
     static int tr = -1;
     (void)user; (void)task;
     if (type == 1) g_gfx_seen++;
+#ifdef GC_NATIVE
+    /* a frame dump due (--frame-dump-at): the first gfx task from its field on, while the task and its display list are in flight
+     * (between tasks the image holds no OSTask for rdl_dump to find) */
+    if (type == 1)
+        for (int k = 0; k < g_nframedumps; k++)
+            if (g_framedump_due[k]) {
+                g_framedump_due[k] = 0;
+                frame_dump(g_framedump_files[k]);
+                frame_pack(g_framedump_files[k], gfx_rsp_task_word(task));
+                /* the OSTask as the RSP addresses it (rdl_dump --task ADDR): the record's layout is not the scan's */
+                out("FRAMEDUMP %s field=%u task=%08X\n", g_framedump_files[k], boot_os_field(), gfx_rsp_task_word(task));
+                frame_car_bodies();
+            }
+#endif
     if (tr < 0) tr = getenv("RUN_SP_TRACE") != NULL;
     if (tr && type == 1) printf("SPTMP field=%u gfx=%u frames=%u\n", boot_os_field(), g_gfx_seen, pp_ld_u32(0x80142AFCu));
 }
@@ -848,6 +939,13 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(argv[i], "--autopilot") && i + 1 < argc) seat_match.autopilot = (s32)strtol(argv[++i], 0, 0);   /* the last N humans' cars: the game's AI */
         else if (!strcmp(argv[i], "--seat-setups")) g_seat_setups = 1;   /* the remote seats' own cars and names (race_seats.h SeatSetup) */
+        else if (!strcmp(argv[i], "--seat-car") && i + 1 < argc) {   /* SEAT:MODEL:PAINT, a remote seat's car with --seat-setups */
+            int seat, model, paint;
+            if (g_nseat_cars == SEAT_CARS_MAX || sscanf(argv[++i], "%d:%d:%d", &seat, &model, &paint) != 3 || model < 0 || model > 12 || paint < 0) {
+                fprintf(stderr, "run: --seat-car SEAT:MODEL:PAINT (model 0-12)\n"); return 2;
+            }
+            g_seat_cars[g_nseat_cars][0] = seat; g_seat_cars[g_nseat_cars][1] = model; g_seat_cars[g_nseat_cars][2] = paint; g_nseat_cars++;
+        }
         else if (!strcmp(argv[i], "--online")) boot_online_set(1);   /* the ONLINE screens (NEW, references/front-end-screens.md) */
         else if (!strcmp(argv[i], "--online-name") && i + 1 < argc) online_name = argv[++i];
         else if (!strcmp(argv[i], "--realtime-from") && i + 1 < argc) g_realtime_from = (u32)strtoul(argv[++i], 0, 0);

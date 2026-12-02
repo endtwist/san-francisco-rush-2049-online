@@ -38,7 +38,10 @@ const laps = Number(args.laps || 1);
 const track = args.track !== undefined ? Number(args.track) : null;
 // --car C: every page picks car C (0-12) with CHANGE CAR in the room lobby, the game's own car select, before READY. The cars 6-12 are
 // the ones a fresh profile has locked: the app's "Unlock all" (on by default) lists them.
-const car = args.car !== undefined ? Number(args.car) : null;
+const car = args.car !== undefined ? Number(String(args.car).split(',')[0]) : null;
+// --car C1,C2,..: page i picks car C_i (the last one for the pages after it)
+const carList = args.car !== undefined ? String(args.car).split(',').map(Number) : null;
+const carOf = (i) => (carList ? carList[Math.min(i, carList.length - 1)] : null);
 // --close-page I --close-at T: page I's tab closes once it reaches tick T; the host takes its seat over, and the race must still
 // finish on the other pages with equal hashes and results. Page 0 is the host: closing it moves the host term (the lobby's
 // host-lost arbiter) to another page, which then takes page 0's seat over.
@@ -67,6 +70,8 @@ const viewports = (args.viewports || '720x560').split(',').map((v) => v.split('x
 // must not be silent (an AnalyserNode on the mixer's worklet node: web/test/audio_tap.mjs)
 const sound = args.sound === '1';
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
+// --park 0,1: those pages do not drive (no autopilot, no input): their cars stay on the grid, as a player who stops
+const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number);
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
 const { chromium } = require('playwright');
@@ -117,7 +122,7 @@ for (let i = 0; i < N; i++) {
   const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
     ...inviteQuery,
-    RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
+    RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
     ...(args['debug-stacks'] ? { RUSH_DEBUG_STACKS: '1' } : {}),   // --debug-stacks 1: the compare keeps the fiber stacks' live frames
@@ -229,8 +234,8 @@ async function enterBrowse(p) {
   throw new Error(`page${p.i}: BROWSE ROOMS not reached`);
 }
 
-async function capture(p, name) {
-  await p.page.evaluate((n) => window.rushOnline.captureNext(n), name);
+async function capture(p, name, queued = false) {
+  if (!queued) await p.page.evaluate((n) => window.rushOnline.captureNext(n), name);
   const end = Date.now() + 10000;
   while (Date.now() < end) {
     const png = await p.page.evaluate((n) => {
@@ -240,6 +245,16 @@ async function capture(p, name) {
     if (png) {
       const file = path.join(out, `page${p.i}_${name}.png`);
       fs.writeFileSync(file, Buffer.from(png));
+      // --settings RUSH_SHOT_FRAME=1: the frame's packed draw list too, page<i>_<name>.frame/frame.rdlf (tools/render/rhle_render, hle_gl_render)
+      const rdlf = await p.page.evaluate((n) => {
+        const c = (window.rushShots || []).find((x) => x.name === n + '.rdlf');
+        return c ? Array.from(c.png) : null;
+      }, name);
+      if (rdlf) {
+        const dir = path.join(out, `page${p.i}_${name}.frame`);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'frame.rdlf'), Buffer.from(rdlf));
+      }
       return file;
     }
     await sleep(100);
@@ -375,7 +390,7 @@ try {
       `max players ${hs.lobby.room.settings.max_seats ?? hs.lobby.room.settings.maxSeats}, AI fill ${hs.lobby.room.settings.ai_fill ?? hs.lobby.room.settings.aiFill}`);
   if (track !== null && hs.lobby.room.settings.track !== track) throw new Error(`the room has track ${hs.lobby.room.settings.track}, not ${track}`);
   if (hs.lobby.room.settings.laps !== laps) throw new Error(`the room has ${hs.lobby.room.settings.laps} laps, not ${laps}`);
-  if (car !== null) await changeCar(host, car);
+  if (carOf(host.i) !== null) await changeCar(host, carOf(host.i));
   await capture(host, 'lobby');
 
   // the others browse and join it, then READY
@@ -387,7 +402,7 @@ try {
     for (let k = 0; k < index; k++) await press(p, 'ArrowDown');
     const joined = await act(p, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
     if (joined.lobby.room.id !== hs.lobby.room.id) throw new Error(`page${p.i} joined room ${joined.lobby.room.name}, not page0's`);
-    if (car !== null) await changeCar(p, car);
+    if (carOf(p.i) !== null) await changeCar(p, carOf(p.i));
     await selectRow(p, SC.LOBBY, LOBBY_ROW.READY);
     await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);   // a press toggles: give a busy page time to show it
     say(`page${p.i}: joined and ready (seat ${(await state(p)).lobby.room.your_seat})`);
@@ -474,6 +489,23 @@ try {
       (report.raceShotCars ||= []).push({ page: p.i, shot: t, car });
       say(`page${p.i} shot ${t}: ${JSON.stringify(car)}`);
     }));
+  // --burst T:N[,T:N]: N consecutive frames from tick T on every page (page<i>_burst_<T>_<k>.png), with every car's body state when
+  // the page sets RUSH_CAR_PROBE (page<i>_burst_<T>.json)
+  for (const spec of String(args.burst || '').split(',').filter(Boolean)) {
+    const [t, n] = spec.split(':').map(Number);
+    await Promise.all(live.map(async (p) => {
+      await waitFor(p, `tick ${t}`, (s) => s.last && s.last.ticks >= t, 600000);
+      const names = Array.from({ length: n }, (_, k) => `burst_${t}_${k}`);
+      await p.page.evaluate((list) => list.forEach((x) => window.rushOnline.captureNext(x)), names);
+      const bodies = [];
+      for (const name of names) {
+        await capture(p, name, true);
+        bodies.push({ name, car: await p.page.evaluate((x) => window.rushOnline.shotCar(x), name).catch(() => null),
+                      bodies: await p.page.evaluate((x) => window.rushOnline.shotBodies && window.rushOnline.shotBodies(x), name).catch(() => null) });
+      }
+      fs.writeFileSync(path.join(out, `page${p.i}_burst_${t}.json`), JSON.stringify(bodies));
+    }));
+  }
   say('mid-race frames captured');
   if (sound) {
     report.midRaceSound = await Promise.all(live.map(async (p) => ({ page: p.i, ...(await loudest(p.page, 3000)) })));
@@ -613,6 +645,22 @@ for (const p of pages.filter((x) => !x.closed)) {
   const audio = await p.page.evaluate(() => window.rushAudio).catch(() => null);
   logs.push({ page: p.i, yourPlace: s?.yourPlace, match: s?.last ?? null, phase: s?.phase, where: s?.where, name: s?.name, results: s?.lobby?.results ?? null, memory: mem, audio });
   fs.writeFileSync(path.join(out, `page${p.i}.log`), p.log.join('\n') + '\n');
+  // every racing car's body drawn in every frame of view 0 (render/ghost_car.h ghosting_cars_counts)
+  const bodies = await p.page.evaluate(() => window.rushOnline && window.rushOnline.carBodies()).catch(() => null);
+  (report.carBodies ||= []).push({ page: p.i, matches: bodies });
+  for (const b of bodies || []) {
+    if (!(b.frames > 0)) report.failures.push(`page${p.i}: no frame checked the car bodies`);
+    else if (b.framesMissing > 0) report.failures.push(`page${p.i}: ${b.framesMissing} of ${b.frames} frames had a racing car with no body drawn (last: cars 0x${b.missingCars.toString(16)})`);
+    // a car in its grace period after a re-placement blinks at the N64's rate (render/ghost_car.h GHOSTING_BLINK): shown in at least 40% of
+    // its frames, each run of shown frames longer than one field of the car's clock (at most a tenth of the runs shorter)
+    // every car body with a GLB substitute and a draw in the scene drawn from it (Rush2049-Win/src/hle_render.c count_car_bodies)
+    if (!(b.renderedBodies > 0)) report.failures.push(`page${p.i}: the renderer counted no car body`);
+    if (b.renderFramesMissing > 0) report.failures.push(`page${p.i}: ${b.renderFramesMissing} frames left ${b.renderedBodiesMissing} car bodies undrawn`);
+    if (b.graceFrames > 0 && b.graceShown < 0.4 * b.graceFrames) report.failures.push(`page${p.i}: ghosting cars shown in ${b.graceShown} of ${b.graceFrames} frames`);
+    if (b.shownRuns > 0 && b.shortRuns > 0.1 * b.shownRuns) report.failures.push(`page${p.i}: ${b.shortRuns} of ${b.shownRuns} runs of a ghosting car's body were one field long`);
+  }
+  const probe = await p.page.evaluate(() => window.rushOnline && window.rushOnline.carProbe()).catch(() => null);
+  if (probe && probe.length) fs.writeFileSync(path.join(out, `page${p.i}_carprobe.json`), JSON.stringify(probe));
 }
 // renderer processes' resident memory (the pages' own processes: one per context)
 try {

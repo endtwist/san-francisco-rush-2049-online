@@ -620,6 +620,20 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
 }
 
 void hle_set_interp(HleView *h, int on) { if (h) h->interpEnabled = on != 0; }
+
+void hle_car_bodies(const HleView *h, int out[2])
+{
+    out[0] = h ? h->lastStats.carBodies : 0;
+    out[1] = h ? h->lastStats.carBodiesDrawn : 0;
+}
+int hle_write_shown_frame(const HleView *h, const char *path)
+{
+    if (!h || !h->frame || !h->frame->blob) return -1;
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    int ok = fwrite(h->frame->blob, 1, h->frame->len, f) == h->frame->len;
+    return fclose(f) == 0 && ok ? 0 : -1;
+}
 int  hle_interp(const HleView *h) { return h ? h->interpEnabled : 0; }
 double hle_last_factor(const HleView *h) { return h ? h->lastFactor : 1; }
 

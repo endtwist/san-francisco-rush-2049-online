@@ -50,5 +50,9 @@ void hle_target_end_view(HleView *h, int width, int height);
 
 /* one-line status for the overlay ("HLE: task ..., N draws, ... - BOOT: ...") */
 const char *hle_label(HleView *h);
+/* the last frame's car body calls with a GLB substitute and a draw in the scene (out[0]), and those whose substitute was drawn (out[1]) */
+void hle_car_bodies(const HleView *h, int out[2]);
+/* the frame shown as its packed draw list (FILE: frame.rdlf for tools/render/rhle_render and hle_gl_render); 0 written */
+int hle_write_shown_frame(const HleView *h, const char *path);
 
 #endif
