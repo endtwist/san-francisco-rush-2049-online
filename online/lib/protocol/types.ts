@@ -61,6 +61,14 @@ export interface CanonTick {
 export interface ProtocolConfig {
   /** Local input sampled at tick L is scheduled for tick L + inputDelay. */
   inputDelay: number;
+  /**
+   * A peer schedules its inputs at least half its round trip to the host ahead, and when they keep reaching the host too late anyway
+   * (the canonical ticks mark its seat substituted: a slow machine sends them late) it raises its input delay further, up to
+   * maxInputDelay, lowering it again after a long run on time (never below the starting inputDelay or the round trip). Off: a fixed delay.
+   * A late input is replaced by the host's "repeat last", so the peer's own car is then corrected back by a rollback.
+   */
+  adaptiveInputDelay: boolean;
+  maxInputDelay: number;
   /** The host waits until its own tick reaches T + maxLateTicks for missing inputs, then repeats last. */
   maxLateTicks: number;
   /** A peer never predicts more than this many ticks past its last canonical tick (it stalls instead). */
@@ -104,6 +112,8 @@ export interface ProtocolConfig {
 
 export const DEFAULT_CONFIG: ProtocolConfig = {
   inputDelay: 2,
+  adaptiveInputDelay: false,
+  maxInputDelay: 8,
   maxLateTicks: 5,
   rollbackWindow: 10,
   hashInterval: 30,

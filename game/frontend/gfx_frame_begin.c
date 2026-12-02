@@ -22,6 +22,7 @@
 #include "native/gbi.h"
 #include "race/race_seats.h"
 #include "render/view_detail.h"
+#include "native/view_pass.h"   /* view_pass_isolation */
 
 static FrameDl *frame_block_open(s32 frame);
 
@@ -150,13 +151,18 @@ void frame_blocks_force_original(int on)
     force_original_blocks = on != 0;
 }
 
-/* the original's blocks hold the races the original sets up; a host's match (race_seats.h) or a view detail other than the ROM's draws more */
+/* the original's blocks hold the races the original sets up; a host's match (race_seats.h) or a view detail other than the ROM's draws more.
+ * The block a frame takes is the simulation's state (the task record and the cursors point into it), and the view detail is each machine's
+ * own (peers differ): a match whose views are isolated (view_pass_isolation, an online or board run from its start on) always takes the wide
+ * block, so the view detail never reaches its state */
 static int frame_needs_wide_block(void)
 {
     const ViewDetail *detail = view_detail();
 
     if (force_original_blocks)
         return 0;
+    if (view_pass_isolation)
+        return 1;
     return seat_match.cars > 0 || seat_match.humans > 0 || seat_match.local > 0 || detail->lod_distance_scale != 1.0f
         || detail->draw_distance_scale != 1.0f;
 }

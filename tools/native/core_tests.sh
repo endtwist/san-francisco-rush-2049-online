@@ -8,6 +8,7 @@
 #   heap_test   the native heap against the game's own heap functions (game/memory/heap_*.c): 5 operations, random sequences
 #   sample_test SampleSource / SampleBank (game/native/loaders/nl_samplebank.h): the word codec round-trips 80 million words; the real sample bank
 #               (resource 9) read through a BANK source equals the file (the bank part is skipped without the resources folder)
+#   nl_map_index_test  the address map's host index (game/native/loaders/nl_map.c nl_map_find_host) against the scan it replaced
 #   res_test    the 183 resources loaded by the native loaders into the native heap, address map checked against the loaders' own
 #               (needs the resources folder, which is ROM-derived: skipped when RESOURCES_DIR does not exist)
 #   platform_test  the platform layer (game/native/platform.c: threads, message queues, events, controllers, rumble, Controller Pak,
@@ -77,6 +78,9 @@ done
 cc_q -I"$REFD/refinc" $REFMEM $CF $NAT $NOCORE "$G/native/heap.c" "$HERE/heap_test.c" "$REFD"/heap_init.c "$REFD"/heap_alloc.c "$REFD"/heap_alloc_top.c "$REFD"/heap_alloc_at.c "$REFD"/heap_free.c \
    "$REFD"/heap_block_size.c "$REFD"/heap_find.c "$REFD"/heap_block_find.c "$REFD"/heap_poison.c -lm -o "$B/heap_test"
 run "$B/heap_test" 600 1 6
+echo "== nl_map_index_test (the address map's host index against the scan)"
+cc_q $CF "$G/native/loaders/nl_map.c" "$HERE/nl_map_index_test.c" -o "$B/nl_map_index_test"
+run "$B/nl_map_index_test"
 RES=${RESOURCES_DIR:-$ROOT/Rush2049-Mac/Resources}
 if [ -d "$RES/data/res" ]; then
   echo "== res_test (183 resources on the native heap)"

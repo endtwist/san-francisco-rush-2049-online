@@ -47,6 +47,19 @@ export interface PeerConnectionLike {
   ondatachannel: ((ev: { channel: DataChannelLike }) => void) | null;
   onconnectionstatechange: (() => void) | null;
   close(): void;
+  /** The WebRTC stats report (absent in the tests' fake): the selected candidate pair, for linkPath. */
+  getStats?(): Promise<Map<string, Record<string, unknown>> | { forEach(cb: (v: Record<string, unknown>) => void): void }>;
+}
+
+/** The path a link's datagrams take (StarTransport.linkPath): the selected candidate pair's local and remote candidate types
+ *  ('host', 'srflx', 'prflx' or 'relay'; a relay on either side means the TURN server carries them) and its round trip. */
+export interface LinkPath {
+  local: string;
+  remote: string;
+  relayed: boolean;
+  /** The pair's current round trip (ms), from the ICE consent checks; null when the browser does not report it. */
+  rttMs: number | null;
+  protocol: string;
 }
 
 export type PeerConnectionFactory = (config: { iceServers: IceServer[] }) => PeerConnectionLike;
@@ -182,6 +195,29 @@ export class StarTransport {
 
   linkState(seat: number): LinkState {
     return this.links.get(seat)?.state ?? 'new';
+  }
+
+  /** The selected candidate pair of the link to `seat` (getStats), or null (no link, no stats, no pair selected yet). */
+  async linkPath(seat: number): Promise<LinkPath | null> {
+    const pc = this.links.get(seat)?.pc;
+    if (!pc?.getStats) return null;
+    const byId = new Map<string, Record<string, unknown>>();
+    (await pc.getStats()).forEach((v: Record<string, unknown>) => byId.set(String(v.id), v));
+    let pair: Record<string, unknown> | undefined;
+    for (const v of byId.values()) if (v.type === 'transport' && v.selectedCandidatePairId) pair = byId.get(String(v.selectedCandidatePairId));
+    // Firefox has no transport stats: its pair says selected
+    if (!pair) for (const v of byId.values()) if (v.type === 'candidate-pair' && (v.selected === true || (v.nominated === true && v.state === 'succeeded'))) pair = v;
+    if (!pair) return null;
+    const local = byId.get(String(pair.localCandidateId)), remote = byId.get(String(pair.remoteCandidateId));
+    const typeOf = (c: Record<string, unknown> | undefined) => String(c?.candidateType ?? '?');
+    const rtt = typeof pair.currentRoundTripTime === 'number' ? Math.round(pair.currentRoundTripTime * 1000) : null;
+    return {
+      local: typeOf(local),
+      remote: typeOf(remote),
+      relayed: typeOf(local) === 'relay' || typeOf(remote) === 'relay',
+      rttMs: rtt,
+      protocol: String(local?.protocol ?? '?'),
+    };
   }
 
   async close(): Promise<void> {

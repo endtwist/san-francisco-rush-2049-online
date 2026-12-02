@@ -203,7 +203,7 @@ export function defaultSettings(): OnlineSettings {
     mode: 0,
     track: 2,
     laps: 3,
-    max_seats: 16,
+    max_seats: 8,
     ai_fill: 1,
     ai_level: 0,
     catch_up: 1,

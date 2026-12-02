@@ -11,6 +11,7 @@ int  game_init(void);
  * gcb_match_begin), so no boot, no pads; game_latch takes the frame the game started last, game_render draws it */
 int  game_init_view(void);
 void game_latch(void);
+void game_take_frame(void);   /* the newest built frame installed without a draw (game.c) */
 /* one display frame: held[] / pressed[] are SDL scancode states (pressed =
  * key-down edges since the last call). */
 void game_update(const Uint8 *held, const Uint8 *pressed);
@@ -35,6 +36,12 @@ void host_gamepad_rumble(int on);   /* the Rumble Pak's motor on the controller,
 
 /* High quality (hle.h): the user's choice, 1 / 0, or -1 = the default (on with a texture pack); applies to the live view at once */
 void game_set_high_quality(int on);
+/* An online match's draw clock: the present time in match ticks (fractional), so the frames interpolate between the last two built
+ * (hle.c factor_at); has 0: none (the frame drawn as built) */
+void game_set_present_tick(int has, double tick);
+/* the frames on screen (hle_frame_clock): the newer frame's tick, the older's, the blend factor of the last draw (1: the newer as built),
+ * the frames built so far */
+void game_view_frame_clock(double out[4]);
 /* the last frame drawn: its car body calls with a GLB substitute and a draw in the scene (out[0]), those whose substitute was drawn (out[1]) */
 void game_car_bodies(int out[2]);
 /* the frame shown, as its packed draw list (hle_write_shown_frame); 0 written */

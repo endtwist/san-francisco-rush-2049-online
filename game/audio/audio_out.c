@@ -34,6 +34,7 @@ void gc_audio_init(double out_rate, int interp)
 }
 
 void gc_audio_set_gain(float g) { g_mix.gain = g; }
+void gc_audio_set_interp(int interp) { g_mix.interp = interp; }
 
 int gc_audio_submit_task(const AudioBlock* blocks, u32 nblocks)
 {

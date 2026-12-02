@@ -103,7 +103,22 @@ export interface NetMatchOptions {
    * build fall in different host frames.
    */
   maxTicksWithFrame?: number;
+  /**
+   * The host finalises and sends the canonical ticks as soon as a datagram arrives (NetMatch.receive runs the protocol), instead of at
+   * its next display frame: the canonical ticks reach the peers up to a host frame sooner, so their rollbacks are shallower.
+   */
+  answerAtOnce?: boolean;
+  /** A peer that cannot keep its simulation at the clock runs a little behind it instead (NetSession.simLagTicks, adapted each step). */
+  timeSync?: boolean;
 }
+
+/** Time sync: the lag grows this much (ticks) per step that ends behind the clock or held at the rollback window, and shrinks this much per
+ *  step that keeps up; at most TIME_SYNC_MAX_LAG ticks. */
+const TIME_SYNC_RAISE = 0.25;
+const TIME_SYNC_EASE = 0.02;
+const TIME_SYNC_MAX_LAG = 12;
+/** A step that ends more than this many ticks behind the clock did not keep up. */
+const TIME_SYNC_BEHIND = 1.5;
 
 /**
  * maxTicksPerStep and maxTicksWithFrame are per 60 Hz host frame: at a lower frame rate (a slow GPU, software GL) they grow with the
@@ -129,6 +144,8 @@ export class NetMatch {
   resyncs = 0;
   private readonly maxTicksPerStep: number;
   private readonly maxTicksWithFrame: number;
+  private readonly answerAtOnce: boolean;
+  private readonly timeSync: boolean;
   /** The host frames' mean interval (ms) and the time of the last step. */
   private frameIntervalMs = TICK_MS;
   private lastStepAt: number | null = null;
@@ -158,6 +175,8 @@ export class NetMatch {
     this.transport = opts.transport;
     this.maxTicksPerStep = opts.maxTicksPerStep ?? Infinity;
     this.maxTicksWithFrame = opts.maxTicksWithFrame ?? Infinity;
+    this.answerAtOnce = opts.answerAtOnce ?? false;
+    this.timeSync = opts.timeSync ?? false;
     this.session = new NetSession({
       match: matchInfoFromRequest(opts.request, opts.serverOffsetMs ?? 0),
       seat: opts.seat,
@@ -169,6 +188,7 @@ export class NetMatch {
   /** A datagram from `seat` arrived. */
   receive(seat: number, bytes: Uint8Array, now: number): void {
     this.session.receive(seat, bytes, now);
+    if (this.answerAtOnce && this.session.role === 'host') this.pump(now);
   }
 
   /**
@@ -197,7 +217,9 @@ export class NetMatch {
     this.lastStepAt = now;
     const scale = Math.min(Math.max(this.frameIntervalMs / TICK_MS, 1), MAX_STEP_SCALE);
     const from = this.game.simulatedTick;
+    const stalls0 = s.stats.stalls;
     const sessionTarget = s.targetTick(now);
+    const held = s.stats.stalls !== stalls0;
     this.stepTicksAllowed = Math.round(this.maxTicksPerStep * scale);
     let target = Math.min(sessionTarget, from + this.stepTicksAllowed);
     if (target === sessionTarget && target - from > Math.round(this.maxTicksWithFrame * scale)) target = sessionTarget - 2;
@@ -208,6 +230,11 @@ export class NetMatch {
       simulated++;
       if (this.resync && t === this.resync.tick) this.resyncPassed(t);
     }
+    if (this.timeSync && s.role === 'peer') {
+      const behind = s.tickNow(now) - this.game.simulatedTick;
+      if (held || behind > TIME_SYNC_BEHIND) s.simLagTicks = Math.min(TIME_SYNC_MAX_LAG, s.simLagTicks + TIME_SYNC_RAISE);
+      else s.simLagTicks = Math.max(0, s.simLagTicks - TIME_SYNC_EASE);
+    } else s.simLagTicks = 0;
     if (this.resync) {
       this.resync.ticksResimulated += simulated;
       if (this.game.simulatedTick >= this.resync.simulatedBefore) {

@@ -390,6 +390,10 @@ typedef struct {
 RdlBlendFrame *rdl_blend_keep(const RdlFrame *f);
 void     rdl_blend_free(RdlBlendFrame *b);
 uint32_t rdl_blend_nverts(const RdlBlendFrame *b);
+/* The blend copy as bytes, for a frame built in one module instance and drawn in another (same build): rdl_blend_pack returns the
+ * bytes it needs and writes them when cap is enough; rdl_blend_unpack makes a copy of its own (NULL: not a whole packed copy). */
+size_t   rdl_blend_pack(const RdlBlendFrame *b, uint8_t *out, size_t cap);
+RdlBlendFrame *rdl_blend_unpack(const uint8_t *in, size_t len);
 /* Match B's transform states against A's (stored in B; A must stay alive while
  * B blends against it). a == NULL clears the match. */
 void     rdl_blend_match(const RdlBlendFrame *a, RdlBlendFrame *b, const RdlBlendParams *p, RdlBlendStats *st);

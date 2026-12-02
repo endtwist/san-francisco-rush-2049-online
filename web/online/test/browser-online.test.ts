@@ -63,26 +63,36 @@ describe('sparse snapshots (every Nth tick kept)', () => {
 });
 
 describe('LinkConditioner', () => {
-  it('holds every datagram for the delay plus jitter, both ways, and drops the share it is told to', () => {
+  it('holds every datagram for the delay plus jitter on each hop, the sender\'s hold off its own thread, and drops the share it is told to', () => {
+    let now = 1000;
     const timers: { fn: () => void; ms: number }[] = [];
     const scheduler = { setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }) };
-    const sent: number[] = [];
+    const wire: Uint8Array[] = [];
     const got: number[] = [];
-    const link = new LinkConditioner(
-      { delayMs: 40, jitterMs: 30, loss: 0.25, seed: 9 },
-      { send: (_seat, b) => void sent.push(b[0]) },
-      (_seat, b) => got.push(b[0]),
-      scheduler,
-    );
-    for (let i = 0; i < 400; i++) link.send(1, new Uint8Array([i & 255]));
-    for (let i = 0; i < 400; i++) link.deliver(1, new Uint8Array([i & 255]));
-    expect(sent).toEqual([]); // nothing before the timers fire
-    expect(timers.every((t) => t.ms >= 40 && t.ms < 70)).toBe(true);
-    expect(link.dropped).toBeGreaterThan(140);
-    expect(link.dropped).toBeLessThan(260);
+    const conditions = { delayMs: 40, jitterMs: 30, loss: 0.25 };
+    const a = new LinkConditioner({ ...conditions, seed: 9 }, { send: (_seat, b) => void wire.push(b) }, () => {}, scheduler, () => now);
+    const b = new LinkConditioner({ ...conditions, seed: 10 }, { send: () => {} }, (_seat, d) => got.push(d[0]), scheduler, () => now);
+    for (let i = 0; i < 400; i++) a.send(1, new Uint8Array([i & 255]));
+    expect(timers).toEqual([]); // the sender holds nothing on its own page: the datagrams leave at once, stamped
+    expect(wire.length + a.dropped).toBe(400);
+    expect(a.dropped).toBeGreaterThan(60);
+    expect(a.dropped).toBeLessThan(140);
+    for (const d of wire) b.deliver(0, d);   // they arrive at once (a local link)
+    expect(got).toEqual([]);
+    expect(timers.every((t) => t.ms >= 80 && t.ms < 140)).toBe(true);   // both hops' holds
     for (const t of timers) t.fn();
-    expect(sent.length + got.length + link.dropped).toBe(800);
-    expect(got.length).toBe(link.delivered);
+    expect(got.length).toBe(b.delivered);
+    expect(got.length + b.dropped).toBe(wire.length);
+    // a receiver busy past a datagram's due time takes it at once when it gets to it
+    timers.length = 0;
+    const late: Uint8Array[] = [];
+    const c = new LinkConditioner({ delayMs: 40, jitterMs: 0, loss: 0 }, { send: (_seat, d) => void late.push(d) }, () => {}, scheduler, () => now);
+    c.send(1, new Uint8Array([7]));
+    now += 500;
+    const before = got.length;
+    b.deliver(0, late[0]);
+    expect(got.length === before + 1 || b.dropped > 0).toBe(true);
+    expect(timers).toEqual([]);
   });
 });
 

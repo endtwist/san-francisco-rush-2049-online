@@ -259,6 +259,8 @@ static struct {
     int fixedStep;
     double tickAccum, lastTick;
     int interpOn;
+    int hasPresentTick;       /* an online match's draw clock (game_set_present_tick): the frames interpolate on it */
+    double presentTick;
     int frameNo;
     HleView *hle;
     int hleTried;
@@ -422,6 +424,16 @@ void game_latch(void)
     if (h) hle_latch(h);
 }
 
+/* the newest built frame becomes the renderer's (the pair the next draw interpolates moves on), without a draw: a view fed with
+ * several frames between two draws (the web build's match simulated in a worker) keeps them all as pairs */
+void game_take_frame(void)
+{
+    HleView *h = hle_view();
+    if (!h) return;
+    hle_latch(h);
+    hle_update(h, G.frameNo);
+}
+
 /* Review runs of the car models (the Mac app's Game.swift devPaintCycle / devCamera). They write game state: RUSH_SHOT runs only,
  * never play (online matches start their instances with no settings in the environment).
  *   RUSH_DEV_PAINT_CYCLE=<first field>:<fields per paint>  from that field of the race, car 0 takes N64 paint colour 0, 1, ... 31
@@ -570,8 +582,8 @@ void game_render(int W, int H, float dt)
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     /* high quality: drawn into a multisampled target, resolved into this framebuffer before the overlay */
     int multisampled = h ? hle_target_begin_view(h, W, H) : 0;
-    /* the boot path has no draw-time interpolation clock (the Mac Renderer's presentTick stays nil) */
-    if (h) hle_draw(h, W, H, 0, 0);
+    /* the boot path has no draw-time interpolation clock (the Mac Renderer's presentTick stays nil); an online match's page passes one */
+    if (h) hle_draw(h, W, H, G.hasPresentTick, G.presentTick);
     if (multisampled) hle_target_end_view(h, W, H);
     if (active) {
         snprintf(ui.hleLabel, sizeof ui.hleLabel, "%s", h ? hle_label(h) : "HLE: renderer unavailable");
@@ -590,6 +602,21 @@ int game_wants_quit(void) { return G.quit; }
 
 void game_car_bodies(int out[2]) { hle_car_bodies(G.hle, out); }
 int game_write_frame(const char *path) { return hle_write_shown_frame(G.hle, path); }
+
+void game_set_present_tick(int has, double tick)
+{
+    if ((has != 0) != G.interpOn) {   /* a draw clock turns the draw-time interpolation on (the match view starts with it off) */
+        G.interpOn = has != 0;
+        if (G.hle) hle_set_interp(G.hle, G.interpOn);
+    }
+    G.hasPresentTick = has != 0;
+    G.presentTick = tick;
+}
+
+void game_view_frame_clock(double out[4])
+{
+    hle_frame_clock(G.hle, out);
+}
 
 void game_set_high_quality(int on)
 {

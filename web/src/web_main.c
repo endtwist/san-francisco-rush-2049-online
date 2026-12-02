@@ -196,7 +196,7 @@ static void shader_prelude_choose(void)
  * A second instance of the app that the page starts at the ONLINE screens' countdown end (web/online's browser page): no boot of
  * its own; the page runs gcb_match_begin and the ticks (web_match.c, NetMatch) and calls web_match_frame once per display frame to
  * draw the frame the game started last. */
-static int g_match_instance;
+static int g_match_instance;   /* RUSH_MATCH_INSTANCE=1 (the match simulated here) or view (simulated in a Worker) */
 
 static uint32_t pixels_hash(int w, int h)
 {
@@ -248,9 +248,25 @@ EMSCRIPTEN_KEEPALIVE unsigned web_match_frame(int want_hash)
     return hash;
 }
 
+/* RUSH_MATCH_INSTANCE=view: the frame web_view_put_frame handed over becomes the renderer's newest (and the one before it the older of
+ * the pair it interpolates), without a draw; the page calls it for each frame that came between two draws */
+EMSCRIPTEN_KEEPALIVE void web_view_take_frame(void)
+{
+    if (g_match_instance) game_take_frame();
+}
+
+/* the match's draw clock (web/online OnlineMatchRun.presentTick): the present time in match ticks, fractional; negative: none. The
+ * frames then interpolate between the last two built (view only: hle.c factor_at), at an even pace whatever the display's rate. */
+EMSCRIPTEN_KEEPALIVE void web_match_set_present_tick(double tick) { game_set_present_tick(tick >= 0, tick); }
+
+/* the frames on screen as f64 at out: the newer built frame's tick, the older's, the last draw's blend factor, the frames built */
+EMSCRIPTEN_KEEPALIVE void web_view_frame_clock(unsigned out) { game_view_frame_clock((double *)(uintptr_t)out); }
+
 /* the page's High quality option (web/shell): 1 / 0, or -1 = the default (on with a texture pack). Kept in a host static, never in
  * the environment (which a match hashes), so peers may choose differently. */
 EMSCRIPTEN_KEEPALIVE void web_set_high_quality(int on) { game_set_high_quality(on); }
+/* the sound's resampler: 1 the windowed sinc (the default), 0 the 4-point cubic (the frame governor's step down on a slow machine) */
+EMSCRIPTEN_KEEPALIVE void web_set_audio_interp(int sinc) { gcb_audio_set_interp(sinc ? 1 : 0); }
 
 /* the last frame drawn: its car body calls with a GLB substitute and a draw in the scene, and those whose substitute was drawn (2 i32 at
  * out; tests: every one drawn) */
@@ -318,6 +334,15 @@ int main(void)
     gcb_set_view_scope(program_heap_view_enter, program_heap_view_leave);
     gcb_set_machine_scope(machine_scope_enter, machine_scope_leave);
     program_heap_view_enter();   /* the host's own allocations: the view zone, for good */
+    /* RUSH_MATCH_INSTANCE=sim: an online match's simulation in a Worker (web/online/src/browser/sim-worker.ts): no window, no
+     * renderer; every frame is built at its gfx task's start and handed to the page as bytes (web_frame_transfer.c) */
+    const char *mi = getenv("RUSH_MATCH_INSTANCE");
+    if (mi && !strcmp(mi, "sim")) {
+        gcb_hle_set_build_on_record(1);
+        fprintf(stderr, "[sim] the match's simulating instance: no renderer\n");
+        EM_ASM({ if (Module.webReady) Module.webReady(); });
+        return 0;
+    }
     /* SDL's Emscripten port yields to the browser in SDL_GL_SwapWindow (emscripten_sleep(0)) when the build has Asyncify. Here
      * Asyncify is the game's fibers, and the page owns the loop: a yield inside web_frame would unwind a call that JavaScript made
      * and rewind it later from the event loop (with no Asyncify data: the page faults). The page swaps after every frame anyway. */
@@ -347,8 +372,10 @@ int main(void)
     shader_prelude_choose();
     fprintf(stderr, "[resources] %s\n", res_dir());
     parse_shots();
-    const char *mi = getenv("RUSH_MATCH_INSTANCE"), *oh = getenv("RUSH_ONLINE_HOST");
-    g_match_instance = mi && !strcmp(mi, "1");
+    const char *oh = getenv("RUSH_ONLINE_HOST");
+    /* RUSH_MATCH_INSTANCE=view: the drawing half of a match simulated in a Worker: draws the frames the page hands it
+     * (web_view_put_frame), runs no game */
+    g_match_instance = mi && (!strcmp(mi, "1") || !strcmp(mi, "view"));
     if (g_match_instance) {
         game_init_view();   /* the page starts the machine: gcb_match_begin (web_match.c) */
     } else {

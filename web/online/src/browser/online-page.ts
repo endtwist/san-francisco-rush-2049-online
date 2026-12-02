@@ -32,6 +32,7 @@ import { LinkConditioner } from '../link-conditioner.js';
 import { WasmScreensPort, type ScreensModuleExports } from '../wasm-screens-port.js';
 import { encodeMatch } from '../state-layout.js';
 import { OnlineMatchRun, emptyStepCost, type OnlineMatchModule, type StepCost } from '../online-match-run.js';
+import { MatchNetStats } from './net-stats-page.js';
 import type { DatagramSender, DesyncRecord } from '../net-match.js';
 import type { OnlineResults } from '../online-types.js';
 import { LocalPad, autopilotPad } from './local-pad.js';
@@ -41,12 +42,13 @@ import { RecordsHost } from '../records-host.js';
 import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port.js';
 import { BoardRuns, type BoardRunLog } from './records-run.js';
 import type { SoloApp, SoloModule } from './solo-session.js';
+import { WorkerMatch } from './worker-match.js';
 
 export { startRollbackTest } from './rollback-test-page.js';
 export { startLeaderboardPage } from './leaderboard-page.js';
 
 /** The app module as the page sees it (web/build.sh app exports). */
-type AppModule = ScreensModuleExports &
+export type AppModule = ScreensModuleExports &
   RecordsModuleExports &
   OnlineMatchModule & {
     canvas: HTMLCanvasElement;
@@ -68,11 +70,15 @@ type AppModule = ScreensModuleExports &
     _web_car_body_state(car: number, outPtr: number): void;
     _web_car_bodies(outPtr: number): void;
     _web_render_car_bodies(outPtr: number): void;
+    /** The draw clock of the match frames (web_main.c): the present time in match ticks, negative for none. */
+    _web_match_set_present_tick?(tick: number): void;
+    _web_view_frame_clock?(outPtr: number): void;
+    _web_frame_cars?(tick: number, outPtr: number): number;
   };
 
 /** The car bodies a match's views drew (window.rushOnline.carBodies): web_car_bodies (the game's side) and web_render_car_bodies (the
  * renderer's, summed over the frames drawn). */
-interface CarBodyCounts {
+export interface CarBodyCounts {
   frames: number; framesMissing: number; missingCars: number; ghosting: number; racing: number; ghostModels: number;
   graceFrames: number; graceShown: number; shownRuns: number; shortRuns: number; farCars: number;
   /** the ghosting cars' frames and those shown, by the time into the grace period: before 2 s, 2-4 s, 4-8 s, 8 s on */
@@ -81,7 +87,7 @@ interface CarBodyCounts {
 }
 
 /** web/shell/shell.js window.RushApp */
-interface RushApp {
+export interface RushApp {
   settings: Record<string, string>;
   status(text: string): void;
   sizeCanvas(canvas: HTMLCanvasElement): void;
@@ -101,10 +107,20 @@ interface RushApp {
   /** The sound plays: the page's AudioContext runs (a key, click or pad press has started it), or the tests' capture. */
   audioRunning(): boolean;
   pakSaver(m: AppModule): () => void;
+  /** The frame governor (shell.js): one display frame's work and interval (ms); the default look steps down when frames fall behind. */
+  frameGovernor?(workMs: number, intervalMs: number): void;
+  /** A slow device found before the match instance is made: high quality off from it on, the sound cubic. */
+  governorSlowDevice?(m: AppModule | null, why: string): void;
+  /** The sound fed from a worker's mixer: `ready` gets a port of its own to the AudioWorklet once the sound runs. */
+  audioWorkerFeed(ready: (port: MessagePort, rate: number, sinc: boolean) => void): void;
+  /** Whether the sound's resampler is the windowed sinc (else the cubic). */
+  audioSinc(): boolean;
+  /** The page's compiled rush2049.wasm (a worker's instance is made from it). */
+  compiledModule(): Promise<WebAssembly.Module>;
 }
 
 /** What tests read (window.rushOnline). */
-interface PageState {
+export interface PageState {
   phase: 'loading' | 'screens' | 'starting' | 'racing' | 'finishing' | 'results-sent' | 'board-run' | 'error';
   error: string | null;
   name: string;
@@ -144,7 +160,7 @@ interface PageState {
   cutNetwork(): void;
 }
 
-interface MatchLog {
+export interface MatchLog {
   matchId: string;
   raceNo: number;
   seat: number;
@@ -183,6 +199,9 @@ interface MatchLog {
   connectionLost: { timesShown: number; shownMs: number; shown: boolean; left: boolean };
   /** The renderer's warm-up before tick 0 (the race's first frame drawn while the clock has not started yet), ms. */
   prewarmMs: number;
+  cpuBenchMs: number;
+  /** The race's net stats (web/online/src/net-stats.ts NetStats.summary). */
+  netStats?: Record<string, unknown>;
 }
 
 interface MemoryReport {
@@ -193,6 +212,23 @@ interface MemoryReport {
 }
 
 const HEAVY_FRAMES_KEPT = 400;
+/** cpuBenchMs over this is a slow device's (MatchInstance.start; ?RUSH_SLOW_DEVICE_BENCH_MS=N moves it). */
+const SLOW_DEVICE_BENCH_MS = 25;   // measured: 12-13 ms on the M3 Max the look was tuned on, 53 ms at a 4x CPU throttle
+/** A fixed piece of integer and float work (the best of three runs, ms): the CPU's speed for the look's choice before a match. */
+function cpuBenchMs(): number {
+  let best = Infinity, sink = 0;
+  for (let run = 0; run < 3; run++) {
+    const t0 = performance.now();
+    let x = 0x2049 + run, f = 1.5;
+    for (let i = 0; i < 2_000_000; i++) {
+      x = Math.imul(x ^ (x >>> 13), 0x5bd1e995) + i;
+      f = f * 0.999999 + (x & 7);
+    }
+    sink += f + x;
+    best = Math.min(best, performance.now() - t0);
+  }
+  return sink === 0.5 ? -1 : best;
+}
 /** The u32 counts web_view_counts writes. */
 const VIEW_COUNTS = 8;
 const round2 = (x: number) => Math.round(x * 100) / 100;
@@ -332,7 +368,16 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   const savePak = app.pakSaver(screens);
   const hostStatics = await loadHostStatics(settings.RUSH_ROLLBACK_EXCLUDE_HOST !== '0');
 
-  let match: MatchInstance | null = null;
+  let match: MatchInstance | WorkerMatch | null = null;
+  // an online race simulates in a Worker and draws here (worker-match.ts), unless ?RUSH_SIM_WORKER=0, the desync digests or the sound's
+  // capture ask for the match simulated on the page (MatchInstance)
+  const simInWorker = settings.RUSH_SIM_WORKER !== '0' && settings.RUSH_DEBUG_DIGEST_TICK === undefined && settings.RUSH_AUDIO_CAPTURE !== '1' &&
+    typeof Worker !== 'undefined';
+  const workerContext = () => ({
+    app, settings, page, host, client, pad, screensCanvas, hostStatics, carBodyCounts, carProbeEvery, carProbeSamples, shotCars,
+    slowDeviceBenchMs: Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS), cpuBenchMs, fail, backToScreens,
+    requestCapture: (m: AppModule, carState?: () => unknown) => requestCapture(m, carState),
+  });
   let screensFrames = 0;
 
   /** The next capture asked for is taken of the frame the module draws next (web_capture_next; it lands in window.rushShots). */
@@ -340,6 +385,11 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   const shotCars: Record<string, unknown> = {};
   /** RUSH_CAR_PROBE samples (tests: web/test/online_e2e.mjs --car-probe) */
   const carProbeEvery = Number(settings.RUSH_CAR_PROBE || 0);
+  /** The match frames interpolate on the draw clock (MatchInstance.frame); RUSH_VIEW_INTERP=0 draws each as built. */
+  const viewInterp = settings.RUSH_VIEW_INTERP !== '0';
+  /** A match page behind the clock skips draws to catch up (MatchInstance.frame). */
+  const catchUpSkip = settings.RUSH_CATCH_UP_SKIP !== '0';
+  const CATCH_UP_BEHIND_TICKS = 3, CATCH_UP_SKIP_MS = 100;
   const carProbeSamples: unknown[] = [];
   const shotBodies: Record<string, unknown> = {};
   /** web_car_bodies of each match this page played, the last frame's (window.rushOnline.carBodies) */
@@ -394,7 +444,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       const request = host.matchRequest;
       if (request && !match && preparedFor !== request.matchId && host.state.match.valid) {
         preparedFor = request.matchId;
-        match = new MatchInstance(encodeMatch(host.state.match), request);
+        match = simInWorker ? new WorkerMatch(workerContext(), encodeMatch(host.state.match), request)
+                            : new MatchInstance(encodeMatch(host.state.match), request);
       }
       if (match?.onScreen) return;
     } catch (e) {
@@ -457,6 +508,16 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     private lobbyProbe: { at: number; pending: boolean } = { at: 0, pending: false };
     /** Tests (cutNetwork): no datagram goes out or comes in. */
     private networkCut = false;
+    /** The race's net stats (net-stats-page.ts), and whether they went to the lobby. */
+    private netStats: MatchNetStats | null = null;
+    private netStatsSent = false;
+    /** When the last display frame ended (performance.now), for the frame governor. */
+    private lastFrameAt = 0;
+    /** When the match frame was last drawn (Date.now), and the display frames that skipped the draw to catch up. */
+    private lastDrawAt = 0;
+    /** The last display frame's interval (ms): what the next one will take, about. */
+    private lastFrameMs = 0;
+    private drawsSkipped = 0;
 
     cutNetwork() {
       this.networkCut = true;
@@ -521,6 +582,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         corrupted: null,
         connectionLost: { timesShown: 0, shownMs: 0, shown: false, left: false },
         prewarmMs: 0,
+        cpuBenchMs: 0,
       };
       page.matches.push(this.log);
       this.canvas = document.createElement('canvas');
@@ -541,6 +603,11 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       const request = this.request;
       const seat = this.log.seat;
       console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat}`);
+      // a slow device gets the original look from the instance's start (a look changed on a made instance leaves car bodies undrawn)
+      const benchMs = cpuBenchMs();
+      this.log.cpuBenchMs = benchMs;
+      console.log(`[online] CPU bench ${benchMs.toFixed(1)} ms`);
+      if (benchMs > Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS)) app.governorSlowDevice?.(null, `CPU bench ${benchMs.toFixed(1)} ms`);
       const m = await app.createInstance({
         canvas: this.canvas,
         // RUSH_GHOSTING (view only: how a car in its grace period after a re-placement is drawn, render/ghost_car.h) is the one page
@@ -612,11 +679,19 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         snapshotEvery: settings.RUSH_SNAPSHOT_EVERY ? Number(settings.RUSH_SNAPSHOT_EVERY) : 'frontier',
         maxTicksPerStep: Number(settings.RUSH_MAX_TICKS_PER_FRAME || 8),
         maxTicksWithFrame: Number(settings.RUSH_MAX_TICKS_WITH_FRAME || 4),
+        answerAtOnce: settings.RUSH_NET_ANSWER_AT_ONCE !== '0',
+        // a peer that cannot keep its simulation at the clock runs a little behind it (?RUSH_TIME_SYNC=0: catches up in bursts instead)
+        timeSync: settings.RUSH_TIME_SYNC !== '0',
         // the star has no links between peers, so the peers cannot agree on a new host among themselves (two of them that each
         // claimed it once split the match): the lobby is the arbiter. A peer reports a silent host (host-lost), the lobby moves
         // the host term on a majority of reports and signals it to everyone, and the star re-forms around the new host.
         config: {
           hostArbiter: 'lobby',
+          // a peer whose inputs reach the host late schedules them further ahead (?RUSH_ADAPTIVE_DELAY=0: the request's fixed delay)
+          adaptiveInputDelay: settings.RUSH_ADAPTIVE_DELAY !== '0',
+          // how far a peer predicts past its newest canonical tick before it holds (?RUSH_ROLLBACK_WINDOW=N): 8, the usual rollback cap; a
+          // slow peer stays within it by the time sync (timeSync) rather than by predicting deeper
+          rollbackWindow: Number(settings.RUSH_ROLLBACK_WINDOW || 8),
           hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 1200),
           gatherTimeoutMs: Number(settings.RUSH_GATHER_TIMEOUT_MS || 1500),   // late peers catch up after (the new host's ticks win)
           relinkGraceMs: 10000,
@@ -660,6 +735,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       screensCanvas.style.display = 'none';
       this.canvas.style.display = '';
       this.run.startSession(Date.now());
+      this.netStats = new MatchNetStats(m, this.run, transport, settings.RUSH_NETSTATS === '1');
       this.canonicalChangedAt = Date.now();
       this.lastDatagramAt = Date.now();
       this.heartbeat = startHeartbeat(() => this.pumpBetweenFrames());
@@ -696,8 +772,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         app.pollGamepad(m);
         const built0 = this.builtCounts();
         const s0 = performance.now();
+        const stalls0 = run.net.session.stats.stalls;
         const r = run.step(now);
         const stepMs = performance.now() - s0;
+        const stalled = run.net.session.stats.stalls !== stalls0;
         const built1 = this.builtCounts();
         this.trackGaps(now);
         this.updateNotice(now);
@@ -715,9 +793,21 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
         requestCapture(m, () => this.carState(), () => this.carBodies());
         const d0 = performance.now();
-        const pixels = m._web_match_frame(wantHash);
-        if (carProbeEvery > 0 && ++carProbeFrames % carProbeEvery === 0) carProbeSamples.push(this.carBodies());
-        this.countCarBodies();
+        // a page behind the clock (a slow machine catching up) gives the frame's time to the simulation: no draw while it is more than
+        // CATCH_UP_BEHIND_TICKS behind, for at most CATCH_UP_SKIP_MS at a time (?RUSH_CATCH_UP_SKIP=0: draws every frame)
+        const behind = run.net.session.tickNow(now) - run.timeline.simulatedTick;
+        // the skip never makes the picture older than CATCH_UP_SKIP_MS by the next frame's end: a slow page's frames are long, and a skip
+        // there showed as a freeze (the next frame's work, about this one's, is added to the time since the last draw)
+        const skipDraw = catchUpSkip && !wantHash && behind > CATCH_UP_BEHIND_TICKS && now - this.lastDrawAt + this.lastFrameMs < CATCH_UP_SKIP_MS;
+        let pixels = 0;
+        if (!skipDraw) {
+          // the draw clock: the frames interpolate between the last two built at the timeline's tick now (?RUSH_VIEW_INTERP=0: drawn as built)
+          m._web_match_set_present_tick?.(viewInterp ? run.net.session.tickNow(performance.timeOrigin + performance.now()) : -1);
+          pixels = m._web_match_frame(wantHash);
+          if (carProbeEvery > 0 && ++carProbeFrames % carProbeEvery === 0) carProbeSamples.push(this.carBodies());
+          this.countCarBodies();
+          this.lastDrawAt = now;
+        } else this.drawsSkipped++;
         const drawMs = performance.now() - d0;
         this.timing.drawMs += drawMs;
         this.frameWork[Math.min(400, Math.floor((stepMs + drawMs) * 4))]++;
@@ -740,6 +830,11 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         this.frames++;
         if (wantHash) this.log.pixelHashes[String(run.timeline.simulatedTick)] = pixels >>> 0;
         app.audioPump(m);
+        const frameAt = performance.now();
+        app.frameGovernor?.(stepMs + drawMs, this.lastFrameAt ? frameAt - this.lastFrameAt : 0);
+        this.lastFrameMs = this.lastFrameAt ? frameAt - this.lastFrameAt : 0;
+        this.lastFrameAt = frameAt;
+        this.netStats?.afterFrame(frameAt, r, stepMs, drawMs, stalled);
         this.sync();
         if (this.frames % 30 === 0)
           app.status(`online: tick ${run.timeline.simulatedTick} rollbacks ${run.net.session.stats.rollbacks}`);
@@ -1010,6 +1105,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.corrupted = run.corrupted;
       this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: run.snapshots.agreedTick ?? -2, agreedPromotions: run.snapshots.agreedPromotions, agreedMissed: run.snapshots.agreedMissed, agreedDropped: run.snapshots.agreedDropped, snapshotPeakKept: run.snapshots.peakKept, snapshotPeakUndoBytes: run.snapshots.peakUndoBytes, snapshotPeakKeptBytes: run.snapshots.peakKeptBytes, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
       this.log.heavyFrames = this.heavyFrames;
+      if (this.netStats && (this.frames % 30 === 0 || run.finished)) this.log.netStats = { ...this.netStats.stats.summary(), drawsSkipped: this.drawsSkipped };
       this.log.cost = { all: { ...this.cost.all }, heavy: { ...this.cost.heavy }, ticksPerFrame: Object.fromEntries([...this.ticksPerFrame].map((n, i) => [String(i), n]).filter(([, n]) => n)) };
     }
 
@@ -1025,6 +1121,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
 
     private async finish() {
       this.sync();
+      this.sendNetStats();
       const results = this.run!.results!;
       await host.matchFinished(results);
       page.phase = 'results-sent';
@@ -1032,7 +1129,19 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       backToScreens();
     }
 
+    /** The race's net stats to the lobby (online/lib/server/netstats.ts), once; ?RUSH_NETSTATS_SEND=0: not sent. */
+    private sendNetStats() {
+      const stats = this.netStats;
+      if (!stats || this.netStatsSent || settings.RUSH_NETSTATS_SEND === '0') return;
+      this.netStatsSent = true;
+      const summary = { ...stats.stats.summary(), ua: navigator.userAgent.slice(0, 160) };
+      client.netStats(this.log.matchId, this.log.seat, summary).catch((e) => console.warn(`[online] net stats not sent: ${e}`));
+    }
+
     private async close() {
+      this.sendNetStats();
+      this.netStats?.dispose();
+      this.netStats = null;
       this.heartbeat?.stop();
       this.heartbeat = null;
       this.notice?.remove();

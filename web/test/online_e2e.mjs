@@ -79,6 +79,10 @@ const randomNames = args['random-names'] === '1';
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 // --park 0,1: those pages do not drive (no autopilot, no input): their cars stay on the grid, as a player who stops
 const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number);
+// --throttle I:R[,I:R]: page I's CPU runs R times slower (DevTools Emulation.setCPUThrottlingRate; Chromium only), a weaker laptop; its
+// simulation worker gets RUSH_SIM_SLOWDOWN=R (the throttle does not reach workers)
+const throttles = new Map(String(args.throttle ?? '').split(',').filter(Boolean).map((t) => t.split(':').map(Number)));
+// Every page's net stats (web/online/src/net-stats.ts) and sound queue (shell.js window.rushAudioStats) are in the report (netStats).
 
 // The game's blink of a car in its grace period (cars/blink_resurrecting_cars.c, render/car_draw_cb.c), one step per frame of the N64's
 // (24 a second): the blink's flag is set on 3 steps of 4 before 2 s, 2 of 3 before 4 s, then 1 of 2; car_draw_cb toggles the body's hidden
@@ -128,12 +132,43 @@ const SC = { ONLINE: 0, CREATE: 1, BROWSE: 2, LOBBY: 3, RESULTS: 4 };
 const ONLINE_ROW = { BROWSE: 0, CREATE: 1, CODE: 2, QUICK: 3, NAME: 4 };
 const CREATE_ROW = { TRACK: 4, LAPS: 5, CREATE: 12 };
 
+// each page's CPU profile for --profile-s seconds (default 8): the functions with the most self time, and the whole profile in
+// <out>/page<i><label>.cpuprofile (Chromium's DevTools format)
+async function profilePages(label) {
+  await Promise.all(pages.map(async (p) => {
+    const cdp = p.cdp;
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+    await cdp.send('Profiler.start');
+    await sleep(1000 * Number(args['profile-s'] || 8));
+    const { profile } = await cdp.send('Profiler.stop');
+    fs.writeFileSync(path.join(out, `page${p.i}${label}.cpuprofile`), JSON.stringify(profile));
+    const self = new Map();
+    const dt = profile.timeDeltas || [];
+    const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+    profile.samples.forEach((id, k) => {
+      const n = byId.get(id);
+      const name = `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').pop()}:${n.callFrame.lineNumber}`;
+      self.set(name, (self.get(name) || 0) + (dt[k] || 0) / 1000);
+    });
+    const top = [...self].sort((a, b) => b[1] - a[1]).slice(0, 15);
+    say(`page${p.i}${label} profile:\n` + top.map(([n, ms]) => `   ${ms.toFixed(0)} ms  ${n}`).join('\n'));
+  }));
+}
+
 const browser = await chromium.launch({
   headless: true,
   // --gl metal: the GPU (ANGLE on Metal) instead of SwiftShader
   args: ['--autoplay-policy=no-user-gesture-required', ...(args.gl === 'metal' ? ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']), '--enable-precise-memory-info',
-         '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
+         '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+         // --chrome-flags 'A B': more Chromium switches (an experiment's, e.g. --js-flags=--no-wasm-dynamic-tiering)
+         ...String(args['chrome-flags'] || '').split(' ').filter(Boolean)],
 });
+
+// --remote-page I: page I runs in a remote Chromium (a cloud browser) reached over CDP at $RUSH_E2E_REMOTE_CDP (an environment variable:
+// the URL carries the session's credentials); --url and --lobby must then be public (a tunnel), and --ice stun lets WebRTC cross NATs
+const remotePage = args['remote-page'] !== undefined ? Number(args['remote-page']) : -1;
+const remoteBrowser = remotePage >= 0 ? await chromium.connectOverCDP(process.env.RUSH_E2E_REMOTE_CDP) : null;
 
 const pack = args.pack ? packFiles(args.pack) : null;
 const inviteCode = await inviteCodeFor(lobbyUrl, args);
@@ -145,7 +180,7 @@ if (inviteCode) {
 
 const pages = [];
 for (let i = 0; i < N; i++) {
-  const ctx = await browser.newContext({ viewport: viewports[Math.min(i, viewports.length - 1)] });
+  const ctx = await (i === remotePage ? remoteBrowser : browser).newContext({ viewport: viewports[Math.min(i, viewports.length - 1)] });
   const page = await ctx.newPage();
   const log = [];
   page.on('console', (m) => {
@@ -155,6 +190,14 @@ for (let i = 0; i < N; i++) {
   });
   page.on('pageerror', (e) => { log.push('PAGEERROR ' + e.message); console.log(`page${i} error: ${e.message}`); });
   page.on('crash', () => { log.push('CRASH'); console.log(`page${i}: the page crashed`); });
+  // the page's one DevTools session: the throttle, the heap probe and the profiler all use it. A session's detach resets the renderer's
+  // CPU throttling (Blink's emulation agent sets the rate back to 1 when its session goes): a probe that opened and detached a session
+  // of its own mid-race once left a "4x" page at full speed from 20 s on
+  const cdp = await ctx.newCDPSession(page);
+  if (throttles.has(i)) {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttles.get(i) });
+    say(`page${i}: CPU throttled ${throttles.get(i)}x`);
+  }
   // --pack DIR: the pack in every page's store (view only: the match must hash the same with it); --pack-pages 0,1 for some only
   if (args.pack && (!args['pack-pages'] || args['pack-pages'].split(',').map(Number).includes(i))) await storePack(page, webUrl, pack);
   if (sound) await page.addInitScript(audioTap, { gate: false });
@@ -162,17 +205,19 @@ for (let i = 0; i < N; i++) {
   const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
     ...inviteQuery,
-    RUSH_ONLINE_LOBBY: lobbyUrl, ...(randomNames ? {} : { RUSH_ONLINE_NAME: `P${i}` }), RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
+    RUSH_ONLINE_LOBBY: lobbyUrl, ...(randomNames ? {} : { RUSH_ONLINE_NAME: `P${i}` }), ...(args.ice === 'stun' ? {} : { RUSH_ICE: 'none' }), RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
     ...(args['debug-stacks'] ? { RUSH_DEBUG_STACKS: '1' } : {}),   // --debug-stacks 1: the compare keeps the fiber stacks' live frames
     ...(i === desyncPage ? { RUSH_TEST_DESYNC_TICK: String(desyncAt) } : {}),
+    // a throttled page's simulation worker is slowed as much (DevTools' CPU throttle slows the page's thread, not its workers)
+    ...(throttles.has(i) ? { RUSH_SIM_SLOWDOWN: String(throttles.get(i)) } : {}),
     // --settings K=V,K=V: more page settings for every page (RUSH_MAX_TICKS_PER_FRAME=6, ...)
     ...Object.fromEntries((args.settings || '').split(',').filter(Boolean).map((kv) => kv.split('='))),
   });
   await page.goto(webUrl + '?' + q.toString());
   if (inviteHow === 'page') await checkInviteTaken(page, lobbyUrl, inviteCode);
-  pages.push({ i, page, log, ctx });
+  pages.push({ i, page, log, ctx, cdp });
 }
 
 async function state(p) {
@@ -397,9 +442,7 @@ async function changeCar(p, want) {
 /** Mid-race memory of every live page: the renderer processes' resident sizes, and each page's JS heap (CDP) and Wasm memories. */
 async function memoryProbe(live) {
   const perPage = await Promise.all(live.map(async (p) => {
-    const cdp = await p.ctx.newCDPSession(p.page);
-    const heap = await cdp.send('Runtime.getHeapUsage').catch(() => null);
-    await cdp.detach().catch(() => {});
+    const heap = await p.cdp.send('Runtime.getHeapUsage').catch(() => null);
     const m = await p.page.evaluate(() => window.rushOnline.memory()).catch(() => null);
     const st = (await state(p).catch(() => null))?.last?.stats ?? {};
     const MB = (x) => (x === undefined || x === null ? null : Math.round(x / 1048576));
@@ -512,6 +555,8 @@ try {
 
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', 120000)));
   say('every page is racing');
+  // --profile-start 1: the CPU profiles of the race's first seconds (page<i>_start.cpuprofile), alongside the start timeline
+  const startProfile = args['profile-start'] ? profilePages('_start') : null;
   // the race start's timeline: every 500 ms for 40 s, each page's simulated and canonical tick, frames drawn and step / draw time
   // (report.startTimeline; the longest wait for a new canonical tick in it is printed)
   const startTimeline = [];
@@ -612,29 +657,9 @@ try {
   }
   report.midRaceMemory = await memoryProbe(live);
   say(`mid-race memory: ${JSON.stringify(report.midRaceMemory)}`);
-  // --profile 1: each page's CPU profile for --profile-s seconds (default 8): the functions with the most self time, and the whole
-  // profile in <out>/page<i>.cpuprofile (Chromium's DevTools format; web/test/profile_parts.mjs sums it by part)
-  if (args.profile) {
-    await Promise.all(pages.map(async (p) => {
-      const cdp = await p.ctx.newCDPSession(p.page);
-      await cdp.send('Profiler.enable');
-      await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
-      await cdp.send('Profiler.start');
-      await sleep(1000 * Number(args['profile-s'] || 8));
-      const { profile } = await cdp.send('Profiler.stop');
-      fs.writeFileSync(path.join(out, `page${p.i}.cpuprofile`), JSON.stringify(profile));
-      const self = new Map();
-      const dt = profile.timeDeltas || [];
-      const byId = new Map(profile.nodes.map((n) => [n.id, n]));
-      profile.samples.forEach((id, k) => {
-        const n = byId.get(id);
-        const name = `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').pop()}:${n.callFrame.lineNumber}`;
-        self.set(name, (self.get(name) || 0) + (dt[k] || 0) / 1000);
-      });
-      const top = [...self].sort((a, b) => b[1] - a[1]).slice(0, 15);
-      say(`page${p.i} profile:\n` + top.map(([n, ms]) => `   ${ms.toFixed(0)} ms  ${n}`).join('\n'));
-    }));
-  }
+  // --profile 1: each page's CPU profile for --profile-s seconds (default 8) mid-race (profilePages)
+  await startProfile;
+  if (args.profile) await profilePages('');
   // the end, then ONLINE RESULTS (a progress line every 30 s)
   const progress = setInterval(async () => {
     const lines = [];
@@ -740,7 +765,8 @@ for (const p of pages.filter((x) => !x.closed)) {
   const s = await state(p).catch(() => null);
   const mem = await p.page.evaluate(() => window.rushOnline && window.rushOnline.memory()).catch(() => null);
   const audio = await p.page.evaluate(() => window.rushAudio).catch(() => null);
-  logs.push({ page: p.i, yourPlace: s?.yourPlace, match: s?.last ?? null, phase: s?.phase, where: s?.where, name: s?.name, results: s?.lobby?.results ?? null, memory: mem, audio });
+  const audioStats = await p.page.evaluate(() => window.rushAudioStats).catch(() => null);
+  logs.push({ page: p.i, yourPlace: s?.yourPlace, match: s?.last ?? null, phase: s?.phase, where: s?.where, name: s?.name, results: s?.lobby?.results ?? null, memory: mem, audio, audioStats });
   fs.writeFileSync(path.join(out, `page${p.i}.log`), p.log.join('\n') + '\n');
   // every racing car's body drawn in every frame of view 0 (render/ghost_car.h ghosting_cars_counts)
   const bodies = await p.page.evaluate(() => window.rushOnline && window.rushOnline.carBodies()).catch(() => null);
@@ -869,6 +895,14 @@ for (const l of logs) {
 }
 say(`renderer warm-up before tick 0 (ms): ${logs.map((l) => l.match?.prewarmMs ?? '-').join(' / ')}; "connection lost" shown: ` +
     logs.map((l) => (l.match?.connectionLost ? `${l.match.connectionLost.timesShown}x ${Math.round(l.match.connectionLost.shownMs)} ms` : '-')).join(' / '));
+report.netStats = logs.map((l) => ({ page: l.page, seat: l.match?.seat, throttle: throttles.get(l.page) ?? 1, audio: l.audioStats, ...(l.match?.netStats ?? {}) }));
+for (const n of report.netStats) {
+  const j = n.jitterFt;
+  say(`page${n.page} net stats: frame p50/p95 ${n.frameIntervalMs?.p50}/${n.frameIntervalMs?.p95} ms, work p95 ${n.frameWorkMs?.p95} ms, rollbacks ${n.rollbacks} ` +
+      `(depth p50/p95 ${n.rollbackDepth?.p50}/${n.rollbackDepth?.p95}), resim p95 ${n.resimMs?.p95} ms, stall frames ${n.stallFrames}, freeze max ${n.shownGapMs?.max} ms, ` +
+      `canon lag p50/p95 ${n.canonLagTicks?.p50}/${n.canonLagTicks?.p95} t, behind p95 ${n.behindTicks?.p95} t, audio peak ${n.audio?.peakQueuedMs} ms ` +
+      `(trims ${n.audio?.trims}), jitter rms ft local/remote/ai ${j?.local?.rms}/${j?.remote?.rms}/${j?.ai?.rms}, >2ft ${j?.local?.over2ft}/${j?.remote?.over2ft}/${j?.ai?.over2ft}`);
+}
 report.ok = report.failures.length === 0;
 report.seconds = Number(((Date.now() - t0) / 1000).toFixed(1));
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
@@ -876,4 +910,5 @@ say(`${report.ok ? 'PASS' : 'FAIL'}: ${compared} hash ticks compared, ${mismatch
     `max depth ${matches.map((m) => m.maxRollbackDepth).join(' / ')}; frames ${matches.map((m) => m.frames).join(' / ')}; over at ${overTicks.join(' / ')}`);
 for (const f of report.failures) say('  ' + f);
 await browser.close();
+if (remoteBrowser) await remoteBrowser.close().catch(() => {});
 process.exit(report.ok ? 0 : 1);

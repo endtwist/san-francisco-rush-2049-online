@@ -117,7 +117,7 @@ void online_settings_default(OnlineSettings *s)
     s->mode = ONLINE_MODE_RACE;
     s->track = 2;
     s->laps = 3;
-    s->max_seats = 16;
+    s->max_seats = 8;   /* 2 humans and 6 drones by default (a room can still pick up to 16) */
     s->ai_fill = 1;
     s->ai_level = 0;
     s->catch_up = 1;

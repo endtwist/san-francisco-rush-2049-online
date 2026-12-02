@@ -36,6 +36,7 @@ import {
   type Msg,
   type SeatKind,
 } from '../lib/protocol/index.js';
+import { TICK_MS } from '../lib/protocol/types.js';
 
 const H = (n: number): SeatKind[] => Array.from({ length: n }, () => 'human');
 
@@ -327,6 +328,21 @@ describe('clock sync', () => {
   });
 });
 
+describe('time sync (NetSession.simLagTicks)', () => {
+  const match: MatchInfo = {
+    matchId: 'm', seatCount: 2, seatKinds: ['human', 'human'], hostSeat: 0, migrationOrder: [0, 1], aiTakeover: true, startMs: 0,
+  };
+  it('moves the simulation and view behind the clock, not the inputs', () => {
+    const b = new NetSession({ match, seat: 1, now: 0, config: { inputDelay: 2, rollbackWindow: 1000 } });
+    const now = 100 * TICK_MS;
+    expect(b.tickNow(now)).toBeCloseTo(100);
+    b.simLagTicks = 6;
+    expect(b.tickNow(now)).toBeCloseTo(94);
+    expect(b.targetTick(now)).toBe(94);
+    expect(b.currentTick(now)).toBe(100);   // the inputs are scheduled on the clock: they reach the host on time
+  });
+});
+
 describe('session (two peers, perfect link)', () => {
   const match: MatchInfo = {
     matchId: 'm',
@@ -396,5 +412,99 @@ describe('session (two peers, perfect link)', () => {
     a.receive(1, new Uint8Array([1, 2, 3]), 0);
     a.receive(0, encode({ t: MSG_PING, seq: 1, t0: 0 }), 0); // from itself
     expect(a.stats.badPackets).toBe(2);
+  });
+});
+
+describe('adaptive input delay', () => {
+  const match: MatchInfo = {
+    matchId: 'm',
+    seatCount: 2,
+    seatKinds: ['human', 'human'],
+    hostSeat: 0,
+    migrationOrder: [0, 1],
+    aiTakeover: true,
+    startMs: 0,
+  };
+  /** A host and a peer whose inputs take `lateMs` to reach the host (the other way is instant). */
+  const run = (lateMs: number, untilMs: number, config = {}) => {
+    const host = new NetSession({
+      match,
+      seat: 0,
+      now: 0,
+      config: { hostTimeoutMs: 60_000, dropTimeoutMs: 60_000, ...config },
+    });
+    const peer = new NetSession({
+      match,
+      seat: 1,
+      now: 0,
+      config: { hostTimeoutMs: 60_000, adaptiveInputDelay: true, ...config },
+    });
+    const inFlight: { at: number; bytes: Uint8Array }[] = [];
+    for (let now = 0; now < untilMs; now += 4) {
+      peer.setLocalInput(packInput(2, 0, 0), now);
+      for (const o of peer.update(now)) inFlight.push({ at: now + lateMs, bytes: o.bytes });
+      while (inFlight.length && inFlight[0].at <= now) host.receive(1, inFlight.shift()!.bytes, now);
+      host.setLocalInput(packInput(1, 0, 0), now);
+      for (const o of host.update(now)) peer.receive(0, o.bytes, now);
+    }
+    return { host, peer };
+  };
+
+  it('a peer whose inputs keep missing the host deadline raises its delay until they arrive in time', () => {
+    // 2 ticks of delay, inputs 150 ms late (9 ticks): the host's 5-tick wait runs out on every tick until the delay is 4; the round
+    // trip (150 ms) asks for 5, so the inputs arrive before their ticks
+    const { host, peer } = run(150, 8000);
+    expect(peer.cfg.inputDelay).toBe(5);
+    expect(peer.stats.inputDelayChanges).toBeGreaterThanOrEqual(1);
+    // once settled, the host no longer substitutes the peer's input
+    const last = host.log.last;
+    let substituted = 0;
+    for (let t = last - 60; t <= last; t++) if (host.log.get(t)!.substituted & 2) substituted++;
+    expect(substituted).toBe(0);
+  });
+
+  it('a peer on time keeps its delay, and the host never adapts', () => {
+    const { host, peer } = run(10, 4000);
+    expect(peer.cfg.inputDelay).toBe(2);
+    expect(peer.stats.inputDelayChanges).toBe(0);
+    expect(host.cfg.inputDelay).toBe(2);
+  });
+
+  it('stays at maxInputDelay however late the inputs are', () => {
+    const { peer } = run(400, 8000, { maxInputDelay: 6 });
+    expect(peer.cfg.inputDelay).toBe(6);
+  });
+
+  it('a slow peer whose inputs leave late raises its delay beyond the round trip', () => {
+    // the peer sends only every 100 ms (a slow machine's frames): its oldest scheduled input is 6 ticks old when it leaves
+    const host = new NetSession({
+      match,
+      seat: 0,
+      now: 0,
+      config: { hostTimeoutMs: 60_000, dropTimeoutMs: 60_000 },
+    });
+    const peer = new NetSession({
+      match,
+      seat: 1,
+      now: 0,
+      config: { hostTimeoutMs: 60_000, adaptiveInputDelay: true },
+    });
+    const toHost: { at: number; bytes: Uint8Array }[] = [],
+      toPeer: { at: number; bytes: Uint8Array }[] = [];
+    for (let now = 0; now < 10000; now += 4) {
+      while (toPeer.length && toPeer[0].at <= now) peer.receive(0, toPeer.shift()!.bytes, now);
+      if (now % 100 === 0) {
+        peer.setLocalInput(packInput(2, 0, 0), now);
+        for (const o of peer.update(now)) toHost.push({ at: now + 30, bytes: o.bytes });
+      }
+      while (toHost.length && toHost[0].at <= now) host.receive(1, toHost.shift()!.bytes, now);
+      host.setLocalInput(packInput(1, 0, 0), now);
+      for (const o of host.update(now)) toPeer.push({ at: now + 30, bytes: o.bytes });
+    }
+    expect(peer.cfg.inputDelay).toBeGreaterThan(2);
+    let substituted = 0;
+    for (let t = host.log.last - 120; t <= host.log.last; t++)
+      if (host.log.get(t)!.substituted & 2) substituted++;
+    expect(substituted).toBe(0);
   });
 });

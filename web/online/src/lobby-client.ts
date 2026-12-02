@@ -319,6 +319,11 @@ export class LobbyClient {
     ).room;
   }
 
+  /** This player's measured record of a race (web/online/src/net-stats.ts NetStats.summary; online/lib/server/netstats.ts). */
+  async netStats(matchId: string, seat: number, summary: Record<string, unknown>): Promise<{ id: string }> {
+    return this.request('POST', '/api/netstats', { matchId, seat, summary });
+  }
+
   async rematch(roomId: string): Promise<RoomView> {
     return (await this.request<{ room: RoomView }>('POST', `/api/rooms/${enc(roomId)}/rematch`, {})).room;
   }

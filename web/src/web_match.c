@@ -453,6 +453,11 @@ EMSCRIPTEN_KEEPALIVE void web_car_body_state(int car, unsigned out)
     o[15] = (int32_t)framecount;
 }
 
+/* every car's position at match tick `tick`, a tick that recorded a frame (gcb_hle_frame_cars): x, y, z (ft) and kind (2 human, 1 AI) as
+ * 4 f32 per car at out (16 cars' room); the number of cars, 0 when that tick is not among the last few. The net stats' jitter and
+ * correction measures (web/online/src/net-stats.ts) */
+EMSCRIPTEN_KEEPALIVE int web_frame_cars(int tick, unsigned out) { return gcb_hle_frame_cars(tick, (float (*)[4])(uintptr_t)out); }
+
 /* ---- leaderboard runs (web/online/src/leaderboard-run.ts; web/README.md "Leaderboards") ----
  * A run for the boards is a match of one human seat from the direct start (gcb.h GcbMatchConfig.direct): single race, practice or stunt,
  * played on this page alone. Its board's rules are fixed here, so every run of a board starts alike and replays alike (the lobby's
