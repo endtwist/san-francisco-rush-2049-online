@@ -41,6 +41,9 @@ const LINGER_MS = 3000;
 const WARM_UP_TICKS = 120;
 const WARM_UP_MARGIN_MS = 400;
 const FRAMES_KEPT = 8;
+/** The draw clock (WorkerMatch.presentTick): the share of its difference to the session's clock taken each frame, and the difference taken at once. */
+const PRESENT_SLEW = 0.1;
+const PRESENT_SNAP_TICKS = 6;
 const GRACE_BANDS = 4;
 /** The longest the page waits for the worker's last log after asking it to stop. */
 const STOP_WAIT_MS = 500;
@@ -307,7 +310,7 @@ export class WorkerMatch {
     });
     this.ctx.page.phase = 'racing';
     console.log(`[online] racing (${this.log.lateMs} ms after tick 0)`);
-    requestAnimationFrame(() => this.frame());
+    requestAnimationFrame((at) => this.frame(at));
   }
 
   private onMessage(msg: FromSim) {
@@ -456,7 +459,9 @@ export class WorkerMatch {
              placeLocked: v[6], place: v[7], speed: v[8] };
   }
 
-  private frame() {
+  /** One display frame; `vsyncAt` is the animation frame's time (performance.now's clock): the vsync the frame starts at, which the
+   *  picture is drawn for (its draw clock) and which the net stats measure it at, whatever the frame's own work before the draw. */
+  private frame(vsyncAt: number) {
     const m = this.module;
     if (!m || this.closed) return;
     const { app, settings } = this.ctx;
@@ -471,8 +476,7 @@ export class WorkerMatch {
       const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
       const d0 = performance.now();
       // the draw clock: the session's tick now, from the worker's last step (?RUSH_VIEW_INTERP=0: drawn as built)
-      const c = this.clock;
-      const present = c && settings.RUSH_VIEW_INTERP !== '0' ? c.tickAt + (nowPrecise() - c.at) * c.ticksPerMs : -1;
+      const present = settings.RUSH_VIEW_INTERP !== '0' ? this.presentTick(performance.timeOrigin + vsyncAt) : -1;
       m._web_match_set_present_tick?.(present);
       const pixels = m._web_match_frame(wantHash);
       const drawMs = performance.now() - d0;
@@ -495,7 +499,7 @@ export class WorkerMatch {
       this.lastFrameAt = frameAt;
       this.measureDisplay(present);
       if (capturing) this.netStats?.stats.skipGap();   // a test's capture: the PNG it writes holds this frame, no player sees that
-      this.netStats?.afterDisplayFrame(frameAt, workMs);
+      this.netStats?.afterDisplayFrame(vsyncAt, workMs);
       if (this.netStats && (this.frames % 30 === 0 || this.state?.finished))
         this.log.netStats = { ...this.netStats.stats.summary(), framesPut: this.timing.framesPut, framesDropped: this.timing.framesDropped };
       if (this.frames % 30 === 0 && this.state)
@@ -517,7 +521,29 @@ export class WorkerMatch {
       void this.close();
       return;
     }
-    requestAnimationFrame(() => this.frame());
+    requestAnimationFrame((at) => this.frame(at));
+  }
+
+  /**
+   * The draw clock: the session's tick now, run smooth. The worker's clock moves in steps (the time sync's lag grows and eases in quarter
+   * ticks, the clock offset follows the pongs), and every step of it moved every car on screen at once (a slow page's cars all jittered).
+   * The draw clock runs at the tick rate and slews towards the session's by a tenth of the difference a frame; a difference over
+   * PRESENT_SNAP_TICKS (a re-sync, a host change) is taken at once.
+   */
+  private present: { tick: number; at: number } | null = null;
+  private presentTick(now: number): number {
+    const c = this.clock;
+    if (!c) return -1;
+    const target = c.tickAt + (now - c.at) * c.ticksPerMs;
+    const p = this.present;
+    let tick = target;
+    if (p) {
+      const ahead = p.tick + (now - p.at) * c.ticksPerMs;
+      const error = target - ahead;
+      tick = Math.abs(error) > PRESENT_SNAP_TICKS ? target : ahead + error * PRESENT_SLEW;
+    }
+    this.present = { tick, at: now };
+    return tick;
   }
 
   /** Where the picture just drawn is on the session's clock: how far behind now, and the local inputs it shows for the first time. */
