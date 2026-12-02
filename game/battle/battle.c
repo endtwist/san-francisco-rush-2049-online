@@ -12,6 +12,7 @@
 #include "src/battle_core.c"
 #include "src/battle_hud.c"
 #include "src/battle_hud2.c"
+#include "src/stunt_board.c"
 #include "src/battle_hud3.c"
 #include "src/battle_main.c"
 #include "src/battle_main2.c"

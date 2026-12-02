@@ -6,7 +6,7 @@
 //   web/serve.py &                                                      # the web build on :8049
 //   (cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 ONLINE_DEV_INVITE=<code> npm run dev) &   # the lobby on :8787
 //   node web/test/online_e2e.mjs --pages 2 --invite <code> --out /tmp/online-e2e/run [--delay 40 --jitter 30 --loss 0] [--laps 1]
-//        [--track T] [--car C] [--timeout 900]
+//        [--mode stunt --minutes 1] [--track T] [--car C] [--timeout 900]
 //
 // The lobby needs an invite (online/lib/server/invites.ts; <code>: 32 base64url characters, e.g. from
 // `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`). Even pages open the lobby's /i/<code> link,
@@ -36,6 +36,12 @@ const laps = Number(args.laps || 1);
 // --track T: the room's track (the CREATE ROOM screen's TRACK row, race 0-5; default: the screen's own). The room races 16 cars: the
 // screen's MAX PLAYERS 16 with AI FILL on.
 const track = args.track !== undefined ? Number(args.track) : null;
+// --mode M: the room's mode, race (default), circuit, battle or stunt (the CREATE ROOM screen's MODE row; --track is then that mode's
+// track or arena, and LAPS is only set for race). --minutes N: a battle or stunt room's MINUTES row (default: the screen's 3).
+const ROOM_MODES = ['race', 'circuit', 'battle', 'stunt'];
+const mode = args.mode || 'race';
+if (!ROOM_MODES.includes(mode)) throw new Error(`--mode ${mode}: not one of ${ROOM_MODES.join(', ')}`);
+const minutes = args.minutes !== undefined ? Number(args.minutes) : null;
 // --car C: every page picks car C (0-12) with CHANGE CAR in the room lobby, the game's own car select, before READY. The cars 6-12 are
 // the ones a fresh profile has locked: the app's "Unlock all" (on by default) lists them.
 const car = args.car !== undefined ? Number(String(args.car).split(',')[0]) : null;
@@ -126,7 +132,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the ONLINE screens (game/boot/online_link.h online_screens_where): screen * 16 + row, + 256 with a name entry open
 const SC = { ONLINE: 0, CREATE: 1, BROWSE: 2, LOBBY: 3, RESULTS: 4 };
 const ONLINE_ROW = { BROWSE: 0, CREATE: 1, CODE: 2, QUICK: 3, NAME: 4 };
-const CREATE_ROW = { TRACK: 4, LAPS: 5, CREATE: 12 };
+const CREATE_ROW = { MODE: 3, TRACK: 4, LAPS: 5, MINUTES: 8, CREATE: 12 };
 
 const browser = await chromium.launch({
   headless: true,
@@ -426,6 +432,13 @@ try {
   const host = pages[0];
   await selectRow(host, SC.ONLINE, ONLINE_ROW.CREATE);
   await act(host, 'KeyX', 'CREATE ROOM', (s) => screenOf(s.where) === SC.CREATE);
+  if (mode !== 'race') {   // the screen opens on RACE; the room's settings show the mode it got (checked below)
+    await selectRow(host, SC.CREATE, CREATE_ROW.MODE);
+    for (let k = 0; k < ROOM_MODES.indexOf(mode); k++) {
+      await press(host, 'ArrowRight', 90);
+      await sleep(500);
+    }
+  }
   if (track !== null) {
     await selectRow(host, SC.CREATE, CREATE_ROW.TRACK);
     for (let k = 0; k < 12 && (await state(host)).createTrack !== track; k++) {
@@ -434,17 +447,28 @@ try {
     }
     if ((await state(host)).createTrack !== track) throw new Error(`the CREATE ROOM screen shows track ${(await state(host)).createTrack}, not ${track}`);
   }
-  await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
-  for (let k = 0; k < 12 && (await state(host)).createLaps !== laps; k++) {   // short presses (a held side key repeats), checked
-    await press(host, (await state(host)).createLaps > laps ? 'ArrowLeft' : 'ArrowRight', 90);
-    await sleep(500);
+  if (mode === 'race') {
+    await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
+    for (let k = 0; k < 12 && (await state(host)).createLaps !== laps; k++) {   // short presses (a held side key repeats), checked
+      await press(host, (await state(host)).createLaps > laps ? 'ArrowLeft' : 'ArrowRight', 90);
+      await sleep(500);
+    }
+  }
+  if (minutes !== null && (mode === 'battle' || mode === 'stunt')) {   // from the screen's 3 (checked in the room's settings below)
+    await selectRow(host, SC.CREATE, CREATE_ROW.MINUTES);
+    for (let k = 0; k < Math.abs(minutes - 3); k++) {
+      await press(host, minutes < 3 ? 'ArrowLeft' : 'ArrowRight', 90);
+      await sleep(500);
+    }
   }
   await selectRow(host, SC.CREATE, CREATE_ROW.CREATE);
   const hs = await act(host, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
   say(`page0: room ${hs.lobby.room.name} (${hs.lobby.room.code}), track ${hs.lobby.room.settings.track}, laps ${hs.lobby.room.settings.laps}, ` +
       `max players ${hs.lobby.room.settings.max_seats ?? hs.lobby.room.settings.maxSeats}, AI fill ${hs.lobby.room.settings.ai_fill ?? hs.lobby.room.settings.aiFill}`);
   if (track !== null && hs.lobby.room.settings.track !== track) throw new Error(`the room has track ${hs.lobby.room.settings.track}, not ${track}`);
-  if (hs.lobby.room.settings.laps !== laps) throw new Error(`the room has ${hs.lobby.room.settings.laps} laps, not ${laps}`);
+  if (hs.lobby.room.settings.mode !== ROOM_MODES.indexOf(mode)) throw new Error(`the room's mode is ${ROOM_MODES[hs.lobby.room.settings.mode]}, not ${mode}`);
+  if (mode === 'race' && hs.lobby.room.settings.laps !== laps) throw new Error(`the room has ${hs.lobby.room.settings.laps} laps, not ${laps}`);
+  if (minutes !== null && hs.lobby.room.settings.minutes !== minutes) throw new Error(`the room has ${hs.lobby.room.settings.minutes} minutes, not ${minutes}`);
   if (carOf(host.i) !== null) await changeCar(host, carOf(host.i));
   await capture(host, 'lobby');
 

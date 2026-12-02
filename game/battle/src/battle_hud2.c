@@ -21,6 +21,8 @@
 #define ROWS(m) ((f32 (*)[3])(m))
 #define TEXT_SIZE 64
 
+static void stunt_board_draw(void);   /* NEW (online): the stunt leaderboard, stunt_board.c */
+
 /* the kind of status icon (0 none, 1 armour, 2 shield) the last viewport showed, and the weapon icon id of the last weapon icon built (the ROM keeps both in a stack
  * word that survives between calls) */
 static struct {
@@ -592,6 +594,7 @@ s32 battle_stunt_hud(void)
                 break;
         }
     }
+    stunt_board_draw();
     pp_text_mode_set(0, 3);
     pp_text_depth_set(-1.0f);
     return 1;

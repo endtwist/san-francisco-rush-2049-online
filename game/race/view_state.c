@@ -18,6 +18,7 @@ void frame_display_lists_region(const void **p, size_t *n);   /* frontend/gfx_fr
 void frame_wide_blocks_region(const void **p, size_t *n);   /* frontend/gfx_frame_begin.c */
 void scene_emit_last_region(const void **p, size_t *n);   /* frontend/ui_frame_draw.c */
 void battle_hud_carried_region(const void **p, size_t *n);   /* battle/src/battle_hud2.c */
+void stunt_board_region(const void **p, size_t *n);   /* battle/src/stunt_board.c */
 
 /* the roots (native_layout.c) of the view side */
 static const char *const view_roots[] = {
@@ -128,6 +129,7 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
     add_region(add, user, scene_emit_last_region);
     add_region(add, user, hw_task_blocks_region);
     add_region(add, user, battle_hud_carried_region);
+    add_region(add, user, stunt_board_region);   /* the stunt leaderboard's animation (battle/src/stunt_board.c) */
     add_region(add, user, ghost_car_region);   /* the ghost car this machine draws (render/ghost_car.h) */
     {   /* the sound commands' queue: how many the view's sounds posted */
         const void *p;
