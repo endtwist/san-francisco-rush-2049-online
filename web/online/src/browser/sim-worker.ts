@@ -13,6 +13,7 @@
  */
 import { OnlineMatchRun, type OnlineMatchModule, type StepCost } from '../online-match-run.js';
 import { autopilotPad } from './local-pad.js';
+import { NEUTRAL_INPUT } from '../../../../online/lib/protocol/types.js';
 import { LinkConditioner } from '../link-conditioner.js';
 import type { DatagramSender } from '../net-match.js';
 import type { FromSim, SimRunSettings, StepSample, ToSim } from './sim-messages.js';
@@ -72,6 +73,8 @@ class SimCore {
   private lenPtr = 0;
   private countsPtr = 0;
   private bodiesPtr = 0;
+  /** The race menu is open on the page: the car coasts. */
+  private coast = false;
   private venue = -1;
   private audioPort: MessagePort | null = null;
   /** Measurement hooks' events since the last step message. */
@@ -149,7 +152,7 @@ class SimCore {
       seat: msg.seat,
       transport: { send: (to, bytes) => !this.networkCut && this.sender.send(to, bytes) },
       serverOffsetMs: msg.serverOffsetMs,
-      localPad: (run) => this.notePad(s.autopilot ? autopilotPad(run.autopilotStick()) : this.pad),
+      localPad: (run) => this.notePad(this.coast ? NEUTRAL_INPUT : s.autopilot ? autopilotPad(run.autopilotStick()) : this.pad),
       snapshotEvery: s.snapshotEvery,
       maxTicksPerStep: s.maxTicksPerStep,
       maxTicksWithFrame: s.maxTicksWithFrame,
@@ -452,7 +455,7 @@ class SimCore {
     if (this.started) this.run.net.session.confirmHost(hostSeat, term, now, resumeAt);
   }
 
-  setPad(input: number) {
+  setPad(input: number, coast: boolean) {
     this.pad = input;
   }
 
@@ -508,6 +511,7 @@ class SimCore {
     const g = this.gaps;
     const canonical = run.net.session.log.last;
     const simulated = run.timeline.simulatedTick;
+    this.coast = coast;
     if (g.canonical < 0 && canonical < 0) g.canonicalAt = now;
     if (canonical !== g.canonical) {
       if (g.canonical >= 0) {
@@ -643,7 +647,7 @@ self.onmessage = (e: MessageEvent<ToSim>) => {
         core.start(msg.now);
         break;
       case 'pad':
-        core.setPad(msg.input);
+        core.setPad(msg.input, msg.coast);
         break;
       case 'datagram':
         core.receive(msg.from, msg.bytes);

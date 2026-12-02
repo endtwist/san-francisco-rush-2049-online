@@ -54,8 +54,9 @@ export type ToSim =
   | { type: 'warm-up'; maxTicks: number; deadlineMs: number }
   /** The session's clock starts (the lobby's startAt reached on the page). */
   | { type: 'start'; now: number }
-  /** The local pad (packed), read on the page once per display frame. */
-  | { type: 'pad'; input: number }
+  /** The local pad (packed, START left out), read on the page once per display frame; `coast`: the race menu is open, the car coasts
+   *  (a neutral pad, the drone pilot's too). */
+  | { type: 'pad'; input: number; coast: boolean }
   | { type: 'datagram'; from: number; bytes: Uint8Array; at: number }
   /** A link's data channel, transferred: the worker sends and receives on it itself (no trip through the page's thread). */
   | { type: 'channel'; seat: number; linkId: number; channel: RTCDataChannel }
