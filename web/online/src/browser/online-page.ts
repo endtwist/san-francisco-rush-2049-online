@@ -108,8 +108,8 @@ interface RushApp {
   pakSaver(m: AppModule): () => void;
   /** The frame governor (shell.js): one display frame's work and interval (ms); the default look steps down when frames fall behind. */
   frameGovernor?(workMs: number, intervalMs: number): void;
-  /** A slow device found before the match draws: high quality off for it (it has drawn nothing yet) and the next ones, the sound cubic. */
-  governorSlowDevice?(m: AppModule, why: string): void;
+  /** A slow device found before the match instance is made: high quality off from it on, the sound cubic. */
+  governorSlowDevice?(m: AppModule | null, why: string): void;
 }
 
 /** What tests read (window.rushOnline). */
@@ -192,6 +192,7 @@ interface MatchLog {
   connectionLost: { timesShown: number; shownMs: number; shown: boolean; left: boolean };
   /** The renderer's warm-up before tick 0 (the race's first frame drawn while the clock has not started yet), ms. */
   prewarmMs: number;
+  cpuBenchMs: number;
   /** The race's net stats (web/online/src/net-stats.ts NetStats.summary). */
   netStats?: Record<string, unknown>;
 }
@@ -204,9 +205,23 @@ interface MemoryReport {
 }
 
 const HEAVY_FRAMES_KEPT = 400;
-/** A canonical start slower than this (ms; 250-300 ms on the machines the default look was tuned on, ~1 s at a 4x CPU throttle) is a slow
- *  device's (MatchInstance.start): ?RUSH_SLOW_DEVICE_BEGIN_MS=N moves it. */
-const SLOW_DEVICE_BEGIN_MS = 600;
+/** cpuBenchMs over this is a slow device's (MatchInstance.start; ?RUSH_SLOW_DEVICE_BENCH_MS=N moves it). */
+const SLOW_DEVICE_BENCH_MS = 25;   // measured: 12-13 ms on the M3 Max the look was tuned on, 53 ms at a 4x CPU throttle
+/** A fixed piece of integer and float work (the best of three runs, ms): the CPU's speed for the look's choice before a match. */
+function cpuBenchMs(): number {
+  let best = Infinity, sink = 0;
+  for (let run = 0; run < 3; run++) {
+    const t0 = performance.now();
+    let x = 0x2049 + run, f = 1.5;
+    for (let i = 0; i < 2_000_000; i++) {
+      x = Math.imul(x ^ (x >>> 13), 0x5bd1e995) + i;
+      f = f * 0.999999 + (x & 7);
+    }
+    sink += f + x;
+    best = Math.min(best, performance.now() - t0);
+  }
+  return sink === 0.5 ? -1 : best;
+}
 /** The u32 counts web_view_counts writes. */
 const VIEW_COUNTS = 8;
 const round2 = (x: number) => Math.round(x * 100) / 100;
@@ -480,6 +495,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     private lastFrameAt = 0;
     /** When the match frame was last drawn (Date.now), and the display frames that skipped the draw to catch up. */
     private lastDrawAt = 0;
+    /** The last display frame's interval (ms): what the next one will take, about. */
+    private lastFrameMs = 0;
     private drawsSkipped = 0;
 
     cutNetwork() {
@@ -545,6 +562,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         corrupted: null,
         connectionLost: { timesShown: 0, shownMs: 0, shown: false, left: false },
         prewarmMs: 0,
+        cpuBenchMs: 0,
       };
       page.matches.push(this.log);
       this.canvas = document.createElement('canvas');
@@ -565,6 +583,11 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       const request = this.request;
       const seat = this.log.seat;
       console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat}`);
+      // a slow device gets the original look from the instance's start (a look changed on a made instance leaves car bodies undrawn)
+      const benchMs = cpuBenchMs();
+      this.log.cpuBenchMs = benchMs;
+      console.log(`[online] CPU bench ${benchMs.toFixed(1)} ms`);
+      if (benchMs > Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS)) app.governorSlowDevice?.(null, `CPU bench ${benchMs.toFixed(1)} ms`);
       const m = await app.createInstance({
         canvas: this.canvas,
         // RUSH_GHOSTING (view only: how a car in its grace period after a re-placement is drawn, render/ghost_car.h) is the one page
@@ -637,6 +660,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         maxTicksPerStep: Number(settings.RUSH_MAX_TICKS_PER_FRAME || 8),
         maxTicksWithFrame: Number(settings.RUSH_MAX_TICKS_WITH_FRAME || 4),
         answerAtOnce: settings.RUSH_NET_ANSWER_AT_ONCE !== '0',
+        // a peer that cannot keep its simulation at the clock runs a little behind it (?RUSH_TIME_SYNC=0: catches up in bursts instead)
+        timeSync: settings.RUSH_TIME_SYNC !== '0',
         // the star has no links between peers, so the peers cannot agree on a new host among themselves (two of them that each
         // claimed it once split the match): the lobby is the arbiter. A peer reports a silent host (host-lost), the lobby moves
         // the host term on a majority of reports and signals it to everyone, and the star re-forms around the new host.
@@ -644,9 +669,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           hostArbiter: 'lobby',
           // a peer whose inputs reach the host late schedules them further ahead (?RUSH_ADAPTIVE_DELAY=0: the request's fixed delay)
           adaptiveInputDelay: settings.RUSH_ADAPTIVE_DELAY !== '0',
-          // how far a peer predicts past its newest canonical tick before it holds (?RUSH_ROLLBACK_WINDOW=N): 16 (protocol default 10)
-          // halved the holds of a slow peer at 60 ms (234 -> 159 frames held, 4x CPU throttle), at deeper re-simulations
-          rollbackWindow: Number(settings.RUSH_ROLLBACK_WINDOW || 16),
+          // how far a peer predicts past its newest canonical tick before it holds (?RUSH_ROLLBACK_WINDOW=N): 8, the usual rollback cap; a
+          // slow peer stays within it by the time sync (timeSync) rather than by predicting deeper
+          rollbackWindow: Number(settings.RUSH_ROLLBACK_WINDOW || 8),
           hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 1200),
           gatherTimeoutMs: Number(settings.RUSH_GATHER_TIMEOUT_MS || 1500),   // late peers catch up after (the new host's ticks win)
           relinkGraceMs: 10000,
@@ -677,9 +702,6 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.run.begin();
       this.log.beginMs = Math.round(performance.now() - t0);
       console.log(`[online] canonical start in ${this.log.beginMs} ms`);
-      // the canonical start is the same work on every machine: one that takes several times the time it takes on the machines the look
-      // was tuned on (250-300 ms) cannot also draw the default look at 60 Hz, and finds out before its renderer is made
-      if (this.log.beginMs > Number(settings.RUSH_SLOW_DEVICE_BEGIN_MS || SLOW_DEVICE_BEGIN_MS)) app.governorSlowDevice?.(m, `canonical start ${this.log.beginMs} ms`);
       this.prewarm();
       // the links up before the session's clock starts (at most 15 s: a missing peer is then the protocol's to handle)
       const linkDeadline = Date.now() + 15000;
@@ -754,7 +776,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         // a page behind the clock (a slow machine catching up) gives the frame's time to the simulation: no draw while it is more than
         // CATCH_UP_BEHIND_TICKS behind, for at most CATCH_UP_SKIP_MS at a time (?RUSH_CATCH_UP_SKIP=0: draws every frame)
         const behind = run.net.session.tickNow(now) - run.timeline.simulatedTick;
-        const skipDraw = catchUpSkip && !wantHash && behind > CATCH_UP_BEHIND_TICKS && now - this.lastDrawAt < CATCH_UP_SKIP_MS;
+        // the skip never makes the picture older than CATCH_UP_SKIP_MS by the next frame's end: a slow page's frames are long, and a skip
+        // there showed as a freeze (the next frame's work, about this one's, is added to the time since the last draw)
+        const skipDraw = catchUpSkip && !wantHash && behind > CATCH_UP_BEHIND_TICKS && now - this.lastDrawAt + this.lastFrameMs < CATCH_UP_SKIP_MS;
         let pixels = 0;
         if (!skipDraw) {
           // the draw clock: the frames interpolate between the last two built at the timeline's tick now (?RUSH_VIEW_INTERP=0: drawn as built)
@@ -788,6 +812,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         app.audioPump(m);
         const frameAt = performance.now();
         app.frameGovernor?.(stepMs + drawMs, this.lastFrameAt ? frameAt - this.lastFrameAt : 0);
+        this.lastFrameMs = this.lastFrameAt ? frameAt - this.lastFrameAt : 0;
         this.lastFrameAt = frameAt;
         this.netStats?.afterFrame(frameAt, r, stepMs, drawMs, stalled);
         this.sync();

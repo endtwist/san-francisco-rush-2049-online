@@ -313,10 +313,9 @@
     } else sizeCanvas(firstCanvas);
   }
   /**
-   * A slow device found before a game draws (the online page times the race's canonical start: a machine several times slower than the
-   * ones the look was tuned on): the default look steps straight to high quality off for this instance (it has drawn nothing yet: the
-   * renderer is made at its first frame, so this is as if it was made so) and the next ones, and the sound to the cubic resampler.
-   * A high quality chosen by hand stays; ?RUSH_AUTO_QUALITY=0 leaves everything as it is.
+   * A slow device found before a game's instance is made (the online page's CPU bench before a match): the default look steps straight
+   * to high quality off from the next instance on (a look changed on a made instance leaves car bodies undrawn), and the sound to the
+   * cubic resampler (`module`, if given, at once). A high quality chosen by hand stays; ?RUSH_AUTO_QUALITY=0 leaves everything as it is.
    */
   function governorSlowDevice(module, why) {
     if (settings.RUSH_AUTO_QUALITY === '0') return;
@@ -327,7 +326,7 @@
       console.log(`[quality] a slow device (${why}): high quality off from this game on`);
     }
     governor.hqOff = true;
-    if (module) { applyHighQuality(module); applyAudioInterp(module); }
+    if (module) applyAudioInterp(module);
   }
   /** The sound's resampler of an instance: the windowed sinc, or the cubic once the governor stepped high quality off (?RUSH_AUDIO_SINC=1
    *  keeps the sinc). */
