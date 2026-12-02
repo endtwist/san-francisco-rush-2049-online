@@ -195,7 +195,7 @@ export class WorkerMatch {
     const wasm = await app.compiledModule();
     const ready = this.next('ready');
     this.post({
-      type: 'init', wasm, base: new URL('.', location.href).href, env: { RUSH_MATCH_INSTANCE: 'sim', ...ghosting },
+      type: 'init', wasm, base: new URL('.', document.baseURI).href, env: { RUSH_MATCH_INSTANCE: 'sim', ...ghosting },
       hostStatics: this.ctx.hostStatics, onlineMatch: this.onlineMatch, request, seat, serverOffsetMs: host.localMinusServerMs,
       settings: this.runSettings(),
     });
