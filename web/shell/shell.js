@@ -422,7 +422,7 @@
     const bytes = module.FS.readFile(path);
     const name = path.split('/').pop();
     window.rushShots.push({ name, frame, field, png: bytes, instance: label });
-    if (!navigator.webdriver) {
+    if (!navigator.webdriver && name.endsWith('.png')) {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
       a.download = name;

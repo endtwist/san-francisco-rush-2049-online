@@ -354,6 +354,18 @@ void car_bodies_model_skipped(const ModelRec *node, s32 view)
             ghost_car.skipped |= 1u << car;
 }
 
+/* a racing car whose root model is not where the car is (more than MISPLACED_UNITS away): its body is drawn somewhere else, a missing body
+ * (an online match's remote human, whose model no camera of this machine placed, stayed at the origin: race/player_update.c) */
+#define MISPLACED_UNITS 50.0f
+static s32 root_misplaced(s32 car, s32 root)
+{
+    const CarData *c = &game_car[car];
+    f32 x = xform_pos(SCENE_NODE(root).obj, 0) - c->pos[0];
+    f32 z = xform_pos(SCENE_NODE(root).obj, 2) - c->pos[2];
+
+    return x * x + z * z > MISPLACED_UNITS * MISPLACED_UNITS;
+}
+
 void car_bodies_view_end(GfxCmd **gp, s32 view)
 {
     s32 car, i;
@@ -380,7 +392,8 @@ void car_bodies_view_end(GfxCmd **gp, s32 view)
         if (root < 0 || cheat_invisible_car != 0 || game_mode == 6 || (ghost_car.ghosting & (1u << car)))
             continue;
         ghost_car.bodies_expected++;
-        if ((SCENE_NODE(root).flags & SCENE_NODE_HIDDEN) || ((ghost_car.skipped & (1u << car)) && !(SCENE_NODE(root).flags & (256u << 0))))
+        if ((SCENE_NODE(root).flags & SCENE_NODE_HIDDEN) || ((ghost_car.skipped & (1u << car)) && !(SCENE_NODE(root).flags & (256u << 0)))
+            || root_misplaced(car, root))
             ghost_car.bodies_hidden |= 1u << car;
     }
     for (car = 0; car < GHOSTING_CARS; car++) {

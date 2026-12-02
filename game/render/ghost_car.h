@@ -53,7 +53,7 @@ void car_bodies_view_begin(s32 view);
 /* scene_node_model_draw: a node whose model it did not draw (a racing car's root model skipped in view 0 is a missing body) */
 void car_bodies_model_skipped(const ModelRec *node, s32 view);
 /* render_view, after the scene's root chain: TRANSLUCENT, the ghosting cars drawn; every node's flags put back; view 0 also checks that
- * every racing car's body was drawn */
+ * every racing car's body was drawn (a racing car whose root the walk left hidden or skipped, or whose root model is not where the car is) */
 void car_bodies_view_end(GfxCmd **gp, s32 view);
 /* tests: frames checked, frames with a missing body, the last frame's cars with a missing body (bit per car), its ghosting cars (bit per
  * car), its racing cars, the models the translucent walks drew so far; the ghosting cars' frames in view 0, those with the body shown, the

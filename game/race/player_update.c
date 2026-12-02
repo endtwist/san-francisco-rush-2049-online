@@ -31,6 +31,7 @@ void init_view3(CarData *gc);
 void pp_profile_view_set(ProfileRef *handle, u8 value);
 void blink_resurrecting_cars(void);
 void mat3_copy(const f32 *src, f32 *dst);
+void car_matrix_frame_scale(const CarData *car, const f32 *vel, const f32 *mat);   /* render/car_matrix_frame_scale.c */
 void init_camera_on_track_for(const CarData *object);   /* camera/init_camera_on_track.c */
 void setcamview_for(CarData *e);                         /* camera/setcamview.c */
 f32 viGetTimeToDeadline(void);   /* boot/boot_vi.c: (deadline - tick) * seconds per tick */
@@ -49,6 +50,31 @@ static f32 *hold_time(s32 s)
     if (s == 3)
         return &cheat_frame_scale_table[0];
     return &ARRAY_AT(cam_hold, s).time;
+}
+
+/* The human cars no view of this machine shows (NEW, not original behaviour): an online match's remote humans. The loop above places the
+ * drones' models; a human car's model is placed by its view's camera (setcamview: the car's position, 0.25 higher, through
+ * car_matrix_frame_scale), and on the N64 every human had a view. A remote human has none here, so its model stayed where it was created
+ * (the origin) and its body was drawn nowhere near the car: on the other human's screen the car was its player arrow and its shadow. Its
+ * model is placed as its own view's camera places it. The models' transforms are the view side's (xform_pool). */
+static void remote_humans_place(void)
+{
+    s32 i;
+
+    view_pass_enter();
+    for (i = 0; i < race_car_slots(); i++) {
+        const Car *car = &cars[i];
+        const CarData *rec = &game_car[i];
+        f32 pos[3];
+
+        if (car->in_game == 0 || car->kind != 2 || car->hide_car != 0 || rec->objnum < 0 || rec->view_slot >= 0)
+            continue;
+        pos[0] = rec->pos[0];
+        pos[1] = rec->pos[1] + 0.25f;
+        pos[2] = rec->pos[2];
+        car_matrix_frame_scale(rec, pos, &rec->dr_uvs_tilt_00);
+    }
+    view_pass_leave();
 }
 
 static void zero_vec(vec_t *v)
@@ -221,4 +247,5 @@ void CheckCameraView(void)
         obj->pos_y = y + 0.25f;
         mat3_copy(&rec->dr_uvs_tilt_00, obj->m);
     }
+    remote_humans_place();
 }

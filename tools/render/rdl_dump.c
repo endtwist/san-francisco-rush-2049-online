@@ -24,8 +24,9 @@ static uint8_t *load_dump(const char *path, uint32_t *size)
 {
     gzFile f = gzopen(path, "rb");          /* reads plain and .gz dumps */
     if (!f) { perror(path); return NULL; }
-    uint8_t *d = calloc(1, 0x800000);
-    int n = gzread(f, d, 0x800000);
+    /* 8 MB, or 16 MB (RDL_MEM_SPACE): a runner frame dump with the online version's wide frame blocks past the console's 8 MB */
+    uint8_t *d = calloc(1, RDL_MEM_SPACE);
+    int n = gzread(f, d, RDL_MEM_SPACE);
     gzclose(f);
     if (n < 0x400000) { fprintf(stderr, "%s: short dump (%d bytes)\n", path, n); free(d); return NULL; }
     /* libultra exception vector at 0 starts 'lui k0,0x80xx' (0x3C1A80xx). */
@@ -43,7 +44,7 @@ static uint8_t *load_dump(const char *path, uint32_t *size)
             d[i] = d[i + 3]; d[i + 1] = d[i + 2]; d[i + 2] = b; d[i + 3] = a;
         }
     }
-    *size = 0x800000;
+    *size = n > 0x800000 ? RDL_MEM_SPACE : 0x800000;
     return d;
 }
 
@@ -65,7 +66,7 @@ static uint32_t task_cimg(const uint8_t *r, uint32_t size, uint32_t task)
     uint32_t dp, ds;
     RdlMemory *mem = rdl_mem_from_image(r, size);
     rdl_task_dl(mem, task, &dp, &ds, NULL, NULL);
-    RdlParams p = { mem, dp, 0, 0, 0, NULL, 0, 0, NULL, 0, 0, 0, 0, 0, NULL };
+    RdlParams p = { mem, dp, 0, 0, 0, NULL, 0, 0, NULL, 0, 0, 0, 0, 0, NULL, 0 };
     RdlFrame fr;
     rdl_run_frame(&p, &fr);
     uint32_t c = fr.ndraws ? fr.draws[fr.ndraws - 1].cimg : 0;
@@ -513,12 +514,12 @@ static void ws_audit(const uint8_t *r, uint32_t size, const RdlFrame *fr, float 
         else if (fabsf(c[0]) <= c[3] * k) in_wide_only++;
     }
     /* the parameter path: host view wider than 4:3 -> the ROM mask with force_all */
-    RdlHostView hv = { 16.f / 9.f, 1 };
+    RdlHostView hv = { 16.f / 9.f, 1, 0 };
     rdl_set_host_view(&hv);
     dump_host_scenery_cull(0, eye);
     int after = 0;
     for (int i = 0; i < cnt; i++) if (trk_r32(first + (uint32_t)i * TRK_NODE_STRIDE) & 0x80000000u) after++;
-    RdlHostView v43 = { 4.f / 3.f, 1 };
+    RdlHostView v43 = { 4.f / 3.f, 1, 0 };
     rdl_set_host_view(&v43);           /* 4:3: must be the ROM's own mask again */
     dump_host_scenery_cull(0, eye);
     int back = 0;
@@ -611,7 +612,7 @@ static int census(const char *out, int nfiles, char **files)
         for (int ti = 0; ti < nt; ti++) {
             uint32_t dp, ds;
             rdl_task_dl(mem, tasks[ti], &dp, &ds, NULL, NULL);
-            RdlParams p = { mem, dp, 1, 1, 0, NULL, 0, 0, NULL, 0, 0, 0, 0, 0, NULL };
+            RdlParams p = { mem, dp, 1, 1, 0, NULL, 0, 0, NULL, 0, 0, 0, 0, 0, NULL, 0 };
             RdlFrame fr;
             rdl_run_frame(&p, &fr);
             frames++;
@@ -749,18 +750,20 @@ int main(int argc, char **argv)
     RdlMemory *mem = rdl_mem_from_image(r, size);
     int nt = rdl_find_gfx_tasks(mem, tasks);
     uint32_t task = 0;
+    /* --task ADDR (8 hex digits, 80xxxxxx): that OSTask, as the runner's FRAMEDUMP line names it (its record is not in the scan's layout) */
+    uint32_t task_addr = strlen(task_sel) == 8 ? (uint32_t)strtoul(task_sel, NULL, 16) : 0;
     if (!dl) {
-        if (!nt) { fprintf(stderr, "%s: no gfx OSTask found\n", dump); return 1; }
+        if (!nt && (task_addr >> 24) != 0x80) { fprintf(stderr, "%s: no gfx OSTask found\n", dump); return 1; }
         int ti = !strcmp(task_sel, "auto") ? pick_task(r, size, tasks, nt) : atoi(task_sel);
         if (ti < 0 || ti >= nt) ti = 0;
-        task = tasks[ti];
+        task = (task_addr >> 24) == 0x80 ? task_addr : tasks[ti];
         uint32_t ds, uc, ud;
         rdl_task_dl(mem, task, &dl, &ds, &uc, &ud);
         if (!quiet)
             printf("gfx tasks: %d (%08X %08X); using %08X: ucode %08X data %08X dl %08X size 0x%X\n", nt, tasks[0],
                    nt > 1 ? tasks[1] : 0, task, uc, ud, dl, ds);
     }
-    RdlParams p = { mem, dl, 3, 1, 0, trace, nocull, 0, NULL, 0, 0, 0, 0, 0, NULL };   /* identity: driver tables + labelled OBHD-scan fallback */
+    RdlParams p = { mem, dl, 3, 1, 0, trace, nocull, 0, NULL, 0, 0, 0, 0, 0, NULL, 0 };   /* identity: driver tables + labelled OBHD-scan fallback */
     p.clip_x_scale = clipx;
     if (use_scan) p.build_objects = 2;          /* phase-1 OBHD scan only (comparison) */
     static RdlObjMapEntry map[8192];

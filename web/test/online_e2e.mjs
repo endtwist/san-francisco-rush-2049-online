@@ -239,6 +239,16 @@ async function capture(p, name, queued = false) {
     if (png) {
       const file = path.join(out, `page${p.i}_${name}.png`);
       fs.writeFileSync(file, Buffer.from(png));
+      // --settings RUSH_SHOT_FRAME=1: the frame's packed draw list too, page<i>_<name>.frame/frame.rdlf (tools/render/rhle_render, hle_gl_render)
+      const rdlf = await p.page.evaluate((n) => {
+        const c = (window.rushShots || []).find((x) => x.name === n + '.rdlf');
+        return c ? Array.from(c.png) : null;
+      }, name);
+      if (rdlf) {
+        const dir = path.join(out, `page${p.i}_${name}.frame`);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'frame.rdlf'), Buffer.from(rdlf));
+      }
       return file;
     }
     await sleep(100);

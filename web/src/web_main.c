@@ -142,6 +142,14 @@ static void capture(const char *path, int w, int h, int frame, long field)
     if (png_write(path, w, h, px) == 0) {
         fprintf(stderr, "[shot] %s frame %d game field %ld\n", path, frame, field);
         EM_ASM({ if (Module.webShot) Module.webShot(UTF8ToString($0), $1, $2); }, path, frame, (int)field);
+        /* RUSH_SHOT_FRAME=1: the frame's packed draw list as well, <name>.rdlf (offline renders: tools/render/rhle_render, hle_gl_render) */
+        const char *withFrame = getenv("RUSH_SHOT_FRAME");
+        char framePath[600];
+        size_t n = strlen(path);
+        if (withFrame && !strcmp(withFrame, "1") && n > 4 && n < sizeof framePath && !strcmp(path + n - 4, ".png")) {
+            snprintf(framePath, sizeof framePath, "%.*s.rdlf", (int)(n - 4), path);
+            if (game_write_frame(framePath) == 0) EM_ASM({ if (Module.webShot) Module.webShot(UTF8ToString($0), $1, $2); }, framePath, frame, (int)field);
+        }
     } else {
         fprintf(stderr, "[shot] FAILED %s\n", path);
     }

@@ -589,6 +589,7 @@ long game_field(void)
 int game_wants_quit(void) { return G.quit; }
 
 void game_car_bodies(int out[2]) { hle_car_bodies(G.hle, out); }
+int game_write_frame(const char *path) { return hle_write_shown_frame(G.hle, path); }
 
 void game_set_high_quality(int on)
 {
