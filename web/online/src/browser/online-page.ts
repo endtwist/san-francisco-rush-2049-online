@@ -42,12 +42,13 @@ import { RecordsHost } from '../records-host.js';
 import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port.js';
 import { BoardRuns, type BoardRunLog } from './records-run.js';
 import type { SoloApp, SoloModule } from './solo-session.js';
+import { WorkerMatch } from './worker-match.js';
 
 export { startRollbackTest } from './rollback-test-page.js';
 export { startLeaderboardPage } from './leaderboard-page.js';
 
 /** The app module as the page sees it (web/build.sh app exports). */
-type AppModule = ScreensModuleExports &
+export type AppModule = ScreensModuleExports &
   RecordsModuleExports &
   OnlineMatchModule & {
     canvas: HTMLCanvasElement;
@@ -77,7 +78,7 @@ type AppModule = ScreensModuleExports &
 
 /** The car bodies a match's views drew (window.rushOnline.carBodies): web_car_bodies (the game's side) and web_render_car_bodies (the
  * renderer's, summed over the frames drawn). */
-interface CarBodyCounts {
+export interface CarBodyCounts {
   frames: number; framesMissing: number; missingCars: number; ghosting: number; racing: number; ghostModels: number;
   graceFrames: number; graceShown: number; shownRuns: number; shortRuns: number; farCars: number;
   /** the ghosting cars' frames and those shown, by the time into the grace period: before 2 s, 2-4 s, 4-8 s, 8 s on */
@@ -86,7 +87,7 @@ interface CarBodyCounts {
 }
 
 /** web/shell/shell.js window.RushApp */
-interface RushApp {
+export interface RushApp {
   settings: Record<string, string>;
   status(text: string): void;
   sizeCanvas(canvas: HTMLCanvasElement): void;
@@ -110,10 +111,16 @@ interface RushApp {
   frameGovernor?(workMs: number, intervalMs: number): void;
   /** A slow device found before the match instance is made: high quality off from it on, the sound cubic. */
   governorSlowDevice?(m: AppModule | null, why: string): void;
+  /** The sound fed from a worker's mixer: `ready` gets a port of its own to the AudioWorklet once the sound runs. */
+  audioWorkerFeed(ready: (port: MessagePort, rate: number, sinc: boolean) => void): void;
+  /** Whether the sound's resampler is the windowed sinc (else the cubic). */
+  audioSinc(): boolean;
+  /** The page's compiled rush2049.wasm (a worker's instance is made from it). */
+  compiledModule(): Promise<WebAssembly.Module>;
 }
 
 /** What tests read (window.rushOnline). */
-interface PageState {
+export interface PageState {
   phase: 'loading' | 'screens' | 'starting' | 'racing' | 'finishing' | 'results-sent' | 'board-run' | 'error';
   error: string | null;
   name: string;
@@ -153,7 +160,7 @@ interface PageState {
   cutNetwork(): void;
 }
 
-interface MatchLog {
+export interface MatchLog {
   matchId: string;
   raceNo: number;
   seat: number;
@@ -358,7 +365,16 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   const savePak = app.pakSaver(screens);
   const hostStatics = await loadHostStatics(settings.RUSH_ROLLBACK_EXCLUDE_HOST !== '0');
 
-  let match: MatchInstance | null = null;
+  let match: MatchInstance | WorkerMatch | null = null;
+  // an online race simulates in a Worker and draws here (worker-match.ts), unless ?RUSH_SIM_WORKER=0, the desync digests or the sound's
+  // capture ask for the match simulated on the page (MatchInstance)
+  const simInWorker = settings.RUSH_SIM_WORKER !== '0' && settings.RUSH_DEBUG_DIGEST_TICK === undefined && settings.RUSH_AUDIO_CAPTURE !== '1' &&
+    typeof Worker !== 'undefined';
+  const workerContext = () => ({
+    app, settings, page, host, client, pad, screensCanvas, hostStatics, carBodyCounts, carProbeEvery, carProbeSamples, shotCars,
+    slowDeviceBenchMs: Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS), cpuBenchMs, fail, backToScreens,
+    requestCapture: (m: AppModule, carState?: () => unknown) => requestCapture(m, carState),
+  });
   let screensFrames = 0;
 
   /** The next capture asked for is taken of the frame the module draws next (web_capture_next; it lands in window.rushShots). */
@@ -425,7 +441,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       const request = host.matchRequest;
       if (request && !match && preparedFor !== request.matchId && host.state.match.valid) {
         preparedFor = request.matchId;
-        match = new MatchInstance(encodeMatch(host.state.match), request);
+        match = simInWorker ? new WorkerMatch(workerContext(), encodeMatch(host.state.match), request)
+                            : new MatchInstance(encodeMatch(host.state.match), request);
       }
       if (match?.onScreen) return;
     } catch (e) {

@@ -152,6 +152,27 @@ void gcb_set_view_detail(int on);
 typedef struct { int32_t venue; float speed; int32_t boost_pad; } GcbViewLook;
 void gcb_hle_set_view_margin(float margin);
 void gcb_view_look(GcbViewLook *out);
+/* NEW (web): a frame built in one instance of the module and drawn in another (the simulation in a worker, the drawing on the page).
+ * The simulating instance takes each built frame (gcb_hle_take_built_views), its blend copy as bytes (gcb_hle_blend_pack: the bytes
+ * needed, written when cap is enough) and what the renderer reads of the game with it (GcbViewState: the game state, the field, the
+ * look); the drawing instance makes the blend copy again (gcb_hle_blend_unpack), sets the view state (gcb_view_state_set: from then
+ * on gcb_game_state, gcb_view_look, gcb_track_path and gcb_boot_info's field and state answer from it, this instance runs no game)
+ * and hands the frame to its renderer as if built there (gcb_hle_put_built: blob and blend copy become the bridge's). The build
+ * settings the drawing instance's renderer chose (its window's aspect, the look's margin, the view detail) go the other way
+ * (gcb_view_build_settings, gcb_view_build_settings_set); the paint table, which the renderer reads for the car models, once. */
+typedef struct { uint32_t game_state; int32_t field; GcbViewLook look; } GcbViewState;
+typedef struct { float aspect, margin; int32_t scenery_force_all; float lod_distance_scale, draw_distance_scale; } GcbBuildSettings;
+#define GCB_VIEW_TRACK_PATHS 5
+#define GCB_VIEW_TRACK_PATH_MAX 4096
+size_t gcb_hle_blend_pack(void *blend, uint8_t *out, size_t cap);
+void  *gcb_hle_blend_unpack(const uint8_t *in, size_t len);
+void   gcb_hle_put_built(uint8_t *blob, size_t len, void *blend, uint32_t task, int draws, const GcbFrameViews *views, long tick);
+void   gcb_view_state_set(const GcbViewState *state);
+void   gcb_view_track_path_set(int path, const float *xz, int count);
+void   gcb_view_build_settings(GcbBuildSettings *out);
+void   gcb_view_build_settings_set(const GcbBuildSettings *settings);
+void   gcb_paint_colors(uint32_t out[32]);
+void   gcb_paint_colors_set(const uint32_t colors[32]);
 /* NEW (online): the most a frame used of its display-list areas (native/gfx3d.h GfxFramePeaks: 3D commands, the scene walk's matrices, the poly
  * list's vertices, 2D commands) over the frames submitted since the last reset; reset != 0 starts over after the read. A frame that ran out of an
  * area counts in dropped_frames. Tools (tools/rollback/dl_peak.c) size the frame blocks from it. */

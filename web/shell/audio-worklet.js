@@ -47,7 +47,12 @@ class RushMixerOutput extends AudioWorkletProcessor {
     this.fadeFromLeft = 0;
     this.fadeFromRight = 0;
     this.stats = { queuedMax: 0, trims: 0, trimmedFrames: 0, underruns: 0, overflowFrames: 0 };
-    this.port.onmessage = (e) => this.push(e.data);
+    // the samples come from the page (after its frames), or from a worker that runs the mixer itself (the online match's simulation):
+    // that one hands over a port of its own ({ feed }), whose messages are samples too
+    this.port.onmessage = (e) => {
+      if (e.data && e.data.feed) e.data.feed.onmessage = (m) => this.push(m.data);
+      else this.push(e.data);
+    };
   }
 
   queued() { return (this.write - this.read + this.capacity) % this.capacity; }

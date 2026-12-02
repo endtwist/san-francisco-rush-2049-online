@@ -424,6 +424,16 @@ void game_latch(void)
     if (h) hle_latch(h);
 }
 
+/* the newest built frame becomes the renderer's (the pair the next draw interpolates moves on), without a draw: a view fed with
+ * several frames between two draws (the web build's match simulated in a worker) keeps them all as pairs */
+void game_take_frame(void)
+{
+    HleView *h = hle_view();
+    if (!h) return;
+    hle_latch(h);
+    hle_update(h, G.frameNo);
+}
+
 /* Review runs of the car models (the Mac app's Game.swift devPaintCycle / devCamera). They write game state: RUSH_SHOT runs only,
  * never play (online matches start their instances with no settings in the environment).
  *   RUSH_DEV_PAINT_CYCLE=<first field>:<fields per paint>  from that field of the race, car 0 takes N64 paint colour 0, 1, ... 31

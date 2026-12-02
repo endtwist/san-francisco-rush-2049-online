@@ -79,6 +79,68 @@ void rdl_blend_free(RdlBlendFrame *b)
 
 uint32_t rdl_blend_nverts(const RdlBlendFrame *b) { return b ? b->nverts : 0; }
 
+/* ---- the blend copy as bytes (a frame built in one module instance, drawn in another: the web build's simulation worker) ----
+ * header (5 u32: nverts, nxf, fb_w | fb_h << 16, dl_start, has_model), then verts, vmodel, vxf (when has_model), xf. The match and
+ * snap arrays are not carried: the receiver matches the frame against its own previous one. Same build on both sides: the records
+ * are copied as they are laid out. */
+enum { BLEND_HEADER_WORDS = 5 };
+
+size_t rdl_blend_pack(const RdlBlendFrame *b, uint8_t *out, size_t cap)
+{
+    if (!b) return 0;
+    int has_model = 0;   /* a frame whose every vertex is screen space (vxf -1) carries no model positions */
+    for (uint32_t i = 0; i < b->nverts && !has_model; i++) has_model = b->vxf[i] != -1;
+    size_t need = BLEND_HEADER_WORDS * 4 + (size_t)b->nverts * sizeof *b->verts + (size_t)b->nxf * sizeof *b->xf;
+    if (has_model) need += (size_t)b->nverts * (sizeof *b->vmodel + sizeof *b->vxf);
+    if (!out || cap < need) return need;
+    uint32_t h[BLEND_HEADER_WORDS] = { b->nverts, b->nxf, (uint32_t)b->fb_w | (uint32_t)b->fb_h << 16, b->dl_start, (uint32_t)has_model };
+    uint8_t *o = out;
+    memcpy(o, h, sizeof h); o += sizeof h;
+    memcpy(o, b->verts, (size_t)b->nverts * sizeof *b->verts); o += (size_t)b->nverts * sizeof *b->verts;
+    if (has_model) {
+        memcpy(o, b->vmodel, (size_t)b->nverts * sizeof *b->vmodel); o += (size_t)b->nverts * sizeof *b->vmodel;
+        memcpy(o, b->vxf, (size_t)b->nverts * sizeof *b->vxf); o += (size_t)b->nverts * sizeof *b->vxf;
+    }
+    memcpy(o, b->xf, (size_t)b->nxf * sizeof *b->xf);
+    return need;
+}
+
+RdlBlendFrame *rdl_blend_unpack(const uint8_t *in, size_t len)
+{
+    uint32_t h[BLEND_HEADER_WORDS];
+    if (!in || len < sizeof h) return NULL;
+    memcpy(h, in, sizeof h);
+    uint32_t nverts = h[0], nxf = h[1];
+    int has_model = h[4] != 0;
+    size_t need = sizeof h + (size_t)nverts * sizeof(RdlVertex) + (size_t)nxf * sizeof(RdlXform);
+    if (has_model) need += (size_t)nverts * (sizeof(float[3]) + sizeof(int32_t));
+    if (len < need) return NULL;
+    RdlBlendFrame *b = calloc(1, sizeof *b);
+    if (!b) return NULL;
+    b->nverts = nverts; b->nxf = nxf;
+    b->fb_w = (uint16_t)(h[2] & 0xFFFF); b->fb_h = (uint16_t)(h[2] >> 16);
+    b->dl_start = h[3];
+    size_t nv = nverts ? nverts : 1, nx = nxf ? nxf : 1;
+    b->verts = malloc(nv * sizeof *b->verts);
+    b->vmodel = malloc(nv * sizeof *b->vmodel);
+    b->vxf = malloc(nv * sizeof *b->vxf);
+    b->xf = malloc(nx * sizeof *b->xf);
+    b->match = malloc(nx * sizeof *b->match);
+    b->snap = calloc(nx, 1);
+    if (!b->verts || !b->vmodel || !b->vxf || !b->xf || !b->match || !b->snap) { rdl_blend_free(b); return NULL; }
+    const uint8_t *p = in + sizeof h;
+    memcpy(b->verts, p, (size_t)nverts * sizeof *b->verts); p += (size_t)nverts * sizeof *b->verts;
+    if (has_model) {
+        memcpy(b->vmodel, p, (size_t)nverts * sizeof *b->vmodel); p += (size_t)nverts * sizeof *b->vmodel;
+        memcpy(b->vxf, p, (size_t)nverts * sizeof *b->vxf); p += (size_t)nverts * sizeof *b->vxf;
+    } else {
+        for (uint32_t i = 0; i < nverts; i++) b->vxf[i] = -1;
+    }
+    memcpy(b->xf, p, (size_t)nxf * sizeof *b->xf);
+    for (uint32_t i = 0; i < nx; i++) b->match[i] = -1;
+    return b;
+}
+
 int32_t rdl_blend_matched(const RdlBlendFrame *b, uint32_t i, int *snap)
 {
     if (!b || i >= b->nxf) return -1;

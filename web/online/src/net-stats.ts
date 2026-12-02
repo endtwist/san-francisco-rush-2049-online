@@ -85,6 +85,18 @@ export interface ShownCar {
   cls: CarClass;
 }
 
+/** One step of the simulation. */
+export interface SimStepSample {
+  /** The step's own work (ms), when it is not part of a display frame's. */
+  stepMs?: number;
+  ticks: number;
+  resimTicks: number;
+  resimMs: number;
+  rollbackDepth: number | null;
+  stalled: boolean;
+  behindTicks: number;
+}
+
 export interface FrameSample {
   /** Wall time since the previous display frame, and the frame's own work (the step and the draw). */
   intervalMs: number;
@@ -122,6 +134,9 @@ export interface AudioSample {
 export class NetStats {
   readonly frameInterval = new Bins(MS_EDGES);
   readonly frameWork = new Bins(MS_EDGES);
+  /** The simulation's steps' own work, when they run apart from the display frames (a worker). */
+  readonly stepWork = new Bins(MS_EDGES);
+  steps = 0;
   readonly resimMs = new Bins(MS_EDGES);
   readonly rollbackDepth = new Bins(DEPTH_EDGES);
   readonly ticksPerFrame = new Bins([1, 2, 3, 4, 6, 8, 12, 16, 24]);
@@ -161,10 +176,23 @@ export class NetStats {
   /** Per car: the last two on-screen positions and their times. */
   private carTrail: { x: number; y: number; z: number; t: number }[][] = [];
 
+  /** A display frame that also stepped the simulation (the match simulated on the page): both halves. */
   frame(f: FrameSample): void {
+    this.displayFrame(f.intervalMs, f.stepMs + f.drawMs);
+    this.simStep(f);
+  }
+
+  /** A display frame: its interval and the page's work in it. */
+  displayFrame(intervalMs: number, workMs: number): void {
     this.frames++;
-    if (this.frames > 1) this.frameInterval.add(f.intervalMs);
-    this.frameWork.add(f.stepMs + f.drawMs);
+    if (this.frames > 1) this.frameInterval.add(intervalMs);
+    this.frameWork.add(workMs);
+  }
+
+  /** A step of the simulation (on the page: one per display frame; in a worker: one per its own loop, about one per tick). */
+  simStep(f: SimStepSample): void {
+    this.steps++;
+    if (f.stepMs !== undefined) this.stepWork.add(f.stepMs);
     this.ticksPerFrame.add(f.ticks);
     if (f.resimTicks > 0) this.resimMs.add(f.resimMs);
     if (f.rollbackDepth !== null) {
@@ -271,6 +299,8 @@ export class NetStats {
       frames: this.frames,
       frameIntervalMs: this.frameInterval.toJSON(),
       frameWorkMs: this.frameWork.toJSON(),
+      steps: this.steps,
+      stepWorkMs: this.stepWork.toJSON(),
       ticksPerFrame: this.ticksPerFrame.toJSON(),
       rollbacks: this.rollbacks,
       rollbackDepth: this.rollbackDepth.toJSON(),

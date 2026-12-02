@@ -11,6 +11,7 @@ int  game_init(void);
  * gcb_match_begin), so no boot, no pads; game_latch takes the frame the game started last, game_render draws it */
 int  game_init_view(void);
 void game_latch(void);
+void game_take_frame(void);   /* the newest built frame installed without a draw (game.c) */
 /* one display frame: held[] / pressed[] are SDL scancode states (pressed =
  * key-down edges since the last call). */
 void game_update(const Uint8 *held, const Uint8 *pressed);

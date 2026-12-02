@@ -1,0 +1,134 @@
+/**
+ * The messages between the online page and its simulation worker (sim-worker.ts, worker-match.ts): an online race whose simulation,
+ * rollbacks and re-simulations run in a Worker, so the page draws at the display's rate from the newest frame the worker built.
+ *
+ * Message passing only (no SharedArrayBuffer): a SharedArrayBuffer needs the page cross-origin isolated (COOP/COEP), which every
+ * resource and API the page reaches from another origin would then have to allow; the frames are bytes the worker hands over
+ * (transferred, not copied), the datagrams and pads are small.
+ */
+import type { MatchRequest } from '../lobby-client.js';
+import type { OnlineResults } from '../online-types.js';
+import type { DesyncRecord } from '../net-match.js';
+
+/** What the OnlineMatchRun of the worker is made with (the page's settings, read on the page). */
+export interface SimRunSettings {
+  snapshotEvery: number | 'frontier';
+  maxTicksPerStep: number;
+  maxTicksWithFrame: number;
+  answerAtOnce: boolean;
+  timeSync: boolean;
+  adaptiveInputDelay: boolean;
+  rollbackWindow: number;
+  hostTimeoutMs: number;
+  gatherTimeoutMs: number;
+  startGraceMs: number;
+  autopilot: boolean;
+  testDesyncTick: number | null;
+  /** RUSH_CAR_PROBE: every frame carries every car's body state (tests). */
+  carProbe: boolean;
+  /** Tests: the worker's own work is stretched to this many times its length (a CPU throttle's emulation: DevTools throttles pages,
+   *  not workers). 1: none. */
+  slowdown: number;
+  viewWarmup: boolean;
+}
+
+export type ToSim =
+  | {
+      type: 'init';
+      /** The page's compiled rush2049.wasm, the page's base URL (rush2049.js and its data bundles are fetched from it). */
+      wasm: WebAssembly.Module;
+      base: string;
+      env: Record<string, string>;
+      hostStatics: [number, number][];
+      onlineMatch: Uint8Array;
+      request: MatchRequest;
+      seat: number;
+      serverOffsetMs: number;
+      settings: SimRunSettings;
+    }
+  /** The canonical start. */
+  | { type: 'begin' }
+  /** The renderer's warm-up frames (after the canonical start, once the drawing instance's build settings are in). */
+  | { type: 'warm-up' }
+  /** The session's clock starts (the lobby's startAt reached on the page). */
+  | { type: 'start'; now: number }
+  /** The local pad (packed), read on the page once per display frame. */
+  | { type: 'pad'; input: number }
+  | { type: 'datagram'; from: number; bytes: Uint8Array; at: number }
+  /** The lobby's host term (its answer or signal), and a host check's confirmation. */
+  | { type: 'lobby-host'; hostSeat: number; term: number; resumeAt: number; now: number }
+  | { type: 'confirm-host'; hostSeat: number; term: number; resumeAt: number; now: number }
+  /** The drawing instance's build settings (web_view_build_settings, 5 words). */
+  | { type: 'build-settings'; words: Uint32Array }
+  /** The sound: the AudioWorklet's port and its rate (the worker's mixer feeds the worklet itself); the resampler. */
+  | { type: 'audio'; port: MessagePort; rate: number; sinc: boolean }
+  | { type: 'audio-interp'; sinc: boolean }
+  | { type: 'cut-network' }
+  | { type: 'stop' };
+
+/** The clock the page draws by: the session's tick at `at` (performance.timeOrigin + performance.now(), ms) and its rate. */
+export interface SimClock {
+  tickAt: number;
+  at: number;
+  ticksPerMs: number;
+}
+
+/** One worker step, for the page's net stats (net-stats.ts SimStepSample) and its state. */
+export interface StepSample {
+  stepMs: number;
+  ticks: number;
+  resimTicks: number;
+  resimMs: number;
+  rollbackDepth: number | null;
+  stalled: boolean;
+  behindTicks: number;
+}
+
+/** What the page follows of the session after each step (the "connection lost" notice, the race's end). */
+export interface SimState {
+  simulatedTick: number;
+  canonicalTick: number;
+  role: string;
+  epoch: number;
+  hostSeat: number;
+  finished: boolean;
+  overTick: number | null;
+  results: OnlineResults | null;
+  clockOffsetMs: number;
+  inputDelay: number;
+  rttMs: number;
+}
+
+export type FromSim =
+  | { type: 'ready'; heapBytes: number }
+  | { type: 'begun'; beginMs: number }
+  | { type: 'warmed'; ticks: number; textures: number; ms: number }
+  | { type: 'started' }
+  /** A datagram to send (the page owns the WebRTC star). */
+  | { type: 'send'; to: number; bytes: Uint8Array }
+  /** A built frame: web_sim_take_frame's message (the drawing instance takes it as it is), with the car bodies' counters. */
+  | { type: 'frame'; bytes: ArrayBuffer; warm: boolean; bodyCounts: Int32Array; carBodies: number[][] | null }
+  /** After every step: the clock, the session's state, the step's sample and the measurement hooks' events since the last. */
+  | {
+      type: 'step';
+      clock: SimClock;
+      state: SimState;
+      sample: StepSample;
+      inputs: [number, number, number][];
+      canons: [number, number][];
+      notices: string[];
+    }
+  /** The race's log fields the worker keeps (MatchLog's: hashes, rollbacks, ticks, stats, costs, desyncs...), every so often. */
+  | { type: 'log'; log: Record<string, unknown> }
+  | { type: 'desync'; record: DesyncRecord; phase: 'found' | 'recovered' }
+  /** The venue's tables for the drawing instance, before the venue's first frame. */
+  | { type: 'venue'; tables: VenueTables }
+  | { type: 'rumble'; on: number }
+  | { type: 'error'; message: string };
+
+/** The track paths and the paint table go with the first frame of a venue (bytes the drawing instance takes once). */
+export interface VenueTables {
+  venue: number;
+  trackPaths: ArrayBuffer;
+  paintColors: Uint32Array;
+}

@@ -331,8 +331,11 @@
   /** The sound's resampler of an instance: the windowed sinc, or the cubic once the governor stepped high quality off (?RUSH_AUDIO_SINC=1
    *  keeps the sinc). */
   function applyAudioInterp(module) {
-    const cubic = governor.level >= GOVERNOR_HQ_OFF && settings.RUSH_AUTO_QUALITY !== '0' && settings.RUSH_AUDIO_SINC !== '1';
-    if (module && module._web_set_audio_interp) module._web_set_audio_interp(cubic ? 0 : 1);
+    if (module && module._web_set_audio_interp) module._web_set_audio_interp(audioSinc() ? 1 : 0);
+  }
+  /** Whether the sound's resampler is the windowed sinc (else the cubic, once the governor stepped high quality off). */
+  function audioSinc() {
+    return !(governor.level >= GOVERNOR_HQ_OFF && settings.RUSH_AUTO_QUALITY !== '0' && settings.RUSH_AUDIO_SINC !== '1');
   }
   const liveInstances = new Set();
   function highQualityChoice() {
@@ -417,7 +420,7 @@
   // is not refused but left pending. So the context is made (and its worklet loaded) whenever the page first asks, and every key,
   // pointer or gamepad press until it runs calls resume() inside that gesture (audioUnlock). Until it runs, the mixer ring is drained
   // and its samples dropped: the worklet's queue then starts empty, with no backlog of stale sound behind it.
-  const audio = { ctx: null, node: null, module: null, capture: settings.RUSH_AUDIO_CAPTURE === '1' };
+  const audio = { ctx: null, node: null, module: null, workerFeed: null, capture: settings.RUSH_AUDIO_CAPTURE === '1' };
   const AUDIO_PULL_FRAMES = 2048;   // web_main.c WEB_AUDIO_FRAMES
   window.rushAudio = { frames: 0, hash: 2166136261 };
   // the worklet's reports (every 250 ms): queue now and its peak since the last report (ms), trims, underruns, the context's latencies;
@@ -454,6 +457,7 @@
       };
       audio.node = node;
       if (audio.module) audioAttach(audio.module);
+      if (audio.workerFeed) giveWorkerFeed();
     }).catch((e) => console.warn('[audio] unavailable: ' + e));
   }
   function audioResume() {
@@ -471,6 +475,23 @@
     if (audio.capture) { module._web_audio_start(48000); module.rushAudioStarted = true; }
     else if (audio.node) { module._web_audio_start(audio.ctx.sampleRate); module.rushAudioStarted = true; }
     if (module.rushAudioStarted) applyAudioInterp(module);   // the start sets the mixer up with the sinc
+  }
+  /**
+   * An instance in a Worker (the online match's simulation, web/online sim-worker.ts) runs the mixer there and feeds the worklet itself:
+   * `ready(port, rate, sinc)` gets a port of its own to the worklet once the sound runs (now, or after the gesture that starts it); the
+   * page pumps no instance meanwhile.
+   */
+  function audioWorkerFeed(ready) {
+    audio.module = null;
+    audio.workerFeed = ready;
+    if (audio.node) giveWorkerFeed();
+  }
+  function giveWorkerFeed() {
+    const ready = audio.workerFeed;
+    audio.workerFeed = null;
+    const channel = new MessageChannel();
+    audio.node.port.postMessage({ feed: channel.port2 }, [channel.port2]);
+    ready(channel.port1, audio.ctx.sampleRate, audioSinc());
   }
   function audioPump(module) {
     if (module !== audio.module || !module.rushAudioStarted) return;
@@ -660,6 +681,7 @@
   }
 
   window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump, frameGovernor, governorSlowDevice,
+                     audioWorkerFeed, audioSinc, compiledModule: () => compiledWasm,
                      audioContextStart, audioRunning, pakSaver, audio, userStarted };
 
   site.deviceCheck().then(() => {

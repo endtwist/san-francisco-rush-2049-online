@@ -530,11 +530,21 @@ int gcb_boot_wait_field(long field, int ms)
     pthread_mutex_unlock(&g_bm);
     return ok;
 }
+/* A view without a machine of its own (the web build's drawing instance, gcb_view_state_set): what the renderer reads of the game comes
+ * with each frame from the instance that simulates it. Host state; never set where a game runs. */
+static struct {
+    int on;
+    GcbViewState state;
+    float path_xz[GCB_VIEW_TRACK_PATHS][2 * GCB_VIEW_TRACK_PATH_MAX];
+    int path_count[GCB_VIEW_TRACK_PATHS];
+} g_remote_view;
+
 void gcb_boot_info(GcbBootInfo *o)
 {
     memset(o, 0, sizeof *o);
     o->running = g_boot && g_boot_alive;
     o->field = g_boot_field_now;
+    if (g_remote_view.on) { o->field = g_remote_view.state.field; o->state = g_remote_view.state.game_state; return; }
     o->granted = g_boot_granted;
     o->frames = app_game_frames();   /* game_loop passes */
     o->state = app_game_state();
@@ -855,6 +865,15 @@ int gcb_hle_take_built_views(uint8_t **out, size_t *len, void **blend, uint32_t 
     pthread_mutex_unlock(&g_bm);
     return draws;
 }
+void gcb_hle_put_built(uint8_t *blob, size_t len, void *blend, uint32_t task, int draws, const GcbFrameViews *views, long tick)
+{
+    pthread_mutex_lock(&g_bm);
+    if (g_built.blob) { free(g_built.blob); if (g_built.blend) rdl_blend_free((RdlBlendFrame *)g_built.blend); }
+    g_built.blob = blob; g_built.len = len; g_built.blend = blend; g_built.task = task; g_built.draws = draws;
+    if (views) g_built.views = *views; else memset(&g_built.views, 0, sizeof g_built.views);
+    g_built.tick = tick;
+    pthread_mutex_unlock(&g_bm);
+}
 /* the frame of `task` built now from the live state: the build pass reads its pages as it goes (no recording pass, no frozen store) */
 static void hle_boot_build(uint32_t task)
 {
@@ -1003,6 +1022,8 @@ static void blend_stats_out(const RdlBlendStats *s, GcbBlendStats *o)
 }
 void gcb_hle_blend_free(void *b) { rdl_blend_free((RdlBlendFrame *)b); }
 uint32_t gcb_hle_blend_nverts(void *b) { return rdl_blend_nverts((const RdlBlendFrame *)b); }
+size_t gcb_hle_blend_pack(void *b, uint8_t *out, size_t cap) { return rdl_blend_pack((const RdlBlendFrame *)b, out, cap); }
+void *gcb_hle_blend_unpack(const uint8_t *in, size_t len) { return rdl_blend_unpack(in, len); }
 static void gcb_hle_blend_match_unscoped(void *prev, void *cur, GcbBlendStats *st)
 {
     RdlBlendStats s;
@@ -1043,6 +1064,25 @@ int gcb_hle_blend_verts(void *prev, void *cur, float t, uint8_t *out, size_t cap
  * reproduces the ROM; wider widens the RSP x clip for the next build. */
 void gcb_dev_paint(int car, int first, int second, int third) { app_car_paint_set(car, first, second, third); }
 
+void gcb_paint_colors(uint32_t out[32]) { memcpy(out, paint_colors_rgba5551, 32 * sizeof(uint32_t)); }
+void gcb_paint_colors_set(const uint32_t colors[32]) { memcpy(paint_colors_rgba5551, colors, 32 * sizeof(uint32_t)); }
+
+void gcb_view_build_settings(GcbBuildSettings *out)
+{
+    const RdlHostView *v = rdl_host_view();
+    const ViewDetail *d = view_detail();
+    out->aspect = v->aspect; out->margin = v->margin; out->scenery_force_all = v->scenery_force_all;
+    out->lod_distance_scale = d->lod_distance_scale; out->draw_distance_scale = d->draw_distance_scale;
+}
+
+void gcb_view_build_settings_set(const GcbBuildSettings *s)
+{
+    RdlHostView v = *rdl_host_view();
+    v.aspect = s->aspect; v.margin = s->margin; v.scenery_force_all = s->scenery_force_all;
+    rdl_set_host_view(&v);
+    view_detail_set(s->lod_distance_scale, s->draw_distance_scale);
+}
+
 int gcb_paint_index(uint16_t color)
 {
     for (int k = 0; k < 32; k++)
@@ -1071,8 +1111,24 @@ void gcb_hle_set_view_margin(float margin)
     rdl_set_host_view(&v);
 }
 
+void gcb_view_state_set(const GcbViewState *s)
+{
+    g_remote_view.on = 1;
+    g_remote_view.state = *s;
+}
+
+void gcb_view_track_path_set(int path, const float *xz, int count)
+{
+    if (path < 0 || path >= GCB_VIEW_TRACK_PATHS) return;
+    if (count < 0) count = 0;
+    if (count > GCB_VIEW_TRACK_PATH_MAX) count = GCB_VIEW_TRACK_PATH_MAX;
+    memcpy(g_remote_view.path_xz[path], xz, (size_t)count * 2 * sizeof(float));
+    g_remote_view.path_count[path] = count;
+}
+
 void gcb_view_look(GcbViewLook *out)
 {
+    if (g_remote_view.on) { *out = g_remote_view.state.look; return; }
     memset(out, 0, sizeof *out);
     out->venue = app_track_index();
     int car = app_player_car();
@@ -1188,8 +1244,15 @@ void  gcb_checkpoint(int i, float p[3]) { app_checkpoint(i, p); }
 
 int gcb_car_body(int slot) { return app_car_body(slot); }
 int gcb_track_id(void) { return app_track_id(); }
-int gcb_track_path(int path, float *xz, int max) { return app_track_path(path, xz, max); }
-uint32_t gcb_game_state(void) { return app_game_state(); }
+int gcb_track_path(int path, float *xz, int max)
+{
+    if (!g_remote_view.on) return app_track_path(path, xz, max);
+    if (path < 0 || path >= GCB_VIEW_TRACK_PATHS) return 0;
+    int n = g_remote_view.path_count[path] < max ? g_remote_view.path_count[path] : max;
+    memcpy(xz, g_remote_view.path_xz[path], (size_t)n * 2 * sizeof(float));
+    return n;
+}
+uint32_t gcb_game_state(void) { return g_remote_view.on ? g_remote_view.state.game_state : app_game_state(); }
 uint32_t gcb_race_panel(void) { return app_race_panel(); }
 
 /* the x / z of road point i (ft) as the autopilot reads them */

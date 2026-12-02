@@ -1,0 +1,691 @@
+/**
+ * An online race simulated in a Worker (sim-worker.ts) and drawn on the page: the page's half.
+ *
+ * The page keeps what needs the page: the WebRTC star (and the test link conditioner), the lobby (host terms, the race's results and
+ * net stats), the "connection lost" notice, the pad, and the drawing instance (RUSH_MATCH_INSTANCE=view: the app on the match canvas,
+ * no game of its own). Each display frame it hands the drawing instance the frames the worker built since the last one
+ * (web_view_put_frame, web_view_take_frame: the newest two make the pair the draw interpolates) and draws at the session's clock, which
+ * the worker's last step gave. A long re-simulation or a frame's build in the worker never holds a display frame; the page's frames
+ * stay at the display's rate whatever the simulation costs, as long as the worker keeps up with the clock.
+ *
+ * The match simulated on the page (online-page.ts MatchInstance) stays for ?RUSH_SIM_WORKER=0, the desync digests
+ * (RUSH_DEBUG_DIGEST_TICK) and the sound's capture (RUSH_AUDIO_CAPTURE=1).
+ */
+import type { MatchRequest, LobbyClient } from '../lobby-client.js';
+import type { LobbyScreensHost } from '../screens-host.js';
+import { SignalChannel } from '../signalling.js';
+import { StarTransport, type SeatPlayer } from '../star-transport.js';
+import { iceServers } from '../turn.js';
+import { LinkConditioner } from '../link-conditioner.js';
+import type { DatagramSender } from '../net-match.js';
+import { PageNetStats } from './net-stats-page.js';
+import { ConnectionLostNotice, NOTICE_AFTER_MS } from './connection-lost.js';
+import type { LocalPad } from './local-pad.js';
+import type { AppModule, CarBodyCounts, MatchLog, PageState, RushApp } from './online-page.js';
+import type { FromSim, SimClock, SimRunSettings, SimState, ToSim, VenueTables } from './sim-messages.js';
+
+/** The drawing instance's exports beyond the match instance's (web/src/web_frame_transfer.c, web_main.c). */
+interface ViewModule extends AppModule {
+  _web_view_put_frame(msgPtr: number, len: number): number;
+  _web_view_take_frame(): void;
+  _web_frame_header_words(): number;
+  _web_view_build_settings(outPtr: number): void;
+  _web_view_set_track_paths(inPtr: number): void;
+  _web_view_set_paint_colors(inPtr: number): void;
+}
+
+/** Where things are in a frame message's header (web_frame_transfer.c W_*). */
+const HEADER = { tick: 5, carCount: 25, cars: 26, carState: 90 } as const;
+const LINGER_MS = 3000;
+const FRAMES_KEPT = 8;
+const GRACE_BANDS = 4;
+/** The longest the page waits for the worker's last log after asking it to stop. */
+const STOP_WAIT_MS = 500;
+const nowPrecise = () => performance.timeOrigin + performance.now();
+
+/** What the page hands the worker match (online-page.ts startOnlinePage's state). */
+export interface WorkerMatchContext {
+  app: RushApp;
+  settings: Record<string, string>;
+  page: PageState;
+  host: LobbyScreensHost;
+  client: LobbyClient;
+  pad: LocalPad;
+  screensCanvas: HTMLCanvasElement;
+  hostStatics: [number, number][];
+  carBodyCounts: CarBodyCounts[];
+  carProbeEvery: number;
+  carProbeSamples: unknown[];
+  shotCars: Record<string, unknown>;
+  slowDeviceBenchMs: number;
+  cpuBenchMs(): number;
+  requestCapture(m: AppModule, carState?: () => unknown): void;
+  fail(e: unknown): void;
+  backToScreens(): void;
+}
+
+/** A frame the worker built, as the page keeps it until it is drawn. */
+interface PendingFrame {
+  bytes: ArrayBuffer;
+  tick: number;
+  cars: Float32Array;
+  carState: Int32Array;
+  bodyCounts: Int32Array;
+  carBodies: number[][] | null;
+}
+
+export class WorkerMatch {
+  module: ViewModule | null = null;
+  onScreen = false;
+  private worker: Worker | null = null;
+  private readonly canvas: HTMLCanvasElement;
+  private transport: StarTransport | null = null;
+  private sender: DatagramSender | null = null;
+  private readonly log: MatchLog;
+  private clock: SimClock | null = null;
+  private state: SimState | null = null;
+  private pending: PendingFrame[] = [];
+  /** The cars of the last frames handed to the drawing instance, by tick (the net stats' shown cars). */
+  private readonly framedCars = new Map<number, Float32Array>();
+  private shownCarState: Int32Array | null = null;
+  private bodyCountsNow: Int32Array | null = null;
+  private bodyCounts: CarBodyCounts | null = null;
+  private carBodiesNow: number[][] | null = null;
+  private buildSettings = new Uint32Array(5);
+  private netStats: PageNetStats | null = null;
+  private netStatsSent = false;
+  private notice: ConnectionLostNotice | null = null;
+  private frames = 0;
+  private finishedAt = 0;
+  private lastFrameAt = 0;
+  private canonicalSeen = -1;
+  private canonicalChangedAt = 0;
+  private lastDatagramAt = 0;
+  private hostCutOff = false;
+  private lobbyProbe = { at: 0, pending: false };
+  private lobbyAsk: Promise<void> | null = null;
+  private networkCut = false;
+  private closed = false;
+  private audioSinc: boolean | null = null;
+  private readonly waiters = new Map<string, (m: FromSim) => void>();
+  private stopped: (() => void) | null = null;
+  private workerStopped = false;
+  private readonly frameWork = new Uint32Array(401);
+  private readonly timing = { drawMs: 0, drawMsMax: 0, putMs: 0, framesPut: 0, framesDropped: 0 };
+
+  constructor(
+    private readonly ctx: WorkerMatchContext,
+    private readonly onlineMatch: Uint8Array,
+    private readonly request: MatchRequest,
+  ) {
+    ctx.page.phase = 'starting';
+    const seat = ctx.host.state.match.your_seat;
+    this.log = {
+      matchId: request.matchId, raceNo: request.raceNo, seat, hostSeat: request.hostSeat, hashes: {}, rollbacks: 0, maxRollbackDepth: 0,
+      rollbackDepths: {}, ticks: -1, ticksSimulated: 0, overTick: null, results: null, notices: [], linkStates: {}, frames: 0,
+      pixelHashes: {}, term: 0, hostChanges: [], events: [], canonicalGaps: [], beginMs: 0, lateMs: 0, stats: {}, desyncs: [],
+      corrupted: null, connectionLost: { timesShown: 0, shownMs: 0, shown: false, left: false }, prewarmMs: 0, cpuBenchMs: 0,
+    };
+    ctx.page.matches.push(this.log);
+    const screens = ctx.screensCanvas;
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = screens.width;
+    this.canvas.height = screens.height;
+    this.canvas.className = screens.className;
+    this.canvas.tabIndex = 0;
+    ctx.app.sizeCanvas(this.canvas);
+    this.canvas.style.display = 'none';
+    screens.after(this.canvas);
+    this.start().catch((e) => {
+      ctx.fail(e);
+      void this.close();
+    });
+  }
+
+  cutNetwork() {
+    this.networkCut = true;
+    this.post({ type: 'cut-network' });
+    console.log('[online] test: the network is cut');
+  }
+
+  private post(m: ToSim, transfer: Transferable[] = []) {
+    this.worker?.postMessage(m, transfer);
+  }
+
+  /** The next message of this type from the worker. */
+  private next<T extends FromSim['type']>(type: T): Promise<Extract<FromSim, { type: T }>> {
+    return new Promise((resolve) => this.waiters.set(type, resolve as (m: FromSim) => void));
+  }
+
+  private runSettings(): SimRunSettings {
+    const s = this.ctx.settings;
+    return {
+      snapshotEvery: s.RUSH_SNAPSHOT_EVERY ? Number(s.RUSH_SNAPSHOT_EVERY) : 'frontier',
+      maxTicksPerStep: Number(s.RUSH_MAX_TICKS_PER_FRAME || 8),
+      maxTicksWithFrame: Number(s.RUSH_MAX_TICKS_WITH_FRAME || 4),
+      answerAtOnce: s.RUSH_NET_ANSWER_AT_ONCE !== '0',
+      timeSync: s.RUSH_TIME_SYNC !== '0',
+      adaptiveInputDelay: s.RUSH_ADAPTIVE_DELAY !== '0',
+      rollbackWindow: Number(s.RUSH_ROLLBACK_WINDOW || 8),
+      hostTimeoutMs: Number(s.RUSH_HOST_TIMEOUT_MS || 1200),
+      gatherTimeoutMs: Number(s.RUSH_GATHER_TIMEOUT_MS || 1500),
+      startGraceMs: Number(s.RUSH_START_GRACE_MS || 6000),
+      autopilot: s.RUSH_ONLINE_AUTOPILOT === '1',
+      testDesyncTick: s.RUSH_TEST_DESYNC_TICK ? Number(s.RUSH_TEST_DESYNC_TICK) : null,
+      carProbe: this.ctx.carProbeEvery > 0,
+      slowdown: Number(s.RUSH_SIM_SLOWDOWN || 1),
+      viewWarmup: s.RUSH_VIEW_WARMUP !== '0',
+    };
+  }
+
+  private async start() {
+    const { app, settings, host, client } = this.ctx;
+    const request = this.request;
+    const seat = this.log.seat;
+    console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat} (simulated in a worker)`);
+    const benchMs = this.ctx.cpuBenchMs();
+    this.log.cpuBenchMs = benchMs;
+    console.log(`[online] CPU bench ${benchMs.toFixed(1)} ms`);
+    if (benchMs > this.ctx.slowDeviceBenchMs) app.governorSlowDevice?.(null, `CPU bench ${benchMs.toFixed(1)} ms`);
+    const ghosting: Record<string, string> = settings.RUSH_GHOSTING ? { RUSH_GHOSTING: settings.RUSH_GHOSTING } : {};
+    // the worker's instance and the drawing instance load side by side
+    this.worker = new Worker('sim-worker.js');
+    this.worker.onmessage = (e: MessageEvent<FromSim>) => this.onMessage(e.data);
+    this.worker.onerror = (e) => this.ctx.fail(new Error(`simulation worker: ${e.message}`));
+    const wasm = await app.compiledModule();
+    const ready = this.next('ready');
+    this.post({
+      type: 'init', wasm, base: new URL('.', location.href).href, env: { RUSH_MATCH_INSTANCE: 'sim', ...ghosting },
+      hostStatics: this.ctx.hostStatics, onlineMatch: this.onlineMatch, request, seat, serverOffsetMs: host.localMinusServerMs,
+      settings: this.runSettings(),
+    });
+    const m = (await app.createInstance({
+      canvas: this.canvas, env: { RUSH_MATCH_INSTANCE: 'view', ...ghosting }, label: 'match', pak: false, inheritSettings: false,
+    })) as ViewModule;
+    this.module = m;
+    await ready;
+    // the transport first: its signalling runs while the worker's canonical start runs
+    const players: SeatPlayer[] = request.seats
+      .filter((s) => (s.kind === 'human' || s.kind === 'parked') && s.playerId)
+      .map((s) => ({ seat: s.seat, playerId: s.playerId! }));
+    const ice = settings.RUSH_ICE === 'none' ? [] : (await iceServers(client)).iceServers;
+    let conditioner: LinkConditioner | null = null;
+    const deliver = (from: number, bytes: Uint8Array) => {
+      const copy = bytes.slice();
+      this.post({ type: 'datagram', from, bytes: copy, at: Date.now() }, [copy.buffer]);
+    };
+    const transport = new StarTransport({
+      signal: new SignalChannel(client, request.roomId, { waitMs: 2000 }),
+      selfSeat: seat,
+      hostSeat: request.hostSeat,
+      players,
+      iceServers: ice,
+      matchId: request.matchId,
+      onHostTerm: (t) => this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'lobby signal'),
+      onMessage: (from, bytes) => {
+        if (this.networkCut) return;
+        this.lastDatagramAt = Date.now();
+        if (conditioner) conditioner.deliver(from, bytes);
+        else deliver(from, bytes);
+      },
+      onLinkState: (s, state, reason) => {
+        this.log.linkStates[String(s)] = state;
+        const errors = this.transport?.errors.length ? ` (transport errors: ${this.transport.errors.join('; ')})` : '';
+        console.log(`[online] link to seat ${s}: ${state}${reason ? ` - ${reason}` : ''}${errors}`);
+      },
+    });
+    this.transport = transport;
+    this.sender = transport;
+    const delayMs = Number(settings.RUSH_NET_DELAY_MS || 0);
+    const jitterMs = Number(settings.RUSH_NET_JITTER_MS || 0);
+    const loss = Number(settings.RUSH_NET_LOSS || 0);
+    if (delayMs > 0 || jitterMs > 0 || loss > 0) {
+      conditioner = new LinkConditioner({ delayMs, jitterMs, loss, seed: 2049 + seat }, transport, deliver);
+      this.sender = conditioner;
+      console.log(`[online] link conditioned: ${delayMs} ms + jitter ${jitterMs} ms, loss ${loss}`);
+    }
+    await transport.start();
+    const begun = this.next('begun');
+    this.post({ type: 'begin' });
+    this.log.beginMs = (await begun).beginMs;
+    console.log(`[online] canonical start in ${this.log.beginMs} ms`);
+    // the renderer is made only now (its look, its view detail), and the worker builds with its settings from the warm-up on, as the
+    // match simulated on the page does (its renderer is made by the warm-up's first draw)
+    m._web_match_frame(0);
+    this.sendBuildSettings();
+    if (settings.RUSH_VIEW_WARMUP !== '0') {
+      const warmed = this.next('warmed');
+      this.post({ type: 'warm-up' });
+      const w = await warmed;
+      this.log.prewarmMs = w.ms;
+      console.log(`[online] renderer warmed up before tick 0 in ${w.ms} ms (${w.ticks} ticks, ${w.textures} textures)`);
+    }
+    const linkDeadline = Date.now() + 15000;
+    while (Date.now() < linkDeadline && !transport.remoteSeats().every((s) => transport.linkState(s) === 'open'))
+      await new Promise((r) => setTimeout(r, 50));
+    const startLocal = request.startAt + host.localMinusServerMs;
+    while (Date.now() < startLocal) await new Promise((r) => setTimeout(r, 10));
+    this.log.lateMs = Date.now() - startLocal;
+    this.onScreen = true;
+    this.ctx.screensCanvas.style.display = 'none';
+    this.canvas.style.display = '';
+    const started = this.next('started');
+    this.post({ type: 'start', now: Date.now() });
+    await started;
+    const shown = {
+      frameClock: (): [number, number, number] | null => {
+        if (!m._web_view_frame_clock) return null;
+        const p = m._web_malloc(32);
+        m._web_view_frame_clock(p);
+        const c = new Float64Array(m.HEAPU8.buffer, p, 4);
+        const out: [number, number, number] = [c[0], c[1], c[2]];
+        m._web_free(p);
+        return out;
+      },
+      carsAt: (tick: number) => this.framedCars.get(tick) ?? null,
+      localCar: () => (this.shownCarState ? this.shownCarState[0] : -1),
+    };
+    this.netStats = new PageNetStats(shown, transport, () => ({ role: this.state?.role ?? 'peer', hostSeat: this.state?.hostSeat ?? -1 }),
+      settings.RUSH_NETSTATS === '1');
+    this.canonicalChangedAt = Date.now();
+    this.lastDatagramAt = Date.now();
+    this.notice = new ConnectionLostNotice(document.body, () => void this.leave());
+    app.audioAttach(null);
+    app.audioWorkerFeed((port, rate, sinc) => {
+      this.audioSinc = sinc;
+      this.post({ type: 'audio', port, rate, sinc }, [port]);
+    });
+    this.ctx.page.phase = 'racing';
+    console.log(`[online] racing (${this.log.lateMs} ms after tick 0)`);
+    requestAnimationFrame(() => this.frame());
+  }
+
+  private onMessage(msg: FromSim) {
+    const waiter = this.waiters.get(msg.type);
+    if (waiter) {
+      this.waiters.delete(msg.type);
+      waiter(msg);
+    }
+    switch (msg.type) {
+      case 'send':
+        if (!this.networkCut) this.sender?.send(msg.to, msg.bytes);
+        break;
+      case 'frame':
+        this.takeFrame(msg.bytes, msg.bodyCounts, msg.carBodies, msg.warm);
+        break;
+      case 'step':
+        this.onStep(msg);
+        break;
+      case 'venue':
+        this.setVenue(msg.tables);
+        break;
+      case 'log': {
+        const page = new Set(['notices', 'linkStates', 'frames', 'pixelHashes', 'hostChanges', 'connectionLost', 'netStats', 'lateMs',
+                              'beginMs', 'prewarmMs', 'cpuBenchMs', 'matchId', 'raceNo', 'seat']);
+        for (const [k, v] of Object.entries(msg.log)) if (!page.has(k)) (this.log as unknown as Record<string, unknown>)[k] = v;
+        this.log.stats = { ...this.log.stats, ...this.timing, ...this.frameWorkPercentiles() };
+        if (this.stopped) this.stopped();
+        break;
+      }
+      case 'desync': {
+        const d = msg.record;
+        if (msg.phase === 'found')
+          console.error(`[online] DESYNC at tick ${d.tick}: own hash ${d.ownHash}, majority ${d.majorityHash}; re-sync from ` +
+            (d.how === 'agreed' ? `agreed tick ${d.from}` : 'the start') + ` (was at tick ${d.simulatedBefore})`);
+        else
+          console.error(`[online] DESYNC at tick ${d.tick} re-synced in ${d.recoveryMs} ms (${d.ticksResimulated} ticks): hash now ` +
+            `${d.resimulatedHash} (${d.recovered ? 'the majority' : d.recovered === null ? 'unknown' : 'STILL DIFFERS'}); first difference: ` +
+            (d.differences?.length ? d.differences.slice(0, 4).join('; ') : 'none found'));
+        break;
+      }
+      case 'rumble':
+        break;
+      case 'error':
+        this.ctx.fail(new Error(`simulation worker: ${msg.message}`));
+        void this.close();
+        break;
+    }
+  }
+
+  private onStep(msg: Extract<FromSim, { type: 'step' }>) {
+    this.clock = msg.clock;
+    this.state = msg.state;
+    const stats = this.netStats?.stats;
+    if (stats) {
+      stats.simStep(msg.sample);
+      for (const [seat, tick, lead] of msg.inputs) stats.inputArrived(seat, tick, lead);
+      for (const [tick, lag] of msg.canons) stats.canonArrived(tick, lag);
+      stats.clock(msg.state.clockOffsetMs);
+      stats.setInputDelay(msg.state.inputDelay);
+    }
+    for (const text of msg.notices) {
+      this.log.notices.push(text);
+      const n = JSON.parse(text) as { type: string; seat: number; epoch: number; humans: number[]; next: number; tick: number };
+      if (n.type === 'desync') console.error('[online] DESYNC ' + text);
+      if (n.type === 'host-silent') this.reportHostSilent(n.seat, n.epoch, n.humans, n.next);
+      if (n.type === 'host-check') this.checkHostTerm();
+      if (n.type === 'host-change') console.log(`[online] host: seat ${n.seat}, term ${n.epoch}, from tick ${n.tick}`);
+    }
+  }
+
+  /** A frame from the worker: kept for the next display frame (the newest two), or drawn now while warming up before tick 0. */
+  private takeFrame(bytes: ArrayBuffer, bodyCounts: Int32Array, carBodies: number[][] | null, warm: boolean) {
+    const header = new Int32Array(bytes, 0, HEADER.carState + 9);
+    const ncars = header[HEADER.carCount];
+    const frame: PendingFrame = {
+      bytes, tick: header[HEADER.tick], cars: new Float32Array(bytes.slice(HEADER.cars * 4, (HEADER.cars + 4 * ncars) * 4)),
+      carState: header.slice(HEADER.carState, HEADER.carState + 9), bodyCounts, carBodies,
+    };
+    this.pending.push(frame);
+    if (this.pending.length > 2) {
+      this.pending.shift();
+      this.timing.framesDropped++;
+    }
+    if (warm && this.module) {
+      this.putPending();
+      this.module._web_match_frame(0);
+      this.sendBuildSettings();
+    }
+  }
+
+  /** The frames that came since the last display frame become the drawing instance's, in order. */
+  private putPending() {
+    const m = this.module!;
+    const t0 = performance.now();
+    for (const f of this.pending) {
+      const p = m._web_malloc(f.bytes.byteLength);
+      m.HEAPU8.set(new Uint8Array(f.bytes), p);
+      m._web_view_put_frame(p, f.bytes.byteLength);
+      m._web_free(p);
+      m._web_view_take_frame();
+      this.framedCars.set(f.tick, f.cars);
+      if (this.framedCars.size > FRAMES_KEPT) this.framedCars.delete(this.framedCars.keys().next().value as number);
+      this.shownCarState = f.carState;
+      this.bodyCountsNow = f.bodyCounts;
+      this.carBodiesNow = f.carBodies;
+      this.timing.framesPut++;
+    }
+    this.pending = [];
+    this.timing.putMs += performance.now() - t0;
+  }
+
+  private setVenue(tables: VenueTables) {
+    const m = this.module;
+    if (!m) return;
+    const p = m._web_malloc(tables.trackPaths.byteLength);
+    m.HEAPU8.set(new Uint8Array(tables.trackPaths), p);
+    m._web_view_set_track_paths(p);
+    m._web_free(p);
+    const c = m._web_malloc(32 * 4);
+    new Uint32Array(m.HEAPU8.buffer, c, 32).set(tables.paintColors);
+    m._web_view_set_paint_colors(c);
+    m._web_free(c);
+  }
+
+  /** The drawing instance's build settings to the worker, when they changed (its window, the look, high quality). */
+  private sendBuildSettings() {
+    const m = this.module;
+    if (!m) return;
+    const p = m._web_malloc(20);
+    m._web_view_build_settings(p);
+    const now = new Uint32Array(m.HEAPU8.buffer, p, 5).slice();
+    m._web_free(p);
+    if (now.every((w, i) => w === this.buildSettings[i])) return;
+    this.buildSettings = now;
+    this.post({ type: 'build-settings', words: now });
+  }
+
+  private carState() {
+    const v = this.shownCarState;
+    if (!v) return null;
+    return { tick: this.state?.simulatedTick ?? -1, car: v[0], crash: v[1], wreck: v[2], respawnEvent: v[3], respawn: v[4], camera: v[5],
+             placeLocked: v[6], place: v[7], speed: v[8] };
+  }
+
+  private frame() {
+    const m = this.module;
+    if (!m || this.closed) return;
+    const { app, settings } = this.ctx;
+    try {
+      const now = Date.now();
+      const f0 = performance.now();
+      this.post({ type: 'pad', input: this.ctx.pad.read() });
+      this.updateNotice(now);
+      this.ctx.requestCapture(m, () => this.carState());
+      if (this.pending.length) this.putPending();
+      const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
+      const d0 = performance.now();
+      // the draw clock: the session's tick now, from the worker's last step (?RUSH_VIEW_INTERP=0: drawn as built)
+      const c = this.clock;
+      const present = c && settings.RUSH_VIEW_INTERP !== '0' ? c.tickAt + (nowPrecise() - c.at) * c.ticksPerMs : -1;
+      m._web_match_set_present_tick?.(present);
+      const pixels = m._web_match_frame(wantHash);
+      const drawMs = performance.now() - d0;
+      this.timing.drawMs += drawMs;
+      this.timing.drawMsMax = Math.max(this.timing.drawMsMax, drawMs);
+      if (wantHash && this.state) this.log.pixelHashes[String(this.state.simulatedTick)] = pixels >>> 0;
+      this.countCarBodies();
+      this.sendBuildSettings();
+      this.frames++;
+      this.log.frames = this.frames;
+      const sinc = app.audioSinc();
+      if (this.audioSinc !== null && sinc !== this.audioSinc) {
+        this.audioSinc = sinc;
+        this.post({ type: 'audio-interp', sinc });
+      }
+      const frameAt = performance.now();
+      const workMs = frameAt - f0;
+      this.frameWork[Math.min(400, Math.floor(workMs * 4))]++;
+      app.frameGovernor?.(workMs, this.lastFrameAt ? frameAt - this.lastFrameAt : 0);
+      this.lastFrameAt = frameAt;
+      this.netStats?.afterDisplayFrame(frameAt, workMs);
+      if (this.netStats && (this.frames % 30 === 0 || this.state?.finished))
+        this.log.netStats = { ...this.netStats.stats.summary(), framesPut: this.timing.framesPut, framesDropped: this.timing.framesDropped };
+      if (this.frames % 30 === 0 && this.state)
+        app.status(`online: tick ${this.state.simulatedTick} rollbacks ${this.log.rollbacks}`);
+      const st = this.state;
+      if (st?.finished && !this.finishedAt) {
+        this.finishedAt = now;
+        this.log.overTick = st.overTick;
+        this.log.results = st.results;
+        this.ctx.page.phase = 'finishing';
+        console.log(`[online] race over at tick ${st.overTick}: ${JSON.stringify(st.results)}`);
+      }
+      if (this.finishedAt && now - this.finishedAt >= LINGER_MS) {
+        void this.finish();
+        return;
+      }
+    } catch (e) {
+      this.ctx.fail(e);
+      void this.close();
+      return;
+    }
+    requestAnimationFrame(() => this.frame());
+  }
+
+  /** The car bodies (online-page.ts countCarBodies): the game's counters from the worker, the renderer's from the drawing instance. */
+  private countCarBodies() {
+    const m = this.module!;
+    const v = this.bodyCountsNow;
+    if (!v) return;
+    if (this.ctx.carProbeEvery > 0 && this.carBodiesNow && this.frames % this.ctx.carProbeEvery === 0)
+      this.ctx.carProbeSamples.push({ tick: this.state?.simulatedTick ?? -1, cars: this.carBodiesNow });
+    const now: CarBodyCounts = {
+      frames: v[0], framesMissing: v[1], missingCars: v[2] >>> 0, ghosting: v[3] >>> 0, racing: v[4], ghostModels: v[5],
+      graceFrames: v[6], graceShown: v[7], shownRuns: v[8], shortRuns: v[9], farCars: v[10] >>> 0,
+      graceBands: Array.from({ length: GRACE_BANDS }, (_, b) => ({ frames: v[11 + 2 * b], shown: v[12 + 2 * b] })),
+      renderedBodies: 0, renderedBodiesMissing: 0, renderFramesMissing: 0,
+    };
+    let renderedBodies = 0, missing = 0;
+    if (m._web_render_car_bodies) {
+      const p = m._web_malloc(8);
+      m._web_render_car_bodies(p);
+      const rv = new Int32Array(m.HEAPU8.buffer, p, 2);
+      renderedBodies = rv[0];
+      missing = rv[0] - rv[1];
+      m._web_free(p);
+    }
+    const before = this.bodyCounts;
+    now.renderedBodies = (before?.renderedBodies ?? 0) + renderedBodies;
+    now.renderedBodiesMissing = (before?.renderedBodiesMissing ?? 0) + missing;
+    now.renderFramesMissing = (before?.renderFramesMissing ?? 0) + (missing > 0 ? 1 : 0);
+    if (missing > 0 && !(before && before.renderFramesMissing > 0))
+      console.error(`[online] car body not drawn by the renderer: ${missing} of ${renderedBodies} at tick ${this.state?.simulatedTick}`);
+    if (!this.bodyCounts) this.ctx.carBodyCounts.push((this.bodyCounts = now));
+    else if (now.framesMissing > this.bodyCounts.framesMissing)
+      console.error(`[online] car body missing: cars 0x${now.missingCars.toString(16)} at tick ${this.state?.simulatedTick}`);
+    Object.assign(this.bodyCounts, now);
+  }
+
+  private frameWorkPercentiles() {
+    const total = this.frameWork.reduce((a, b) => a + b, 0);
+    const at = (q: number) => {
+      let seen = 0;
+      for (let i = 0; i < this.frameWork.length; i++) {
+        seen += this.frameWork[i];
+        if (seen > q * total) return (i + 1) / 4;
+      }
+      return 0;
+    };
+    return { frameWorkP50: at(0.5), frameWorkP95: at(0.95), frameWorkP99: at(0.99) };
+  }
+
+  /** The "connection lost" notice (online-page.ts MatchInstance.updateNotice), from the worker's last state. */
+  private updateNotice(now: number) {
+    const st = this.state;
+    if (!st) return;
+    if (st.canonicalTick !== this.canonicalSeen) {
+      this.canonicalSeen = st.canonicalTick;
+      this.canonicalChangedAt = now;
+    }
+    const peerSilentMs = now - this.lastDatagramAt;
+    const hostAlone = st.role === 'host' && this.transport!.remoteSeats().length > 0 && peerSilentMs >= NOTICE_AFTER_MS;
+    if (hostAlone) this.probeLobby(now);
+    else this.hostCutOff = false;
+    const notice = this.notice;
+    if (!notice) return;
+    const waitingMs = this.finishedAt ? 0 : this.hostCutOff ? peerSilentMs : now - this.canonicalChangedAt;
+    notice.update(now, waitingMs);
+    this.log.connectionLost = { ...this.log.connectionLost, timesShown: notice.timesShown, shownMs: notice.shownMs, shown: notice.shown };
+  }
+
+  private probeLobby(now: number) {
+    const probe = this.lobbyProbe;
+    if (probe.pending || now - probe.at < 2000) return;
+    probe.pending = true;
+    probe.at = now;
+    this.ctx.client
+      .getMatch(this.request.roomId)
+      .then((r) => {
+        this.hostCutOff = false;
+        const t = r.hostTerm;
+        if (t && t.matchId === this.request.matchId && this.state && t.term > this.state.epoch) this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'lobby check');
+      })
+      .catch(() => {
+        if (!this.hostCutOff) console.log('[online] no peer heard and the lobby unreachable: this page is cut off');
+        this.hostCutOff = true;
+      })
+      .finally(() => (probe.pending = false));
+  }
+
+  private async leave() {
+    this.log.connectionLost = { ...this.log.connectionLost, left: true, shown: false };
+    await this.close();
+    await this.ctx.host.matchLeft().catch((e: Error) => console.warn(`[online] leaving the race: ${e.message}`));
+    this.ctx.backToScreens();
+  }
+
+  private reportHostSilent(hostSeat: number, term: number, humans: number[], next: number) {
+    if (this.lobbyAsk) return;
+    console.log(`[online] host seat ${hostSeat} silent (term ${term}): reporting it`);
+    this.lobbyAsk = this.ctx.client
+      .reportHostLost(this.request.roomId, { matchId: this.request.matchId, term, hostSeat, humans, next })
+      .then((t) => this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'report answer'))
+      .catch((e: Error) => console.warn(`[online] host-lost report: ${e.message}`))
+      .finally(() => (this.lobbyAsk = null));
+  }
+
+  private checkHostTerm() {
+    console.log('[online] this host was frozen: asking the lobby for the host term');
+    this.ctx.client
+      .getMatch(this.request.roomId)
+      .then((r) => {
+        const t = r.hostTerm;
+        if (!t || t.matchId !== this.request.matchId || this.closed) return;
+        this.transport?.setHost(t.hostSeat);
+        this.post({ type: 'confirm-host', hostSeat: t.hostSeat, term: t.term, resumeAt: t.resumeAt, now: Date.now() });
+        this.noteHost(t.hostSeat, t.term, 'host check');
+      })
+      .catch((e: Error) => console.warn(`[online] host check: ${e.message}`));
+  }
+
+  private hostTerm(hostSeat: number, term: number, resumeAt: number, how: string) {
+    if (this.closed) return;
+    this.transport?.setHost(hostSeat);
+    this.post({ type: 'lobby-host', hostSeat, term, resumeAt, now: Date.now() });
+    this.noteHost(hostSeat, term, how);
+  }
+
+  private noteHost(hostSeat: number, term: number, how: string) {
+    const last = this.log.hostChanges[this.log.hostChanges.length - 1];
+    if (term === 0 || (last && last.term >= term)) return;
+    this.log.hostChanges.push({ atTick: this.state?.simulatedTick ?? -1, atMs: Date.now(), term, hostSeat, how });
+    console.log(`[online] host term ${term}: seat ${hostSeat} (${how})`);
+  }
+
+  private async finish() {
+    await this.stopWorker();
+    this.sendNetStats();
+    const results = this.log.results ?? this.state?.results;
+    if (!results) throw new Error('the race is over without results');
+    await this.ctx.host.matchFinished(results);
+    this.ctx.page.phase = 'results-sent';
+    await this.close();
+    this.ctx.backToScreens();
+  }
+
+  private sendNetStats() {
+    const stats = this.netStats;
+    if (!stats || this.netStatsSent || this.ctx.settings.RUSH_NETSTATS_SEND === '0') return;
+    this.netStatsSent = true;
+    this.log.netStats = { ...stats.stats.summary(), framesPut: this.timing.framesPut, framesDropped: this.timing.framesDropped };
+    const summary = { ...stats.stats.summary(), ua: navigator.userAgent.slice(0, 160) };
+    this.ctx.client.netStats(this.log.matchId, this.log.seat, summary).catch((e) => console.warn(`[online] net stats not sent: ${e}`));
+  }
+
+  /** The worker stops its loop and sends its last log (at most STOP_WAIT_MS). */
+  private async stopWorker() {
+    if (!this.worker || this.workerStopped) return;
+    this.workerStopped = true;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, STOP_WAIT_MS);
+      this.stopped = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      this.post({ type: 'stop' });
+    });
+    this.stopped = null;
+  }
+
+  private async close() {
+    if (this.closed) return;
+    this.closed = true;
+    await this.stopWorker();
+    this.sendNetStats();
+    this.netStats?.dispose();
+    this.netStats = null;
+    this.notice?.remove();
+    this.notice = null;
+    try {
+      await this.transport?.close();
+    } catch {
+      /* the links are gone */
+    }
+    this.worker?.terminate();
+    this.worker = null;
+    if (this.module) this.ctx.app.destroyInstance(this.module);
+    this.canvas.remove();
+    this.module = null;
+  }
+}

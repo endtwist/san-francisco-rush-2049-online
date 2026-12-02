@@ -75,7 +75,8 @@ const randomNames = args['random-names'] === '1';
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 // --park 0,1: those pages do not drive (no autopilot, no input): their cars stay on the grid, as a player who stops
 const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number);
-// --throttle I:R[,I:R]: page I's CPU runs R times slower (DevTools Emulation.setCPUThrottlingRate; Chromium only), a weaker laptop
+// --throttle I:R[,I:R]: page I's CPU runs R times slower (DevTools Emulation.setCPUThrottlingRate; Chromium only), a weaker laptop; its
+// simulation worker gets RUSH_SIM_SLOWDOWN=R (the throttle does not reach workers)
 const throttles = new Map(String(args.throttle ?? '').split(',').filter(Boolean).map((t) => t.split(':').map(Number)));
 // Every page's net stats (web/online/src/net-stats.ts) and sound queue (shell.js window.rushAudioStats) are in the report (netStats).
 
@@ -205,6 +206,8 @@ for (let i = 0; i < N; i++) {
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
     ...(args['debug-stacks'] ? { RUSH_DEBUG_STACKS: '1' } : {}),   // --debug-stacks 1: the compare keeps the fiber stacks' live frames
     ...(i === desyncPage ? { RUSH_TEST_DESYNC_TICK: String(desyncAt) } : {}),
+    // a throttled page's simulation worker is slowed as much (DevTools' CPU throttle slows the page's thread, not its workers)
+    ...(throttles.has(i) ? { RUSH_SIM_SLOWDOWN: String(throttles.get(i)) } : {}),
     // --settings K=V,K=V: more page settings for every page (RUSH_MAX_TICKS_PER_FRAME=6, ...)
     ...Object.fromEntries((args.settings || '').split(',').filter(Boolean).map((kv) => kv.split('='))),
   });

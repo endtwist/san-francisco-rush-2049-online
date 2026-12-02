@@ -197,7 +197,11 @@ PY
   EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_set_high_quality,_web_render_car_bodies,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending"
   EXPORTS="$EXPORTS,_web_records_publish,_web_records_take_action,_web_records_record_size,_web_records_where"
   EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_online_create_track,_web_game_state,_web_instance_release,_web_capture_next,_web_match_set_present_tick,_web_view_frame_clock,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
-  # MODULARIZE: one page runs two instances of the app (the ONLINE screens, then the match: web/online/src/browser/online-page.ts),
+  # an online match split over a Worker that simulates and the page that draws (web/src/web_frame_transfer.c)
+  EXPORTS="$EXPORTS,_web_sim_take_frame,_web_view_put_frame,_web_view_take_frame,_web_frame_header_words,_web_view_build_settings,_web_sim_set_build_settings"
+  EXPORTS="$EXPORTS,_web_track_paths_max_bytes,_web_sim_track_paths,_web_view_set_track_paths,_web_sim_paint_colors,_web_view_set_paint_colors"
+  # MODULARIZE: one page runs several instances of the app (the ONLINE screens, then the match: web/online/src/browser/online-page.ts;
+  # an online match simulates in a Worker, so the module runs in a worker environment too: sim-worker.ts),
   # each with its own memory, canvas and file system; the resources bundle's loader runs inside each (--pre-js).
   # The objects of the game go first and the host's after them, so the host's statics lie in few runs of the data segments; the link
   # map lists them (web/tools/host_statics.py -> rush2049.host_statics.json), and a match snapshot leaves them out.
@@ -210,7 +214,7 @@ PY
   done
   # shellcheck disable=SC2086
   $CC -o "$OUT/rush2049.js" $SIM_OBJS "$GCLIB" $HOST_OBJS "$ZB/libz.a" ${LINK_COMMON/-sUSE_ZLIB=1/} -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -lidbfs.js -sFORCE_FILESYSTEM=1 \
-     -sENVIRONMENT=web -sMODULARIZE=1 -sEXPORT_NAME=createRush -sEXPORTED_FUNCTIONS="$EXPORTS" \
+     -sENVIRONMENT=web,worker -sMODULARIZE=1 -sEXPORT_NAME=createRush -sEXPORTED_FUNCTIONS="$EXPORTS" \
      -sEXPORTED_RUNTIME_METHODS=FS,ENV,IDBFS,UTF8ToString,HEAPF32,HEAPU8 \
      --pre-js "$OUT/rush2049.data.js" $PACK_PRE --js-library "$WEB/src/match_library.js" --post-js "$WEB/src/match_exports.js" \
      -Wl,-Map="$OUT/rush2049.map" 2>"$OUT/link_app.log" || { cat "$OUT/link_app.log"; exit 1; }
@@ -248,7 +252,10 @@ build_page() {
   fi
   "$ESBUILD" "$WEB/online/src/browser/online-page.ts" --bundle --format=esm --target=es2022 --sourcemap \
      --outfile="$OUT/online-page.js" --log-level=warning
-  echo "[web] page: build/online-page.js"
+  # the online race's simulation worker (sim-worker.ts): a classic worker, which loads rush2049.js with importScripts
+  "$ESBUILD" "$WEB/online/src/browser/sim-worker.ts" --bundle --format=iife --target=es2022 --sourcemap \
+     --outfile="$OUT/sim-worker.js" --log-level=warning
+  echo "[web] page: build/online-page.js, build/sim-worker.js"
 }
 
 build_match() {
