@@ -141,6 +141,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SC = { ONLINE: 0, CREATE: 1, BROWSE: 2, LOBBY: 3, RESULTS: 4 };
 const ONLINE_ROW = { BROWSE: 0, CREATE: 1, CODE: 2, QUICK: 3, NAME: 4 };
 const CREATE_ROW = { MODE: 3, TRACK: 4, LAPS: 5, MINUTES: 8, CREATE: 12 };
+// --race-seconds S: compare the hashes after S s of racing instead of awaiting the results (a battle's drone pilots never score)
+const raceSeconds = Number(args['race-seconds'] || 0);
 
 // each page's CPU profile for --profile-s seconds (default 8): the functions with the most self time, and the whole profile in
 // <out>/page<i><label>.cpuprofile (Chromium's DevTools format)
@@ -772,15 +774,22 @@ try {
       say(`renderer RSS MB: ${rss.join(' ')}`);
     } catch { /* no ps */ }
   }, 30000);
-  try {
-    await Promise.all(live.map((p) => waitFor(p, 'the results', (s) => s.phase === 'screens' && s.matches > 0, timeoutS * 1000)));
-  } finally {
+  if (raceSeconds > 0) {
+    // --race-seconds S: the hashes are compared after S s of racing, the race still on (a battle the drone pilots never win by points)
+    await sleep(raceSeconds * 1000);
     clearInterval(progress);
+    say(`${raceSeconds} s of racing: the hashes so far are compared (no results awaited)`);
+  } else {
+    try {
+      await Promise.all(live.map((p) => waitFor(p, 'the results', (s) => s.phase === 'screens' && s.matches > 0, timeoutS * 1000)));
+    } finally {
+      clearInterval(progress);
+    }
+    await Promise.all(live.map((p) => waitFor(p, 'ONLINE RESULTS', (s) => screenOf(s.where) === SC.RESULTS, 30000)));
+    await sleep(1500);
+    for (const p of live) await capture(p, 'results');
+    say('every page is on ONLINE RESULTS');
   }
-  await Promise.all(live.map((p) => waitFor(p, 'ONLINE RESULTS', (s) => screenOf(s.where) === SC.RESULTS, 30000)));
-  await sleep(1500);
-  for (const p of live) await capture(p, 'results');
-  say('every page is on ONLINE RESULTS');
 } catch (e) {
   report.failures.push(String(e.message || e));
   say('FAILED: ' + (e.message || e));
@@ -962,7 +971,7 @@ if (matches.length > 1 && compared === 0) report.failures.push('no hash tick was
 const resultKey = (r) => JSON.stringify(r && r.places ? r.places.slice(0, r.count) : null);
 const results = matches.map((m) => resultKey(m.results));
 if (new Set(results).size > 1) report.failures.push('the pages finished with different results');
-if (matches.some((m) => !m.results || !m.results.count)) report.failures.push('a page has no results');
+if (!raceSeconds && matches.some((m) => !m.results || !m.results.count)) report.failures.push('a page has no results');
 // ONLINE RESULTS' "YOU FINISHED" line: each page's own seat's place
 for (const l of logs) {
   const r = l.match && l.match.results;

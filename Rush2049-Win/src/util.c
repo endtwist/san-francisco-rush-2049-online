@@ -294,7 +294,9 @@ int png_write(const char *path, int w, int h, const unsigned char *rgba)
     for (int y = 0; y < h; y++) { raw[y * (stride + 1)] = 0; memcpy(raw + y * (stride + 1) + 1, rgba + y * stride, stride); }
     uLongf zn = compressBound((uLong)rawn);
     unsigned char *z = (unsigned char *)malloc(zn);
-    if (!z || compress2(z, &zn, raw, (uLong)rawn, 6) != Z_OK) { free(raw); free(z); return -1; }
+    /* the fastest deflate: a capture is written on the drawing thread (an online page's test capture held a 4x-throttled frame ~300 ms at
+     * level 6, and the datagrams the page relays with it); the files are larger, the pixels the same */
+    if (!z || compress2(z, &zn, raw, (uLong)rawn, Z_BEST_SPEED) != Z_OK) { free(raw); free(z); return -1; }
     free(raw);
     FILE *f = fopen(path, "wb");
     if (!f) { free(z); return -1; }

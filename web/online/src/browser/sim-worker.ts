@@ -13,6 +13,8 @@
  */
 import { OnlineMatchRun, type OnlineMatchModule, type StepCost } from '../online-match-run.js';
 import { autopilotPad } from './local-pad.js';
+import { LinkConditioner } from '../link-conditioner.js';
+import type { DatagramSender } from '../net-match.js';
 import type { FromSim, SimRunSettings, StepSample, ToSim } from './sim-messages.js';
 import { TICK_MS } from '../../../../online/lib/protocol/types.js';
 
@@ -145,14 +147,7 @@ class SimCore {
       request: msg.request,
       onlineMatch: msg.onlineMatch,
       seat: msg.seat,
-      transport: {
-        send: (to, bytes) => {
-          if (this.networkCut) return false;
-          const copy = bytes.slice();
-          post({ type: 'send', to, bytes: copy }, [copy.buffer]);
-          return true;
-        },
-      },
+      transport: { send: (to, bytes) => !this.networkCut && this.sender.send(to, bytes) },
       serverOffsetMs: msg.serverOffsetMs,
       localPad: (run) => this.notePad(s.autopilot ? autopilotPad(run.autopilotStick()) : this.pad),
       snapshotEvery: s.snapshotEvery,
@@ -170,7 +165,25 @@ class SimCore {
         startGraceMs: s.startGraceMs,
       },
     });
+    const raw: DatagramSender = { send: (to, bytes) => this.sendRaw(to, bytes) };
+    const deliver = (from: number, bytes: Uint8Array) => {
+      if (this.started) this.run.receive(from, bytes, Date.now());
+    };
+    if (s.conditions) {
+      const conditioner = new LinkConditioner(s.conditions, raw, deliver);
+      this.sender = conditioner;
+      this.deliver = (from, bytes) => conditioner.deliver(from, bytes);
+    } else {
+      this.sender = raw;
+      this.deliver = deliver;
+    }
     if (s.testDesyncTick !== null) this.run.corruptAfterTick = s.testDesyncTick;
+    // the sound goes out after every tick, not after the step: a step of several ticks (a catch-up, a re-simulation) on a slow machine
+    // otherwise held the sound back for its whole length and then sent it in one burst
+    this.run.onTick = () => {
+      this.slowSince();
+      this.pumpAudio();
+    };
     post({ type: 'ready', heapBytes: m.HEAPU8.buffer.byteLength });
   }
 
@@ -235,7 +248,9 @@ class SimCore {
     const now = Date.now();
     const stalls0 = session.stats.stalls;
     const s0 = performance.now();
-    const r = this.slowly(() => run.step(now));
+    this.slowMark = performance.now();
+    const r = run.step(now);
+    this.slowSince();
     const stepMs = performance.now() - s0;
     const stalled = session.stats.stalls !== stalls0;
     if (stalled && this.stallTicks.length < 200) this.stallTicks.push(run.timeline.simulatedTick);
@@ -274,6 +289,7 @@ class SimCore {
         clockOffsetMs: session.clockOffsetMs,
         inputDelay: session.cfg.inputDelay,
         rttMs: session.rttMs,
+        lastDatagramAt: this.lastDatagramAt,
       },
       sample,
       inputs: this.inputs,
@@ -392,9 +408,40 @@ class SimCore {
     this.m._free(p);
   }
 
+  /** The datagrams: on a channel this worker owns (transferred from the page), else relayed through the page, which owns the star. */
+  private readonly channels = new Map<number, RTCDataChannel>();
+  private sender: DatagramSender = { send: () => false };
+  private deliver: (from: number, bytes: Uint8Array) => void = () => undefined;
+  private lastDatagramAt = Date.now();
+
+  private sendRaw(to: number, bytes: Uint8Array): boolean {
+    const channel = this.channels.get(to);
+    if (channel && channel.readyState === 'open') {
+      channel.send(bytes as Uint8Array<ArrayBuffer>);
+      return true;
+    }
+    const copy = bytes.slice();
+    post({ type: 'send', to, bytes: copy }, [copy.buffer]);
+    return true;
+  }
+
   receive(from: number, bytes: Uint8Array) {
-    if (this.networkCut || !this.started) return;
-    this.run.receive(from, bytes, Date.now());
+    if (this.networkCut) return;
+    this.lastDatagramAt = Date.now();
+    this.deliver(from, bytes);
+  }
+
+  adoptChannel(seat: number, linkId: number, channel: RTCDataChannel) {
+    this.channels.get(seat)?.close();
+    this.channels.set(seat, channel);
+    channel.binaryType = 'arraybuffer';
+    channel.onmessage = (e) => this.receive(seat, new Uint8Array(e.data as ArrayBuffer));
+    channel.onopen = () => post({ type: 'link', seat, linkId, state: 'open' });
+    channel.onclose = () => {
+      if (this.channels.get(seat) === channel) this.channels.delete(seat);
+      post({ type: 'link', seat, linkId, state: 'closed' });
+    };
+    if (channel.readyState === 'open') post({ type: 'link', seat, linkId, state: 'open' });
   }
 
   lobbyHost(hostSeat: number, term: number, resumeAt: number, now: number) {
@@ -439,6 +486,21 @@ class SimCore {
       /* the throttle's share of the time */
     }
     return out;
+  }
+
+  /** Tests (RUSH_SIM_SLOWDOWN): the work since slowMark takes `slowdown` times as long, tick by tick within a step (slowly). */
+  private slowMark = 0;
+  private slowSince() {
+    const k = this.settings.slowdown;
+    const t = performance.now();
+    if (k > 1) {
+      const until = t + (t - this.slowMark) * (k - 1);
+      this.timing.slowdownMs += until - t;
+      while (performance.now() < until) {
+        /* the throttle's share of the time */
+      }
+    }
+    this.slowMark = performance.now();
   }
 
   private trackGaps(now: number) {
@@ -591,6 +653,9 @@ self.onmessage = (e: MessageEvent<ToSim>) => {
         break;
       case 'confirm-host':
         core.confirmHost(msg.hostSeat, msg.term, msg.resumeAt, msg.now);
+        break;
+      case 'channel':
+        core.adoptChannel(msg.seat, msg.linkId, msg.channel);
         break;
       case 'build-settings':
         core.setBuildSettings(msg.words);

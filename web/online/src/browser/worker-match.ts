@@ -16,7 +16,6 @@ import type { LobbyScreensHost } from '../screens-host.js';
 import { SignalChannel } from '../signalling.js';
 import { StarTransport, type SeatPlayer } from '../star-transport.js';
 import { iceServers } from '../turn.js';
-import { LinkConditioner } from '../link-conditioner.js';
 import type { DatagramSender } from '../net-match.js';
 import { PageNetStats } from './net-stats-page.js';
 import { ConnectionLostNotice, NOTICE_AFTER_MS } from './connection-lost.js';
@@ -41,6 +40,9 @@ const LINGER_MS = 3000;
 const WARM_UP_TICKS = 120;
 const WARM_UP_MARGIN_MS = 400;
 const FRAMES_KEPT = 8;
+/** The draw clock (WorkerMatch.presentTick): the share of its difference to the session's clock taken each frame, and the difference taken at once. */
+const PRESENT_SLEW = 0.1;
+const PRESENT_SNAP_TICKS = 6;
 const GRACE_BANDS = 4;
 /** The longest the page waits for the worker's last log after asking it to stop. */
 const STOP_WAIT_MS = 500;
@@ -182,6 +184,10 @@ export class WorkerMatch {
       carProbe: this.ctx.carProbeEvery > 0,
       slowdown: Number(s.RUSH_SIM_SLOWDOWN || 1),
       viewWarmup: s.RUSH_VIEW_WARMUP !== '0',
+      conditions: Number(s.RUSH_NET_DELAY_MS || 0) > 0 || Number(s.RUSH_NET_JITTER_MS || 0) > 0 || Number(s.RUSH_NET_LOSS || 0) > 0
+        ? { delayMs: Number(s.RUSH_NET_DELAY_MS || 0), jitterMs: Number(s.RUSH_NET_JITTER_MS || 0), loss: Number(s.RUSH_NET_LOSS || 0),
+            seed: 2049 + this.log.seat }
+        : null,
     };
   }
 
@@ -216,11 +222,10 @@ export class WorkerMatch {
       .filter((s) => (s.kind === 'human' || s.kind === 'parked') && s.playerId)
       .map((s) => ({ seat: s.seat, playerId: s.playerId! }));
     const ice = settings.RUSH_ICE === 'none' ? [] : (await iceServers(client)).iceServers;
-    let conditioner: LinkConditioner | null = null;
-    const deliver = (from: number, bytes: Uint8Array) => {
-      const copy = bytes.slice();
-      this.post({ type: 'datagram', from, bytes: copy, at: Date.now() }, [copy.buffer]);
-    };
+    // the datagrams go to the worker: the links' channels themselves where the browser can transfer them (Chromium), so a busy page
+    // thread holds none of them; else each one through this page (?RUSH_CHANNEL_IN_WORKER=0: always through the page). The test link
+    // conditioner runs in the worker, on both paths.
+    let transferChannels = settings.RUSH_CHANNEL_IN_WORKER !== '0';
     const transport = new StarTransport({
       signal: new SignalChannel(client, request.roomId, { waitMs: 2000 }),
       selfSeat: seat,
@@ -232,25 +237,29 @@ export class WorkerMatch {
       onMessage: (from, bytes) => {
         if (this.networkCut) return;
         this.lastDatagramAt = Date.now();
-        if (conditioner) conditioner.deliver(from, bytes);
-        else deliver(from, bytes);
+        const copy = bytes.slice();
+        this.post({ type: 'datagram', from, bytes: copy, at: Date.now() }, [copy.buffer]);
       },
       onLinkState: (s, state, reason) => {
         this.log.linkStates[String(s)] = state;
         const errors = this.transport?.errors.length ? ` (transport errors: ${this.transport.errors.join('; ')})` : '';
         console.log(`[online] link to seat ${s}: ${state}${reason ? ` - ${reason}` : ''}${errors}`);
       },
+      adoptChannel: (s, channel, linkId) => {
+        if (!transferChannels || !this.worker) return false;
+        try {
+          const message: ToSim = { type: 'channel', seat: s, linkId, channel: channel as unknown as RTCDataChannel };
+          this.worker.postMessage(message, [channel as unknown as Transferable]);
+          return true;
+        } catch (e) {
+          console.log(`[online] the links stay on the page (a data channel cannot move to the worker here: ${e})`);
+          transferChannels = false;
+          return false;
+        }
+      },
     });
     this.transport = transport;
-    this.sender = transport;
-    const delayMs = Number(settings.RUSH_NET_DELAY_MS || 0);
-    const jitterMs = Number(settings.RUSH_NET_JITTER_MS || 0);
-    const loss = Number(settings.RUSH_NET_LOSS || 0);
-    if (delayMs > 0 || jitterMs > 0 || loss > 0) {
-      conditioner = new LinkConditioner({ delayMs, jitterMs, loss, seed: 2049 + seat }, transport, deliver);
-      this.sender = conditioner;
-      console.log(`[online] link conditioned: ${delayMs} ms + jitter ${jitterMs} ms, loss ${loss}`);
-    }
+    this.sender = { send: (to, bytes) => transport.send(to, bytes) };
     await transport.start();
     const begun = this.next('begun');
     this.post({ type: 'begin' });
@@ -307,7 +316,7 @@ export class WorkerMatch {
     });
     this.ctx.page.phase = 'racing';
     console.log(`[online] racing (${this.log.lateMs} ms after tick 0)`);
-    requestAnimationFrame(() => this.frame());
+    requestAnimationFrame((at) => this.frame(at));
   }
 
   private onMessage(msg: FromSim) {
@@ -325,6 +334,9 @@ export class WorkerMatch {
         break;
       case 'step':
         this.onStep(msg);
+        break;
+      case 'link':
+        this.transport?.channelState(msg.seat, msg.linkId, msg.state);
         break;
       case 'venue':
         this.setVenue(msg.tables);
@@ -456,7 +468,9 @@ export class WorkerMatch {
              placeLocked: v[6], place: v[7], speed: v[8] };
   }
 
-  private frame() {
+  /** One display frame; `vsyncAt` is the animation frame's time (performance.now's clock): the vsync the frame starts at, which the
+   *  picture is drawn for (its draw clock) and which the net stats measure it at, whatever the frame's own work before the draw. */
+  private frame(vsyncAt: number) {
     const m = this.module;
     if (!m || this.closed) return;
     const { app, settings } = this.ctx;
@@ -471,8 +485,7 @@ export class WorkerMatch {
       const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
       const d0 = performance.now();
       // the draw clock: the session's tick now, from the worker's last step (?RUSH_VIEW_INTERP=0: drawn as built)
-      const c = this.clock;
-      const present = c && settings.RUSH_VIEW_INTERP !== '0' ? c.tickAt + (nowPrecise() - c.at) * c.ticksPerMs : -1;
+      const present = settings.RUSH_VIEW_INTERP !== '0' ? this.presentTick(performance.timeOrigin + vsyncAt) : -1;
       m._web_match_set_present_tick?.(present);
       const pixels = m._web_match_frame(wantHash);
       const drawMs = performance.now() - d0;
@@ -495,7 +508,7 @@ export class WorkerMatch {
       this.lastFrameAt = frameAt;
       this.measureDisplay(present);
       if (capturing) this.netStats?.stats.skipGap();   // a test's capture: the PNG it writes holds this frame, no player sees that
-      this.netStats?.afterDisplayFrame(frameAt, workMs);
+      this.netStats?.afterDisplayFrame(vsyncAt, workMs);
       if (this.netStats && (this.frames % 30 === 0 || this.state?.finished))
         this.log.netStats = { ...this.netStats.stats.summary(), framesPut: this.timing.framesPut, framesDropped: this.timing.framesDropped };
       if (this.frames % 30 === 0 && this.state)
@@ -517,7 +530,29 @@ export class WorkerMatch {
       void this.close();
       return;
     }
-    requestAnimationFrame(() => this.frame());
+    requestAnimationFrame((at) => this.frame(at));
+  }
+
+  /**
+   * The draw clock: the session's tick now, run smooth. The worker's clock moves in steps (the time sync's lag grows and eases in quarter
+   * ticks, the clock offset follows the pongs), and every step of it moved every car on screen at once (a slow page's cars all jittered).
+   * The draw clock runs at the tick rate and slews towards the session's by a tenth of the difference a frame; a difference over
+   * PRESENT_SNAP_TICKS (a re-sync, a host change) is taken at once.
+   */
+  private present: { tick: number; at: number } | null = null;
+  private presentTick(now: number): number {
+    const c = this.clock;
+    if (!c) return -1;
+    const target = c.tickAt + (now - c.at) * c.ticksPerMs;
+    const p = this.present;
+    let tick = target;
+    if (p) {
+      const ahead = p.tick + (now - p.at) * c.ticksPerMs;
+      const error = target - ahead;
+      tick = Math.abs(error) > PRESENT_SNAP_TICKS ? target : ahead + error * PRESENT_SLEW;
+    }
+    this.present = { tick, at: now };
+    return tick;
   }
 
   /** Where the picture just drawn is on the session's clock: how far behind now, and the local inputs it shows for the first time. */
@@ -590,7 +625,7 @@ export class WorkerMatch {
       this.canonicalSeen = st.canonicalTick;
       this.canonicalChangedAt = now;
     }
-    const peerSilentMs = now - this.lastDatagramAt;
+    const peerSilentMs = now - Math.max(this.lastDatagramAt, st.lastDatagramAt);
     const hostAlone = st.role === 'host' && this.transport!.remoteSeats().length > 0 && peerSilentMs >= NOTICE_AFTER_MS;
     if (hostAlone) this.probeLobby(now);
     else this.hostCutOff = false;

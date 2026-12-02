@@ -20,6 +20,7 @@
 #include "gcb.h"
 
 #include <SDL.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,10 @@ typedef struct {
     int source;
     long session;
 } Built;
+
+/* The built frames the draw-time interpolation keeps: enough that the time it shows (the present tick less the frames' arrival lag) lies
+ * between two of them when the frames come unevenly (a busy simulation's frames 0-4 ticks late), not past the newest. */
+#define HLE_FRAME_QUEUE 6
 
 struct HleView {
     HleRenderer rhle;
@@ -81,7 +86,11 @@ struct HleView {
     size_t latchedLen;
     void *latchedBlend;
 
-    /* draw-time interpolation (references/display-lists-and-textures.md/061 P6) */
+    /* draw-time interpolation (references/display-lists-and-textures.md/061 P6): the last HLE_FRAME_QUEUE built frames, oldest first, each
+     * matched against the one before it (ringMatched); prevB / curB are the pair the last draw blended (copies: the ring owns them) */
+    Built ring[HLE_FRAME_QUEUE];
+    int ringMatched[HLE_FRAME_QUEUE];
+    int nring;
     Built prevB, curB;
     int hasPrev, hasCur;
     int interpEnabled;
@@ -93,7 +102,8 @@ struct HleView {
     int encodes, blendedEncodes;
     int hasLastPresent;
     double lastPresentTick;
-    double arrivalLag;
+    double arrivalLag;          /* the lag the draws use: it follows arrivalLagTarget at most ARRIVAL_LAG_SLEW of the time drawn */
+    double arrivalLagTarget;
 
     char label[512];
 
@@ -173,17 +183,28 @@ static void built_free(Built *b)
     memset(b, 0, sizeof *b);
 }
 
-/* Keep the last two built frames; match the newer against the older.
- * Arrival lag: a frame reaches the view only after its off-thread build
- * (interpretation + texture decode), i.e. some ticks after the game ended
- * it; the blend clock runs that much behind (EMA of the measured lag), so
- * each new pair starts near f = 0 instead of arriving already at f = 1. */
+/* Keep the last HLE_FRAME_QUEUE built frames; match each against the one before it.
+ * Arrival lag: a frame reaches the view only after its build (and, in the web build's worker split, its trip to the page), some ticks
+ * after the game ended it; the blend clock runs that much behind, so the time shown lies between two frames the view has instead of
+ * past the newest. The lag follows the late frames: it rises at once towards a later arrival and comes back down slowly, so frames that
+ * come unevenly (a busy simulation's) still have their successor in hand when the clock reaches them (no hold, then a jump). */
+#define ARRIVAL_LAG_RISE 0.5
+#define ARRIVAL_LAG_EASE 0.02
+/* The lag the draws use moves towards that at most this share of the time between two draws: a change of the lag is the picture running
+ * a little slower or faster (at most 10 %), never a jump back or forth of every car on screen */
+#define ARRIVAL_LAG_SLEW 0.1
+static int blendable(const Built *p, const Built *b)
+{
+    return p->blend && b->blend && p->source == 1 && b->source == 1 && b->tick > p->tick && p->session == b->session;
+}
+
 static void push(HleView *h, Built b)
 {
     if (h->hasLastPresent && b.source == 1) {
         double sample = h->lastPresentTick - (double)b.tick;
         if (sample < 0) sample = 0;
-        h->arrivalLag = !h->hasCur ? sample : h->arrivalLag + 0.2 * (sample - h->arrivalLag);
+        if (h->nring == 0) h->arrivalLag = h->arrivalLagTarget = sample;
+        else h->arrivalLagTarget += (sample > h->arrivalLagTarget ? ARRIVAL_LAG_RISE : ARRIVAL_LAG_EASE) * (sample - h->arrivalLagTarget);
     }
     GcbBootInfo bi;
     gcb_boot_info(&bi);
@@ -192,19 +213,44 @@ static void push(HleView *h, Built b)
         h->fieldsPerFrame = d < 1 ? 1 : d > 4 ? 4 : d;
     }
     h->lastBuildField = (int)bi.field;
-    h->pairStartFrame = NULL;
-    h->pairMatched = 0;
-    if (h->hasPrev) built_free(&h->prevB);
-    h->prevB = h->curB;
-    h->hasPrev = h->hasCur;
-    h->curB = b;
-    h->hasCur = 1;
-    memset(&h->blendStats, 0, sizeof h->blendStats);
-    const Built *p = &h->prevB;
-    if (h->hasPrev && p->blend && b.blend && p->source == 1 && b.source == 1 && b.tick > p->tick && p->session == b.session) {
-        gcb_hle_blend_match(p->blend, b.blend, &h->blendStats);
-        h->pairMatched = 1;
+    if (h->nring == HLE_FRAME_QUEUE) {
+        built_free(&h->ring[0]);
+        memmove(h->ring, h->ring + 1, sizeof h->ring[0] * (HLE_FRAME_QUEUE - 1));
+        memmove(h->ringMatched, h->ringMatched + 1, sizeof h->ringMatched[0] * (HLE_FRAME_QUEUE - 1));
+        h->nring--;
     }
+    int n = h->nring;
+    h->ring[n] = b;
+    h->ringMatched[n] = 0;
+    memset(&h->blendStats, 0, sizeof h->blendStats);
+    if (n > 0 && blendable(&h->ring[n - 1], &b)) {
+        gcb_hle_blend_match(h->ring[n - 1].blend, b.blend, &h->blendStats);
+        h->ringMatched[n] = 1;
+    }
+    h->nring = n + 1;
+    /* the newest pair until a draw with a clock picks the one its time lies in (choose_pair) */
+    h->pairStartFrame = NULL;
+    h->hasCur = 1;
+    h->curB = h->ring[n];
+    h->hasPrev = n > 0;
+    if (n > 0) h->prevB = h->ring[n - 1];
+    h->pairMatched = h->ringMatched[n];
+}
+
+/* The pair of kept frames the time shown (present tick less the arrival lag) lies in: the newest pair once it is past the newest frame,
+ * the oldest before the oldest. */
+static void choose_pair(HleView *h, double present_tick)
+{
+    if (h->nring < 2) return;
+    double t = present_tick - h->arrivalLag;
+    int i = h->nring - 1;
+    while (i > 1 && (double)h->ring[i - 1].tick > t) i--;
+    if (h->curB.frame == h->ring[i].frame && h->prevB.frame == h->ring[i - 1].frame) return;
+    h->prevB = h->ring[i - 1];
+    h->curB = h->ring[i];
+    h->hasPrev = h->hasCur = 1;
+    h->pairMatched = h->ringMatched[i];
+    h->pairStartFrame = NULL;
 }
 
 /* The look's previous positions (Renderer.swift HLEView.previousPositions): each vertex moves by (newest - at the older frame's
@@ -348,8 +394,7 @@ void hle_destroy(HleView *h)
     }
     if (h->cv) SDL_DestroyCond(h->cv);
     if (h->mx) SDL_DestroyMutex(h->mx);
-    if (h->hasPrev) built_free(&h->prevB);
-    if (h->hasCur) built_free(&h->curB);
+    for (int i = 0; i < h->nring; i++) built_free(&h->ring[i]);
     hle_frame_release(h->frame);
     free(h->vbuf);
     free(h->pairStart);
@@ -549,7 +594,16 @@ static void set_track_paths(HleView *h, int raceTrack)
 void hle_draw(HleView *h, int width, int height, int has_tick, double present_tick)
 {
     if (!h || !h->frame) return;
-    HleFrame *f = h->frame;
+    if (has_tick) {
+        if (h->hasLastPresent) {
+            double room = ARRIVAL_LAG_SLEW * fabs(present_tick - h->lastPresentTick), d = h->arrivalLagTarget - h->arrivalLag;
+            h->arrivalLag += d > room ? room : d < -room ? -room : d;
+        }
+        h->lastPresentTick = present_tick;
+        h->hasLastPresent = 1;
+    }
+    if (has_tick && h->interpEnabled) choose_pair(h, present_tick);
+    HleFrame *f = h->hasCur && h->curB.frame ? h->curB.frame : h->frame;   /* the newer frame of the pair the time shown lies in */
     h->rhle.config.aspect = (float)width / (float)(height > 1 ? height : 1);   /* widescreen: 3D widened, 2D 4:3 centred */
     /* high quality, in a race (its first frame, racing; the pause menu included): the widescreen race layout (HUD at the edges,
      * split-screen views widened, hle_widescreen.c); the x clip of the next build covers its widest view */
@@ -563,7 +617,6 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
     const uint8_t *verts = NULL;
     h->lastFactor = 1;
     h->rhle.forest.nshownEyes = 0;
-    if (has_tick) { h->lastPresentTick = present_tick; h->hasLastPresent = 1; }
     double k = factor_at(h, has_tick, present_tick);
     if (k >= 0 && k < 1 && h->curB.frame == f) {
         size_t n = (size_t)gcb_hle_blend_nverts(h->curB.blend) * HLE_VERTEX_STRIDE;

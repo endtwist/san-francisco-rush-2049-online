@@ -89,6 +89,11 @@ export interface StarTransportOptions {
   matchId?: string;
   /** The lobby moved the host term (the star has already moved to the new host). */
   onHostTerm?: (term: HostTermSignal) => void;
+  /**
+   * A new link's data channel, before this transport takes it: true when the caller took it over (transferred it to the worker that
+   * runs the match, which then sends and receives on it itself and reports its state with channelState); false: this transport keeps it.
+   */
+  adoptChannel?: (seat: number, channel: DataChannelLike, linkId: number) => boolean;
 }
 
 interface Link {
@@ -96,6 +101,9 @@ interface Link {
   playerId: string;
   pc: PeerConnectionLike;
   channel: DataChannelLike | null;
+  /** The channel was taken over by its owner (adoptChannel): its state comes from channelState, named by the link's id. */
+  adopted?: boolean;
+  id?: number;
   state: LinkState;
   remoteSet: boolean;
   /** Remote candidates waiting for the remote description. */
@@ -110,6 +118,7 @@ interface Link {
 export const RELINK_DELAY_MS = 1000;
 
 export class StarTransport {
+  private linkSerial = 0;
   private readonly links = new Map<number, Link>();
   private readonly seatOfPlayer = new Map<string, number>();
   private readonly factory: PeerConnectionFactory;
@@ -191,6 +200,14 @@ export class StarTransport {
       this.errors.push(`send to ${seat}: ${(e as Error).message}`);
       return false;
     }
+  }
+
+  /** An adopted channel's state, from its owner: open, or closed (a loss, as a closed channel of this transport's own). */
+  channelState(seat: number, linkId: number, state: 'open' | 'closed'): void {
+    const l = this.links.get(seat);
+    if (!l?.adopted || l.id !== linkId) return;   // a link replaced since: its old channel's news is no longer this seat's
+    if (state === 'open') this.setState(l, 'open');
+    else this.lost(l, 'data channel closed');
   }
 
   linkState(seat: number): LinkState {
@@ -292,6 +309,13 @@ export class StarTransport {
   }
 
   private attach(link: Link, channel: DataChannelLike) {
+    link.id = ++this.linkSerial;
+    if (this.opts.adoptChannel?.(link.seat, channel, link.id)) {
+      link.channel = null;   // its owner sends on it; this transport keeps the connection, the signalling and the relinks
+      link.adopted = true;
+      return;
+    }
+    link.adopted = false;
     link.channel = channel;
     channel.binaryType = 'arraybuffer';
     channel.onopen = () => this.setState(link, 'open');

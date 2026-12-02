@@ -16,6 +16,22 @@ describe('Bins', () => {
 });
 
 describe('NetStats', () => {
+  it('counts display frames and simulation steps apart, and leaves a capture frame out of the freezes', () => {
+    const s = new NetStats();
+    s.displayFrame(0, 3);
+    s.displayFrame(16.7, 4);
+    for (let i = 0; i < 3; i++) s.simStep({ stepMs: 2, ticks: 1, resimTicks: 0, resimMs: 0, rollbackDepth: null, stalled: i === 2, behindTicks: 0 });
+    expect(s.frames).toBe(2);
+    expect(s.steps).toBe(3);
+    expect(s.stallFrames).toBe(1);
+    s.shown(2, 0);
+    s.skipGap();                // a test capture held this frame
+    s.shown(4, 400);
+    s.shown(6, 433);
+    expect(s.freezes).toEqual([]);
+    expect(s.summary().captureGaps).toBe(1);
+  });
+
   it('measures no jitter for a car at constant speed, whatever the frame intervals', () => {
     const s = new NetStats();
     let t = 0;
