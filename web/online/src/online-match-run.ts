@@ -93,6 +93,8 @@ export interface OnlineMatchRunOptions {
   maxTicksWithFrame?: number;
   /** NetMatch answerAtOnce: the host sends the canonical ticks as soon as an input arrives. */
   answerAtOnce?: boolean;
+  /** NetMatch timeSync: a peer that cannot keep up runs a little behind the clock instead. */
+  timeSync?: boolean;
   /**
    * Which ticks' states to keep for rollbacks. 'frontier' (default): the newest canonical tick a step simulates (a rollback is
    * always to a tick after the newest canonical one, so the state there is the one it needs), and one tick in every
@@ -262,6 +264,7 @@ export class OnlineMatchRun {
       maxTicksPerStep: this.opts.maxTicksPerStep,
       maxTicksWithFrame: this.opts.maxTicksWithFrame,
       answerAtOnce: this.opts.answerAtOnce,
+      timeSync: this.opts.timeSync,
     });
   }
 

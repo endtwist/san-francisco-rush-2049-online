@@ -232,9 +232,17 @@ export class NetSession {
     }
   }
 
+  /**
+   * Time sync of a peer whose machine cannot keep its simulation at the timeline's tick (NetMatch adapts it): its simulation and view
+   * run this many ticks behind the clock, so it predicts that much less far past the canonical ticks (shallower rollbacks, no holds),
+   * instead of falling behind and catching up in bursts. Its inputs are still scheduled on the clock (they reach the host on time);
+   * the player sees the race this much later. 0 on the host.
+   */
+  simLagTicks = 0;
+
   /** Highest tick the game may simulate now (it stalls rather than predict past the rollback window). */
   targetTick(now: number): number {
-    const t = this.currentTick(now);
+    const t = Math.floor(this.tickNow(now));
     const cap = this.log.last + this.cfg.rollbackWindow;
     if (t > cap) {
       this.stats.stalls++;
@@ -355,9 +363,9 @@ export class NetSession {
   /** Measurement hooks (SessionObserver), or null. */
   observer: SessionObserver | null = null;
 
-  /** The timeline's tick now, fractional (currentTick is its floor). */
+  /** The tick this peer's simulation and view are at now, fractional: the timeline's tick less the time sync's lag (simLagTicks). */
   tickNow(now: number): number {
-    return (this.hostClock(now) - this.match.startMs) / TICK_MS;
+    return (this.hostClock(now) - this.match.startMs) / TICK_MS - this.simLagTicks;
   }
 
   /** The clock's offset to the timeline host (ms; 0 on the host). */

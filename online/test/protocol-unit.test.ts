@@ -36,6 +36,7 @@ import {
   type Msg,
   type SeatKind,
 } from '../lib/protocol/index.js';
+import { TICK_MS } from '../lib/protocol/types.js';
 
 const H = (n: number): SeatKind[] => Array.from({ length: n }, () => 'human');
 
@@ -324,6 +325,21 @@ describe('clock sync', () => {
     expect(c.offset).toBe(1040);
     c.freeze(5);
     expect(c.offset).toBe(5);
+  });
+});
+
+describe('time sync (NetSession.simLagTicks)', () => {
+  const match: MatchInfo = {
+    matchId: 'm', seatCount: 2, seatKinds: ['human', 'human'], hostSeat: 0, migrationOrder: [0, 1], aiTakeover: true, startMs: 0,
+  };
+  it('moves the simulation and view behind the clock, not the inputs', () => {
+    const b = new NetSession({ match, seat: 1, now: 0, config: { inputDelay: 2, rollbackWindow: 1000 } });
+    const now = 100 * TICK_MS;
+    expect(b.tickNow(now)).toBeCloseTo(100);
+    b.simLagTicks = 6;
+    expect(b.tickNow(now)).toBeCloseTo(94);
+    expect(b.targetTick(now)).toBe(94);
+    expect(b.currentTick(now)).toBe(100);   // the inputs are scheduled on the clock: they reach the host on time
   });
 });
 
