@@ -925,6 +925,67 @@ long gcb_hle_built_retag(long field_tick)
     return tick;
 }
 
+/* A measurement of the build (tests): the newest frame's task built n times from the state as it is now, the time of each part summed
+ * into ms: [0] the track's object map, [1] the display list's interpretation (rdl_run_frame), [2] the blob (rdl_pack_frame) and the
+ * interpolation copy (rdl_blend_keep), [3] the interpretation once more without the textures (decode_textures off: what the textures'
+ * loads, keys and decodes cost is [1] - [3]). The frames are thrown away. Returns the builds made. */
+int gcb_hle_build_bench(int n, double ms[GCB_BUILD_BENCH_FIELDS])
+{
+    memset(ms, 0, GCB_BUILD_BENCH_FIELDS * sizeof *ms);
+    uint32_t task = g_boot_task;
+    if (!task) return 0;
+    int made = 0;
+    view_scope_enter();   /* as bh_sp builds: the view's zone, the state held still while its pages are read */
+    pthread_mutex_lock(&g_bm);
+    (void)gfx_page_index_begin();
+    for (int i = 0; i < n; i++) {
+        struct timespec t[5];
+        clock_gettime(CLOCK_MONOTONIC, &t[0]);
+        RdlMemory *mem = rdl_mem_new(fill_live, NULL);
+        RdlObjMapEntry *objmap = (RdlObjMapEntry *)malloc(GCB_OBJMAP_MAX * sizeof *objmap);
+        if (!mem || !objmap) { if (mem) rdl_mem_free(mem); free(objmap); break; }
+        uint32_t nobjmap = rdl_live_track_objmap(objmap, GCB_OBJMAP_MAX);
+        clock_gettime(CLOCK_MONOTONIC, &t[1]);
+        uint32_t dl, ds;
+        rdl_task_dl(mem, task, &dl, &ds, NULL, NULL);
+        if (!g_tex_cache) g_tex_cache = rdl_tex_cache_new();
+        RdlParams p; memset(&p, 0, sizeof p);
+        p.mem = mem; p.dl_start = dl; p.build_objects = 1; p.decode_textures = 1; p.tex_cache = g_tex_cache; p.no_rice_crc = 1;
+        p.objmap = objmap; p.nobjmap = nobjmap;
+        p.clip_x_scale = rdl_host_clip_x_scale();
+        p.clip_y_scale = rdl_host_clip_y_scale();
+        RdlFrame fr;
+        memset(&fr, 0, sizeof fr);
+        int rc = rdl_run_frame(&p, &fr);
+        clock_gettime(CLOCK_MONOTONIC, &t[2]);
+        uint8_t *blob = NULL; size_t len = 0;
+        if (rc >= 0) rdl_pack_frame(&fr, &blob, &len);
+        ms[4] += fr.stats.tex_lookups; ms[5] += fr.stats.tex_state_hits; ms[6] += fr.stats.tex_memo_hits;
+        ms[7] += fr.stats.tex_cache_hits; ms[8] += fr.stats.tex_decodes; ms[9] += fr.ntextures;
+        ms[10] += fr.stats.tmem_loadblock + fr.stats.tmem_loadtile + fr.stats.tmem_loadtlut; ms[11] += fr.ndraws;
+        RdlBlendFrame *blend = rc >= 0 ? rdl_blend_keep(&fr) : NULL;
+        clock_gettime(CLOCK_MONOTONIC, &t[3]);
+        if (blend) rdl_blend_free(blend);
+        free(blob);
+        rdl_frame_free(&fr);
+        p.decode_textures = 0;
+        p.tex_cache = NULL;
+        memset(&fr, 0, sizeof fr);
+        (void)rdl_run_frame(&p, &fr);
+        clock_gettime(CLOCK_MONOTONIC, &t[4]);
+        rdl_frame_free(&fr);
+        rdl_mem_free(mem);
+        free(objmap);
+        for (int k = 0; k < 4; k++)
+            ms[k] += (double)(t[k + 1].tv_sec - t[k].tv_sec) * 1e3 + (double)(t[k + 1].tv_nsec - t[k].tv_nsec) / 1e6;
+        made++;
+    }
+    gfx_page_index_end();
+    pthread_mutex_unlock(&g_bm);
+    view_scope_leave();
+    return made;
+}
+
 static void hle_boot_record(uint32_t task)
 {
     if (g_build_on_record) { hle_boot_build(task); return; }
@@ -1016,6 +1077,7 @@ static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, s
     RdlParams p; memset(&p, 0, sizeof p);
     if (!g_tex_cache) g_tex_cache = rdl_tex_cache_new();   /* the first build makes it (a racing second one only leaks a cache) */
     p.mem = s->mem; p.dl_start = dl; p.build_objects = 1; p.decode_textures = 1; p.tex_cache = g_tex_cache;
+    p.no_rice_crc = 1;   /* the renderers never read it */
     p.objmap = s->objmap; p.nobjmap = s->nobjmap;
     p.clip_x_scale = s->clip_x;
     p.clip_y_scale = s->clip_y;

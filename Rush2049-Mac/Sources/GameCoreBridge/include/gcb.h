@@ -122,6 +122,11 @@ void *gcb_hle_snapshot(void);              /* the pages the frame reads, recorde
  * gcb_hle_take_built hands over the newest built frame: its draws (0: no frame newer than the last one taken), the packed blob (free
  * with gcb_hle_free) and its interpolation copy (gcb_hle_blend_free). */
 void gcb_hle_set_build_on_record(int on);
+/* tests: the newest frame built n times now, summed over the builds into out: each part's ms (object map, interpretation, blob and
+ * interpolation copy, interpretation without textures), then the interpretation's texture lookups, those found by state, in the memo,
+ * in the texture cache, decoded, the frame's textures, its TMEM loads and its draws; the builds made */
+#define GCB_BUILD_BENCH_FIELDS 12
+int gcb_hle_build_bench(int n, double out[GCB_BUILD_BENCH_FIELDS]);
 /* An online match's draw-time interpolation clock: the match tick whose fields run now (gcb_match_advance sets it; -1 outside a match), and
  * the tick that was running when the frame gcb_hle_take_built took last was built (-1: none, or built outside a match). */
 void gcb_hle_set_record_tick(long tick);

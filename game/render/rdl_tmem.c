@@ -34,18 +34,44 @@ static void note_load(RdlCtx *c, const RdlLoad *l)
     d->serial = ++c->load_serial;
 }
 
-static inline void mark(RdlCtx *c, uint32_t byte) { c->tmem_word_load[(byte & 0xFFF) >> 3] = c->load_serial + 1; }
+static inline void mark(RdlCtx *c, uint32_t byte)
+{
+    uint32_t w = (byte & 0xFFF) >> 3;
+    c->tmem_word_load[w] = c->load_serial + 1;
+    c->tmem_word_ident[w] = c->load_ident;
+}
 
+static inline uint64_t mix64(uint64_t h, uint64_t v)
+{
+    h = (h ^ v) * 0xBF58476D1CE4E5B9ull;
+    return h ^ (h >> 31);
+}
+
+/* The ident of a load command (w0, w1) now: everything the load reads besides the frame's memory, which stays as it is for the whole
+ * frame. Two loads of one ident in a frame write the same bytes to the same TMEM words (rdl_tex_for_tile's memo). */
+static void begin_load(RdlCtx *c, uint32_t w0, uint32_t w1)
+{
+    const RdlTileState *t = &c->tile[(w1 >> 24) & 7];
+    uint64_t h = mix64(0x2049u, ((uint64_t)w0 << 32) | w1);
+    h = mix64(h, ((uint64_t)c->timg << 32) | ((uint32_t)c->timg_w << 16) | ((uint32_t)c->timg_fmt << 8) | c->timg_siz);
+    h = mix64(h, ((uint64_t)t->tmem << 32) | ((uint32_t)t->line << 16) | ((uint32_t)t->siz << 8) | t->fmt);
+    c->load_ident = h ? h : 1;
+}
+
+/* one 64-bit word from src to TMEM word dst (a multiple of 8: a tile's TMEM address is in words), its halves swapped for an odd line */
 static void tmem_put_word(RdlCtx *c, uint32_t dst, uint32_t src, int swap)
 {
     uint8_t b[8];
     rdl_read(c, src, b, 8);
-    for (int k = 0; k < 8; k++) c->tmem[(dst + (swap ? k ^ 4 : k)) & 0xFFF] = b[k];
+    uint8_t *d = c->tmem + (dst & 0xFF8);
+    if (swap) { memcpy(d, b + 4, 4); memcpy(d + 4, b, 4); }
+    else memcpy(d, b, 8);
     mark(c, dst);
 }
 
 void rdl_tmem_loadblock(RdlCtx *c, uint32_t w0, uint32_t w1)
 {
+    begin_load(c, w0, w1);
     const RdlTileState *t = &c->tile[(w1 >> 24) & 7];
     uint32_t uls = (w0 >> 12) & 0xFFF, ult = w0 & 0xFFF;
     uint32_t lrs = (w1 >> 12) & 0xFFF, dxt = w1 & 0xFFF;
@@ -101,6 +127,7 @@ void rdl_tmem_loadblock(RdlCtx *c, uint32_t w0, uint32_t w1)
 static uint32_t gcd_u32(uint32_t a, uint32_t b) { while (b) { uint32_t t = a % b; a = b; b = t; } return a; }
 void rdl_tmem_loadtile(RdlCtx *c, uint32_t w0, uint32_t w1)
 {
+    begin_load(c, w0, w1);
     const RdlTileState *t = &c->tile[(w1 >> 24) & 7];
     uint32_t uls = ((w0 >> 12) & 0xFFF) >> 2, ult = (w0 & 0xFFF) >> 2;
     uint32_t lrs = ((w1 >> 12) & 0xFFF) >> 2, lrt = (w1 & 0xFFF) >> 2;
@@ -144,6 +171,7 @@ void rdl_tmem_loadtile(RdlCtx *c, uint32_t w0, uint32_t w1)
 
 void rdl_tmem_loadtlut(RdlCtx *c, uint32_t w0, uint32_t w1)
 {
+    begin_load(c, w0, w1);
     const RdlTileState *t = &c->tile[(w1 >> 24) & 7];
     uint32_t sl = ((w0 >> 12) & 0xFFF) >> 2, sh = ((w1 >> 12) & 0xFFF) >> 2;
     uint32_t count = sh - sl + 1;
@@ -365,6 +393,46 @@ static TexCacheEntry *tex_cache_room(RdlTexCache *k, uint32_t key_len, size_t rg
     return e;
 }
 
+/* span bytes of TMEM from byte `base` on, the address wrapping at mask (mask + 1 bytes, a power of two; span <= mask + 1): at most two
+ * runs. Returns span. */
+static uint32_t tmem_copy_wrapped(uint8_t *dst, const uint8_t *tmem, uint32_t base, uint32_t span, uint32_t mask)
+{
+    uint32_t first = base & mask, run = mask + 1 - first;
+    if (run >= span) { memcpy(dst, tmem + first, span); return span; }
+    memcpy(dst, tmem + first, run);
+    memcpy(dst + run, tmem, span - run);
+    return span;
+}
+
+/* The cache key's hash (its slot): 8 bytes at a time (the key is a few KB, looked up ~600 times a frame), the tail a byte at a time */
+static uint64_t key_hash(const uint8_t *key, uint32_t n)
+{
+    uint64_t h = 0x9E3779B97F4A7C15ull ^ n;
+    uint32_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w;
+        memcpy(&w, key + i, 8);
+        h = (h ^ w) * 0xBF58476D1CE4E5B9ull;
+        h ^= h >> 29;
+    }
+    for (; i < n; i++) h = (h ^ key[i]) * 0x100000001B3ull;
+    return h ^ (h >> 31);
+}
+
+/* Whether the n bytes at a and b are the same, 8 at a time (the C library's memcmp goes a byte at a time in the web build) */
+static int key_equal(const uint8_t *a, const uint8_t *b, uint32_t n)
+{
+    uint32_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t x, y;
+        memcpy(&x, a + i, 8);
+        memcpy(&y, b + i, 8);
+        if (x != y) return 0;
+    }
+    for (; i < n; i++) if (a[i] != b[i]) return 0;
+    return 1;
+}
+
 /* the cache key of tile t's decode into key (TEXCACHE_KEY_MAX bytes); its length, 0 when not cacheable (more distinct loads than
  * labels) */
 static uint32_t tex_cache_key(const RdlCtx *c, const RdlTileState *t, uint32_t tt, uint32_t W, uint32_t H, uint8_t *key, uint64_t *hash)
@@ -385,8 +453,8 @@ static uint32_t tex_cache_key(const RdlCtx *c, const RdlTileState *t, uint32_t t
     uint32_t line_b = (uint32_t)t->line * 8, base = t->tmem * 8u;
     uint32_t span = max_t * line_b + row;
     if (span > mask + 1) span = mask + 1;
-    for (uint32_t i = 0; i < span; i++) key[n++] = c->tmem[(base + i) & mask];
-    if (bits == 32) for (uint32_t i = 0; i < span; i++) key[n++] = c->tmem[0x800 + ((base + i) & mask)];
+    n += tmem_copy_wrapped(key + n, c->tmem, base, span, mask);
+    if (bits == 32) n += tmem_copy_wrapped(key + n, c->tmem + 0x800, base, span, mask);
     if (use_tlut) {
         uint32_t pfirst = bits == 4 ? 16u * t->pal : 0u, pn = bits == 4 ? 16u : 256u;
         for (uint32_t e = 0; e < pn; e++) {
@@ -406,9 +474,7 @@ static uint32_t tex_cache_key(const RdlCtx *c, const RdlTileState *t, uint32_t t
         }
         key[n++] = (uint8_t)l; key[n++] = (uint8_t)(l >> 8);
     }
-    uint64_t h = 0x9E3779B97F4A7C15ull;
-    for (uint32_t i = 0; i < n; i++) h = (h ^ key[i]) * 0x100000001B3ull;
-    *hash = h ^ (h >> 31);
+    *hash = key_hash(key, n);
     return n;
 }
 
@@ -521,6 +587,54 @@ static int tex_decode(RdlCtx *c, const RdlTileState *t, uint32_t tt, uint32_t W,
     return 0;
 }
 
+/* The memo key of tile t (its state sig, the size it samples, and the ident of the load behind each TMEM word it reads: the words
+ * tex_cache_key keys, the palette's): two tiles of one key in a frame decode alike. Never 0. */
+static uint64_t tile_memo_key(const RdlCtx *c, const RdlTileState *t, const uint32_t sig[5], uint32_t tt, uint32_t W, uint32_t H)
+{
+    uint32_t bits = 4u << t->siz;
+    int use_tlut = tt != 0 && bits <= 8;
+    uint64_t h = 0x5EED;
+    for (int k = 0; k < 5; k++) h = mix64(h, sig[k]);
+    h = mix64(h, W | (H << 16));
+    uint32_t max_s = W - 1, max_t = H - 1;   /* the span tex_cache_key keys */
+    if (t->masks && max_s > (1u << t->masks) - 1) max_s = (1u << t->masks) - 1;
+    if (t->maskt && max_t > (1u << t->maskt) - 1) max_t = (1u << t->maskt) - 1;
+    uint32_t mask = (bits == 32 || use_tlut) ? 0x7FFu : 0xFFFu;
+    uint32_t row = bits == 32 ? (max_s + 1) * 2 : ((max_s + 1) * bits + 7) / 8;
+    row = (row + 7) & ~7u;
+    uint32_t base = t->tmem * 8u, span = max_t * (uint32_t)t->line * 8 + row;
+    if (span > mask + 1) span = mask + 1;
+    uint64_t prev = ~0ull;
+    for (uint32_t i = 0; i < span; i += 8) {   /* the runs of words of one load: where each starts and its ident */
+        uint64_t id = c->tmem_word_ident[((base + i) & mask) >> 3];
+        if (id != prev) { h = mix64(mix64(h, i), id); prev = id; }
+    }
+    if (bits == 32) {
+        prev = ~0ull;
+        for (uint32_t i = 0; i < span; i += 8) {
+            uint64_t id = c->tmem_word_ident[(0x800 + ((base + i) & mask)) >> 3];
+            if (id != prev) { h = mix64(mix64(h, 0x10000u + i), id); prev = id; }
+        }
+    }
+    if (use_tlut) {
+        uint32_t pfirst = bits == 4 ? 16u * t->pal : 0u, pn = bits == 4 ? 16u : 256u;
+        prev = ~0ull;
+        for (uint32_t e = 0; e < pn; e++) {
+            uint64_t id = c->tmem_word_ident[(256 + pfirst + e) & 511];
+            if (id != prev) { h = mix64(mix64(h, 0x20000u + e), id); prev = id; }
+        }
+    }
+    return h ? h : 1;
+}
+
+/* the memo's slot of key (its own, or the empty one it would take) */
+static uint32_t memo_slot(const RdlCtx *c, uint64_t key)
+{
+    uint32_t i = (uint32_t)(key >> 40) & (RDL_TEX_MEMO - 1);
+    while (c->memo_key[i] && c->memo_key[i] != key) i = (i + 1) & (RDL_TEX_MEMO - 1);
+    return i;
+}
+
 int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
 {
     const RdlTileState *t = &c->tile[ti & 7];
@@ -545,11 +659,32 @@ int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
                         t->lrs | ((uint32_t)t->lrt << 16),
                         t->cms | (t->cmt << 4) | (t->masks << 8) | (t->maskt << 12),
                         c->load_serial };
-    for (int i = 0; i < c->tcache_n; i++)
-        if (!memcmp(c->tcache_sig[i], sig, sizeof sig)) {
+    f->stats.tex_lookups++;
+    for (int i = 0; i < c->tcache_n; i++) {
+        const uint32_t *q = c->tcache_sig[i];
+        if (q[5] == sig[5] && q[0] == sig[0] && q[1] == sig[1] && q[2] == sig[2] && q[3] == sig[3] && q[4] == sig[4]) {
+            f->stats.tex_state_hits++;
             if (c->tcache_idx[i] >= 0) f->textures[c->tcache_idx[i]].uses++;
             return c->tcache_idx[i];
         }
+    }
+
+    /* the frame's memo: a tile whose words the same loads wrote as an earlier tile of the same state's (the same texture loaded again for
+     * another object) is that texture, without keying its texels again */
+    uint64_t memo = tile_memo_key(c, t, sig, tt, W, H);
+    uint32_t mslot = memo_slot(c, memo);
+    if (c->memo_key[mslot]) {
+        int32_t idx = c->memo_idx[mslot];
+        f->stats.tex_memo_hits++;
+        replay_errors(c, t, c->memo_errors[mslot]);
+        f->textures[idx].uses++;
+        memcpy(c->tcache_sig[c->tcache_pos], sig, sizeof sig);
+        c->tcache_idx[c->tcache_pos] = idx;
+        c->tcache_pos = (c->tcache_pos + 1) % 64;
+        if (c->tcache_n < 64) c->tcache_n++;
+        return idx;
+    }
+    uint32_t errors_before = f->stats.errors;
 
     uint8_t *rgba = NULL;
     uint64_t key = 0;
@@ -561,17 +696,19 @@ int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
     if (clen) {
         pthread_mutex_lock(&k->lock);
         TexCacheEntry *e = k->slot[chash % TEXCACHE_SLOTS];
-        if (e && e->hash == chash && e->len == clen && !memcmp(e->key, ckey, clen)) {
+        if (e && e->hash == chash && e->len == clen && key_equal(e->key, ckey, clen)) {
             rgba = e->rgba;   /* shared: the frame holds the cache (rdl_run_frame) */
             key = e->tex_key;
             replay_errors(c, t, e->errors);
             hit = 1;
             k->hits++;
+            f->stats.tex_cache_hits++;
         }
         pthread_mutex_unlock(&k->lock);
     }
     if (!hit) {
         uint32_t errors0 = f->stats.errors;
+        f->stats.tex_decodes++;
         if (tex_decode(c, t, tt, W, H, tw, th, mode_s, mode_t, &rgba, &key) != 0) return -1;
         if (clen) {
             pthread_mutex_lock(&k->lock);
@@ -591,8 +728,14 @@ int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
     uint32_t pfirst = bits == 4 ? 16u * t->pal : 0u;
 
     int32_t idx = -1;
-    for (uint32_t i = 0; i < f->ntextures; i++)
-        if (f->textures[i].key == key) { idx = (int32_t)i; break; }
+    uint32_t slot = (uint32_t)(key ^ (key >> 32)) & (RDL_TEX_SLOTS - 1);
+    if (f->ntextures < RDL_TEX_SLOTS / 2) {   /* the index holds every texture of the frame while it is at most half full */
+        for (; c->tex_slot[slot]; slot = (slot + 1) & (RDL_TEX_SLOTS - 1))
+            if (f->textures[c->tex_slot[slot] - 1].key == key) { idx = c->tex_slot[slot] - 1; break; }
+    } else {
+        for (uint32_t i = 0; i < f->ntextures; i++)
+            if (f->textures[i].key == key) { idx = (int32_t)i; break; }
+    }
     if (idx >= 0) {
         if (!hit) free(rgba);
         f->textures[idx].uses++;
@@ -614,10 +757,11 @@ int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
             uint32_t off = t->tmem * 8u - ld->tmem_lo;
             if (ld->kind == 0) {
                 x->src = (ld->src + (ld->siz == 3 ? off * 2 : off)) | RDL_KSEG0;
-                x->rice_crc = rice_crc(c, x->src, (uint32_t)tw, (uint32_t)th, t->siz, t->siz == 3 ? line_b * 2 : line_b);
+                if (!c->no_rice_crc)
+                    x->rice_crc = rice_crc(c, x->src, (uint32_t)tw, (uint32_t)th, t->siz, t->siz == 3 ? line_b * 2 : line_b);
             } else {
                 x->src = ld->src | RDL_KSEG0;
-                x->rice_crc = rice_crc(c, x->src, (uint32_t)tw, (uint32_t)th, t->siz, ld->row_bytes);
+                if (!c->no_rice_crc) x->rice_crc = rice_crc(c, x->src, (uint32_t)tw, (uint32_t)th, t->siz, ld->row_bytes);
             }
         }
         if (use_tlut) {
@@ -625,10 +769,15 @@ int32_t rdl_tex_for_tile(RdlCtx *c, int ti)
             if (tl) x->tlut_src = (tl->src + (0x800 + 8 * pfirst - tl->tmem_lo) / 4) | RDL_KSEG0;
         }
         idx = (int32_t)f->ntextures++;
+        if (idx < RDL_TEX_SLOTS / 2) c->tex_slot[slot] = idx + 1;   /* slot: the free one the probe above ended at */
     }
     memcpy(c->tcache_sig[c->tcache_pos], sig, sizeof sig);
     c->tcache_idx[c->tcache_pos] = idx;
     c->tcache_pos = (c->tcache_pos + 1) % 64;
     if (c->tcache_n < 64) c->tcache_n++;
+    if (c->memo_n < RDL_TEX_MEMO / 2) {   /* at most half full: the probes stay short */
+        c->memo_key[mslot] = memo; c->memo_idx[mslot] = idx; c->memo_errors[mslot] = f->stats.errors - errors_before;
+        c->memo_n++;
+    }
     return idx;
 }

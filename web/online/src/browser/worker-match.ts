@@ -27,6 +27,7 @@ import type { FromSim, SimClock, SimRunSettings, SimState, ToSim, VenueTables } 
 /** The drawing instance's exports beyond the match instance's (web/src/web_frame_transfer.c, web_main.c). */
 interface ViewModule extends AppModule {
   _web_view_put_frame(msgPtr: number, len: number): number;
+  _web_view_keep_texels(msgPtr: number, len: number): void;
   _web_view_take_frame(): void;
   _web_frame_header_words(): number;
   _web_view_build_settings(outPtr: number): void;
@@ -37,6 +38,8 @@ interface ViewModule extends AppModule {
 /** Where things are in a frame message's header (web_frame_transfer.c W_*). */
 const HEADER = { tick: 5, carCount: 25, cars: 26, carState: 90 } as const;
 const LINGER_MS = 3000;
+/** The slowest match clock (RUSH_MIN_RATE): 5 % slower than real time at most, a pitch the sound takes without notice. */
+const DEFAULT_MIN_RATE = 0.95;
 /** The renderer's warm-up before tick 0: up to this many of the race's first ticks, ending this long before tick 0 at the latest. */
 const WARM_UP_TICKS = 120;
 const WARM_UP_MARGIN_MS = 400;
@@ -181,6 +184,7 @@ export class WorkerMatch {
       maxTicksWithFrame: Number(s.RUSH_MAX_TICKS_WITH_FRAME || 4),
       answerAtOnce: s.RUSH_NET_ANSWER_AT_ONCE !== '0',
       timeSync: s.RUSH_TIME_SYNC !== '0',
+      minRate: Number(s.RUSH_MIN_RATE || DEFAULT_MIN_RATE),
       adaptiveInputDelay: s.RUSH_ADAPTIVE_DELAY !== '0',
       rollbackWindow: Number(s.RUSH_ROLLBACK_WINDOW || 8),
       hostTimeoutMs: Number(s.RUSH_HOST_TIMEOUT_MS || 1200),
@@ -190,6 +194,7 @@ export class WorkerMatch {
       testDesyncTick: s.RUSH_TEST_DESYNC_TICK ? Number(s.RUSH_TEST_DESYNC_TICK) : null,
       carProbe: this.ctx.carProbeEvery > 0,
       slowdown: Number(s.RUSH_SIM_SLOWDOWN || 1),
+      buildBenchFrom: s.RUSH_BUILD_BENCH ? Number(s.RUSH_BUILD_BENCH) : null,
       viewWarmup: s.RUSH_VIEW_WARMUP !== '0',
       conditions: Number(s.RUSH_NET_DELAY_MS || 0) > 0 || Number(s.RUSH_NET_JITTER_MS || 0) > 0 || Number(s.RUSH_NET_LOSS || 0) > 0
         ? { delayMs: Number(s.RUSH_NET_DELAY_MS || 0), jitterMs: Number(s.RUSH_NET_JITTER_MS || 0), loss: Number(s.RUSH_NET_LOSS || 0),
@@ -417,7 +422,9 @@ export class WorkerMatch {
     if (c && !warm && frame.tick >= 0) this.netStats?.stats.frameArrivalMs.add(nowPrecise() - (c.at + (frame.tick - c.tickAt) / c.ticksPerMs));
     this.pending.push(frame);
     if (this.pending.length > 2) {
-      this.pending.shift();
+      // not drawn, but its texels go to the drawing instance's store: the worker sends each texture's pixels once (web_frame_transfer.c)
+      const dropped = this.pending.shift()!;
+      this.keepTexels(dropped.bytes);
       this.timing.framesDropped++;
     }
     if (warm && this.module) {
@@ -425,6 +432,15 @@ export class WorkerMatch {
       this.module._web_match_frame(0);
       this.sendBuildSettings();
     }
+  }
+
+  private keepTexels(bytes: ArrayBuffer) {
+    const m = this.module;
+    if (!m) return;
+    const p = m._web_malloc(bytes.byteLength);
+    m.HEAPU8.set(new Uint8Array(bytes), p);
+    m._web_view_keep_texels(p, bytes.byteLength);
+    m._web_free(p);
   }
 
   /** The frames that came since the last display frame become the drawing instance's, in order. */

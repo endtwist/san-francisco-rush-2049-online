@@ -44,6 +44,7 @@ typedef struct {
     int tlut, ok;
     uint32_t src, tlutSrc, riceCRC, uses;
     uint32_t pixelOffset, pixelBytes;
+    int pixelsElsewhere;    /* the blob carries no pixels for it: the texel source keeps them by key (hle_frame_set_texel_source) */
 } HleTexInfo;
 
 /* An identified object (RHLEObject): the OBJS name, from the live object map (RdlObjMapEntry.name) or the draw driver's tables. */

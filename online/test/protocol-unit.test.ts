@@ -18,6 +18,7 @@ import {
   PROTOCOL_VERSION,
   Predictor,
   STICK_LIMIT,
+  VersionError,
   WireError,
   buildMigrationOrder,
   canonSize,
@@ -72,6 +73,7 @@ describe('wire format', () => {
       t: MSG_INPUT,
       seat: 3,
       epoch: 2,
+      lag: 2.25,
       next: 100,
       first: 101,
       inputs: [packInput(7, 1, -1), packInput(0, 0, 0)],
@@ -80,6 +82,7 @@ describe('wire format', () => {
       t: MSG_CANON,
       epoch: 1,
       base: 7,
+      clock: { anchorClock: 1e12 + 0.25, anchorTick: 1234.5, rate: 0.97 },
       seatCount: 16,
       ticks: [
         tick(10, 16),
@@ -117,6 +120,7 @@ describe('wire format', () => {
     const b = encode(msgs[0]);
     const v = b.slice();
     v[0] = 99;
+    expect(() => decode(v)).toThrow(VersionError);
     expect(() => decode(v)).toThrow(WireError);
     expect(() => decode(b.slice(0, b.length - 1))).toThrow(WireError);
     expect(() => decode(new Uint8Array([...b, 0]))).toThrow(WireError);
@@ -130,6 +134,7 @@ describe('wire format', () => {
       t: MSG_CANON,
       epoch: 0,
       base: 0,
+      clock: { anchorClock: 0, anchorTick: 0, rate: 1 },
       seatCount: 16,
       ticks: Array.from({ length: 12 }, (_, i) => tick(i, 16)),
     };
@@ -368,6 +373,50 @@ describe('session (two peers, perfect link)', () => {
     return { a, b, net, pump };
   };
 
+  it('the host slows the timeline clock while the peer lags, without a jump, and the peer follows it', () => {
+    const { a, b, pump } = pair({ minRate: 0.94, rateStep: 0.01, rateUpdateMs: 100 });
+    let now = 0;
+    for (; now < 1000; now += 5) pump(now);
+    expect(a.timeline.rate).toBe(1);
+    b.simLagTicks = 4;   // the peer's simulation runs 4 ticks behind the clock: 1 - 0.01 * (4 - 1)
+    let before = a.timelineTick(now);
+    let largestStep = 0;
+    for (; now < 3000; now += 5) {
+      pump(now);
+      const t = a.timelineTick(now);
+      largestStep = Math.max(largestStep, t - before);
+      before = t;
+    }
+    expect(a.timeline.rate).toBeCloseTo(0.97, 6);
+    expect(a.stats.minRateSet).toBeCloseTo(0.97, 6);
+    expect(largestStep).toBeLessThan((5 / TICK_MS) * 1.001);   // never faster than real time: no jump at a re-anchoring
+    expect(b.timeline).toEqual(a.timeline);   // the CANONs carry it
+    expect(Math.abs(b.timelineTick(now) - a.timelineTick(now))).toBeLessThan(0.25);   // the clock offset estimate's error (ms)
+    b.simLagTicks = 0;
+    for (; now < 5000; now += 5) pump(now);
+    expect(a.timeline.rate).toBe(1);
+    expect(b.timeline.rate).toBe(1);
+  });
+
+  it('keeps the clock at full rate when minRate is 1 (the default)', () => {
+    const { a, b, pump } = pair();
+    b.simLagTicks = 10;
+    for (let now = 0; now < 2000; now += 5) pump(now);
+    expect(a.timeline.rate).toBe(1);
+    expect(a.stats.rateChanges).toBe(0);
+  });
+
+  it('reports a peer of another protocol version once', () => {
+    const { a } = pair();
+    const bytes = encode({ t: MSG_PING, seq: 1, t0: 0 });
+    bytes[0] = PROTOCOL_VERSION - 1;
+    a.receive(1, bytes, 10);
+    a.receive(1, bytes, 20);
+    expect(a.stats.otherVersion).toBe(2);
+    expect(a.stats.badPackets).toBe(0);
+    expect(a.drainNotices().filter((n) => n.type === 'version')).toEqual([{ type: 'version', seat: 1, version: PROTOCOL_VERSION - 1 }]);
+  });
+
   it('host and peer agree, and the peer gets its car back after an AI takeover', () => {
     // A long host timeout keeps the peer from claiming the host role during the outage.
     const { a, b, net, pump } = pair({ hostTimeoutMs: 10_000 });
@@ -409,7 +458,7 @@ describe('session (two peers, perfect link)', () => {
 
   it('counts and drops garbage packets', () => {
     const a = new NetSession({ match, seat: 0, now: 0 });
-    a.receive(1, new Uint8Array([1, 2, 3]), 0);
+    a.receive(1, new Uint8Array([PROTOCOL_VERSION, 2, 3]), 0);
     a.receive(0, encode({ t: MSG_PING, seq: 1, t0: 0 }), 0); // from itself
     expect(a.stats.badPackets).toBe(2);
   });

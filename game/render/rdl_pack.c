@@ -28,8 +28,11 @@
  *  144 tile[8] x 24 B: u8 fmt,siz,pal,cms,cmt,masks,maskt,shifts,shiftt,0,
  *                      u16 line,tmem,uls,ult,lrs,lrt, u16 0
  *  texture (48 B): 0 u64 key  8 u16 w  10 u16 h  12 u8 fmt 13 siz 14 mode_s
- *    15 mode_t 16 tlut_type 17 ok  20 u32 src 24 tlut_src 28 rice_crc
- *    32 uses  36 u32 pixel offset (from off_pixels)  40 u32 pixel bytes (w*h*4)
+ *    15 mode_t 16 tlut_type 17 ok  18 u8 pixels elsewhere (0 here; 1: the blob
+ *    carries no pixels for it, its receiver keeps them by key: the web build's
+ *    frame transfer, web/src/web_frame_transfer.c)  20 u32 src 24 tlut_src
+ *    28 rice_crc  32 uses  36 u32 pixel offset (from off_pixels)  40 u32 pixel
+ *    bytes (w*h*4)
  *  object (96 B): 0 char name[16]  16 u32 entry  20 u32 draws  24 u8 source
  *    25 u8 nlods  28 u32 cmds[8]  60 f32 dist[8]
  *  call (288 B): 0 s32 object_idx 4 s32 lod 8 u32 stream 12 u32 dl_addr

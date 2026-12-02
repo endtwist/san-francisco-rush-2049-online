@@ -7,8 +7,14 @@
  * logic can be ported to C one module at a time (the wire format is fixed below).
  */
 
-/** Wire protocol version. Byte 0 of every message. A peer drops messages of any other version. */
-export const PROTOCOL_VERSION = 1;
+/**
+ * Wire protocol version. Byte 0 of every message. A peer drops messages of any other version (and says so: notice 'version'), and the
+ * lobby turns away a page of another version (online/lib/server/router.ts: "please reload").
+ * 2: the timeline clock's rate (CANON carries it, INPUT the sender's simulation lag: TimelineClock).
+ */
+export const PROTOCOL_VERSION = 2;
+/** The HTTP header a page's lobby requests carry its protocol version in (none: a page from before version 2). */
+export const PROTOCOL_HEADER = 'x-rush-protocol';
 
 /** The net input frame is the game's 60 Hz sim tick. */
 export const TICK_HZ = 60;
@@ -55,6 +61,18 @@ export interface CanonTick {
   /** Bit s set: seat s's input was not received in time and the host repeated its last input. */
   substituted: number;
   events: TimelineEvent[];
+}
+
+/**
+ * The timeline clock: the timeline's tick at the host's clock h (ms) is anchorTick + (h - anchorClock) * rate / TICK_MS. The host owns
+ * it and sends it with every CANON; it starts at (startMs, 0, 1). The host slows the rate a little while a peer's simulation runs
+ * behind the clock (ProtocolConfig.matchRate), so that peer keeps up instead of lagging; each change re-anchors at the tick of the
+ * moment, so the tick never jumps. A new host keeps the clock it last had.
+ */
+export interface TimelineClock {
+  anchorClock: number;
+  anchorTick: number;
+  rate: number;
 }
 
 /** Tunables. Defaults follow plans/online.md (input delay 2 ticks, rollback window ~10 ticks). */
@@ -108,6 +126,16 @@ export interface ProtocolConfig {
   pingIntervalMs: number;
   /** Peer: resend an unanswered HASH vote at this interval. */
   hashResendMs: number;
+  /**
+   * Host: the match runs at most this much slower than real time while a seat's simulation lags behind the clock (each seat's lag:
+   * NetSession.simLagTicks, on its INPUTs; the host's own counts too): 1 - rateSlowdownPerTick per tick of the largest lag past
+   * rateLagDeadband, eased by rateStep per rateUpdateMs, down to minRate. 1: the clock never slows.
+   */
+  minRate: number;
+  rateSlowdownPerTick: number;
+  rateLagDeadband: number;
+  rateStep: number;
+  rateUpdateMs: number;
 }
 
 export const DEFAULT_CONFIG: ProtocolConfig = {
@@ -130,6 +158,11 @@ export const DEFAULT_CONFIG: ProtocolConfig = {
   hostCheckTimeoutMs: 5000,
   pingIntervalMs: 250,
   hashResendMs: 150,
+  minRate: 1,
+  rateSlowdownPerTick: 0.01,
+  rateLagDeadband: 1,
+  rateStep: 0.005,
+  rateUpdateMs: 250,
 };
 
 /** The part of the server's match request the protocol needs (see lib/server/rooms.ts MatchRequest). */

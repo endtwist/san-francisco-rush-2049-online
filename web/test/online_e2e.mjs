@@ -158,15 +158,18 @@ const raceSeconds = Number(args['race-seconds'] || 0);
 
 // each page's CPU profile for --profile-s seconds (default 8): the functions with the most self time, and the whole profile in
 // <out>/page<i><label>.cpuprofile (Chromium's DevTools format)
+// and each page's simulation worker's (page<i>_worker<label>.cpuprofile): a worker is a target of its own, reached through the page's
+// session (workerSessions)
 async function profilePages(label) {
-  await Promise.all(pages.map(async (p) => {
-    const cdp = p.cdp;
-    await cdp.send('Profiler.enable');
-    await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
-    await cdp.send('Profiler.start');
+  const targets = pages.flatMap((p) => [{ i: p.i, name: `page${p.i}`, send: (m, q) => p.cdp.send(m, q) },
+    ...[...(p.workers || [])].map((w) => ({ i: p.i, name: `page${p.i}_worker`, send: w.send }))]);
+  await Promise.all(targets.map(async (p) => {
+    await p.send('Profiler.enable');
+    await p.send('Profiler.setSamplingInterval', { interval: 200 });
+    await p.send('Profiler.start');
     await sleep(1000 * Number(args['profile-s'] || 8));
-    const { profile } = await cdp.send('Profiler.stop');
-    fs.writeFileSync(path.join(out, `page${p.i}${label}.cpuprofile`), JSON.stringify(profile));
+    const { profile } = await p.send('Profiler.stop');
+    fs.writeFileSync(path.join(out, `${p.name}${label}.cpuprofile`), JSON.stringify(profile));
     const self = new Map();
     const dt = profile.timeDeltas || [];
     const byId = new Map(profile.nodes.map((n) => [n.id, n]));
@@ -176,8 +179,36 @@ async function profilePages(label) {
       self.set(name, (self.get(name) || 0) + (dt[k] || 0) / 1000);
     });
     const top = [...self].sort((a, b) => b[1] - a[1]).slice(0, 15);
-    say(`page${p.i}${label} profile:\n` + top.map(([n, ms]) => `   ${ms.toFixed(0)} ms  ${n}`).join('\n'));
+    say(`${p.name}${label} profile:\n` + top.map(([n, ms]) => `   ${ms.toFixed(0)} ms  ${n}`).join('\n'));
   }));
+}
+
+// The page's workers as DevTools targets (Target.setAutoAttach on the page's session, not flattened: each worker's commands go through
+// Target.sendMessageToTarget). A set of { send(method, params) } that fills as the page starts workers.
+async function workerSessions(cdp) {
+  const workers = new Set();
+  const waiting = new Map();
+  let nextId = 1;
+  cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
+    if (targetInfo.type !== 'worker') return;
+    workers.add({
+      url: targetInfo.url,
+      send: (method, params = {}) => new Promise((resolve, reject) => {
+        const id = nextId++;
+        waiting.set(id, { resolve, reject });
+        cdp.send('Target.sendMessageToTarget', { sessionId, message: JSON.stringify({ id, method, params }) }).catch(reject);
+      }),
+    });
+  });
+  cdp.on('Target.receivedMessageFromTarget', ({ message }) => {
+    const m = JSON.parse(message);
+    const w = m.id !== undefined && waiting.get(m.id);
+    if (!w) return;
+    waiting.delete(m.id);
+    if (m.error) w.reject(new Error(m.error.message)); else w.resolve(m.result);
+  });
+  await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: false });
+  return workers;
 }
 
 const browser = await chromium.launch({
@@ -203,6 +234,7 @@ if (inviteCode) {
 }
 
 const pages = [];
+const glRenderers = [];
 for (let i = 0; i < N; i++) {
   const ctx = await (i === remotePage ? remoteBrowser : browser).newContext({ viewport: viewports[Math.min(i, viewports.length - 1)] });
   const page = await ctx.newPage();
@@ -218,6 +250,7 @@ for (let i = 0; i < N; i++) {
   // CPU throttling (Blink's emulation agent sets the rate back to 1 when its session goes): a probe that opened and detached a session
   // of its own mid-race once left a "4x" page at full speed from 20 s on
   const cdp = await ctx.newCDPSession(page);
+  const workers = await workerSessions(cdp);
   if (throttles.has(i)) {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttles.get(i) });
     say(`page${i}: CPU throttled ${throttles.get(i)}x`);
@@ -240,8 +273,16 @@ for (let i = 0; i < N; i++) {
     ...Object.fromEntries((args.settings || '').split(',').filter(Boolean).map((kv) => kv.split('='))),
   });
   await page.goto(webUrl + '?' + q.toString());
+  // the GPU the page's WebGL runs on (a cloud browser must not fall back to software GL: SwiftShader, llvmpipe)
+  const glRenderer = await page.evaluate(() => {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    return gl ? String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : 'no WebGL 2';
+  }).catch((e) => `unknown (${e.message})`);
+  say(`page${i}: WebGL renderer ${glRenderer}`);
+  glRenderers[i] = glRenderer;
   if (inviteHow === 'page') await checkInviteTaken(page, lobbyUrl, inviteCode);
-  pages.push({ i, page, log, ctx, cdp });
+  pages.push({ i, page, log, ctx, cdp, workers });
 }
 
 async function state(p) {
@@ -429,7 +470,7 @@ async function checkRandomNames() {
   say(`random names: ${report.storedNames.join(', ')}`);
 }
 
-const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, track, car, ok: false, failures: [] };
+const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, track, car, ok: false, failures: [], glRenderers };
 
 // the car select's D-right presses from its first car (car 2) to each car, with every car unlocked (Rush2049-Mac/Sources/GameCoreBridge/
 // gcb.c sa_build: the ALL CARS order 2 3 0 1 7 4 5 6 8 9 10 11 12)
@@ -1097,7 +1138,7 @@ report.results = matches[0]?.results ?? null;
 report.perPage = logs.map((l) => ({
   page: l.page, name: l.name, phase: l.phase, where: l.where, seat: l.match?.seat, ticks: l.match?.ticks, ticksSimulated: l.match?.ticksSimulated,
   rollbacks: l.match?.rollbacks, maxRollbackDepth: l.match?.maxRollbackDepth, rollbackDepths: l.match?.rollbackDepths, frames: l.match?.frames,
-  beginMs: l.match?.beginMs, stats: l.match?.stats, cost: l.match?.cost, heavyFrames: l.match?.heavyFrames, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
+  beginMs: l.match?.beginMs, stats: l.match?.stats, cost: l.match?.cost, heavyFrames: l.match?.heavyFrames, buildBench: l.match?.buildBench, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
   resultsOnScreens: l.results, connectionLost: l.match?.connectionLost, prewarmMs: l.match?.prewarmMs,
 }));
 // the "connection lost" notice: up at the end, or the player left, is a page that lost its race

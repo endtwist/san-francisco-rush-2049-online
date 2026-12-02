@@ -5,6 +5,8 @@
 #ifndef RUSH_HLE_H
 #define RUSH_HLE_H
 
+#include <stdint.h>
+
 typedef struct HleView HleView;
 
 /* GL context must be current. NULL if the shaders cannot be built. */
@@ -56,5 +58,8 @@ const char *hle_label(HleView *h);
 void hle_car_bodies(const HleView *h, int out[2]);
 /* the frame shown as its packed draw list (FILE: frame.rdlf for tools/render/rhle_render and hle_gl_render); 0 written */
 int hle_write_shown_frame(const HleView *h, const char *path);
+/* where the pixels of the frames' textures that carry none (a frame blob's "pixels elsewhere" textures, game/render/rdl_pack.c) are, by
+ * key: the web build's drawing instance keeps them (web/src/web_frame_transfer.c). Unset: such a texture has no pixels. */
+void hle_frame_set_texel_source(const uint8_t *(*source)(uint64_t key, uint32_t *bytes));
 
 #endif

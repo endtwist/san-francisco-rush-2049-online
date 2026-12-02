@@ -588,6 +588,7 @@ int rdl_run_frame(const RdlParams *p, RdlFrame *f)
     if (c->tex_cache && c->decode) { rdl_tex_cache_hold(c->tex_cache); f->tex_cache_hold = c->tex_cache; }
     c->touch = p->touch_sources;
     c->no_culldl = p->no_culldl;
+    c->no_rice_crc = p->no_rice_crc;
     c->clip_x = p->clip_x_scale > 1.0f ? p->clip_x_scale : 1.0f;
     c->clip_y = p->clip_y_scale > 1.0f ? p->clip_y_scale : 1.0f;
     for (int i = 0; i < RDL_CALLSTACK; i++) c->call_idx[i] = -1;

@@ -2,6 +2,7 @@
 import type { Ctx } from '../../lib/server/context.js';
 import { createInvite } from '../../lib/server/invites.js';
 import { handle } from '../../lib/server/router.js';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../../lib/protocol/types.js';
 
 export type Transport = (req: Request) => Promise<Response>;
 
@@ -48,6 +49,8 @@ export class Player {
   playerId = '';
   /** The invite session cookie (name=value), sent with every call once the player opened an invite link. */
   cookie = '';
+  /** The protocol version the player's page plays (the lobby's own unless a test says otherwise). */
+  protocol = PROTOCOL_VERSION;
   constructor(
     readonly name: string,
     private base: string,
@@ -56,7 +59,7 @@ export class Player {
   ) {}
 
   async call<T = any>(method: string, path: string, body?: unknown, auth = true): Promise<Reply<T>> {
-    const headers: Record<string, string> = { 'x-forwarded-for': this.ip };
+    const headers: Record<string, string> = { 'x-forwarded-for': this.ip, [PROTOCOL_HEADER]: String(this.protocol) };
     if (auth && this.token) headers.authorization = `Bearer ${this.token}`;
     if (this.cookie) headers.cookie = this.cookie;
     if (body !== undefined) headers['content-type'] = 'application/json';

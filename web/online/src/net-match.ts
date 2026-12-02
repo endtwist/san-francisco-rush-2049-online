@@ -108,7 +108,8 @@ export interface NetMatchOptions {
    * its next display frame: the canonical ticks reach the peers up to a host frame sooner, so their rollbacks are shallower.
    */
   answerAtOnce?: boolean;
-  /** A peer that cannot keep its simulation at the clock runs a little behind it instead (NetSession.simLagTicks, adapted each step). */
+  /** A peer that cannot keep its simulation at the clock runs a little behind it instead (NetSession.simLagTicks, adapted each step);
+   *  the host slows the match's clock while one does (ProtocolConfig.minRate, in `config`). */
   timeSync?: boolean;
 }
 
@@ -230,7 +231,9 @@ export class NetMatch {
       simulated++;
       if (this.resync && t === this.resync.tick) this.resyncPassed(t);
     }
-    if (this.timeSync && s.role === 'peer') {
+    // every role, the host too: the lag goes to the host with the inputs (the host's own counts there as well), and the host slows the
+    // timeline clock for the largest (ProtocolConfig.minRate)
+    if (this.timeSync) {
       const behind = s.tickNow(now) - this.game.simulatedTick;
       if (held || behind > TIME_SYNC_BEHIND) s.simLagTicks = Math.min(TIME_SYNC_MAX_LAG, s.simLagTicks + TIME_SYNC_RAISE);
       else s.simLagTicks = Math.max(0, s.simLagTicks - TIME_SYNC_EASE);
