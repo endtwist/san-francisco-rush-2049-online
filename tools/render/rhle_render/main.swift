@@ -7,6 +7,7 @@
 //   --calls OBJ: print each call of object OBJ (name prefix) with the output pixel its model origin projects to (review crops)
 //   --hq: high quality (RHLEConfig.highQuality, mipmapped textures, 4x MSAA), as the app's View > High Quality
 //   --race-layout: the widescreen race layout (RHLEWidescreenLayout)
+//   --backdrop tiled|blurred: with --hq and a wide --aspect, a front-end screen's background across the sides (RHLEBackdrop)
 import Foundation
 import Metal
 import simd
@@ -24,6 +25,7 @@ var hide = Set<String>()
 var aspect: Float = 4.0 / 3.0
 var uber = false, noModels = false, highQuality = false, raceLayout = false, pixelFog = true, reflections = true, roundSky = true, skySeams = true, trees3D = true
 var envFaces: String? = nil
+var backdrop = RHLEBackdropStyle.none
 var frames = 1
 var listCalls: String? = nil
 var statsJSON: String? = nil
@@ -45,6 +47,7 @@ while i < args.count {
     case "--hq": highQuality = true
     case "--calls": listCalls = args[i + 1]; i += 1
     case "--race-layout": raceLayout = true
+    case "--backdrop": backdrop = args[i + 1] == "blurred" ? .blurred : (args[i + 1] == "tiled" ? .tiled : .none); i += 1
     case "--no-pixel-fog": pixelFog = false
     case "--no-reflections": reflections = false
     case "--flat-sky": roundSky = false
@@ -76,6 +79,7 @@ do {
     r.textures.highQuality = highQuality
     if highQuality { r.sampleCount = 4 }
     r.config.raceLayout = raceLayout
+    r.config.backdrop = backdrop
     r.config.pixelFog = pixelFog
     r.config.reflections = reflections
     r.config.roundSky = roundSky

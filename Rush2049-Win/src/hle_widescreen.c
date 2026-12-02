@@ -229,3 +229,106 @@ void hle_wide_layout_free(HleWideLayout *L)
     free(L->p);
     memset(L, 0, sizeof *L);
 }
+
+/* ---- the front end's 4:3 background on a wider target (RHLEWidescreen.swift, RHLEWidescreenBackdrop) ----
+ * A front-end screen draws its background art as one run of texture rectangles that tile the framebuffer (strips of one render
+ * state side by side, none overlapping), over a layer of its own on the menus (four quadrants of one render state that cover the
+ * framebuffer and write no depth: the blue glow). hle_backdrop.c draws the background alone into a 4:3 picture and extends it
+ * across the target's sides. */
+#define BACKDROP_EDGE 0.5f      /* framebuffer px of slack at the frame's edges and between neighbours */
+#define BACKDROP_COVER 0.995f   /* the share of the framebuffer a run's areas must add up to */
+
+static int same_state(const HleDraw *a, const HleDraw *b)
+{
+    return a->omH == b->omH && a->omL == b->omL && a->combW0 == b->combW0 && a->combW1 == b->combW1;
+}
+static int box_overlap(const Box *a, const Box *b)
+{
+    return fminf(a->x1, b->x1) - fmaxf(a->x0, b->x0) > BACKDROP_EDGE && fminf(a->y1, b->y1) - fmaxf(a->y0, b->y0) > BACKDROP_EDGE;
+}
+
+enum { FIT_RECT = 0, FIT_LAYER = 1 };
+typedef struct {
+    const HleFrame *f;
+    const Box *boxes;
+    const unsigned char *has;
+    Box *run;               /* scratch: ndraws boxes */
+    float W, H;
+    int before;             /* FIT_LAYER: draws before this index */
+} BackdropScan;
+
+static int backdrop_fits(const BackdropScan *s, int k, int fit)
+{
+    if (!s->has[k]) return 0;
+    if (fit == FIT_RECT) {
+        const Box *b = &s->boxes[k];
+        return s->f->draws[k].kind == 1 && b->x0 >= -BACKDROP_EDGE && b->y0 >= -BACKDROP_EDGE &&
+               b->x1 <= s->W + BACKDROP_EDGE && b->y1 <= s->H + BACKDROP_EDGE;
+    }
+    return k < s->before && (s->f->draws[k].omL & 0x20) == 0;   /* Z_UPD off */
+}
+
+/* The end of the run of draws from i (i's render state, each fitting, their boxes clipped to the frame not overlapping) once their
+ * areas add up to the framebuffer; -1: the run ends first. */
+static int tiling_run(const BackdropScan *s, int i, int fit)
+{
+    int n = 0, j = i;
+    float area = 0;
+    while (area < s->W * s->H * BACKDROP_COVER && j < s->f->ndraws && backdrop_fits(s, j, fit) &&
+           same_state(&s->f->draws[j], &s->f->draws[i])) {
+        const Box *o = &s->boxes[j];
+        Box b = { fmaxf(o->x0, 0), fmaxf(o->y0, 0), fminf(o->x1, s->W), fminf(o->y1, s->H) };
+        if (!(b.x1 > b.x0 && b.y1 > b.y0)) break;
+        int clash = 0;
+        for (int k = 0; k < n && !clash; k++) clash = box_overlap(&s->run[k], &b);
+        if (clash) break;
+        s->run[n++] = b;
+        area += (b.x1 - b.x0) * (b.y1 - b.y0);
+        j++;
+    }
+    return area >= s->W * s->H * BACKDROP_COVER ? j : -1;
+}
+
+int hle_wide_backdrop_draws(const HleFrame *f, const uint8_t *verts, unsigned char *keep)
+{
+    if (f->fbW <= 0 || f->fbH <= 0 || f->ndraws <= 0) return 0;
+    int n = f->ndraws, found = 0;
+    float W = (float)f->fbW, H = (float)f->fbH;
+    Box *boxes = calloc((size_t)n, sizeof *boxes), *run = calloc((size_t)n, sizeof *run);
+    unsigned char *has = calloc((size_t)n, 1);
+    if (!boxes || !run || !has) goto done;
+    for (int i = 0; i < n; i++) {
+        const HleDraw *d = &f->draws[i];
+        if (d->n == 0 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
+        Box b = { INFINITY, INFINITY, -INFINITY, -INFINITY };
+        int ok = 1;
+        for (uint32_t v = d->first; v < d->first + d->n && ok; v++) {
+            float p[4];
+            memcpy(p, verts + (size_t)v * HLE_VERTEX_STRIDE, sizeof p);
+            if (!(p[3] > 0)) { ok = 0; break; }
+            float x = (p[0] / p[3] + 1) * W / 2, y = (1 - p[1] / p[3]) * H / 2;
+            b.x0 = fminf(b.x0, x); b.x1 = fmaxf(b.x1, x); b.y0 = fminf(b.y0, y); b.y1 = fmaxf(b.y1, y);
+        }
+        if (ok) { boxes[i] = b; has[i] = 1; }
+    }
+    BackdropScan s = { f, boxes, has, run, W, H, 0 };
+    for (int i = 0; i < n && !found; i++) {
+        if (!backdrop_fits(&s, i, FIT_RECT)) continue;
+        int end = tiling_run(&s, i, FIT_RECT);
+        if (end < 0) continue;
+        memset(keep, 0, (size_t)n);
+        for (int k = i; k < end; k++) keep[k] = 1;
+        s.before = i;
+        for (int k = 0; k < i;) {   /* under it: the clears, the layers that tile the frame without writing depth */
+            const Box *b = &boxes[k];
+            if (f->draws[k].kind == 2 && has[k] && b->x0 <= BACKDROP_EDGE && b->y0 <= BACKDROP_EDGE && b->x1 >= W - BACKDROP_EDGE &&
+                b->y1 >= H - BACKDROP_EDGE) { keep[k++] = 1; continue; }
+            int e = backdrop_fits(&s, k, FIT_LAYER) ? tiling_run(&s, k, FIT_LAYER) : -1;
+            if (e > k) { for (int m = k; m < e; m++) keep[m] = 1; k = e; } else k++;
+        }
+        found = 1;
+    }
+done:
+    free(boxes); free(run); free(has);
+    return found;
+}

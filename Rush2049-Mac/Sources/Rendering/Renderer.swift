@@ -69,6 +69,8 @@ struct LiveBlendClock {
 final class HLEView {
     /// The game states of a race under way (gcb_game_state): its first frame, racing (the pause menu included).
     static let raceFirstFrameState: UInt32 = 0x0020_0000, racingState: UInt32 = 0x0040_0000
+    /// The title screen's game state (fe_pak_check_screen; references/front-end-screens.md).
+    static let titleState: UInt32 = 0x4000_0000
     let rhle: RHLERenderer
     private let queue = DispatchQueue(label: "rush.hle", qos: .userInitiated)
     private var hash: UInt64 = 0
@@ -363,11 +365,7 @@ final class HLEView {
     /// `presentTick`: gcb ticks + fraction at this display refresh (nil = no blend).
     func encode(into enc: MTLRenderCommandEncoder, width: Int, height: Int, presentTick: Double? = nil, times: FrameTimes = FrameTimes()) {
         guard let f = frame else { return }
-        rhle.config.aspect = Float(width) / Float(max(height, 1))   // widescreen: 3D widened, 2D 4:3 centred
-        // high quality, in a race: the widescreen race layout (HUD at the edges, split-screen views widened); the x clip of the next
-        // build covers its widest view
-        let state = gcb_game_state()
-        rhle.config.raceLayout = rhle.config.highQuality && (state == HLEView.raceFirstFrameState || state == HLEView.racingState)
+        applyLayout(width: width, height: height)
         gcb_hle_set_aspect(max(rhle.config.aspect, 4.0 / 3.0 * (rhle.config.raceLayout ? rhle.layoutViewWidening : 1)))   // game/render host view (x clip), next build
         // the look's FOV kick and shake show past the game's frustum: the next build's x and y clip widened by the view margin
         gcb_hle_set_view_margin(lookEnabled && rhle.config.raceLayout ? RHLELook.viewMargin : 1)
@@ -407,6 +405,24 @@ final class HLEView {
                 perfAcc = 0; perfN = 0; perfGapMax = 0; perfT0 = xt0
             }
         }
+    }
+
+    /// The renderer's layout for a width x height target: widescreen (3D widened, 2D 4:3 centred); with high quality, in a race,
+    /// the widescreen race layout (HUD at the edges, split-screen views widened), elsewhere the front end's background across the
+    /// sides: the title's blurred, the other screens' tiled (RHLEBackdrop).
+    private func applyLayout(width: Int, height: Int) {
+        rhle.config.aspect = Float(width) / Float(max(height, 1))
+        let state = gcb_game_state()
+        rhle.config.raceLayout = rhle.config.highQuality && (state == HLEView.raceFirstFrameState || state == HLEView.racingState)
+        rhle.config.backdrop = !rhle.config.highQuality || rhle.config.raceLayout ? .none : (state == HLEView.titleState ? .blurred : .tiled)
+    }
+
+    /// High quality, a front-end screen on a wide target: its background drawn into the 4:3 picture the sides extend (before the
+    /// main pass).
+    func updateBackdrop(_ commandBuffer: MTLCommandBuffer, width: Int, height: Int) {
+        guard let f = frame else { return }
+        applyLayout(width: width, height: height)
+        rhle.updateBackdrop(f, commandBuffer: commandBuffer, width: width, height: height)
     }
 
     /// Car paint reflections (high quality): one face of the environment around the player's car, before the main pass.
@@ -534,6 +550,9 @@ class Renderer {
         }
         applyQuality(view)
         if active { hle?.updateEnvironment(commandBuffer) }   // high quality: one face of the car reflections' environment
+        if active {   // high quality, a front-end screen: its background for the sides of a wide target
+            hle?.updateBackdrop(commandBuffer, width: Int(view.drawableSize.width), height: Int(view.drawableSize.height))
+        }
         if active {   // high quality in a race: the 3D view with the look, into its own targets (the pass below draws it and the HUD)
             _ = hle?.encodeLook(commandBuffer, width: Int(view.drawableSize.width), height: Int(view.drawableSize.height), presentTick: presentTick)
         }

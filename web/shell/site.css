@@ -45,7 +45,17 @@ body.cursor-idle, body.cursor-idle #stage > canvas { cursor: none; }
 /* ---- loading screen and start gate */
 #loader { position: fixed; inset: 0; z-index: 20; background: var(--ink); overflow: hidden; transition: opacity 0.9s var(--ease), visibility 0s linear 0.9s; }
 #loader.leaving { opacity: 0; visibility: hidden; }
-.loader-art { position: absolute; inset: 0; background: url(title.png) center top / cover no-repeat; filter: brightness(0.94) saturate(1.05); transform-origin: 50% 20%; animation: drift 40s ease-out both; }
+/* the title art sharp at its own shape, as large as the window's height (or width) allows, centred; behind it, filling whatever
+   the window has beyond it, the same art stretched to the window, heavily blurred and darkened (the in-game title's widescreen
+   sides, RHLEBackdrop's blurred style) */
+#loader::before {
+  content: ""; position: absolute; inset: -80px;
+  background: url(title.png) center / 100% 100% no-repeat;
+  filter: blur(44px) brightness(0.42) saturate(1.1);
+  animation: backdrop-in 1.6s ease-out both;
+}
+@keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+.loader-art { position: absolute; inset: 0; background: url(title.png) center top / contain no-repeat; filter: brightness(0.94) saturate(1.05); transform-origin: 50% 20%; animation: drift 40s ease-out both; }
 .loader-art::after {
   content: ""; position: absolute; inset: 0;
   background:

@@ -336,7 +336,12 @@ typedef struct {
     int skySeams;           /* RHLEConfig.skySeams: with the round sky, clamped panels from padded textures (1; RUSH_SKY_SEAMS=0 off) */
     int trees3D;            /* RHLEConfig.trees3D: with high quality, volumetric trees and forest walls (hle_forest.c; 1, the default;
                                RUSH_TREES3D=0 keeps the game's crossed cards and flat strips) */
+    int backdrop;           /* RHLEConfig.backdrop: with high quality on a target wider than 4:3, outside the race layout, how the sides
+                               of a front-end screen with a full-screen background are filled (HLE_BACKDROP_*; hle_backdrop.c) */
 } HleConfig;
+/* RHLEBackdropStyle: none (the sides left clear), tiled (the background continued outward: the menus), blurred (the background's
+ * edges stretched, blurred and darkened: the title screen) */
+enum { HLE_BACKDROP_NONE = 0, HLE_BACKDROP_TILED = 1, HLE_BACKDROP_BLURRED = 2 };
 
 /* ---- the round sky (hle_sky.c, RHLESkyDome.swift, RHLESkySeams.swift) ---- */
 typedef struct {            /* one of the game's sky triangles (RHLESkyTriangle) */
@@ -611,6 +616,10 @@ typedef struct {
 /* Lay out frame f (vertex data verts) on a width x height target; 1 = placements made, 0 = none (no 3D view, 4:3 target). */
 int hle_wide_layout(HleWideLayout *L, const HleFrame *f, const uint8_t *verts, int width, int height, float squeeze);
 void hle_wide_layout_free(HleWideLayout *L);
+/* The draws of frame f (vertex data verts) that make its full-screen background (RHLEWidescreenBackdrop.draws): the first run of
+ * consecutive texture rectangles with one render state that tile the framebuffer, the runs before it that tile it without writing
+ * depth, and the full-framebuffer fills before it. 1: keep[i] (ndraws entries) set for them; 0: no such background. */
+int hle_wide_backdrop_draws(const HleFrame *f, const uint8_t *verts, unsigned char *keep);
 
 /* the vertex program of a GLB substitute's draws: its uniforms (RHLEGlbU) */
 typedef struct {
@@ -693,6 +702,22 @@ typedef struct {
     float firstSceneScale, firstSceneOffset;
 } HleEncodePass;
 
+/* ---- the front end's background on a wider target (hle_backdrop.c, RHLEBackdrop.swift) ---- */
+typedef struct {
+    GLuint prog, vao;
+    GLint locPicture, locStyle, locShade;
+    GLuint fbo, art, depth;     /* the 4:3 background picture (RGBA8, mipmapped) and its depth */
+    int artW, artH, levels;
+    unsigned char *keep;        /* per draw of keepFrame: 1 = a background draw */
+    int keepCap, keepFound, keepValid;
+    uint64_t keepFrame;
+    int ready;                  /* the picture is drawn for readyFrame at readyW x readyH */
+    uint64_t readyFrame;
+    int readyW, readyH;
+    int encoding;               /* the background is being encoded into the picture */
+    int failed;
+} HleBackdrop;
+
 /* sampler key bits: modeS (2) | modeT (2) | linear | mip | anisotropic */
 #define HLE_SAMPLER_KEYS 128
 
@@ -750,7 +775,13 @@ typedef struct HleRenderer {
     uint64_t skyFrame;      /* encodes so far (the padded textures' last use) */
     HleForest forest;       /* the volumetric trees (high quality, config.trees3D): species, wall joins, the encode's instances */
     GLint envFaceVPLoc, envPassLoc;   /* uniforms of the program: the environment face's view-projection, 1 in the environment pass */
+    HleBackdrop backdrop;   /* the front end's background across a wider target's sides (high quality, config.backdrop) */
 } HleRenderer;
+/* High quality, a front-end screen on a target wider than 4:3 (config.backdrop): its background drawn alone into the 4:3 picture
+ * (hle_renderer_encode, before its pass); then the sides of the target from it (before the frame's draws). */
+void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts);
+void hle_backdrop_draw_sides(HleRenderer *r, const HleFrame *f, int width, int height);
+void hle_backdrop_free(HleRenderer *r);
 
 int  hle_renderer_init(HleRenderer *r, const char *resources, const char *texture_pack);
 void hle_renderer_free(HleRenderer *r);
