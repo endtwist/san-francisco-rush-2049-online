@@ -172,6 +172,15 @@ export class NetMatch {
   }
 
   /**
+   * The protocol without the game, between frames: timers, acks, pings, the host's finalised ticks, this peer's inputs already
+   * scheduled. The page calls it from a heartbeat that runs when the display frames do not (a hidden tab has none; a run of slow
+   * frames leaves long gaps), so the other peers keep hearing this one. It simulates nothing; the next step does.
+   */
+  pump(now: number): void {
+    for (const pkt of this.session.update(now)) this.transport.send(pkt.to, pkt.bytes);
+  }
+
+  /**
    * One host frame. At most maxTicksPerStep ticks are simulated, the re-simulated ones of a rollback included: a rollback deeper
    * than that is spread over several frames (the ticks between the restored state and the rollback's tick are canonical, so
    * inputsFor gives their canonical records), and so is a catch-up.

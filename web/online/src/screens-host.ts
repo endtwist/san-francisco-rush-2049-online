@@ -31,6 +31,7 @@ import {
   REGION_NAMES,
   emptyAction,
   emptyMatch,
+  emptyResults,
   emptyRoom,
   emptySeat,
   emptyState,
@@ -264,6 +265,17 @@ export class LobbyScreensHost {
   async matchFinished(results: OnlineResults): Promise<void> {
     this.state.results = structuredClone(results);
     await this.perform({ ...emptyAction(OnlineActionKind.MATCH_DONE) });
+    this.publish();
+  }
+
+  /**
+   * The player left a race whose connection was lost (the match page's "return to lobby"): no results from this game; the lobby
+   * hears that it left the race (MATCH_DONE without results), and the screens say why.
+   */
+  async matchLeft(): Promise<void> {
+    this.state.results = emptyResults();
+    await this.perform({ ...emptyAction(OnlineActionKind.MATCH_DONE) });
+    this.state.status = 'CONNECTION LOST: YOU LEFT THE RACE';
     this.publish();
   }
 

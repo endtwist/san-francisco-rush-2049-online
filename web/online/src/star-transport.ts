@@ -89,7 +89,12 @@ interface Link {
   pendingIce: RTCIceCandidateInit[];
   /** Local candidates waiting until the offer or answer has been posted (they must not overtake it). */
   outgoingIce: { kind: 'ice' | 'ice-done'; data: string }[] | null;
+  /** This side closed it on purpose (a host move, a new offer, bye, the end): its close is no loss to repair. */
+  ending: boolean;
 }
+
+/** A link the host did not close on purpose (its data channel or its connection died) is offered again this long after. */
+export const RELINK_DELAY_MS = 1000;
 
 export class StarTransport {
   private readonly links = new Map<number, Link>();
@@ -104,6 +109,8 @@ export class StarTransport {
   private hostSeat: number;
   /** Signalling or WebRTC errors seen (they do not stop the other links). */
   readonly errors: string[] = [];
+  /** Links offered again after they were lost (RELINK_DELAY_MS). */
+  relinks = 0;
 
   constructor(private readonly opts: StarTransportOptions) {
     this.factory = opts.peerConnection ?? browserPeerConnection;
@@ -135,6 +142,7 @@ export class StarTransport {
     if (this.closed || seat === this.hostSeat) return;
     this.hostSeat = seat;
     for (const l of this.links.values()) {
+      l.ending = true;
       l.channel?.close();
       l.pc.close();
       this.setState(l, 'closed', `host moved to seat ${seat}`);
@@ -185,6 +193,7 @@ export class StarTransport {
       ),
     );
     for (const l of this.links.values()) {
+      l.ending = true;
       l.channel?.close();
       l.pc.close();
       this.setState(l, 'closed');
@@ -213,6 +222,7 @@ export class StarTransport {
       remoteSet: false,
       pendingIce: early,
       outgoingIce: [],
+      ending: false,
     };
     pc.onicecandidate = (ev) => {
       const msg = {
@@ -224,7 +234,7 @@ export class StarTransport {
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed')
-        this.setState(link, 'closed', `connection ${pc.connectionState}`);
+        this.lost(link, `connection ${pc.connectionState}`);
     };
     pc.ondatachannel = (ev) => this.attach(link, ev.channel);
     this.links.set(seat, link);
@@ -249,12 +259,30 @@ export class StarTransport {
     link.channel = channel;
     channel.binaryType = 'arraybuffer';
     channel.onopen = () => this.setState(link, 'open');
-    channel.onclose = () => this.setState(link, 'closed', 'data channel closed');
+    channel.onclose = () => this.lost(link, 'data channel closed');
     channel.onmessage = (ev) => {
       const bytes = toBytes(ev.data);
       if (bytes) this.opts.onMessage(link.seat, bytes);
     };
     if (channel.readyState === 'open') this.setState(link, 'open');
+  }
+
+  /**
+   * A link closed. Unless this side closed it on purpose, it is a loss (the remote tab's channel or connection died, an ICE
+   * failure): the host offers that seat a new link RELINK_DELAY_MS later, if the star still has the same host and no newer link
+   * to it; the peer takes the new offer as it takes any (replacing the dead link). The session resyncs over it by itself.
+   */
+  private lost(link: Link, reason: string) {
+    this.setState(link, 'closed', reason);
+    if (link.ending || this.closed || !this.isHost) return;
+    link.ending = true;
+    link.pc.close();
+    const host = this.hostSeat;
+    setTimeout(() => {
+      if (this.closed || this.hostSeat !== host || !this.isHost || this.links.get(link.seat) !== link) return;
+      this.relinks++;
+      this.offerTo(link.seat).catch((e: Error) => this.errors.push(`offer again to ${link.seat}: ${e.message}`));
+    }, RELINK_DELAY_MS);
   }
 
   private setState(link: Link, state: LinkState, reason?: string) {
@@ -290,6 +318,7 @@ export class StarTransport {
           }
           const old = this.links.get(seat);
           if (old) {
+            old.ending = true;
             this.setState(old, 'closed', 'replaced by a new offer');
             old.pc.close();
           }
@@ -324,6 +353,7 @@ export class StarTransport {
         case 'bye': {
           const link = this.links.get(seat);
           if (!link) return;
+          link.ending = true;
           link.channel?.close();
           link.pc.close();
           this.setState(link, 'closed', 'bye');

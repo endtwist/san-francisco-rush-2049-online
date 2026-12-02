@@ -283,3 +283,65 @@ describe('star with the lobby as the host arbiter (the browser setup)', () => {
     expect(desyncs(sim)).toEqual([]);
   });
 });
+
+describe('a host change at the race start (the browser run where the old host froze at tick 33)', () => {
+  // 2 humans and 14 drones, the browser's timeouts: seat 1 hears nothing from the host for the race's first 1.6 s, reports it,
+  // and the lobby gives it the term while it holds no canonical tick; the old host meanwhile finalised a few hundred ticks of its
+  // own. On the relink the old host drops them all (they are not the new host's), while its INPUTs from before the drop, still
+  // in flight, ack ticks it no longer holds.
+  const kinds = Array.from({ length: 16 }, (_, s) => (s < 2 ? 'human' : 'ai'));
+  it.each(Array.from({ length: 24 }, (_, i) => i * 97 + 5))('seed %i: the old host catches up on the new host\'s timeline and races on', (seed) => {
+    const sim = new MatchSim({
+      seats: 16,
+      seed,
+      seatKinds: kinds,
+      lobby: {},
+      config: { hostTimeoutMs: 1200, gatherTimeoutMs: 1500, relinkGraceMs: 10000 },
+      net: { jitter: 0.6 },
+    });
+    sim.at(sim.tickTime(0), () => sim.partition(1, true));
+    sim.at(sim.tickTime(0) + 1600, () => sim.partition(1, false));
+    sim.run(sim.tickTime(1500) + 600);
+    const { live, common, digests } = agreeOnTimeline(sim);
+    expect(live.length).toBe(2);
+    expect(sim.lobby!.term.hostSeat).toBe(1);
+    expect(digests.size).toBe(1);
+    // no page stays behind: both hold the timeline up to the end of the run
+    expect(common).toBeGreaterThan(1500 - 60);
+    expect(sim.peers[0].session.stats.truncatedTicks).toBeGreaterThan(0);
+  });
+
+  it.each([2049, 5, 808])('seed %i: a host whose first race frame takes 2.5 s keeps the term inside the start grace', (seed) => {
+    const sim = new MatchSim({
+      seats: 16,
+      seed,
+      seatKinds: kinds,
+      lobby: {},
+      config: { hostTimeoutMs: 1200, gatherTimeoutMs: 1500, relinkGraceMs: 10000, startGraceMs: 6000 },
+    });
+    sim.at(sim.tickTime(3), () => sim.freeze(0, 2500));
+    sim.run(sim.tickTime(900));
+    const { live, common, digests } = agreeOnTimeline(sim);
+    expect(live.length).toBe(2);
+    expect(digests.size).toBe(1);
+    expect(common).toBeGreaterThan(900 - 60);
+    expect(sim.lobby!.reports).toBe(0);
+    expect(sim.lobby!.term.term).toBe(0);
+    expect(sim.peers[0].session.role).toBe('host');
+  });
+
+  it('after the start grace a silent host is still reported', () => {
+    const sim = new MatchSim({
+      seats: 16,
+      seed: 3,
+      seatKinds: kinds,
+      lobby: {},
+      config: { hostTimeoutMs: 1200, gatherTimeoutMs: 1500, relinkGraceMs: 10000, startGraceMs: 6000 },
+    });
+    sim.at(sim.tickTime(0) + 1000, () => sim.kill(0));
+    sim.run(sim.tickTime(900));
+    expect(sim.lobby!.term.hostSeat).toBe(1);
+    expect(sim.peers[1].session.role).toBe('host');
+    expect(sim.peers[1].session.log.last).toBeGreaterThan(900 - 60);
+  });
+});

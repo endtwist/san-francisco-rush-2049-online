@@ -64,6 +64,8 @@ function runPeers(opts: {
   frameMs?: number;
   frames?: number;
   delayMs?: number;
+  /** Seat 0's tab is hidden for these frames: no display frame steps it, only the page's heartbeat pumps it (every 3rd frame, 50 ms). */
+  hostHidden?: { from: number; to: number };
 }) {
   const seats = [0, 1, 2];
   const request = {
@@ -110,6 +112,10 @@ function runPeers(opts: {
       } else i++;
     }
     for (const s of seats) {
+      if (s === 0 && opts.hostHidden && frame >= opts.hostHidden.from && frame < opts.hostHidden.to) {
+        if (frame % 3 === 0) matches[0].pump(now);
+        continue;
+      }
       games[s].padTick = Math.max(0, matches[s].session.currentTick(now));
       const r = matches[s].step(now);
       if (r.rollback !== null) rollbacks++;
@@ -216,5 +222,24 @@ describe('NetMatch', () => {
     expect(maxSimulated).toBeLessThanOrEqual(6);
     for (const [i, g] of games.entries())
       expect(g.simulatedTick).toBeGreaterThan(matches[i].session.currentTick(300 * 50) - 20);
+  });
+
+  it('a host whose tab is hidden for 5 s (no display frames, the heartbeat pumps it) keeps the host role and the peers their ticks', () => {
+    const hidden = { from: 120, to: 420 };
+    const { matches, games } = runPeers({
+      game: (s) => new TimelineGame(s),
+      hostHidden: hidden,
+      frames: 700,
+    });
+    for (const m of matches) {
+      expect(m.session.hostSeat).toBe(0);
+      expect(m.session.stats.hostChanges).toBe(0);
+      expect(m.session.stats.migrations).toBe(0);
+    }
+    expect(matches[0].session.role).toBe('host');
+    const last = Math.min(...matches.map((m) => m.session.log.last));
+    expect(last).toBeGreaterThan(500);
+    const truth = replay(matches[0].session.log, last);
+    for (const g of games) expect(g.stateHash(last)).toBe(truth);
   });
 });

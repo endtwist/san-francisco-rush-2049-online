@@ -150,4 +150,49 @@ describe('StarTransport over the lobby signalling', () => {
     expect(transports.slice(1).flatMap((t) => t.errors)).toEqual([]);
     await Promise.all(transports.slice(1).map((t) => t.close()));
   });
+  it('offers a dead link again: a peer whose connection died gets a new one, and datagrams flow again', async () => {
+    const clients: LobbyClient[] = [];
+    for (let i = 0; i < 2; i++) {
+      const c = clientFor(lobby, 300 + i);
+      await c.createSession(`RELINK ${i}`);
+      clients.push(c);
+    }
+    const room = await clients[0].createRoom({ name: 'RELINK ROOM' });
+    await clients[1].joinRoom(room.id);
+    const members = (await clients[0].getRoom(room.id)).members;
+    const players: SeatPlayer[] = members.map((m) => ({ seat: m.seat, playerId: m.playerId }));
+    const received: string[] = [];
+    const states: string[] = [];
+    const transports = clients.map((c, i) => {
+      const seat = members.find((m) => m.playerId === c.playerId)!.seat;
+      return new StarTransport({
+        signal: new SignalChannel(c, room.id, { waitMs: 500 }),
+        selfSeat: seat,
+        hostSeat: 0,
+        players,
+        iceServers: [],
+        peerConnection: fakePeerConnection,
+        onMessage: (_from, bytes) => received.push(`${i}:${new TextDecoder().decode(bytes)}`),
+        onLinkState: (s, state, reason) => states.push(`${i}->${s} ${state}${reason ? ` (${reason})` : ''}`),
+      });
+    });
+    await transports[1].start();
+    await transports[0].start();
+    const [host, peer] = transports;
+    await until(() => host.linkState(1) === 'open' && peer.linkState(0) === 'open');
+    // the peer's connection dies (no bye: a crashed renderer, an ICE failure)
+    const peerLink = (peer as unknown as { links: Map<number, { pc: FakePeerConnection }> }).links.get(0)!;
+    peerLink.pc.close();
+    await until(() => host.linkState(1) === 'closed');
+    expect(states).toContain('0->1 closed (data channel closed)');
+    await until(() => host.linkState(1) === 'open' && peer.linkState(0) === 'open', 8000);
+    expect(host.relinks).toBe(1);
+    expect(host.send(1, new TextEncoder().encode('again'))).toBe(true);
+    expect(peer.send(0, new TextEncoder().encode('back'))).toBe(true);
+    await until(() => received.includes('1:again') && received.includes('0:back'));
+    // a close on purpose is no loss: no new offer after the end
+    await Promise.all(transports.map((t) => t.close()));
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(host.relinks).toBe(1);
+  }, 20000);
 });

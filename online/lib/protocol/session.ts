@@ -411,6 +411,11 @@ export class NetSession {
         if (m.next > l.next) {
           l.next = m.next;
           l.lastAckMs = now;
+        } else if (m.next < l.next) {
+          // the peer holds less than its ack said: it dropped ticks of an older host (a host change; its HELLO said so, and an
+          // INPUT sent before the drop overtook that HELLO), or a reordered INPUT. Its ack goes down: what it lacks is sent again
+          // once the ack stays put for retransmitMs (a reordered INPUT's ack is raised again by the next one long before that)
+          l.next = m.next;
         }
         if (this.gather) this.gather.hellos.set(from, m.next); // it follows us: as good as a HELLO
         this.maybeReturn(from);
@@ -485,7 +490,8 @@ export class NetSession {
     const timeout = this.cfg.hostTimeoutMs * (this.currentTick(now) < 0 ? 3 : 1);
     if (now - this.lastHeardHost > timeout) {
       if (this.cfg.hostArbiter === 'lobby') {
-        if (now >= this.graceUntil && now - this.lastSilentNoticeMs >= this.cfg.hostTimeoutMs) {
+        const inStartGrace = this.hostClock(now) - this.match.startMs < this.cfg.startGraceMs;
+        if (!inStartGrace && now >= this.graceUntil && now - this.lastSilentNoticeMs >= this.cfg.hostTimeoutMs) {
           this.lastSilentNoticeMs = now;
           const humans = this.humanSeats(this.log.kindsAfter(this.log.last));
           this.notices.push({
