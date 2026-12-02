@@ -33,6 +33,7 @@ struct RHLEDrawU {
     var eye = SIMD4<Float>()      // the camera's world position
     var camRight = SIMD4<Float>(), camUp = SIMD4<Float>(), camFwd = SIMD4<Float>()   // its axes; .w: the SHEEN texgen scales
     var look = SIMD4<Float>()     // the look's scene pass (RHLELook): colour gain, material, writes the normal / motion targets
+    var nearFade = SIMD4<Float>() // x: a smoke puff's near fade (RHLERenderer.smokeNearFade; the combined alpha times x), 0 = none
 }
 
 /// The view transform of the draw-list and GLB vertex shaders after the widescreen placement (buffer 2; RHLEShaders RHLEViewU).
@@ -498,6 +499,39 @@ public final class RHLERenderer {
         var lookTargets = false     // the look's scene pass: the draw writes the normal / motion targets (a surface)
     }
 
+    /// NEW (view only, high quality; Rush2049-Win/src/hle_render.c smoke_near_fade, which has the measurements): the game's smoke puffs
+    /// fade out as they come near the eye or grow over a large part of the screen. The game draws them with no near clipping (F3DEX2.NoN),
+    /// so a puff the camera passes covers the bottom of the screen with one flat grey quad for a frame or two. The fade is the smaller of:
+    /// by distance, fully shown from smokeFadeFar, gone at smokeFadeNear (clip w, 16 units per foot); by size, fully shown up to
+    /// smokeFadeSmall of the screen, gone at smokeFadeLarge (NDC area: the whole screen is 4). A puff with a vertex at or behind the eye
+    /// plane is gone. Returns the alpha factor: 1 none, 0 nothing left.
+    static let smokeFadeNear: Float = 2 * 16, smokeFadeFar: Float = 5 * 16, smokeFadeSmall: Float = 0.5, smokeFadeLarge: Float = 1
+    static func smokeNearFade(_ d: RHLEDraw, vertices: Data) -> Float {
+        let stride = RHLEFrame.vertexStride
+        guard (d.first + d.n) * stride <= vertices.count else { return 1 }
+        var nearest = Float.greatestFiniteMagnitude, area: Float = 0, behind = false
+        vertices.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            var t = 0
+            while t + 3 <= d.n && !behind {
+                var x = SIMD3<Float>(), y = SIMD3<Float>()
+                for k in 0..<3 {
+                    let o = (d.first + t + k) * stride
+                    let px = raw.loadUnaligned(fromByteOffset: o, as: Float.self), py = raw.loadUnaligned(fromByteOffset: o + 4, as: Float.self)
+                    let pw = raw.loadUnaligned(fromByteOffset: o + 12, as: Float.self)
+                    if !(pw > 0) { behind = true; break }
+                    nearest = min(nearest, pw)
+                    x[k] = px / pw; y[k] = py / pw
+                }
+                if !behind { area += abs((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])) * 0.5 }
+                t += 3
+            }
+        }
+        if behind { return 0 }
+        let byDistance = (nearest - smokeFadeNear) / (smokeFadeFar - smokeFadeNear)
+        let bySize = (smokeFadeLarge - area) / (smokeFadeLarge - smokeFadeSmall)
+        return min(1, max(0, min(byDistance, bySize)))
+    }
+
     func drawState(_ d: RHLEDraw, sx: Float) -> DrawState {
         var s = DrawState()
         let omH = d.omH, omL = d.omL
@@ -681,7 +715,10 @@ public final class RHLERenderer {
                 stats.drawsSubmitted += 1
                 continue
             }
+            let smokeFade = config.highQuality && d.kind == 0 && name.hasPrefix("SMOKE") ? RHLERenderer.smokeNearFade(d, vertices: vdata) : 1
+            if smokeFade <= 0 { stats.drawsSkipped += 1; continue }   // a smoke puff at the eye: faded out
             var s = drawState(d, sx: sx)
+            if smokeFade < 1 { s.u.nearFade.x = smokeFade }
             if pass == .lookScene { setLookTargets(&s, d: d, car: d.call >= 0 && carCalls.contains(d.call)) }
             if let fog = pixelFog?.params[i] { s.u.fogp = SIMD4(1, fog.x, fog.y, 0) }
             if let sc = scene, d.call >= 0, sc.sheenCalls.contains(d.call) {   // an N64 car's SHEEN shell: the real environment

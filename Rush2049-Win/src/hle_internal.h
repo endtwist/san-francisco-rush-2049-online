@@ -317,7 +317,8 @@ typedef struct {
     float tsize[8][4];
     int32_t mode[4], bl0[4], bl1[4], lod[4];
     float misc[4];
-    int32_t ext[4];         /* GL port only: x = decal (depth bias in the shader) */
+    int32_t ext[4];         /* GL port only: x = decal (depth bias in the shader); y = near fade of a smoke puff (hle_render.c smoke_near_fade:
+                               the combined alpha times y / 1024; 0 = none) */
     float xf[4];            /* GL port only: x' = x * xf.x + xf.y * w (the 4:3 squeeze, or the widescreen race layout's placement) */
     float fogp[4];          /* per-pixel fog (high quality, RHLEPixelFog): x > 0.5 on, y mul, z ofs */
     float refl[4];          /* car paint reflection (high quality, hle_reflect.c): x mode (0 off, 1 GLB body, 2 N64 SHEEN shell), y strength,

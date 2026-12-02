@@ -47,7 +47,7 @@
 "    ivec4 bl1;              // final blender:   P, A, M, B\n" \
 "    ivec4 lod;              // TEXLOD on, max level, alpha to coverage (high quality), -\n" \
 "    vec4 misc;              // prim lod frac, prim depth (<0: none), final blend in shader, target px per fb px\n" \
-"    ivec4 ext;              // GL port: x = decal (depth bias)\n" \
+"    ivec4 ext;              // GL port: x = decal (depth bias); y = near fade (alpha times y / 1024; 0 = none)\n" \
 "    vec4 xf;                // GL port: x' = x * xf.x + xf.y * w (4:3 squeeze / widescreen race layout)\n" \
 "    vec4 fogp;              // per-pixel fog (high quality): x > 0.5 on, y mul, z ofs\n" \
 "    vec4 refl;              // car paint reflection (high quality): x mode (0 off, 1 GLB body, 2 N64 SHEEN shell), y strength, z F0, w mip\n" \
@@ -434,6 +434,7 @@ HLE_TREE_MODEL_FS
 "\n"
 "// Alpha compare, blender cycle 0 (two-cycle fog), final blender.\n"
 "void rhle_finish(vec4 cmb, vec4 shade, float zpos) {\n"
+"    if (u.ext.y > 0) cmb.a *= float(u.ext.y) / 1024.0;     // a smoke puff near the eye fades out (high quality)\n"
 "    // alpha compare: 1 = threshold vs blend alpha, 2 = coverage-from-alpha (tex edge)\n"
 "    float coverage = 1.0;\n"
 "    if (u.lod.z != 0) {\n"

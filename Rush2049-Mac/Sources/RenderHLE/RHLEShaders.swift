@@ -49,6 +49,7 @@ enum RHLEShaders {
                                           // camRight.w / camUp.w: 1 / (512 * the shell's G_TEXTURE scale s / t)
         float4 look;          // the look's scene pass (RHLELook; rhle_look): x colour gain (the game's additive light in HDR),
                               // y material (1 car, 2 world, 3 sky / backdrop), z 1 = writes the normal / motion targets
+        float4 nearFade;      // x: a smoke puff's near fade (high quality, RHLERenderer.smokeNearFade): alpha times x; 0 = none
     };
 
     // st and shade are interpolated at the centroid of the covered samples. On a multisampled target a pixel on a triangle's
@@ -191,6 +192,7 @@ enum RHLEShaders {
     // Alpha compare, blender cycle 0 (two-cycle fog), final blender.
     static FOut rhle_finish(float4 cmb, float4 shade, VOut in, constant RHLEDrawU &u) {
         FOut o;
+        if (u.nearFade.x > 0.0) cmb.a *= u.nearFade.x;   // a smoke puff near the eye fades out (high quality)
         if (rhle_writes_depth) o.depth = (u.misc.y >= 0.0) ? u.misc.y : in.pos.z;
         // alpha compare: 1 = threshold vs blend alpha, 2 = coverage-from-alpha (tex edge)
         float alphaWidth = fwidth(cmb.a);

@@ -746,6 +746,45 @@ static int prepare_model(HleRenderer *r, const HleModel *m, int callIndex, HleFr
 /* the time each frame may spend building models (hle_models.c): about a quarter of a 60 Hz frame */
 #define HLE_MODEL_BUILD_MS 4.0
 
+/* NEW (view only, high quality): the game's smoke puffs (objects SMOKE*) fade out as they come near the eye or grow over a large part of
+ * the screen. The game draws them with no near clipping (F3DEX2.NoN), so a puff the camera passes covers the bottom of the screen with one
+ * flat grey quad for a frame or two. Measured in a solo online room (Track 3, 1 lap): a smoke triangle over a quarter of the screen in 0.9 %
+ * of the frames as built, 1.8 % with the draw-time interpolation (which shows each built frame about twice); of 233 such draws 38 were
+ * within 2 ft of the eye, 95 within 5 ft and 100 farther (mean area 60 % of the screen): a fade by distance alone left most of them.
+ * The fade is the smaller of: by distance, fully shown from SMOKE_FADE_FAR, gone at SMOKE_FADE_NEAR (clip w, 16 units per foot); by size,
+ * fully shown up to SMOKE_FADE_SMALL of the screen, gone at SMOKE_FADE_LARGE (NDC area: the whole screen is 4). A draw with a vertex at or
+ * behind the eye plane is gone. The Original look draws them as the game does. Returns the fade for HleDrawU.ext[1] (1 .. 1023: alpha times
+ * fade / 1024), 0 for none (not a smoke draw, or neither near nor large), -1 for nothing left. */
+#define SMOKE_FADE_NEAR (2.0f * 16)
+#define SMOKE_FADE_FAR (5.0f * 16)
+#define SMOKE_FADE_SMALL 0.5f
+#define SMOKE_FADE_LARGE 1.0f
+static int smoke_near_fade(const HleRenderer *r, const HleFrame *f, const HleDraw *d, const uint8_t *vdata)
+{
+    if (!r->config.highQuality || d->kind != 0 || d->call < 0 || d->call >= f->ncalls) return 0;
+    int o = f->calls[d->call].objectIndex;
+    if (o < 0 || o >= f->nobjs || strncmp(f->objects[o].name, "SMOKE", 5) != 0) return 0;
+    if ((uint64_t)d->first + d->n > (uint64_t)f->nverts) return 0;
+    float nearest = 1e30f, area = 0;
+    for (uint32_t t = 0; t + 3 <= d->n; t += 3) {
+        float x[3], y[3];
+        for (int k = 0; k < 3; k++) {
+            float p[4];
+            memcpy(p, vdata + (size_t)(d->first + t + k) * HLE_VERTEX_STRIDE, sizeof p);
+            if (!(p[3] > 0)) return -1;
+            if (p[3] < nearest) nearest = p[3];
+            x[k] = p[0] / p[3]; y[k] = p[1] / p[3];
+        }
+        area += fabsf((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])) * 0.5f;
+    }
+    float byDistance = (nearest - SMOKE_FADE_NEAR) / (SMOKE_FADE_FAR - SMOKE_FADE_NEAR);
+    float bySize = (SMOKE_FADE_LARGE - area) / (SMOKE_FADE_LARGE - SMOKE_FADE_SMALL);
+    float fade = byDistance < bySize ? byDistance : bySize;
+    if (fade >= 1) return 0;
+    int k = (int)(1024 * fade);
+    return k < 1 ? -1 : k;
+}
+
 void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts)
 {
     if (!f || width <= 0 || height <= 0 || f->fbW <= 0 || f->fbH <= 0) return;
@@ -827,8 +866,11 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         /* GL port: a draw reading past the vertex section would read outside
          * the VBO (Metal: past the buffer); skipped. */
         if ((uint64_t)d->first + d->n > (uint64_t)f->nverts) { r->stats.drawsSkipped++; continue; }
+        int smokeFade = smoke_near_fade(r, f, d, vdata);
+        if (smokeFade < 0) { r->stats.drawsSkipped++; continue; }   /* a smoke puff at the eye: faded out */
         HleDrawState s;
         hle_draw_state(r, d, sx, &s);
+        s.u.ext[1] = smokeFade;
         int forestPlan = forest ? hle_forest_plan(&r->forest, i) : -1;
         const HleForestPlan *wallPlan = forestPlan >= 0 && r->forest.plans[forestPlan].wall ? &r->forest.plans[forestPlan] : NULL;
         const HleForestPlan *wholeStrip = NULL;
