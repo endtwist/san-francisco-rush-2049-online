@@ -12,6 +12,7 @@
  * Prints one line per room ("ROOM <id> <code> <name> players=<n>") and one per started match.
  */
 import { setTimeout as delay } from 'node:timers/promises';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../lib/protocol/types.js';
 
 interface Args {
   url: string;
@@ -37,7 +38,7 @@ class Bot {
   ) {}
 
   async call<T = Record<string, unknown>>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = { 'x-forwarded-for': this.ip };
+    const headers: Record<string, string> = { 'x-forwarded-for': this.ip, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) };
     if (this.token) headers.authorization = `Bearer ${this.token}`;
     if (body !== undefined) headers['content-type'] = 'application/json';
     const res = await fetch(this.base + path, {

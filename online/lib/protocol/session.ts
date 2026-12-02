@@ -30,6 +30,7 @@ import {
   type MatchInfo,
   type PackedInput,
   type ProtocolConfig,
+  type TimelineClock,
   type TimelineEvent,
 } from './types.js';
 import {
@@ -44,6 +45,7 @@ import {
   MSG_SYNC_REQ,
   MSG_VERDICT,
   WireError,
+  VersionError,
   decode,
   encode,
   type Msg,
@@ -63,7 +65,9 @@ export type Notice =
   /** hostArbiter 'lobby': the host has been silent for hostTimeoutMs; report it (repeated while it stays silent). */
   | { type: 'host-silent'; seat: number; epoch: number; humans: number[]; next: number }
   /** hostArbiter 'lobby': this host was frozen for longer than hostTimeoutMs; ask the lobby whether it still is (confirmHost). */
-  | { type: 'host-check'; seat: number; epoch: number };
+  | { type: 'host-check'; seat: number; epoch: number }
+  /** A peer's message of another protocol version arrived (once per seat): that page runs another build, and the two cannot play. */
+  | { type: 'version'; seat: number; version: number };
 
 interface Link {
   /** The peer's last contiguous canonical tick + 1 (its ack). */
@@ -98,6 +102,11 @@ export interface SessionStats {
   truncatedTicks: number;
   /** Changes of the adaptive input delay (ProtocolConfig.adaptiveInputDelay). */
   inputDelayChanges: number;
+  /** Host: changes of the timeline clock's rate (ProtocolConfig.minRate), and the slowest rate it set. */
+  rateChanges: number;
+  minRateSet: number;
+  /** Messages of another protocol version (a page of another build), and the newest version seen in them. */
+  otherVersion: number;
 }
 
 /**
@@ -116,6 +125,9 @@ export interface SessionObserver {
 const LATE_RAISE = 3;
 const LATE_WINDOW = 60;
 const ON_TIME_TICKS = 1800;
+
+/** Host: a seat's lag (its INPUTs) counts for the timeline clock's rate this long after it came. */
+const LAG_FRESH_MS = 1000;
 
 /** Below this silence the host waits for a seat's input; above it the seat's ticks finalise at the deadline. */
 const CONNECTED_MS = 300;
@@ -153,6 +165,13 @@ export class NetSession {
   private verdictSeen = new Set<number>();
 
   private gather: Gather | null = null;
+  /** The timeline clock (the host's, as the last CANON from it carried; the host's own on the host). */
+  timeline: TimelineClock;
+  /** Host: each seat's simulation lag as its last INPUT said, and when it came. */
+  private seatLags = new Map<number, { lag: number; at: number }>();
+  private lastRateUpdateMs = -Infinity;
+  /** The seats whose messages of another protocol version were reported (notice 'version'). */
+  private versionReported = new Set<number>();
   /** First tick finalised in the current host epoch. */
   private epochBase = 0;
   private buffered: { seat: number; tick: number; input: PackedInput }[] = [];
@@ -176,12 +195,16 @@ export class NetSession {
     stalls: 0,
     truncatedTicks: 0,
     inputDelayChanges: 0,
+    rateChanges: 0,
+    minRateSet: 1,
+    otherVersion: 0,
   };
 
   constructor(opts: { match: MatchInfo; seat: number; now: number; config?: Partial<ProtocolConfig> }) {
     this.cfg = { ...DEFAULT_CONFIG, ...opts.config };
     this.baseInputDelay = this.cfg.inputDelay;
     this.match = opts.match;
+    this.timeline = { anchorClock: opts.match.startMs, anchorTick: 0, rate: 1 };
     this.seat = opts.seat;
     this.log = new CanonLog(opts.match.seatCount, opts.match.seatKinds);
     this.predictor = new Predictor(this.log, opts.seat);
@@ -203,8 +226,17 @@ export class NetSession {
   hostClock(now: number): number {
     return now + this.clock.offset;
   }
+  /** The timeline's tick at `now` (fractional): the timeline clock at the host's clock now (TimelineClock). */
+  timelineTick(now: number): number {
+    const c = this.timeline;
+    return c.anchorTick + ((this.hostClock(now) - c.anchorClock) * c.rate) / TICK_MS;
+  }
   currentTick(now: number): number {
-    return Math.floor((this.hostClock(now) - this.match.startMs) / TICK_MS);
+    return Math.floor(this.timelineTick(now));
+  }
+  /** The timeline's ticks per ms of real time (1 / TICK_MS at the full rate). */
+  get ticksPerMs(): number {
+    return this.timeline.rate / TICK_MS;
   }
   get clockSynced(): boolean {
     return this.clock.synced;
@@ -236,7 +268,8 @@ export class NetSession {
    * Time sync of a peer whose machine cannot keep its simulation at the timeline's tick (NetMatch adapts it): its simulation and view
    * run this many ticks behind the clock, so it predicts that much less far past the canonical ticks (shallower rollbacks, no holds),
    * instead of falling behind and catching up in bursts. Its inputs are still scheduled on the clock (they reach the host on time);
-   * the player sees the race this much later. 0 on the host.
+   * the player sees the race this much later. Each INPUT tells the host this lag, and the host slows the timeline clock for it
+   * (ProtocolConfig.minRate), so that the lag can shrink again.
    */
   simLagTicks = 0;
 
@@ -365,7 +398,7 @@ export class NetSession {
 
   /** The tick this peer's simulation and view are at now, fractional: the timeline's tick less the time sync's lag (simLagTicks). */
   tickNow(now: number): number {
-    return (this.hostClock(now) - this.match.startMs) / TICK_MS - this.simLagTicks;
+    return this.timelineTick(now) - this.simLagTicks;
   }
 
   /** The clock's offset to the timeline host (ms; 0 on the host). */
@@ -385,6 +418,14 @@ export class NetSession {
     try {
       m = decode(bytes);
     } catch (e) {
+      if (e instanceof VersionError) {
+        this.stats.otherVersion++;
+        if (!this.versionReported.has(from)) {
+          this.versionReported.add(from);
+          this.notices.push({ type: 'version', seat: from, version: e.version });
+        }
+        return;
+      }
       if (e instanceof WireError) {
         this.stats.badPackets++;
         return;
@@ -406,6 +447,7 @@ export class NetSession {
         if (m.epoch > this.epoch) this.acceptHost(from, m.epoch, now);
         else if (from !== this.hostSeat) return;
         this.lastHeardHost = now;
+        if (m.t === MSG_CANON) this.timeline = m.clock;
         {
           const before = this.log.last;
           this.onCanon(from, m.epoch, m.base, m.ticks);
@@ -468,6 +510,7 @@ export class NetSession {
           l.next = m.next;
         }
         if (this.gather) this.gather.hellos.set(from, m.next); // it follows us: as good as a HELLO
+        this.seatLags.set(from, { lag: m.lag, at: now });
         this.maybeReturn(from);
         if (m.inputs.length && this.observer?.inputArrived) {
           const newest = m.first + m.inputs.length - 1;
@@ -516,6 +559,7 @@ export class NetSession {
       case MSG_CANON:
         if (m.epoch > this.epoch) {
           this.acceptHost(from, m.epoch, now);
+          this.timeline = m.clock;
           this.onCanon(from, m.epoch, m.base, m.ticks);
         }
         return;
@@ -579,6 +623,7 @@ export class NetSession {
         t: MSG_INPUT,
         seat: this.seat,
         epoch: this.epoch,
+        lag: this.simLagTicks,
         next: this.log.next,
         first: inputs.length ? from : this.log.next,
         inputs,
@@ -617,6 +662,7 @@ export class NetSession {
         host.queueEvent({ type: this.match.aiTakeover ? EV_AI_TAKEOVER : EV_PARK, seat: s });
       }
     }
+    this.updateRate(now);
     const hostTick = this.currentTick(now);
     if (hostTick >= 0) for (const rec of host.advance(hostTick)) this.confirmLocal(rec);
     for (const [s, l] of this.links) this.sendCanonTo(s, l, now);
@@ -633,6 +679,29 @@ export class NetSession {
           this.send(s, { t: MSG_VERDICT, epoch: this.epoch, tick, votes: v });
       this.onVerdict(tick, v);
     }
+  }
+
+  /**
+   * Host: the timeline clock's rate from the seats' lags (ProtocolConfig.minRate): the largest lag reported in the last LAG_FRESH_MS
+   * (the host's own among them) past rateLagDeadband slows the clock by rateSlowdownPerTick a tick, eased by rateStep per rateUpdateMs.
+   * A change re-anchors the clock at the tick of the moment (no jump); the CANONs carry it to the peers.
+   */
+  private updateRate(now: number) {
+    const c = this.cfg;
+    if (c.minRate >= 1 || now - this.lastRateUpdateMs < c.rateUpdateMs) return;
+    this.lastRateUpdateMs = now;
+    let lag = this.simLagTicks;
+    for (const [seat, v] of this.seatLags) {
+      if (now - v.at < LAG_FRESH_MS) lag = Math.max(lag, v.lag);
+      else this.seatLags.delete(seat);
+    }
+    const target = Math.max(c.minRate, Math.min(1, 1 - c.rateSlowdownPerTick * Math.max(0, lag - c.rateLagDeadband)));
+    const rate = this.timeline.rate;
+    const next = Math.abs(target - rate) <= c.rateStep ? target : rate + Math.sign(target - rate) * c.rateStep;
+    if (next === rate) return;
+    this.timeline = { anchorClock: this.hostClock(now), anchorTick: this.timelineTick(now), rate: next };
+    this.stats.rateChanges++;
+    this.stats.minRateSet = Math.min(this.stats.minRateSet, next);
   }
 
   private updateGather(now: number) {
@@ -994,7 +1063,7 @@ export class NetSession {
     for (let a = from, k = 0; a <= end && k < maxPackets; a += per, k++) {
       const ticks = this.log.slice(a, Math.min(end, a + per - 1));
       if (ticks.length === 0) return;
-      this.send(to, { t, epoch: this.epoch, base: this.epochBase, seatCount: this.match.seatCount, ticks });
+      this.send(to, { t, epoch: this.epoch, base: this.epochBase, clock: this.timeline, seatCount: this.match.seatCount, ticks });
     }
   }
 

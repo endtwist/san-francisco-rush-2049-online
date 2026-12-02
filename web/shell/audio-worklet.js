@@ -13,6 +13,10 @@
 //     that it is `prime` again (with a short crossfade from the last frame played: no click);
 //   - a queue above `hardMax` is cut to `prime` at once (a long stall's catch-up);
 // and every STATS_EVERY the processor posts its queue depth and counts to the page (shell.js window.rushAudioStats).
+//
+// An online match whose clock the host slows (a slow peer: online/lib/protocol/types.ts TimelineClock) makes fewer samples a second:
+// the worker says so ({ speed }), and the queue plays that much slower (linear interpolation between frames), a pitch a few percent
+// lower, so that it neither runs dry nor needs trims.
 'use strict';
 
 const STANDING_WINDOW = 0.5;   // s
@@ -47,15 +51,25 @@ class RushMixerOutput extends AudioWorkletProcessor {
     this.fadeFromLeft = 0;
     this.fadeFromRight = 0;
     this.stats = { queuedMax: 0, trims: 0, trimmedFrames: 0, underruns: 0, overflowFrames: 0 };
+    this.speed = 1;                              // queued frames played per output frame
+    this.frac = 0;                               // the play position between frame `read` and the next one
     // the samples come from the page (after its frames), or from a worker that runs the mixer itself (the online match's simulation):
     // that one hands over a port of its own ({ feed }), whose messages are samples too
     this.port.onmessage = (e) => {
-      if (e.data && e.data.feed) e.data.feed.onmessage = (m) => this.push(m.data);
-      else this.push(e.data);
+      if (e.data && e.data.feed) e.data.feed.onmessage = (m) => this.take(m.data);
+      else this.take(e.data);
     };
   }
 
   queued() { return (this.write - this.read + this.capacity) % this.capacity; }
+
+  take(data) {
+    if (data && data.speed !== undefined) this.speed = Math.min(1, Math.max(0.5, Number(data.speed) || 1));
+    else this.push(data);
+  }
+
+  /** The queued frames n output frames take at the play speed (and the one after the last, which the interpolation reads). */
+  needed(n) { return this.speed === 1 ? n : Math.ceil(this.frac + n * this.speed) + 1; }
 
   /** The queue output starts at; the standing level kept (prime + 20 ms) and the cut level (at least 200 ms). */
   setPrime(frames) {
@@ -101,7 +115,7 @@ class RushMixerOutput extends AudioWorkletProcessor {
     const q = this.queued();
     if (q > this.stats.queuedMax) this.stats.queuedMax = q;
     if (this.priming && q >= this.prime) this.priming = false;
-    if (this.priming || q < n) {
+    if (this.priming || q < this.needed(n)) {
       if (!this.priming) {
         this.stats.underruns++;
         this.setPrime(Math.min(this.primeMax, this.prime + this.primeStep));
@@ -114,6 +128,11 @@ class RushMixerOutput extends AudioWorkletProcessor {
     } else {
       for (let i = 0; i < n; i++) {
         let l = this.ring[2 * this.read], r = this.ring[2 * this.read + 1];
+        if (this.speed !== 1) {
+          const next = (this.read + 1) % this.capacity, f = this.frac;
+          l += (this.ring[2 * next] - l) * f;
+          r += (this.ring[2 * next + 1] - r) * f;
+        }
         if (this.fade > 0) {
           const w = this.fade / FADE_FRAMES;
           l = l * (1 - w) + this.fadeFromLeft * w;
@@ -122,7 +141,13 @@ class RushMixerOutput extends AudioWorkletProcessor {
         }
         left[i] = l;
         right[i] = r;
-        this.read = (this.read + 1) % this.capacity;
+        if (this.speed === 1) this.read = (this.read + 1) % this.capacity;
+        else {
+          this.frac += this.speed;
+          const whole = Math.floor(this.frac);
+          this.frac -= whole;
+          this.read = (this.read + whole) % this.capacity;
+        }
       }
       this.lastLeft = left[n - 1];
       this.lastRight = right[n - 1];

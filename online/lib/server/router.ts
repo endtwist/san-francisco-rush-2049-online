@@ -3,7 +3,7 @@
  * vercel.json rewrites /api/rooms/:id/:action to /api/rooms?_id=:id&_action=:action, and handle() accepts
  * either form, so routing does not depend on how the platform passes the path.
  */
-import { PROTOCOL_VERSION } from '../protocol/types.js';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../protocol/types.js';
 import { handleAdmin, isAdminPath } from './admin.js';
 import { defaultContext, type Ctx } from './context.js';
 import {
@@ -68,7 +68,7 @@ function corsHeaders(ctx: Ctx, req: Request): Record<string, string> {
   return {
     'access-control-allow-origin': origin,
     'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
-    'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-headers': `authorization, content-type, ${PROTOCOL_HEADER}`,
     'access-control-allow-credentials': 'true', // the invite session cookie (invites.ts)
     'access-control-max-age': '600',
     vary: 'origin',
@@ -106,6 +106,15 @@ export async function handle(req: Request, ctx: Ctx = defaultContext()): Promise
   }
   for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
   return res;
+}
+
+/** 426 outdated_client: the page plays another protocol version than this lobby's peers (the beacon's leave, which carries no
+ *  headers, is let through: it only frees the seat). */
+function checkProtocol(req: Request) {
+  const v = Number(req.headers.get(PROTOCOL_HEADER) ?? '1');
+  if (v === PROTOCOL_VERSION) return;
+  if (req.method === 'POST' && !req.headers.has('authorization') && new URL(req.url).pathname.endsWith('/leave')) return;
+  throw new HttpError(426, 'outdated_client', `this page plays protocol ${v}, the lobby ${PROTOCOL_VERSION}: reload the page`);
 }
 
 async function route(req: Request, ctx: Ctx): Promise<Response> {
@@ -161,6 +170,10 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
       return json({ playerId: next.playerId, name: next.name });
     }
   }
+
+  // the rooms and the signalling are for a page that plays this protocol: a page of another build (an old tab after a deploy) is told
+  // to reload before it joins a race it could not play (its peers would drop every datagram of it)
+  if (area === 'rooms' || area === 'signal') checkProtocol(req);
 
   if (area === 'rooms') {
     if (a === undefined) {

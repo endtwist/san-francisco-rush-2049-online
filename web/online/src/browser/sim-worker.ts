@@ -17,7 +17,6 @@ import { NEUTRAL_INPUT } from '../../../../online/lib/protocol/types.js';
 import { LinkConditioner } from '../link-conditioner.js';
 import type { DatagramSender } from '../net-match.js';
 import type { FromSim, SimRunSettings, StepSample, ToSim } from './sim-messages.js';
-import { TICK_MS } from '../../../../online/lib/protocol/types.js';
 
 declare function importScripts(...urls: string[]): void;
 declare const createRush: (opts: Record<string, unknown>) => Promise<SimModule>;
@@ -39,9 +38,9 @@ interface SimModule extends OnlineMatchModule {
   _web_view_counts(outPtr: number): void;
   _web_car_bodies(outPtr: number): void;
   _web_car_body_state(car: number, outPtr: number): void;
+  _web_sim_take_frame(lenPtr: number): number;
   _web_sim_frame_bytes(outPtr: number): void;
   _web_sim_build_bench(n: number, outPtr: number): number;
-  _web_sim_take_frame(lenPtr: number): number;
   _web_sim_set_build_settings(wordsPtr: number): void;
   _web_track_paths_max_bytes(): number;
   _web_sim_track_paths(outPtr: number): number;
@@ -60,22 +59,22 @@ const AUDIO_PULL_FRAMES = 2048; // web_main.c WEB_AUDIO_FRAMES
 const LOG_EVERY_STEPS = 30;
 const HEAVY_STEPS_KEPT = 400;
 const round2 = (x: number) => Math.round(x * 100) / 100;
+/** The absolute time (ms) with sub-millisecond precision, the same on the page and here. */
 /** RUSH_BUILD_BENCH: builds per measurement, and the ticks between measurements. */
 const BENCH_BUILDS = 20;
 const BENCH_EVERY = 600;
 /** web_sim_build_bench's fields (gcb.h GCB_BUILD_BENCH_FIELDS), each the mean of the builds */
 const BENCH_FIELDS = ['objmapMs', 'interpretMs', 'packMs', 'untexturedMs', 'texLookups', 'texStateHits', 'texMemoHits', 'texCacheHits',
                       'texDecodes', 'textures', 'loads', 'draws'];
-/** The absolute time (ms) with sub-millisecond precision, the same on the page and here. */
 const nowPrecise = () => performance.timeOrigin + performance.now();
 
 class SimCore {
   private m!: SimModule;
   private run!: OnlineMatchRun;
   private settings!: SimRunSettings;
+  private pad = 0;
   /** The race menu is open on the page: the car coasts. */
   private coast = false;
-  private pad = 0;
   private networkCut = false;
   private started = false;
   private stopped = false;
@@ -175,6 +174,7 @@ class SimCore {
         gatherTimeoutMs: s.gatherTimeoutMs,
         relinkGraceMs: 10000,
         startGraceMs: s.startGraceMs,
+        minRate: s.timeSync ? s.minRate : 1,
       },
     });
     const raw: DatagramSender = { send: (to, bytes) => this.sendRaw(to, bytes) };
@@ -249,7 +249,7 @@ class SimCore {
     const t = session.tickNow(Date.now());
     const behind = session.targetTick(Date.now()) > this.run.timeline.simulatedTick;
     // the next tick's time (a little after it, so the clock has passed it), or at once (a message turn) when there is a tick to run now
-    const waitMs = behind ? 0 : Math.max(0, (Math.floor(t) + 1 - t) * TICK_MS + 0.25);
+    const waitMs = behind ? 0 : Math.max(0, (Math.floor(t) + 1 - t) / session.ticksPerMs + 0.25);
     if (waitMs <= 0) queueMicrotaskTurn(this.loop);
     else setTimeout(this.loop, waitMs);
   };
@@ -272,9 +272,10 @@ class SimCore {
     for (const n of r.notices) this.notices.push(JSON.stringify(n, (_k, v) => (typeof v === 'bigint' ? v.toString(16) : v)));
     this.watchCrash(r.rollback !== null ? (run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : 0) : 0);
     this.postFrame(false);
+    this.followRate(session.timeline.rate);
     this.pumpAudio();
-    const depth = r.rollback !== null && run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : null;
     this.benchBuild();
+    const depth = r.rollback !== null && run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : null;
     const cost = run.stepCost;
     const sample: StepSample = {
       stepMs: round2(stepMs),
@@ -289,7 +290,7 @@ class SimCore {
     const at = nowPrecise();
     post({
       type: 'step',
-      clock: { tickAt: session.tickNow(at), at, ticksPerMs: 1 / TICK_MS },
+      clock: { tickAt: session.tickNow(at), at, ticksPerMs: session.ticksPerMs },
       state: {
         simulatedTick: run.timeline.simulatedTick,
         canonicalTick: session.log.last,
@@ -337,7 +338,6 @@ class SimCore {
     w.speed = speed;
   }
 
-  /** The newest built frame to the page (none: no new frame since the last), with the venue's tables before its first frame. */
   /** Tests (RUSH_BUILD_BENCH): the build's parts measured on the newest frame, every BENCH_EVERY ticks from the setting's tick on. */
   private readonly buildBench: Record<string, number>[] = [];
   private nextBench = -1;
@@ -368,18 +368,19 @@ class SimCore {
     return { frameMessages: messages, frameBlobBytes: blob, framePixelBytes: pixels, framePixelBytesSent: pixelsSent, texelFlushes: flushes };
   }
 
+  /** The newest built frame to the page (none: no new frame since the last), with the venue's tables before its first frame. */
   private postFrame(warm: boolean) {
     const m = this.m;
-    const p = m._web_sim_take_frame(this.lenPtr);
     const t0 = performance.now();
+    const p = m._web_sim_take_frame(this.lenPtr);
     if (!p) return;
     const len = new Uint32Array(m.HEAPU8.buffer, this.lenPtr, 1)[0];
     const bytes = m.HEAPU8.slice(p, p + len).buffer;
     m._free(p);
-    const venue = new Int32Array(bytes, 8 * 4, 1)[0];   // web_frame_transfer.c W_VENUE
     this.timing.framesPosted++;
     this.timing.frameBytesPosted += len;
     this.timing.frameMsPosted += performance.now() - t0;
+    const venue = new Int32Array(bytes, 8 * 4, 1)[0];   // web_frame_transfer.c W_VENUE
     if (venue !== this.venue) this.postVenue(venue);
     m._web_car_bodies(this.bodiesPtr);
     const bodyCounts = new Int32Array(m.HEAPU8.buffer.slice(this.bodiesPtr, this.bodiesPtr + CAR_BODIES_COUNTS * 4));
@@ -430,6 +431,15 @@ class SimCore {
 
   setAudioInterp(sinc: boolean) {
     if (this.audioPort) this.m._web_set_audio_interp(sinc ? 1 : 0);
+  }
+
+  /** The match clock's rate the sound plays at: the worklet plays the mixer's samples this much slower (the game makes that many fewer
+   *  a second), so its queue neither runs dry nor grows. */
+  private soundRate = 1;
+  private followRate(rate: number) {
+    if (rate === this.soundRate || !this.audioPort) return;
+    this.soundRate = rate;
+    this.audioPort.postMessage({ speed: rate });
   }
 
   /** The mixer's ring to the page's AudioWorklet (shell.js audioPump, from here). */
@@ -501,6 +511,7 @@ class SimCore {
 
   setPad(input: number, coast: boolean) {
     this.pad = input;
+    this.coast = coast;
   }
 
   cutNetwork() {
@@ -511,7 +522,6 @@ class SimCore {
     if (this.stopped) return;
     if (this.run) this.postLog();
     console.log(`[sim] local car crashes (tick canonical rollback-depth speed-before speed-after), respawns ${this.crashWatch.respawns}: ` +
-    this.coast = coast;
       this.crashes.map((c) => `${c.tick}/${c.canonical}/${c.rollbackDepth}/${c.speedBefore}/${c.speedAfter}`).join(' '));
     console.log(`[sim] steps held at the rollback window (ticks): ${this.stallTicks.join(' ')}`);
     console.log(`[sim] steps over 50 ms (tick:ms): ${this.longSteps.map(([t, ms]) => `${t}:${ms}`).join(' ')}`);
@@ -632,6 +642,7 @@ class SimCore {
                  snapshotDeltaBytes: snaps.deltaBytes, snapshotLastPieces: snaps.lastSavePieces, simHeapBytes: this.m.HEAPU8.buffer.byteLength,
                  ...this.frameBytes() },
         heavyFrames: this.heavySteps,
+        buildBench: this.buildBench,
         cost: { all: { ...this.cost.all }, heavy: { ...this.cost.heavy },
                 ticksPerFrame: Object.fromEntries([...this.ticksPerStep].map((n, i) => [String(i), n]).filter(([, n]) => n)) },
       },
@@ -642,7 +653,6 @@ class SimCore {
 /** Removes a folder of the instance's file system and everything in it (nothing when it is not there). */
 function removeTree(m: SimModule, path: string) {
   let names: string[];
-        buildBench: this.buildBench,
   try {
     names = m.FS.readdir(path);
   } catch {

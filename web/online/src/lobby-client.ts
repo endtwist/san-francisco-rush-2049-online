@@ -14,6 +14,7 @@ import type {
   RoomSummary,
 } from '../../../online/lib/server/rooms.js';
 import type { HostTermSignal, SignalKind, SignalMessage } from '../../../online/lib/server/signal.js';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../../../online/lib/protocol/types.js';
 import type { IceServer } from '../../../online/lib/server/turn.js';
 
 export type {
@@ -140,7 +141,8 @@ export class LobbyClient {
   }
 
   async request<T>(method: string, path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
-    const headers: Record<string, string> = { ...this.extraHeaders };
+    // the lobby turns away a page of another protocol version (online/lib/server/router.ts checkProtocol: "please reload")
+    const headers: Record<string, string> = { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...this.extraHeaders };
     if ((opts.auth ?? true) && this.token) headers.authorization = `Bearer ${this.token}`;
     if (body !== undefined) headers['content-type'] = 'application/json';
     let res: Response;

@@ -17,6 +17,8 @@ export interface SimRunSettings {
   maxTicksWithFrame: number;
   answerAtOnce: boolean;
   timeSync: boolean;
+  /** The slowest the host runs the match's clock while a seat lags (ProtocolConfig.minRate; 1: never slower). */
+  minRate: number;
   adaptiveInputDelay: boolean;
   rollbackWindow: number;
   hostTimeoutMs: number;
@@ -29,11 +31,11 @@ export interface SimRunSettings {
   /** Tests: the worker's own work is stretched to this many times its length (a CPU throttle's emulation: DevTools throttles pages,
    *  not workers). 1: none. */
   slowdown: number;
-  viewWarmup: boolean;
-  /** Tests: the conditioned link (LinkConditioner), applied here to every datagram (the channels the worker owns and those relayed). */
   /** Tests (RUSH_BUILD_BENCH=T): from tick T on, every 600 ticks, the newest frame built 20 times over (web_sim_build_bench): the parts'
    *  mean times go to the log (buildBench). null: none. */
   buildBenchFrom: number | null;
+  viewWarmup: boolean;
+  /** Tests: the conditioned link (LinkConditioner), applied here to every datagram (the channels the worker owns and those relayed). */
   conditions: { delayMs: number; jitterMs: number; loss: number; seed: number } | null;
 }
 

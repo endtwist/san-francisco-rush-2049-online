@@ -73,6 +73,7 @@ const STATUS_OF_CODE: Record<string, string> = {
   unauthorized: 'SESSION EXPIRED',
   invite_required: 'YOU NEED AN INVITE LINK',
   superseded: 'CONNECTION LOST: OPENED IN ANOTHER TAB',
+  outdated_client: 'NEW VERSION OUT: PLEASE RELOAD THE PAGE',
   [NETWORK_ERROR]: 'LOBBY UNREACHABLE',
 };
 

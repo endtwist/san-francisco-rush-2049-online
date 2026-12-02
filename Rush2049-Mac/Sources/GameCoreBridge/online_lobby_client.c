@@ -16,12 +16,15 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+
 #define LOBBY_HAVE_SOCKETS 1
 #endif
 
 /* the build hash a room checks (peers in one room run one build): the native development builds share this one; the
  * seed bots of online/dev/seed-lobby.ts use it too */
 #define LOBBY_BUILD_HASH "20490001"
+/* the peer protocol's version (online/lib/protocol/types.ts PROTOCOL_VERSION): the lobby lets only its own version into the rooms */
+#define ONLINE_PROTOCOL_VERSION 2
 
 double lobby_client_now_ms(void)
 {
@@ -278,6 +281,8 @@ static HttpReply http_call(OnlineLobbyClient *c, const char *method, const char 
                      method, path, c->host, c->port);
     if (c->token[0]) n += snprintf(head + n, sizeof head - (size_t)n, "Authorization: Bearer %s\r\n", c->token);
     if (c->forwarded_for[0]) n += snprintf(head + n, sizeof head - (size_t)n, "X-Forwarded-For: %s\r\n", c->forwarded_for);
+    /* the lobby turns a client of another peer protocol away from the rooms (online/lib/server/router.ts checkProtocol) */
+    n += snprintf(head + n, sizeof head - (size_t)n, "X-Rush-Protocol: %d\r\n", ONLINE_PROTOCOL_VERSION);
     if (body) n += snprintf(head + n, sizeof head - (size_t)n, "Content-Type: application/json\r\nContent-Length: %d\r\n", blen);
     n += snprintf(head + n, sizeof head - (size_t)n, "\r\n");
     if (send_all(fd, head, (size_t)n) || (body && send_all(fd, body, (size_t)blen))) { close(fd); return reply; }

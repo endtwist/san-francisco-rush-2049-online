@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { makeContext, type Ctx } from '../lib/server/context.js';
 import { HttpError } from '../lib/server/http.js';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../lib/protocol/types.js';
 import { MemoryStore } from '../lib/server/memory-store.js';
 import { cleanName, isBlocked } from '../lib/server/names.js';
 import {
@@ -409,7 +410,7 @@ describe('rooms', () => {
     const res = await inProcess(ctx)(
       new Request('http://test/api/rooms', {
         method: 'POST',
-        headers: { authorization: `Bearer ${h.token}`, 'content-type': 'application/json' },
+        headers: { authorization: `Bearer ${h.token}`, 'content-type': 'application/json', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
         body: '{nope',
       }),
     );
@@ -541,8 +542,24 @@ describe('health', () => {
       ok: true,
       store: 'memory',
       turnConfigured: false,
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
     });
+  });
+});
+
+describe('protocol version', () => {
+  it('turns a page of another protocol version away from the rooms and the signalling: reload', async () => {
+    const h = await player('HOST');
+    const r = await h.call('POST', '/api/rooms', { name: 'OLD', settings: {} });
+    expect(r.status).toBe(201);
+    h.protocol = PROTOCOL_VERSION - 1;
+    for (const [method, path] of [['GET', '/api/rooms'], ['GET', `/api/rooms/${r.body.room.id}`], ['GET', '/api/signal?roomId=x']] as const) {
+      const old = await h.call(method, path);
+      expect(old.status).toBe(426);
+      expect(old.body.error).toBe('outdated_client');
+    }
+    h.protocol = PROTOCOL_VERSION;
+    expect((await h.call('GET', '/api/rooms')).status).toBe(200);
   });
 });
 

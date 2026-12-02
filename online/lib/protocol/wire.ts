@@ -22,6 +22,7 @@ import {
   type CanonTick,
   type EventType,
   type PackedInput,
+  type TimelineClock,
 } from './types.js';
 
 export const MSG_INPUT = 1;
@@ -35,11 +36,13 @@ export const MSG_VERDICT = 8;
 export const MSG_PING = 9;
 export const MSG_PONG = 10;
 
-/** Peer -> host: this seat's inputs for ticks first..first+count-1, plus its canonical ack. */
+/** Peer -> host: this seat's inputs for ticks first..first+count-1, plus its canonical ack and how far its simulation runs behind the
+ *  clock (ticks, a quarter-tick step, at most 63.75: NetSession.simLagTicks). */
 export interface InputMsg {
   t: typeof MSG_INPUT;
   seat: number;
   epoch: number;
+  lag: number;
   next: number;
   first: number;
   inputs: PackedInput[];
@@ -53,6 +56,8 @@ export interface CanonMsg {
   t: typeof MSG_CANON | typeof MSG_CANON_SYNC;
   epoch: number;
   base: number;
+  /** The sender's timeline clock (a peer takes its host's). */
+  clock: TimelineClock;
   seatCount: number;
   ticks: CanonTick[];
 }
@@ -107,6 +112,12 @@ export type Msg =
   InputMsg | CanonMsg | HelloMsg | HostClaimMsg | SyncReqMsg | HashMsg | VerdictMsg | PingMsg | PongMsg;
 
 export class WireError extends Error {}
+/** A message of another protocol version (a page of an older or newer build). */
+export class VersionError extends WireError {
+  constructor(readonly version: number) {
+    super(`protocol version ${version} != ${PROTOCOL_VERSION}`);
+  }
+}
 
 class Writer {
   private buf: Uint8Array;
@@ -265,6 +276,7 @@ export function encode(m: Msg): Uint8Array {
       if (m.inputs.length > 255) throw new WireError('too many inputs');
       w.u8(m.seat);
       w.u16(m.epoch);
+      w.u8(Math.min(255, Math.max(0, Math.round(m.lag * 4))));
       w.u32(m.next);
       w.u32(m.first);
       w.u8(m.inputs.length);
@@ -274,6 +286,9 @@ export function encode(m: Msg): Uint8Array {
     case MSG_CANON_SYNC:
       w.u16(m.epoch);
       w.u32(m.base);
+      w.f64(m.clock.anchorClock);
+      w.f64(m.clock.anchorTick);
+      w.f64(m.clock.rate);
       writeTicks(w, m.seatCount, m.ticks);
       break;
     case MSG_HELLO:
@@ -318,27 +333,31 @@ export function encode(m: Msg): Uint8Array {
 export function decode(bytes: Uint8Array): Msg {
   const r = new Reader(bytes);
   const ver = r.u8();
-  if (ver !== PROTOCOL_VERSION) throw new WireError(`protocol version ${ver} != ${PROTOCOL_VERSION}`);
+  if (ver !== PROTOCOL_VERSION) throw new VersionError(ver);
   const t = r.u8();
   let m: Msg;
   switch (t) {
     case MSG_INPUT: {
       const s = seat(r.u8());
       const epoch = r.u16();
+      const lag = r.u8() / 4;
       const next = r.u32();
       const first = r.u32();
       const n = r.u8();
       const inputs: PackedInput[] = [];
       for (let i = 0; i < n; i++) inputs.push(r.input());
-      m = { t, seat: s, epoch, next, first, inputs };
+      m = { t, seat: s, epoch, lag, next, first, inputs };
       break;
     }
     case MSG_CANON:
     case MSG_CANON_SYNC: {
       const epoch = r.u16();
       const base = r.u32();
+      const clock = { anchorClock: r.f64(), anchorTick: r.f64(), rate: r.f64() };
+      if (!(clock.rate > 0 && clock.rate <= 1) || !Number.isFinite(clock.anchorClock) || !Number.isFinite(clock.anchorTick))
+        throw new WireError('bad timeline clock');
       const { seatCount, ticks } = readTicks(r);
-      m = { t, epoch, base, seatCount, ticks };
+      m = { t, epoch, base, clock, seatCount, ticks };
       break;
     }
     case MSG_HELLO:
@@ -375,5 +394,5 @@ export function decode(bytes: Uint8Array): Msg {
 
 /** Bytes of a CANON message with `n` ticks, no events. */
 export function canonSize(seatCount: number, n: number): number {
-  return 2 + 2 + 4 + 1 + 4 + 1 + n * (3 + seatCount * INPUT_BYTES);
+  return 2 + 2 + 4 + 24 + 1 + 4 + 1 + n * (3 + seatCount * INPUT_BYTES);
 }
