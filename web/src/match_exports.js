@@ -10,6 +10,7 @@ Module['_gcb_web_match_begin'] = (resources, venue, car, players, seed, startAft
 Module['_gcb_match_advance'] = (tickInputs) => rushRun(() => Module['_web_match_advance'](tickInputs >>> 0));
 Module['_gcb_match_rollback_to'] = (tick) => rushRun(() => Module['_web_match_rollback_to'](tick));
 Module['_gcb_match_reset_to_start'] = () => rushRun(() => Module['_web_match_reset_to_start']());
+Module['_gcb_match_forget_shown'] = () => Module['_web_match_forget_shown']();
 Module['_gcb_match_state_hash'] = (tick, out) => Module['_web_match_state_hash'](tick, out >>> 0);
 Module['_gcb_match_simulated_tick'] = () => Module['_web_match_simulated_tick']();
 Module['_gcb_match_over'] = () => Module['_web_match_over']();

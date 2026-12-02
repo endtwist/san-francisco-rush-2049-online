@@ -147,11 +147,19 @@ export class NetStats {
   /** Wall time between frames that showed a newer game frame (ms): a long one is a visible freeze. */
   readonly shownGap = new Bins(MS_EDGES);
   readonly jitter: Record<Exclude<CarClass, 'far'>, Bins> = { local: new Bins(JITTER_EDGES), remote: new Bins(JITTER_EDGES), ai: new Bins(JITTER_EDGES) };
+  /** A local input's change to the first displayed frame at or past the tick it was scheduled for (ms; the simulation in a worker). */
+  readonly inputToDisplayMs = new Bins([17, 25, 33, 50, 67, 83, 100, 117, 133, 150, 200, 300, 500]);
+  /** How long after its tick's time a built frame reached the page (ms; the simulation in a worker). */
+  readonly frameArrivalMs = new Bins([0, 4, 8, 12, 17, 25, 33, 50, 67, 100, 150, 250]);
+  /** How far behind the session's tick now the displayed picture is (ticks: the draw-time blend's buffer and the frames' arrival). */
+  readonly displayBehindTicks = new Bins([0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 12]);
   readonly audioQueued = new Bins([25, 50, 75, 100, 150, 200, 300, 500, 1000, 2000]);
   frames = 0;
   rollbacks = 0;
   stallFrames = 0;
   teleports = 0;
+  /** Frames left out of the freeze and jitter measures for a test's capture (skipGap). */
+  captureGaps = 0;
   /** Clock offset changes over 1 ms: how many, their summed size and the largest (ms). */
   clockSteps = 0;
   clockStepSumMs = 0;
@@ -214,6 +222,13 @@ export class NetStats {
     }
     this.lastShownTick = tick;
     this.lastShownAt = nowMs;
+  }
+
+  /** The frame just drawn held the page for a test's capture (a PNG written on the drawing thread): its gap is no freeze a player sees. */
+  skipGap(): void {
+    this.lastShownAt = null;
+    this.carTrail = [];
+    this.captureGaps++;
   }
 
   inputArrived(seat: number, tick: number, lead: number): void {
@@ -322,6 +337,10 @@ export class NetStats {
       audio: this.audio ? { ...this.audio, queuedMaxMs: this.audioQueued.toJSON() } : null,
       jitterFt: { local: visible(this.jitter.local), remote: visible(this.jitter.remote), ai: visible(this.jitter.ai) },
       teleports: this.teleports,
+      captureGaps: this.captureGaps,
+      inputToDisplayMs: this.inputToDisplayMs.toJSON(),
+      frameArrivalMs: this.frameArrivalMs.toJSON(),
+      displayBehindTicks: this.displayBehindTicks.toJSON(),
     };
   }
 

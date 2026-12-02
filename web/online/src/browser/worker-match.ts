@@ -37,6 +37,9 @@ interface ViewModule extends AppModule {
 /** Where things are in a frame message's header (web_frame_transfer.c W_*). */
 const HEADER = { tick: 5, carCount: 25, cars: 26, carState: 90 } as const;
 const LINGER_MS = 3000;
+/** The renderer's warm-up before tick 0: up to this many of the race's first ticks, ending this long before tick 0 at the latest. */
+const WARM_UP_TICKS = 120;
+const WARM_UP_MARGIN_MS = 400;
 const FRAMES_KEPT = 8;
 const GRACE_BANDS = 4;
 /** The longest the page waits for the worker's last log after asking it to stop. */
@@ -60,6 +63,8 @@ export interface WorkerMatchContext {
   slowDeviceBenchMs: number;
   cpuBenchMs(): number;
   requestCapture(m: AppModule, carState?: () => unknown): void;
+  /** A test asked for a capture of the next frame drawn. */
+  capturePending(): boolean;
   fail(e: unknown): void;
   backToScreens(): void;
 }
@@ -85,6 +90,8 @@ export class WorkerMatch {
   private clock: SimClock | null = null;
   private state: SimState | null = null;
   private pending: PendingFrame[] = [];
+  /** The local input's changes not displayed yet: when, and the tick each was scheduled for. */
+  private readonly inputChanges: [number, number][] = [];
   /** The cars of the last frames handed to the drawing instance, by tick (the net stats' shown cars). */
   private readonly framedCars = new Map<number, Float32Array>();
   private shownCarState: Int32Array | null = null;
@@ -255,7 +262,10 @@ export class WorkerMatch {
     this.sendBuildSettings();
     if (settings.RUSH_VIEW_WARMUP !== '0') {
       const warmed = this.next('warmed');
-      this.post({ type: 'warm-up' });
+      // the race's fade-in (its first WARM_UP_TICKS): the renderer meets those textures here, not in the race (a slow machine's file
+      // loads held its first frames 100-400 ms each), as long as there is time before tick 0
+      const deadlineMs = request.startAt + host.localMinusServerMs - WARM_UP_MARGIN_MS;
+      this.post({ type: 'warm-up', maxTicks: WARM_UP_TICKS, deadlineMs });
       const w = await warmed;
       this.log.prewarmMs = w.ms;
       console.log(`[online] renderer warmed up before tick 0 in ${w.ms} ms (${w.ticks} ticks, ${w.textures} textures)`);
@@ -358,6 +368,8 @@ export class WorkerMatch {
       stats.clock(msg.state.clockOffsetMs);
       stats.setInputDelay(msg.state.inputDelay);
     }
+    for (const change of msg.inputChanges) this.inputChanges.push(change);
+    if (this.inputChanges.length > 64) this.inputChanges.splice(0, this.inputChanges.length - 64);
     for (const text of msg.notices) {
       this.log.notices.push(text);
       const n = JSON.parse(text) as { type: string; seat: number; epoch: number; humans: number[]; next: number; tick: number };
@@ -376,6 +388,8 @@ export class WorkerMatch {
       bytes, tick: header[HEADER.tick], cars: new Float32Array(bytes.slice(HEADER.cars * 4, (HEADER.cars + 4 * ncars) * 4)),
       carState: header.slice(HEADER.carState, HEADER.carState + 9), bodyCounts, carBodies,
     };
+    const c = this.clock;
+    if (c && !warm && frame.tick >= 0) this.netStats?.stats.frameArrivalMs.add(nowPrecise() - (c.at + (frame.tick - c.tickAt) / c.ticksPerMs));
     this.pending.push(frame);
     if (this.pending.length > 2) {
       this.pending.shift();
@@ -451,6 +465,7 @@ export class WorkerMatch {
       const f0 = performance.now();
       this.post({ type: 'pad', input: this.ctx.pad.read() });
       this.updateNotice(now);
+      const capturing = this.ctx.capturePending();
       this.ctx.requestCapture(m, () => this.carState());
       if (this.pending.length) this.putPending();
       const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
@@ -478,6 +493,8 @@ export class WorkerMatch {
       this.frameWork[Math.min(400, Math.floor(workMs * 4))]++;
       app.frameGovernor?.(workMs, this.lastFrameAt ? frameAt - this.lastFrameAt : 0);
       this.lastFrameAt = frameAt;
+      this.measureDisplay(present);
+      if (capturing) this.netStats?.stats.skipGap();   // a test's capture: the PNG it writes holds this frame, no player sees that
       this.netStats?.afterDisplayFrame(frameAt, workMs);
       if (this.netStats && (this.frames % 30 === 0 || this.state?.finished))
         this.log.netStats = { ...this.netStats.stats.summary(), framesPut: this.timing.framesPut, framesDropped: this.timing.framesDropped };
@@ -501,6 +518,21 @@ export class WorkerMatch {
       return;
     }
     requestAnimationFrame(() => this.frame());
+  }
+
+  /** Where the picture just drawn is on the session's clock: how far behind now, and the local inputs it shows for the first time. */
+  private measureDisplay(present: number) {
+    const m = this.module!, stats = this.netStats?.stats;
+    if (!stats || !m._web_view_frame_clock || present < 0) return;
+    const p = m._web_malloc(32);
+    m._web_view_frame_clock(p);
+    const [cur, prev, factor] = new Float64Array(m.HEAPU8.buffer, p, 3);
+    m._web_free(p);
+    if (cur < 0) return;
+    const shown = prev >= 0 && factor < 1 ? prev + (cur - prev) * factor : cur;
+    stats.displayBehindTicks.add(present - shown);
+    const at = nowPrecise();
+    while (this.inputChanges.length && this.inputChanges[0][1] <= shown) stats.inputToDisplayMs.add(at - this.inputChanges.shift()![0]);
   }
 
   /** The car bodies (online-page.ts countCarBodies): the game's counters from the worker, the renderer's from the drawing instance. */
