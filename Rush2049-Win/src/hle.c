@@ -86,8 +86,9 @@ struct HleView {
     size_t latchedLen;
     void *latchedBlend;
 
-    /* draw-time interpolation (references/display-lists-and-textures.md/061 P6): the last HLE_FRAME_QUEUE built frames, oldest first, each
-     * matched against the one before it (ringMatched); prevB / curB are the pair the last draw blended (copies: the ring owns them) */
+    /* draw-time interpolation (references/display-lists-and-textures.md/061 P6): the last HLE_FRAME_QUEUE built frames, oldest first;
+     * ringMatched[i]: what frame i's blend copy is matched against (MATCHED_TO_NEXT: the frame after it, the pair's drawing; MATCHED_TO_PREVIOUS:
+     * the frame before it, the newest frame's motion; 0 none). prevB / curB are the pair the last draw blended (copies: the ring owns them) */
     Built ring[HLE_FRAME_QUEUE];
     int ringMatched[HLE_FRAME_QUEUE];
     int nring;
@@ -110,7 +111,7 @@ struct HleView {
     /* the high-quality look (hle_look.c): made on first use; the previous positions of the draw-list vertices for its motion */
     HleLook *look;
     int lookFailed;
-    uint8_t *pairStart;     /* the newest frame's vertices at the older frame's transforms (the interpolation at t = 0) */
+    uint8_t *pairStart;     /* the motion's other end: the drawn frame's vertices at the other frame of the pair's transforms */
     size_t pairStartLen;
     const HleFrame *pairStartFrame;
     int pairMatched;
@@ -193,6 +194,8 @@ static void built_free(Built *b)
 /* The lag the draws use moves towards that at most this share of the time between two draws: a change of the lag is the picture running
  * a little slower or faster (at most 10 %), never a jump back or forth of every car on screen */
 #define ARRIVAL_LAG_SLEW 0.1
+enum { MATCHED_TO_NEXT = 1, MATCHED_TO_PREVIOUS = 2 };
+
 static int blendable(const Built *p, const Built *b)
 {
     return p->blend && b->blend && p->source == 1 && b->source == 1 && b->tick > p->tick && p->session == b->session;
@@ -223,9 +226,12 @@ static void push(HleView *h, Built b)
     h->ring[n] = b;
     h->ringMatched[n] = 0;
     memset(&h->blendStats, 0, sizeof h->blendStats);
+    /* the pair (n - 1, n) is drawn from the older frame's draw list moved toward the newer one (hle_draw): the older frame matched against
+     * the newer */
+    if (n > 0) h->ringMatched[n - 1] = 0;
     if (n > 0 && blendable(&h->ring[n - 1], &b)) {
-        gcb_hle_blend_match(h->ring[n - 1].blend, b.blend, &h->blendStats);
-        h->ringMatched[n] = 1;
+        gcb_hle_blend_match(b.blend, h->ring[n - 1].blend, &h->blendStats);
+        h->ringMatched[n - 1] = MATCHED_TO_NEXT;
     }
     h->nring = n + 1;
     /* the newest pair until a draw with a clock picks the one its time lies in (choose_pair) */
@@ -234,7 +240,7 @@ static void push(HleView *h, Built b)
     h->curB = h->ring[n];
     h->hasPrev = n > 0;
     if (n > 0) h->prevB = h->ring[n - 1];
-    h->pairMatched = h->ringMatched[n];
+    h->pairMatched = n > 0 && h->ringMatched[n - 1] == MATCHED_TO_NEXT;
 }
 
 /* The pair of kept frames the time shown (present tick less the arrival lag) lies in: the newest pair once it is past the newest frame,
@@ -249,32 +255,49 @@ static void choose_pair(HleView *h, double present_tick)
     h->prevB = h->ring[i - 1];
     h->curB = h->ring[i];
     h->hasPrev = h->hasCur = 1;
-    h->pairMatched = h->ringMatched[i];
+    h->pairMatched = h->ringMatched[i - 1] == MATCHED_TO_NEXT;
     h->pairStartFrame = NULL;
 }
 
-/* The look's previous positions (Renderer.swift HLEView.previousPositions): each vertex moves by (newest - at the older frame's
- * transforms) per game frame, a game frame being fieldsPerFrame 1/60 s. NULL: no pair. */
+/* the ring index of the frame of built record b, -1 when it has left the ring */
+static int ring_index(const HleView *h, const Built *b)
+{
+    for (int i = 0; i < h->nring; i++) if (h->ring[i].frame == b->frame) return i;
+    return -1;
+}
+
+/* The look's previous positions (Renderer.swift HLEView.previousPositions): each vertex moves by (the pair's newer pose - its older pose)
+ * per game frame, a game frame being fieldsPerFrame 1/60 s. f is the frame drawn: the pair's older one (its draw list moved toward the
+ * newer frame, hle_draw), or the newer one as built. NULL: no pair. */
 static const uint8_t *previous_positions(HleView *h, const uint8_t *cur, const HleFrame *f)
 {
-    if (!h->hasPrev || !h->hasCur || !h->prevB.blend || !h->curB.blend || h->curB.frame != f) return NULL;
+    if (!h->hasPrev || !h->hasCur || !h->prevB.blend || !h->curB.blend) return NULL;
+    int fromOlder = f == h->prevB.frame && h->pairMatched;
+    if (!fromOlder && f != h->curB.frame) return NULL;
     size_t n = (size_t)f->nverts * HLE_VERTEX_STRIDE;
-    if ((size_t)gcb_hle_blend_nverts(h->curB.blend) * HLE_VERTEX_STRIDE != n || n == 0) return NULL;
+    if ((size_t)gcb_hle_blend_nverts(fromOlder ? h->prevB.blend : h->curB.blend) * HLE_VERTEX_STRIDE != n || n == 0) return NULL;
     if (h->pairStartFrame != f) {
         GcbBlendStats st;
         memset(&st, 0, sizeof st);
-        if (!h->pairMatched) { gcb_hle_blend_match(h->prevB.blend, h->curB.blend, &st); h->pairMatched = 1; }
         if (h->pairStartLen < n) { uint8_t *b = realloc(h->pairStart, n); if (!b) return NULL; h->pairStart = b; h->pairStartLen = n; }
-        if (gcb_hle_blend_verts(h->prevB.blend, h->curB.blend, 0, h->pairStart, n, &st) < 0) return NULL;
+        if (fromOlder) {   /* the older frame's vertices at the newer frame's transforms */
+            if (gcb_hle_blend_verts(h->curB.blend, h->prevB.blend, 0, h->pairStart, n, &st) < 0) return NULL;
+        } else {           /* the newer frame's at the older frame's: its copy matched against the older frame, unless a later frame took it */
+            int i = ring_index(h, &h->curB);
+            if (i < 0 || h->ringMatched[i] == MATCHED_TO_NEXT || !blendable(&h->prevB, &h->curB)) return NULL;
+            if (h->ringMatched[i] != MATCHED_TO_PREVIOUS) { gcb_hle_blend_match(h->prevB.blend, h->curB.blend, &st); h->ringMatched[i] = MATCHED_TO_PREVIOUS; }
+            if (gcb_hle_blend_verts(h->prevB.blend, h->curB.blend, 0, h->pairStart, n, &st) < 0) return NULL;
+        }
         h->pairStartFrame = f;
     }
     if (h->prevVertsLen < n) { uint8_t *b = realloc(h->prevVerts, n); if (!b) return NULL; h->prevVerts = b; h->prevVertsLen = n; }
     memcpy(h->prevVerts, cur, n);
     float step = 1.0f / (float)(h->fieldsPerFrame > 0 ? h->fieldsPerFrame : 2);
+    const uint8_t *older = fromOlder ? f->verts : h->pairStart, *newer = fromOlder ? h->pairStart : f->verts;
     for (int v = 0; v < f->nverts; v++) {
         float o[4], a[4], b[4];
         size_t at = (size_t)v * HLE_VERTEX_STRIDE;
-        memcpy(o, h->prevVerts + at, sizeof o); memcpy(a, h->pairStart + at, sizeof a); memcpy(b, f->verts + at, sizeof b);
+        memcpy(o, h->prevVerts + at, sizeof o); memcpy(a, older + at, sizeof a); memcpy(b, newer + at, sizeof b);
         for (int k = 0; k < 4; k++) o[k] -= (b[k] - a[k]) * step;
         memcpy(h->prevVerts + at, o, sizeof o);
     }
@@ -603,7 +626,8 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
         h->hasLastPresent = 1;
     }
     if (has_tick && h->interpEnabled) choose_pair(h, present_tick);
-    HleFrame *f = h->hasCur && h->curB.frame ? h->curB.frame : h->frame;   /* the newer frame of the pair the time shown lies in */
+    HleFrame *f = h->hasCur && h->curB.frame ? h->curB.frame : h->frame;   /* the newer frame of the pair the time shown lies in (the older one,
+                                                                              moved toward it, while the draw blends: below) */
     h->rhle.config.aspect = (float)width / (float)(height > 1 ? height : 1);   /* widescreen: 3D widened, 2D 4:3 centred */
     /* high quality, in a race (its first frame, racing; the pause menu included): the widescreen race layout (HUD at the edges,
      * split-screen views widened, hle_widescreen.c); the x clip of the next build covers its widest view */
@@ -618,8 +642,14 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
     h->lastFactor = 1;
     h->rhle.forest.nshownEyes = 0;
     double k = factor_at(h, has_tick, present_tick);
-    if (k >= 0 && k < 1 && h->curB.frame == f) {
-        size_t n = (size_t)gcb_hle_blend_nverts(h->curB.blend) * HLE_VERTEX_STRIDE;
+    /* Between the two frames of the pair the older frame's draw list is drawn, its vertices moved toward the newer frame's transforms
+     * (factor k). Each frame's list holds what the game drew for its own camera: the newer frame's, drawn from a camera up to a frame behind
+     * it, left out the road just behind its camera, which the earlier camera still sees at the bottom of the screen (a flat area of the
+     * clear colour with the next road polygon's edge on top, on 1 % of the blended frames of a solo online room on Track 3, 0 % of the frames
+     * as built). Moving forward from the older frame shows less near the camera, and what it lacks is at the far end and the edges. */
+    if (k >= 0 && k < 1 && h->pairMatched && h->prevB.frame) {
+        f = h->prevB.frame;
+        size_t n = (size_t)gcb_hle_blend_nverts(h->prevB.blend) * HLE_VERTEX_STRIDE;
         if (h->vbufLen != n) {
             uint8_t *nb = realloc(h->vbuf, n ? n : 1);
             if (nb) { h->vbuf = nb; h->vbufLen = n; }
@@ -627,18 +657,19 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
         if (h->vbuf && h->vbufLen == n) {
             GcbBlendStats st;
             memset(&st, 0, sizeof st);
-            int rc = gcb_hle_blend_verts(h->prevB.blend, h->curB.blend, (float)k, h->vbuf, n, &st);
+            int rc = gcb_hle_blend_verts(h->curB.blend, h->prevB.blend, (float)(1 - k), h->vbuf, n, &st);
             if (rc >= 0) { verts = h->vbuf; h->lastFactor = k; h->blendStats.verts_blended = st.verts_blended; }
             /* the views' eyes where the blended matrices put them (the model trees' place in the game's world) */
-            const HleFrame *pf = h->prevB.frame;
-            if (rc >= 0 && pf && pf->nviewEyes == f->nviewEyes && pf->mirrored == f->mirrored) {
+            const HleFrame *nf = h->curB.frame;
+            if (rc >= 0 && nf && nf->nviewEyes == f->nviewEyes && nf->mirrored == f->mirrored) {
                 for (int v = 0; v < f->nviewEyes; v++)
-                    for (int c = 0; c < 3; c++) h->rhle.forest.shownEyes[v][c] = pf->viewEyes[v][c] + (f->viewEyes[v][c] - pf->viewEyes[v][c]) * (float)k;
+                    for (int c = 0; c < 3; c++) h->rhle.forest.shownEyes[v][c] = f->viewEyes[v][c] + (nf->viewEyes[v][c] - f->viewEyes[v][c]) * (float)k;
                 h->rhle.forest.nshownEyes = f->nviewEyes;
             }
             /* Swift: RHLERenderer.encode uses the replacement only when its size matches the frame's */
             if (verts && n != (size_t)f->nverts * HLE_VERTEX_STRIDE) verts = NULL;
         }
+        if (!verts) f = h->curB.frame;   /* no blend after all: the newer frame as built */
     }
     if (h->traceInterp) {
         h->encodes++;
