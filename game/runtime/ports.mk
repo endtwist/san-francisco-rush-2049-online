@@ -680,6 +680,7 @@ PP_PROD_SRCS := \
   race/match_start.c \
   race/view_state.c \
   render/ghost_car.c \
+  render/name_tags.c \
   frontend/records_link.c \
   frontend/records_online.c \
   frontend/attract_demo_race.c \

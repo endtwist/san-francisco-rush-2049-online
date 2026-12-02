@@ -21,6 +21,7 @@ void gcb_online_handoff_regions(void (*add)(void *user, const void *p, size_t n)
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
 #include "render/view_detail.h"   /* gcb_set_view_detail */
 #include "render/ghosting_style.h"   /* ghosting_cars_style_set */
+#include "render/name_tags.h"   /* name_tags_set, name_tags_every_car_set */
 extern u32 paint_colors_rgba5551[32];   /* car_model_tables_init: the 32 paint colours (gcb_paint_index) */
 #include "audio/audio_thread.h"
 #include "audio/audio_out.h"
@@ -432,6 +433,12 @@ int gcb_boot_start(const char *resources)
     {   /* NEW: how a car in its grace period after a re-placement is drawn (render/ghost_car.h): blink (default), translucent, original */
         const char *g = getenv("RUSH_GHOSTING");
         ghosting_cars_style_set(g && !strcmp(g, "translucent") ? GHOSTING_TRANSLUCENT : g && !strcmp(g, "original") ? GHOSTING_ORIGINAL : GHOSTING_BLINK);
+    }
+    {   /* NEW: the other players' names over their cars in an online match (render/name_tags.h): RUSH_NAME_TAGS=0 off, =all over every
+         * other racing car in any race (the AI's too: a local game shows them, for the hosts' checks) */
+        const char *t = getenv("RUSH_NAME_TAGS");
+        name_tags_set(!(t && !strcmp(t, "0")));
+        name_tags_every_car_set(t && !strcmp(t, "all"));
     }
     /* the threaded boot can wait where the game spins on the in-flight gfx task count
      * (game/race/race_load.c 0x800A5BB8, frontend fe10_*): hand hardware time on,

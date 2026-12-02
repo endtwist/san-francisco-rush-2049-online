@@ -4,7 +4,9 @@
  *    goes to the columns a view covers, by their size; each view is drawn centred in its widened range at the 4:3 scale;
  *  - HUD = texture / fill rectangles and the HUD's 3D icons (w < 48), grouped into elements of touching boxes, each
  *    anchored by the third of its view (or column) it sits in; a fill across the framebuffer or across a column outside
- *    the views is stretched over the same range of the target. */
+ *    the views is stretched over the same range of the target;
+ *  - a texture rectangle with the name tags' mark (the online version's names over the cars, game/render/name_tags.c: other mode H
+ *    bits 4 to 7, the dither, 0x90) belongs to a point of the 3D view: it moves with its view as the 3D draws do. */
 #include "hle_internal.h"
 #include <math.h>
 #include <stdlib.h>
@@ -27,6 +29,8 @@ static Box scissor_box(const HleDraw *d)
     Box b = { (float)d->scissor[0] / 4, (float)d->scissor[1] / 4, (float)d->scissor[2] / 4, (float)d->scissor[3] / 4 };
     return b;
 }
+/* a texture rectangle with the name tags' mark (other mode H bits 4 to 7 = 0x90, game/render/name_tags.c NAME_TAG_MARK): a point of the 3D view */
+static int world_anchored(const HleDraw *d) { return d->kind == 1 && (d->omH & 0xF0) == 0x90; }
 static int same_box(const Box *a, const Box *b) { return a->x0 == b->x0 && a->x1 == b->x1 && a->y0 == b->y0 && a->y1 == b->y1; }
 static int cmp_float(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
 
@@ -178,6 +182,14 @@ int hle_wide_layout(HleWideLayout *L, const HleFrame *f, const uint8_t *verts, i
             L->p[i].hasScale = 1;
             L->p[i].scale = W * r / tw;
             L->p[i].offset = 2 * (t0 + (W / 2 - b->x0) * r) / tw - 1;
+            continue;
+        }
+        if (world_anchored(&f->draws[i])) {
+            for (int k = 0; k < nviews; k++) if (contains(&views[k], bx, by)) {
+                L->p[i].offset = centre_shift(&m, &vt[k]) * 2 / tw;
+                L->p[i].hasScissor = 1; L->p[i].sx0 = vt[k].t0; L->p[i].sx1 = vt[k].t1;
+                break;
+            }
             continue;
         }
         hud[nhud++] = i;

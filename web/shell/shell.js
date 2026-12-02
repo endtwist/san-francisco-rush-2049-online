@@ -292,6 +292,24 @@
     };
   }
 
+  // ---- Show player names (view only: the other players' names over their cars in an online match, game/render/name_tags.h). On
+  // unless turned off; kept in this browser and handed to each instance through web_name_tags_set, at once (no restart), never through
+  // the environment, which an online match hashes.
+  const NAMES_KEY = 'rush2049-player-names';
+  function playerNamesOn() {
+    try { return localStorage.getItem(NAMES_KEY) !== 'off'; } catch (e) { return true; }
+  }
+  function applyPlayerNames(module) {
+    if (module && module._web_name_tags_set) module._web_name_tags_set(playerNamesOn() ? 1 : 0);
+  }
+  site.setPlayerNames({
+    get: () => (playerNamesOn() ? 'on' : 'off'),
+    set(value) {
+      try { localStorage.setItem(NAMES_KEY, value === 'off' ? 'off' : 'on'); } catch (e) { /* no storage: this page only */ }
+      for (const m of liveInstances) applyPlayerNames(m);
+    },
+  });
+
   // RUSH_WINDOW_SIZE=WxH: the drawing size (default 640x480; the Mac app's window size makes captures comparable pixel for pixel).
   // With high quality and no RUSH_WINDOW_SIZE the canvas follows the window's shape instead (widescreen: the renderer widens the 3D
   // and lays the race HUD out to the edges) at the display's pixel density (at most 2). The page shows the canvas full-bleed
@@ -507,6 +525,7 @@
         if (!module || !mainDone) return;
         liveInstances.add(module);
         applyHighQuality(module);
+        applyPlayerNames(module);
         resolve(module);
       };
       createRush({
