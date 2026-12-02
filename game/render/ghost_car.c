@@ -20,6 +20,7 @@
 #include "render/scene_native.h"
 #include "race/race_seats.h"
 #include "render/view_detail.h"
+#include "native/view_pass.h"   /* view_pass_isolation: on in an online match */
 #include "native/loaders/nl_objs.h"
 #include <math.h>
 
@@ -330,7 +331,9 @@ void car_bodies_view_begin(s32 view)
         if (root < 0 || !car_racing(car))
             continue;
         ghost_car.roots[car] = root;
-        if (view_detail()->draw_distance_scale > 1.0f)   /* the high-quality view (gcb_set_view_detail): the original ends at fog */
+        /* the high-quality view (gcb_set_view_detail), and every look of an online match (NEW: the original look culled a racing car past its
+         * model's last level, so far cars of a full field were not drawn at all; a local game keeps the original's cull, which ends at fog) */
+        if (view_detail()->draw_distance_scale > 1.0f || view_pass_isolation)
             draw_far_car(car, root, view);
         if (ghost_car.ghosting_style == GHOSTING_ORIGINAL || !car_ghosting(car))
             continue;
