@@ -281,7 +281,7 @@ How a game frame drives it is shown at the top of `session.ts`. In short:
 Time is a number passed in, and addresses are seat numbers. There is no DOM, no WebRTC and no Node API, so the
 same logic can run in the web host and be called from (or ported to) the Wasm game.
 
-**Wire format: binary, versioned.** Every message is `[u8 version=1][u8 type][body]`, big-endian. JSON isn't used
+**Wire format: binary, versioned.** Every message is `[u8 version][u8 type][body]` (version: `PROTOCOL_VERSION`, now 3), big-endian. JSON isn't used
 here, for three reasons:
 
 1. **Size.** A 16-seat canonical tick is 83 bytes in binary and ~600-900 in JSON. The host sends 15 peers 60 ticks/s
@@ -302,6 +302,17 @@ Lobby and signalling traffic stays JSON over HTTP.
 | 7 HASH         | peer → host      | tick, u64 state hash                                                                  |
 | 8 VERDICT      | host → peers     | tick, every vote (each peer computes the majority itself)                             |
 | 9/10 PING/PONG | peer ↔ host      | clock sync to the host's clock                                                        |
+| 11 WATCH       | spectator → host | `next`: the first tick it needs (0: no state yet, send a snapshot first)              |
+| 12 SNAPSHOT    | host → spectator | tick, total, offset, a piece of the snapshot image of the state after that tick       |
+
+**Spectators** (`spectate.ts`, protocol 3). A room member with no seat in the running match (it joined during the race) can watch it.
+It offers the timeline host a link of its own (signal `offer` with `{watch: matchId, sdp}`): one reliable, ordered data channel `watch`,
+link ids from `SPECTATOR_LINK_BASE` (64) so they never meet a seat. It sends WATCH; the host (`SpectatorFeed`) answers with a snapshot of
+the state after the newest tick every peer's hash agreed on (the app's: web/online `spectate-snapshot.ts`), then streams every canonical
+tick after it as CANON. The spectator (`SpectatorStream`) simulates canonical ticks only, `PlaybackClock`'s delay (45 ticks) behind the
+newest one, and sends no input and no hash: the match, its timeline and its votes are the racers'. After a host change it offers the new
+host and its WATCH says where it is (no new snapshot); a tick that comes again with other inputs than one it already simulated (a split's
+losing side) makes it start over. Several spectators waiting together share one snapshot.
 
 A pad is 19 button bits plus stick x/y as s8. The host rejects unknown bits and sticks beyond ±90.
 
@@ -477,7 +488,7 @@ long polls cost ~4 Redis commands per second of waiting, and only while connecti
 - **The browser host glue.** RTCPeerConnection setup driven by `/api/signal` and `/api/turn`, mapping data
   channels to seats, the clock offset to the server, and wiring the ONLINE screens (references/front-end-screens.md, still demo data) to
   these endpoints.
-- Spectating, mid-race join into an AI seat (the protocol supports fast-forward from the log, but the lobby has no
+- Mid-race join into an AI seat (the protocol supports fast-forward from the log, but the lobby has no
   endpoint for it yet), replays, and a desync → AI-drop policy.
 
 ## Known limits

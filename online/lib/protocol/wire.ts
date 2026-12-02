@@ -35,6 +35,9 @@ export const MSG_HASH = 7;
 export const MSG_VERDICT = 8;
 export const MSG_PING = 9;
 export const MSG_PONG = 10;
+/** Spectators (lib/protocol/spectate.ts), on a spectator's link to the host only. */
+export const MSG_WATCH = 11;
+export const MSG_SNAPSHOT = 12;
 
 /** Peer -> host: this seat's inputs for ticks first..first+count-1, plus its canonical ack and how far its simulation runs behind the
  *  clock (ticks, a quarter-tick step, at most 63.75: NetSession.simLagTicks). */
@@ -108,8 +111,28 @@ export interface PongMsg {
   hostClock: number;
 }
 
+/**
+ * Spectator -> host: send me the race from tick `next` on (I hold the state after next - 1); next 0: I hold no state yet, send a snapshot
+ * first. Sent again on every new link (a host change).
+ */
+export interface WatchMsg {
+  t: typeof MSG_WATCH;
+  next: number;
+}
+/**
+ * Host -> spectator: bytes offset..offset+bytes.length of the snapshot image of the state after canonical tick `tick` (total bytes in all;
+ * the spectator's link is reliable and ordered, so the pieces come in order). The canonical ticks from tick + 1 on follow as CANON.
+ */
+export interface SnapshotMsg {
+  t: typeof MSG_SNAPSHOT;
+  tick: number;
+  total: number;
+  offset: number;
+  bytes: Uint8Array;
+}
+
 export type Msg =
-  InputMsg | CanonMsg | HelloMsg | HostClaimMsg | SyncReqMsg | HashMsg | VerdictMsg | PingMsg | PongMsg;
+  InputMsg | CanonMsg | HelloMsg | HostClaimMsg | SyncReqMsg | HashMsg | VerdictMsg | PingMsg | PongMsg | WatchMsg | SnapshotMsg;
 
 export class WireError extends Error {}
 /** A message of another protocol version (a page of an older or newer build). */
@@ -166,6 +189,11 @@ class Writer {
     this.dv.setUint16(this.pos + 3, p & 0xffff);
     this.pos += INPUT_BYTES;
   }
+  raw(b: Uint8Array) {
+    this.ensure(b.length);
+    this.buf.set(b, this.pos);
+    this.pos += b.length;
+  }
   done(): Uint8Array {
     return this.buf.slice(0, this.pos);
   }
@@ -215,6 +243,12 @@ class Reader {
     const xy = this.dv.getUint16(this.pos + 3);
     this.pos += INPUT_BYTES;
     return b * 65536 + xy;
+  }
+  raw(n: number): Uint8Array {
+    this.need(n);
+    const v = this.bytes.slice(this.pos, this.pos + n);
+    this.pos += n;
+    return v;
   }
   end() {
     if (this.pos !== this.bytes.length) throw new WireError('trailing bytes');
@@ -268,7 +302,7 @@ function readTicks(r: Reader): { seatCount: number; ticks: CanonTick[] } {
 }
 
 export function encode(m: Msg): Uint8Array {
-  const w = new Writer(m.t === MSG_CANON || m.t === MSG_CANON_SYNC ? 1200 : 64);
+  const w = new Writer(m.t === MSG_CANON || m.t === MSG_CANON_SYNC ? 1200 : m.t === MSG_SNAPSHOT ? 20 + m.bytes.length : 64);
   w.u8(PROTOCOL_VERSION);
   w.u8(m.t);
   switch (m.t) {
@@ -324,6 +358,17 @@ export function encode(m: Msg): Uint8Array {
       w.u32(m.seq);
       w.f64(m.t0);
       w.f64(m.hostClock);
+      break;
+    case MSG_WATCH:
+      w.u32(m.next);
+      break;
+    case MSG_SNAPSHOT:
+      if (m.offset + m.bytes.length > m.total) throw new WireError('snapshot piece past its total');
+      w.u32(m.tick);
+      w.u32(m.total);
+      w.u32(m.offset);
+      w.u32(m.bytes.length);
+      w.raw(m.bytes);
       break;
   }
   return w.done();
@@ -385,6 +430,18 @@ export function decode(bytes: Uint8Array): Msg {
     case MSG_PONG:
       m = { t, seq: r.u32(), t0: r.f64(), hostClock: r.f64() };
       break;
+    case MSG_WATCH:
+      m = { t, next: r.u32() };
+      break;
+    case MSG_SNAPSHOT: {
+      const tick = r.u32();
+      const total = r.u32();
+      const offset = r.u32();
+      const n = r.u32();
+      if (offset + n > total) throw new WireError('snapshot piece past its total');
+      m = { t, tick, total, offset, bytes: r.raw(n) };
+      break;
+    }
     default:
       throw new WireError(`unknown message type ${t}`);
   }

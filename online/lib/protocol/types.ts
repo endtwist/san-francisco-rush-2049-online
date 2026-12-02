@@ -11,8 +11,9 @@
  * Wire protocol version. Byte 0 of every message. A peer drops messages of any other version (and says so: notice 'version'), and the
  * lobby turns away a page of another version (online/lib/server/router.ts: "please reload").
  * 2: the timeline clock's rate (CANON carries it, INPUT the sender's simulation lag: TimelineClock).
+ * 3: spectators (lib/protocol/spectate.ts): WATCH and SNAPSHOT on a spectator's link, CANON streamed to it.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 /** The HTTP header a page's lobby requests carry its protocol version in (none: a page from before version 2). */
 export const PROTOCOL_HEADER = 'x-rush-protocol';
 
