@@ -373,6 +373,19 @@ void car_bodies_view_begin(s32 view)
     }
 }
 
+s32 car_body_drawn_root(s32 car, s32 view)
+{
+    s32 root = car >= 0 && car < GHOSTING_CARS ? ghost_car.roots[car] : -1;
+    u32 flags;
+
+    if (root < 0)
+        return -1;
+    if ((ghost_car.ghosting & (1u << car)) && ghost_car.ghosting_style == GHOSTING_TRANSLUCENT)
+        return root;   /* drawn translucent after the walk */
+    flags = SCENE_NODE(root).flags;
+    return (flags & SCENE_NODE_HIDDEN) || (flags & (256u << view)) ? -1 : root;
+}
+
 void car_bodies_model_skipped(const ModelRec *node, s32 view)
 {
     s32 car, index = (s32)(node - &models[0]);

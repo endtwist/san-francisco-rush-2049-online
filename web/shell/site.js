@@ -226,8 +226,21 @@
     });
   }
   $('graphics-apply').addEventListener('click', () => location.reload());
+  // Show player names: {get(): 'on'|'off', set(value)} (shell.js keeps it and applies it to the running game at once)
+  let playerNames = null;
+  function showPlayerNames(value) {
+    for (const b of document.querySelectorAll('[data-names]')) b.setAttribute('aria-checked', String(b.dataset.names === value));
+  }
+  for (const b of document.querySelectorAll('[data-names]')) {
+    b.addEventListener('click', () => {
+      if (!playerNames) return;
+      playerNames.set(b.dataset.names);
+      showPlayerNames(b.dataset.names);
+    });
+  }
   function openSettings() {
     if (graphics) showGraphics(graphics.get(), !$('graphics-restart').hidden);
+    if (playerNames) showPlayerNames(playerNames.get());
     $('settings').hidden = false;
     document.body.classList.remove('cursor-idle');
     $('close-settings').focus({ preventScroll: true });
@@ -261,5 +274,6 @@
   window.RushSite = {
     dev, progress, step, toast, fatal, deviceCheck, gate, reveal, showControls, hideControls, openSettings,
     setGraphics(handlers) { graphics = handlers; },
+    setPlayerNames(handlers) { playerNames = handlers; },
   };
 })();

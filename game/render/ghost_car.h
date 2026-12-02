@@ -52,6 +52,10 @@ void ghost_car_draw(GfxCmd **gp, s32 view);
 /* render_view, before the scene's root chain: the racing cars' roots and subtrees set up for this view (the ghosting cars hidden from the
  * walk or, BLINK, shown or hidden for this step; a car beyond its cull distance at its last level), their flags kept */
 void car_bodies_view_begin(s32 view);
+/* render_view, after the scene's root chain and before car_bodies_view_end: the root node of racing car `car` when the walk drew its body in
+ * view `view` (not hidden by a blink this step, in that view or everywhere; a TRANSLUCENT ghosting car is drawn after the walk), else -1.
+ * The root's transform is the pose the body was drawn at (render/name_tags.h) */
+s32 car_body_drawn_root(s32 car, s32 view);
 /* scene_node_model_draw: a node whose model it did not draw (a racing car's root model skipped in view 0 is a missing body) */
 void car_bodies_model_skipped(const ModelRec *node, s32 view);
 /* render_view, after the scene's root chain: TRANSLUCENT, the ghosting cars drawn; every node's flags put back; view 0 also checks that

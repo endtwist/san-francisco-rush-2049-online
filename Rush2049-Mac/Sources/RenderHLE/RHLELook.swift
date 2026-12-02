@@ -10,7 +10,7 @@
 //           previous positions, RHLELook.previousPositions), and a GLB / smoothed call's own motion
 //   post    compute kernels: wet-road reflections (half resolution), light (highlights above 1, sun glow, car shadows, the
 //           reflections, a little height fog), TAA, motion blur, bloom, tone map / grade -> `output`
-//   HUD     in the app's own pass: the tone-mapped image, then every draw that is not the 3D view, as without the look
+//   HUD     in the app's own pass: the tone-mapped image with the scene's depth, then every draw that is not the 3D view, as without the look
 // The game's own blob shadows under the cars are left out while the shadow map draws real ones.
 // The GL / WebGL 2 port is Rush2049-Win/src/hle_look.c (fragment passes, the same steps and constants).
 
@@ -136,6 +136,8 @@ public final class RHLELook {
     public private(set) var stageMs: [(String, Double)] = []
     /// The tone-mapped 3D view of the last encode (encodeHUD draws it).
     public private(set) var output: MTLTexture?
+    /// The scene's depth of the last encode (encodeHUD writes it with the image).
+    private var sceneDepth: MTLTexture?
 
     var device: MTLDevice { renderer.device }
     private let queue: MTLCommandQueue
@@ -494,6 +496,7 @@ public final class RHLELook {
         let normals = target("normal", RHLELook.normalFormat, W, H, renderTarget: true)
         let motion = target("motion", RHLELook.motionFormat, W, H, renderTarget: true)
         let depth = target("depth", RHLELook.depthFormat, W, H)
+        sceneDepth = depth
         run("scene") { cb in
             let rp = MTLRenderPassDescriptor()
             for (k, t) in [color, normals, motion].enumerated() {
@@ -628,11 +631,12 @@ public final class RHLELook {
     /// then every draw of the frame that is not the 3D view, as the game draws them.
     public func encodeHUD(_ frame: RHLEFrame, vertices: Data?, into enc: MTLRenderCommandEncoder, width: Int, height: Int) {
         let r = renderer
-        guard let img = output, let cs = composite() else { return }
+        guard let img = output, let depth = sceneDepth, let cs = composite() else { return }
         enc.setRenderPipelineState(cs.pipeline)
         enc.setDepthStencilState(cs.depth)
         enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: width, height: height))
         enc.setFragmentTexture(img, index: 0)
+        enc.setFragmentTexture(depth, index: 1)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         let (scene, _, _, _) = analyse(frame)
         r.drawFilter = { !scene[$0] }
@@ -650,7 +654,7 @@ public final class RHLELook {
         d.rasterSampleCount = renderer.sampleCount
         let sd = MTLDepthStencilDescriptor()
         sd.depthCompareFunction = .always
-        sd.isDepthWriteEnabled = false
+        sd.isDepthWriteEnabled = true   /* the scene's depth, for the HUD draws that compare depth */
         guard let p = try? device.makeRenderPipelineState(descriptor: d), let ds = device.makeDepthStencilState(descriptor: sd) else { return nil }
         compositeState = (p, ds, renderer.sampleCount)
         return compositeState

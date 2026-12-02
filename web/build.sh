@@ -240,6 +240,8 @@ ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_online_rec
 ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes,_web_describe_address,_web_view_car_state,_web_car_body_state,_web_car_bodies,_web_frame_cars"
 # leaderboard runs: the solo start, its result, the car's pose and the ghost car (web_match.c "leaderboard runs")
 ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_begin_solo,_web_solo_result,_web_car_pose,_web_ghost_set,_web_ghost_models_drawn,_web_solo_phase"
+# the other players' names over their cars: the page's setting, the tags a view drew (web_match.c)
+ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_name_tags_set,_web_name_tags"
 
 # the online page (web/online/src/browser): TypeScript bundled for the browser with web/online's esbuild -> build/online-page.js
 build_page() {

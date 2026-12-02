@@ -16,6 +16,8 @@
 //    whose boxes touch), each element is given to the view (or else the column) its centre lies in, and anchored by
 //    the third of that container it sits in: left third to the container's left edge, right third to its right edge,
 //    the middle third to its centre. A fill rectangle across the whole framebuffer (a fade) covers the whole target.
+//  - a texture rectangle with the name tags' mark (the online version's names over the cars, game/render/name_tags.c: other mode H
+//    bits 4 to 7, the dither, 0x90) belongs to a point of the 3D view: it moves with its view as the 3D draws do.
 //
 // Only the race states use it (the host sets RHLEConfig.raceLayout): a menu with a 3D model (car select) keeps the
 // centred 4:3 picture. Off (or a 4:3 target): every draw is drawn as before.
@@ -159,6 +161,15 @@ struct RHLEWidescreenLayout {
                 let r = (t1 - t0) / max(b.x1 - b.x0, 1e-3)
                 out[i].scale = W * r / tw
                 out[i].offset = 2 * (t0 + (W / 2 - b.x0) * r) / tw - 1
+                continue
+            }
+            // a texture rectangle with the name tags' mark (other mode H bits 4 to 7 = 0x90, game/render/name_tags.c NAME_TAG_MARK): a
+            // point of the 3D view (the online version's names over the cars), moved with its view
+            if d.kind == 1 && d.omH & 0xF0 == 0x90 {
+                if let k = views.firstIndex(where: { $0.contains(x: b.cx, y: b.cy) }) {
+                    out[i].offset = centreShift(viewTargets[k]) * 2 / tw
+                    out[i].scissorX = (viewTargets[k].t0, viewTargets[k].t1)
+                }
                 continue
             }
             hud.append(i)

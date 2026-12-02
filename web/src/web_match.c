@@ -26,6 +26,7 @@
 #include "race/race_seats.h"       /* race_view_car */
 #include "native/address_sort.h"   /* the holes in address order */
 #include "render/ghost_car.h"       /* the leaderboards' ghost car */
+#include "render/name_tags.h"       /* the other players' names over their cars */
 #include <stddef.h>
 
 /* the module's imports (web/src/match_library.js -> Module.rushSnapshotImports, LinearMemorySnapshots.imports()) */
@@ -562,6 +563,11 @@ EMSCRIPTEN_KEEPALIVE int web_ghost_models_drawn(void) { return ghost_car_models_
  * ghosting cars' translucent walks drew so far, the ghosting cars' frames, those with the body shown, the runs of shown frames, those
  * shorter than one and a half fields, the cars drawn beyond their cull distance */
 EMSCRIPTEN_KEEPALIVE void web_car_bodies(unsigned out) { car_bodies_counts((s32 *)(uintptr_t)out); }
+
+/* the other players' names over their cars (render/name_tags.h): the page's "Show player names", and the tags view `view` drew last frame
+ * as i32 at out (name_tags_state: the count, then per tag the player, x, y, alpha, depth and distance; at most `max` tags) */
+EMSCRIPTEN_KEEPALIVE void web_name_tags_set(int on) { name_tags_set(on); }
+EMSCRIPTEN_KEEPALIVE int web_name_tags(int view, unsigned out, int max) { return name_tags_state(view, (int *)(uintptr_t)out, max); }
 
 /* where the game is, as i32 at out: [0] the game state word (gcb_game_state: the race states 0x00040000 .. 0x02000000, the front end
  * below them), [1] the post-race screen's mode (results_screen_mode: 3 the high-score entry, 5 the top-5 table). A board run from the

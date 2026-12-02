@@ -697,23 +697,24 @@ try {
     }
   }
   const live = pages.filter((p) => !p.closed);
-  // mid-race frames: at tick 900 (page<i>_race.png), and at every tick of --race-shots T1,T2,.. (page<i>_race_<T>.png)
-  const shotTicks = args['race-shots'] ? String(args['race-shots']).split(',').map(Number) : [];
-  await Promise.all(live.map(async (p) => {
-    await waitFor(p, 'tick 900', (s) => s.last && s.last.ticks >= 900, 300000);
-    await capture(p, 'race');
-    const car = await p.page.evaluate(() => window.rushOnline.shotCar('race')).catch(() => null);
-    (report.raceShotCars ||= []).push({ page: p.i, shot: 900, car });
-    say(`page${p.i} shot 900: ${JSON.stringify(car)}`);
-  }));
-  for (const t of shotTicks)
-    await Promise.all(live.map(async (p) => {
-      await waitFor(p, `tick ${t}`, (s) => s.last && s.last.ticks >= t, 600000);
-      await capture(p, `race_${t}`);
-      const car = await p.page.evaluate((n) => window.rushOnline.shotCar(n), `race_${t}`).catch(() => null);
-      (report.raceShotCars ||= []).push({ page: p.i, shot: t, car });
-      say(`page${p.i} shot ${t}: ${JSON.stringify(car)}`);
-    }));
+  // mid-race frames: at tick 900 (page<i>_race.png), and at every tick of --race-shots T1,T2,.. (page<i>_race_<T>.png), in tick order
+  const shotTicks = args['race-shots'] ? String(args['race-shots']).split(',').map(Number).sort((a, b) => a - b) : [];
+  const raceShot = async (p, t, name) => {
+    await waitFor(p, `tick ${t}`, (s) => s.last && s.last.ticks >= t, 600000);
+    await capture(p, name);
+    const car = await p.page.evaluate((n) => window.rushOnline.shotCar(n), name).catch(() => null);
+    (report.raceShotCars ||= []).push({ page: p.i, shot: t, car });
+    say(`page${p.i} shot ${t}: ${JSON.stringify(car)}`);
+  };
+  for (const t of shotTicks.filter((t) => t < 900)) await Promise.all(live.map((p) => raceShot(p, t, `race_${t}`)));
+  await Promise.all(live.map((p) => raceShot(p, 900, 'race')));
+  for (const t of shotTicks.filter((t) => t >= 900)) await Promise.all(live.map((p) => raceShot(p, t, `race_${t}`)));
+  // the other players' names over their cars (game/render/name_tags.h) in those frames: per page, the shots with a tag and the tags
+  report.nameTags = live.map((p) => {
+    const shots = (report.raceShotCars || []).filter((s) => s.page === p.i && s.car && s.car.nameTags && s.car.nameTags.length);
+    return { page: p.i, shotsWithTags: shots.length, tags: shots.map((s) => ({ shot: s.shot, tags: s.car.nameTags })) };
+  });
+  say(`name tags: ${report.nameTags.map((n) => `page${n.page} ${n.shotsWithTags} shots`).join(', ')}`);
   // --burst T:N[,T:N]: N consecutive frames from tick T on every page (page<i>_burst_<T>_<k>.png), with every car's body state when
   // the page sets RUSH_CAR_PROBE (page<i>_burst_<T>.json)
   for (const spec of String(args.burst || '').split(',').filter(Boolean)) {

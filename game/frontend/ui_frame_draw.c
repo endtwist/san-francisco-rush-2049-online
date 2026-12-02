@@ -16,6 +16,7 @@
 #include "native/scene_emit.h"
 #include "native/loaders/nl_objs.h"
 #include "frontend/text_native.h"
+#include "render/name_tags.h"
 
 GfxCmd *scene_emit_first;   /* the span of the main display list the scenes of this frame wrote (scene_emit.h) */
 GfxCmd *scene_emit_last;
@@ -223,5 +224,6 @@ void ui_frame_draw(s32 arg0)
         return;
     if (video.height > 240)
         pp_ui_draw_flags_set(32768);
+    name_tags_draw();   /* NEW (online): the other players' names over their cars, under the HUD (render/name_tags.h) */
     sprites_draw();
 }

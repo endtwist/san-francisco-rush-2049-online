@@ -26,6 +26,7 @@
 #include "native/loaders/nl_objs.h"
 #include "poly_native.h"
 #include "render/ghost_car.h"
+#include "render/name_tags.h"
 
 s32 trk_scenery_cull(s32 vp, const f32 *pos, s32 force_all);
 
@@ -369,6 +370,7 @@ void render_view(s32 view, const View *eye)
         scene_ortho_state = -1;
         gfx_state.last_texture = 0;
     }
+    name_tags_view_collect(view);   /* NEW (online): the other players' names over the cars this view drew, render/name_tags.h */
     car_bodies_view_end(&gfxp, view);
     ghost_car_draw(&gfxp, view);   /* NEW (the online version's leaderboards): a ghost car, render/ghost_car.h; none in every local game */
     if (scene_view_root >= 0) {   /* the view's own nodes (scene_native.h) */

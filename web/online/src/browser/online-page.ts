@@ -77,6 +77,8 @@ export type AppModule = ScreensModuleExports &
     _web_match_set_present_tick?(tick: number): void;
     _web_view_frame_clock?(outPtr: number): void;
     _web_frame_cars?(tick: number, outPtr: number): number;
+    /** the tags over the other players' cars view `view` drew last frame (game/render/name_tags.h name_tags_state) */
+    _web_name_tags(view: number, outPtr: number, max: number): number;
   };
 
 /** The car bodies a match's views drew (window.rushOnline.carBodies): web_car_bodies (the game's side) and web_render_car_bodies (the
@@ -936,9 +938,24 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       m._web_view_car_state(p);
       const v = new Int32Array(m.HEAPU8.buffer, p, 9);
       const out = { tick: this.run!.timeline.simulatedTick, car: v[0], crash: v[1], wreck: v[2], respawnEvent: v[3], respawn: v[4],
-                    camera: v[5], placeLocked: v[6], place: v[7], speed: v[8] };
+                    camera: v[5], placeLocked: v[6], place: v[7], speed: v[8], nameTags: this.nameTags() };
       m._web_free(p);
       return out;
+    }
+
+    /** the name tags view 0 drew last frame: player, position on the framebuffer, alpha, depth (0: not depth tested), distance */
+    nameTags() {
+      const m = this.module!;
+      const max = 16, fields = 6;
+      const p = m._web_malloc((1 + max * fields) * 4);
+      const n = m._web_name_tags(0, p, max);
+      const v = new Int32Array(m.HEAPU8.buffer, p, 1 + max * fields);
+      const tags = Array.from({ length: n }, (_, i) => {
+        const o = 1 + i * fields;
+        return { player: v[o], x: v[o + 1], y: v[o + 2], alpha: v[o + 3], depth: v[o + 4], distance: v[o + 5] };
+      });
+      m._web_free(p);
+      return tags;
     }
 
     private frameWorkPercentiles() {

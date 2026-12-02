@@ -9,7 +9,8 @@
  *           own mean motion
  *   post    fullscreen fragment passes (Metal: compute kernels; the same steps and constants): wet-road reflections (half
  *           resolution), light (highlights, sun glow, car shadows, reflections, height fog), TAA, motion blur, bloom, tone map
- *   HUD     the tone-mapped image into the framebuffer that was bound, then every draw that is not the 3D view
+ *   HUD     the tone-mapped image into the framebuffer that was bound, with the scene's depth (a HUD draw that compares depth sees the 3D
+ *           view's, as without the look: the online version's name tags, game/render/name_tags.h), then every draw that is not the 3D view
  * GL conventions: textures rendered here have row 0 at the bottom, so every uv in the post passes is y up (the motion too); the shadow
  * map's uv is the light clip's xy * 0.5 + 0.5. WebGL 2 needs EXT_color_buffer_float (float targets) and EXT_float_blend (the scene's
  * blended draws); without them the look is off. */
@@ -472,9 +473,12 @@ static const char *post_main[POST_COUNT] = {
 "    c *= mix(vec3(1.0), u.gradeShadow.rgb, wsh) * mix(vec3(1.0), u.gradeHigh.rgb, whi);\n"
 "    o_color = vec4(look_gamma(clamp(c, 0.0, 1.0)), 1.0);\n"
 "}\n",
-/* POST_IMAGE: the tone-mapped image into the framebuffer */
-"uniform sampler2D t_src;\n"
-"void main() { o_color = vec4(texelFetch(t_src, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }\n",
+/* POST_IMAGE: the tone-mapped image into the framebuffer, and the scene's depth */
+"uniform sampler2D t_src, t_depth;\n"
+"void main() {\n"
+"    o_color = vec4(texelFetch(t_src, ivec2(gl_FragCoord.xy), 0).rgb, 1.0);\n"
+"    gl_FragDepth = texelFetch(t_depth, ivec2(gl_FragCoord.xy), 0).r;\n"
+"}\n",
 };
 
 static GLuint post_program(int pass)
@@ -1137,14 +1141,16 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)outFbo);
     glViewport(vp0[0], vp0[1], vp0[2], vp0[3]);
     bind_tex(UNIT_SRC, GL_TEXTURE_2D, L->output.tex);
+    bind_tex(UNIT_DEPTH, GL_TEXTURE_2D, L->depthTex.tex);
     glUseProgram(L->post[POST_IMAGE]);
+    glEnable(GL_DEPTH_TEST);   /* the scene's depth written with the image (GL skips depth writes with the test off) */
+    glDepthFunc(GL_ALWAYS);
+    glDepthMask(GL_TRUE);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDisable(GL_DEPTH_TEST);
     for (int k = UNIT_ENV; k >= 0; k--) bind_tex(k, k == UNIT_ENV ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, 0);
     glBindVertexArray(0);
     glUseProgram(0);
-    glDepthMask(GL_TRUE);
-    glClearDepth(1.0);
-    glClear(GL_DEPTH_BUFFER_BIT);
     r->pass.filter = L->scene; r->pass.filterKeep = 0;
     hle_renderer_encode(r, f, W, H, verts);
     memset(&r->pass, 0, sizeof r->pass);

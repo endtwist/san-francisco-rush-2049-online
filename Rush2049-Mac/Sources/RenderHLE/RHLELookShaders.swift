@@ -31,9 +31,15 @@ extension RHLELook {
         RHLEGrad g; g.dx = float2(0.0); g.dy = float2(0.0); g.use = false;
         if (u.tsize[0].w > 0.5 && sample_tile(x0, s0, in.st, u.tile[0], u.tsize[0], g).a < 0.5) discard_fragment();
     }
-    // the tone-mapped image as the first thing in the HUD pass
-    fragment float4 rhle_fs_look_image(float4 pos [[position]], texture2d<float> img [[texture(0)]]) {
-        return float4(img.read(uint2(pos.xy)).rgb, 1.0);
+    // the tone-mapped image as the first thing in the HUD pass, with the scene's depth: a HUD draw that compares depth sees the 3D
+    // view's, as without the look (the online version's name tags, game/render/name_tags.h)
+    struct RHLELookImageOut { float4 color [[color(0)]]; float depth [[depth(any)]]; };
+    fragment RHLELookImageOut rhle_fs_look_image(float4 pos [[position]], texture2d<float> img [[texture(0)]],
+                                                 depth2d<float> sceneDepth [[texture(1)]]) {
+        RHLELookImageOut o;
+        o.color = float4(img.read(uint2(pos.xy)).rgb, 1.0);
+        o.depth = sceneDepth.read(uint2(pos.xy));
+        return o;
     }
 
     // ---- look: post-processing ----

@@ -34,3 +34,6 @@ Module['_gcb_web_car_pose'] = (out) => Module['_web_car_pose'](out >>> 0);
 Module['_gcb_web_ghost_set'] = (active, pose) => Module['_web_ghost_set'](active, pose >>> 0);
 Module['_gcb_web_ghost_models_drawn'] = () => Module['_web_ghost_models_drawn']();
 Module['_gcb_web_solo_phase'] = (out) => Module['_web_solo_phase'](out >>> 0);
+// the other players' names over their cars (web_match.c): the page's setting, and the tags a view drew last frame
+Module['_gcb_web_name_tags_set'] = (on) => Module['_web_name_tags_set'](on ? 1 : 0);
+Module['_gcb_web_name_tags'] = (view, out, max) => Module['_web_name_tags'](view, out >>> 0, max);
