@@ -2,7 +2,7 @@
 // mixer ring (gcb_audio_render, game/audio/mixer.c) after every frame. A jitter buffer as the Windows host's SDL callback
 // (Rush2049-Win/src/audio.c): output starts once `prime` frames (about 50 ms) are queued; a render quantum that cannot be served
 // whole plays silence and primes again, so the game's sample stream is never split by a partial underrun. The prime adapts to the
-// page's delivery (setPrime): a page whose pushes come in bursts (a slow machine's frames) gets a deeper buffer, at most 100 ms.
+// page's delivery (setPrime): a page whose pushes come in bursts (a slow machine's frames) gets a deeper buffer, at most 80 ms.
 //
 // The queue is kept near real time. The page pushes after every display frame, so the queue saw-tooths by a frame's worth of sound;
 // what stays queued at the bottom of that saw-tooth is standing latency. It grows whenever the page delivers a burst: a main-thread
@@ -28,10 +28,10 @@ class RushMixerOutput extends AudioWorkletProcessor {
     this.ring = new Float32Array(this.capacity * 2);
     this.read = 0;
     this.write = 0;
-    // the jitter buffer adapts to how bursty the page's pushes are: each underrun raises the prime by 10 ms (at most 100 ms), each
+    // the jitter buffer adapts to how bursty the page's pushes are: each underrun raises the prime by 10 ms (at most 80 ms), each
     // 5 s without one lowers it by 10 ms (at least 50 ms); the trims keep the standing queue near it
     this.primeMin = Math.round(sampleRate * 0.05);
-    this.primeMax = Math.round(sampleRate * 0.1);
+    this.primeMax = Math.round(sampleRate * 0.08);   // a slow machine's prime stays under 80 ms: its queue under ~130 ms with a push on top
     this.primeStep = Math.round(sampleRate * 0.01);
     this.calmFrames = 0;
     this.setPrime(this.primeMin);
@@ -57,10 +57,10 @@ class RushMixerOutput extends AudioWorkletProcessor {
 
   queued() { return (this.write - this.read + this.capacity) % this.capacity; }
 
-  /** The queue output starts at; the standing level kept (prime + 30 ms) and the cut level (at least 200 ms). */
+  /** The queue output starts at; the standing level kept (prime + 20 ms) and the cut level (at least 200 ms). */
   setPrime(frames) {
     this.prime = frames;
-    this.standingMax = frames + Math.round(sampleRate * 0.03);
+    this.standingMax = frames + Math.round(sampleRate * 0.02);
     this.hardMax = Math.max(Math.round(sampleRate * 0.2), 2 * frames);
   }
 

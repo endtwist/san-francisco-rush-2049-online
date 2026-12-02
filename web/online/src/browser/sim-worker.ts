@@ -171,6 +171,12 @@ class SimCore {
       },
     });
     if (s.testDesyncTick !== null) this.run.corruptAfterTick = s.testDesyncTick;
+    // the sound goes out after every tick, not after the step: a step of several ticks (a catch-up, a re-simulation) on a slow machine
+    // otherwise held the sound back for its whole length and then sent it in one burst
+    this.run.onTick = () => {
+      this.slowSince();
+      this.pumpAudio();
+    };
     post({ type: 'ready', heapBytes: m.HEAPU8.buffer.byteLength });
   }
 
@@ -235,7 +241,9 @@ class SimCore {
     const now = Date.now();
     const stalls0 = session.stats.stalls;
     const s0 = performance.now();
-    const r = this.slowly(() => run.step(now));
+    this.slowMark = performance.now();
+    const r = run.step(now);
+    this.slowSince();
     const stepMs = performance.now() - s0;
     const stalled = session.stats.stalls !== stalls0;
     if (stalled && this.stallTicks.length < 200) this.stallTicks.push(run.timeline.simulatedTick);
@@ -439,6 +447,21 @@ class SimCore {
       /* the throttle's share of the time */
     }
     return out;
+  }
+
+  /** Tests (RUSH_SIM_SLOWDOWN): the work since slowMark takes `slowdown` times as long, tick by tick within a step (slowly). */
+  private slowMark = 0;
+  private slowSince() {
+    const k = this.settings.slowdown;
+    const t = performance.now();
+    if (k > 1) {
+      const until = t + (t - this.slowMark) * (k - 1);
+      this.timing.slowdownMs += until - t;
+      while (performance.now() < until) {
+        /* the throttle's share of the time */
+      }
+    }
+    this.slowMark = performance.now();
   }
 
   private trackGaps(now: number) {

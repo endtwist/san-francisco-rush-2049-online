@@ -147,6 +147,7 @@ class WatchedTimeline implements GameTimeline {
       cost.hashTickMs += ms;
     }
     this.run.afterTick(inputs.tick);
+    this.run.onTick?.(inputs.tick);
   }
   rollbackTo(tick: number): void {
     this.run.beforeRollback(tick, this.inner.simulatedTick);
@@ -529,6 +530,9 @@ export class OnlineMatchRun {
   }
 
   /** @internal WatchedTimeline */
+  /** Called after every tick simulated (the simulation worker feeds the sound from it: a step of several ticks then sends it as it goes). */
+  onTick: ((tick: number) => void) | null = null;
+
   afterTick(tick: number): void {
     this.ticksSimulated++;
     if (tick <= this.debugTick && tick % 30 === 0) {
