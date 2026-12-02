@@ -32,6 +32,7 @@ extern "C" {
 #define ONLINE_CODE_LEN      8    /* room codes are 6 characters */
 #define ONLINE_PLAYER_NAME   16   /* player names 1-12 characters, the game's character set */
 #define ONLINE_ROOM_NAME     24   /* room names 1-20 characters */
+#define ONLINE_ROOM_NAME_MAX 20
 #define ONLINE_STATUS_LEN    48
 
 typedef enum { ONLINE_MODE_RACE, ONLINE_MODE_CIRCUIT, ONLINE_MODE_BATTLE, ONLINE_MODE_STUNT, ONLINE_MODE_COUNT } OnlineMode;
