@@ -14,7 +14,8 @@
  * entry's ghost, posted at its end (records-run.ts). The player's name and secret are the page's stored identity, shared with the
  * leaderboard page (leaderboard-client.ts); the ONLINE screens' NAME renames the player on the boards too.
  *
- * Settings (URL query): RUSH_ONLINE_LOBBY the lobby's base URL; RUSH_ONLINE_NAME the session's first name (RACER);
+ * Settings (URL query): RUSH_ONLINE_LOBBY the lobby's base URL; RUSH_ONLINE_NAME the session's first name (default: the stored
+ * name, or a random adjective + animal);
  * RUSH_ICE=none host candidates only (no STUN / TURN: a local test); RUSH_NET_DELAY_MS, RUSH_NET_JITTER_MS, RUSH_NET_LOSS
  * a conditioned link (LinkConditioner); RUSH_ONLINE_AUTOPILOT=1 the local car drives itself (gas and the drone pilot);
  * RUSH_ROLLBACK_EXCLUDE_HOST=0 snapshots keep the host's statics (the rollback test's control run); RUSH_LB_TICKS_PER_FRAME=N a
@@ -235,7 +236,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     }
   })();
   // the player's identity on the boards, shared with the leaderboard page: the ONLINE screens start with its name
-  const identity = loadIdentity(storage, settings.RUSH_ONLINE_NAME || 'RACER');
+  // (a new browser's first name is a random adjective + animal: leaderboard-client.ts loadIdentity)
+  const identity = loadIdentity(storage);
   if (settings.RUSH_ONLINE_NAME) identity.name = settings.RUSH_ONLINE_NAME.toUpperCase();
   saveIdentity(storage, identity);
   const firstName = identity.name;
@@ -371,7 +373,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       page.name = host.state.player_name;
       records.pump();
       page.recordsWhere = recordsPort.where();
-      if (host.state.player_name && host.state.player_name !== recordsName) {
+      // the lobby's name is upper-cased: the stored one keeps its CamelCase while only the case differs
+      if (host.state.player_name && host.state.player_name !== recordsName.toUpperCase()) {
         // the ONLINE screens' NAME: the player's name on the boards too
         recordsName = host.state.player_name;
         identity.name = recordsName;

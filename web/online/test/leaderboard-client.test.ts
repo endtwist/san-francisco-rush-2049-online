@@ -8,7 +8,14 @@ import { makeContext } from '../../../online/lib/server/context.js';
 import { createInvite } from '../../../online/lib/server/invites.js';
 import { MemoryStore } from '../../../online/lib/server/memory-store.js';
 import { handle } from '../../../online/lib/server/router.js';
-import { LeaderboardClient, LeaderboardError, loadIdentity, type KeyValueStorage } from '../src/leaderboard-client.js';
+import { RACER_NAME_MAX, randomRacerName, seededRandom } from '../../../online/lib/names/racer-names.js';
+import {
+  LeaderboardClient,
+  LeaderboardError,
+  loadIdentity,
+  saveIdentity,
+  type KeyValueStorage,
+} from '../src/leaderboard-client.js';
 
 class MapStorage implements KeyValueStorage {
   readonly items = new Map<string, string>();
@@ -42,13 +49,70 @@ function localLobby() {
 describe('leaderboard identity', () => {
   it('makes a secret once and keeps it with the name', () => {
     const storage = new MapStorage();
-    const a = loadIdentity(storage, 'RACER');
+    const a = loadIdentity(storage, 'TURBO');
     expect(a.secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(a.name).toBe('RACER');
+    expect(a.name).toBe('TURBO');
     const again = loadIdentity(storage, 'OTHER');
     expect(again).toEqual(a);
     expect(loadIdentity(new MapStorage()).secret).not.toBe(a.secret);
     expect(loadIdentity(null).secret).toMatch(/^[A-Za-z0-9_-]{43}$/); // no storage: an identity for this page only
+  });
+
+  it('names a new browser with a random adjective + animal, once, and keeps it', () => {
+    const storage = new MapStorage();
+    const first = loadIdentity(storage, undefined, seededRandom(5));
+    expect(first.name).toBe(randomRacerName(seededRandom(5)));
+    expect(first.name).toMatch(/^[A-Z][a-z]+[A-Z][a-z]+$/);
+    expect(first.name.length).toBeLessThanOrEqual(RACER_NAME_MAX);
+    // stored: the next page load has the same name, whatever its random source says
+    expect(loadIdentity(storage, undefined, seededRandom(6))).toEqual(first);
+    expect(JSON.parse(storage.items.get('rush2049.leaderboards')!)).toEqual(first);
+    // two fresh browsers: different names
+    expect(loadIdentity(new MapStorage(), undefined, seededRandom(6)).name).not.toBe(first.name);
+  });
+
+  it("keeps the player's own choice over the random name", () => {
+    const storage = new MapStorage();
+    const id = loadIdentity(storage);
+    id.name = 'Speedy';
+    saveIdentity(storage, id);
+    expect(loadIdentity(storage).name).toBe('Speedy');
+    expect(loadIdentity(storage, 'OTHER').name).toBe('Speedy'); // a default never replaces a stored name
+  });
+
+  it('gives the old fixed default RACER a random name; a damaged entry gets a new identity', () => {
+    const storage = new MapStorage();
+    storage.setItem('rush2049.leaderboards', JSON.stringify({ secret: 's'.repeat(43), name: 'RACER' }));
+    const id = loadIdentity(storage, undefined, seededRandom(9));
+    expect(id).toEqual({ secret: 's'.repeat(43), name: randomRacerName(seededRandom(9)) });
+    storage.setItem('rush2049.leaderboards', '{not json');
+    expect(loadIdentity(storage).name).toMatch(/^[A-Z][a-z]+[A-Z][a-z]+$/);
+  });
+
+  it('works without storage: blocked reads and writes give a name for this page only', () => {
+    const blocked: KeyValueStorage = {
+      getItem: () => {
+        throw new Error('SecurityError');
+      },
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    expect(loadIdentity(blocked, undefined, seededRandom(3)).name).toBe(randomRacerName(seededRandom(3)));
+    expect(loadIdentity(null, undefined, seededRandom(3)).name).toBe(randomRacerName(seededRandom(3)));
+  });
+
+  it('keeps the CamelCase name the lobby took upper-cased', async () => {
+    const lobby = localLobby();
+    const browser = lobby.browser();
+    const code = await lobby.invite();
+    expect((await browser(`http://lobby/i/${code}`)).status).toBe(303);
+    const storage = new MapStorage();
+    const identity = loadIdentity(storage, undefined, seededRandom(11));
+    const client = new LeaderboardClient('http://lobby', identity, browser);
+    const r = await client.setName(identity.name);
+    expect(r.name).toBe(identity.name.toUpperCase());
+    expect(identity.name).toBe(randomRacerName(seededRandom(11)));
   });
 
   it('claims the name through the lobby; another browser cannot take it', async () => {

@@ -293,7 +293,7 @@ export class LobbyScreensHost {
       this.serverOffsetMs = health.time - this.now();
       if (this.client.token) await this.client.getSession();
       else await this.client.createSession(name);
-      this.state.player_name = this.client.name ?? name;
+      this.state.player_name = this.client.name ?? name.toUpperCase(); // the game's font has no lower case
       this.state.connection = OnlineConnection.CONNECTED;
       this.state.status = '';
     } catch (e) {

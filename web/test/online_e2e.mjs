@@ -69,6 +69,9 @@ const viewports = (args.viewports || '720x560').split(',').map((v) => v.split('x
 // --sound 1: the pages play their sound through a real AudioContext (not RUSH_AUDIO_CAPTURE's hash), and mid-race every page's output
 // must not be silent (an AnalyserNode on the mixer's worklet node: web/test/audio_tap.mjs)
 const sound = args.sound === '1';
+// --random-names 1: the pages keep the names a fresh browser gets (a random adjective + animal: online/lib/names/racer-names.ts) in
+// place of P0, P1, ... and no NAME entry; the names must differ, be the stored CamelCase name upper-cased, and show in the room lobby
+const randomNames = args['random-names'] === '1';
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 // --park 0,1: those pages do not drive (no autopilot, no input): their cars stay on the grid, as a player who stops
 const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number);
@@ -155,7 +158,7 @@ for (let i = 0; i < N; i++) {
   const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
     ...inviteQuery,
-    RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
+    RUSH_ONLINE_LOBBY: lobbyUrl, ...(randomNames ? {} : { RUSH_ONLINE_NAME: `P${i}` }), RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
     ...(args['debug-stacks'] ? { RUSH_DEBUG_STACKS: '1' } : {}),   // --debug-stacks 1: the compare keeps the fiber stacks' live frames
@@ -339,6 +342,20 @@ async function rename(p) {
   throw new Error(`page${p.i}: NAME did not change`);
 }
 
+/** --random-names 1: every page's first name is its stored random name (CamelCase; the lobby shows it upper-cased), all different. */
+async function checkRandomNames() {
+  report.storedNames = [];
+  for (const p of pages) {
+    const stored = await p.page.evaluate(() => JSON.parse(localStorage.getItem('rush2049.leaderboards') || '{}').name ?? null);
+    const shown = (await state(p)).name;
+    if (!/^[A-Z][a-z]+[A-Z][a-z]+$/.test(stored || '') || stored.length > 12) throw new Error(`page${p.i}: the stored name ${stored} is not an adjective + animal`);
+    if (shown !== stored.toUpperCase()) throw new Error(`page${p.i}: the ONLINE screen shows ${shown}, not ${stored.toUpperCase()}`);
+    report.storedNames.push(stored);
+  }
+  if (new Set(report.names).size !== report.names.length) throw new Error(`the pages share a name: ${report.names.join(', ')}`);
+  say(`random names: ${report.storedNames.join(', ')}`);
+}
+
 const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, track, car, ok: false, failures: [] };
 
 // the car select's D-right presses from its first car (car 2) to each car, with every car unlocked (Rush2049-Mac/Sources/GameCoreBridge/
@@ -398,7 +415,8 @@ try {
   say('every page is on the ONLINE screen');
   report.names = [];
   // --rename 0: keep the first names (the NAME entry is the menu step a loaded machine most often misses)
-  for (const p of pages) report.names.push(args.rename === '0' ? (await state(p)).name : await rename(p));
+  for (const p of pages) report.names.push(args.rename === '0' || randomNames ? (await state(p)).name : await rename(p));
+  if (randomNames) await checkRandomNames();
 
   // page 0 creates the room: TRACK to `track`, LAPS down to `laps`, CREATE ROOM
   const host = pages[0];
@@ -442,6 +460,15 @@ try {
   }
   await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === N &&
     s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
+  if (randomNames) {
+    // every page's random name in the host's room lobby (its seat list), each once
+    const seated = (await state(host)).lobby.room.seats.filter((x) => x.kind === 1).map((x) => x.name);
+    for (const name of report.names)
+      if (seated.filter((x) => x === name).length !== 1) throw new Error(`the room lobby lists ${seated.join(', ')}: not ${name} once`);
+    await sleep(1500);   // the screen draws the last poll
+    report.randomNamesShot = await capture(host, 'lobby_names');
+    say(`page0: the room lobby lists ${seated.join(', ')}`);
+  }
   await selectRow(host, SC.LOBBY, 0);
   await act(host, 'KeyX', 'START RACE', (s) => s.lobby.match.valid === 1, 4, 8000);
   say('page0: START RACE');
