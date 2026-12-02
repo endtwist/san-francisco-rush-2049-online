@@ -58,6 +58,8 @@ export enum OnlineActionKind {
   START = 13,
   REMATCH = 14,
   MATCH_DONE = 15,
+  /** Watch the race the room is running (a player who joined during it): the page shows it (web/online spectator). */
+  WATCH = 16,
 }
 
 /** The backend's ids, in the C enums' order. */

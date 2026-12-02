@@ -215,6 +215,37 @@ describe('LobbyScreensHost', () => {
     expect((await c.act(OnlineActionKind.READY, (x) => (x.value = 1))).room.seats[mine].ready).toBe(1);
   });
 
+  it('WATCH RACE: a late joiner asks to watch the running race; a racer cannot; the race watched ends on ONLINE RESULTS', async () => {
+    const a = await player('HANK');
+    const b = await player('IVY');
+    const created = await a.act(OnlineActionKind.CREATE, (x) => (x.settings = defaultSettings()));
+    expect(b.host.takeWatchRequest()).toBe(null);
+    await b.act(OnlineActionKind.WATCH);   // no race yet
+    expect(b.host.takeWatchRequest()).toBe(null);
+    expect(b.port.latest.status).toBe('NO RACE TO WATCH');
+    expect((await a.act(OnlineActionKind.START)).match.valid).toBe(1);
+    for (let k = 0; k < 30 && a.host.matchCountingDown(); k++) await a.poll();
+    // the host races: WATCH asks nothing of it
+    await a.act(OnlineActionKind.WATCH);
+    expect(a.host.takeWatchRequest()).toBe(null);
+    expect(a.port.latest.status).toBe('NO RACE TO WATCH');
+    // the late joiner: the running match, once
+    await b.act(OnlineActionKind.JOIN, (x) => (x.room_id = created.room.id));
+    const watched = await b.act(OnlineActionKind.WATCH);
+    expect(watched.status).toBe('');
+    const request = b.host.takeWatchRequest();
+    expect(request?.matchId).toBe(a.host.matchRequest?.matchId);
+    expect(b.host.takeWatchRequest()).toBe(null);
+    // its results come from its own game: ONLINE RESULTS as a racer's; the lobby hears nothing from it
+    const results = { ...b.port.latest.results, valid: 1, race_no: request!.raceNo, count: 1 };
+    b.host.watchFinished(results);
+    expect(b.port.latest.results.valid).toBe(1);
+    expect(b.port.latest.results.race_no).toBe(request!.raceNo);
+    expect((await b.poll()).room.phase).toBe(OnlinePhase.RACING);
+    b.host.watchLeft('THE RACE IS OVER');
+    expect(b.port.latest.status).toBe('THE RACE IS OVER');
+  });
+
   it('reports an unreachable lobby', async () => {
     const port = new MemoryScreensPort();
     const { LobbyClient } = await import('../src/lobby-client.js');

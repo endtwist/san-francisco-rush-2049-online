@@ -24,7 +24,7 @@
  * window.rushOnline is the page's state for tests (hashes, rollbacks, results, the screens' position, captures).
  */
 import { LobbyClient, type MatchRequest } from '../lobby-client.js';
-import { LobbyScreensHost } from '../screens-host.js';
+import { LobbyScreensHost, matchFromBackend } from '../screens-host.js';
 import { SignalChannel } from '../signalling.js';
 import { StarTransport, type SeatPlayer } from '../star-transport.js';
 import { iceServers } from '../turn.js';
@@ -46,6 +46,8 @@ import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port
 import { BoardRuns, type BoardRunLog } from './records-run.js';
 import type { SoloApp, SoloModule } from './solo-session.js';
 import { WorkerMatch } from './worker-match.js';
+import { SpectatorService } from '../spectator-service.js';
+import { isSpectatorLink } from '../../../../online/lib/protocol/spectate.js';
 import { RoomInviteButton, takeRoomLink } from './room-invite.js';
 
 import { SLOW_DEVICE_BENCH_MS, deviceBench } from './device-bench.js';
@@ -217,6 +219,11 @@ export interface MatchLog {
   cpuBenchMs: number;
   /** The race's net stats (web/online/src/net-stats.ts NetStats.summary). */
   netStats?: Record<string, unknown>;
+  /** A spectator's race (WATCH RACE, seat -1): the tick its state came from, the snapshot (its size, the host's cost to make it, its
+   *  transfer, inflate and write), the cars watched, the stream's counts. */
+  watching?: Record<string, unknown>;
+  /** The timeline host's spectators: the WATCHes, snapshots made (size, cost), bytes and ticks sent (spectator-service.ts). */
+  spectators?: Record<string, unknown>;
 }
 
 interface MemoryReport {
@@ -462,6 +469,15 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         match = simInWorker ? new WorkerMatch(workerContext(), encodeMatch(host.state.match), request)
                             : new MatchInstance(encodeMatch(host.state.match), request);
       }
+      // WATCH RACE (a player with no seat in the room's running race): that race, watched (worker-match.ts watch mode)
+      const watchRequest = host.takeWatchRequest();
+      if (watchRequest && !match) {
+        console.log(`[online] WATCH RACE: match ${watchRequest.matchId}`);
+        // the match begun as its host's machine began it, on the host's seat (the view seat): the start every racer has, which the
+        // host's snapshot is a change of (the spectator's view moves to the car it watches once the snapshot is in)
+        const hostPlayer = watchRequest.seats.find((x) => x.seat === watchRequest.hostSeat)?.playerId ?? null;
+        match = new WorkerMatch(workerContext(), encodeMatch(matchFromBackend(watchRequest, hostPlayer, host.serverNow())), watchRequest, true);
+      }
       if (match?.onScreen) return;
     } catch (e) {
       fail(e);
@@ -533,6 +549,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     /** The last display frame's interval (ms): what the next one will take, about. */
     private lastFrameMs = 0;
     private drawsSkipped = 0;
+    /** This peer's spectators while it is the timeline host (spectator-service.ts). */
+    private readonly spectators = new SpectatorService();
 
     cutNetwork() {
       this.networkCut = true;
@@ -664,11 +682,17 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         onHostTerm: (t) => this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'lobby signal'),
         onMessage: (from, bytes) => {
           if (this.networkCut) return;
+          if (this.spectators.take(from, bytes, Date.now())) return;   // a spectator's link: reliable, never conditioned
           this.lastDatagramAt = Date.now();
           if (conditioner) conditioner.deliver(from, bytes);
           else deliver(from, bytes);
         },
         onLinkState: (s, state, reason) => {
+          if (isSpectatorLink(s)) {
+            if (state === 'closed') this.spectators.drop(s);
+            console.log(`[online] spectator link ${s}: ${state}${reason ? ` - ${reason}` : ''}`);
+            return;
+          }
           this.log.linkStates[String(s)] = state;
           const errors = this.transport?.errors.length ? ` (transport errors: ${this.transport.errors.join('; ')})` : '';
           console.log(`[online] link to seat ${s}: ${state}${reason ? ` - ${reason}` : ''}${errors}`);
@@ -798,6 +822,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         const s0 = performance.now();
         const stalls0 = run.net.session.stats.stalls;
         const r = run.step(now);
+        if (!this.networkCut) this.spectators.serve(run, (to, bytes) => this.transport?.send(to, bytes));
         const stepMs = performance.now() - s0;
         const stalled = run.net.session.stats.stalls !== stalls0;
         const built1 = this.builtCounts();
@@ -1159,6 +1184,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.corrupted = run.corrupted;
       this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: run.snapshots.agreedTick ?? -2, agreedPromotions: run.snapshots.agreedPromotions, agreedMissed: run.snapshots.agreedMissed, agreedDropped: run.snapshots.agreedDropped, snapshotPeakKept: run.snapshots.peakKept, snapshotPeakUndoBytes: run.snapshots.peakUndoBytes, snapshotPeakKeptBytes: run.snapshots.peakKeptBytes, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
       this.log.heavyFrames = this.heavyFrames;
+      this.log.spectators = this.spectators.summary();
       if (this.netStats && (this.frames % 30 === 0 || run.finished)) this.log.netStats = { ...this.netStats.stats.summary(), drawsSkipped: this.drawsSkipped };
       this.log.cost = { all: { ...this.cost.all }, heavy: { ...this.cost.heavy }, ticksPerFrame: Object.fromEntries([...this.ticksPerFrame].map((n, i) => [String(i), n]).filter(([, n]) => n)) };
     }

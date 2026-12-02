@@ -24,7 +24,7 @@ export class FakeDataChannel implements DataChannelLike {
   sent = 0;
   constructor(
     readonly label: string,
-    readonly init: { ordered: boolean; maxRetransmits: number },
+    readonly init: { ordered: boolean; maxRetransmits?: number },
   ) {}
   send(data: Uint8Array): void {
     if (this.readyState !== 'open' || !this.other) throw new Error('channel not open');
@@ -61,7 +61,7 @@ export class FakePeerConnection implements PeerConnectionLike {
   constructor(readonly config: { iceServers: unknown[] }) {
     registry.set(this.id, this);
   }
-  createDataChannel(label: string, init: { ordered: boolean; maxRetransmits: number }): DataChannelLike {
+  createDataChannel(label: string, init: { ordered: boolean; maxRetransmits?: number }): DataChannelLike {
     this.channel = new FakeDataChannel(label, init);
     return this.channel;
   }

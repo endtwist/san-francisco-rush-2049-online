@@ -54,6 +54,11 @@ export class LocalPad {
     target.addEventListener('blur', () => this.held.clear());
   }
 
+  /** A spectator's car switch now (sidewaysPress). */
+  sideways(): number {
+    return this.enabled ? sidewaysPress(this.held) : 0;
+  }
+
   private key(...codes: string[]): boolean {
     return codes.some((c) => this.held.has(c));
   }
@@ -104,6 +109,24 @@ export class LocalPad {
     const clamp = (v: number) => Math.max(-127, Math.min(127, Math.round(v)));
     return packInput(buttons, clamp(sx), clamp(sy));
   }
+}
+
+/**
+ * A spectator's car switch: -1 (left), +1 (right) or 0, from the keyboard (left / right arrows, A / D, Q / E) or the first "standard" pad
+ * (D-pad left / right, the shoulders, the left stick past half way). The caller acts on its changes.
+ */
+export function sidewaysPress(held: { has(code: string): boolean }): number {
+  let dir = 0;
+  if (['ArrowLeft', 'KeyA', 'KeyQ'].some((c) => held.has(c))) dir -= 1;
+  if (['ArrowRight', 'KeyD', 'KeyE'].some((c) => held.has(c))) dir += 1;
+  const pad = firstStandardPad();
+  if (pad && dir === 0) {
+    const pressed = (i: number) => !!pad.buttons[i]?.pressed;
+    const x = pad.axes[0] ?? 0;
+    if (pressed(14) || pressed(4) || x < -0.6) dir -= 1;
+    if (pressed(15) || pressed(5) || x > 0.6) dir += 1;
+  }
+  return dir;
 }
 
 function firstStandardPad(): Gamepad | null {

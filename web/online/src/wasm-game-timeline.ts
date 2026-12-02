@@ -196,7 +196,7 @@ class MirrorMemory {
 }
 
 /** Pieces of memory (address, length, offset of their bytes in buf), back to back in a reusable buffer. */
-class PieceList {
+export class PieceList {
   pieces = new Int32Array(3 * 64);
   buf = new Uint8Array(16 * SNAPSHOT_PAGE);
   count = 0;
@@ -603,6 +603,77 @@ export class LinearMemorySnapshots {
     return runs;
   }
 
+  // ---- a spectator's snapshot (web/online spectate-snapshot.ts): the state after a kept tick, as what differs from the start
+  //
+  // Every peer's start (tick -1) is the same state, less what the hash leaves out, since every peer begins the same match the same way. A
+  // spectator begins it too, so the host sends only the pieces of the state after a kept tick that differ from its start: a race's first
+  // seconds change a few MB of the ~35 MB, not all of it.
+
+  /**
+   * The state after kept tick `tick` (the anchor's bytes, with the undo of every newer kept tick applied to copies of their pages: the
+   * anchor and the ring stay as they are), as the pieces of its ranges that differ from the start, in address order, and the top of its
+   * ranges (the sim zone's top then). Null when the tick is not kept (or no start).
+   */
+  imageSinceStart(tick: number): { top: number; pieces: PieceList } | null {
+    const i = this.kept.findIndex((k) => k.tick === tick);
+    const start = this.start, anchor = this.anchor;
+    if (i < 0 || !start || !anchor) return null;
+    // the pages the kept ticks after `tick` changed: the anchor's page undone, newest first, back to `tick`
+    const older = new Map<number, Uint8Array>();
+    for (let k = this.kept.length - 2; k >= i; k--) {
+      const u = this.kept[k].undo;
+      for (let q = 0; q < u.count; q++) {
+        const a = u.pieces[3 * q], len = u.pieces[3 * q + 1], off = u.pieces[3 * q + 2];
+        const page = Math.floor(a / SNAPSHOT_PAGE);
+        let copy = older.get(page);
+        if (!copy) {
+          copy = new Uint8Array(SNAPSHOT_PAGE);
+          copy.set(anchor.bytes.subarray(page * SNAPSHOT_PAGE, Math.min(anchor.bytes.length, (page + 1) * SNAPSHOT_PAGE)));
+          older.set(page, copy);
+        }
+        copy.set(u.buf.subarray(off, off + len), a - page * SNAPSHOT_PAGE);
+      }
+    }
+    const ranges = this.kept[i].ranges;
+    const end = top(ranges);
+    start.image.reach(end);   // past the start's top its image reads zero, as a fresh memory does
+    anchor.reach(end);
+    const differs = pageDiffFor(anchor.memory, start.image.memory);
+    const startBytes = start.image.bytes, anchorBytes = anchor.bytes;
+    const pieces = new PieceList();
+    forEachPiece(ranges, (a, len) => {
+      const page = Math.floor(a / SNAPSHOT_PAGE);
+      const copy = older.get(page);
+      if (copy) {
+        const off = a - page * SNAPSHOT_PAGE;
+        for (let k = 0; k < len; k++)
+          if (copy[off + k] !== startBytes[a + k]) {
+            pieces.addFrom(copy, off, a, len);
+            return;
+          }
+        return;
+      }
+      if (differs ? differs(a, a, len) !== 0 : !sameBytes(anchorBytes, startBytes, a, len)) pieces.add(anchorBytes, a, len);
+    });
+    return { top: end, pieces };
+  }
+
+  /**
+   * A spectator: the state of another machine's kept tick (imageSinceStart's pieces and top) written over this machine's start, which is
+   * the live state (just begun). The memory grows to the top first (`reserve`); what lay past the top is zeroed. The ring keeps nothing
+   * of it (a spectator never rolls back).
+   */
+  writeImage(top: number, pieces: { address: number; bytes: Uint8Array }[], reserve: (end: number) => boolean): void {
+    const liveTop = this.ranges().reduce((a, [, e]) => Math.max(a, e), 0);
+    if (!reserve(Math.max(top, liveTop))) throw new Error(`the memory cannot grow to ${top} bytes for the snapshot`);
+    const mem = new Uint8Array(this.exports.memory.buffer);
+    for (const p of pieces) mem.set(p.bytes, p.address);
+    if (liveTop > top) mem.fill(0, top, liveTop);
+    for (const k of this.kept) this.recycle(k.undo);
+    this.kept = [];
+    this.anchor = undefined;
+  }
+
   /** The bytes the snapshots hold: the start's and the anchor's resident pages (written ones), and the undo buffers. */
   get keptBytes(): number {
     return this.imageBytes + this.kept.reduce((a, k) => a + k.undo.allocated, 0) + this.spare.reduce((a, u) => a + u.allocated, 0);
@@ -643,6 +714,11 @@ export class LinearMemorySnapshots {
       },
     };
   }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array, at: number, len: number): boolean {
+  for (let i = at, e = at + len; i < e; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 function top(ranges: [number, number][]): number {

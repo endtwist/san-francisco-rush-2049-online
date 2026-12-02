@@ -7,6 +7,7 @@
  *   LEAVE RACE  asks first, then leaves the match (the page's leave: the lobby hears that this game left the race, and the others' peers
  *               see the seat drop as for a lost connection: a drone takes the car over, and the results show the seat as DNF).
  * While it is open the page's car gets the neutral pad (isOpen), so it coasts.
+ * A spectator's menu (options.spectating) is RESUME, SETTINGS, BACK TO LOBBY: the race is not this page's, so leaving asks nothing.
  *
  * Keys: Enter / Escape open it; up / down (or W / S) move, Enter / Space / X choose, Escape / Backspace go back. A "standard" gamepad:
  * START opens and closes it, the D-pad or the left stick moves, A chooses, B goes back. The pointer works on its buttons.
@@ -46,6 +47,8 @@ export interface RaceMenuOptions {
   leave: () => void;
   /** Whether the menu may open now (not while the "connection lost" notice is up: its Escape is its own). */
   available: () => boolean;
+  /** A spectator's menu: BACK TO LOBBY (leave) in place of LEAVE RACE, without the question. */
+  spectating?: boolean;
 }
 
 const MENU_KEYS_OPEN = new Set(['Enter', 'NumpadEnter', 'Escape']);
@@ -127,7 +130,15 @@ export class RaceMenu {
 
   private show(view: View): void {
     this.view = view;
-    if (view === 'menu') {
+    if (view === 'menu' && this.options.spectating) {
+      this.title.textContent = 'Spectating';
+      this.note.textContent = 'The race goes on while this menu is open.';
+      this.choices = [
+        { label: 'Resume', act: () => this.close() },
+        { label: 'Settings', act: () => this.options.openSettings() },
+        { label: 'Back to lobby', act: () => this.leave() },
+      ];
+    } else if (view === 'menu') {
       this.title.textContent = 'Race';
       this.note.textContent = 'The race goes on while this menu is open.';
       this.choices = [
@@ -175,7 +186,7 @@ export class RaceMenu {
 
   private leave(): void {
     this.close();
-    console.log('[online] race menu: the player leaves the race');
+    console.log(this.options.spectating ? '[online] race menu: back to the lobby (spectating)' : '[online] race menu: the player leaves the race');
     this.options.leave();
   }
 

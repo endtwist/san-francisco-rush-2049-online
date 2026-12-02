@@ -17,12 +17,17 @@ import { NEUTRAL_INPUT } from '../../../../online/lib/protocol/types.js';
 import { LinkConditioner } from '../link-conditioner.js';
 import type { DatagramSender } from '../net-match.js';
 import type { FromSim, SimRunSettings, StepSample, ToSim } from './sim-messages.js';
+import { PlaybackClock, SpectatorStream, isSpectatorLink } from '../../../../online/lib/protocol/spectate.js';
+import { readSnapshotImage } from '../spectate-snapshot.js';
+import { SpectatorService } from '../spectator-service.js';
+import { SpectatorRun, type SpectatorModule } from '../spectator-run.js';
+import type { TimelineEvent } from '../../../../online/lib/protocol/types.js';
 
 declare function importScripts(...urls: string[]): void;
 declare const createRush: (opts: Record<string, unknown>) => Promise<SimModule>;
 
 /** The app module's exports the worker uses (web/build.sh app). */
-interface SimModule extends OnlineMatchModule {
+interface SimModule extends OnlineMatchModule, SpectatorModule {
   HEAPU8: Uint8Array<ArrayBuffer>;
   ENV: Record<string, string>;
   FS: {
@@ -68,49 +73,23 @@ const BENCH_FIELDS = ['objmapMs', 'interpretMs', 'packMs', 'untexturedMs', 'texL
                       'texDecodes', 'textures', 'loads', 'draws'];
 const nowPrecise = () => performance.timeOrigin + performance.now();
 
-class SimCore {
-  private m!: SimModule;
-  private run!: OnlineMatchRun;
-  private settings!: SimRunSettings;
-  private pad = 0;
-  /** The race menu is open on the page: the car coasts. */
-  private coast = false;
-  private networkCut = false;
-  private started = false;
-  private stopped = false;
-  private steps = 0;
-  private lenPtr = 0;
-  private countsPtr = 0;
-  private bodiesPtr = 0;
-  private venue = -1;
-  private audioPort: MessagePort | null = null;
-  /** Measurement hooks' events since the last step message. */
-  private inputs: [number, number, number][] = [];
-  private canons: [number, number][] = [];
-  private readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0, slowdownMs: 0,
-                              framesPosted: 0, frameBytesPosted: 0, frameMsPosted: 0 };
-  private readonly gaps = { canonical: -1, canonicalAt: 0, simulated: -1, simulatedAt: 0 };
-  private readonly canonicalGaps: { endMs: number; ms: number; tick: number }[] = [];
-  private readonly cost = { all: { steps: 0, stepMs: 0, ...emptyCost() }, heavy: { steps: 0, stepMs: 0, ...emptyCost() } };
-  private readonly heavySteps: Record<string, number>[] = [];
-  private readonly ticksPerStep = new Uint32Array(41);
-  private notices: string[] = [];
-  /** The local input's last value and its changes since the last step message (the input-to-display latency measure). */
-  private lastPad = -1;
-  private inputChanges: [number, number][] = [];
-  private notePad(input: number): number {
-    if (input !== this.lastPad && this.started) {
-      const session = this.run.net.session;
-      this.inputChanges.push([nowPrecise(), session.currentTick(Date.now()) + session.cfg.inputDelay]);
-    }
-    this.lastPad = input;
-    return input;
-  }
-  /** Diagnosis: the ticks of the steps held at the rollback window, and the steps over 50 ms (tick, ms); the first 200 of each. */
-  private readonly stallTicks: number[] = [];
-  private readonly longSteps: [number, number][] = [];
+/**
+ * The app's instance in this worker and what every worker match does with it, racing or watching: the frames the game builds (to the
+ * page's drawing instance), the venue's tables, the sound, the drawing instance's build settings, the tests' CPU throttle.
+ */
+class WorkerInstance {
+  protected m!: SimModule;
+  protected settings!: SimRunSettings;
+  protected lenPtr = 0;
+  protected countsPtr = 0;
+  protected bodiesPtr = 0;
+  protected venue = -1;
+  protected audioPort: MessagePort | null = null;
+  protected readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0, slowdownMs: 0,
+                                framesPosted: 0, frameBytesPosted: 0, frameMsPosted: 0 };
 
-  async init(msg: Extract<ToSim, { type: 'init' }>) {
+  /** The app's instance of this worker (RUSH_MATCH_INSTANCE=sim: no window, no renderer), with the host statics left out of snapshots. */
+  protected async loadInstance(msg: Extract<ToSim, { type: 'init' }>) {
     this.settings = msg.settings;
     importScripts(msg.base + 'rush2049.js');
     let ready!: () => void;
@@ -152,6 +131,187 @@ class SimCore {
     this.lenPtr = m._malloc(4);
     this.countsPtr = m._malloc(VIEW_COUNTS * 4);
     this.bodiesPtr = m._malloc(CAR_BODIES_COUNTS * 4 + 16 * 16 * 4);
+  }
+
+  /** What the frames sent so far carried (web_sim_frame_bytes): their blobs as built, the pixels in those, the pixels sent (each
+   *  texture's once), the texel store's flushes. */
+  protected frameBytes() {
+    const m = this.m;
+    const p = m._malloc(5 * 8);
+    m._web_sim_frame_bytes(p);
+    const [messages, blob, pixels, pixelsSent, flushes] = new Float64Array(m.HEAPU8.buffer.slice(p, p + 5 * 8));
+    m._free(p);
+    return { frameMessages: messages, frameBlobBytes: blob, framePixelBytes: pixels, framePixelBytesSent: pixelsSent, texelFlushes: flushes };
+  }
+
+  /** The newest built frame to the page (none: no new frame since the last), with the venue's tables before its first frame. */
+  protected postFrame(warm: boolean) {
+    const m = this.m;
+    const t0 = performance.now();
+    const p = m._web_sim_take_frame(this.lenPtr);
+    if (!p) return;
+    const len = new Uint32Array(m.HEAPU8.buffer, this.lenPtr, 1)[0];
+    const bytes = m.HEAPU8.slice(p, p + len).buffer;
+    m._free(p);
+    this.timing.framesPosted++;
+    this.timing.frameBytesPosted += len;
+    this.timing.frameMsPosted += performance.now() - t0;
+    const venue = new Int32Array(bytes, 8 * 4, 1)[0];   // web_frame_transfer.c W_VENUE
+    if (venue !== this.venue) this.postVenue(venue);
+    m._web_car_bodies(this.bodiesPtr);
+    const bodyCounts = new Int32Array(m.HEAPU8.buffer.slice(this.bodiesPtr, this.bodiesPtr + CAR_BODIES_COUNTS * 4));
+    post({ type: 'frame', bytes, warm, bodyCounts, carBodies: this.settings.carProbe ? this.carBodies() : null }, [bytes, bodyCounts.buffer]);
+  }
+
+  protected postVenue(venue: number) {
+    const m = this.m;
+    this.venue = venue;
+    const max = m._web_track_paths_max_bytes();
+    const p = m._malloc(max);
+    const n = m._web_sim_track_paths(p);
+    const trackPaths = m.HEAPU8.slice(p, p + n).buffer;
+    m._free(p);
+    const c = m._malloc(32 * 4);
+    m._web_sim_paint_colors(c);
+    const paintColors = new Uint32Array(m.HEAPU8.buffer.slice(c, c + 32 * 4));
+    m._free(c);
+    post({ type: 'venue', tables: { venue, trackPaths, paintColors } }, [trackPaths, paintColors.buffer]);
+  }
+
+  /** Every car's body state (web_car_body_state, 16 i32 each), for the tests' car probe. */
+  protected carBodies(): number[][] {
+    const m = this.m;
+    const p = this.bodiesPtr + CAR_BODIES_COUNTS * 4;
+    const cars: number[][] = [];
+    for (let car = 0; car < 16; car++) {
+      m._web_car_body_state(car, p);
+      const v = Array.from(new Int32Array(m.HEAPU8.buffer, p, 16));
+      if (v[0] === -1) break;
+      cars.push(v);
+    }
+    return cars;
+  }
+
+  protected viewCounts() {
+    const m = this.m;
+    m._web_view_counts(this.countsPtr);
+    const v = new Uint32Array(m.HEAPU8.buffer, this.countsPtr, VIEW_COUNTS);
+    return { frames: v[0], skipped: v[1], audioMixed: v[2], audioSkipped: v[3], us: v[4], texHits: v[5], texMisses: v[6], texResets: v[7] };
+  }
+
+  setAudio(port: MessagePort, rate: number, sinc: boolean) {
+    this.audioPort = port;
+    this.m._web_audio_start(rate);
+    this.m._web_set_audio_interp(sinc ? 1 : 0);
+  }
+
+  setAudioInterp(sinc: boolean) {
+    if (this.audioPort) this.m._web_set_audio_interp(sinc ? 1 : 0);
+  }
+
+  /** The match clock's rate the sound plays at: the worklet plays the mixer's samples this much slower (the game makes that many fewer
+   *  a second), so its queue neither runs dry nor grows. */
+  protected soundRate = 1;
+  protected followRate(rate: number) {
+    if (rate === this.soundRate || !this.audioPort) return;
+    this.soundRate = rate;
+    this.audioPort.postMessage({ speed: rate });
+  }
+
+  /** The mixer's ring to the page's AudioWorklet (shell.js audioPump, from here). */
+  protected pumpAudio() {
+    const port = this.audioPort;
+    if (!port) return;
+    const m = this.m;
+    const base = m._web_audio_buffer_address() >>> 2;
+    let avail = m._web_audio_buffered();
+    while (avail > 0) {
+      const n = m._web_audio_pull(Math.min(avail, AUDIO_PULL_FRAMES));
+      if (n <= 0) break;
+      avail -= n;
+      const samples = new Float32Array(m.HEAPU8.buffer, base * 4, 2 * n).slice();
+      port.postMessage(samples, [samples.buffer]);
+    }
+  }
+
+  setBuildSettings(words: Uint32Array) {
+    const p = this.m._malloc(words.byteLength);
+    new Uint32Array(this.m.HEAPU8.buffer, p, words.length).set(words);
+    this.m._web_sim_set_build_settings(p);
+    this.m._free(p);
+  }
+
+  /**
+   * Tests: `work` takes `slowdown` times as long (a busy wait after it for the rest), as a CPU throttle would make it. DevTools'
+   * throttle (Emulation.setCPUThrottlingRate) slows a page's own thread, not its workers.
+   */
+  protected slowly<T>(work: () => T): T {
+    const k = this.settings.slowdown;
+    if (k <= 1) return work();
+    const t0 = performance.now();
+    const out = work();
+    const until = performance.now() + (performance.now() - t0) * (k - 1);
+    this.timing.slowdownMs += until - performance.now();
+    while (performance.now() < until) {
+      /* the throttle's share of the time */
+    }
+    return out;
+  }
+
+  /** Tests (RUSH_SIM_SLOWDOWN): the work since slowMark takes `slowdown` times as long, tick by tick within a step (slowly). */
+  protected slowMark = 0;
+  protected slowSince() {
+    const k = this.settings.slowdown;
+    const t = performance.now();
+    if (k > 1) {
+      const until = t + (t - this.slowMark) * (k - 1);
+      this.timing.slowdownMs += until - t;
+      while (performance.now() < until) {
+        /* the throttle's share of the time */
+      }
+    }
+    this.slowMark = performance.now();
+  }
+}
+
+class SimCore extends WorkerInstance {
+  private run!: OnlineMatchRun;
+  private pad = 0;
+  /** The spectators of this match while this peer is its timeline host (online/lib/protocol/spectate.ts), and the snapshots made for them. */
+  private readonly spectators = new SpectatorService((line) => console.log(line.replace('[online]', '[sim]')));
+  /** The race menu is open on the page: the car coasts. */
+  private coast = false;
+  private networkCut = false;
+  private started = false;
+  private stopped = false;
+  private steps = 0;
+  /** Measurement hooks' events since the last step message. */
+  private inputs: [number, number, number][] = [];
+  private canons: [number, number][] = [];
+  private readonly gaps = { canonical: -1, canonicalAt: 0, simulated: -1, simulatedAt: 0 };
+  private readonly canonicalGaps: { endMs: number; ms: number; tick: number }[] = [];
+  private readonly cost = { all: { steps: 0, stepMs: 0, ...emptyCost() }, heavy: { steps: 0, stepMs: 0, ...emptyCost() } };
+  private readonly heavySteps: Record<string, number>[] = [];
+  private readonly ticksPerStep = new Uint32Array(41);
+  private notices: string[] = [];
+  /** The local input's last value and its changes since the last step message (the input-to-display latency measure). */
+  private lastPad = -1;
+  private inputChanges: [number, number][] = [];
+  private notePad(input: number): number {
+    if (input !== this.lastPad && this.started) {
+      const session = this.run.net.session;
+      this.inputChanges.push([nowPrecise(), session.currentTick(Date.now()) + session.cfg.inputDelay]);
+    }
+    this.lastPad = input;
+    return input;
+  }
+  /** Diagnosis: the ticks of the steps held at the rollback window, and the steps over 50 ms (tick, ms); the first 200 of each. */
+  private readonly stallTicks: number[] = [];
+  private readonly longSteps: [number, number][] = [];
+
+  async init(msg: Extract<ToSim, { type: 'init' }>) {
+    await this.loadInstance(msg);
+    const m = this.m;
     const s = msg.settings;
     this.run = new OnlineMatchRun({
       module: m,
@@ -272,6 +432,7 @@ class SimCore {
     for (const n of r.notices) this.notices.push(JSON.stringify(n, (_k, v) => (typeof v === 'bigint' ? v.toString(16) : v)));
     this.watchCrash(r.rollback !== null ? (run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : 0) : 0);
     this.postFrame(false);
+    if (!this.networkCut) this.spectators.serve(this.run, (to, bytes) => this.sendRaw(to, bytes));
     this.followRate(session.timeline.rate);
     this.pumpAudio();
     this.benchBuild();
@@ -357,114 +518,6 @@ class SimCore {
     this.buildBench.push(row);
   }
 
-  /** What the frames sent so far carried (web_sim_frame_bytes): their blobs as built, the pixels in those, the pixels sent (each
-   *  texture's once), the texel store's flushes. */
-  private frameBytes() {
-    const m = this.m;
-    const p = m._malloc(5 * 8);
-    m._web_sim_frame_bytes(p);
-    const [messages, blob, pixels, pixelsSent, flushes] = new Float64Array(m.HEAPU8.buffer.slice(p, p + 5 * 8));
-    m._free(p);
-    return { frameMessages: messages, frameBlobBytes: blob, framePixelBytes: pixels, framePixelBytesSent: pixelsSent, texelFlushes: flushes };
-  }
-
-  /** The newest built frame to the page (none: no new frame since the last), with the venue's tables before its first frame. */
-  private postFrame(warm: boolean) {
-    const m = this.m;
-    const t0 = performance.now();
-    const p = m._web_sim_take_frame(this.lenPtr);
-    if (!p) return;
-    const len = new Uint32Array(m.HEAPU8.buffer, this.lenPtr, 1)[0];
-    const bytes = m.HEAPU8.slice(p, p + len).buffer;
-    m._free(p);
-    this.timing.framesPosted++;
-    this.timing.frameBytesPosted += len;
-    this.timing.frameMsPosted += performance.now() - t0;
-    const venue = new Int32Array(bytes, 8 * 4, 1)[0];   // web_frame_transfer.c W_VENUE
-    if (venue !== this.venue) this.postVenue(venue);
-    m._web_car_bodies(this.bodiesPtr);
-    const bodyCounts = new Int32Array(m.HEAPU8.buffer.slice(this.bodiesPtr, this.bodiesPtr + CAR_BODIES_COUNTS * 4));
-    post({ type: 'frame', bytes, warm, bodyCounts, carBodies: this.settings.carProbe ? this.carBodies() : null }, [bytes, bodyCounts.buffer]);
-  }
-
-  private postVenue(venue: number) {
-    const m = this.m;
-    this.venue = venue;
-    const max = m._web_track_paths_max_bytes();
-    const p = m._malloc(max);
-    const n = m._web_sim_track_paths(p);
-    const trackPaths = m.HEAPU8.slice(p, p + n).buffer;
-    m._free(p);
-    const c = m._malloc(32 * 4);
-    m._web_sim_paint_colors(c);
-    const paintColors = new Uint32Array(m.HEAPU8.buffer.slice(c, c + 32 * 4));
-    m._free(c);
-    post({ type: 'venue', tables: { venue, trackPaths, paintColors } }, [trackPaths, paintColors.buffer]);
-  }
-
-  /** Every car's body state (web_car_body_state, 16 i32 each), for the tests' car probe. */
-  private carBodies(): number[][] {
-    const m = this.m;
-    const p = this.bodiesPtr + CAR_BODIES_COUNTS * 4;
-    const cars: number[][] = [];
-    for (let car = 0; car < 16; car++) {
-      m._web_car_body_state(car, p);
-      const v = Array.from(new Int32Array(m.HEAPU8.buffer, p, 16));
-      if (v[0] === -1) break;
-      cars.push(v);
-    }
-    return cars;
-  }
-
-  private viewCounts() {
-    const m = this.m;
-    m._web_view_counts(this.countsPtr);
-    const v = new Uint32Array(m.HEAPU8.buffer, this.countsPtr, VIEW_COUNTS);
-    return { frames: v[0], skipped: v[1], audioMixed: v[2], audioSkipped: v[3], us: v[4], texHits: v[5], texMisses: v[6], texResets: v[7] };
-  }
-
-  setAudio(port: MessagePort, rate: number, sinc: boolean) {
-    this.audioPort = port;
-    this.m._web_audio_start(rate);
-    this.m._web_set_audio_interp(sinc ? 1 : 0);
-  }
-
-  setAudioInterp(sinc: boolean) {
-    if (this.audioPort) this.m._web_set_audio_interp(sinc ? 1 : 0);
-  }
-
-  /** The match clock's rate the sound plays at: the worklet plays the mixer's samples this much slower (the game makes that many fewer
-   *  a second), so its queue neither runs dry nor grows. */
-  private soundRate = 1;
-  private followRate(rate: number) {
-    if (rate === this.soundRate || !this.audioPort) return;
-    this.soundRate = rate;
-    this.audioPort.postMessage({ speed: rate });
-  }
-
-  /** The mixer's ring to the page's AudioWorklet (shell.js audioPump, from here). */
-  private pumpAudio() {
-    const port = this.audioPort;
-    if (!port) return;
-    const m = this.m;
-    const base = m._web_audio_buffer_address() >>> 2;
-    let avail = m._web_audio_buffered();
-    while (avail > 0) {
-      const n = m._web_audio_pull(Math.min(avail, AUDIO_PULL_FRAMES));
-      if (n <= 0) break;
-      avail -= n;
-      const samples = new Float32Array(m.HEAPU8.buffer, base * 4, 2 * n).slice();
-      port.postMessage(samples, [samples.buffer]);
-    }
-  }
-
-  setBuildSettings(words: Uint32Array) {
-    const p = this.m._malloc(words.byteLength);
-    new Uint32Array(this.m.HEAPU8.buffer, p, words.length).set(words);
-    this.m._web_sim_set_build_settings(p);
-    this.m._free(p);
-  }
-
   /** The datagrams: on a channel this worker owns (transferred from the page), else relayed through the page, which owns the star. */
   private readonly channels = new Map<number, RTCDataChannel>();
   private sender: DatagramSender = { send: () => false };
@@ -484,8 +537,14 @@ class SimCore {
 
   receive(from: number, bytes: Uint8Array) {
     if (this.networkCut) return;
+    if (this.spectators.take(from, bytes, Date.now())) return;   // a spectator's link: its own reliable channel, never conditioned
     this.lastDatagramAt = Date.now();
     this.deliver(from, bytes);
+  }
+
+  /** A spectator's link closed (relayed by the page, or this worker's own channel). */
+  dropWatcher(link: number) {
+    this.spectators.drop(link);
   }
 
   adoptChannel(seat: number, linkId: number, channel: RTCDataChannel) {
@@ -496,6 +555,7 @@ class SimCore {
     channel.onopen = () => post({ type: 'link', seat, linkId, state: 'open' });
     channel.onclose = () => {
       if (this.channels.get(seat) === channel) this.channels.delete(seat);
+      if (isSpectatorLink(seat)) this.spectators.drop(seat);
       post({ type: 'link', seat, linkId, state: 'closed' });
     };
     if (channel.readyState === 'open') post({ type: 'link', seat, linkId, state: 'open' });
@@ -527,38 +587,6 @@ class SimCore {
     console.log(`[sim] steps over 50 ms (tick:ms): ${this.longSteps.map(([t, ms]) => `${t}:${ms}`).join(' ')}`);
     this.stopped = true;
     this.run?.dispose();
-  }
-
-  /**
-   * Tests: `work` takes `slowdown` times as long (a busy wait after it for the rest), as a CPU throttle would make it. DevTools'
-   * throttle (Emulation.setCPUThrottlingRate) slows a page's own thread, not its workers.
-   */
-  private slowly<T>(work: () => T): T {
-    const k = this.settings.slowdown;
-    if (k <= 1) return work();
-    const t0 = performance.now();
-    const out = work();
-    const until = performance.now() + (performance.now() - t0) * (k - 1);
-    this.timing.slowdownMs += until - performance.now();
-    while (performance.now() < until) {
-      /* the throttle's share of the time */
-    }
-    return out;
-  }
-
-  /** Tests (RUSH_SIM_SLOWDOWN): the work since slowMark takes `slowdown` times as long, tick by tick within a step (slowly). */
-  private slowMark = 0;
-  private slowSince() {
-    const k = this.settings.slowdown;
-    const t = performance.now();
-    if (k > 1) {
-      const until = t + (t - this.slowMark) * (k - 1);
-      this.timing.slowdownMs += until - t;
-      while (performance.now() < until) {
-        /* the throttle's share of the time */
-      }
-    }
-    this.slowMark = performance.now();
   }
 
   private trackGaps(now: number) {
@@ -642,11 +670,252 @@ class SimCore {
                  snapshotDeltaBytes: snaps.deltaBytes, snapshotLastPieces: snaps.lastSavePieces, simHeapBytes: this.m.HEAPU8.buffer.byteLength,
                  ...this.frameBytes() },
         heavyFrames: this.heavySteps,
+        spectators: this.spectators.summary(),
         buildBench: this.buildBench,
         cost: { all: { ...this.cost.all }, heavy: { ...this.cost.heavy },
                 ticksPerFrame: Object.fromEntries([...this.ticksPerStep].map((n, i) => [String(i), n]).filter(([, n]) => n)) },
       },
     });
+  }
+}
+
+/** A spectator's step simulates at most this many ticks (a catch-up runs over several steps); the last two of a step record frames. */
+const WATCH_TICKS_PER_STEP = 8;
+/** Before its snapshot is in, a spectator's loop looks again this often (ms). */
+const WATCH_IDLE_MS = 16;
+
+/** A spectator's snapshot as it went: the host's cost, the transfer, the inflate and the write here (ms). */
+interface WatchSnapshotLog {
+  tick: number;
+  packedBytes: number;
+  rawBytes: number;
+  pieces: number;
+  askedAt: number;
+  firstPieceMs: number | null;
+  transferMs: number | null;
+  inflateMs: number;
+  adoptMs: number;
+}
+
+/**
+ * A spectator's race (web/online spectator; online/lib/protocol/spectate.ts): the canonical start, the timeline host's snapshot written
+ * over it, then the canonical ticks only, played PlaybackClock's delay behind the newest one (no prediction, no rollback, no input, no hash
+ * vote). Its frames, sound and build settings go to the page as a racer's do. The page owns the link to the host (watch-link.ts): the WATCH
+ * goes out through it, the snapshot and the ticks come in through it.
+ */
+class WatchCore extends WorkerInstance {
+  private run!: SpectatorRun;
+  private readonly stream = new SpectatorStream();
+  private readonly clock = new PlaybackClock();
+  private started = false;
+  private stopped = false;
+  private adopting = false;
+  private ended = false;
+  private steps = 0;
+  private askedAt = 0;
+  private snapshot: WatchSnapshotLog | null = null;
+  /** The timeline events of the ticks played (the racers' logs hold them all; these are the ones from the snapshot's tick on). */
+  private readonly events: { tick: number; type: number; seat: number }[] = [];
+  private readonly carsWatched: { tick: number; car: number; name: string }[] = [];
+  private lastDatagramAt = Date.now();
+  private seatCount = 0;
+  private warmed = false;
+  private helloWaiting = false;
+
+  async init(msg: Extract<ToSim, { type: 'init' }>) {
+    await this.loadInstance(msg);
+    this.seatCount = msg.request.seatCount;
+    this.run = new SpectatorRun({ module: this.m, onlineMatch: msg.onlineMatch });
+    post({ type: 'ready', heapBytes: this.m.HEAPU8.buffer.byteLength });
+  }
+
+  begin() {
+    const t0 = performance.now();
+    this.slowly(() => this.run.begin());
+    post({ type: 'begun', beginMs: Math.round(performance.now() - t0) });
+  }
+
+  start() {
+    this.started = true;
+    post({ type: 'started' });
+    this.loop();
+  }
+
+  /** The renderer's warm-up a racer's instance runs before tick 0 (SpectatorRun.warmUp): its frames to the page, as a racer's. */
+  warmUp(maxTicks: number, deadlineMs: number) {
+    const w0 = performance.now();
+    const ticks = this.slowly(() => this.run.warmUp(this.seatCount, () => this.postFrame(true), () => this.viewCounts().frames, maxTicks, deadlineMs));
+    post({ type: 'warmed', ticks, textures: 0, ms: Math.round(performance.now() - w0) });
+    this.warmed = true;
+    if (this.helloWaiting) {
+      this.helloWaiting = false;
+      this.hello();
+    }
+  }
+
+  /** The link to the timeline host is open (the first one, or a new host's): where this spectator is. */
+  hello() {
+    if (!this.warmed) {   // the WATCH waits for the warm-up: the snapshot is written over the start it leaves
+      this.helloWaiting = true;
+      return;
+    }
+    this.askedAt = Date.now();
+    const bytes = this.stream.watchMessage();
+    post({ type: 'send', to: -1, bytes }, [bytes.buffer]);
+  }
+
+  receive(bytes: Uint8Array) {
+    if (this.ended) return;
+    this.lastDatagramAt = Date.now();
+    const had = this.stream.snapshot;
+    this.stream.receive(bytes, Date.now(), this.run.simulatedTick);
+    if (this.stream.restartNeeded && this.run.startTick >= 0) {
+      this.end('THE RACE CHANGED ON ITS NEW HOST: WATCH IT AGAIN');
+      return;
+    }
+    if (!had && this.stream.snapshot && this.run.startTick < 0 && !this.adopting) this.adopt();
+  }
+
+  /** The snapshot is whole: inflated and written over the start; the view watches the first car, and the playback starts at its tick. */
+  private adopt() {
+    const image = this.stream.snapshot!;
+    this.adopting = true;
+    readSnapshotImage(image)
+      .then(({ state, inflateMs }) => {
+        const t0 = performance.now();
+        this.run.adopt(state);
+        this.run.watch(0);
+        const adoptMs = performance.now() - t0;
+        const st = this.stream.stats;
+        this.snapshot = {
+          tick: state.tick, packedBytes: image.bytes.length, rawBytes: state.pieces.reduce((a, p) => a + p.bytes.length, 0),
+          pieces: state.pieces.length, askedAt: this.askedAt,
+          firstPieceMs: st.snapshotFirstAt !== null ? st.snapshotFirstAt - this.askedAt : null,
+          transferMs: st.snapshotFirstAt !== null && st.snapshotDoneAt !== null ? st.snapshotDoneAt - st.snapshotFirstAt : null,
+          inflateMs: round2(inflateMs), adoptMs: round2(adoptMs),
+        };
+        this.clock.start(state.tick, Date.now());
+        this.noteCar();
+        console.log(`[sim] watching from tick ${state.tick}: snapshot ${image.bytes.length} bytes (${this.snapshot.rawBytes} inflated, ` +
+                    `${state.pieces.length} pieces), first piece ${this.snapshot.firstPieceMs} ms after the WATCH, sent in ` +
+                    `${this.snapshot.transferMs} ms, inflated in ${this.snapshot.inflateMs} ms, written in ${this.snapshot.adoptMs} ms`);
+      })
+      .catch((e) => this.end(`COULD NOT JOIN THE RACE (${e instanceof Error ? e.message : String(e)})`.slice(0, 47)))
+      .finally(() => (this.adopting = false));
+  }
+
+  viewCar(direction: number) {
+    if (this.run.startTick < 0 || this.ended) return;
+    this.run.stepCar(direction);
+    this.noteCar();
+  }
+
+  private noteCar() {
+    const w = this.run.watched();
+    this.carsWatched.push({ tick: this.run.simulatedTick, car: w.car, name: w.name });
+    console.log(`[sim] watching car ${w.car} (${w.name}, place ${w.place}, lap ${w.lap}/${w.laps}) at tick ${this.run.simulatedTick}`);
+  }
+
+  private end(reason: string) {
+    if (this.ended) return;
+    this.ended = true;
+    console.log(`[sim] spectator: ${reason}`);
+    post({ type: 'watch-ended', reason });
+  }
+
+  private loop = () => {
+    if (this.stopped) return;
+    try {
+      this.step();
+    } catch (e) {
+      post({ type: 'error', message: e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e) });
+      this.stopped = true;
+      return;
+    }
+    let waitMs = WATCH_IDLE_MS;
+    if (this.run.startTick >= 0) {
+      const ahead = Math.floor(this.clock.tick) > this.run.simulatedTick && this.stream.has(this.run.simulatedTick + 1);
+      waitMs = ahead ? 0 : Math.max(1, (Math.floor(this.clock.tick) + 1 - this.clock.tick) / this.clock.ticksPerMs + 0.25);
+    }
+    if (waitMs <= 0) queueMicrotaskTurn(this.loop);
+    else setTimeout(this.loop, waitMs);
+  };
+
+  private step() {
+    const run = this.run;
+    const now = Date.now();
+    const s0 = performance.now();
+    this.slowMark = s0;
+    let ticks = 0;
+    if (run.startTick >= 0 && !this.ended) {
+      const target = Math.floor(this.clock.update(now, this.stream.newest, this.stream.clock?.rate ?? 1));
+      const from = run.simulatedTick;
+      const end = Math.min(target, from + WATCH_TICKS_PER_STEP);
+      for (let t = from + 1; t <= end && this.stream.has(t); t++) {
+        const inputs = this.stream.inputsFor(t);
+        for (const e of inputs.events as TimelineEvent[]) this.events.push({ tick: t, type: e.type, seat: e.seat });
+        run.advance(inputs, t >= end - 1);
+        ticks++;
+        this.slowSince();
+        this.pumpAudio();
+      }
+      this.stream.forgetThrough(run.simulatedTick);
+    }
+    this.postFrame(false);
+    this.pumpAudio();
+    const stepMs = performance.now() - s0;
+    this.steps++;
+    this.timing.stepMs += stepMs;
+    this.timing.stepMsMax = Math.max(this.timing.stepMsMax, stepMs);
+    this.timing.ticksPerStepMax = Math.max(this.timing.ticksPerStepMax, ticks);
+    const at = nowPrecise();
+    const adopted = run.startTick >= 0;
+    post({
+      type: 'step',
+      clock: { tickAt: adopted ? this.clock.tick : -1, at, ticksPerMs: this.clock.ticksPerMs },
+      state: {
+        simulatedTick: run.simulatedTick, canonicalTick: this.stream.newest, role: 'spectator', epoch: this.stream.epoch, hostSeat: -1,
+        finished: run.overTick !== null, overTick: run.overTick, results: run.results, clockOffsetMs: 0, inputDelay: 0, rttMs: 0,
+        lastDatagramAt: this.lastDatagramAt, watched: adopted ? run.watched() : null, watchFrom: run.startTick,
+      },
+      sample: { stepMs: round2(stepMs), ticks, resimTicks: 0, resimMs: 0, rollbackDepth: null, stalled: false,
+                behindTicks: round2(this.stream.newest - run.simulatedTick) },
+      inputs: [],
+      canons: [],
+      notices: [],
+      inputChanges: [],
+    });
+    if (this.steps % LOG_EVERY_STEPS === 0 || run.overTick !== null) this.postLog();
+  }
+
+  private postLog() {
+    const run = this.run;
+    const v = this.viewCounts();
+    post({
+      type: 'log',
+      log: {
+        hashes: Object.fromEntries([...run.hashes].map(([t, h]) => [String(t), h])),
+        ticks: run.simulatedTick,
+        ticksSimulated: run.ticksSimulated,
+        overTick: run.overTick,
+        results: run.results,
+        term: this.stream.epoch,
+        events: this.events,
+        stats: { ...this.timing, steps: this.steps, canonicalTick: this.stream.newest, playbackWaits: this.clock.waits,
+                 framesRecorded: v.frames, framesSkipped: v.skipped, audioMixed: v.audioMixed, audioSkipped: v.audioSkipped,
+                 texHits: v.texHits, texMisses: v.texMisses, frameBuildMs: v.us / 1000, simHeapBytes: this.m.HEAPU8.buffer.byteLength,
+                 ...this.frameBytes() },
+        watching: { from: run.startTick, adoptedHash: run.adoptedHash, delayTicks: this.clock.delayTicks, snapshot: this.snapshot, stream: { ...this.stream.stats },
+                    cars: this.carsWatched },
+      },
+    });
+  }
+
+  stop() {
+    if (this.stopped) return;
+    if (this.run) this.postLog();
+    this.stopped = true;
+    this.run?.dispose();
   }
 }
 
@@ -685,14 +954,22 @@ function queueMicrotaskTurn(f: () => void) {
   turn.port2.postMessage(0);
 }
 
-const core = new SimCore();
+let core: SimCore | null = null;
+let watcher: WatchCore | null = null;
 self.onmessage = (e: MessageEvent<ToSim>) => {
   const msg = e.data;
   try {
+    if (msg.type === 'init') {
+      const made = msg.watch ? (watcher = new WatchCore()) : (core = new SimCore());
+      made.init(msg).catch((err) => post({ type: 'error', message: `init: ${err instanceof Error ? err.stack : String(err)}` }));
+      return;
+    }
+    if (watcher) {
+      watchMessage(watcher, msg);
+      return;
+    }
+    if (!core) return;
     switch (msg.type) {
-      case 'init':
-        core.init(msg).catch((err) => post({ type: 'error', message: `init: ${err instanceof Error ? err.stack : String(err)}` }));
-        break;
       case 'begin':
         core.begin();
         break;
@@ -717,6 +994,9 @@ self.onmessage = (e: MessageEvent<ToSim>) => {
       case 'channel':
         core.adoptChannel(msg.seat, msg.linkId, msg.channel);
         break;
+      case 'watcher-gone':
+        core.dropWatcher(msg.link);
+        break;
       case 'build-settings':
         core.setBuildSettings(msg.words);
         break;
@@ -732,8 +1012,48 @@ self.onmessage = (e: MessageEvent<ToSim>) => {
       case 'stop':
         core.stop();
         break;
+      default:
+        break;
     }
   } catch (err) {
     post({ type: 'error', message: `${msg.type}: ${err instanceof Error ? err.stack : String(err)}` });
   }
 };
+
+/** A spectator's worker: the messages it takes. */
+function watchMessage(w: WatchCore, msg: ToSim) {
+  switch (msg.type) {
+    case 'begin':
+      w.begin();
+      break;
+    case 'start':
+      w.start();
+      break;
+    case 'warm-up':
+      w.warmUp(msg.maxTicks, msg.deadlineMs);
+      break;
+    case 'watch-hello':
+      w.hello();
+      break;
+    case 'datagram':
+      w.receive(msg.bytes);
+      break;
+    case 'view-car':
+      w.viewCar(msg.direction);
+      break;
+    case 'build-settings':
+      w.setBuildSettings(msg.words);
+      break;
+    case 'audio':
+      w.setAudio(msg.port, msg.rate, msg.sinc);
+      break;
+    case 'audio-interp':
+      w.setAudioInterp(msg.sinc);
+      break;
+    case 'stop':
+      w.stop();
+      break;
+    default:
+      break;   // pads, host terms: a spectator has none
+  }
+}

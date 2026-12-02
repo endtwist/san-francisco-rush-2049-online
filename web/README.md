@@ -245,7 +245,47 @@ T1,T2` (frames of every page at those ticks), `--debug-tick T [--debug-stacks 1]
 --keys-at 600 --keys Enter,wait3000,Enter` (page 1 presses those keys mid-race; every page is screenshotted after each step). `--late-join-page 1`
 (page 1 joins the room while page 0's first race runs: its lobby shows the race in progress with START RACE / READY off and sends no
 lobby request; both race the next one), `--settings-mode battle --race-seconds 30` (the host changes MODE in ROOM SETTINGS from its room
-lobby row; every page sees it, the race started is a battle).
+lobby row; every page sees it, the race started is a battle), `--spectate-page 2 [--spectate-at 600]` (page 2 joins at tick 600 of the
+race and watches it: below).
+
+### Spectators (WATCH RACE)
+
+A player who joins a room while its race runs can watch that race (`online/lib/protocol/spectate.ts`, protocol 3). The room lobby's
+first row is then WATCH RACE, selected; staying in the lobby waits for the next race as before.
+- **Catch-up by snapshot.** The page begins the match as every racer's machine did (the canonical start, on the host's seat, in a
+  worker: `browser/sim-worker.ts` WatchCore, `spectator-run.ts`), runs the racers' renderer warm-up, and offers the timeline host a link
+  of its own (`watch-link.ts`: one reliable, ordered data channel; StarTransport answers it as a spectator link). Its WATCH asks for a
+  snapshot: the host (`spectator-service.ts`, in the worker or on the page, wherever its match runs) packs the state after the newest
+  tick every peer's hash agreed on, as the 4 KB pieces where it differs from the start (`LinearMemorySnapshots.imageSinceStart`: the
+  ring's newer undo applied to copies, the ring untouched), deflated (`spectate-snapshot.ts`), and streams every canonical tick after
+  it. The spectator writes the pieces over its start (`SpectatorRun.adopt`, `gcb_match_state_adopted`); the state's own statics carry
+  the simulated tick. Host statics and view regions stay each machine's own, as in a rollback.
+- **Playback.** Canonical ticks only (no prediction, no rollback, no input, no hash vote), `PlaybackClock` 45 ticks (0.75 s) behind the
+  newest one, up to 2x faster while it closes that gap after the snapshot; at most 8 ticks a step, the last two recording frames. The
+  page draws with the race's view interpolation.
+- **The view.** Left / right (arrows, A / D, Q / E; the pad's D-pad, shoulders, stick) watch the previous / next car of the race,
+  drones too (`gcb_set_view_car`, `game/race/race_spectate.c`: the game's own viewed-car switch of view 0, the chase camera started
+  afresh; the HUD follows the car; a drone's car shows no lap-time or coin panels). The banner: SPECTATING, the car's racer name
+  ("AI DRIVER" for a drone), place and lap, in the HUD's small font. START / Escape: RESUME, SETTINGS, BACK TO LOBBY.
+- **The end.** The race's end and results are found as a racer finds them; ONLINE RESULTS shows them, and nothing goes to the lobby.
+  The player is in the room as any late joiner: READY for the next race.
+- **Host changes.** When the link is quiet for 3 s the page asks the lobby for the host term: a new host gets an offer and the WATCH,
+  which says where the spectator is (no new snapshot: every peer holds the whole canonical log); a race no longer running ends the
+  watching with THE RACE IS OVER; 20 s with no host, LOST THE RACE. A tick that comes again with other inputs than one already played
+  (a split's losing side) ends it with a message to watch again. Several spectators waiting together share one snapshot.
+- **What must match.** The snapshot is a change of every racer's start, so the spectator's machine must be begun as theirs: the same
+  allocations before the start (the game's start keeps addresses of the view memory, the sound side's buffers), the same instance kind (a
+  worker; a page-simulated match, `RUSH_SIM_WORKER=0` or the e2e's sample capture, lays its view memory out otherwise). A resource the
+  view asks for (the HUD's first text in a font) is loaded on the simulation's side (`memory/res_load.c`), so no simulation state
+  points into one machine's view memory.
+
+Measured (`online_e2e.mjs --spectate-page`, `--gl metal`, every page on this one Mac, localhost links): a snapshot of a state at tick
+810-1650 is 1.47-1.65 MB of pieces (375-420 of the ~8,000 4 KB pieces of the state) and 0.49-0.57 MB deflated. The host builds it in
+6-57 ms and deflates it in 17-100 ms on a quiet machine (288 and 764 ms once with other lanes' builds running); the spectator gets the first
+piece 0.06-3.3 s after its WATCH (the host waits for its next agreed tick, and the rest is the machine's load), the whole of it 20-165 ms
+later, inflates it in 3.5-17 ms and writes it in 2-25 ms. WATCH RACE to the first frame: 1.1-7.8 s (the canonical start and the warm-up,
+0.2 s each on a quiet machine, then the link and the snapshot). The 2 racers + 1 spectator run: 481 hash ticks compared, the spectator's
+142 of them, 0 mismatches, the same results and race end; a solo host + spectator: 155, 0 mismatches.
 
 An online race never pauses. START is kept out of the match's inputs: the game's own pause menu stops the race for every seat and
 gives its RESTART and QUIT to player 1. START or Escape opens the race menu on that page only (`web/online/src/browser/race-menu.ts`):

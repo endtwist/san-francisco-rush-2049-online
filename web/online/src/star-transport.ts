@@ -8,16 +8,31 @@
  * arrive before the remote description are queued. The RTCPeerConnection is made by an injected factory, so
  * tests (and Node) can supply their own.
  *
+ * Spectators (online/lib/protocol/spectate.ts): a room member with no seat in the match offers the host a link of its own (its offer's data
+ * is {watch: matchId, sdp}). The host answers it as a spectator link, id SPECTATOR_LINK_BASE and up: its data channel is the spectator's,
+ * reliable and ordered (WATCH_CHANNEL_INIT). A spectator link is never offered again by the host (the spectator offers again itself) and
+ * goes with every other link when the star moves.
+ *
  * Host migration: the lobby's 'host' message (a new host term, lib/protocol/host-term.ts) arrives in the same mailbox,
  * ahead of the new host's offers. The star then moves to the new host (setHost): every link closes, the new host offers
  * to every other human seat, the others answer it. An offer from a seat that is not (yet) the host waits for that.
  */
 import type { HostTermSignal, IceServer, SignalMessage } from './lobby-client.js';
 import { LOBBY_SENDER } from '../../../online/lib/protocol/host-term.js';
+import { SPECTATOR_LINK_BASE } from '../../../online/lib/protocol/spectate.js';
 import type { SignalChannel } from './signalling.js';
 
 export const CHANNEL_LABEL = 'rush';
 export const CHANNEL_INIT = { ordered: false, maxRetransmits: 0 } as const;
+/** A spectator's link (watch-link.ts): reliable and ordered (a snapshot is large, and a spectator plays behind the newest tick anyway). */
+export const WATCH_CHANNEL_LABEL = 'watch';
+export const WATCH_CHANNEL_INIT = { ordered: true } as const;
+
+/** A spectator's offer (the 'offer' signal's data): the match it would watch, and its session description. */
+export interface WatchOffer {
+  watch: string;
+  sdp: RTCSessionDescriptionInit;
+}
 
 /** The subset of RTCDataChannel the transport uses. */
 export interface DataChannelLike {
@@ -37,7 +52,7 @@ export interface IceCandidateLike {
 /** The subset of RTCPeerConnection the transport uses. */
 export interface PeerConnectionLike {
   readonly connectionState: string;
-  createDataChannel(label: string, init: { ordered: boolean; maxRetransmits: number }): DataChannelLike;
+  createDataChannel(label: string, init: { ordered: boolean; maxRetransmits?: number }): DataChannelLike;
   createOffer(): Promise<RTCSessionDescriptionInit>;
   createAnswer(): Promise<RTCSessionDescriptionInit>;
   setLocalDescription(d: RTCSessionDescriptionInit): Promise<void>;
@@ -112,6 +127,8 @@ interface Link {
   outgoingIce: { kind: 'ice' | 'ice-done'; data: string }[] | null;
   /** This side closed it on purpose (a host move, a new offer, bye, the end): its close is no loss to repair. */
   ending: boolean;
+  /** A spectator's link (id SPECTATOR_LINK_BASE and up): the spectator offered it, and offers again itself when it is lost. */
+  watcher?: boolean;
 }
 
 /** A link the host did not close on purpose (its data channel or its connection died) is offered again this long after. */
@@ -133,6 +150,10 @@ export class StarTransport {
   readonly errors: string[] = [];
   /** Links offered again after they were lost (RELINK_DELAY_MS). */
   relinks = 0;
+  /** Spectators' links answered so far (each one's id is SPECTATOR_LINK_BASE + its serial). */
+  private watcherSerial = 0;
+  /** The spectator link of each room member watching, by player id. */
+  private readonly watcherOf = new Map<string, number>();
 
   constructor(private readonly opts: StarTransportOptions) {
     this.factory = opts.peerConnection ?? browserPeerConnection;
@@ -170,6 +191,7 @@ export class StarTransport {
       this.setState(l, 'closed', `host moved to seat ${seat}`);
     }
     this.links.clear();
+    this.watcherOf.clear();   // the spectators offer the new host themselves
     for (const s of [...this.earlyIce.keys()]) if (s !== seat) this.earlyIce.delete(s);
     if (this.isHost) {
       this.offersWaiting.clear();
@@ -262,13 +284,14 @@ export class StarTransport {
     return p.playerId;
   }
 
-  private newLink(seat: number): Link {
+  private newLink(seat: number, watcherPlayer?: string): Link {
     const pc = this.factory({ iceServers: this.opts.iceServers });
     const early = this.earlyIce.get(seat) ?? [];
     this.earlyIce.delete(seat);
     const link: Link = {
       seat,
-      playerId: this.playerOf(seat),
+      playerId: watcherPlayer ?? this.playerOf(seat),
+      watcher: watcherPlayer !== undefined,
       pc,
       channel: null,
       state: 'connecting',
@@ -334,6 +357,14 @@ export class StarTransport {
    */
   private lost(link: Link, reason: string) {
     this.setState(link, 'closed', reason);
+    if (link.watcher) {   // the spectator offers again itself
+      if (link.ending) return;
+      link.ending = true;
+      link.pc.close();
+      if (this.links.get(link.seat) === link) this.links.delete(link.seat);
+      if (this.watcherOf.get(link.playerId) === link.seat) this.watcherOf.delete(link.playerId);
+      return;
+    }
     if (link.ending || this.closed || !this.isHost) return;
     link.ending = true;
     link.pc.close();
@@ -367,7 +398,10 @@ export class StarTransport {
       return;
     }
     const seat = this.seatOfPlayer.get(m.from);
-    if (seat === undefined) return; // not a human of this match
+    if (seat === undefined) {
+      await this.onWatcherSignal(m); // not a human of this match: a spectator's, or nothing
+      return;
+    }
     try {
       switch (m.kind) {
         case 'offer': {
@@ -425,6 +459,69 @@ export class StarTransport {
     } catch (e) {
       this.errors.push(`${m.kind} from seat ${seat}: ${(e as Error).message}`);
     }
+  }
+
+  /**
+   * A signal from a room member with no seat in this match: as the host, a spectator's offer is answered with a spectator link (ids
+   * SPECTATOR_LINK_BASE and up), its candidates go to that link, its bye closes it. Anything else is not this star's.
+   */
+  private async onWatcherSignal(m: SignalMessage) {
+    const id = this.watcherOf.get(m.from);
+    try {
+      switch (m.kind) {
+        case 'offer': {
+          if (!this.isHost) return; // the spectator follows the lobby's host term and offers the new host
+          let offer: WatchOffer;
+          try {
+            offer = JSON.parse(m.data) as WatchOffer;
+          } catch {
+            return;
+          }
+          if (typeof offer?.watch !== 'string' || !offer.sdp || (this.opts.matchId !== undefined && offer.watch !== this.opts.matchId)) return;
+          if (id !== undefined) this.dropWatcher(id, 'replaced by a new offer');
+          const link = this.newLink(SPECTATOR_LINK_BASE + ++this.watcherSerial, m.from);
+          this.watcherOf.set(m.from, link.seat);
+          await link.pc.setRemoteDescription(offer.sdp);
+          await this.remoteReady(link);
+          const answer = await link.pc.createAnswer();
+          await link.pc.setLocalDescription(answer);
+          await this.opts.signal.send(link.playerId, 'answer', JSON.stringify(answer));
+          this.descriptionSent(link);
+          break;
+        }
+        case 'ice': {
+          const link = id !== undefined ? this.links.get(id) : undefined;
+          if (!link) return;
+          const c = JSON.parse(m.data) as RTCIceCandidateInit;
+          if (link.remoteSet) await link.pc.addIceCandidate(c);
+          else link.pendingIce.push(c);
+          break;
+        }
+        case 'bye':
+          if (id !== undefined) this.dropWatcher(id, 'bye');
+          break;
+        default:
+          break;
+      }
+    } catch (e) {
+      this.errors.push(`${m.kind} from spectator ${m.from}: ${(e as Error).message}`);
+    }
+  }
+
+  /** The spectator links now (ids). */
+  watcherLinks(): number[] {
+    return [...this.watcherOf.values()];
+  }
+
+  private dropWatcher(id: number, reason: string) {
+    const link = this.links.get(id);
+    if (!link) return;
+    link.ending = true;
+    link.channel?.close();
+    link.pc.close();
+    this.links.delete(id);
+    if (this.watcherOf.get(link.playerId) === id) this.watcherOf.delete(link.playerId);
+    this.setState(link, 'closed', reason);
   }
 
   private onHostTerm(m: SignalMessage) {

@@ -10,6 +10,11 @@
  *
  * The match simulated on the page (online-page.ts MatchInstance) stays for ?RUSH_SIM_WORKER=0, the desync digests
  * (RUSH_DEBUG_DIGEST_TICK) and the sound's capture (RUSH_AUDIO_CAPTURE=1).
+ *
+ * A spectator's race (`watch`: WATCH RACE in the room lobby, a player with no seat in the running race; online/lib/protocol/spectate.ts)
+ * runs the same way, with the worker's WatchCore: no star but one link to the timeline host (watch-link.ts), which the page follows to a
+ * new host through the lobby's host term when it goes quiet; no pad but left / right, which switch the watched car; the race menu's BACK TO
+ * LOBBY. At the race's end its results go to ONLINE RESULTS as a racer's do, and nothing goes to the lobby.
  */
 import type { MatchRequest, LobbyClient } from '../lobby-client.js';
 import type { LobbyScreensHost } from '../screens-host.js';
@@ -24,6 +29,8 @@ import type { LocalPad } from './local-pad.js';
 import type { AppModule, CarBodyCounts, MatchLog, PageState, RushApp } from './online-page.js';
 import { deviceBench } from './device-bench.js';
 import type { FromSim, SimClock, SimRunSettings, SimState, ToSim, VenueTables } from './sim-messages.js';
+import { WatchLink } from '../watch-link.js';
+import { SPECTATOR_LINK_BASE, isSpectatorLink } from '../../../../online/lib/protocol/spectate.js';
 
 /** The drawing instance's exports beyond the match instance's (web/src/web_frame_transfer.c, web_main.c). */
 interface ViewModule extends AppModule {
@@ -52,6 +59,10 @@ const GRACE_BANDS = 4;
 /** The longest the page waits for the worker's last log after asking it to stop. */
 const STOP_WAIT_MS = 500;
 const nowPrecise = () => performance.timeOrigin + performance.now();
+/** A spectator: its link to the host quiet this long, it asks the lobby for the host term (a host change, the race's end). */
+const WATCH_QUIET_MS = 3000;
+/** ... and gives up after this long with no word from any host. */
+const WATCH_GIVE_UP_MS = 20000;
 
 /** What the page hands the worker match (online-page.ts startOnlinePage's state). */
 export interface WorkerMatchContext {
@@ -131,13 +142,22 @@ export class WorkerMatch {
   private readonly frameWork = new Uint32Array(401);
   private readonly timing = { drawMs: 0, drawMsMax: 0, putMs: 0, framesPut: 0, framesDropped: 0 };
 
+  /** A spectator's link to the timeline host, the host it links to and its term (watch mode). */
+  private watchLink: WatchLink | null = null;
+  private watchHost = { seat: -1, term: 0 };
+  private watchProbe = { at: 0, pending: false };
+  /** The spectator's car switch (left / right) last frame, and whether its first frame has taken the screen. */
+  private lastSideways = 0;
+
   constructor(
     private readonly ctx: WorkerMatchContext,
     private readonly onlineMatch: Uint8Array,
     private readonly request: MatchRequest,
+    /** A spectator's race (WATCH RACE): the page has no seat in it. */
+    private readonly watch = false,
   ) {
     ctx.page.phase = 'starting';
-    const seat = ctx.host.state.match.your_seat;
+    const seat = watch ? -1 : ctx.host.state.match.your_seat;
     this.log = {
       matchId: request.matchId, raceNo: request.raceNo, seat, hostSeat: request.hostSeat, hashes: {}, rollbacks: 0, maxRollbackDepth: 0,
       rollbackDepths: {}, ticks: -1, ticksSimulated: 0, overTick: null, results: null, notices: [], linkStates: {}, frames: 0,
@@ -155,7 +175,7 @@ export class WorkerMatch {
     ctx.app.sizeCanvas(this.canvas);
     this.canvas.style.display = 'none';
     screens.after(this.canvas);
-    this.start().catch((e) => {
+    (watch ? this.startWatching() : this.start()).catch((e) => {
       ctx.fail(e);
       void this.close();
     });
@@ -217,7 +237,8 @@ export class WorkerMatch {
     const wasm = await app.compiledModule();
     const ready = this.next('ready');
     this.post({
-      type: 'init', wasm, base: new URL('.', document.baseURI).href, env: { RUSH_MATCH_INSTANCE: 'sim', ...ghosting },
+      type: 'init', wasm, base: new URL('.', document.baseURI).href,
+      env: { RUSH_MATCH_INSTANCE: 'sim', ...ghosting },
       hostStatics: this.ctx.hostStatics, onlineMatch: this.onlineMatch, request, seat, serverOffsetMs: host.localMinusServerMs,
       settings: this.runSettings(),
     });
@@ -250,6 +271,11 @@ export class WorkerMatch {
         this.post({ type: 'datagram', from, bytes: copy, at: Date.now() }, [copy.buffer]);
       },
       onLinkState: (s, state, reason) => {
+        if (isSpectatorLink(s)) {
+          if (state === 'closed') this.post({ type: 'watcher-gone', link: s });
+          console.log(`[online] spectator link ${s - SPECTATOR_LINK_BASE}: ${state}${reason ? ` - ${reason}` : ''}`);
+          return;
+        }
         this.log.linkStates[String(s)] = state;
         const errors = this.transport?.errors.length ? ` (transport errors: ${this.transport.errors.join('; ')})` : '';
         console.log(`[online] link to seat ${s}: ${state}${reason ? ` - ${reason}` : ''}${errors}`);
@@ -334,6 +360,165 @@ export class WorkerMatch {
     requestAnimationFrame((at) => this.frame(at));
   }
 
+  /**
+   * A spectator's race: the worker's instance begins the match as every peer did; meanwhile the link to the timeline host (the lobby's host
+   * term now) comes up and the WATCH goes out. The match canvas takes the screen with the first frame after the snapshot.
+   */
+  private async startWatching() {
+    const { app, settings, client } = this.ctx;
+    const request = this.request;
+    this.log.watching = { from: -1 };
+    this.worker = new Worker('sim-worker.js');
+    this.worker.onmessage = (e: MessageEvent<FromSim>) => this.onMessage(e.data);
+    this.worker.onerror = (e) => this.ctx.fail(new Error(`simulation worker: ${e.message}`));
+    const wasm = await app.compiledModule();
+    const ready = this.next('ready');
+    this.post({
+      type: 'init', watch: true, wasm, base: new URL('.', document.baseURI).href,
+      env: { RUSH_MATCH_INSTANCE: 'sim' },
+      hostStatics: this.ctx.hostStatics, onlineMatch: this.onlineMatch, request, seat: -1, serverOffsetMs: this.ctx.host.localMinusServerMs,
+      settings: this.runSettings(),
+    });
+    const m = (await app.createInstance({
+      canvas: this.canvas, env: { RUSH_MATCH_INSTANCE: 'view' }, label: 'match', pak: false, inheritSettings: false,
+    })) as ViewModule;
+    this.module = m;
+    await ready;
+    const now = await client.getMatch(request.roomId).catch(() => null);
+    if (!now?.match || now.match.matchId !== request.matchId) {
+      await this.endWatching('THE RACE IS OVER');
+      return;
+    }
+    this.watchHost = { seat: now.hostTerm?.hostSeat ?? request.hostSeat, term: now.hostTerm?.term ?? 0 };
+    this.log.hostSeat = this.watchHost.seat;
+    console.log(`[online] watching match ${request.matchId}: host seat ${this.watchHost.seat} (term ${this.watchHost.term})`);
+    const ice = settings.RUSH_ICE === 'none' ? [] : (await iceServers(client)).iceServers;
+    this.watchLink = new WatchLink({
+      signal: new SignalChannel(client, request.roomId, { waitMs: 2000 }),
+      matchId: request.matchId,
+      hostPlayerId: this.playerOfSeat(this.watchHost.seat),
+      iceServers: ice,
+      onOpen: () => {
+        console.log(`[online] spectator link to seat ${this.watchHost.seat}: open`);
+        this.lastDatagramAt = Date.now();
+        this.post({ type: 'watch-hello' });
+      },
+      onMessage: (bytes) => {
+        this.lastDatagramAt = Date.now();
+        const copy = bytes.slice();
+        this.post({ type: 'datagram', from: this.watchHost.seat, bytes: copy, at: Date.now() }, [copy.buffer]);
+      },
+      onClose: (reason) => console.log(`[online] spectator link to seat ${this.watchHost.seat}: closed - ${reason}`),
+    });
+    this.sender = { send: (_to, bytes) => this.watchLink?.send(bytes) ?? false };
+    this.lastDatagramAt = Date.now();
+    this.watchLink.start();
+    const begun = this.next('begun');
+    this.post({ type: 'begin' });
+    this.log.beginMs = (await begun).beginMs;
+    console.log(`[online] canonical start in ${this.log.beginMs} ms (spectator)`);
+    m._web_match_frame(0);
+    this.sendBuildSettings();
+    // the racers' warm-up (the race's first ticks, then back to the start): the view zone as theirs, which the host's state points into
+    const warmed = this.next('warmed');
+    this.post({ type: 'warm-up', maxTicks: WARM_UP_TICKS, deadlineMs: Date.now() + 20000 });
+    const w = await warmed;
+    this.log.prewarmMs = w.ms;
+    console.log(`[online] spectator warm-up: ${w.ticks} ticks in ${w.ms} ms`);
+    // the sound as a racer's: the mixer started before the race's ticks run here (its state is the game's, as every racer's)
+    app.audioAttach(null);
+    app.audioWorkerFeed((port, rate, sinc) => {
+      this.audioSinc = sinc;
+      this.post({ type: 'audio', port, rate, sinc }, [port]);
+    });
+    const started = this.next('started');
+    this.post({ type: 'start', now: Date.now() });
+    await started;
+    this.menu = new RaceMenu(document.body, {
+      spectating: true,
+      openSettings: () => (window as unknown as { RushSite?: { openSettings(): void } }).RushSite?.openSettings(),
+      settingsOpen: () => !(document.getElementById('settings')?.hidden ?? true),
+      leave: () => void this.endWatching(''),
+      available: () => this.onScreen && !this.finishedAt,
+    });
+    this.ctx.page.phase = 'racing';
+    requestAnimationFrame((at) => this.frame(at));
+  }
+
+  /** The player id of a human seat of the match. */
+  private playerOfSeat(seat: number): string {
+    const p = this.request.seats.find((s) => s.seat === seat)?.playerId;
+    if (!p) throw new Error(`seat ${seat} has no player in match ${this.request.matchId}`);
+    return p;
+  }
+
+  /**
+   * A spectator's link to the host has been quiet for WATCH_QUIET_MS: the lobby says whether the race goes on and on which host. A new host
+   * (a host change) gets a new offer and the WATCH; the same host, a link that closed, gets a new offer too. A race no longer running, or
+   * no word from any host for WATCH_GIVE_UP_MS, ends the watching (unless the race already ended here).
+   */
+  private followWatchHost(now: number) {
+    const probe = this.watchProbe;
+    if (!this.watchLink || this.finishedAt || probe.pending || now - this.lastDatagramAt < WATCH_QUIET_MS || now - probe.at < 1000) return;
+    probe.pending = true;
+    probe.at = now;
+    this.ctx.client
+      .getMatch(this.request.roomId)
+      .then(async (r) => {
+        if (this.closed || this.finishedAt) return;
+        if (!r.match || r.match.matchId !== this.request.matchId || r.phase !== 'racing') {
+          await this.endWatching('THE RACE IS OVER');
+          return;
+        }
+        const t = r.hostTerm;
+        if (t && (t.term > this.watchHost.term || t.hostSeat !== this.watchHost.seat)) {
+          console.log(`[online] spectator: the host moved to seat ${t.hostSeat} (term ${t.term})`);
+          this.log.hostChanges.push({ atTick: this.state?.simulatedTick ?? -1, atMs: Date.now(), term: t.term, hostSeat: t.hostSeat, how: 'spectator' });
+          this.watchHost = { seat: t.hostSeat, term: t.term };
+          this.log.hostSeat = t.hostSeat;
+          this.lastDatagramAt = Date.now();
+          this.watchLink?.setHost(this.playerOfSeat(t.hostSeat));
+        } else if (Date.now() - this.lastDatagramAt > WATCH_GIVE_UP_MS) {
+          await this.endWatching('LOST THE RACE');
+        } else if (this.watchLink?.state === 'closed') {
+          this.watchLink.setHost(this.playerOfSeat(this.watchHost.seat));
+        }
+      })
+      .catch((e: Error) => console.warn(`[online] spectator: the lobby's host term: ${e.message}`))
+      .finally(() => (probe.pending = false));
+  }
+
+  /** The spectator stops watching (BACK TO LOBBY, or the race cannot be followed): back to the room lobby, `status` on its line. */
+  private async endWatching(status: string) {
+    if (this.closed) return;
+    this.log.leftRace = true;
+    console.log(`[online] spectator: back to the lobby${status ? ` (${status})` : ''}`);
+    await this.close();
+    this.ctx.host.watchLeft(status);
+    this.ctx.backToScreens();
+  }
+
+  /** A spectator's frame work: left / right switch the watched car; the first frame after the snapshot takes the screen. */
+  private watchFrame(now: number) {
+    const dir = this.menu?.isOpen ? 0 : this.ctx.pad.sideways();
+    if (dir !== 0 && dir !== this.lastSideways) this.post({ type: 'view-car', direction: dir });
+    this.lastSideways = dir;
+    const from = this.state?.watchFrom ?? -1;
+    if (!this.onScreen && from >= 0) {
+      // the frames of the start (before the snapshot) are not shown; their textures are kept (each one's pixels come once)
+      for (const f of this.pending.filter((x) => x.tick <= from)) this.keepTexels(f.bytes);
+      this.pending = this.pending.filter((x) => x.tick > from);
+    }
+    if (!this.onScreen && this.pending.length && from >= 0) {
+      this.onScreen = true;
+      this.ctx.screensCanvas.style.display = 'none';
+      this.canvas.style.display = '';
+      console.log(`[online] spectating from tick ${from}`);
+    }
+    this.followWatchHost(now);
+    if (this.state?.watched) this.log.watching = { ...this.log.watching, from: this.state.watchFrom ?? -1, watched: this.state.watched };
+  }
+
   private onMessage(msg: FromSim) {
     const waiter = this.waiters.get(msg.type);
     if (waiter) {
@@ -358,7 +543,8 @@ export class WorkerMatch {
         break;
       case 'log': {
         const page = new Set(['notices', 'linkStates', 'frames', 'pixelHashes', 'hostChanges', 'connectionLost', 'netStats', 'lateMs',
-                              'beginMs', 'prewarmMs', 'cpuBenchMs', 'matchId', 'raceNo', 'seat']);
+                              'beginMs', 'prewarmMs', 'cpuBenchMs', 'matchId', 'raceNo', 'seat', 'leftRace', ...(this.watch ? ['hostSeat'] : [])]);
+        if (this.watch && msg.log.watching) msg.log.watching = { ...this.log.watching, ...(msg.log.watching as object) };
         for (const [k, v] of Object.entries(msg.log)) if (!page.has(k)) (this.log as unknown as Record<string, unknown>)[k] = v;
         this.log.stats = { ...this.log.stats, ...this.timing, ...this.frameWorkPercentiles() };
         if (this.stopped) this.stopped();
@@ -376,6 +562,9 @@ export class WorkerMatch {
         break;
       }
       case 'rumble':
+        break;
+      case 'watch-ended':
+        void this.endWatching(msg.reason);
         break;
       case 'error':
         this.ctx.fail(new Error(`simulation worker: ${msg.message}`));
@@ -503,7 +692,13 @@ export class WorkerMatch {
     try {
       const now = Date.now();
       const f0 = performance.now();
-      this.post({ type: 'pad', input: withoutPause(this.ctx.pad.read()), coast: !!this.menu?.isOpen });
+      if (this.watch) {
+        this.watchFrame(now);
+        if (!this.onScreen) {
+          requestAnimationFrame((at) => this.frame(at));
+          return;
+        }
+      } else this.post({ type: 'pad', input: withoutPause(this.ctx.pad.read()), coast: !!this.menu?.isOpen });
       this.updateNotice(now);
       const capturing = this.ctx.capturePending();
       this.ctx.requestCapture(m, () => this.carState());
@@ -735,7 +930,8 @@ export class WorkerMatch {
     this.sendNetStats();
     const results = this.log.results ?? this.state?.results;
     if (!results) throw new Error('the race is over without results');
-    await this.ctx.host.matchFinished(results);
+    if (this.watch) this.ctx.host.watchFinished(results);
+    else await this.ctx.host.matchFinished(results);
     this.ctx.page.phase = 'results-sent';
     await this.close();
     this.ctx.backToScreens();
@@ -778,6 +974,7 @@ export class WorkerMatch {
     this.menu = null;
     try {
       await this.transport?.close();
+      await this.watchLink?.close();
     } catch {
       /* the links are gone */
     }

@@ -247,6 +247,8 @@ export class LobbyScreensHost {
   readonly state: OnlineState = emptyState();
   /** The raw match request of the current race (for NetMatch), or null. */
   matchRequest: MatchRequest | null = null;
+  /** The room's running match this page asked to watch (WATCH RACE: it has no seat in it), until the page takes it (takeWatchRequest). */
+  private watchRequest: MatchRequest | null = null;
   private roomView: RoomView | null = null;
   private browsing: { mode: number; region: number } | null = null;
   private lastPoll = -Infinity;
@@ -297,6 +299,28 @@ export class LobbyScreensHost {
   async matchLeft(status = 'CONNECTION LOST: YOU LEFT THE RACE'): Promise<void> {
     this.state.results = emptyResults();
     await this.perform({ ...emptyAction(OnlineActionKind.MATCH_DONE) });
+    this.state.status = status;
+    this.publish();
+  }
+
+  /** The running match to watch, once (the page starts the spectator's race with it), or null. */
+  takeWatchRequest(): MatchRequest | null {
+    const m = this.watchRequest;
+    this.watchRequest = null;
+    return m;
+  }
+
+  /**
+   * The race this page watched is over: its results go to ONLINE RESULTS as a racer's do. Nothing goes to the lobby (a spectator is not in
+   * the race); the room's next race seats this player as any player who joined during the race.
+   */
+  watchFinished(results: OnlineResults): void {
+    this.state.results = structuredClone(results);
+    this.publish();
+  }
+
+  /** The page stopped watching before the race's end (BACK TO LOBBY, or the race could not be followed): the screens say why. */
+  watchLeft(status = ''): void {
     this.state.status = status;
     this.publish();
   }
@@ -490,6 +514,15 @@ export class LobbyScreensHost {
         case OnlineActionKind.REMATCH:
           if (roomId) this.setRoom(await this.client.rematch(roomId));
           break;
+        case OnlineActionKind.WATCH: {
+          // a player with no seat in the running race (the screens offer WATCH RACE only then): the page shows it
+          const r = this.roomView;
+          const me = this.client.playerId;
+          if (r?.phase === 'racing' && r.match && !r.match.seats.some((x) => x.playerId === me && (x.kind === 'human' || x.kind === 'parked')))
+            this.watchRequest = r.match;
+          else this.state.status = 'NO RACE TO WATCH';
+          break;
+        }
         case OnlineActionKind.MATCH_DONE:
           this.finishedMatchId = this.matchRequest?.matchId ?? null;
           if (roomId && this.roomView?.hostId === this.client.playerId && this.roomView.phase === 'racing')

@@ -9,6 +9,7 @@
 import type { MatchRequest } from '../lobby-client.js';
 import type { OnlineResults } from '../online-types.js';
 import type { DesyncRecord } from '../net-match.js';
+import type { WatchedCar } from '../spectator-run.js';
 
 /** What the OnlineMatchRun of the worker is made with (the page's settings, read on the page). */
 export interface SimRunSettings {
@@ -52,6 +53,8 @@ export type ToSim =
       seat: number;
       serverOffsetMs: number;
       settings: SimRunSettings;
+      /** A spectator's race (spectator-run.ts): no seat, the canonical ticks only, from the timeline host's snapshot. */
+      watch?: boolean;
     }
   /** The canonical start. */
   | { type: 'begin' }
@@ -74,6 +77,12 @@ export type ToSim =
   | { type: 'audio'; port: MessagePort; rate: number; sinc: boolean }
   | { type: 'audio-interp'; sinc: boolean }
   | { type: 'cut-network' }
+  /** A spectator: its link to the timeline host is open (a first one, or a new host's): send the WATCH. */
+  | { type: 'watch-hello' }
+  /** A spectator: watch the next car in `direction` (+1 / -1). */
+  | { type: 'view-car'; direction: number }
+  /** The host: a spectator's link closed (relayed through the page). */
+  | { type: 'watcher-gone'; link: number }
   | { type: 'stop' };
 
 /** The clock the page draws by: the session's tick at `at` (performance.timeOrigin + performance.now(), ms) and its rate. */
@@ -109,6 +118,9 @@ export interface SimState {
   rttMs: number;
   /** When a datagram last came from any peer (Date.now), on the channels the worker owns or relayed. */
   lastDatagramAt: number;
+  /** A spectator: the car watched (null before the snapshot is in), and the tick its state came from (-1: none yet). */
+  watched?: WatchedCar | null;
+  watchFrom?: number;
 }
 
 export type FromSim =
@@ -140,6 +152,9 @@ export type FromSim =
   /** The venue's tables for the drawing instance, before the venue's first frame. */
   | { type: 'venue'; tables: VenueTables }
   | { type: 'rumble'; on: number }
+  /** A spectator cannot go on (the snapshot could not be taken, or the timeline it played was replaced): the page leaves the race. */
+  | { type: 'watch-ended'; reason: string }
+
   | { type: 'error'; message: string };
 
 /** The track paths and the paint table go with the first frame of a venue (bytes the drawing instance takes once). */
