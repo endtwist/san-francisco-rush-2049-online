@@ -16,7 +16,6 @@ import type { LobbyScreensHost } from '../screens-host.js';
 import { SignalChannel } from '../signalling.js';
 import { StarTransport, type SeatPlayer } from '../star-transport.js';
 import { iceServers } from '../turn.js';
-import { LinkConditioner } from '../link-conditioner.js';
 import type { DatagramSender } from '../net-match.js';
 import { PageNetStats } from './net-stats-page.js';
 import { ConnectionLostNotice, NOTICE_AFTER_MS } from './connection-lost.js';
@@ -185,6 +184,10 @@ export class WorkerMatch {
       carProbe: this.ctx.carProbeEvery > 0,
       slowdown: Number(s.RUSH_SIM_SLOWDOWN || 1),
       viewWarmup: s.RUSH_VIEW_WARMUP !== '0',
+      conditions: Number(s.RUSH_NET_DELAY_MS || 0) > 0 || Number(s.RUSH_NET_JITTER_MS || 0) > 0 || Number(s.RUSH_NET_LOSS || 0) > 0
+        ? { delayMs: Number(s.RUSH_NET_DELAY_MS || 0), jitterMs: Number(s.RUSH_NET_JITTER_MS || 0), loss: Number(s.RUSH_NET_LOSS || 0),
+            seed: 2049 + this.log.seat }
+        : null,
     };
   }
 
@@ -219,11 +222,10 @@ export class WorkerMatch {
       .filter((s) => (s.kind === 'human' || s.kind === 'parked') && s.playerId)
       .map((s) => ({ seat: s.seat, playerId: s.playerId! }));
     const ice = settings.RUSH_ICE === 'none' ? [] : (await iceServers(client)).iceServers;
-    let conditioner: LinkConditioner | null = null;
-    const deliver = (from: number, bytes: Uint8Array) => {
-      const copy = bytes.slice();
-      this.post({ type: 'datagram', from, bytes: copy, at: Date.now() }, [copy.buffer]);
-    };
+    // the datagrams go to the worker: the links' channels themselves where the browser can transfer them (Chromium), so a busy page
+    // thread holds none of them; else each one through this page (?RUSH_CHANNEL_IN_WORKER=0: always through the page). The test link
+    // conditioner runs in the worker, on both paths.
+    let transferChannels = settings.RUSH_CHANNEL_IN_WORKER !== '0';
     const transport = new StarTransport({
       signal: new SignalChannel(client, request.roomId, { waitMs: 2000 }),
       selfSeat: seat,
@@ -235,25 +237,29 @@ export class WorkerMatch {
       onMessage: (from, bytes) => {
         if (this.networkCut) return;
         this.lastDatagramAt = Date.now();
-        if (conditioner) conditioner.deliver(from, bytes);
-        else deliver(from, bytes);
+        const copy = bytes.slice();
+        this.post({ type: 'datagram', from, bytes: copy, at: Date.now() }, [copy.buffer]);
       },
       onLinkState: (s, state, reason) => {
         this.log.linkStates[String(s)] = state;
         const errors = this.transport?.errors.length ? ` (transport errors: ${this.transport.errors.join('; ')})` : '';
         console.log(`[online] link to seat ${s}: ${state}${reason ? ` - ${reason}` : ''}${errors}`);
       },
+      adoptChannel: (s, channel, linkId) => {
+        if (!transferChannels || !this.worker) return false;
+        try {
+          const message: ToSim = { type: 'channel', seat: s, linkId, channel: channel as unknown as RTCDataChannel };
+          this.worker.postMessage(message, [channel as unknown as Transferable]);
+          return true;
+        } catch (e) {
+          console.log(`[online] the links stay on the page (a data channel cannot move to the worker here: ${e})`);
+          transferChannels = false;
+          return false;
+        }
+      },
     });
     this.transport = transport;
-    this.sender = transport;
-    const delayMs = Number(settings.RUSH_NET_DELAY_MS || 0);
-    const jitterMs = Number(settings.RUSH_NET_JITTER_MS || 0);
-    const loss = Number(settings.RUSH_NET_LOSS || 0);
-    if (delayMs > 0 || jitterMs > 0 || loss > 0) {
-      conditioner = new LinkConditioner({ delayMs, jitterMs, loss, seed: 2049 + seat }, transport, deliver);
-      this.sender = conditioner;
-      console.log(`[online] link conditioned: ${delayMs} ms + jitter ${jitterMs} ms, loss ${loss}`);
-    }
+    this.sender = { send: (to, bytes) => transport.send(to, bytes) };
     await transport.start();
     const begun = this.next('begun');
     this.post({ type: 'begin' });
@@ -328,6 +334,9 @@ export class WorkerMatch {
         break;
       case 'step':
         this.onStep(msg);
+        break;
+      case 'link':
+        this.transport?.channelState(msg.seat, msg.linkId, msg.state);
         break;
       case 'venue':
         this.setVenue(msg.tables);
@@ -616,7 +625,7 @@ export class WorkerMatch {
       this.canonicalSeen = st.canonicalTick;
       this.canonicalChangedAt = now;
     }
-    const peerSilentMs = now - this.lastDatagramAt;
+    const peerSilentMs = now - Math.max(this.lastDatagramAt, st.lastDatagramAt);
     const hostAlone = st.role === 'host' && this.transport!.remoteSeats().length > 0 && peerSilentMs >= NOTICE_AFTER_MS;
     if (hostAlone) this.probeLobby(now);
     else this.hostCutOff = false;

@@ -30,6 +30,8 @@ export interface SimRunSettings {
    *  not workers). 1: none. */
   slowdown: number;
   viewWarmup: boolean;
+  /** Tests: the conditioned link (LinkConditioner), applied here to every datagram (the channels the worker owns and those relayed). */
+  conditions: { delayMs: number; jitterMs: number; loss: number; seed: number } | null;
 }
 
 export type ToSim =
@@ -55,6 +57,8 @@ export type ToSim =
   /** The local pad (packed), read on the page once per display frame. */
   | { type: 'pad'; input: number }
   | { type: 'datagram'; from: number; bytes: Uint8Array; at: number }
+  /** A link's data channel, transferred: the worker sends and receives on it itself (no trip through the page's thread). */
+  | { type: 'channel'; seat: number; linkId: number; channel: RTCDataChannel }
   /** The lobby's host term (its answer or signal), and a host check's confirmation. */
   | { type: 'lobby-host'; hostSeat: number; term: number; resumeAt: number; now: number }
   | { type: 'confirm-host'; hostSeat: number; term: number; resumeAt: number; now: number }
@@ -97,6 +101,8 @@ export interface SimState {
   clockOffsetMs: number;
   inputDelay: number;
   rttMs: number;
+  /** When a datagram last came from any peer (Date.now), on the channels the worker owns or relayed. */
+  lastDatagramAt: number;
 }
 
 export type FromSim =
@@ -123,6 +129,8 @@ export type FromSim =
   /** The race's log fields the worker keeps (MatchLog's: hashes, rollbacks, ticks, stats, costs, desyncs...), every so often. */
   | { type: 'log'; log: Record<string, unknown> }
   | { type: 'desync'; record: DesyncRecord; phase: 'found' | 'recovered' }
+  /** A transferred channel's state (StarTransport.channelState). */
+  | { type: 'link'; seat: number; linkId: number; state: 'open' | 'closed' }
   /** The venue's tables for the drawing instance, before the venue's first frame. */
   | { type: 'venue'; tables: VenueTables }
   | { type: 'rumble'; on: number }
