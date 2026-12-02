@@ -20,6 +20,7 @@ void gcb_online_handoff_regions(void (*add)(void *user, const void *p, size_t n)
 #include "render/rdl.h"
 #include "render/rdl_live.h"   /* rdl_live_track_objmap */
 #include "render/view_detail.h"   /* gcb_set_view_detail */
+#include "render/ghosting_style.h"   /* ghosting_cars_style_set */
 extern u32 paint_colors_rgba5551[32];   /* car_model_tables_init: the 32 paint colours (gcb_paint_index) */
 #include "audio/audio_thread.h"
 #include "audio/audio_out.h"
@@ -427,6 +428,10 @@ int gcb_boot_start(const char *resources)
     {
         const char *mem = getenv("RUSH_MEM");
         if (mem && atoi(mem) == 4) boot_res_mem_size = 0x00400000u;
+    }
+    {   /* NEW: how a car in its grace period after a re-placement is drawn (render/ghost_car.h): blink (default), translucent, original */
+        const char *g = getenv("RUSH_GHOSTING");
+        ghosting_cars_style_set(g && !strcmp(g, "translucent") ? GHOSTING_TRANSLUCENT : g && !strcmp(g, "original") ? GHOSTING_ORIGINAL : GHOSTING_BLINK);
     }
     /* the threaded boot can wait where the game spins on the in-flight gfx task count
      * (game/race/race_load.c 0x800A5BB8, frontend fe10_*): hand hardware time on,

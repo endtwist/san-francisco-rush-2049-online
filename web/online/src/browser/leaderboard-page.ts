@@ -114,7 +114,7 @@ export async function startLeaderboardPage(app: RushApp): Promise<void> {
       return null;
     }
   })();
-  const identity = loadIdentity(storage, settings.RUSH_LB_NAME || 'RACER');
+  const identity = loadIdentity(storage);
   if (settings.RUSH_LB_NAME) identity.name = settings.RUSH_LB_NAME.toUpperCase();
   const client = new LeaderboardClient(lobby, identity);
   const pad = new LocalPad();
@@ -245,7 +245,7 @@ export async function startLeaderboardPage(app: RushApp): Promise<void> {
   async function setName(name: string) {
     try {
       const r = await client.setName(name);
-      nameInput.value = r.name;
+      nameInput.value = identity.name; // as typed (CamelCase); the boards show r.name
       page.name = r.name;
       page.playerId = r.playerId;
       saveIdentity(storage, identity);

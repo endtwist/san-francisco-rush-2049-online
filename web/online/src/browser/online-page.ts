@@ -14,11 +14,13 @@
  * entry's ghost, posted at its end (records-run.ts). The player's name and secret are the page's stored identity, shared with the
  * leaderboard page (leaderboard-client.ts); the ONLINE screens' NAME renames the player on the boards too.
  *
- * Settings (URL query): RUSH_ONLINE_LOBBY the lobby's base URL; RUSH_ONLINE_NAME the session's first name (RACER);
+ * Settings (URL query): RUSH_ONLINE_LOBBY the lobby's base URL; RUSH_ONLINE_NAME the session's first name (default: the stored
+ * name, or a random adjective + animal);
  * RUSH_ICE=none host candidates only (no STUN / TURN: a local test); RUSH_NET_DELAY_MS, RUSH_NET_JITTER_MS, RUSH_NET_LOSS
  * a conditioned link (LinkConditioner); RUSH_ONLINE_AUTOPILOT=1 the local car drives itself (gas and the drone pilot);
  * RUSH_ROLLBACK_EXCLUDE_HOST=0 snapshots keep the host's statics (the rollback test's control run); RUSH_LB_TICKS_PER_FRAME=N a
- * board run's N ticks a display frame (a fast test run); RUSH_ONLINE_AUTOPILOT_DELAY=N the board run's car waits N ticks on the grid.
+ * board run's N ticks a display frame (a fast test run); RUSH_ONLINE_AUTOPILOT_DELAY=N the board run's car waits N ticks on the grid;
+ * RUSH_VIEW_WARMUP=0 no renderer warm-up before tick 0; RUSH_START_GRACE_MS the race start's grace for a silent host (6000).
  * window.rushOnline is the page's state for tests (hashes, rollbacks, results, the screens' position, captures).
  */
 import { LobbyClient, type MatchRequest } from '../lobby-client.js';
@@ -33,6 +35,7 @@ import { OnlineMatchRun, emptyStepCost, type OnlineMatchModule, type StepCost } 
 import type { DatagramSender, DesyncRecord } from '../net-match.js';
 import type { OnlineResults } from '../online-types.js';
 import { LocalPad, autopilotPad } from './local-pad.js';
+import { ConnectionLostNotice, NOTICE_AFTER_MS } from './connection-lost.js';
 import { LeaderboardClient, loadIdentity, saveIdentity } from '../leaderboard-client.js';
 import { RecordsHost } from '../records-host.js';
 import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port.js';
@@ -62,7 +65,20 @@ type AppModule = ScreensModuleExports &
     _web_heap_zone(zone: number, outPtr: number): void;
     _web_view_counts(outPtr: number): void;
     _web_view_car_state(outPtr: number): void;
+    _web_car_body_state(car: number, outPtr: number): void;
+    _web_car_bodies(outPtr: number): void;
+    _web_render_car_bodies(outPtr: number): void;
   };
+
+/** The car bodies a match's views drew (window.rushOnline.carBodies): web_car_bodies (the game's side) and web_render_car_bodies (the
+ * renderer's, summed over the frames drawn). */
+interface CarBodyCounts {
+  frames: number; framesMissing: number; missingCars: number; ghosting: number; racing: number; ghostModels: number;
+  graceFrames: number; graceShown: number; shownRuns: number; shortRuns: number; farCars: number;
+  /** the ghosting cars' frames and those shown, by the time into the grace period: before 2 s, 2-4 s, 4-8 s, 8 s on */
+  graceBands: { frames: number; shown: number }[];
+  renderedBodies: number; renderedBodiesMissing: number; renderFramesMissing: number;
+}
 
 /** web/shell/shell.js window.RushApp */
 interface RushApp {
@@ -107,6 +123,15 @@ interface PageState {
   captureNext(name: string): void;
   /** The watched car when the match frame `name` was captured (null: not captured yet, or a screens frame). */
   shotCar(name: string): unknown;
+  /** RUSH_CAR_PROBE=N: every N-th match frame drawn, what decides each car's body (web_car_body_state), with the tick. */
+  carProbe(): unknown[];
+  /** The car bodies the match's views drew (web_car_bodies), per match: frames checked, frames with a racing car's body missing, the cars
+   * missing in the last such frame (bit per car), the last frame's ghosting cars and racing cars, the ghosting cars' translucent models;
+   * the ghosting cars' frames, those with the body shown, the runs of shown frames and those shorter than 1.5 fields; the renderer's car body calls
+   * with a GLB substitute over the frames drawn, those it did not draw, and the frames with one it did not draw (web_render_car_bodies). */
+  carBodies(): CarBodyCounts[];
+  /** RUSH_CAR_PROBE: every car's body state when the match frame `name` was captured. */
+  shotBodies(name: string): unknown;
   memory(): MemoryReport;
   /** The screens' host state (rooms, room, match, results). */
   lobby(): unknown;
@@ -115,6 +140,8 @@ interface PageState {
   records(): unknown;
   /** The board runs started from RECORDS (RACE GHOST). */
   boardRuns: BoardRunLog[];
+  /** Tests: the current match's datagrams stop both ways from now on (with the browser context offline, a page that lost its network). */
+  cutNetwork(): void;
 }
 
 interface MatchLog {
@@ -152,6 +179,10 @@ interface MatchLog {
   /** Every desync of this peer and its re-sync (NetMatch.desyncs), and the forced desync's flip (RUSH_TEST_DESYNC_TICK). */
   desyncs: DesyncRecord[];
   corrupted: { tick: number; address: number; what: string } | null;
+  /** The "connection lost" notice: how many times it showed, for how long in all (ms), whether it is up now, whether the player left. */
+  connectionLost: { timesShown: number; shownMs: number; shown: boolean; left: boolean };
+  /** The renderer's warm-up before tick 0 (the race's first frame drawn while the clock has not started yet), ms. */
+  prewarmMs: number;
 }
 
 interface MemoryReport {
@@ -165,6 +196,33 @@ const HEAVY_FRAMES_KEPT = 400;
 /** The u32 counts web_view_counts writes. */
 const VIEW_COUNTS = 8;
 const round2 = (x: number) => Math.round(x * 100) / 100;
+/** The i32 counts web_car_bodies writes (render/ghost_car.h CAR_BODIES_COUNTS: 11, then two per band of GRACE_BANDS). */
+const GRACE_BANDS = 4;
+const CAR_BODIES_COUNTS = 11 + 2 * GRACE_BANDS;
+/** The heartbeat's period, and how long after a display frame's step the protocol waits for the next one before it runs alone. */
+const HEARTBEAT_MS = 50;
+
+/**
+ * A heartbeat that keeps ticking when the display frames do not: a Worker's timer posts to the page (a hidden tab's own timers are
+ * throttled to once a second, and it gets no animation frames at all); a page timer where a Worker cannot be made.
+ */
+function startHeartbeat(beat: () => void): { stop(): void } {
+  try {
+    const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${HEARTBEAT_MS});`], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    worker.onmessage = () => beat();
+    return {
+      stop: () => {
+        worker.terminate();
+        URL.revokeObjectURL(url);
+      },
+    };
+  } catch {
+    const timer = setInterval(beat, HEARTBEAT_MS);
+    return { stop: () => clearInterval(timer) };
+  }
+}
+
 const LINGER_MS = 3000; // after the end: keep the session running so the other peers get every canonical tick and hash
 
 export async function startOnlinePage(app: RushApp): Promise<void> {
@@ -178,7 +236,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     }
   })();
   // the player's identity on the boards, shared with the leaderboard page: the ONLINE screens start with its name
-  const identity = loadIdentity(storage, settings.RUSH_ONLINE_NAME || 'RACER');
+  // (a new browser's first name is a random adjective + animal: leaderboard-client.ts loadIdentity)
+  const identity = loadIdentity(storage);
   if (settings.RUSH_ONLINE_NAME) identity.name = settings.RUSH_ONLINE_NAME.toUpperCase();
   saveIdentity(storage, identity);
   const firstName = identity.name;
@@ -195,11 +254,15 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     matches: [],
     captureNext: (name) => pendingCaptures.push(name),
     shotCar: (name) => shotCars[name] ?? null,
+    carProbe: () => carProbeSamples,
+    carBodies: () => carBodyCounts,
+    shotBodies: (name) => shotBodies[name] ?? null,
     memory: () => memoryReport(),
     lobby: () => structuredClone(host.state),
     recordsWhere: -1,
     records: () => structuredClone(records.state),
     boardRuns: [],
+    cutNetwork: () => match?.cutNetwork(),
   };
   (window as unknown as { rushOnline: PageState }).rushOnline = page;
   const pendingCaptures: string[] = [];
@@ -272,10 +335,18 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   /** The next capture asked for is taken of the frame the module draws next (web_capture_next; it lands in window.rushShots). */
   /** The watched car when each match frame was captured (name -> web_view_car_state), set by the match instance. */
   const shotCars: Record<string, unknown> = {};
-  function requestCapture(m: AppModule, carState?: () => unknown) {
+  /** RUSH_CAR_PROBE samples (tests: web/test/online_e2e.mjs --car-probe) */
+  const carProbeEvery = Number(settings.RUSH_CAR_PROBE || 0);
+  const carProbeSamples: unknown[] = [];
+  const shotBodies: Record<string, unknown> = {};
+  /** web_car_bodies of each match this page played, the last frame's (window.rushOnline.carBodies) */
+  const carBodyCounts: CarBodyCounts[] = [];
+  let carProbeFrames = 0;
+  function requestCapture(m: AppModule, carState?: () => unknown, carBodies?: () => unknown) {
     const name = pendingCaptures.shift();
     if (!name) return;
     if (carState) shotCars[name] = carState();
+    if (carBodies && carProbeEvery > 0) shotBodies[name] = carBodies();
     const bytes = new TextEncoder().encode(`${name}.png`);
     const p = m._web_malloc(bytes.length + 1);
     m.HEAPU8.set(bytes, p);
@@ -302,7 +373,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       page.name = host.state.player_name;
       records.pump();
       page.recordsWhere = recordsPort.where();
-      if (host.state.player_name && host.state.player_name !== recordsName) {
+      // the lobby's name is upper-cased: the stored one keeps its CamelCase while only the case differs
+      if (host.state.player_name && host.state.player_name !== recordsName.toUpperCase()) {
         // the ONLINE screens' NAME: the player's name on the boards too
         recordsName = host.state.player_name;
         identity.name = recordsName;
@@ -369,6 +441,24 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     private readonly log: MatchLog;
     private finishedAt = 0;
     private frames = 0;
+    /** The heartbeat that runs the protocol between display frames (a hidden tab has none, slow frames leave gaps). */
+    private heartbeat: { stop(): void } | null = null;
+    /** When the last display frame's step ran, and when the canonical log last grew (the "connection lost" notice's clock). */
+    private lastStepAt = 0;
+    private canonicalSeen = -1;
+    private canonicalChangedAt = 0;
+    private notice: ConnectionLostNotice | null = null;
+    /** When the last datagram came from any peer; whether this host is cut off (no peer heard, the lobby unreachable). */
+    private lastDatagramAt = 0;
+    private hostCutOff = false;
+    private lobbyProbe: { at: number; pending: boolean } = { at: 0, pending: false };
+    /** Tests (cutNetwork): no datagram goes out or comes in. */
+    private networkCut = false;
+
+    cutNetwork() {
+      this.networkCut = true;
+      console.log('[online] test: the network is cut');
+    }
     private readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, drawMs: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0 };
     /** The work of each display frame (step + draw, ms) in 0.25 ms buckets up to 100 ms (the last bucket takes the rest): its p50 / p95 / p99. */
     private readonly frameWork = new Uint32Array(401);
@@ -426,6 +516,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         stats: {},
         desyncs: [],
         corrupted: null,
+        connectionLost: { timesShown: 0, shownMs: 0, shown: false, left: false },
+        prewarmMs: 0,
       };
       page.matches.push(this.log);
       this.canvas = document.createElement('canvas');
@@ -448,7 +540,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat}`);
       const m = await app.createInstance({
         canvas: this.canvas,
-        env: { RUSH_MATCH_INSTANCE: '1' },
+        // RUSH_GHOSTING (view only: how a car in its grace period after a re-placement is drawn, render/ghost_car.h) is the one page
+        // setting it takes
+        env: { RUSH_MATCH_INSTANCE: '1', ...(settings.RUSH_GHOSTING ? { RUSH_GHOSTING: settings.RUSH_GHOSTING } : {}) },
         label: 'match',
         pak: false,
         inheritSettings: false,
@@ -480,7 +574,12 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         matchId: request.matchId,
         // the lobby moved the host term: the star has moved already; the session follows
         onHostTerm: (t) => this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'lobby signal'),
-        onMessage: (from, bytes) => (conditioner ? conditioner.deliver(from, bytes) : deliver(from, bytes)),
+        onMessage: (from, bytes) => {
+          if (this.networkCut) return;
+          this.lastDatagramAt = Date.now();
+          if (conditioner) conditioner.deliver(from, bytes);
+          else deliver(from, bytes);
+        },
         onLinkState: (s, state, reason) => {
           this.log.linkStates[String(s)] = state;
           const errors = this.transport?.errors.length ? ` (transport errors: ${this.transport.errors.join('; ')})` : '';
@@ -504,7 +603,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         request,
         onlineMatch: this.onlineMatch,
         seat,
-        transport: sender,
+        transport: { send: (to, bytes) => !this.networkCut && sender.send(to, bytes) },
         serverOffsetMs: host.localMinusServerMs,
         localPad: (run) => (autopilot ? autopilotPad(run.autopilotStick()) : pad.read()),
         snapshotEvery: settings.RUSH_SNAPSHOT_EVERY ? Number(settings.RUSH_SNAPSHOT_EVERY) : 'frontier',
@@ -518,6 +617,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 1200),
           gatherTimeoutMs: Number(settings.RUSH_GATHER_TIMEOUT_MS || 1500),   // late peers catch up after (the new host's ticks win)
           relinkGraceMs: 10000,
+          // the race's first frames are its heaviest (texture uploads, the model trees): a host slow there is not gone
+          startGraceMs: Number(settings.RUSH_START_GRACE_MS || 6000),
         },
       });
       this.run.debugTick = Number(settings.RUSH_DEBUG_DIGEST_TICK ?? -1);
@@ -543,6 +644,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.run.begin();
       this.log.beginMs = Math.round(performance.now() - t0);
       console.log(`[online] canonical start in ${this.log.beginMs} ms`);
+      this.prewarm();
       // the links up before the session's clock starts (at most 15 s: a missing peer is then the protocol's to handle)
       const linkDeadline = Date.now() + 15000;
       while (Date.now() < linkDeadline && !transport.remoteSeats().every((s) => transport.linkState(s) === 'open'))
@@ -555,6 +657,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       screensCanvas.style.display = 'none';
       this.canvas.style.display = '';
       this.run.startSession(Date.now());
+      this.canonicalChangedAt = Date.now();
+      this.lastDatagramAt = Date.now();
+      this.heartbeat = startHeartbeat(() => this.pumpBetweenFrames());
+      this.notice = new ConnectionLostNotice(document.body, () => void this.leave());
       this.run.net.onDesync = (d, phase) => {
         if (phase === 'found')
           console.error(
@@ -578,10 +684,12 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     onScreen = false;
 
     private frame() {
-      const run = this.run!;
-      const m = this.module!;
+      if (!this.run || !this.module) return; // closed (the player left the race)
+      const run = this.run;
+      const m = this.module;
       try {
         const now = Date.now();
+        this.lastStepAt = now;
         app.pollGamepad(m);
         const built0 = this.builtCounts();
         const s0 = performance.now();
@@ -589,6 +697,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         const stepMs = performance.now() - s0;
         const built1 = this.builtCounts();
         this.trackGaps(now);
+        this.updateNotice(now);
         this.timing.stepMs += stepMs;
         this.timing.stepMsMax = Math.max(this.timing.stepMsMax, stepMs);
         this.timing.ticksPerStepMax = Math.max(this.timing.ticksPerStepMax, r.simulated);
@@ -601,9 +710,11 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           if (n.type === 'host-change') console.log(`[online] host: seat ${n.seat}, term ${n.epoch}, from tick ${n.tick}`);
         }
         const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
-        requestCapture(m, () => this.carState());
+        requestCapture(m, () => this.carState(), () => this.carBodies());
         const d0 = performance.now();
         const pixels = m._web_match_frame(wantHash);
+        if (carProbeEvery > 0 && ++carProbeFrames % carProbeEvery === 0) carProbeSamples.push(this.carBodies());
+        this.countCarBodies();
         const drawMs = performance.now() - d0;
         this.timing.drawMs += drawMs;
         this.frameWork[Math.min(400, Math.floor((stepMs + drawMs) * 4))]++;
@@ -647,6 +758,59 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     }
 
     /** The watched car now (web_view_car_state): what a frame drawn now shows of it (camera 4: the wreck camera). */
+    private bodyCounts: CarBodyCounts | null = null;
+
+    /** web_car_bodies after a frame drawn: this match's entry of window.rushOnline.carBodies, and a console line at each frame with a
+     * racing car's body missing (the views left its root hidden) */
+    countCarBodies() {
+      const m = this.module!;
+      if (!m._web_car_bodies) return;
+      const p = m._web_malloc(CAR_BODIES_COUNTS * 4);
+      m._web_car_bodies(p);
+      const v = new Int32Array(m.HEAPU8.buffer, p, CAR_BODIES_COUNTS);
+      const now = { frames: v[0], framesMissing: v[1], missingCars: v[2] >>> 0, ghosting: v[3] >>> 0, racing: v[4], ghostModels: v[5],
+                    graceFrames: v[6], graceShown: v[7], shownRuns: v[8], shortRuns: v[9], farCars: v[10] >>> 0,
+                    graceBands: Array.from({ length: GRACE_BANDS }, (_, b) => ({ frames: v[11 + 2 * b], shown: v[12 + 2 * b] })),
+                    renderedBodies: 0, renderedBodiesMissing: 0, renderFramesMissing: 0 };
+      // the renderer's side (web_render_car_bodies): the car body calls with a GLB substitute in the frame drawn, and those it drew
+      let renderedBodies = 0, missing = 0;
+      if (m._web_render_car_bodies) {
+        m._web_render_car_bodies(p);
+        const rv = new Int32Array(m.HEAPU8.buffer, p, 2);
+        renderedBodies = rv[0];
+        missing = rv[0] - rv[1];
+      }
+      m._web_free(p);
+      const before = this.bodyCounts;
+      const rendered = {
+        renderedBodies: (before?.renderedBodies ?? 0) + renderedBodies,
+        renderedBodiesMissing: (before?.renderedBodiesMissing ?? 0) + missing,
+        renderFramesMissing: (before?.renderFramesMissing ?? 0) + (missing > 0 ? 1 : 0),
+      };
+      if (missing > 0 && !(before && before.renderFramesMissing > 0))
+        console.error(`[online] car body not drawn by the renderer: ${missing} of ${renderedBodies} at tick ${this.run!.timeline.simulatedTick}`);
+      Object.assign(now, rendered);
+      if (!this.bodyCounts) carBodyCounts.push((this.bodyCounts = now));
+      else if (now.framesMissing > this.bodyCounts.framesMissing)
+        console.error(`[online] car body missing: cars 0x${now.missingCars.toString(16)} at tick ${this.run!.timeline.simulatedTick}`);
+      Object.assign(this.bodyCounts, now);
+    }
+
+    /** Every car's body state now (web_car_body_state: 16 i32 each), with the simulated tick. */
+    carBodies() {
+      const m = this.module!;
+      const p = m._web_malloc(16 * 4);
+      const cars: number[][] = [];
+      for (let car = 0; car < 16; car++) {
+        m._web_car_body_state(car, p);
+        const v = Array.from(new Int32Array(m.HEAPU8.buffer, p, 16));
+        if (v[0] === -1) break;
+        cars.push(v);
+      }
+      m._web_free(p);
+      return { tick: this.run!.timeline.simulatedTick, cars };
+    }
+
     carState() {
       const m = this.module!;
       const p = m._web_malloc(9 * 4);
@@ -690,6 +854,93 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         g.simulated = simulated;
         g.simulatedAt = now;
       }
+    }
+
+    /**
+     * The race's first frame drawn before tick 0, while the page waits for the links and the start: the renderer is made, the
+     * texture pack, the model trees and the track's paths load, and the shaders build here instead of in the first race frames
+     * (684 ms in one frame measured, longer on a loaded machine: long enough for the peers to take this host for gone).
+     * The machine is back at its start afterwards (OnlineMatchRun.warmUpView); the canvas is not on screen yet.
+     */
+    private prewarm() {
+      if (settings.RUSH_VIEW_WARMUP === '0') {
+        console.log('[online] RUSH_VIEW_WARMUP=0: no renderer warm-up before tick 0');
+        return;
+      }
+      const m = this.module!;
+      const t0 = performance.now();
+      const warm = this.run!.warmUpView(
+        () => m._web_match_frame(0),
+        () => this.builtCounts(),
+      );
+      this.log.prewarmMs = Math.round(performance.now() - t0);
+      console.log(`[online] renderer warmed up before tick 0 in ${this.log.prewarmMs} ms (${warm.ticks} ticks, ${warm.textures} textures)`);
+    }
+
+    /** The heartbeat: the protocol runs when no display frame has for a while (the next frame simulates and draws). */
+    private pumpBetweenFrames() {
+      const now = Date.now();
+      if (!this.run || now - this.lastStepAt < HEARTBEAT_MS) return;
+      try {
+        this.run.pump(now);
+      } catch (e) {
+        fail(e);
+        void this.close();
+      }
+    }
+
+    /**
+     * The "connection lost" notice (none after the race is over). A peer waits for the canonical ticks: how long the log has not grown.
+     * A host makes its own, so it cannot tell that way: when no peer has been heard for NOTICE_AFTER_MS it asks the lobby. A lobby it
+     * cannot reach means this page is cut off (the notice counts from the last datagram); a lobby that answers means the peers left
+     * (no notice), or names a newer host term, which this page then follows.
+     */
+    private updateNotice(now: number) {
+      const session = this.run!.net.session;
+      const canonical = session.log.last;
+      if (canonical !== this.canonicalSeen) {
+        this.canonicalSeen = canonical;
+        this.canonicalChangedAt = now;
+      }
+      const peerSilentMs = now - this.lastDatagramAt;
+      const hostAlone = session.role === 'host' && this.transport!.remoteSeats().length > 0 && peerSilentMs >= NOTICE_AFTER_MS;
+      if (hostAlone) this.probeLobby(now);
+      else this.hostCutOff = false;
+      const notice = this.notice;
+      if (!notice) return;
+      const waitingMs = this.finishedAt ? 0 : this.hostCutOff ? peerSilentMs : now - this.canonicalChangedAt;
+      notice.update(now, waitingMs);
+      this.log.connectionLost = { ...this.log.connectionLost, timesShown: notice.timesShown, shownMs: notice.shownMs, shown: notice.shown };
+    }
+
+    /** A host that hears no peer: is the lobby there, and does it still hold this host's term? (at most every 2 s) */
+    private probeLobby(now: number) {
+      const probe = this.lobbyProbe;
+      if (probe.pending || now - probe.at < 2000) return;
+      probe.pending = true;
+      probe.at = now;
+      client
+        .getMatch(this.request.roomId)
+        .then((r) => {
+          this.hostCutOff = false;
+          const t = r.hostTerm;
+          if (t && t.matchId === this.request.matchId && this.run && t.term > this.run.net.session.epoch)
+            this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'lobby check');
+        })
+        .catch(() => {
+          if (!this.hostCutOff) console.log('[online] no peer heard and the lobby unreachable: this page is cut off');
+          this.hostCutOff = true;
+        })
+        .finally(() => (probe.pending = false));
+    }
+
+    /** The player gave up on a lost connection: the match instance goes, the lobby hears that this game left the race. */
+    private async leave() {
+      this.log.connectionLost = { ...this.log.connectionLost, left: true, shown: false };
+      this.sync();
+      await this.close();
+      await host.matchLeft().catch((e: Error) => console.warn(`[online] leaving the race: ${e.message}`));
+      backToScreens();
     }
 
     private lobbyAsk: Promise<void> | null = null;
@@ -779,6 +1030,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     }
 
     private async close() {
+      this.heartbeat?.stop();
+      this.heartbeat = null;
+      this.notice?.remove();
+      this.notice = null;
       try {
         await this.transport?.close();
       } catch {

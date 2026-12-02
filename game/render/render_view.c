@@ -363,11 +363,13 @@ void render_view(s32 view, const View *eye)
     scene_extra.root_a = -1;
     scene_extra.root_b_filter = 0;
     scene_extra.root_b = -1;
+    car_bodies_view_begin(view);   /* NEW: the cars in their grace period after a re-placement, and those beyond their cull distance (render/ghost_car.h) */
     if (scene.root >= 0) {
         scene_walk(&gfxp, NULL, &ARRAY_AT(models, scene.root), view, 0, 1, 0, NULL);
         scene_ortho_state = -1;
         gfx_state.last_texture = 0;
     }
+    car_bodies_view_end(&gfxp, view);
     ghost_car_draw(&gfxp, view);   /* NEW (the online version's leaderboards): a ghost car, render/ghost_car.h; none in every local game */
     if (scene_view_root >= 0) {   /* the view's own nodes (scene_native.h) */
         scene_walk(&gfxp, NULL, &ARRAY_AT(models, scene_view_root), view, 0, 1, 0, NULL);

@@ -270,6 +270,7 @@ static struct {
     /* CREATE ROOM: the settings being edited; edit_room: the screen edits the room the player hosts (SAVE SETTINGS) */
     OnlineSettings cs;
     char cname[ONLINE_ROOM_NAME];
+    int cname_typed;                  /* the player typed the room name: CREATE ROOM keeps it instead of "<NAME> ROOM" */
     int cpriv, edit_room;
     /* browse */
     int bsel, btop, fmode, fregion, bfocus, bfsel;
@@ -294,6 +295,7 @@ static struct {
 #define g_sel screens.sel
 #define g_cs screens.cs
 #define g_cname screens.cname
+#define g_cname_typed screens.cname_typed
 #define g_cpriv screens.cpriv
 #define g_edit_room screens.edit_room
 #define g_bsel screens.bsel
@@ -399,6 +401,7 @@ static void entry_commit(void)
         break;
     case ENTRY_ROOM_NAME:
         snprintf(g_cname, sizeof g_cname, "%s", text);
+        g_cname_typed = 1;
         break;
     case ENTRY_CODE:
         a.kind = ONLINE_ACT_JOIN_CODE;
@@ -630,8 +633,12 @@ static u32 edge_alpha(f32 y)
 /* the lobby's and the results' rows under the table: the MAIN MENU's pill at full size, 40 apart as every menu's rows */
 #define HROW_TOP     -76.0f
 #define HROW_SPACING 40.0f
-/* the x (depth 300) of the centre of a single pill's text: the middle of the space right of the cursor, whatever the pill's width */
-static f32 pill_text_x(f32 pill_x) { return pill_x + (PILL_TEXT_LEFT - PILL_TEXT_RIGHT) * 0.5f; }
+/* ... a little wider than the MAIN MENU's, so their longest label (START RACE) centred on the pill clears the cursor */
+#define HROW_PILL_SCALE 1.08f
+#define HROW_PILL_HALF  (PILL_S1_HALF * HROW_PILL_SCALE)
+/* the x (depth 300) of the centre of a single pill's text: the pill's own centre (each screen's pills are wide enough that its longest
+ * label still clears the cursor, PILL_TEXT_LEFT in from the pill's left end) */
+static f32 pill_text_x(f32 pill_x) { return pill_x; }
 static f32 g_rowy[MAXROWS], g_rowx[MAXROWS];
 static u32 g_rowa[MAXROWS];
 static void hide_rows(void)
@@ -656,13 +663,13 @@ static void update_pills(void)
         for (int i = 0; i < g_nrows; i++) {
             ease_flip(R_ROW + i, i == sel && !g_pick);
             g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - HROW_SPACING * (f32)i; g_rowa[i] = 255;
-            row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, 1.0f, REC(R_ROW + i)->angle, 255);
+            row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, HROW_PILL_SCALE, REC(R_ROW + i)->angle, 255);
         }
         OnlineRec *r = REC(R_CURSOR);
         f32 ty = g_rowy[sel] * 0.75f, cy = r->xf.pos_y;
         f32 ny = g_snap ? ty : follow(&g_spd[1], cy, ty, 180.0f, 540.0f, 0);
         /* inside the left end of the pill (depth 300), at the cursor's depth 225 (x and y scaled 225 / 300) */
-        obj_pos(R_CURSOR, (g_rowx[sel] - PILL_S1_HALF + PILL_CURSOR_INSET) * 0.75f, ny, 225.0f);
+        obj_pos(R_CURSOR, (g_rowx[sel] - HROW_PILL_HALF + PILL_CURSOR_INSET) * 0.75f, ny, 225.0f);
         obj_show(R_CURSOR, !g_pick);
         return;
     }
@@ -760,6 +767,16 @@ static void create_change(int row, int d)
     case CR_CATCHUP: g_cs.catch_up ^= 1; break;
     }
 }
+/* a new room's name before the player types one: "<PLAYER NAME> ROOM", the name alone when that is longer than a room name may be
+ * (online_link.h ONLINE_ROOM_NAME_MAX), "RACER ROOM" with no name yet */
+static void room_name_default(void)
+{
+    const char *name = g_state.player_name;
+
+    if (name[0] == 0) snprintf(g_cname, sizeof g_cname, "RACER ROOM");
+    else if (strlen(name) + strlen(" ROOM") <= ONLINE_ROOM_NAME_MAX) snprintf(g_cname, sizeof g_cname, "%s ROOM", name);
+    else snprintf(g_cname, sizeof g_cname, "%s", name);
+}
 static void create_open(int edit_room)
 {
     g_edit_room = edit_room;
@@ -769,6 +786,7 @@ static void create_open(int edit_room)
         g_cpriv = room()->is_private;
     } else {
         online_settings_default(&g_cs);
+        if (!g_cname_typed) room_name_default();
     }
     g_sel[SC_CREATE] = 0;
     go(SC_CREATE);
@@ -1015,6 +1033,25 @@ static void draw_title(void)
     colour(1);
     text_c(x, y, hstr(g_title));
 }
+/* row i's value from x: in the rows' font when it fits its pill (the value pill's right end, PILL_TEXT_RIGHT in), else in the small font
+ * (a long room name, "<NAME> ROOM"), cut at the last letter that fits if even that is too wide */
+static void draw_row_value(int i, s32 x, s32 y)
+{
+    const OnlineRec *v = REC(R_VAL + i);
+    const f32 end[3] = { v->xf.pos_x + PILL_S1_HALF - PILL_TEXT_RIGHT, v->xf.pos_y, v->xf.pos_z };
+    char text[sizeof g_rows[i].value];
+    s32 right, ry, n;
+
+    proj(end, &right, &ry);
+    n = snprintf(text, sizeof text, "%s", g_rows[i].value);
+    if (n > (s32)sizeof text - 1) n = (s32)sizeof text - 1;
+    if (text_w(hstr(text)) > right - x) {
+        font(12);
+        while (n > 0 && text_w(hstr(text)) > right - x) text[--n] = 0;
+    }
+    text_at(x, y, hstr(text));
+    font(11);
+}
 static void draw_rows(void)
 {
     if (g_entry != ENTRY_NONE) return;
@@ -1030,14 +1067,14 @@ static void draw_rows(void)
         text_shadow.shadow_color_b = text_defaults.menu_shadow_b;
         colour(ang < HALF_PI ? 1 : 0x16);
         s32 x, y;
-        if (g_hrow || g_rows[i].kind == 0) {          /* centred in the space right of the cursor */
+        if (g_hrow || g_rows[i].kind == 0) {          /* centred on the pill */
             const f32 at[3] = { pill_text_x(r->xf.pos_x), r->xf.pos_y, r->xf.pos_z };
             proj(at, &x, &y);
             text_c(x, y, hstr(g_rows[i].label));
         } else {
             proj(&r->xf.pos_x, &x, &y);
             text_at(x - 55, y, hstr(g_rows[i].label));
-            text_at(x + 90, y, hstr(g_rows[i].value));
+            draw_row_value(i, x + 90, y);
         }
     }
     fade(-1.0f);
@@ -1056,10 +1093,23 @@ static const char *room_status_name(const OnlineRoomSummary *r)
     if (r->phase == ONLINE_PHASE_RACING) return "RACING";
     return r->players >= r->max_seats ? "FULL" : "OPEN";
 }
+/* a room's name as the ROOM column can show it in `width`: whole when it fits, else without its " ROOM" (the default "<NAME> ROOM"), else
+ * cut at the last letter that fits */
+static const char *fit_room_name(const char *room_name, s32 width, char out[ONLINE_ROOM_NAME])
+{
+    size_t n = strlen(room_name), suffix = strlen(" ROOM");
+
+    snprintf(out, ONLINE_ROOM_NAME, "%s", room_name);
+    if (n >= ONLINE_ROOM_NAME) n = ONLINE_ROOM_NAME - 1;
+    if (text_w(hstr(out)) <= width) return out;
+    if (n > suffix && strcmp(out + n - suffix, " ROOM") == 0) out[n -= suffix] = 0;
+    while (n > 0 && text_w(hstr(out)) > width) out[--n] = 0;
+    return out;
+}
 static void draw_browse(void)
 {
     int n = g_state.room_count;
-    char b[64], t[24];
+    char b[64], t[24], name[ONLINE_ROOM_NAME];
     /* filters */
     const s32 fy = 44;
     for (int k = 0; k < 2; k++) {
@@ -1078,7 +1128,7 @@ static void draw_browse(void)
         text_r(x + 130, fy + 7, hstr(v));
     }
     /* table: header + 8 rows (results-screen cells: 14 high, colour 0,0,0,C0; selection tinted) */
-    static const s32 cx[] = { 6, 85, 130, 201, 244, 273 }, cw[] = { 78, 44, 70, 42, 28, 41 };
+    static const s32 cx[] = { 6, 97, 142, 201, 244, 273 }, cw[] = { 90, 44, 58, 42, 28, 41 };   /* ROOM: a 12-letter name */
     const s32 ty = 64, rh = 14;
     for (int r = 0; r <= 8; r++) {
         int idx = g_btop + r - 1;
@@ -1100,7 +1150,7 @@ static void draw_browse(void)
         int lit = idx == g_bsel && !g_bfocus;
         s32 y = ty + r * rh + 6;
         colour(lit ? 0x16 : 1);
-        text_at(cx[0] + 3, y, hstr(rm->name));
+        text_at(cx[0] + 3, y, hstr(fit_room_name(rm->name, cw[0] - 6, name)));
         text_at(cx[1] + 3, y, hstr(online_mode_name(rm->mode)));
         text_at(cx[2] + 3, y, hstr(track_name(rm->mode, rm->track, t, sizeof t)));
         snprintf(b, sizeof b, "%d/%d", rm->players, rm->max_seats); text_at(cx[3] + 3, y, hstr(b));
@@ -1148,6 +1198,16 @@ static void draw_lobby(void)
     }
     depth(0.0f);
     font(12);
+    /* a seat's columns in its cell: the number, the name, the car ("C13") and the status right-aligned at the cell's end; the car column
+     * sits by the widest status the room can show now (RACING only while it races), so a name has every pixel left of it: 85 of the
+     * small font, where the random names' widest measured 79 (STORMYWOMBAT). A wider typed name is cut at the last letter that fits
+     * rather than drawn over the car. */
+    s32 status_w = text_w(hstr("READY"));
+    if (text_w(hstr("HOST")) > status_w) status_w = text_w(hstr("HOST"));
+    if (text_w(hstr("WAIT")) > status_w) status_w = text_w(hstr("WAIT"));
+    if (r->phase == ONLINE_PHASE_RACING && text_w(hstr("RACING")) > status_w) status_w = text_w(hstr("RACING"));
+    const s32 status_right = 149, car_right = status_right - status_w - 2;
+    const s32 name_left = 16, name_right = car_right - text_w(hstr("C16")) - 2;
     for (int s = 0; s < ONLINE_MAX_SEATS; s++) {
         const OnlineSeat *seat = &r->seats[s];
         int col = s / 8, row = s % 8;
@@ -1155,21 +1215,25 @@ static void draw_lobby(void)
         snprintf(v, sizeof v, "%d", s + 1);
         colour(3); text_r(x + 13, y, hstr(v));
         switch (seat->kind) {
-        case ONLINE_SEAT_CLOSED: text_at(x + 18, y, hstr("CLOSED")); break;
-        case ONLINE_SEAT_OPEN: text_at(x + 18, y, hstr("OPEN")); break;
+        case ONLINE_SEAT_CLOSED: text_at(x + name_left, y, hstr("CLOSED")); break;
+        case ONLINE_SEAT_OPEN: text_at(x + name_left, y, hstr("OPEN")); break;
         case ONLINE_SEAT_AI:
-            text_at(x + 18, y, hstr("AI DRIVER"));
-            snprintf(v, sizeof v, "CAR %d", seat->car + 1); text_at(x + 78, y, hstr(v));
+            text_at(x + name_left, y, hstr("AI DRIVER"));
+            snprintf(v, sizeof v, "C%d", seat->car + 1); text_r(x + car_right, y, hstr(v));
             break;
-        case ONLINE_SEAT_HUMAN:
+        case ONLINE_SEAT_HUMAN: {
+            char name[ONLINE_PLAYER_NAME];
+            int n = snprintf(name, sizeof name, "%s", seat->name);
+            if (n > (int)sizeof name - 1) n = (int)sizeof name - 1;
+            while (n > 0 && text_w(hstr(name)) > name_right - name_left) name[--n] = 0;
             colour(seat->is_you ? C_YELLOW : C_WHITE);
-            text_at(x + 18, y, hstr(seat->name));
-            snprintf(v, sizeof v, "CAR %d", seat->car + 1);
-            colour(1); text_at(x + 78, y, hstr(v));
-            if (seat->is_host) { colour(C_YELLOW); text_r(x + 149, y, hstr("HOST")); break; }
-            if (r->phase == ONLINE_PHASE_RACING) { colour(C_GREEN); text_r(x + 149, y, hstr("RACING")); break; }   /* the lobby clears ready at START */
-            colour(seat->ready ? C_GREEN : C_GREY); text_r(x + 149, y, hstr(seat->ready ? "READY" : "WAIT"));
-            break;
+            text_at(x + name_left, y, hstr(name));
+            snprintf(v, sizeof v, "C%d", seat->car + 1);
+            colour(1); text_r(x + car_right, y, hstr(v));
+            if (seat->is_host) { colour(C_YELLOW); text_r(x + status_right, y, hstr("HOST")); break; }
+            if (r->phase == ONLINE_PHASE_RACING) { colour(C_GREEN); text_r(x + status_right, y, hstr("RACING")); break; }   /* the lobby clears ready at START */
+            colour(seat->ready ? C_GREEN : C_GREY); text_r(x + status_right, y, hstr(seat->ready ? "READY" : "WAIT"));
+            break; }
         }
     }
     int humans = 0, ready = 0;

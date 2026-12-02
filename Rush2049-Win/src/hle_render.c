@@ -160,7 +160,7 @@ void hle_renderer_free(HleRenderer *r)
     if (r->smoothVbo) glDeleteBuffers(1, &r->smoothVbo);
     if (r->smoothIbo) glDeleteBuffers(1, &r->smoothIbo);
     if (r->glbProg) glDeleteProgram(r->glbProg);
-    free(r->callModel);
+    free(r->callModel); free(r->callModelDrawn);
     free(r->glbU);
     free(r->smoothVerts);
     free(r->drawSmooth);
@@ -494,9 +494,13 @@ static int substitute_calls(HleRenderer *r, const HleFrame *f)
         int cap = f->ncalls + f->ncalls / 2;
         const HleModel **g = realloc(r->callModel, sizeof *g * (size_t)cap);
         if (!g) return -1;
-        r->callModel = g; r->callModelCap = cap;
+        r->callModel = g;
+        unsigned char *drawn = realloc(r->callModelDrawn, (size_t)cap);
+        if (!drawn) return -1;
+        r->callModelDrawn = drawn;
+        r->callModelCap = cap;
     }
-    for (int i = 0; i < f->ncalls; i++) r->callModel[i] = NULL;
+    for (int i = 0; i < f->ncalls; i++) { r->callModel[i] = NULL; r->callModelDrawn[i] = 0; }
     if (!r->config.substituteModels || r->models.nfiles == 0) return 0;
     enum { CARS = 64 };
     BodyOfCar cars[CARS];
@@ -536,6 +540,29 @@ static int substitute_calls(HleRenderer *r, const HleFrame *f)
         if (body) body->substituted = 1;
     }
     return primitives;
+}
+
+/* tests (hle_car_bodies): the car body calls with a GLB substitute that have a draw this pass draws (a triangle left after the culling,
+ * in the pass), and of those the ones whose substitute was drawn */
+static void count_car_bodies(HleRenderer *r, const HleFrame *f)
+{
+    for (int ci = 0; ci < f->ncalls; ci++) {
+        const HleCall *c = &f->calls[ci];
+        const char *part = NULL;
+        size_t plen = 0;
+        if (!r->callModel[ci] || c->objectIndex < 0 || c->objectIndex >= f->nobjs) continue;
+        if (!car_prefix(f->objects[c->objectIndex].name, &part, &plen) || strcmp(part, "FRAME1") != 0) continue;
+        int shown = 0;
+        for (int i = c->firstDraw; i < c->firstDraw + c->drawCount && !shown; i++) {
+            if (f->draws[i].n == 0) continue;
+            if (r->pass.filter && (r->pass.filter[i] != 0) != (r->pass.filterKeep != 0)) continue;
+            if (r->pass.pass != HLE_PASS_NORMAL && r->pass.hidden && r->pass.hidden[i]) continue;
+            shown = 1;
+        }
+        if (!shown) continue;
+        r->stats.carBodies++;
+        r->stats.carBodiesDrawn += r->callModelDrawn[ci] != 0;
+    }
 }
 
 /* tessellate the draws of every smoothed body call (allowlisted, the game's own model) into the frame's smoothing buffer */
@@ -783,10 +810,13 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
         if (d->kind == 2 && i + 1 < f->ndraws && zimg == 0 && d->cimgAddr != lastCimg) zimg = d->cimgAddr;
         if (d->kind == 2 && d->cimgAddr == zimg && zimg != 0) { r->stats.drawsSkipped++; continue; }   /* z clear */
         if (d->call >= 0 && d->call < f->ncalls && r->callModel[d->call]) {   /* an object call drawn from its GLB */
-            const HleCall *c = &f->calls[d->call];
-            if (i == c->firstDraw)
+            /* at the first of the call's draws this pass draws: its first draw may be empty (every triangle culled by the
+             * interpreter) or left out of the pass, and the GLB was then never drawn */
+            if (!r->callModelDrawn[d->call]) {
+                r->callModelDrawn[d->call] = 1;
                 np = prepare_model(r, r->callModel[d->call], d->call, f, width, height, sx, sy, squeeze, placements ? &placements[i] : NULL,
                                    scene, np);
+            }
             continue;
         }
         /* GL port: a draw reading past the vertex section would read outside
@@ -905,6 +935,8 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
             r->stats.triangles += wallPlan->layerCount / 3;
         }
     }
+
+    if (r->pass.pass != HLE_PASS_LOOK_SHADOW) count_car_bodies(r, f);
 
     /* GL state for the pass */
     GLboolean cull = glIsEnabled(GL_CULL_FACE);

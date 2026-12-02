@@ -31,6 +31,7 @@ import {
   REGION_NAMES,
   emptyAction,
   emptyMatch,
+  emptyResults,
   emptyRoom,
   emptySeat,
   emptyState,
@@ -267,6 +268,17 @@ export class LobbyScreensHost {
     this.publish();
   }
 
+  /**
+   * The player left a race whose connection was lost (the match page's "return to lobby"): no results from this game; the lobby
+   * hears that it left the race (MATCH_DONE without results), and the screens say why.
+   */
+  async matchLeft(): Promise<void> {
+    this.state.results = emptyResults();
+    await this.perform({ ...emptyAction(OnlineActionKind.MATCH_DONE) });
+    this.state.status = 'CONNECTION LOST: YOU LEFT THE RACE';
+    this.publish();
+  }
+
   /** The lobby server's clock now, estimated from /api/health at connect. */
   serverNow(): number {
     return this.now() + this.serverOffsetMs;
@@ -281,7 +293,7 @@ export class LobbyScreensHost {
       this.serverOffsetMs = health.time - this.now();
       if (this.client.token) await this.client.getSession();
       else await this.client.createSession(name);
-      this.state.player_name = this.client.name ?? name;
+      this.state.player_name = this.client.name ?? name.toUpperCase(); // the game's font has no lower case
       this.state.connection = OnlineConnection.CONNECTED;
       this.state.status = '';
     } catch (e) {

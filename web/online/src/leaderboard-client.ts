@@ -4,8 +4,13 @@
  * Identity: a random secret (32 bytes, base64url) and the player's name, kept in the browser's storage under
  * `rush2049.leaderboards`. The secret is made on first use and never shown; the lobby derives the player id from it, so
  * the name the player claimed can only be posted with this browser's secret. The name is editable (setName claims it).
+ *
+ * The first name is a random adjective + animal (online/lib/names/racer-names.ts), made once and stored with the secret; the
+ * player's own choice replaces it and is stored the same way. The name is kept as typed (CamelCase); the lobby and the game show
+ * it upper-cased.
  */
 import type { BoardInfo, RunResult, RunSetup } from '../../../online/lib/leaderboards/boards.js';
+import { randomRacerName, type RandomSource } from '../../../online/lib/names/racer-names.js';
 
 export interface Identity {
   secret: string;
@@ -18,7 +23,8 @@ export interface KeyValueStorage {
 }
 
 const STORAGE_KEY = 'rush2049.leaderboards';
-const DEFAULT_NAME = 'RACER';
+/** The fixed first name before random names: a stored RACER is that default, not a choice, and gets a random name instead. */
+const OLD_DEFAULT_NAME = 'RACER';
 
 function newSecret(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -27,8 +33,15 @@ function newSecret(): string {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** The identity in storage, made (and stored) on first use. */
-export function loadIdentity(storage: KeyValueStorage | null, defaultName = DEFAULT_NAME): Identity {
+/**
+ * The identity in storage, made (and stored) on first use. Without a stored name the name is `defaultName`, or else a random racer
+ * name. Without storage (blocked, a private window) the identity is made fresh and lasts for this page.
+ */
+export function loadIdentity(
+  storage: KeyValueStorage | null,
+  defaultName?: string,
+  random: RandomSource = Math.random,
+): Identity {
   let stored: Partial<Identity> = {};
   try {
     stored = JSON.parse(storage?.getItem(STORAGE_KEY) ?? '{}') as Partial<Identity>;
@@ -37,7 +50,10 @@ export function loadIdentity(storage: KeyValueStorage | null, defaultName = DEFA
   }
   const id: Identity = {
     secret: typeof stored.secret === 'string' && stored.secret.length >= 32 ? stored.secret : newSecret(),
-    name: typeof stored.name === 'string' && stored.name ? stored.name : defaultName,
+    name:
+      typeof stored.name === 'string' && stored.name && stored.name !== OLD_DEFAULT_NAME
+        ? stored.name
+        : defaultName || randomRacerName(random),
   };
   saveIdentity(storage, id);
   return id;
@@ -147,7 +163,8 @@ export class LeaderboardClient {
       secret: this.identity.secret,
       name,
     });
-    this.identity.name = r.name;
+    // keep the name as typed (CamelCase) when the lobby took it as it is (upper-cased)
+    this.identity.name = r.name === name.toUpperCase() ? name : r.name;
     this.playerId = r.playerId;
     return r;
   }

@@ -142,6 +142,14 @@ static void capture(const char *path, int w, int h, int frame, long field)
     if (png_write(path, w, h, px) == 0) {
         fprintf(stderr, "[shot] %s frame %d game field %ld\n", path, frame, field);
         EM_ASM({ if (Module.webShot) Module.webShot(UTF8ToString($0), $1, $2); }, path, frame, (int)field);
+        /* RUSH_SHOT_FRAME=1: the frame's packed draw list as well, <name>.rdlf (offline renders: tools/render/rhle_render, hle_gl_render) */
+        const char *withFrame = getenv("RUSH_SHOT_FRAME");
+        char framePath[600];
+        size_t n = strlen(path);
+        if (withFrame && !strcmp(withFrame, "1") && n > 4 && n < sizeof framePath && !strcmp(path + n - 4, ".png")) {
+            snprintf(framePath, sizeof framePath, "%.*s.rdlf", (int)(n - 4), path);
+            if (game_write_frame(framePath) == 0) EM_ASM({ if (Module.webShot) Module.webShot(UTF8ToString($0), $1, $2); }, framePath, frame, (int)field);
+        }
     } else {
         fprintf(stderr, "[shot] FAILED %s\n", path);
     }
@@ -243,6 +251,10 @@ EMSCRIPTEN_KEEPALIVE unsigned web_match_frame(int want_hash)
 /* the page's High quality option (web/shell): 1 / 0, or -1 = the default (on with a texture pack). Kept in a host static, never in
  * the environment (which a match hashes), so peers may choose differently. */
 EMSCRIPTEN_KEEPALIVE void web_set_high_quality(int on) { game_set_high_quality(on); }
+
+/* the last frame drawn: its car body calls with a GLB substitute and a draw in the scene, and those whose substitute was drawn (2 i32 at
+ * out; tests: every one drawn) */
+EMSCRIPTEN_KEEPALIVE void web_render_car_bodies(unsigned out) { game_car_bodies((int *)(uintptr_t)out); }
 
 /* the screens' instance is paused while the match instance runs: on its return, the keys pressed meanwhile are forgotten */
 EMSCRIPTEN_KEEPALIVE void web_input_flush(void)

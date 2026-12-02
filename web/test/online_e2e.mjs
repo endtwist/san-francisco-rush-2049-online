@@ -38,7 +38,10 @@ const laps = Number(args.laps || 1);
 const track = args.track !== undefined ? Number(args.track) : null;
 // --car C: every page picks car C (0-12) with CHANGE CAR in the room lobby, the game's own car select, before READY. The cars 6-12 are
 // the ones a fresh profile has locked: the app's "Unlock all" (on by default) lists them.
-const car = args.car !== undefined ? Number(args.car) : null;
+const car = args.car !== undefined ? Number(String(args.car).split(',')[0]) : null;
+// --car C1,C2,..: page i picks car C_i (the last one for the pages after it)
+const carList = args.car !== undefined ? String(args.car).split(',').map(Number) : null;
+const carOf = (i) => (carList ? carList[Math.min(i, carList.length - 1)] : null);
 // --close-page I --close-at T: page I's tab closes once it reaches tick T; the host takes its seat over, and the race must still
 // finish on the other pages with equal hashes and results. Page 0 is the host: closing it moves the host term (the lobby's
 // host-lost arbiter) to another page, which then takes page 0's seat over.
@@ -49,6 +52,12 @@ const closeAt = Number(args['close-at'] || 1500);
 const stallPage = args['stall-page'] !== undefined ? Number(args['stall-page']) : -1;
 const stallAt = Number(args['stall-at'] || 1500);
 const stallMs = Number(args['stall-ms'] || 3000);
+// --cut-page I --cut-at T: page I loses its network once it reaches tick T (its browser context goes offline and its datagrams stop
+// both ways, window.rushOnline.cutNetwork). The other pages must finish the race (with page 0 cut, the host term moves); page I must
+// show the "connection lost" notice (<out>/page<i>_connection_lost.png), offer the way back after 15 s (<out>/page<i>_leave.png),
+// and be back on the ONLINE screens after Escape. Its results are not compared.
+const cutPage = args['cut-page'] !== undefined ? Number(args['cut-page']) : -1;
+const cutAt = Number(args['cut-at'] || 600);
 // --desync-page I --desync-at T: page I flips one hashed byte of its state at its first canonical tick from T on (the forced desync:
 // RUSH_TEST_DESYNC_TICK). That page must be found outside the majority, go back to the newest tick every page agreed on, re-simulate
 // and agree again; its re-sync time is reported, and the desync notices of that one seat are expected
@@ -60,7 +69,45 @@ const viewports = (args.viewports || '720x560').split(',').map((v) => v.split('x
 // --sound 1: the pages play their sound through a real AudioContext (not RUSH_AUDIO_CAPTURE's hash), and mid-race every page's output
 // must not be silent (an AnalyserNode on the mixer's worklet node: web/test/audio_tap.mjs)
 const sound = args.sound === '1';
+// --random-names 1: the pages keep the names a fresh browser gets (a random adjective + animal: online/lib/names/racer-names.ts) in
+// place of P0, P1, ... and no NAME entry; the names must differ, be the stored CamelCase name upper-cased, and show in the room lobby
+const randomNames = args['random-names'] === '1';
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
+// --park 0,1: those pages do not drive (no autopilot, no input): their cars stay on the grid, as a player who stops
+const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number);
+
+// The game's blink of a car in its grace period (cars/blink_resurrecting_cars.c, render/car_draw_cb.c), one step per frame of the N64's
+// (24 a second): the blink's flag is set on 3 steps of 4 before 2 s, 2 of 3 before 4 s, then 1 of 2; car_draw_cb toggles the body's hidden
+// bit on each step with the flag set and shows it on a step without. Whether the body shows on step `step` of the grace period:
+const N64_FRAMES_PER_SECOND = 24;
+function gameBlinkShown(step) {
+  let state = -1, count = -1, flag = false, hidden = false;
+  for (let k = 0; k <= step; k++) {
+    if (--state < 0) {
+      count++;
+      flag = count % 2 === 0;
+      const at = k / N64_FRAMES_PER_SECOND;
+      state = !flag ? 0 : at < 2 ? 2 : at < 4 ? 1 : 0;
+    }
+    hidden = flag ? !hidden : false;
+  }
+  return !hidden;
+}
+// web_car_bodies' grace bands (render/ghost_car.h GRACE_BANDS): the times into the grace period they count, and the share of the 60 Hz
+// fields in each that the game's blink shows the body in (field n of the car's clock is on step floor(n * 24 / 60): 2 or 3 fields a step)
+const GRACE_BAND_SECONDS = [[0, 2], [2, 4], [4, 8], [8, 16]];
+const GRACE_BAND_SHARE = GRACE_BAND_SECONDS.map(([from, to]) => {
+  let shown = 0;
+  for (let field = from * 60; field < to * 60; field++) shown += gameBlinkShown(Math.floor((field * 2) / 5)) ? 1 : 0;
+  return shown / ((to - from) * 60);
+});
+const GRACE_SHARE_TOLERANCE = 0.08;   // the shown share within 8 percentage points of the game's pattern's
+/** The share of the grace frames the game's blink shows, weighted by the frames counted in each band; null with no bands. */
+function expectedGraceShare(bands) {
+  if (!Array.isArray(bands) || bands.length !== GRACE_BAND_SHARE.length) return null;
+  const frames = bands.reduce((n, b) => n + b.frames, 0);
+  return frames > 0 ? bands.reduce((n, b, i) => n + b.frames * GRACE_BAND_SHARE[i], 0) / frames : null;
+}
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
 const { chromium } = require('playwright');
@@ -111,7 +158,7 @@ for (let i = 0; i < N; i++) {
   const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
     ...inviteQuery,
-    RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: `P${i}`, RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
+    RUSH_ONLINE_LOBBY: lobbyUrl, ...(randomNames ? {} : { RUSH_ONLINE_NAME: `P${i}` }), RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
     ...(args['debug-stacks'] ? { RUSH_DEBUG_STACKS: '1' } : {}),   // --debug-stacks 1: the compare keeps the fiber stacks' live frames
@@ -223,8 +270,8 @@ async function enterBrowse(p) {
   throw new Error(`page${p.i}: BROWSE ROOMS not reached`);
 }
 
-async function capture(p, name) {
-  await p.page.evaluate((n) => window.rushOnline.captureNext(n), name);
+async function capture(p, name, queued = false) {
+  if (!queued) await p.page.evaluate((n) => window.rushOnline.captureNext(n), name);
   const end = Date.now() + 10000;
   while (Date.now() < end) {
     const png = await p.page.evaluate((n) => {
@@ -234,6 +281,16 @@ async function capture(p, name) {
     if (png) {
       const file = path.join(out, `page${p.i}_${name}.png`);
       fs.writeFileSync(file, Buffer.from(png));
+      // --settings RUSH_SHOT_FRAME=1: the frame's packed draw list too, page<i>_<name>.frame/frame.rdlf (tools/render/rhle_render, hle_gl_render)
+      const rdlf = await p.page.evaluate((n) => {
+        const c = (window.rushShots || []).find((x) => x.name === n + '.rdlf');
+        return c ? Array.from(c.png) : null;
+      }, name);
+      if (rdlf) {
+        const dir = path.join(out, `page${p.i}_${name}.frame`);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'frame.rdlf'), Buffer.from(rdlf));
+      }
       return file;
     }
     await sleep(100);
@@ -283,6 +340,20 @@ async function rename(p) {
     say(`page${p.i}: the name is still ${before} (attempt ${attempt + 1}); again`);
   }
   throw new Error(`page${p.i}: NAME did not change`);
+}
+
+/** --random-names 1: every page's first name is its stored random name (CamelCase; the lobby shows it upper-cased), all different. */
+async function checkRandomNames() {
+  report.storedNames = [];
+  for (const p of pages) {
+    const stored = await p.page.evaluate(() => JSON.parse(localStorage.getItem('rush2049.leaderboards') || '{}').name ?? null);
+    const shown = (await state(p)).name;
+    if (!/^[A-Z][a-z]+[A-Z][a-z]+$/.test(stored || '') || stored.length > 12) throw new Error(`page${p.i}: the stored name ${stored} is not an adjective + animal`);
+    if (shown !== stored.toUpperCase()) throw new Error(`page${p.i}: the ONLINE screen shows ${shown}, not ${stored.toUpperCase()}`);
+    report.storedNames.push(stored);
+  }
+  if (new Set(report.names).size !== report.names.length) throw new Error(`the pages share a name: ${report.names.join(', ')}`);
+  say(`random names: ${report.storedNames.join(', ')}`);
 }
 
 const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, track, car, ok: false, failures: [] };
@@ -344,7 +415,8 @@ try {
   say('every page is on the ONLINE screen');
   report.names = [];
   // --rename 0: keep the first names (the NAME entry is the menu step a loaded machine most often misses)
-  for (const p of pages) report.names.push(args.rename === '0' ? (await state(p)).name : await rename(p));
+  for (const p of pages) report.names.push(args.rename === '0' || randomNames ? (await state(p)).name : await rename(p));
+  if (randomNames) await checkRandomNames();
 
   // page 0 creates the room: TRACK to `track`, LAPS down to `laps`, CREATE ROOM
   const host = pages[0];
@@ -369,7 +441,7 @@ try {
       `max players ${hs.lobby.room.settings.max_seats ?? hs.lobby.room.settings.maxSeats}, AI fill ${hs.lobby.room.settings.ai_fill ?? hs.lobby.room.settings.aiFill}`);
   if (track !== null && hs.lobby.room.settings.track !== track) throw new Error(`the room has track ${hs.lobby.room.settings.track}, not ${track}`);
   if (hs.lobby.room.settings.laps !== laps) throw new Error(`the room has ${hs.lobby.room.settings.laps} laps, not ${laps}`);
-  if (car !== null) await changeCar(host, car);
+  if (carOf(host.i) !== null) await changeCar(host, carOf(host.i));
   await capture(host, 'lobby');
 
   // the others browse and join it, then READY
@@ -381,13 +453,22 @@ try {
     for (let k = 0; k < index; k++) await press(p, 'ArrowDown');
     const joined = await act(p, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
     if (joined.lobby.room.id !== hs.lobby.room.id) throw new Error(`page${p.i} joined room ${joined.lobby.room.name}, not page0's`);
-    if (car !== null) await changeCar(p, car);
+    if (carOf(p.i) !== null) await changeCar(p, carOf(p.i));
     await selectRow(p, SC.LOBBY, LOBBY_ROW.READY);
     await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);   // a press toggles: give a busy page time to show it
     say(`page${p.i}: joined and ready (seat ${(await state(p)).lobby.room.your_seat})`);
   }
   await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === N &&
     s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
+  if (randomNames) {
+    // every page's random name in the host's room lobby (its seat list), each once
+    const seated = (await state(host)).lobby.room.seats.filter((x) => x.kind === 1).map((x) => x.name);
+    for (const name of report.names)
+      if (seated.filter((x) => x === name).length !== 1) throw new Error(`the room lobby lists ${seated.join(', ')}: not ${name} once`);
+    await sleep(1500);   // the screen draws the last poll
+    report.randomNamesShot = await capture(host, 'lobby_names');
+    say(`page0: the room lobby lists ${seated.join(', ')}`);
+  }
   await selectRow(host, SC.LOBBY, 0);
   await act(host, 'KeyX', 'START RACE', (s) => s.lobby.match.valid === 1, 4, 8000);
   say('page0: START RACE');
@@ -420,6 +501,28 @@ try {
     victim.closed = true;
     say(`page${closePage}: tab closed at tick ${at.last.ticks} (seat ${victim.seat}${at.last.hostSeat === victim.seat ? ', the host' : ''})`);
   }
+  if (cutPage >= 0 && cutPage < pages.length) {
+    const victim = pages[cutPage];
+    const at = await waitFor(victim, `tick ${cutAt}`, (s) => s.last && s.last.ticks >= cutAt, 300000);
+    victim.seat = at.last.seat;
+    report.cutAtMs = Date.now();
+    await victim.ctx.setOffline(true);
+    await victim.page.evaluate(() => window.rushOnline.cutNetwork());
+    say(`page${cutPage}: network cut at tick ${at.last.ticks} (seat ${victim.seat}${at.last.hostSeat === victim.seat ? ', the host' : ''})`);
+    const lost = await waitFor(victim, 'the "connection lost" notice', (s) => s.last && s.last.connectionLost && s.last.connectionLost.shown, 30000);
+    await victim.page.screenshot({ path: path.join(out, `page${cutPage}_connection_lost.png`) });
+    say(`page${cutPage}: "connection lost" shown ${Date.now() - report.cutAtMs} ms after the cut, at tick ${lost.last.ticks}`);
+    await sleep(16000);
+    await victim.page.screenshot({ path: path.join(out, `page${cutPage}_leave.png`) });
+    await victim.page.keyboard.press('Escape');
+    const back = await waitFor(victim, 'the ONLINE screens after Escape', (s) => s.phase === 'screens', 30000);
+    report.cutPage = { page: cutPage, seat: victim.seat, atTick: at.last.ticks, noticeAfterMs: lost ? Date.now() - report.cutAtMs : null,
+                       left: back.last?.connectionLost?.left ?? null, where: back.where };
+    if (!report.cutPage.left) report.failures.push(`page${cutPage}: back on the screens without leaving through the notice`);
+    say(`page${cutPage}: back on the ONLINE screens (where ${back.where}) after Escape`);
+    await victim.page.screenshot({ path: path.join(out, `page${cutPage}_screens.png`) });
+    victim.closed = true;
+  }
   if (stallPage >= 0 && stallPage < pages.length) {
     const victim = pages[stallPage];
     const at = await waitFor(victim, `tick ${stallAt}`, (s) => s.last && s.last.ticks >= stallAt, 300000);
@@ -446,6 +549,23 @@ try {
       (report.raceShotCars ||= []).push({ page: p.i, shot: t, car });
       say(`page${p.i} shot ${t}: ${JSON.stringify(car)}`);
     }));
+  // --burst T:N[,T:N]: N consecutive frames from tick T on every page (page<i>_burst_<T>_<k>.png), with every car's body state when
+  // the page sets RUSH_CAR_PROBE (page<i>_burst_<T>.json)
+  for (const spec of String(args.burst || '').split(',').filter(Boolean)) {
+    const [t, n] = spec.split(':').map(Number);
+    await Promise.all(live.map(async (p) => {
+      await waitFor(p, `tick ${t}`, (s) => s.last && s.last.ticks >= t, 600000);
+      const names = Array.from({ length: n }, (_, k) => `burst_${t}_${k}`);
+      await p.page.evaluate((list) => list.forEach((x) => window.rushOnline.captureNext(x)), names);
+      const bodies = [];
+      for (const name of names) {
+        await capture(p, name, true);
+        bodies.push({ name, car: await p.page.evaluate((x) => window.rushOnline.shotCar(x), name).catch(() => null),
+                      bodies: await p.page.evaluate((x) => window.rushOnline.shotBodies && window.rushOnline.shotBodies(x), name).catch(() => null) });
+      }
+      fs.writeFileSync(path.join(out, `page${p.i}_burst_${t}.json`), JSON.stringify(bodies));
+    }));
+  }
   say('mid-race frames captured');
   if (sound) {
     report.midRaceSound = await Promise.all(live.map(async (p) => ({ page: p.i, ...(await loudest(p.page, 3000)) })));
@@ -585,6 +705,32 @@ for (const p of pages.filter((x) => !x.closed)) {
   const audio = await p.page.evaluate(() => window.rushAudio).catch(() => null);
   logs.push({ page: p.i, yourPlace: s?.yourPlace, match: s?.last ?? null, phase: s?.phase, where: s?.where, name: s?.name, results: s?.lobby?.results ?? null, memory: mem, audio });
   fs.writeFileSync(path.join(out, `page${p.i}.log`), p.log.join('\n') + '\n');
+  // every racing car's body drawn in every frame of view 0 (render/ghost_car.h ghosting_cars_counts)
+  const bodies = await p.page.evaluate(() => window.rushOnline && window.rushOnline.carBodies()).catch(() => null);
+  (report.carBodies ||= []).push({ page: p.i, matches: bodies });
+  for (const b of bodies || []) {
+    if (!(b.frames > 0)) report.failures.push(`page${p.i}: no frame checked the car bodies`);
+    else if (b.framesMissing > 0) report.failures.push(`page${p.i}: ${b.framesMissing} of ${b.frames} frames had a racing car with no body drawn (last: cars 0x${b.missingCars.toString(16)})`);
+    // every car body with a GLB substitute and a draw in the scene drawn from it (Rush2049-Win/src/hle_render.c count_car_bodies)
+    if (!(b.renderedBodies > 0)) report.failures.push(`page${p.i}: the renderer counted no car body`);
+    if (b.renderFramesMissing > 0) report.failures.push(`page${p.i}: ${b.renderFramesMissing} frames left ${b.renderedBodiesMissing} car bodies undrawn`);
+    // a car in its grace period after a re-placement blinks as the game does, at the N64's rate (render/ghost_car.h GHOSTING_BLINK): shown
+    // in a share of its frames within GRACE_SHARE_TOLERANCE of the game's own pattern over the same times into the grace period, each run of
+    // shown frames at least two fields long
+    if (b.graceFrames > 0) {
+      const expected = expectedGraceShare(b.graceBands);
+      const share = b.graceShown / b.graceFrames;
+      (report.graceShares ||= []).push({ page: p.i, frames: b.graceFrames, shown: b.graceShown, share: Number(share.toFixed(3)),
+                                         expected: expected === null ? null : Number(expected.toFixed(3)), bands: b.graceBands });
+      if (expected === null) report.failures.push(`page${p.i}: no grace period bands counted (web_car_bodies)`);
+      else if (Math.abs(share - expected) > GRACE_SHARE_TOLERANCE)
+        report.failures.push(`page${p.i}: ghosting cars shown in ${b.graceShown} of ${b.graceFrames} frames (${(100 * share).toFixed(1)}%), ` +
+                             `the game's blink ${(100 * expected).toFixed(1)}%`);
+    }
+    if (b.shortRuns > 0) report.failures.push(`page${p.i}: ${b.shortRuns} of ${b.shownRuns} runs of a ghosting car's body were shorter than two fields`);
+  }
+  const probe = await p.page.evaluate(() => window.rushOnline && window.rushOnline.carProbe()).catch(() => null);
+  if (probe && probe.length) fs.writeFileSync(path.join(out, `page${p.i}_carprobe.json`), JSON.stringify(probe));
 }
 // renderer processes' resident memory (the pages' own processes: one per context)
 try {
@@ -677,8 +823,15 @@ report.perPage = logs.map((l) => ({
   page: l.page, name: l.name, phase: l.phase, where: l.where, seat: l.match?.seat, ticks: l.match?.ticks, ticksSimulated: l.match?.ticksSimulated,
   rollbacks: l.match?.rollbacks, maxRollbackDepth: l.match?.maxRollbackDepth, rollbackDepths: l.match?.rollbackDepths, frames: l.match?.frames,
   beginMs: l.match?.beginMs, stats: l.match?.stats, cost: l.match?.cost, heavyFrames: l.match?.heavyFrames, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
-  resultsOnScreens: l.results,
+  resultsOnScreens: l.results, connectionLost: l.match?.connectionLost, prewarmMs: l.match?.prewarmMs,
 }));
+// the "connection lost" notice: up at the end, or the player left, is a page that lost its race
+for (const l of logs) {
+  if (l.match?.connectionLost?.shown) report.failures.push(`page${l.page}: the "connection lost" notice is still up`);
+  if (l.match?.connectionLost?.left) report.failures.push(`page${l.page}: the player left the race (connection lost)`);
+}
+say(`renderer warm-up before tick 0 (ms): ${logs.map((l) => l.match?.prewarmMs ?? '-').join(' / ')}; "connection lost" shown: ` +
+    logs.map((l) => (l.match?.connectionLost ? `${l.match.connectionLost.timesShown}x ${Math.round(l.match.connectionLost.shownMs)} ms` : '-')).join(' / '));
 report.ok = report.failures.length === 0;
 report.seconds = Number(((Date.now() - t0) / 1000).toFixed(1));
 fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
