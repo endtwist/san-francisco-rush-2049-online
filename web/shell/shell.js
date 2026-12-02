@@ -306,8 +306,34 @@
     governor.steps.push({ atMs: Math.round(now), level: governor.level, interval75, work75 });
     console.log(`[quality] frames behind the game's 60 Hz (interval p75 ${interval75.toFixed(1)} ms, work p75 ${work75.toFixed(1)} ms): ` +
                 (governor.level === GOVERNOR_HQ_OFF ? 'high quality off from the next game' : 'drawing at 1x density'));
-    if (governor.level === GOVERNOR_HQ_OFF) try { localStorage.setItem(GOVERNOR_KEY, 'low'); } catch (e) { /* this page only */ }
-    else sizeCanvas(firstCanvas);
+    if (governor.level === GOVERNOR_HQ_OFF) {
+      try { localStorage.setItem(GOVERNOR_KEY, 'low'); } catch (e) { /* this page only */ }
+      // the sound steps down at once (view only, no state of the game's): the live instances' resampler to the cubic
+      for (const m of liveInstances) applyAudioInterp(m);
+    } else sizeCanvas(firstCanvas);
+  }
+  /**
+   * A slow device found before a game draws (the online page times the race's canonical start: a machine several times slower than the
+   * ones the look was tuned on): the default look steps straight to high quality off for this instance (it has drawn nothing yet: the
+   * renderer is made at its first frame, so this is as if it was made so) and the next ones, and the sound to the cubic resampler.
+   * A high quality chosen by hand stays; ?RUSH_AUTO_QUALITY=0 leaves everything as it is.
+   */
+  function governorSlowDevice(module, why) {
+    if (settings.RUSH_AUTO_QUALITY === '0') return;
+    if (governor.level < GOVERNOR_HQ_OFF) {
+      governor.level = GOVERNOR_HQ_OFF;
+      governor.steps.push({ atMs: Math.round(performance.now()), level: governor.level, why });
+      try { localStorage.setItem(GOVERNOR_KEY, 'low'); } catch (e) { /* this page only */ }
+      console.log(`[quality] a slow device (${why}): high quality off from this game on`);
+    }
+    governor.hqOff = true;
+    if (module) { applyHighQuality(module); applyAudioInterp(module); }
+  }
+  /** The sound's resampler of an instance: the windowed sinc, or the cubic once the governor stepped high quality off (?RUSH_AUDIO_SINC=1
+   *  keeps the sinc). */
+  function applyAudioInterp(module) {
+    const cubic = governor.level >= GOVERNOR_HQ_OFF && settings.RUSH_AUTO_QUALITY !== '0' && settings.RUSH_AUDIO_SINC !== '1';
+    if (module && module._web_set_audio_interp) module._web_set_audio_interp(cubic ? 0 : 1);
   }
   const liveInstances = new Set();
   function highQualityChoice() {
@@ -445,6 +471,7 @@
     if (!module || module.rushAudioStarted) return;
     if (audio.capture) { module._web_audio_start(48000); module.rushAudioStarted = true; }
     else if (audio.node) { module._web_audio_start(audio.ctx.sampleRate); module.rushAudioStarted = true; }
+    if (module.rushAudioStarted) applyAudioInterp(module);   // the start sets the mixer up with the sinc
   }
   function audioPump(module) {
     if (module !== audio.module || !module.rushAudioStarted) return;
@@ -565,6 +592,7 @@
         liveInstances.add(module);
         if (governor.level >= GOVERNOR_HQ_OFF) governor.hqOff = true;   // a new instance: the governor's choice applies from its start
         applyHighQuality(module);
+        applyAudioInterp(module);
         resolve(module);
       };
       createRush({
@@ -632,7 +660,7 @@
     liveInstances.delete(module);
   }
 
-  window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump, frameGovernor,
+  window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump, frameGovernor, governorSlowDevice,
                      audioContextStart, audioRunning, pakSaver, audio, userStarted };
 
   site.deviceCheck().then(() => {

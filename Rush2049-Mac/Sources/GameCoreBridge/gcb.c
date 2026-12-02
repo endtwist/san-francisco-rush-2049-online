@@ -167,6 +167,7 @@ void gcb_audio_init(double rate, int interp)
 }
 int  gcb_audio_render(float *out, int frames) { return gc_audio_render(out, frames); }
 void gcb_audio_set_gain(float g) { gc_audio_set_gain(g); }
+void gcb_audio_set_interp(int interp) { gc_audio_set_interp(interp); }
 int  gcb_audio_buffered(void) { return gc_audio_buffered(); }
 unsigned gcb_audio_underruns(void) { return gc_audio_underruns(); }
 unsigned gcb_audio_dropped(void) { return gc_audio_dropped(); }

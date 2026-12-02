@@ -104,6 +104,7 @@ int      gcb_resources_init(const char *dir);
 void     gcb_audio_init(double rate, int interp);   /* interp: 0 cubic, 1 sinc (GC_MIX_INTERP_*) */
 int      gcb_audio_render(float *interleaved_lr, int frames);  /* real-time thread */
 void     gcb_audio_set_gain(float g);
+void     gcb_audio_set_interp(int interp);   /* the resampler from the next task on (GC_MIX_INTERP_*), the mixer's state kept */
 int      gcb_audio_buffered(void);
 unsigned gcb_audio_underruns(void);
 unsigned gcb_audio_dropped(void);                   /* frames lost to a full ring */

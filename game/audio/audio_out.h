@@ -27,6 +27,10 @@ extern "C" {
  * Must not race with gc_audio_render (call before starting the host stream). */
 void gc_audio_init(double out_rate, int interp);
 
+/* The resampler (GC_MIX_INTERP_*) from the next task on, the mixer's state kept: a slow machine trades the windowed sinc for the 4-point
+ * cubic (a sixth of the work per voice and sample) without a click. */
+void gc_audio_set_interp(int interp);
+
 /* Game thread: synthesise one audio task from its AudioBlocks (the commands and their number of the platform layer's AudioTask).
  * Returns frames queued (frames dropped if the ring is full are not counted). */
 int gc_audio_submit_task(const AudioBlock* blocks, u32 nblocks);

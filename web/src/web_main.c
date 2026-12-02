@@ -258,6 +258,8 @@ EMSCRIPTEN_KEEPALIVE void web_view_frame_clock(unsigned out) { game_view_frame_c
 /* the page's High quality option (web/shell): 1 / 0, or -1 = the default (on with a texture pack). Kept in a host static, never in
  * the environment (which a match hashes), so peers may choose differently. */
 EMSCRIPTEN_KEEPALIVE void web_set_high_quality(int on) { game_set_high_quality(on); }
+/* the sound's resampler: 1 the windowed sinc (the default), 0 the 4-point cubic (the frame governor's step down on a slow machine) */
+EMSCRIPTEN_KEEPALIVE void web_set_audio_interp(int sinc) { gcb_audio_set_interp(sinc ? 1 : 0); }
 
 /* the last frame drawn: its car body calls with a GLB substitute and a draw in the scene, and those whose substitute was drawn (2 i32 at
  * out; tests: every one drawn) */

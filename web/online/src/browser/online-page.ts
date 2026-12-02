@@ -108,6 +108,8 @@ interface RushApp {
   pakSaver(m: AppModule): () => void;
   /** The frame governor (shell.js): one display frame's work and interval (ms); the default look steps down when frames fall behind. */
   frameGovernor?(workMs: number, intervalMs: number): void;
+  /** A slow device found before the match draws: high quality off for it (it has drawn nothing yet) and the next ones, the sound cubic. */
+  governorSlowDevice?(m: AppModule, why: string): void;
 }
 
 /** What tests read (window.rushOnline). */
@@ -202,6 +204,9 @@ interface MemoryReport {
 }
 
 const HEAVY_FRAMES_KEPT = 400;
+/** A canonical start slower than this (ms; 250-300 ms on the machines the default look was tuned on, ~1 s at a 4x CPU throttle) is a slow
+ *  device's (MatchInstance.start): ?RUSH_SLOW_DEVICE_BEGIN_MS=N moves it. */
+const SLOW_DEVICE_BEGIN_MS = 600;
 /** The u32 counts web_view_counts writes. */
 const VIEW_COUNTS = 8;
 const round2 = (x: number) => Math.round(x * 100) / 100;
@@ -672,6 +677,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.run.begin();
       this.log.beginMs = Math.round(performance.now() - t0);
       console.log(`[online] canonical start in ${this.log.beginMs} ms`);
+      // the canonical start is the same work on every machine: one that takes several times the time it takes on the machines the look
+      // was tuned on (250-300 ms) cannot also draw the default look at 60 Hz, and finds out before its renderer is made
+      if (this.log.beginMs > Number(settings.RUSH_SLOW_DEVICE_BEGIN_MS || SLOW_DEVICE_BEGIN_MS)) app.governorSlowDevice?.(m, `canonical start ${this.log.beginMs} ms`);
       this.prewarm();
       // the links up before the session's clock starts (at most 15 s: a missing peer is then the protocol's to handle)
       const linkDeadline = Date.now() + 15000;
