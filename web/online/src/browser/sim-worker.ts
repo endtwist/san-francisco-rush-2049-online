@@ -39,6 +39,8 @@ interface SimModule extends OnlineMatchModule {
   _web_view_counts(outPtr: number): void;
   _web_car_bodies(outPtr: number): void;
   _web_car_body_state(car: number, outPtr: number): void;
+  _web_sim_frame_bytes(outPtr: number): void;
+  _web_sim_build_bench(n: number, outPtr: number): number;
   _web_sim_take_frame(lenPtr: number): number;
   _web_sim_set_build_settings(wordsPtr: number): void;
   _web_track_paths_max_bytes(): number;
@@ -58,6 +60,12 @@ const AUDIO_PULL_FRAMES = 2048; // web_main.c WEB_AUDIO_FRAMES
 const LOG_EVERY_STEPS = 30;
 const HEAVY_STEPS_KEPT = 400;
 const round2 = (x: number) => Math.round(x * 100) / 100;
+/** RUSH_BUILD_BENCH: builds per measurement, and the ticks between measurements. */
+const BENCH_BUILDS = 20;
+const BENCH_EVERY = 600;
+/** web_sim_build_bench's fields (gcb.h GCB_BUILD_BENCH_FIELDS), each the mean of the builds */
+const BENCH_FIELDS = ['objmapMs', 'interpretMs', 'packMs', 'untexturedMs', 'texLookups', 'texStateHits', 'texMemoHits', 'texCacheHits',
+                      'texDecodes', 'textures', 'loads', 'draws'];
 /** The absolute time (ms) with sub-millisecond precision, the same on the page and here. */
 const nowPrecise = () => performance.timeOrigin + performance.now();
 
@@ -65,6 +73,8 @@ class SimCore {
   private m!: SimModule;
   private run!: OnlineMatchRun;
   private settings!: SimRunSettings;
+  /** The race menu is open on the page: the car coasts. */
+  private coast = false;
   private pad = 0;
   private networkCut = false;
   private started = false;
@@ -73,14 +83,13 @@ class SimCore {
   private lenPtr = 0;
   private countsPtr = 0;
   private bodiesPtr = 0;
-  /** The race menu is open on the page: the car coasts. */
-  private coast = false;
   private venue = -1;
   private audioPort: MessagePort | null = null;
   /** Measurement hooks' events since the last step message. */
   private inputs: [number, number, number][] = [];
   private canons: [number, number][] = [];
-  private readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0, slowdownMs: 0 };
+  private readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0, slowdownMs: 0,
+                              framesPosted: 0, frameBytesPosted: 0, frameMsPosted: 0 };
   private readonly gaps = { canonical: -1, canonicalAt: 0, simulated: -1, simulatedAt: 0 };
   private readonly canonicalGaps: { endMs: number; ms: number; tick: number }[] = [];
   private readonly cost = { all: { steps: 0, stepMs: 0, ...emptyCost() }, heavy: { steps: 0, stepMs: 0, ...emptyCost() } };
@@ -265,6 +274,7 @@ class SimCore {
     this.postFrame(false);
     this.pumpAudio();
     const depth = r.rollback !== null && run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : null;
+    this.benchBuild();
     const cost = run.stepCost;
     const sample: StepSample = {
       stepMs: round2(stepMs),
@@ -328,14 +338,48 @@ class SimCore {
   }
 
   /** The newest built frame to the page (none: no new frame since the last), with the venue's tables before its first frame. */
+  /** Tests (RUSH_BUILD_BENCH): the build's parts measured on the newest frame, every BENCH_EVERY ticks from the setting's tick on. */
+  private readonly buildBench: Record<string, number>[] = [];
+  private nextBench = -1;
+  private benchBuild() {
+    const from = this.settings.buildBenchFrom;
+    const tick = this.run.timeline.simulatedTick;
+    if (from === null || tick < from || tick < this.nextBench) return;
+    this.nextBench = Math.max(from, tick) + BENCH_EVERY;
+    const m = this.m;
+    const p = m._malloc(BENCH_FIELDS.length * 8);
+    const builds = m._web_sim_build_bench(BENCH_BUILDS, p);
+    const v = new Float64Array(m.HEAPU8.buffer.slice(p, p + BENCH_FIELDS.length * 8));
+    m._free(p);
+    if (!builds) return;
+    const row: Record<string, number> = { tick, builds };
+    BENCH_FIELDS.forEach((name, i) => (row[name] = Math.round((1000 * v[i]) / builds) / 1000));
+    this.buildBench.push(row);
+  }
+
+  /** What the frames sent so far carried (web_sim_frame_bytes): their blobs as built, the pixels in those, the pixels sent (each
+   *  texture's once), the texel store's flushes. */
+  private frameBytes() {
+    const m = this.m;
+    const p = m._malloc(5 * 8);
+    m._web_sim_frame_bytes(p);
+    const [messages, blob, pixels, pixelsSent, flushes] = new Float64Array(m.HEAPU8.buffer.slice(p, p + 5 * 8));
+    m._free(p);
+    return { frameMessages: messages, frameBlobBytes: blob, framePixelBytes: pixels, framePixelBytesSent: pixelsSent, texelFlushes: flushes };
+  }
+
   private postFrame(warm: boolean) {
     const m = this.m;
     const p = m._web_sim_take_frame(this.lenPtr);
+    const t0 = performance.now();
     if (!p) return;
     const len = new Uint32Array(m.HEAPU8.buffer, this.lenPtr, 1)[0];
     const bytes = m.HEAPU8.slice(p, p + len).buffer;
     m._free(p);
     const venue = new Int32Array(bytes, 8 * 4, 1)[0];   // web_frame_transfer.c W_VENUE
+    this.timing.framesPosted++;
+    this.timing.frameBytesPosted += len;
+    this.timing.frameMsPosted += performance.now() - t0;
     if (venue !== this.venue) this.postVenue(venue);
     m._web_car_bodies(this.bodiesPtr);
     const bodyCounts = new Int32Array(m.HEAPU8.buffer.slice(this.bodiesPtr, this.bodiesPtr + CAR_BODIES_COUNTS * 4));
@@ -467,6 +511,7 @@ class SimCore {
     if (this.stopped) return;
     if (this.run) this.postLog();
     console.log(`[sim] local car crashes (tick canonical rollback-depth speed-before speed-after), respawns ${this.crashWatch.respawns}: ` +
+    this.coast = coast;
       this.crashes.map((c) => `${c.tick}/${c.canonical}/${c.rollbackDepth}/${c.speedBefore}/${c.speedAfter}`).join(' '));
     console.log(`[sim] steps held at the rollback window (ticks): ${this.stallTicks.join(' ')}`);
     console.log(`[sim] steps over 50 ms (tick:ms): ${this.longSteps.map(([t, ms]) => `${t}:${ms}`).join(' ')}`);
@@ -511,7 +556,6 @@ class SimCore {
     const g = this.gaps;
     const canonical = run.net.session.log.last;
     const simulated = run.timeline.simulatedTick;
-    this.coast = coast;
     if (g.canonical < 0 && canonical < 0) g.canonicalAt = now;
     if (canonical !== g.canonical) {
       if (g.canonical >= 0) {
@@ -580,12 +624,13 @@ class SimCore {
         longSteps: this.longSteps,
         stats: { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing,
                  steps: this.steps, framesRecorded: v.frames, framesSkipped: v.skipped, audioMixed: v.audioMixed, audioSkipped: v.audioSkipped,
-                 texHits: v.texHits, texMisses: v.texMisses, texResets: v.texResets, hashesNotHeld: run.net.hashesNotHeld,
+                 texHits: v.texHits, texMisses: v.texMisses, texResets: v.texResets, frameBuildMs: v.us / 1000, hashesNotHeld: run.net.hashesNotHeld,
                  desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: snaps.agreedTick ?? -2, agreedPromotions: snaps.agreedPromotions,
                  agreedMissed: snaps.agreedMissed, agreedDropped: snaps.agreedDropped, snapshotPeakKept: snaps.peakKept,
                  snapshotPeakUndoBytes: snaps.peakUndoBytes, snapshotPeakKeptBytes: snaps.peakKeptBytes, snapshotBytesKept: snaps.keptBytes,
                  snapshotSaves: snaps.saves, snapshotSaveMs: snaps.saveMs, snapshotRestores: snaps.restores, snapshotRestoreMs: snaps.restoreMs,
-                 snapshotDeltaBytes: snaps.deltaBytes, snapshotLastPieces: snaps.lastSavePieces, simHeapBytes: this.m.HEAPU8.buffer.byteLength },
+                 snapshotDeltaBytes: snaps.deltaBytes, snapshotLastPieces: snaps.lastSavePieces, simHeapBytes: this.m.HEAPU8.buffer.byteLength,
+                 ...this.frameBytes() },
         heavyFrames: this.heavySteps,
         cost: { all: { ...this.cost.all }, heavy: { ...this.cost.heavy },
                 ticksPerFrame: Object.fromEntries([...this.ticksPerStep].map((n, i) => [String(i), n]).filter(([, n]) => n)) },
@@ -597,6 +642,7 @@ class SimCore {
 /** Removes a folder of the instance's file system and everything in it (nothing when it is not there). */
 function removeTree(m: SimModule, path: string) {
   let names: string[];
+        buildBench: this.buildBench,
   try {
     names = m.FS.readdir(path);
   } catch {

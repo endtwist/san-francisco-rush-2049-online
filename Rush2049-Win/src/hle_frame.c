@@ -105,6 +105,7 @@ HleFrame *hle_frame_parse(uint8_t *b, size_t len)
         t->src = u32(b, p + 20); t->tlutSrc = u32(b, p + 24); t->riceCRC = u32(b, p + 28);
         t->uses = u32(b, p + 32);
         t->pixelOffset = u32(b, p + 36); t->pixelBytes = u32(b, p + 40);
+        t->pixelsElsewhere = u8(b, p + 18) != 0;
     }
     for (uint32_t i = 0; i < no; i++) {
         size_t p = (size_t)oO + (size_t)i * OBJ;
@@ -175,9 +176,21 @@ void hle_frame_release(HleFrame *f)
     free(f);
 }
 
+/* where the pixels of a frame's texture whose blob carries none are (pixelsElsewhere), by key: NULL when nothing keeps them */
+static const uint8_t *(*g_texel_source)(uint64_t key, uint32_t *bytes);
+void hle_frame_set_texel_source(const uint8_t *(*source)(uint64_t key, uint32_t *bytes)) { g_texel_source = source; }
+
 const uint8_t *hle_frame_pixels(const HleFrame *f, int i, uint32_t *bytes)
 {
-    if (i < 0 || i >= f->ntex || f->tex[i].pixelBytes == 0) return NULL;
+    if (i < 0 || i >= f->ntex) return NULL;
+    if (f->tex[i].pixelsElsewhere) {
+        uint32_t n = 0;
+        const uint8_t *px = g_texel_source ? g_texel_source(f->tex[i].key, &n) : NULL;
+        if (!px || n != (uint32_t)f->tex[i].w * (uint32_t)f->tex[i].h * 4u) return NULL;
+        if (bytes) *bytes = n;
+        return px;
+    }
+    if (f->tex[i].pixelBytes == 0) return NULL;
     const HleTexInfo *t = &f->tex[i];
     size_t s = (size_t)f->pixelBase + t->pixelOffset;
     if (s > f->len || t->pixelBytes > f->len - s) return NULL;

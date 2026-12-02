@@ -31,6 +31,9 @@ export interface SimRunSettings {
   slowdown: number;
   viewWarmup: boolean;
   /** Tests: the conditioned link (LinkConditioner), applied here to every datagram (the channels the worker owns and those relayed). */
+  /** Tests (RUSH_BUILD_BENCH=T): from tick T on, every 600 ticks, the newest frame built 20 times over (web_sim_build_bench): the parts'
+   *  mean times go to the log (buildBench). null: none. */
+  buildBenchFrom: number | null;
   conditions: { delayMs: number; jitterMs: number; loss: number; seed: number } | null;
 }
 

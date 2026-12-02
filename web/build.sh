@@ -198,7 +198,7 @@ PY
   EXPORTS="$EXPORTS,_web_records_publish,_web_records_take_action,_web_records_record_size,_web_records_where"
   EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_online_create_track,_web_game_state,_web_instance_release,_web_capture_next,_web_match_set_present_tick,_web_view_frame_clock,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
   # an online match split over a Worker that simulates and the page that draws (web/src/web_frame_transfer.c)
-  EXPORTS="$EXPORTS,_web_sim_take_frame,_web_view_put_frame,_web_view_take_frame,_web_frame_header_words,_web_view_build_settings,_web_sim_set_build_settings"
+  EXPORTS="$EXPORTS,_web_sim_take_frame,_web_sim_frame_bytes,_web_sim_build_bench,_web_view_put_frame,_web_view_keep_texels,_web_view_take_frame,_web_frame_header_words,_web_view_build_settings,_web_sim_set_build_settings"
   EXPORTS="$EXPORTS,_web_track_paths_max_bytes,_web_sim_track_paths,_web_view_set_track_paths,_web_sim_paint_colors,_web_view_set_paint_colors"
   # MODULARIZE: one page runs several instances of the app (the ONLINE screens, then the match: web/online/src/browser/online-page.ts;
   # an online match simulates in a Worker, so the module runs in a worker environment too: sim-worker.ts),

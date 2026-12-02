@@ -164,6 +164,9 @@ typedef struct {
     uint32_t vtx_loaded, tris_in, tris_culled_face, tris_offscreen;
     uint32_t mtx_loads, mtx_pushes, mtx_pops, mtx_mul;
     uint32_t tmem_loadblock, tmem_loadtile, tmem_loadtlut;
+    /* rdl_tex_for_tile: tiles looked up, found by their state since the last load, found in the frame's memo, keyed and found in
+     * the texture cache, decoded */
+    uint32_t tex_lookups, tex_state_hits, tex_memo_hits, tex_cache_hits, tex_decodes;
     uint32_t texrects, fillrects;
     uint32_t errors;
     char     first_error[160];
@@ -269,6 +272,9 @@ typedef struct {
     /* --- append-only --- */
     float          clip_y_scale;  /* y frustum planes at |y| <= k*w for G_CULLDL and off-screen triangle rejection
                                      (the high-quality look's FOV kick and shake widen the view; 0 or 1 = N64) */
+    /* --- append-only --- */
+    int            no_rice_crc;   /* the textures' rice_crc left 0: no renderer reads it (it cross-references Rice texture
+                                     dumps, tools/render/rdl_dump), and it reads every new texture's source rows per frame */
 } RdlParams;
 
 /* The decoded-texture cache of decode_textures passes (rdl_tmem.c): a tile whose state, TMEM and load pattern a pass decoded before

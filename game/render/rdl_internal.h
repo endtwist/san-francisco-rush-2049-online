@@ -45,6 +45,8 @@ typedef struct {
 } RdlVtxSlot;
 
 #define RDL_INST_HASH 4096   /* instance occurrence counters (power of 2)   */
+#define RDL_TEX_SLOTS 1024   /* the frame texture index (power of 2)        */
+#define RDL_TEX_MEMO 2048    /* the frame's tile memo (power of 2)          */
 
 typedef struct {
     uint8_t fmt, siz, pal, cms, cmt, masks, maskt, shifts, shiftt;
@@ -73,7 +75,7 @@ typedef struct RdlCtx {
     RdlMemory *mem;
     RdlPageCursor cursor;   /* reads only: the readers take a const RdlCtx and update it (rdl_interp.c page_at) */
     RdlFrame *f;
-    int decode, no_culldl, touch;
+    int decode, no_culldl, touch, no_rice_crc;
     struct RdlTexCache *tex_cache;  /* RdlParams.tex_cache */   /* touch: a TMEM load takes the pages of its source (RdlParams.touch_sources) */
     uint32_t seg[16];
     /* RSP */
@@ -110,9 +112,15 @@ typedef struct RdlCtx {
     int rect_tile;
     uint8_t tmem[4096];
     uint32_t tmem_word_load[512];   /* serial of the load that last wrote each word (0 never) */
+    uint64_t tmem_word_ident[512];  /* what the load that last wrote each word read: its command and the state it read (load_ident) */
+    uint64_t load_ident;            /* the running load's: a load of the same ident in the same frame writes the same bytes */
     RdlLoad loads[RDL_TMEM_LOADS]; int nloads; uint32_t load_serial;
     int state_dirty;
     uint32_t tcache_sig[64][6]; int32_t tcache_idx[64]; int tcache_n, tcache_pos;
+    int32_t tex_slot[RDL_TEX_SLOTS];   /* the frame's textures by key (open addressing): index + 1, 0 empty (rdl_tex_for_tile) */
+    /* the frame's tiles by what their TMEM holds (rdl_tex_for_tile's memo, open addressing): the tile state and the loads' idents of
+     * its words -> the frame's texture index, and the decode's errors to count again; key 0 empty */
+    uint64_t memo_key[RDL_TEX_MEMO]; int32_t memo_idx[RDL_TEX_MEMO]; uint32_t memo_errors[RDL_TEX_MEMO]; uint32_t memo_n;
     RdlObjIndex *objidx;
     /* transform provenance */
     float pload[4][4], pmul[4][4];
