@@ -103,10 +103,19 @@ const resizeMidRace = args['resize-mid-race'] ? args['resize-mid-race'].split('x
 // --lobby-after 1: after ONLINE RESULTS, B back to the room lobby and capture it (on with --resize-mid-race)
 const lobbyAfter = args['lobby-after'] === '1' || resizeMidRace !== null;
 // --late-join-page I: page I joins page 0's room only once page 0's first race is running (BROWSE ROOMS, the room listed as racing). Its
-// room lobby must show the race in progress (the room racing, no match for this page, its seat WAITING, START RACE / READY off: Up / Down
-// never select it, and no lobby request is sent while its keys are pressed: <out>/page<I>_lobby_race_in_progress.png). Page 0 races on
+// room lobby must show the race in progress (the room racing, no match for this page, its seat WAITING, WATCH RACE first, START RACE / READY
+// off: Up / Down never select it, and no lobby request is sent while its keys are pressed: <out>/page<I>_lobby_race_in_progress.png). Page 0 races on
 // alone; after its results both are in the room lobby, page I READY, START RACE: the race the hashes and results are compared on.
 const lateJoinPage = args['late-join-page'] !== undefined ? Number(args['late-join-page']) : -1;
+// --spectate-page I [--spectate-at T]: page I joins page 0's room once its race reaches tick T (default 600; BROWSE ROOMS) and watches it.
+// WATCH RACE must be the room lobby's first row, selected (<out>/page<I>_lobby_watch_row.png); A takes the page into the race as a
+// spectator (the host's snapshot, then the canonical ticks: online/lib/protocol/spectate.ts). Its frames of three cars in turn, right
+// switching (<out>/page<I>_spectate_car<k>.png: the SPECTATING banner with the car's name, place and lap), and every page's frames at tick
+// 900 as usual. Its hashes from the snapshot on are compared with the racers' as any page's (at least 10 hash ticks), its results and race
+// end must be theirs, and the snapshot's size and times are reported (report.spectate). After ONLINE RESULTS it goes back to the room
+// lobby, which has it seated for the next race: READY runs. The race the others race is the one compared (no second race).
+const spectatePage = args['spectate-page'] !== undefined ? Number(args['spectate-page']) : -1;
+const spectateAt = Number(args['spectate-at'] || 600);
 // --settings-mode M: once every page is ready, page 0 changes the room's MODE to M in ROOM SETTINGS (the host's ROOM SETTINGS row in the
 // room lobby: <out>/page0_lobby_settings_row.png, <out>/page0_room_settings_mode.png), SAVE SETTINGS; every page's room lobby must show
 // mode M, the others READY again, and the race started is M's (with --track unset: its first track or arena)
@@ -272,7 +281,10 @@ for (let i = 0; i < N; i++) {
   const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
     ...inviteQuery,
-    RUSH_ONLINE_LOBBY: lobbyUrl, ...(randomNames ? {} : { RUSH_ONLINE_NAME: `P${i}` }), ...(args.ice === 'stun' ? {} : { RUSH_ICE: 'none' }), RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
+    RUSH_ONLINE_LOBBY: lobbyUrl, ...(randomNames ? {} : { RUSH_ONLINE_NAME: `P${i}` }), ...(args.ice === 'stun' ? {} : { RUSH_ICE: 'none' }), RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1',
+    // the sample hash's capture simulates the race on the page; a spectator's machine runs in a worker, as every page's does by default, and
+    // a page's state matches only machines of its own kind (the page's renderer takes its view memory first): with --spectate-page none captures
+    ...(sound || spectatePage >= 0 ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
     ...(args['debug-stacks'] ? { RUSH_DEBUG_STACKS: '1' } : {}),   // --debug-stacks 1: the compare keeps the fiber stacks' live frames
@@ -654,8 +666,54 @@ try {
     for (let k = 0; k < index; k++) await press(p, 'ArrowDown');
     await act(p, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
   }
-  for (const p of pages.slice(1)) if (p.i !== lateJoinPage) await joinAndReady(p);
-  const seatedAtStart = lateJoinPage > 0 && lateJoinPage < N ? N - 1 : N;
+  /**
+   * --spectate-page: page `sp` joins the room once page 0's race reaches spectateAt, takes WATCH RACE (the room lobby's first row,
+   * selected), and watches: its frames of three cars, right switching to the next (keys go straight to the page: its screens' fields do not
+   * run while the race has the screen).
+   */
+  async function watchFromLobby(sp) {
+    await waitFor(host, 'the race', (s) => s.phase === 'racing', 120000);
+    await waitFor(host, `tick ${spectateAt}`, (s) => s.last && s.last.ticks >= spectateAt, 300000);
+    say(`page${sp.i}: joins the racing room at tick ${(await state(host)).last.ticks}`);
+    await joinFromBrowse(sp);
+    const lobbyNow = await waitFor(sp, 'the room lobby while it races', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room && s.lobby.room.phase === 1, 30000);
+    const spec = { page: sp.i, joinedAtHostTick: (await state(host)).last.ticks, firstRow: rowOf(lobbyNow.where), failures: [] };
+    report.spectate = spec;
+    if (rowOf(lobbyNow.where) !== 0) report.failures.push(`page${sp.i}: the room lobby selected row ${rowOf(lobbyNow.where)}, not WATCH RACE (row 0)`);
+    await sleep(1500);   // the screen draws the last poll
+    spec.lobbyShot = await capture(sp, 'lobby_watch_row');
+    const asked = Date.now();
+    await act(sp, 'KeyX', 'WATCH RACE', (s) => s.phase !== 'screens' || s.matches > 0, 4, 10000);
+    const on = await waitFor(sp, 'the race watched', (s) => s.phase === 'racing' && s.last && s.last.watching && s.last.watching.from >= 0 &&
+      s.last.ticks > s.last.watching.from, 120000);
+    spec.watchFrom = on.last.watching.from;
+    spec.onScreenMs = Date.now() - asked;
+    spec.hostTickThen = (await state(host)).last.ticks;
+    say(`page${sp.i}: watching from tick ${spec.watchFrom}, ${spec.onScreenMs} ms after WATCH RACE (the host at tick ${spec.hostTickThen})`);
+    spec.cars = [];
+    for (let k = 0; k < 3; k++) {
+      await sleep(2500);
+      const shot = await capture(sp, `spectate_car${k}`);
+      const w = (await state(sp)).last.watching?.watched ?? null;
+      spec.cars.push({ shot, watched: w });
+      say(`page${sp.i}: spectate shot ${k}: ${JSON.stringify(w)}`);
+      if (k === 2) break;
+      await sp.page.keyboard.down('ArrowRight');
+      await sleep(300);
+      await sp.page.keyboard.up('ArrowRight');
+      const before = w ? w.car : -1;
+      try {
+        await waitFor(sp, 'another car watched', (s) => s.last?.watching?.watched && s.last.watching.watched.car !== before, 10000);
+      } catch (e) {
+        report.failures.push(`page${sp.i}: right did not switch the watched car (${e.message})`);
+      }
+    }
+    const carsSeen = new Set(spec.cars.map((c) => c.watched?.car).filter((c) => c !== undefined && c !== null));
+    if (carsSeen.size < 2) report.failures.push(`page${sp.i}: the spectator shots show ${carsSeen.size} car(s), not two or more`);
+    if (spec.cars.some((c) => !c.watched || !c.watched.name)) report.failures.push(`page${sp.i}: a spectator shot without the watched car's name`);
+  }
+  for (const p of pages.slice(1)) if (p.i !== lateJoinPage && p.i !== spectatePage) await joinAndReady(p);
+  const seatedAtStart = (lateJoinPage > 0 && lateJoinPage < N) || (spectatePage > 0 && spectatePage < N) ? N - 1 : N;
   await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === seatedAtStart &&
     s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
   if (rejoinPage > 0 && rejoinPage < pages.length) {
@@ -752,7 +810,8 @@ try {
       await sleep(250);
       rowsSeen.add(rowOf((await state(late)).where));
     }
-    if (rowsSeen.has(0)) report.failures.push(`page${late.i}: the cursor reached START RACE / READY while the room races`);
+    // the rows: WATCH RACE (0, the late joiner's: web/online spectator), READY (1, off), CHANGE CAR, LEAVE ROOM
+    if (rowsSeen.has(1)) report.failures.push(`page${late.i}: the cursor reached START RACE / READY while the room races`);
     await sleep(1500);   // the screen draws the last poll
     lateReport.shot = await capture(late, 'lobby_race_in_progress');
     await late.page.screenshot({ path: path.join(out, `page${late.i}_lobby_race_in_progress_page.png`) });
@@ -783,6 +842,7 @@ try {
   await selectRow(host, SC.LOBBY, 0);
   await act(host, 'KeyX', 'START RACE', (s) => s.lobby.match.valid === 1, 4, 8000);
   say('page0: START RACE');
+  if (spectatePage > 0 && spectatePage < N) await watchFromLobby(pages[spectatePage]);
   if (countdownKeys) {
     // the countdown: the lobby's keys on every page do nothing (no leave, no ready change, no settings, no seat pick)
     const before = await Promise.all(pages.map((p) => waitFor(p, 'the match request', (s) => s.lobby.match.valid === 1, 8000)));
@@ -1021,6 +1081,18 @@ try {
       if (lobbyAfter) await p.page.screenshot({ path: path.join(out, `page${p.i}_results_page.png`) });
     }
     say('every page is on ONLINE RESULTS');
+    if (spectatePage > 0 && spectatePage < N) {
+      // the spectator after the race: the room lobby, seated (its seat), the room back in its lobby; READY for the next race runs
+      const sp = pages[spectatePage];
+      await act(sp, 'Escape', 'the room lobby after the results', (s) => screenOf(s.where) === SC.LOBBY, 4, 10000);
+      const back = await waitFor(sp, 'the room in its lobby', (s) => s.lobby.room.phase === 0 && s.lobby.room.in_room, 30000);
+      await selectRow(sp, SC.LOBBY, LOBBY_ROW.READY);
+      const ready = await act(sp, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);
+      await sleep(1500);
+      report.spectate.after = { seat: back.lobby.room.your_seat, ready: ready.lobby.room.seats[ready.lobby.room.your_seat]?.ready,
+                                shot: await capture(sp, 'lobby_after_watching') };
+      say(`page${sp.i}: back in the room lobby after watching: seat ${back.lobby.room.your_seat}, READY for the next race`);
+    }
     if (lobbyAfter) {
       await sleep(4000);
       for (const p of live)
@@ -1167,7 +1239,9 @@ if (new Set(matches.map((m) => `${m.term}/${m.hostSeat}`)).size > 1)
   report.failures.push(`the pages ended on different host terms: ${matches.map((m) => `${m.term}/${m.hostSeat}`).join(', ')}`);
 if (closed && closed.seat === 0 && matches.some((m) => m.term < 1 || m.hostSeat === 0)) report.failures.push('the host closed, but the host term did not move');
 const lastCommon = Math.min(...matches.map((m) => m.overTick ?? -1));
-const events = matches.map((m) => JSON.stringify((m.events || []).filter((e) => e.tick <= lastCommon)));
+// a spectator holds the events from its snapshot's tick on: the pages are compared from there
+const eventsFrom = Math.max(-1, ...matches.map((m) => (m.watching && typeof m.watching.from === 'number' ? m.watching.from : -1)));
+const events = matches.map((m) => JSON.stringify((m.events || []).filter((e) => e.tick <= lastCommon && e.tick > eventsFrom)));
 if (new Set(events).size > 1) report.failures.push('the pages hold different timeline events');
 report.events = matches[0]?.events ?? [];
 // the forced desync: the seat of the page that flipped a byte, its record of the flip and of every re-sync
@@ -1211,6 +1285,23 @@ for (let a = 0; a < matches.length; a++)
       if (o !== h) mismatches.push(`tick ${t}: page${a} ${h} page${b} ${o}`);
     }
 if (mismatches.length) report.failures.push(`hash mismatches: ${mismatches.slice(0, 10).join('; ')}`);
+if (spectatePage > 0 && spectatePage < N) {
+  // the spectator's hash ticks against the racers' (each one the verdict compared above), its snapshot, the host's cost to make it
+  const spec = logs.find((l) => l.page === spectatePage)?.match ?? null;
+  const racers = logs.filter((l) => l.page !== spectatePage && l.match).map((l) => l.match);
+  const ticks = spec ? Object.keys(spec.hashes).filter((t) => racers.some((m) => m.hashes[t] !== undefined)) : [];
+  report.spectate = { ...(report.spectate || {}), hashTicksCompared: ticks.length, firstHashTick: ticks.length ? Math.min(...ticks.map(Number)) : null,
+                      snapshot: spec?.watching?.snapshot ?? null, hostSnapshots: racers.map((m) => m.spectators?.snapshots ?? []).flat(),
+                      hostFeed: racers.map((m) => (m.spectators ? { ...m.spectators, snapshots: undefined } : null)), stream: spec?.watching?.stream ?? null,
+                      carsWatched: spec?.watching?.cars ?? null, overTick: spec?.overTick ?? null,
+                      // the state written from the snapshot, hashed at once, against the racers' hash at its tick
+                      adoptedHash: spec?.watching?.adoptedHash ?? null,
+                      racersHashAtSnapshot: racers.map((m) => m.hashes[String(spec?.watching?.from)] ?? null) };
+  if (!spec) report.failures.push(`page${spectatePage}: no spectator log`);
+  else if (ticks.length < 10) report.failures.push(`page${spectatePage}: only ${ticks.length} spectator hash ticks compared with the racers'`);
+  say(`spectator: ${ticks.length} hash ticks compared from tick ${report.spectate.firstHashTick}; snapshot ${JSON.stringify(report.spectate.snapshot)}; ` +
+      `host side ${JSON.stringify(report.spectate.hostSnapshots)}`);
+}
 if (matches.length > 1 && compared === 0) report.failures.push('no hash tick was reported by two pages');
 const resultKey = (r) => JSON.stringify(r && r.places ? r.places.slice(0, r.count) : null);
 const results = matches.map((m) => resultKey(m.results));
