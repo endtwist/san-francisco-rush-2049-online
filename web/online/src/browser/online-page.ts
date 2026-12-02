@@ -74,6 +74,8 @@ type AppModule = ScreensModuleExports &
 interface CarBodyCounts {
   frames: number; framesMissing: number; missingCars: number; ghosting: number; racing: number; ghostModels: number;
   graceFrames: number; graceShown: number; shownRuns: number; shortRuns: number; farCars: number;
+  /** the ghosting cars' frames and those shown, by the time into the grace period: before 2 s, 2-4 s, 4-8 s, 8 s on */
+  graceBands: { frames: number; shown: number }[];
   renderedBodies: number; renderedBodiesMissing: number; renderFramesMissing: number;
 }
 
@@ -193,6 +195,9 @@ const HEAVY_FRAMES_KEPT = 400;
 /** The u32 counts web_view_counts writes. */
 const VIEW_COUNTS = 8;
 const round2 = (x: number) => Math.round(x * 100) / 100;
+/** The i32 counts web_car_bodies writes (render/ghost_car.h CAR_BODIES_COUNTS: 11, then two per band of GRACE_BANDS). */
+const GRACE_BANDS = 4;
+const CAR_BODIES_COUNTS = 11 + 2 * GRACE_BANDS;
 /** The heartbeat's period, and how long after a display frame's step the protocol waits for the next one before it runs alone. */
 const HEARTBEAT_MS = 50;
 
@@ -757,11 +762,12 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     countCarBodies() {
       const m = this.module!;
       if (!m._web_car_bodies) return;
-      const p = m._web_malloc(11 * 4);
+      const p = m._web_malloc(CAR_BODIES_COUNTS * 4);
       m._web_car_bodies(p);
-      const v = new Int32Array(m.HEAPU8.buffer, p, 11);
+      const v = new Int32Array(m.HEAPU8.buffer, p, CAR_BODIES_COUNTS);
       const now = { frames: v[0], framesMissing: v[1], missingCars: v[2] >>> 0, ghosting: v[3] >>> 0, racing: v[4], ghostModels: v[5],
                     graceFrames: v[6], graceShown: v[7], shownRuns: v[8], shortRuns: v[9], farCars: v[10] >>> 0,
+                    graceBands: Array.from({ length: GRACE_BANDS }, (_, b) => ({ frames: v[11 + 2 * b], shown: v[12 + 2 * b] })),
                     renderedBodies: 0, renderedBodiesMissing: 0, renderFramesMissing: 0 };
       // the renderer's side (web_render_car_bodies): the car body calls with a GLB substitute in the frame drawn, and those it drew
       let renderedBodies = 0, missing = 0;

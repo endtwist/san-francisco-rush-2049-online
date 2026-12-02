@@ -40,7 +40,8 @@ void ghost_car_draw(GfxCmd **gp, s32 view);
  *   GHOSTING_ORIGINAL     as the game's blink leaves it.
  */
 #define GHOSTING_CARS 16      /* the online version's race seats (race/race_seats.h RACE_SEATS) */
-#define CAR_BODIES_COUNTS 11
+#define GRACE_BANDS 4         /* car_bodies_counts: the grace period's time bands, before 2 s, 2-4 s, 4-8 s, 8 s on */
+#define CAR_BODIES_COUNTS (11 + 2 * GRACE_BANDS)
 /*
  * Cars beyond their cull distance (NEW, not original behaviour). A car model's last level has a cull distance (600 for every car, 1200 with
  * the high-quality view's draw distance): past it the game draws no body, while the car's player arrow and its blob shadow, other nodes, stay.
@@ -57,8 +58,9 @@ void car_bodies_model_skipped(const ModelRec *node, s32 view);
 void car_bodies_view_end(GfxCmd **gp, s32 view);
 /* tests: frames checked, frames with a missing body, the last frame's cars with a missing body (bit per car), its ghosting cars (bit per
  * car), its racing cars, the models the translucent walks drew so far; the ghosting cars' frames in view 0, those with the body shown, the
- * runs of shown frames that ended while the car was ghosting, and those shorter than one and a half fields of the car's clock; the last
- * frame's cars drawn beyond their cull distance (bit per car) */
+ * runs of shown frames that ended while the car was ghosting, and those shorter than one and a half fields of the race clock; the last
+ * frame's cars drawn beyond their cull distance (bit per car); then for each of the GRACE_BANDS bands of the time into the grace period, the
+ * ghosting cars' frames in view 0 and those with the body shown */
 void car_bodies_counts(s32 out[CAR_BODIES_COUNTS]);
 
 #endif

@@ -49,8 +49,11 @@ typedef struct GhostCar {
     /* the ghosting cars' bodies in view 0: frames, frames shown, runs of shown frames ended and those one frame long (car_bodies_counts) */
     u32 ghosting_shown;               /* this frame's ghosting cars whose body the scene walk draws (bit per car) */
     u32 in_run;                       /* the cars in a run of shown frames (bit per car) */
-    f32 run_start[GHOSTING_CARS];     /* the car's clock at the first frame of its current run */
+    f32 run_start[GHOSTING_CARS];     /* the race clock at the first frame of the car's current run */
     u32 grace_frames, grace_shown, shown_runs, short_runs;
+    /* the same frames and frames shown by the time into the grace period (GRACE_BANDS: the game's blink sets its flag on 3 steps of 4
+     * before 2 s, 2 of 3 before 4 s, 1 of 2 after; a test weighs the game's own pattern by them) */
+    u32 band_frames[GRACE_BANDS], band_shown[GRACE_BANDS];
     s32 ghosting_style;   /* GHOSTING_* (ghosting_cars_style_set) */
     /* this frame's view: the racing cars' roots (-1: none), the cars drawn beyond their cull distance and those whose root model the walk
      * skipped (bit per car), and the flags of the nodes car_bodies_view_begin changed, put back by car_bodies_view_end */
@@ -202,7 +205,8 @@ static s32 car_ghosting(s32 car)
 
 #define N64_FRAMES_PER_SECOND 24.0f   /* GHOSTING_BLINK: the game's frame rate on the N64 in a race, about 2.5 fields a frame */
 
-#define SHORT_RUN_SECONDS (1.5f / 60.0f)   /* a run of shown frames shorter than this showed the body for one 60 Hz field */
+#define SHORT_RUN_SECONDS (1.5f / 60.0f)   /* a run of shown frames shorter than this (on the race clock: the time it was on screen)
+                                             * showed the body for one 60 Hz field */
 
 void ghosting_cars_style_set(int style) { ghost_car.ghosting_style = style; }
 
@@ -366,6 +370,14 @@ static s32 root_misplaced(s32 car, s32 root)
     return x * x + z * z > MISPLACED_UNITS * MISPLACED_UNITS;
 }
 
+/* the band of ghosting car `car`'s time into its grace period (as blink_shown measures it): before 2 s, 2-4 s, 4-8 s, 8 s on */
+static s32 grace_band(s32 car)
+{
+    f32 elapsed = cars[car].clock - game_car[car].collide_time;
+
+    return elapsed < 2.0f ? 0 : elapsed < 4.0f ? 1 : elapsed < 8.0f ? 2 : 3;
+}
+
 void car_bodies_view_end(GfxCmd **gp, s32 view)
 {
     s32 car, i;
@@ -398,11 +410,15 @@ void car_bodies_view_end(GfxCmd **gp, s32 view)
     }
     for (car = 0; car < GHOSTING_CARS; car++) {
         s32 ghosting = (ghost_car.ghosting >> car) & 1, shown = ghosting && ((ghost_car.ghosting_shown >> car) & 1);
-        f32 now = car < race_car_slots() ? cars[car].clock : 0.0f;
+        f32 now = race_clock;   /* not the car's clock: a drone's moves on only when the AI's round robin steps it */
 
         if (ghosting) {
+            s32 band = grace_band(car);
+
             ghost_car.grace_frames++;
             ghost_car.grace_shown += (u32)shown;
+            ghost_car.band_frames[band]++;
+            ghost_car.band_shown[band] += (u32)shown;
         }
         if (shown && !(ghost_car.in_run & (1u << car))) {
             ghost_car.in_run |= 1u << car;
@@ -422,6 +438,8 @@ void car_bodies_view_end(GfxCmd **gp, s32 view)
 
 void car_bodies_counts(s32 out[CAR_BODIES_COUNTS])
 {
+    s32 i;
+
     out[0] = (s32)ghost_car.frames_checked;
     out[1] = (s32)ghost_car.frames_with_hidden_bodies;
     out[2] = (s32)ghost_car.bodies_hidden;
@@ -433,4 +451,8 @@ void car_bodies_counts(s32 out[CAR_BODIES_COUNTS])
     out[8] = (s32)ghost_car.shown_runs;
     out[9] = (s32)ghost_car.short_runs;
     out[10] = (s32)ghost_car.far;
+    for (i = 0; i < GRACE_BANDS; i++) {
+        out[11 + 2 * i] = (s32)ghost_car.band_frames[i];
+        out[12 + 2 * i] = (s32)ghost_car.band_shown[i];
+    }
 }

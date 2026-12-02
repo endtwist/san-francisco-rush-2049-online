@@ -72,6 +72,39 @@ const sound = args.sound === '1';
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 // --park 0,1: those pages do not drive (no autopilot, no input): their cars stay on the grid, as a player who stops
 const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number);
+
+// The game's blink of a car in its grace period (cars/blink_resurrecting_cars.c, render/car_draw_cb.c), one step per frame of the N64's
+// (24 a second): the blink's flag is set on 3 steps of 4 before 2 s, 2 of 3 before 4 s, then 1 of 2; car_draw_cb toggles the body's hidden
+// bit on each step with the flag set and shows it on a step without. Whether the body shows on step `step` of the grace period:
+const N64_FRAMES_PER_SECOND = 24;
+function gameBlinkShown(step) {
+  let state = -1, count = -1, flag = false, hidden = false;
+  for (let k = 0; k <= step; k++) {
+    if (--state < 0) {
+      count++;
+      flag = count % 2 === 0;
+      const at = k / N64_FRAMES_PER_SECOND;
+      state = !flag ? 0 : at < 2 ? 2 : at < 4 ? 1 : 0;
+    }
+    hidden = flag ? !hidden : false;
+  }
+  return !hidden;
+}
+// web_car_bodies' grace bands (render/ghost_car.h GRACE_BANDS): the times into the grace period they count, and the share of the 60 Hz
+// fields in each that the game's blink shows the body in (field n of the car's clock is on step floor(n * 24 / 60): 2 or 3 fields a step)
+const GRACE_BAND_SECONDS = [[0, 2], [2, 4], [4, 8], [8, 16]];
+const GRACE_BAND_SHARE = GRACE_BAND_SECONDS.map(([from, to]) => {
+  let shown = 0;
+  for (let field = from * 60; field < to * 60; field++) shown += gameBlinkShown(Math.floor((field * 2) / 5)) ? 1 : 0;
+  return shown / ((to - from) * 60);
+});
+const GRACE_SHARE_TOLERANCE = 0.08;   // the shown share within 8 percentage points of the game's pattern's
+/** The share of the grace frames the game's blink shows, weighted by the frames counted in each band; null with no bands. */
+function expectedGraceShare(bands) {
+  if (!Array.isArray(bands) || bands.length !== GRACE_BAND_SHARE.length) return null;
+  const frames = bands.reduce((n, b) => n + b.frames, 0);
+  return frames > 0 ? bands.reduce((n, b, i) => n + b.frames * GRACE_BAND_SHARE[i], 0) / frames : null;
+}
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= '/tmp/online-tools/pw/browsers';
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
 const { chromium } = require('playwright');
@@ -651,13 +684,23 @@ for (const p of pages.filter((x) => !x.closed)) {
   for (const b of bodies || []) {
     if (!(b.frames > 0)) report.failures.push(`page${p.i}: no frame checked the car bodies`);
     else if (b.framesMissing > 0) report.failures.push(`page${p.i}: ${b.framesMissing} of ${b.frames} frames had a racing car with no body drawn (last: cars 0x${b.missingCars.toString(16)})`);
-    // a car in its grace period after a re-placement blinks at the N64's rate (render/ghost_car.h GHOSTING_BLINK): shown in at least 40% of
-    // its frames, each run of shown frames longer than one field of the car's clock (at most a tenth of the runs shorter)
     // every car body with a GLB substitute and a draw in the scene drawn from it (Rush2049-Win/src/hle_render.c count_car_bodies)
     if (!(b.renderedBodies > 0)) report.failures.push(`page${p.i}: the renderer counted no car body`);
     if (b.renderFramesMissing > 0) report.failures.push(`page${p.i}: ${b.renderFramesMissing} frames left ${b.renderedBodiesMissing} car bodies undrawn`);
-    if (b.graceFrames > 0 && b.graceShown < 0.4 * b.graceFrames) report.failures.push(`page${p.i}: ghosting cars shown in ${b.graceShown} of ${b.graceFrames} frames`);
-    if (b.shownRuns > 0 && b.shortRuns > 0.1 * b.shownRuns) report.failures.push(`page${p.i}: ${b.shortRuns} of ${b.shownRuns} runs of a ghosting car's body were one field long`);
+    // a car in its grace period after a re-placement blinks as the game does, at the N64's rate (render/ghost_car.h GHOSTING_BLINK): shown
+    // in a share of its frames within GRACE_SHARE_TOLERANCE of the game's own pattern over the same times into the grace period, each run of
+    // shown frames at least two fields long
+    if (b.graceFrames > 0) {
+      const expected = expectedGraceShare(b.graceBands);
+      const share = b.graceShown / b.graceFrames;
+      (report.graceShares ||= []).push({ page: p.i, frames: b.graceFrames, shown: b.graceShown, share: Number(share.toFixed(3)),
+                                         expected: expected === null ? null : Number(expected.toFixed(3)), bands: b.graceBands });
+      if (expected === null) report.failures.push(`page${p.i}: no grace period bands counted (web_car_bodies)`);
+      else if (Math.abs(share - expected) > GRACE_SHARE_TOLERANCE)
+        report.failures.push(`page${p.i}: ghosting cars shown in ${b.graceShown} of ${b.graceFrames} frames (${(100 * share).toFixed(1)}%), ` +
+                             `the game's blink ${(100 * expected).toFixed(1)}%`);
+    }
+    if (b.shortRuns > 0) report.failures.push(`page${p.i}: ${b.shortRuns} of ${b.shownRuns} runs of a ghosting car's body were shorter than two fields`);
   }
   const probe = await p.page.evaluate(() => window.rushOnline && window.rushOnline.carProbe()).catch(() => null);
   if (probe && probe.length) fs.writeFileSync(path.join(out, `page${p.i}_carprobe.json`), JSON.stringify(probe));
