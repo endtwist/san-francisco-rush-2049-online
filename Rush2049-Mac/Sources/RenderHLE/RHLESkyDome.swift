@@ -53,17 +53,28 @@ struct RHLESkyDome {
     }
 
     /// nil when the frame has no sky. A call whose projection does not reproduce its vertices' positions is left flat.
+    ///
+    /// `vertices` are the ones drawn: the frame's own, or between two built frames (the draw-time interpolation) their blend,
+    /// re-transformed with blended matrices that the frame's calls do not hold, and not all with the same ones. The surface is built
+    /// from the frame's own vertices and projection (always consistent), and every vertex it makes is moved as its sources are moved
+    /// (RHLESkyVertex.shift): a corner by its own shift, a cut point by its edge's ends' shifts at its fraction along the edge. Without
+    /// this the test of the projection failed on every blended frame, which then drew the flat panels: the sky changed shape from one
+    /// displayed frame to the next.
     init?(frame f: RHLEFrame, vertices: Data, axis known: RHLESkyAxis) {
         let recordSize = RHLEFrame.vertexStride
-        guard vertices.count >= f.vertexCount * recordSize else { return nil }
+        guard vertices.count >= f.vertexCount * recordSize, f.vertexData.count >= f.vertexCount * recordSize else { return nil }
         var out = Data()
+        f.vertexData.withUnsafeBytes { (ownRaw: UnsafeRawBufferPointer) in
         vertices.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             func vertex(_ i: Int) -> RHLESkyVertex {
-                let p = raw.baseAddress!.advanced(by: i * recordSize)
+                let p = ownRaw.baseAddress!.advanced(by: i * recordSize)
                 let fl = p.assumingMemoryBound(to: Float.self)
+                let sh = raw.baseAddress!.advanced(by: i * recordSize).assumingMemoryBound(to: Float.self)
                 func byte(_ o: Int) -> Float { Float(p.load(fromByteOffset: o, as: UInt8.self)) }
                 return RHLESkyVertex(pos: SIMD4(fl[0], fl[1], fl[2], fl[3]), st: SIMD2(fl[4], fl[5]), world: SIMD3(fl[6], fl[7], fl[8]),
-                                     rgba: SIMD4(byte(36), byte(37), byte(38), byte(39)))
+                                     rgba: SIMD4(byte(36), byte(37), byte(38), byte(39)),
+                                     shift: SIMD4(sh[0] - fl[0], sh[1] - fl[1], sh[2] - fl[2], sh[3] - fl[3]),
+                                     worldShift: SIMD3(sh[6] - fl[6], sh[7] - fl[7], sh[8] - fl[8]))
             }
             for ci in RHLESkyDome.skyCalls(f) {
                 let c = f.calls[ci]
@@ -109,6 +120,7 @@ struct RHLESkyDome {
                     spans[i] = list
                 }
             }
+        }
         }
         guard !spans.isEmpty else { return nil }
         vertexData = out
@@ -228,7 +240,8 @@ struct RHLESkySurface {
         let dir = RHLESkyDome.lineDirections[k]
         var v = RHLESkyVertex(pos: .zero, st: p.st + (q.st - p.st) * u,
                               world: SIMD3(axis.x + r * dir.x, p.world.y + (q.world.y - p.world.y) * u, axis.y + r * dir.y),
-                              rgba: p.rgba + (q.rgba - p.rgba) * u)
+                              rgba: p.rgba + (q.rgba - p.rgba) * u,
+                              shift: p.shift + (q.shift - p.shift) * u, worldShift: p.worldShift + (q.worldShift - p.worldShift) * u)
         v.pos = project * SIMD4(v.world, 1)
         return v
     }
@@ -309,9 +322,13 @@ struct RHLESkyVertex {
     var st: SIMD2<Float>
     var world: SIMD3<Float>
     var rgba: SIMD4<Float>     // 0...255
+    /// how far the vertex drawn is from this one (clip and world position): zero without draw-time interpolation
+    var shift: SIMD4<Float> = .zero
+    var worldShift: SIMD3<Float> = .zero
 
     func append(to d: inout Data) {
-        let f: [Float] = [pos.x, pos.y, pos.z, pos.w, st.x, st.y, world.x, world.y, world.z]
+        let shown = pos + shift, shownWorld = world + worldShift
+        let f: [Float] = [shown.x, shown.y, shown.z, shown.w, st.x, st.y, shownWorld.x, shownWorld.y, shownWorld.z]
         f.withUnsafeBytes { d.append(contentsOf: $0) }
         d.append(contentsOf: (0..<4).map { UInt8(max(0, min(255, rgba[$0].rounded()))) })
     }

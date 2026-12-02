@@ -9,6 +9,13 @@
  * the centre of the sky's rings, fitted from the frame's vertices at equal heights and kept in the model's space across
  * frames (HleSkyAxis). The rounded vertices are appended after the frame's; the sky draws keep their state and textures.
  *
+ * Drawn between two built frames (hle.c's draw-time interpolation) the vertices shown are the frames' blend, re-transformed with
+ * blended matrices that the frame's calls do not hold, and not all with the same ones (a state new in the newer frame is drawn as
+ * it is). The surface is therefore built from the frame's own vertices and projection (always consistent), and every vertex it
+ * makes is moved as its sources are moved: a corner by its own shift (shown minus own position), a cut point by its edge's two
+ * ends' shifts at its fraction along the edge. Before this the test of the projection failed on every blended frame and those
+ * frames drew the flat panels: the sky changed shape from one displayed frame to the next.
+ *
  * Seams (port of RHLESkySeams.swift): a clamped panel is drawn from a padded copy of its texture, one texel wider on every
  * side, whose border and a cross-fade band of one texel on each side of the panel's edge come from the panel across that
  * edge, sampled at the same point of the sky; both panels show the same mix there, so the sky is continuous across its
@@ -27,7 +34,9 @@ static const float END_TOLERANCE = 1e-4f;      /* a crossing this close (fractio
 static const float CORNER_TOLERANCE = 2e-4f;   /* a corner this close in angle to a cutting line is on it (radians) */
 static const float APEX_RADIUS = 0.1f;         /* a corner nearer the axis than this share of its triangle's farthest: a lid's centre */
 
-typedef struct { float pos[4], st[2], world[3], rgba[4]; } SkyVertex;
+/* pos, st, world, rgba: the frame's own vertex (or a point made from its vertices); shift / world_shift: how far the vertex shown is
+ * from it (clip and world position; zero without draw-time interpolation) */
+typedef struct { float pos[4], st[2], world[3], rgba[4], shift[4], world_shift[3]; } SkyVertex;
 
 typedef struct {
     float axis[2];          /* x, z of the axis in the draw list's world space */
@@ -89,6 +98,8 @@ static int crossing(const SkySurface *s, const SkyVertex *a, const SkyVertex *b,
     float rp = radius_of(s, p), r = rp + (radius_of(s, q) - rp) * u;
     for (int i = 0; i < 2; i++) out->st[i] = p->st[i] + (q->st[i] - p->st[i]) * u;
     for (int i = 0; i < 4; i++) out->rgba[i] = p->rgba[i] + (q->rgba[i] - p->rgba[i]) * u;
+    for (int i = 0; i < 4; i++) out->shift[i] = p->shift[i] + (q->shift[i] - p->shift[i]) * u;
+    for (int i = 0; i < 3; i++) out->world_shift[i] = p->world_shift[i] + (q->world_shift[i] - p->world_shift[i]) * u;
     out->world[0] = s->axis[0] + r * line_cos[k];
     out->world[1] = p->world[1] + (q->world[1] - p->world[1]) * u;
     out->world[2] = s->axis[1] + r * line_sin[k];
@@ -295,13 +306,17 @@ static int is_sky_call(const HleFrame *f, int ci)
     return len >= 6 && strcmp(f->objects[o].name + len - 6, "SKYSKY") == 0;
 }
 
-static void read_vertex(const uint8_t *verts, int i, SkyVertex *v)
+/* the frame's vertex i (own: the frame's vertices) and its shift to the one shown (shown: the vertices drawn, own or blended) */
+static void read_vertex(const uint8_t *own, const uint8_t *shown, int i, SkyVertex *v)
 {
-    const uint8_t *p = verts + (size_t)i * HLE_VERTEX_STRIDE;
-    float fl[9];
+    const uint8_t *p = own + (size_t)i * HLE_VERTEX_STRIDE, *q = shown + (size_t)i * HLE_VERTEX_STRIDE;
+    float fl[9], sh[9];
     memcpy(fl, p, sizeof fl);
+    memcpy(sh, q, sizeof sh);
     memcpy(v->pos, fl, sizeof v->pos); memcpy(v->st, fl + 4, sizeof v->st); memcpy(v->world, fl + 6, sizeof v->world);
     for (int k = 0; k < 4; k++) v->rgba[k] = p[36 + k];
+    for (int k = 0; k < 4; k++) v->shift[k] = sh[k] - fl[k];
+    for (int k = 0; k < 3; k++) v->world_shift[k] = sh[6 + k] - fl[6 + k];
 }
 
 static void set_triangle(HleSkyTriangle *t, const SkySurface *s, const SkyVertex c[3], int call, int texture)
@@ -335,6 +350,7 @@ static int angle_range(const HleSkyTriangle *t, float range[2])
 
 int hle_sky_build(HleSkyDome *dome, HleSkyAxis *known, const HleFrame *f, const uint8_t *verts)
 {
+    const uint8_t *own = f->verts;   /* the surface is built from these; `verts` are the ones shown */
     make_lines();
     dome->nbytes = 0; dome->nspans = 0; dome->ntris = 0; dome->npanels = 0;
     if (dome->capranges < f->ndraws) {
@@ -370,7 +386,7 @@ int hle_sky_build(HleSkyDome *dome, HleSkyAxis *known, const HleFrame *f, const 
             for (uint32_t v = d->first; v < d->first + d->n && ok; v++) {
                 SkyVertex x;
                 float pos[4];
-                read_vertex(verts, (int)v, &x);
+                read_vertex(own, verts, (int)v, &x);
                 project(s.project, x.world, pos);
                 float e = 0;
                 for (int k = 0; k < 4; k++) e += (pos[k] - x.pos[k]) * (pos[k] - x.pos[k]);
@@ -387,7 +403,7 @@ int hle_sky_build(HleSkyDome *dome, HleSkyAxis *known, const HleFrame *f, const 
             if (d->call != ci || d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
             for (uint32_t v = d->first; v < d->first + d->n; v++) {
                 SkyVertex x;
-                read_vertex(verts, (int)v, &x);
+                read_vertex(own, verts, (int)v, &x);
                 memcpy(pts + 3 * np++, x.world, sizeof x.world);
             }
         }
@@ -407,7 +423,7 @@ int hle_sky_build(HleSkyDome *dome, HleSkyAxis *known, const HleFrame *f, const 
                 int lead = 0;
                 while (done[lead]) lead++;
                 SkyVertex lc[3];
-                for (int k = 0; k < 3; k++) read_vertex(verts, (int)d->first + 3 * lead + k, &lc[k]);
+                for (int k = 0; k < 3; k++) read_vertex(own, verts, (int)d->first + 3 * lead + k, &lc[k]);
                 HleSkyTriangle lt;
                 set_triangle(&lt, &s, lc, ci, texture);
                 float lr[2], r[2];
@@ -416,7 +432,7 @@ int hle_sky_build(HleSkyDome *dome, HleSkyAxis *known, const HleFrame *f, const 
                 for (int t = lead; t < ntri; t++) {
                     if (done[t]) continue;
                     SkyVertex c3[3];
-                    for (int k = 0; k < 3; k++) read_vertex(verts, (int)d->first + 3 * t + k, &c3[k]);
+                    for (int k = 0; k < 3; k++) read_vertex(own, verts, (int)d->first + 3 * t + k, &c3[k]);
                     HleSkyTriangle tt;
                     set_triangle(&tt, &s, c3, ci, texture);
                     int hasRange = angle_range(&tt, r);
@@ -455,7 +471,8 @@ int hle_sky_build(HleSkyDome *dome, HleSkyAxis *known, const HleFrame *f, const 
         for (int i = 0; i < out.n; i++) {
             uint8_t *p = dome->bytes + (size_t)i * HLE_VERTEX_STRIDE;
             const SkyVertex *v = &out.v[i];
-            float fl[9] = { v->pos[0], v->pos[1], v->pos[2], v->pos[3], v->st[0], v->st[1], v->world[0], v->world[1], v->world[2] };
+            float fl[9] = { v->pos[0] + v->shift[0], v->pos[1] + v->shift[1], v->pos[2] + v->shift[2], v->pos[3] + v->shift[3],
+                            v->st[0], v->st[1], v->world[0] + v->world_shift[0], v->world[1] + v->world_shift[1], v->world[2] + v->world_shift[2] };
             memcpy(p, fl, sizeof fl);
             for (int k = 0; k < 4; k++) { float c = roundf(v->rgba[k]); p[36 + k] = (uint8_t)(c < 0 ? 0 : c > 255 ? 255 : c); }
         }
