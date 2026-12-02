@@ -127,11 +127,37 @@ const SC = { ONLINE: 0, CREATE: 1, BROWSE: 2, LOBBY: 3, RESULTS: 4 };
 const ONLINE_ROW = { BROWSE: 0, CREATE: 1, CODE: 2, QUICK: 3, NAME: 4 };
 const CREATE_ROW = { TRACK: 4, LAPS: 5, CREATE: 12 };
 
+// each page's CPU profile for --profile-s seconds (default 8): the functions with the most self time, and the whole profile in
+// <out>/page<i><label>.cpuprofile (Chromium's DevTools format)
+async function profilePages(label) {
+  await Promise.all(pages.map(async (p) => {
+    const cdp = p.cdp;
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+    await cdp.send('Profiler.start');
+    await sleep(1000 * Number(args['profile-s'] || 8));
+    const { profile } = await cdp.send('Profiler.stop');
+    fs.writeFileSync(path.join(out, `page${p.i}${label}.cpuprofile`), JSON.stringify(profile));
+    const self = new Map();
+    const dt = profile.timeDeltas || [];
+    const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+    profile.samples.forEach((id, k) => {
+      const n = byId.get(id);
+      const name = `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').pop()}:${n.callFrame.lineNumber}`;
+      self.set(name, (self.get(name) || 0) + (dt[k] || 0) / 1000);
+    });
+    const top = [...self].sort((a, b) => b[1] - a[1]).slice(0, 15);
+    say(`page${p.i}${label} profile:\n` + top.map(([n, ms]) => `   ${ms.toFixed(0)} ms  ${n}`).join('\n'));
+  }));
+}
+
 const browser = await chromium.launch({
   headless: true,
   // --gl metal: the GPU (ANGLE on Metal) instead of SwiftShader
   args: ['--autoplay-policy=no-user-gesture-required', ...(args.gl === 'metal' ? ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']), '--enable-precise-memory-info',
-         '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
+         '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+         // --chrome-flags 'A B': more Chromium switches (an experiment's, e.g. --js-flags=--no-wasm-dynamic-tiering)
+         ...String(args['chrome-flags'] || '').split(' ').filter(Boolean)],
 });
 
 const pack = args.pack ? packFiles(args.pack) : null;
@@ -154,8 +180,11 @@ for (let i = 0; i < N; i++) {
   });
   page.on('pageerror', (e) => { log.push('PAGEERROR ' + e.message); console.log(`page${i} error: ${e.message}`); });
   page.on('crash', () => { log.push('CRASH'); console.log(`page${i}: the page crashed`); });
+  // the page's one DevTools session: the throttle, the heap probe and the profiler all use it. A session's detach resets the renderer's
+  // CPU throttling (Blink's emulation agent sets the rate back to 1 when its session goes): a probe that opened and detached a session
+  // of its own mid-race once left a "4x" page at full speed from 20 s on
+  const cdp = await ctx.newCDPSession(page);
   if (throttles.has(i)) {
-    const cdp = await ctx.newCDPSession(page);
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttles.get(i) });
     say(`page${i}: CPU throttled ${throttles.get(i)}x`);
   }
@@ -176,7 +205,7 @@ for (let i = 0; i < N; i++) {
   });
   await page.goto(webUrl + '?' + q.toString());
   if (inviteHow === 'page') await checkInviteTaken(page, lobbyUrl, inviteCode);
-  pages.push({ i, page, log, ctx });
+  pages.push({ i, page, log, ctx, cdp });
 }
 
 async function state(p) {
@@ -401,9 +430,7 @@ async function changeCar(p, want) {
 /** Mid-race memory of every live page: the renderer processes' resident sizes, and each page's JS heap (CDP) and Wasm memories. */
 async function memoryProbe(live) {
   const perPage = await Promise.all(live.map(async (p) => {
-    const cdp = await p.ctx.newCDPSession(p.page);
-    const heap = await cdp.send('Runtime.getHeapUsage').catch(() => null);
-    await cdp.detach().catch(() => {});
+    const heap = await p.cdp.send('Runtime.getHeapUsage').catch(() => null);
     const m = await p.page.evaluate(() => window.rushOnline.memory()).catch(() => null);
     const st = (await state(p).catch(() => null))?.last?.stats ?? {};
     const MB = (x) => (x === undefined || x === null ? null : Math.round(x / 1048576));
@@ -483,6 +510,8 @@ try {
 
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', 120000)));
   say('every page is racing');
+  // --profile-start 1: the CPU profiles of the race's first seconds (page<i>_start.cpuprofile), alongside the start timeline
+  const startProfile = args['profile-start'] ? profilePages('_start') : null;
   // the race start's timeline: every 500 ms for 40 s, each page's simulated and canonical tick, frames drawn and step / draw time
   // (report.startTimeline; the longest wait for a new canonical tick in it is printed)
   const startTimeline = [];
@@ -583,29 +612,9 @@ try {
   }
   report.midRaceMemory = await memoryProbe(live);
   say(`mid-race memory: ${JSON.stringify(report.midRaceMemory)}`);
-  // --profile 1: each page's CPU profile for --profile-s seconds (default 8): the functions with the most self time, and the whole
-  // profile in <out>/page<i>.cpuprofile (Chromium's DevTools format; web/test/profile_parts.mjs sums it by part)
-  if (args.profile) {
-    await Promise.all(pages.map(async (p) => {
-      const cdp = await p.ctx.newCDPSession(p.page);
-      await cdp.send('Profiler.enable');
-      await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
-      await cdp.send('Profiler.start');
-      await sleep(1000 * Number(args['profile-s'] || 8));
-      const { profile } = await cdp.send('Profiler.stop');
-      fs.writeFileSync(path.join(out, `page${p.i}.cpuprofile`), JSON.stringify(profile));
-      const self = new Map();
-      const dt = profile.timeDeltas || [];
-      const byId = new Map(profile.nodes.map((n) => [n.id, n]));
-      profile.samples.forEach((id, k) => {
-        const n = byId.get(id);
-        const name = `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').pop()}:${n.callFrame.lineNumber}`;
-        self.set(name, (self.get(name) || 0) + (dt[k] || 0) / 1000);
-      });
-      const top = [...self].sort((a, b) => b[1] - a[1]).slice(0, 15);
-      say(`page${p.i} profile:\n` + top.map(([n, ms]) => `   ${ms.toFixed(0)} ms  ${n}`).join('\n'));
-    }));
-  }
+  // --profile 1: each page's CPU profile for --profile-s seconds (default 8) mid-race (profilePages)
+  await startProfile;
+  if (args.profile) await profilePages('');
   // the end, then ONLINE RESULTS (a progress line every 30 s)
   const progress = setInterval(async () => {
     const lines = [];
