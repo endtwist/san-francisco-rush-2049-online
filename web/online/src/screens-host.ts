@@ -336,7 +336,31 @@ export class LobbyScreensHost {
 
   // ------------------------------------------------------------------ actions
 
+  /**
+   * The room lobby's actions: none of them runs while a started race counts down (the screens turn those rows off; this keeps
+   * anything else the page posts from changing the room before the race takes the screen).
+   */
+  static readonly LOBBY_ACTIONS: ReadonlySet<OnlineActionKind> = new Set([
+    OnlineActionKind.READY,
+    OnlineActionKind.LEAVE,
+    OnlineActionKind.CHANGE_CAR,
+    OnlineActionKind.KICK,
+    OnlineActionKind.HAND_HOST,
+    OnlineActionKind.SETTINGS,
+    OnlineActionKind.START,
+    OnlineActionKind.REMATCH,
+  ]);
+
+  /** A match request is in hand and its start is still ahead (on the lobby server's clock). */
+  matchCountingDown(): boolean {
+    return this.matchRequest !== null && this.serverNow() < this.matchRequest.startAt;
+  }
+
   async perform(a: OnlineAction): Promise<void> {
+    if (LobbyScreensHost.LOBBY_ACTIONS.has(a.kind as OnlineActionKind) && this.matchCountingDown()) {
+      console.log(`[online] lobby action ${a.kind} ignored: the race is counting down`);
+      return;
+    }
     try {
       this.state.status = '';
       if (a.kind !== OnlineActionKind.SET_NAME && this.state.connection !== OnlineConnection.CONNECTED) {

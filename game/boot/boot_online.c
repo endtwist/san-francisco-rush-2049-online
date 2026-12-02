@@ -331,6 +331,9 @@ static const char *track_name(int mode, int t, char *buf, size_t n)
 static int mode_has_ai(int mode) { return mode == ONLINE_MODE_RACE || mode == ONLINE_MODE_CIRCUIT; }
 static const OnlineRoomState *room(void) { return &g_state.room; }
 static int you_host(void) { return g_state.room.in_room && g_state.room.you_are_host; }
+/* NEW: the host started the race and its countdown runs: the room lobby's rows and keys are off until the race takes the screen (the
+ * lobby has no way to call a started race off, so nothing on the screen can) */
+static int match_counting_down(void);
 static const OnlineSeat *your_seat(void)
 {
     int s = g_state.room.your_seat;
@@ -448,7 +451,9 @@ static void car_select_watch(void)
 {
     u32 next = (u32)gstate_next;
     if (gstate != 0x100u || next == 0x100u) return;
-    if (next == 0x40000u) {                    /* confirmed */
+    if (next == 0x40000u && match_counting_down())   /* confirmed after the host started the race: the room's cars are set */
+        fprintf(stderr, "[online] car select: confirmed during the race countdown, not sent (field %u)\n", boot_os_field());
+    else if (next == 0x40000u) {               /* confirmed */
         s32 car = ARRAY_AT(car_choice, 0);
         s32 colour = car_colour.current[array_index(car, 13, __LINE__)];
         post_kind(ONLINE_ACT_CHANGE_CAR, car, colour);
@@ -635,6 +640,8 @@ static u32 edge_alpha(f32 y)
 #define HROW_SPACING 40.0f
 /* ... a little wider than the MAIN MENU's, so their longest label (START RACE) centred on the pill clears the cursor */
 #define HROW_PILL_SCALE 1.08f
+#define ROOM_CODE_Y     208                /* the room lobby's ROOM CODE line (screen y, under the rows) */
+#define ROW_OFF_ALPHA   0x60u              /* a row that is off (the lobby's during the race countdown): its pill and text this faded */
 #define HROW_PILL_HALF  (PILL_S1_HALF * HROW_PILL_SCALE)
 /* the x (depth 300) of the centre of a single pill's text: the pill's own centre (each screen's pills are wide enough that its longest
  * label still clears the cursor, PILL_TEXT_LEFT in from the pill's left end) */
@@ -660,17 +667,19 @@ static void update_pills(void)
         obj_orient2(R_CURSOR, HALF_PI, a, 0.4f, 1);
     }
     if (g_hrow) {                                              /* lobby / results: compact rows under the table */
+        int off = g_sc == SC_LOBBY && match_counting_down();   /* dimmed, none lit, no cursor */
         for (int i = 0; i < g_nrows; i++) {
-            ease_flip(R_ROW + i, i == sel && !g_pick);
-            g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - HROW_SPACING * (f32)i; g_rowa[i] = 255;
-            row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, HROW_PILL_SCALE, REC(R_ROW + i)->angle, 255);
+            if (off) REC(R_ROW + i)->angle = 0.0f;           /* unlit at once: no pill edge-on mid-flip while the rows are off */
+            else ease_flip(R_ROW + i, i == sel && !g_pick);
+            g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - HROW_SPACING * (f32)i; g_rowa[i] = off ? ROW_OFF_ALPHA : 255;
+            row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, HROW_PILL_SCALE, REC(R_ROW + i)->angle, g_rowa[i]);
         }
         OnlineRec *r = REC(R_CURSOR);
         f32 ty = g_rowy[sel] * 0.75f, cy = r->xf.pos_y;
         f32 ny = g_snap ? ty : follow(&g_spd[1], cy, ty, 180.0f, 540.0f, 0);
         /* inside the left end of the pill (depth 300), at the cursor's depth 225 (x and y scaled 225 / 300) */
         obj_pos(R_CURSOR, (g_rowx[sel] - HROW_PILL_HALF + PILL_CURSOR_INSET) * 0.75f, ny, 225.0f);
-        obj_show(R_CURSOR, !g_pick);
+        obj_show(R_CURSOR, !g_pick && !off);
         return;
     }
     if (g_sc == SC_BROWSE) { obj_show(R_CURSOR, 0); return; }
@@ -897,6 +906,7 @@ static void input(void)
         if (g_bsel >= g_btop + 8) g_btop = g_bsel - 7;
         return;
     }
+    if (g_sc == SC_LOBBY && match_counting_down()) { g_pick = 0; return; }    /* the rows are off: no key does anything */
     if (g_sc == SC_LOBBY && g_pick) { pick_input(b, rp); return; }
     if (g_sc == SC_LOBBY && you_host()) {      /* the host's controls */
         if (b & B_R) { snd_ok(b); create_open(1); return; }                          /* ROOM SETTINGS */
@@ -985,6 +995,12 @@ static void follow_host(void)
         g_results_seen = g_state.results.race_no;
         if (g_sc == SC_LOBBY) { g_sel[SC_RESULTS] = 0; go(SC_RESULTS); }
     }
+}
+
+static int match_counting_down(void)
+{
+    if (!g_state.match.valid) return 0;
+    return !g_match_started || strcmp(g_state.match.match_id, g_match_seen) != 0;   /* a new match before follow_host saw it */
 }
 
 void online_screens_create_settings(OnlineSettings *out) { *out = g_cs; }
