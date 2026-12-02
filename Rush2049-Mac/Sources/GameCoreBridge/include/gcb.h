@@ -121,6 +121,14 @@ void *gcb_hle_snapshot(void);              /* the pages the frame reads, recorde
  * gcb_hle_take_built hands over the newest built frame: its draws (0: no frame newer than the last one taken), the packed blob (free
  * with gcb_hle_free) and its interpolation copy (gcb_hle_blend_free). */
 void gcb_hle_set_build_on_record(int on);
+/* An online match's draw-time interpolation clock: the match tick whose fields run now (gcb_match_advance sets it; -1 outside a match), and
+ * the tick that was running when the frame gcb_hle_take_built took last was built (-1: none, or built outside a match). */
+void gcb_hle_set_record_tick(long tick);
+long gcb_hle_built_tick(void);
+/* the cars' positions at a match tick that recorded a frame (gcb_match_advance notes them): x, y, z (ft) and kind (2 human, 1 AI) per car;
+ * the number of cars, 0 when that tick is not among the last few noted */
+void gcb_hle_note_frame_cars(long tick);
+int  gcb_hle_frame_cars(long tick, float out[16][4]);
 int   gcb_hle_take_built(uint8_t **out, size_t *len, void **blend, uint32_t *task);
 void  gcb_hle_snapshot_free(void *snap);
 /* The views a frame was drawn with, recorded with it at the RSP start: each view's eye in game units (a frame's world positions are

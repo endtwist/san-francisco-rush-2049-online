@@ -800,8 +800,42 @@ static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, s
 
 /* build at the RSP start (gcb_hle_set_build_on_record): the newest built frame, until gcb_hle_take_built takes it (view state) */
 static int g_build_on_record;
-static struct { uint8_t *blob; size_t len; void *blend; uint32_t task; int draws; GcbFrameViews views; } g_built;
+static struct { uint8_t *blob; size_t len; void *blend; uint32_t task; int draws; GcbFrameViews views; long tick; } g_built;
+/* the match tick whose fields run now (gcb_hle_set_record_tick), and the tick of the frame gcb_hle_take_built took last (view state) */
+static struct { long recording, taken; } g_built_ticks = { -1, -1 };
+/* every car's position at the last FRAME_CARS_KEPT match ticks that recorded a frame (gcb_hle_note_frame_cars): what the frames on screen
+ * show of the cars, for the net stats' jitter and correction measures (view state) */
+#define FRAME_CARS_KEPT 8
+static struct { long tick[FRAME_CARS_KEPT]; int ncars[FRAME_CARS_KEPT]; float pos[FRAME_CARS_KEPT][16][4]; int next; } g_frame_cars;
 void gcb_hle_set_build_on_record(int on) { g_build_on_record = on != 0; }
+void gcb_hle_set_record_tick(long tick) { g_built_ticks.recording = tick; }
+long gcb_hle_built_tick(void) { return g_built_ticks.taken; }
+void gcb_hle_note_frame_cars(long tick)
+{
+    int k = g_frame_cars.next;
+    g_frame_cars.next = (k + 1) % FRAME_CARS_KEPT;
+    int n = gcb_num_cars();
+    if (n > 16) n = 16;
+    g_frame_cars.tick[k] = tick;
+    g_frame_cars.ncars[k] = n;
+    view_pass_enter();   /* a host query: read as a view pass reads (gcb_autopilot_stick_car) */
+    for (int i = 0; i < n; i++) {
+        GcbCar c;
+        gcb_car(i, &c);
+        memcpy(g_frame_cars.pos[k][i], c.pos, sizeof c.pos);
+        g_frame_cars.pos[k][i][3] = (float)c.kind;
+    }
+    view_pass_leave();
+}
+int gcb_hle_frame_cars(long tick, float out[16][4])
+{
+    for (int k = 0; k < FRAME_CARS_KEPT; k++)
+        if (g_frame_cars.tick[k] == tick && g_frame_cars.ncars[k] > 0) {
+            memcpy(out, g_frame_cars.pos[k], (size_t)g_frame_cars.ncars[k] * sizeof out[0]);
+            return g_frame_cars.ncars[k];
+        }
+    return 0;
+}
 int gcb_hle_take_built(uint8_t **out, size_t *len, void **blend, uint32_t *task)
 {
     return gcb_hle_take_built_views(out, len, blend, task, NULL);
@@ -814,6 +848,7 @@ int gcb_hle_take_built_views(uint8_t **out, size_t *len, void **blend, uint32_t 
         *out = g_built.blob; *len = g_built.len; *blend = g_built.blend;
         if (task) *task = g_built.task;
         if (views) *views = g_built.views;
+        g_built_ticks.taken = g_built.tick;
     }
     memset(&g_built, 0, sizeof g_built);
     pthread_mutex_unlock(&g_bm);
@@ -838,6 +873,7 @@ static void hle_boot_build(uint32_t task)
     if (!blob) return;
     if (g_built.blob) { free(g_built.blob); if (g_built.blend) rdl_blend_free((RdlBlendFrame *)g_built.blend); }
     g_built.blob = blob; g_built.len = len; g_built.blend = blend; g_built.task = task; g_built.draws = draws; g_built.views = views;
+    g_built.tick = g_built_ticks.recording;
 }
 
 static void hle_boot_record(uint32_t task)
@@ -1249,6 +1285,8 @@ int gcb_view_regions(GcbRegion *out, int max)
     RegionList l = { out, max, 0 };
     region_add(&l, &g_boot_snap, sizeof g_boot_snap);
     region_add(&l, &g_built, sizeof g_built);
+    region_add(&l, &g_built_ticks, sizeof g_built_ticks);
+    region_add(&l, &g_frame_cars, sizeof g_frame_cars);
     region_add(&l, &g_tex_cache, sizeof g_tex_cache);
     region_add(&l, &g_build_on_record, sizeof g_build_on_record);
     region_add(&l, &g_boot_task, sizeof g_boot_task);

@@ -73,6 +73,7 @@ struct HleView {
     uint32_t latchedTask;
     uint64_t latchedHash;
     int latchedSource;
+    long latchedTick;               /* the match tick the latched built frame was built in (gcb_hle_built_tick; 0: none) */
     GcbFrameViews latchedViews;     /* the latched built frame's views (buildOnRecord) */
     /* the web build: the bridge builds each frame at its RSP start (gcb_hle_set_build_on_record); the latch takes the built frame */
     int buildOnRecord;
@@ -428,7 +429,11 @@ static void latch_built(HleView *h)
     h->latchedLen = len;
     h->latchedBlend = bh;
     h->latchedTask = task;
-    h->latchedSource = 3;
+    /* a frame built in an online match carries its tick: it is a frame with a clock (source 1, as the Mac app's live builds), so the
+     * draw interpolates between the last two (factor_at) when the page passes its present tick to hle_draw */
+    long tick = gcb_hle_built_tick();
+    h->latchedSource = tick >= 0 ? 1 : 3;
+    h->latchedTick = tick >= 0 ? tick : 0;
     h->latchedViews = views;
     h->hasLatched = 1;
 }
@@ -472,7 +477,7 @@ static void build_latched(HleView *h)
         h->latchedBlob = NULL;
         h->latchedBlend = NULL;
         h->buildMs = 0;
-        install(h, f, bh, 0, h->latchedSource, 0);
+        install(h, f, bh, h->latchedTick, h->latchedSource, 0);
         return;
     }
     void *snap = h->latchedSnap;
@@ -636,6 +641,13 @@ int hle_write_shown_frame(const HleView *h, const char *path)
 }
 int  hle_interp(const HleView *h) { return h ? h->interpEnabled : 0; }
 double hle_last_factor(const HleView *h) { return h ? h->lastFactor : 1; }
+void hle_frame_clock(const HleView *h, double out[4])
+{
+    out[0] = h && h->hasCur ? (double)h->curB.tick : -1;
+    out[1] = h && h->hasPrev ? (double)h->prevB.tick : -1;
+    out[2] = h ? h->lastFactor : 1;
+    out[3] = h ? (double)h->builds : 0;
+}
 
 const char *hle_label(HleView *h)
 {

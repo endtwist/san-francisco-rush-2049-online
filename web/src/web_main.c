@@ -248,6 +248,13 @@ EMSCRIPTEN_KEEPALIVE unsigned web_match_frame(int want_hash)
     return hash;
 }
 
+/* the match's draw clock (web/online OnlineMatchRun.presentTick): the present time in match ticks, fractional; negative: none. The
+ * frames then interpolate between the last two built (view only: hle.c factor_at), at an even pace whatever the display's rate. */
+EMSCRIPTEN_KEEPALIVE void web_match_set_present_tick(double tick) { game_set_present_tick(tick >= 0, tick); }
+
+/* the frames on screen as f64 at out: the newer built frame's tick, the older's, the last draw's blend factor, the frames built */
+EMSCRIPTEN_KEEPALIVE void web_view_frame_clock(unsigned out) { game_view_frame_clock((double *)(uintptr_t)out); }
+
 /* the page's High quality option (web/shell): 1 / 0, or -1 = the default (on with a texture pack). Kept in a host static, never in
  * the environment (which a match hashes), so peers may choose differently. */
 EMSCRIPTEN_KEEPALIVE void web_set_high_quality(int on) { game_set_high_quality(on); }

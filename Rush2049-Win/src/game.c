@@ -259,6 +259,8 @@ static struct {
     int fixedStep;
     double tickAccum, lastTick;
     int interpOn;
+    int hasPresentTick;       /* an online match's draw clock (game_set_present_tick): the frames interpolate on it */
+    double presentTick;
     int frameNo;
     HleView *hle;
     int hleTried;
@@ -570,8 +572,8 @@ void game_render(int W, int H, float dt)
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     /* high quality: drawn into a multisampled target, resolved into this framebuffer before the overlay */
     int multisampled = h ? hle_target_begin_view(h, W, H) : 0;
-    /* the boot path has no draw-time interpolation clock (the Mac Renderer's presentTick stays nil) */
-    if (h) hle_draw(h, W, H, 0, 0);
+    /* the boot path has no draw-time interpolation clock (the Mac Renderer's presentTick stays nil); an online match's page passes one */
+    if (h) hle_draw(h, W, H, G.hasPresentTick, G.presentTick);
     if (multisampled) hle_target_end_view(h, W, H);
     if (active) {
         snprintf(ui.hleLabel, sizeof ui.hleLabel, "%s", h ? hle_label(h) : "HLE: renderer unavailable");
@@ -590,6 +592,21 @@ int game_wants_quit(void) { return G.quit; }
 
 void game_car_bodies(int out[2]) { hle_car_bodies(G.hle, out); }
 int game_write_frame(const char *path) { return hle_write_shown_frame(G.hle, path); }
+
+void game_set_present_tick(int has, double tick)
+{
+    if ((has != 0) != G.interpOn) {   /* a draw clock turns the draw-time interpolation on (the match view starts with it off) */
+        G.interpOn = has != 0;
+        if (G.hle) hle_set_interp(G.hle, G.interpOn);
+    }
+    G.hasPresentTick = has != 0;
+    G.presentTick = tick;
+}
+
+void game_view_frame_clock(double out[4])
+{
+    hle_frame_clock(G.hle, out);
+}
 
 void game_set_high_quality(int on)
 {

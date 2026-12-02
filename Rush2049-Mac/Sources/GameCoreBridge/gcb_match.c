@@ -228,8 +228,13 @@ int gcb_match_advance(const GcbTickInputs *ti)
     }
     int resim = ti->tick <= g_host.highest;
     gcb_set_resimulating(resim);
+    gcb_hle_set_record_tick(ti->tick);   /* the frame this tick builds, if any, carries its tick (draw-time interpolation) */
+    GcbViewCounts before, after;
+    gcb_view_counts(&before);
     gcb_boot_tick();
     gcb_set_resimulating(0);
+    gcb_view_counts(&after);
+    if (after.frames_recorded != before.frames_recorded) gcb_hle_note_frame_cars(ti->tick);
     kernel_seq_compact();   /* the threads' order without the count of switches (the view side's wake-ups differ between peers) */
     g_simulated = ti->tick;
     if (ti->tick > g_host.highest) g_host.highest = ti->tick;

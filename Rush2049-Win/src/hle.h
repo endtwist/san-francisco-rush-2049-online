@@ -35,6 +35,8 @@ void hle_set_interp(HleView *h, int on);
 int  hle_interp(const HleView *h);
 /* blend factor of the last hle_draw (1 = newest frame, no blend) */
 double hle_last_factor(const HleView *h);
+/* out: the newer built frame's tick, the older's (-1: none), the last draw's blend factor, the frames built */
+void hle_frame_clock(const HleView *h, double out[4]);
 
 /* High quality (RUSH_HQ=1/0 on the desktop; the web page's option, web_set_high_quality; default: on when a texture pack is
  * loaded): 4x MSAA, mip chains with trilinear + 16x anisotropic filtering, alpha-to-coverage cut-outs, and the game's longer
