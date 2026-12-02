@@ -208,14 +208,20 @@
   }
 
   // ---- settings: graphics (shell.js says what it is and applies it), fullscreen, the controls
-  let graphics = null;   // {get(): 'enhanced'|'original', set(value): boolean (true: a restart applies it)}
+  let graphics = null;   // {get(): 'enhanced'|'original', set(value): boolean (true: a restart applies it), reduced(): null|'frames'|'bench'}
   const GRAPHICS_NOTES = {
     enhanced: 'Remastered textures and cars, widescreen, smooth edges.',
     original: 'The 1999 look, in 4:3.',
   };
+  // the page runs with high quality off although Enhanced is set: the frame governor (shell.js) found this device behind
+  const GRAPHICS_REDUCED = {
+    frames: 'Running reduced: high quality is off because the game fell behind on this device. Select Enhanced to keep it on.',
+    bench: 'Running reduced for this race: this device measured slow. Select Enhanced to keep high quality on.',
+  };
   function showGraphics(value, pending) {
     for (const b of document.querySelectorAll('[data-graphics]')) b.setAttribute('aria-checked', String(b.dataset.graphics === value));
-    $('graphics-note').textContent = GRAPHICS_NOTES[value] || '';
+    const reduced = !pending && value === 'enhanced' && graphics && graphics.reduced ? graphics.reduced() : null;
+    $('graphics-note').textContent = reduced ? GRAPHICS_REDUCED[reduced] : GRAPHICS_NOTES[value] || '';
     $('graphics-restart').hidden = !pending;
   }
   for (const b of document.querySelectorAll('[data-graphics]')) {

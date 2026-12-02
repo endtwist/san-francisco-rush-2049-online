@@ -57,6 +57,11 @@
   // ---- graphics: "enhanced" (the built-in pack, high quality) or "original" (no pack, no high quality), kept in this browser.
   // The URL's RUSH_PACK / RUSH_HQ win; developer pages (?dev=1) keep the old controls and their own choice instead.
   const GRAPHICS_KEY = 'rush2049-graphics';
+  /** Enhanced picked in the settings (not just the default): high quality stays on whatever the frame governor measures. */
+  function explicitEnhanced() {
+    if (dev) return false;
+    try { return localStorage.getItem(GRAPHICS_KEY) === 'enhanced'; } catch (e) { return false; }
+  }
   function storedGraphics() {
     try { return localStorage.getItem(GRAPHICS_KEY) === 'original' ? 'original' : 'enhanced'; } catch (e) { return 'enhanced'; }
   }
@@ -69,8 +74,17 @@
     get: storedGraphics,
     set(value) {   // true: the change needs a restart (the pack is installed when an instance starts)
       try { localStorage.setItem(GRAPHICS_KEY, value); } catch (e) { /* no storage */ }
-      return value !== pageGraphics;
+      if (value !== 'enhanced') return value !== pageGraphics;
+      // Enhanced picked: the player's choice wins over the frame governor's, kept or measured
+      const reduced = governor.hqOff;
+      try { localStorage.removeItem(GOVERNOR_KEY); } catch (e) { /* no storage */ }
+      governor.storedLow = false;
+      governor.benchSlow = false;
+      if (governor.level > 0) { governor.level = 0; sizeCanvas(firstCanvas); }
+      return value !== pageGraphics || reduced;
     },
+    /** What the page runs now, when it is not what the setting says: high quality off by the frame governor. */
+    reduced: () => (!dev && storedGraphics() === 'enhanced' && governor.hqOff ? (governor.benchSlow && governor.level < GOVERNOR_HQ_OFF ? 'bench' : 'frames') : null),
   });
 
   // ---- invites. A link opened as the page (?invite=<code> or #invite=<code>): the code goes to the lobby, which sets its
@@ -271,61 +285,106 @@
   // The checkbox and its kept choice are developer controls (?dev=1); otherwise the graphics setting above decides.
   const HQ_KEY = 'rush2049-high-quality';
   // ---- the frame governor: the default look scales to the device. A display frame's work (the game's step and draw in JavaScript and
-  // Wasm) and its interval are measured; when, over a GOVERNOR_WINDOW_MS window after the first GOVERNOR_WARMUP_MS, the frames do not keep
-  // up with the game's 60 Hz (interval p75 over GOVERNOR_INTERVAL_MS, under 40 frames a second, or work p75 over GOVERNOR_WORK_MS of a
-  // 16.7 ms frame; a faster display than 60 Hz asks no more: the game runs at 60), the look steps down: first the drawing at one
-  // pixel per CSS pixel (no 2x density), then high quality off (no MSAA, no SSR / TAA / motion blur / shadows: the original look, at
-  // 640x480). Only the default steps down: a high quality chosen by hand (?RUSH_HQ=1, the dev checkbox) stays; ?RUSH_AUTO_QUALITY=0
-  // turns the governor off. The density changes at once; high quality off applies to the next instance the page makes (the next online
-  // race, the next visit: kept in this browser), never to a game running: a running instance that changed its view detail mid-race left
-  // racing cars' bodies undrawn (online_e2e car body check). window.rushGovernor says what it measured and did.
-  const GOVERNOR_WARMUP_MS = 4000, GOVERNOR_WINDOW_MS = 2500, GOVERNOR_DENSITY_1X = 1, GOVERNOR_HQ_OFF = 2;
-  const GOVERNOR_INTERVAL_MS = 25, GOVERNOR_WORK_MS = 14;
+  // Wasm: its frame cost) is measured; when, over GOVERNOR_SUSTAINED_WINDOWS windows of GOVERNOR_WINDOW_MS in a row (after the first
+  // GOVERNOR_WARMUP_MS), the work p75 is over GOVERNOR_WORK_MS of the game's 16.7 ms frame, the look steps down: first the drawing at
+  // one pixel per CSS pixel (no 2x density), then high quality off (no MSAA, no SSR / TAA / motion blur / shadows: the original look,
+  // at 640x480). Only a sustained frame cost counts, never a one-off: a hidden tab's frames (throttled or none) and a gap over
+  // GOVERNOR_GAP_MS (a load, a stall, a busy machine) restart the measuring with a new warm-up; the frame interval alone (a display or
+  // an energy saver capping frames at 30 Hz) is not a slow device. Only the default steps down: high quality chosen by hand (?RUSH_HQ=1,
+  // the dev checkbox, or Enhanced picked in the settings) stays; ?RUSH_AUTO_QUALITY=0 turns the governor off. The density changes at
+  // once; high quality off applies to the next instance the page makes (the next online race, the next visit), never to a game
+  // running: a running instance that changed its view detail mid-race left racing cars' bodies undrawn (online_e2e car body check).
+  // High quality off is kept in this browser for GOVERNOR_KEEP_MS, then a later visit tries high quality again. A kept record of
+  // another release (GOVERNOR_STORE_VERSION) is dropped: the older rules turned high quality off after one slow stretch, for good.
+  // window.rushGovernor says what it measured and did.
+  const GOVERNOR_WARMUP_MS = 4000, GOVERNOR_WINDOW_MS = 2500, GOVERNOR_SUSTAINED_WINDOWS = 4, GOVERNOR_GAP_MS = 250;
+  const GOVERNOR_DENSITY_1X = 1, GOVERNOR_HQ_OFF = 2;
+  const GOVERNOR_WORK_MS = 14;
   const GOVERNOR_KEY = 'rush2049-auto-quality';
-  const governor = { level: 0, since: 0, intervals: [], work: [], steps: [], hqOff: false };
-  try { governor.hqOff = localStorage.getItem(GOVERNOR_KEY) === 'low' && settings.RUSH_AUTO_QUALITY !== '0'; } catch (e) { /* no storage */ }
-  if (governor.hqOff) governor.level = GOVERNOR_HQ_OFF;
+  const GOVERNOR_STORE_VERSION = 2;
+  const GOVERNOR_KEEP_MS = 24 * 3600 * 1000;
+  // level: what this page measured; storedLow: high quality off kept from an earlier visit; benchSlow: the last CPU bench before an online
+  // match found a slow device (that match only); hqOff: whether the newest instance was made with high quality off by the governor
+  const governor = { level: 0, since: 0, work: [], intervals: [], behindWindows: 0, steps: [], storedLow: false, benchSlow: false, hqOff: false,
+                     dropped: null };
+  function readStoredLow() {
+    let raw = null;
+    try { raw = localStorage.getItem(GOVERNOR_KEY); } catch (e) { return false; }
+    if (raw === null) return false;
+    let rec = null;
+    try { rec = JSON.parse(raw); } catch (e) { /* the older releases' plain 'low' */ }
+    const fresh = rec && rec.v === GOVERNOR_STORE_VERSION && typeof rec.at === 'number' && Date.now() - rec.at >= 0 && Date.now() - rec.at < GOVERNOR_KEEP_MS;
+    if (!fresh) {
+      governor.dropped = raw;
+      try { localStorage.removeItem(GOVERNOR_KEY); } catch (e) { /* no storage */ }
+      console.log(`[quality] the kept "high quality off" (${raw}) is dropped: ${rec && rec.v === GOVERNOR_STORE_VERSION ? 'older than a day' : 'an older release\'s'}; high quality is tried again`);
+      return false;
+    }
+    return true;
+  }
+  function storeLow(why) {
+    try { localStorage.setItem(GOVERNOR_KEY, JSON.stringify({ v: GOVERNOR_STORE_VERSION, at: Date.now(), why })); } catch (e) { /* this page only */ }
+  }
+  governor.storedLow = readStoredLow() && settings.RUSH_AUTO_QUALITY !== '0';
+  if (governor.storedLow) governor.level = GOVERNOR_HQ_OFF;
+  /** The governor turns the default high quality off (kept, measured on this page, or the last match's CPU bench). */
+  function autoLow() {
+    return settings.RUSH_AUTO_QUALITY !== '0' && !explicitEnhanced() && (governor.level >= GOVERNOR_HQ_OFF || governor.benchSlow);
+  }
+  governor.hqOff = autoLow();
+  governor.highQuality = () => highQualityOn();   // what the next instance gets (tests)
   window.rushGovernor = governor;
   function quantile(xs, q) { const a = xs.slice().sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(q * a.length))] : 0; }
+  /** The measuring starts over: a new warm-up, no window, no run of slow windows. */
+  function governorRestart(now) {
+    governor.since = now;
+    governor.work = [];
+    governor.intervals = [];
+    governor.behindWindows = 0;
+  }
+  // a hidden tab gets throttled frames or none: what it measures is not the device's
+  document.addEventListener('visibilitychange', () => governorRestart(0));
   /** One display frame of the instance on screen: its work (ms) and its interval since the previous one (ms). */
   function frameGovernor(workMs, intervalMs) {
     if (settings.RUSH_AUTO_QUALITY === '0' || governor.level >= GOVERNOR_HQ_OFF) return;
     const now = performance.now();
+    if (document.visibilityState !== 'visible' || intervalMs > GOVERNOR_GAP_MS) { governorRestart(now); return; }
     if (!governor.since) governor.since = now;
-    if (now - governor.since < GOVERNOR_WARMUP_MS || !(intervalMs > 0) || intervalMs > 1000) return;
-    governor.intervals.push(intervalMs);
+    if (now - governor.since < GOVERNOR_WARMUP_MS || !(intervalMs > 0)) return;
     governor.work.push(workMs);
+    governor.intervals.push(intervalMs);
     if (now - governor.since < GOVERNOR_WARMUP_MS + GOVERNOR_WINDOW_MS) return;
-    const interval75 = quantile(governor.intervals, 0.75), work75 = quantile(governor.work, 0.75);
-    const behind = interval75 > GOVERNOR_INTERVAL_MS || work75 > GOVERNOR_WORK_MS;
-    governor.intervals = [];
+    const work75 = quantile(governor.work, 0.75), interval75 = quantile(governor.intervals, 0.75);
     governor.work = [];
+    governor.intervals = [];
     governor.since = now - GOVERNOR_WARMUP_MS;   // the next window starts now
-    if (!behind || !highQualityOn() || highQualityChoice() === 1) return;
+    governor.behindWindows = work75 > GOVERNOR_WORK_MS ? governor.behindWindows + 1 : 0;
+    if (governor.behindWindows < GOVERNOR_SUSTAINED_WINDOWS) return;
+    governor.behindWindows = 0;
+    if (!highQualityOn() || highQualityChoice() === 1) return;
     governor.level = (window.devicePixelRatio || 1) > 1 && governor.level < GOVERNOR_DENSITY_1X ? GOVERNOR_DENSITY_1X : GOVERNOR_HQ_OFF;
-    governor.steps.push({ atMs: Math.round(now), level: governor.level, interval75, work75 });
-    console.log(`[quality] frames behind the game's 60 Hz (interval p75 ${interval75.toFixed(1)} ms, work p75 ${work75.toFixed(1)} ms): ` +
-                (governor.level === GOVERNOR_HQ_OFF ? 'high quality off from the next game' : 'drawing at 1x density'));
+    governor.steps.push({ atMs: Math.round(now), level: governor.level, work75, interval75 });
+    const why = `frame work p75 ${work75.toFixed(1)} ms for ${GOVERNOR_SUSTAINED_WINDOWS * GOVERNOR_WINDOW_MS / 1000} s`;
+    console.log(`[quality] ${why}: ` + (governor.level === GOVERNOR_HQ_OFF ? 'high quality off from the next game' : 'drawing at 1x density'));
     if (governor.level === GOVERNOR_HQ_OFF) {
-      try { localStorage.setItem(GOVERNOR_KEY, 'low'); } catch (e) { /* this page only */ }
+      storeLow(why);
       // the sound steps down at once (view only, no state of the game's): the live instances' resampler to the cubic
       for (const m of liveInstances) applyAudioInterp(m);
     } else sizeCanvas(firstCanvas);
   }
   /**
-   * A slow device found before a game's instance is made (the online page's CPU bench before a match): the default look steps straight
-   * to high quality off from the next instance on (a look changed on a made instance leaves car bodies undrawn), and the sound to the
-   * cubic resampler (`module`, if given, at once). A high quality chosen by hand stays; ?RUSH_AUTO_QUALITY=0 leaves everything as it is.
+   * The online page's CPU bench before a match (a slow device: the default look with high quality off for that match's instance, which
+   * is made next, and the cubic resampler; `module`, if given, at once). For that match only, never kept: the next match benches again.
+   * A high quality chosen by hand stays; ?RUSH_AUTO_QUALITY=0 leaves everything as it is.
    */
-  function governorSlowDevice(module, why) {
+  function governorBench(slow, why, module) {
     if (settings.RUSH_AUTO_QUALITY === '0') return;
-    if (governor.level < GOVERNOR_HQ_OFF) {
-      governor.level = GOVERNOR_HQ_OFF;
-      governor.steps.push({ atMs: Math.round(performance.now()), level: governor.level, why });
-      try { localStorage.setItem(GOVERNOR_KEY, 'low'); } catch (e) { /* this page only */ }
-      console.log(`[quality] a slow device (${why}): high quality off from this game on`);
+    if (slow !== governor.benchSlow) {
+      governor.steps.push({ atMs: Math.round(performance.now()), bench: slow, why });
+      console.log(`[quality] CPU bench (${why}): ` + (slow ? 'a slow device, high quality off for this match' : 'fast enough for high quality'));
     }
-    governor.hqOff = true;
+    governor.benchSlow = slow;
+    governor.hqOff = autoLow();
     if (module) applyAudioInterp(module);
   }
   /** The sound's resampler of an instance: the windowed sinc, or the cubic once the governor stepped high quality off (?RUSH_AUDIO_SINC=1
@@ -335,12 +394,13 @@
   }
   /** Whether the sound's resampler is the windowed sinc (else the cubic, once the governor stepped high quality off). */
   function audioSinc() {
-    return !(governor.level >= GOVERNOR_HQ_OFF && settings.RUSH_AUTO_QUALITY !== '0' && settings.RUSH_AUDIO_SINC !== '1');
+    return !(autoLow() && settings.RUSH_AUDIO_SINC !== '1');
   }
   const liveInstances = new Set();
   function highQualityChoice() {
     if (settings.RUSH_HQ === '1' || settings.RUSH_HQ === '0') return Number(settings.RUSH_HQ);
     if (dev) try { const v = localStorage.getItem(HQ_KEY); if (v === '1' || v === '0') return Number(v); } catch (e) { /* no storage */ }
+    if (explicitEnhanced()) return 1;   // Enhanced picked in the settings: the player's choice, which the governor never overrides
     if (governor.hqOff) return 0;   // the frame governor turned the default high quality off on this device
     return -1;
   }
@@ -628,7 +688,7 @@
       const settle = () => {
         if (!module || !mainDone) return;
         liveInstances.add(module);
-        if (governor.level >= GOVERNOR_HQ_OFF) governor.hqOff = true;   // a new instance: the governor's choice applies from its start
+        governor.hqOff = autoLow();   // a new instance: the governor's choice applies from its start
         applyHighQuality(module);
         applyAudioInterp(module);
         applyPlayerNames(module);
@@ -699,7 +759,7 @@
     liveInstances.delete(module);
   }
 
-  window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump, frameGovernor, governorSlowDevice,
+  window.RushApp = { settings, status, sizeCanvas, firstCanvas, createInstance, destroyInstance, pollGamepad, audioAttach, audioPump, frameGovernor, governorBench,
                      audioWorkerFeed, audioSinc, compiledModule: () => compiledWasm,
                      audioContextStart, audioRunning, pakSaver, audio, userStarted };
 

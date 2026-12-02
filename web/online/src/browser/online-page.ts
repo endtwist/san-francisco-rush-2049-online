@@ -48,6 +48,7 @@ import type { SoloApp, SoloModule } from './solo-session.js';
 import { WorkerMatch } from './worker-match.js';
 import { RoomInviteButton, takeRoomLink } from './room-invite.js';
 
+import { SLOW_DEVICE_BENCH_MS, deviceBench } from './device-bench.js';
 export { startRollbackTest } from './rollback-test-page.js';
 export { startLeaderboardPage } from './leaderboard-page.js';
 
@@ -115,8 +116,9 @@ export interface RushApp {
   pakSaver(m: AppModule): () => void;
   /** The frame governor (shell.js): one display frame's work and interval (ms); the default look steps down when frames fall behind. */
   frameGovernor?(workMs: number, intervalMs: number): void;
-  /** A slow device found before the match instance is made: high quality off from it on, the sound cubic. */
-  governorSlowDevice?(m: AppModule | null, why: string): void;
+  /** The CPU bench before a match instance is made (shell.js governorBench): slow, high quality off for that match, the sound cubic;
+   *  never kept (the next match benches again). */
+  governorBench?(slow: boolean, why: string, m?: AppModule | null): void;
   /** The sound fed from a worker's mixer: `ready` gets a port of its own to the AudioWorklet once the sound runs. */
   audioWorkerFeed(ready: (port: MessagePort, rate: number, sinc: boolean) => void): void;
   /** Whether the sound's resampler is the windowed sinc (else the cubic). */
@@ -225,23 +227,6 @@ interface MemoryReport {
 }
 
 const HEAVY_FRAMES_KEPT = 400;
-/** cpuBenchMs over this is a slow device's (MatchInstance.start; ?RUSH_SLOW_DEVICE_BENCH_MS=N moves it). */
-const SLOW_DEVICE_BENCH_MS = 25;   // measured: 12-13 ms on the M3 Max the look was tuned on, 53 ms at a 4x CPU throttle
-/** A fixed piece of integer and float work (the best of three runs, ms): the CPU's speed for the look's choice before a match. */
-function cpuBenchMs(): number {
-  let best = Infinity, sink = 0;
-  for (let run = 0; run < 3; run++) {
-    const t0 = performance.now();
-    let x = 0x2049 + run, f = 1.5;
-    for (let i = 0; i < 2_000_000; i++) {
-      x = Math.imul(x ^ (x >>> 13), 0x5bd1e995) + i;
-      f = f * 0.999999 + (x & 7);
-    }
-    sink += f + x;
-    best = Math.min(best, performance.now() - t0);
-  }
-  return sink === 0.5 ? -1 : best;
-}
 /** The u32 counts web_view_counts writes. */
 const VIEW_COUNTS = 8;
 const round2 = (x: number) => Math.round(x * 100) / 100;
@@ -404,7 +389,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     typeof Worker !== 'undefined';
   const workerContext = () => ({
     app, settings, page, host, client, pad, screensCanvas, hostStatics, carBodyCounts, carProbeEvery, carProbeSamples, shotCars,
-    slowDeviceBenchMs: Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS), cpuBenchMs, fail, backToScreens,
+    slowDeviceBenchMs: Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS), fail, backToScreens,
     requestCapture: (m: AppModule, carState?: () => unknown) => requestCapture(m, carState),
     capturePending: () => pendingCaptures.length > 0,
   });
@@ -640,10 +625,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       const seat = this.log.seat;
       console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat}`);
       // a slow device gets the original look from the instance's start (a look changed on a made instance leaves car bodies undrawn)
-      const benchMs = cpuBenchMs();
-      this.log.cpuBenchMs = benchMs;
-      console.log(`[online] CPU bench ${benchMs.toFixed(1)} ms`);
-      if (benchMs > Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS)) app.governorSlowDevice?.(null, `CPU bench ${benchMs.toFixed(1)} ms`);
+      this.log.cpuBenchMs = await deviceBench(app, Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS));
       const m = await app.createInstance({
         canvas: this.canvas,
         // RUSH_GHOSTING (view only: how a car in its grace period after a re-placement is drawn, render/ghost_car.h) is the one page

@@ -22,6 +22,7 @@ import { ConnectionLostNotice, NOTICE_AFTER_MS } from './connection-lost.js';
 import { RaceMenu, withoutPause, type RaceMenuState } from './race-menu.js';
 import type { LocalPad } from './local-pad.js';
 import type { AppModule, CarBodyCounts, MatchLog, PageState, RushApp } from './online-page.js';
+import { deviceBench } from './device-bench.js';
 import type { FromSim, SimClock, SimRunSettings, SimState, ToSim, VenueTables } from './sim-messages.js';
 
 /** The drawing instance's exports beyond the match instance's (web/src/web_frame_transfer.c, web_main.c). */
@@ -67,7 +68,6 @@ export interface WorkerMatchContext {
   carProbeSamples: unknown[];
   shotCars: Record<string, unknown>;
   slowDeviceBenchMs: number;
-  cpuBenchMs(): number;
   requestCapture(m: AppModule, carState?: () => unknown): void;
   /** A test asked for a capture of the next frame drawn. */
   capturePending(): boolean;
@@ -208,10 +208,7 @@ export class WorkerMatch {
     const request = this.request;
     const seat = this.log.seat;
     console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat} (simulated in a worker)`);
-    const benchMs = this.ctx.cpuBenchMs();
-    this.log.cpuBenchMs = benchMs;
-    console.log(`[online] CPU bench ${benchMs.toFixed(1)} ms`);
-    if (benchMs > this.ctx.slowDeviceBenchMs) app.governorSlowDevice?.(null, `CPU bench ${benchMs.toFixed(1)} ms`);
+    this.log.cpuBenchMs = await deviceBench(app, this.ctx.slowDeviceBenchMs);
     const ghosting: Record<string, string> = settings.RUSH_GHOSTING ? { RUSH_GHOSTING: settings.RUSH_GHOSTING } : {};
     // the worker's instance and the drawing instance load side by side
     this.worker = new Worker('sim-worker.js');
