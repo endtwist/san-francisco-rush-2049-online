@@ -737,6 +737,9 @@ void lobby_client_handle(OnlineLobbyClient *c, const OnlineAction *a)
             room_call(c, "POST", path, body.buf);
         }
         break;
+    case ONLINE_ACT_WATCH:   /* watching a race runs in the web game's online page (web/online spectator), not in this app */
+        snprintf(c->state.status, sizeof c->state.status, "WATCH RACE IS IN THE WEB GAME");
+        break;
     default:
         break;
     }

@@ -244,6 +244,8 @@ ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes
 ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_begin_solo,_web_solo_result,_web_car_pose,_web_ghost_set,_web_ghost_models_drawn,_web_solo_phase"
 # the other players' names over their cars: the page's setting, the tags a view drew (web_match.c)
 ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_name_tags_set,_web_name_tags"
+# a spectator: the memory for another machine's state, that state adopted, the watched car (web_match.c "a spectator")
+ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_reserve,_web_match_state_adopted,_web_set_view_car,_web_view_car_step,_web_spectate_info"
 
 # the online page (web/online/src/browser): TypeScript bundled for the browser with web/online's esbuild -> build/online-page.js
 build_page() {

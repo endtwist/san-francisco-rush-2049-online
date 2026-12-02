@@ -5,6 +5,7 @@
 #include "native/app.h"
 #include "native/platform.h"   /* kernel_seq_compact */
 #include "race/race_seats.h"   /* race_seat_drone_request: the game's own drone AI takes a seat's car */
+#include "race/race_spectate.h"   /* a spectator's watched car */
 #include "race/match_start.h"  /* the direct start */
 #include "native/view_pass.h"  /* every peer's view passes read the heap without changing it */
 
@@ -284,6 +285,18 @@ void gcb_match_forget_shown(void)
      * the race's own ticks are drawn and mixed from tick 0 on, not run again with the view off */
     g_host.highest = -1;
 }
+
+int gcb_match_state_adopted(void)
+{
+    if (!g_host.active) return -1;
+    heap_record_index_drop();   /* caches of the records and address maps of the state this machine had */
+    nl_map_host_index_drop();
+    for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
+    g_host.highest = g_simulated;   /* the ticks after the adopted one are new: drawn and mixed */
+    return 0;
+}
+
+int gcb_set_view_car(int car) { return race_spectate_watch(car); }
 
 int gcb_circuit_points(int car) { return match_circuit_points(car); }
 int gcb_circuit_races(void) { return match_circuit_races(); }

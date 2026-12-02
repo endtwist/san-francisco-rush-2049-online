@@ -45,7 +45,8 @@ s32 pp_hud_laptime_box_anim(Blit *blit)
     if (!hide) {
         hide = clock_on == 0;
         if (!hide) {
-            hide = (f32_to_bits(ARRAY_AT(laptime_timer, race_view_player(player))) >> 24) == 0;   /* the view's player's timer */
+            /* the view's player's timer; none for a spectator's watched drone (race_seats.h race_view_has_driver) */
+            hide = !race_view_has_driver(player) || (f32_to_bits(ARRAY_AT(laptime_timer, race_view_player(player))) >> 24) == 0;
             if (!hide) {
                 hide = ARRAY_AT(game_car, race_view_car(player)).place_locked == 1;
             }

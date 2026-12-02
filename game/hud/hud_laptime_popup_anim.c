@@ -45,6 +45,9 @@ s32 pp_hud_laptime_popup_anim(Blit *blit)
     for (i = 0; i < nplayers; i++) {
         s32 p = race_view_player(i);   /* the view's player (race_seats.h view seat): its timer and lap time */
 
+        if (!race_view_has_driver(i))   /* a spectator's watched drone: no player's lap time */
+            continue;
+
         if (walk_disable == 0) {
             ARRAY_AT(laptime_timer, p) = ARRAY_AT(laptime_timer, p) - tick_dt;
         }

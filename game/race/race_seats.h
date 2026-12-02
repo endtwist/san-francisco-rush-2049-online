@@ -119,6 +119,13 @@ s32 race_view_player(s32 view);
 s32 race_view_car(s32 view);
 /* the car of view v where the original takes the v-th car of the race's list (cars[v].slot): that one when the view seat is unset */
 s32 race_view_listed_car(s32 view);
+/* The watched car (NEW, online: a spectator, race/race_spectate.h): view 0 watches car slot `car`, any car of the race, a drone's too, instead
+ * of the view seat's (-1: none, the view seat's own). Part of the view seat's region. race_view_car(0) is then that car, race_view_player(0)
+ * its player, or player 0 for a drone's car, whose records the driver-only HUD does not show (race_view_has_driver). */
+void race_view_car_set(s32 car);
+s32 race_view_watched_car(void);
+/* whether view v's car has a human driver whose player records (lap time popup, coin counts) the HUD may show: 0 only for a watched drone's car */
+s32 race_view_has_driver(s32 view);
 /* the player (0 .. num_humans - 1) whose car is `car`, -1 for none: the simulation's own index, the same on every peer (the original used a car's
  * view slot, which a split screen gives player p, but an online machine gives only the car it watches) */
 s32 race_player_of_car(s32 car);

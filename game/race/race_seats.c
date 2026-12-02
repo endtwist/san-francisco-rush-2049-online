@@ -256,40 +256,76 @@ s32 race_local_views(s32 humans)
     return humans;
 }
 
-static s32 view_seat_player = -1;   /* a view region: race_view_seat_region */
+/* this machine's view: the player of the view seat, and the car a spectator watches instead (race_view_car_set); a view region
+ * (race_view_seat_region) */
+static struct {
+    s32 player;
+    s32 car;
+} view_seat = { -1, -1 };
 
 void race_view_seat_set(s32 player)
 {
-    view_seat_player = player >= 0 && player < RACE_SEATS ? player : -1;
+    view_seat.player = player >= 0 && player < RACE_SEATS ? player : -1;
+}
+
+void race_view_car_set(s32 car)
+{
+    view_seat.car = car >= 0 && car < RACE_SEATS ? car : -1;
+}
+
+s32 race_view_watched_car(void)
+{
+    return view_seat.car;
+}
+
+/* a watched car's player, or player 0 for a drone's car (its views have a view seat all the same) */
+static s32 watched_player(void)
+{
+    s32 player = race_player_of_car(view_seat.car);
+
+    return player >= 0 ? player : 0;
 }
 
 s32 race_view_seat(void)
 {
-    return view_seat_player;
+    if (view_seat.car >= 0)
+        return watched_player();
+    return view_seat.player;
 }
 
 s32 race_view_player(s32 view)
 {
     s32 player;
 
-    if (view_seat_player < 0)
+    if (view_seat.car >= 0 && view == 0)
+        return watched_player();
+    if (view_seat.player < 0)
         return view;
-    player = view_seat_player + view;
+    player = view_seat.player + view;
     return player < num_humans ? player : view;
 }
 
 s32 race_view_car(s32 view)
 {
-    if (view_seat_player < 0)
+    if (view_seat.car >= 0 && view == 0)
+        return view_seat.car;
+    if (view_seat.player < 0)
         return view;
     return players[ARRAY_IDX(race_view_player(view), RACE_SEATS)].car_slot;
 }
 
 s32 race_view_listed_car(s32 view)
 {
-    if (view_seat_player < 0)
+    if (view_seat.car >= 0 && view == 0)
+        return view_seat.car;
+    if (view_seat.player < 0)
         return cars[ARRAY_IDX(view, RACE_SEATS)].slot;
     return race_view_car(view);
+}
+
+s32 race_view_has_driver(s32 view)
+{
+    return !(view_seat.car >= 0 && view == 0 && race_player_of_car(view_seat.car) < 0);
 }
 
 s32 race_player_of_car(s32 car)
@@ -325,7 +361,7 @@ s32 race_view_rumble(void)
 {
     s32 port;
 
-    if (view_seat_player < 0)
+    if (view_seat.player < 0 || view_seat.car >= 0)   /* a spectator's controller does not rumble with the car it watches */
         return 0;
     port = players[ARRAY_IDX(race_view_player(0), RACE_SEATS)].port;
     return port < RACE_SEATS ? seat_rumble_request[port] : 0;
@@ -333,8 +369,8 @@ s32 race_view_rumble(void)
 
 void race_view_seat_region(const void **p, size_t *n)
 {
-    *p = &view_seat_player;
-    *n = sizeof view_seat_player;
+    *p = &view_seat;
+    *n = sizeof view_seat;
 }
 
 s32 race_local_humans(void)

@@ -287,6 +287,7 @@ static struct {
     s32 results_seen;
     Row rows[MAXROWS];
     int nrows, rowon[MAXROWS], hrow;  /* hrow: 1 = compact rows of small pills under a table (lobby / results) */
+    int lobby_acts[MAXROWS];          /* the room lobby's rows as their actions (LB_*: lobby_act) */
     const char *title;
     char titlebuf[32];
 } screens = { .sc = SC_ONLINE, .built = -1, .cname = "RACER ROOM", .fmode = -1, .fregion = -1, .lobby_from = SC_ONLINE, .title = "ONLINE" };
@@ -319,6 +320,7 @@ static struct {
 #define g_nrows screens.nrows
 #define g_rowon screens.rowon
 #define g_hrow screens.hrow
+#define g_lobby_acts screens.lobby_acts
 #define g_title screens.title
 #define g_titlebuf screens.titlebuf
 
@@ -487,9 +489,16 @@ static void add_row(int kind, const char *label, const char *value, int on)
 static void gval(char *b, size_t n, u32 i) { gcopy(b, n, gstr(i)); }
 static const char *on_off(int on, char *b, size_t n) { gval(b, n, on ? 148 : 147); return b; }   /* ON / OFF */
 enum { CR_NAME, CR_VIS, CR_MAX, CR_MODE, CR_TRACK, CR_LAPS, CR_TEAMS, CR_POINTS, CR_MINUTES, CR_AIFILL, CR_AILEVEL, CR_CATCHUP, CR_CREATE };
-enum { LB_READY, LB_CAR, LB_SETTINGS, LB_LEAVE };   /* the host's rows; the others' have no LB_SETTINGS (lobby_act) */
-/* NEW: the room lobby row `row` as its action (LB_*): the host has a ROOM SETTINGS row between CHANGE CAR and LEAVE ROOM, the others not */
-static int lobby_act(int row) { return you_host() || row < LB_SETTINGS ? row : row + 1; }
+enum { LB_READY, LB_CAR, LB_SETTINGS, LB_LEAVE, LB_WATCH };
+/* NEW: the room lobby row `row` as its action (LB_*): the rows build_rows made (the host's ROOM SETTINGS row, a late joiner's WATCH RACE) */
+static int lobby_act(int row) { return row >= 0 && row < g_nrows ? g_lobby_acts[row] : -1; }
+static void add_lobby_row(int act, const char *label, int on) { if (g_nrows < MAXROWS) g_lobby_acts[g_nrows] = act; add_row(0, label, 0, on); }
+/* NEW: the room races a race this player has no car in (a late joiner, never one who left the race): it may watch it (web/online spectator) */
+static int can_watch(void)
+{
+    const OnlineRoomState *r = &g_state.room;
+    return race_running() && r->your_seat >= 0 && r->your_seat < ONLINE_MAX_SEATS && !((r->race_seats >> r->your_seat) & 1);
+}
 enum { RS_NEXT, RS_CAR, RS_LEAVE };
 static void build_rows(void)
 {
@@ -528,14 +537,17 @@ static void build_rows(void)
         snprintf(g_titlebuf, sizeof g_titlebuf, "%s", room()->name);
         g_title = g_titlebuf;
         g_hrow = 1;
+        /* NEW: a player who joined while the room races may watch that race: WATCH RACE first (selected on entering the lobby); staying
+         * in the lobby waits for the next race as before */
+        if (can_watch()) add_lobby_row(LB_WATCH, "WATCH RACE", 1);
         /* NEW: while the room races (after its countdown) START RACE / READY is off, drawn dimmed: the next race is the room's
          * after this one; CHANGE CAR (for the next race) and LEAVE ROOM stay */
-        if (you_host()) add_row(0, "START RACE", 0, !race_running());
-        else add_row(0, you_ready() ? "NOT READY" : "READY", 0, !race_running());
-        add_row(0, "CHANGE CAR", 0, 1);
+        if (you_host()) add_lobby_row(LB_READY, "START RACE", !race_running());
+        else add_lobby_row(LB_READY, you_ready() ? "NOT READY" : "READY", !race_running());
+        add_lobby_row(LB_CAR, "CHANGE CAR", 1);
         /* NEW: the host's ROOM SETTINGS as a row too (the R button opens it as well), off while the room races */
-        if (you_host()) add_row(0, "ROOM SETTINGS", 0, !race_running());
-        add_row(0, "LEAVE ROOM", 0, 1);
+        if (you_host()) add_lobby_row(LB_SETTINGS, "ROOM SETTINGS", !race_running());
+        add_lobby_row(LB_LEAVE, "LEAVE ROOM", 1);
         break;
     case SC_RESULTS:
         gval(g_titlebuf, sizeof g_titlebuf, 301); g_title = g_titlebuf;                            /* RACE RESULTS */
@@ -650,6 +662,7 @@ static u32 edge_alpha(f32 y)
 #define HROW_TOP     -76.0f
 #define HROW_SPACING 40.0f
 #define HROW_SPACING_4 36.0f               /* four rows (the host's room lobby, with ROOM SETTINGS): closer, down to the foot of the screen */
+#define HROW_SPACING_5 29.0f               /* five (a host who joined during the race, with WATCH RACE): closer still */
 #define LOBBY_ROWS_FULL 4                  /* the room lobby with this many rows has no ROOM CODE line: the code is on the info line */
 /* ... a little wider than the MAIN MENU's, so their longest label (START RACE) centred on the pill clears the cursor */
 #define HROW_PILL_SCALE 1.08f
@@ -685,7 +698,7 @@ static void update_pills(void)
             int row_off = off || !g_rowon[i];                    /* a row that is off on its own (START RACE while racing): dimmed too */
             if (row_off) REC(R_ROW + i)->angle = 0.0f;       /* unlit at once: no pill edge-on mid-flip while the rows are off */
             else ease_flip(R_ROW + i, i == sel && !g_pick);
-            g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - (g_nrows >= LOBBY_ROWS_FULL ? HROW_SPACING_4 : HROW_SPACING) * (f32)i; g_rowa[i] = row_off ? ROW_OFF_ALPHA : 255;
+            g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - (g_nrows > LOBBY_ROWS_FULL ? HROW_SPACING_5 : g_nrows == LOBBY_ROWS_FULL ? HROW_SPACING_4 : HROW_SPACING) * (f32)i; g_rowa[i] = row_off ? ROW_OFF_ALPHA : 255;
             row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, HROW_PILL_SCALE, REC(R_ROW + i)->angle, g_rowa[i]);
         }
         OnlineRec *r = REC(R_CURSOR);
@@ -972,6 +985,7 @@ static void input(void)
         else if (lobby_act(sel) == LB_CAR) car_change_open();
         else if (lobby_act(sel) == LB_SETTINGS) create_open(1);
         else if (lobby_act(sel) == LB_LEAVE) leave_room(g_lobby_from == SC_CREATE ? SC_ONLINE : g_lobby_from);
+        else if (lobby_act(sel) == LB_WATCH) post_kind(ONLINE_ACT_WATCH, 0, 0);   /* the host takes the screen with the race (web/online) */
         break;
     case SC_RESULTS:
         if (sel == RS_NEXT) { post_kind(ONLINE_ACT_REMATCH, 0, 0); go(SC_LOBBY); }

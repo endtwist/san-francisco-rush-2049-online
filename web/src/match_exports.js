@@ -37,3 +37,9 @@ Module['_gcb_web_solo_phase'] = (out) => Module['_web_solo_phase'](out >>> 0);
 // the other players' names over their cars (web_match.c): the page's setting, and the tags a view drew last frame
 Module['_gcb_web_name_tags_set'] = (on) => Module['_web_name_tags_set'](on ? 1 : 0);
 Module['_gcb_web_name_tags'] = (view, out, max) => Module['_web_name_tags'](view, out >>> 0, max);
+// a spectator (web_match.c "a spectator"): the memory for another machine's state, that state adopted, the watched car and its line
+Module['_gcb_web_match_reserve'] = (end) => Module['_web_match_reserve'](end >>> 0);
+Module['_gcb_web_match_state_adopted'] = () => Module['_web_match_state_adopted']();
+Module['_gcb_web_set_view_car'] = (car) => Module['_web_set_view_car'](car);
+Module['_gcb_web_view_car_step'] = (direction) => Module['_web_view_car_step'](direction);
+Module['_gcb_web_spectate_info'] = (out) => Module['_web_spectate_info'](out >>> 0);

@@ -97,7 +97,8 @@ s32 pp_hud_coin_icons_draw(s32 arg0)
                 xy[0] = (s16)(u16)slot->x;
                 xy[1] = (s16)(u16)((u32)step_y(nplayers) * (u32)k + (u32)slot->y);
                 view_screen_point_unproject(p, xy, view, 2.0f, &icon->xf.pos_x);
-                if (options.coin_display != 0 && ARRAY_AT(game_car, race_view_car(p)).place_locked != 1) {
+                /* a spectator's watched drone has no player's coins (race_seats.h race_view_has_driver) */
+                if (options.coin_display != 0 && race_view_has_driver(p) && ARRAY_AT(game_car, race_view_car(p)).place_locked != 1) {
                     s32 x, y;
 
                     scene_node_show((u32)(s32)icon->handle, 0, ARRAY_AT(player_view_mask, p));

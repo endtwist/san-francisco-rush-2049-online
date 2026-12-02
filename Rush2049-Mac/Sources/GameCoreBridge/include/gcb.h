@@ -364,6 +364,13 @@ int  gcb_match_reset_to_start(void);
 /* after a reset to the start that followed ticks nobody was shown (the renderer's warm-up before tick 0): the race's ticks are drawn and
  * mixed from tick 0 on (not re-simulated with the view off) */
 void gcb_match_forget_shown(void);
+/* a spectator (web/online spectator): the host wrote another machine's state at a canonical tick over this machine's (its kept state there,
+ * written over this machine's start); this drops what was cached of the old state, as a restore does, and the hashes held. The simulated tick
+ * came with the state (gcb_match_simulated_tick is the state's tick), and every tick after it is drawn and mixed as new. */
+int  gcb_match_state_adopted(void);
+/* a spectator: the view watches car slot `car` (any car of the race, a drone's too; -1: the view seat's own) and shows the SPECTATING banner
+ * (game/race/race_spectate.h); returns the car watched. View only, as the view seat. */
+int  gcb_set_view_car(int car);
 /* the seat this machine watches (OnlineMatch.your_seat; gcb_match_config_from_online sets it): its cameras, HUD, radar marker, listener and rumble follow that seat's car; the sim is
  * the same on every peer whichever seat each one watches. Call before gcb_match_begin (a change during a match takes effect at the next race's
  * start); -1: the game's own views (view v watches player v). Kept outside the game state (race_seats.h race_view_seat_set). */

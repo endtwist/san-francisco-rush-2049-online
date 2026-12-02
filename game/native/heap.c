@@ -1081,6 +1081,19 @@ void view_alloc_leave(void)
     if (view_pass_isolation && view_pass_alloc_leave != NULL) view_pass_alloc_leave();
 }
 
+/* the depth each view_pass_sim_scope_enter left the view's memory at (nested loads: a font load inside a load's fixup) */
+static int sim_scope_left;
+
+void view_pass_sim_scope_enter(void)
+{
+    if (view_pass_active() && view_pass_alloc_leave != NULL && sim_scope_left++ == 0) view_pass_alloc_leave();
+}
+
+void view_pass_sim_scope_leave(void)
+{
+    if (view_pass_active() && view_pass_alloc_enter != NULL && --sim_scope_left == 0) view_pass_alloc_enter();
+}
+
 /* the host memory of a record a view pass makes comes from the simulation's side (the record list and its records are the simulation's) */
 static void view_pass_sim_alloc_begin(s32 sid, u32 pos)
 {

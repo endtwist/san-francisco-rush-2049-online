@@ -21,13 +21,26 @@
 #include "native/layout.h"
 #include "native/heap.h"
 #include "native/n64_stage.h"
+#include "native/view_pass.h"
 
 void pp_res_load(s32 index);
 void pp_res_slot_fixup(s32 slot, s32 first);
 s32 bsp_lzss(u32 rom, void *dst);                  /* game/boot/boot_spine.c: the LZSS decoder of the boot code */
 s32 bsp_inflate(u32 rom, void *dst, u32 alloc);    /* game/boot/boot_spine.c: the DEFLATE decoder of the boot code */
 
+static void res_load(s32 index);
+
+/* NEW (online): a load asked for inside a view pass (the HUD's first text in a font: pp_text_font_set) makes the resource the simulation
+ * keeps (its slot, its loader objects) on the simulation's side, not in the view's memory: every machine then holds it at the same place,
+ * in the state a snapshot carries (native/view_pass.h view_pass_sim_scope_enter) */
 void pp_res_load(s32 index)
+{
+    view_pass_sim_scope_enter();
+    res_load(index);
+    view_pass_sim_scope_leave();
+}
+
+static void res_load(s32 index)
 {
     ResSlot *slot = &ARRAY_AT(res_slots, index);
     u32 type = slot->type;

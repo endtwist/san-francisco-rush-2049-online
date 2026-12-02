@@ -168,6 +168,7 @@ typedef enum {
     ONLINE_ACT_START,         /* host: start the race (every other player ready) */
     ONLINE_ACT_REMATCH,       /* vote for the next race with the same settings */
     ONLINE_ACT_MATCH_DONE,    /* the game left the race of the current match: back to the lobby */
+    ONLINE_ACT_WATCH,         /* NEW: watch the race the room is running (a player who joined during it): the host shows it */
     ONLINE_ACT_COUNT
 } OnlineActionKind;
 

@@ -29,6 +29,10 @@ int view_pass_active(void);   /* inside a view pass with the isolation on */
  * which samples are read): between these, with the isolation on, its host allocations go to the view zone (view_pass_alloc_enter) */
 void view_alloc_enter(void);
 void view_alloc_leave(void);
+/* NEW: inside a view pass, the simulation's own allocations between these (a resource slot's load the view asked for: memory/res_load.c) go
+ * to the simulation's side, as the records a view pass makes do; outside a view pass they do nothing */
+void view_pass_sim_scope_enter(void);
+void view_pass_sim_scope_leave(void);
 /* a word of the simulation's state that the view pass changes for its own drawing (the scenery nodes' hidden flag, from the camera): its
  * bytes (at most 8) as they are now go back when the pass ends, so the simulation never holds what one machine's camera decided. Outside
  * a view pass with the isolation on (every local game) it does nothing. */

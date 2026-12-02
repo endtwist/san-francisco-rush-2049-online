@@ -24,6 +24,8 @@
 #include "native/view_pass.h"      /* heap_record_index_drop */
 #include "native/types.h"          /* game_car (web_view_car_state) */
 #include "race/race_seats.h"       /* race_view_car */
+#include "race/race_spectate.h"    /* a spectator's watched car */
+#include <emscripten/heap.h>        /* emscripten_resize_heap */
 #include "native/address_sort.h"   /* the holes in address order */
 #include "render/ghost_car.h"       /* the leaderboards' ghost car */
 #include "render/name_tags.h"       /* the other players' names over their cars */
@@ -318,6 +320,42 @@ EMSCRIPTEN_KEEPALIVE int gcb_web_snapshot_ranges(unsigned out_address, int max)
     if (n < max) { out[2 * n] = (uint32_t)at; out[2 * n + 1] = (uint32_t)end; }
     n++;
     return n;
+}
+
+/* ---- a spectator (web/online SpectatorRun: a machine that watches a race it joined while it ran) ---- */
+
+/* the linear memory reaches `end` (a state written from another machine may reach past this one's sim zone top); 1 when it does */
+EMSCRIPTEN_KEEPALIVE int web_match_reserve(unsigned end)
+{
+    if ((size_t)end <= emscripten_get_heap_size()) return 1;
+    return emscripten_resize_heap((size_t)end);
+}
+
+/* the state at a canonical tick was written over this machine's start (gcb_match_state_adopted); 0, or -1 with no match */
+EMSCRIPTEN_KEEPALIVE int web_match_state_adopted(void) { return gcb_match_state_adopted(); }
+
+/* the view watches car slot `car` (-1: the view seat's own); returns the car watched */
+EMSCRIPTEN_KEEPALIVE int web_set_view_car(int car) { return gcb_set_view_car(car); }
+/* the next car of the race in `direction` (+1 / -1) from the watched one, watched; returns it */
+EMSCRIPTEN_KEEPALIVE int web_view_car_step(int direction) { return race_spectate_step(direction); }
+
+/* the watched car as i32 at out: [0] the car (-1: none), [1] the cars of the race, [2] its place (1 = first), [3] its lap, [4] the race's laps
+ * (0: none), [5] its player (-1: a drone's car); then its racer name, 16 bytes NUL-terminated */
+EMSCRIPTEN_KEEPALIVE void web_spectate_info(unsigned out)
+{
+    int32_t *o = (int32_t *)(uintptr_t)out;
+    u8 name[16] = { 0 };
+    s32 place = 0, lap = 0, laps = 0;
+    o[0] = race_spectate_car();
+    o[1] = race_spectate_cars();
+    view_pass_enter();
+    int known = race_spectate_info(name, (s32)sizeof name, &place, &lap, &laps);
+    view_pass_leave();
+    o[2] = known ? place : 0;
+    o[3] = known ? lap : 0;
+    o[4] = known ? laps : 0;
+    o[5] = o[0] >= 0 ? race_player_of_car(o[0]) : -1;
+    memcpy(o + 6, name, sizeof name);
 }
 
 /* ---- desync diagnosis (web/online NetMatch's desync records) ---- */

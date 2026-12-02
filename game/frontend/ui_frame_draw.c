@@ -17,6 +17,7 @@
 #include "native/loaders/nl_objs.h"
 #include "frontend/text_native.h"
 #include "render/name_tags.h"
+#include "race/race_spectate.h"
 
 GfxCmd *scene_emit_first;   /* the span of the main display list the scenes of this frame wrote (scene_emit.h) */
 GfxCmd *scene_emit_last;
@@ -225,5 +226,6 @@ void ui_frame_draw(s32 arg0)
     if (video.height > 240)
         pp_ui_draw_flags_set(32768);
     name_tags_draw();   /* NEW (online): the other players' names over their cars, under the HUD (render/name_tags.h) */
+    race_spectate_banner_draw();   /* NEW (online): a spectator's SPECTATING banner, the watched car's name, place and lap (race/race_spectate.h) */
     sprites_draw();
 }
