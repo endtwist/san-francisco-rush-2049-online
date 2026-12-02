@@ -332,3 +332,31 @@ done:
     free(boxes); free(run); free(has);
     return found;
 }
+
+/* The title screen's art: the texture keys of its strips (RUSH_SPLASH_A / RUSH_SPLASH_B of resource 54;
+ * tools/content/screens/screens_textures.json; RHLEWidescreenBackdrop.titleArtKeys). */
+static const uint64_t title_art_keys[] = {
+    0x0B3839AC25079DB5, 0x0C5F436DDD842477, 0x12401FFC43E94C68, 0x12FD734CF7E933A3,
+    0x1535507EB4D79425, 0x15574535DFE7E4F6, 0x16C9C5A9399242CE, 0x210ACB1A49C305B7,
+    0x22E45E1165D53B7D, 0x2A1B5C253A2AF5EA, 0x33BE679471657618, 0x35A9644756C6C914,
+    0x53A49457F98E9ADF, 0x5BE24AEA31E15B38, 0x77BA3FF4D7A644D5, 0x7D7FFAB5F5C5E9E1,
+    0x7D99D4A93E057157, 0x83305B308780E9FD, 0x8525BFFB9D2A365B, 0x89C5EACF33C1BF88,
+    0x91135C43FB467555, 0x92AF9DDCDBDA3FD1, 0x9423208C89BB37EE, 0x9BA68541CECC0BA4,
+    0xA993E5C4C4D931A5, 0xB3523708BA84BDA2, 0xBCBA62BC2CA9A4B3, 0xBDB3C1C75AF597A8,
+    0xC3D463EAC952C088, 0xC5A0ECB2FB1D46B4, 0xCFF5ACA93132192C, 0xD952D508A40397E6,
+    0xFA396C00382D16B8, 0xFAF26DEE30BADC91, 0xFBB7249F254C5B7B
+};
+
+int hle_wide_backdrop_is_title(const HleFrame *f, const unsigned char *keep)
+{
+    for (int i = 0; i < f->ndraws; i++) {
+        const HleDraw *d = &f->draws[i];
+        if (!keep[i] || d->kind != 1) continue;
+        for (int t = 0; t < d->ntiles && t < 8; t++) {
+            if (d->tex[t] < 0 || d->tex[t] >= f->ntex) continue;
+            for (size_t k = 0; k < sizeof title_art_keys / sizeof title_art_keys[0]; k++)
+                if (f->tex[d->tex[t]].key == title_art_keys[k]) return 1;
+        }
+    }
+    return 0;
+}

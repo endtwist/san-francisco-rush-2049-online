@@ -54,7 +54,7 @@ final class RHLEBackdrop {
     private var pipelineState: MTLRenderPipelineState?
     private var pipelineSamples = 0
     /// The background draws of the last frame looked at.
-    private var drawsCache: (frame: RHLEFrame, keep: [Bool]?)?
+    private var drawsCache: (frame: RHLEFrame, keep: [Bool]?, title: Bool)?
     /// The frame and target size `art` was drawn for (nil: nothing to draw).
     var ready: (frame: RHLEFrame, width: Int, height: Int)?
     /// True while the background is encoded into `art` (the renderer's encode draws no sides then).
@@ -63,8 +63,15 @@ final class RHLEBackdrop {
     func draws(of frame: RHLEFrame) -> [Bool]? {
         if let c = drawsCache, c.frame === frame { return c.keep }
         let keep = RHLEWidescreenBackdrop.draws(of: frame)
-        drawsCache = (frame, keep)
+        drawsCache = (frame, keep, keep.map { RHLEWidescreenBackdrop.isTitleArt(frame, keep: $0) } ?? false)
         return keep
+    }
+
+    /// The style the sides of `frame` are drawn in: the host's, except that a background of the title screen's art is blurred.
+    func style(of frame: RHLEFrame, host: RHLEBackdropStyle) -> RHLEBackdropStyle {
+        guard host != .none else { return .none }
+        _ = draws(of: frame)
+        return drawsCache?.title == true ? .blurred : host
     }
 
     /// The picture and its draw targets for a width x height picture drawn with `samples` samples per pixel.
@@ -212,8 +219,8 @@ extension RHLERenderer {
         var u = RHLEBackdropU()
         u.picture = SIMD4(span.x0, span.width, Float(height), Float(width))
         let blurLevel = min(max(log2(span.width / RHLEBackdrop.blurTexelsAcross), 0), Float(art.mipmapLevelCount - 1))
-        u.style = SIMD4(Float(config.backdrop.rawValue), blurLevel, RHLEBackdrop.seamFade,
-                        config.backdrop == .tiled ? RHLEBackdrop.tileBand : RHLEBackdrop.blurBand)
+        let style = backdrop.style(of: frame, host: config.backdrop)
+        u.style = SIMD4(Float(style.rawValue), blurLevel, RHLEBackdrop.seamFade, style == .tiled ? RHLEBackdrop.tileBand : RHLEBackdrop.blurBand)
         u.shade = SIMD4(RHLEBackdrop.shadeNear, RHLEBackdrop.shadeFar, 0, 0)
         enc.setRenderPipelineState(ps)
         enc.setDepthStencilState(depthState(compare: false, update: false))

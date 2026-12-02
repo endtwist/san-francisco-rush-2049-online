@@ -143,6 +143,7 @@ void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, co
             b->keep = k; b->keepCap = f->ndraws;
         }
         b->keepFound = hle_wide_backdrop_draws(f, f->verts, b->keep);
+        b->keepTitle = b->keepFound && hle_wide_backdrop_is_title(f, b->keep);
         b->keepFrame = f->serial; b->keepValid = 1;
     }
     if (!b->keepFound || !program_ready(b)) return;
@@ -199,10 +200,11 @@ void hle_backdrop_draw_sides(HleRenderer *r, const HleFrame *f, int width, int h
     float lv = log2f(pw / BLUR_TEXELS_ACROSS);
     if (lv < 0) lv = 0;
     if (lv > (float)(b->levels - 1)) lv = (float)(b->levels - 1);
-    int tiled = r->config.backdrop == HLE_BACKDROP_TILED;
+    int style = b->keepTitle && b->keepFrame == f->serial ? HLE_BACKDROP_BLURRED : r->config.backdrop;   /* the title's art: blurred */
+    int tiled = style == HLE_BACKDROP_TILED;
     glUseProgram(b->prog);
     glUniform4f(b->locPicture, x0, pw, (float)height, (float)width);
-    glUniform4f(b->locStyle, (float)r->config.backdrop, lv, SEAM_FADE, tiled ? TILE_BAND : BLUR_BAND);
+    glUniform4f(b->locStyle, (float)style, lv, SEAM_FADE, tiled ? TILE_BAND : BLUR_BAND);
     glUniform4f(b->locShade, SHADE_NEAR, SHADE_FAR, 0, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, b->art);

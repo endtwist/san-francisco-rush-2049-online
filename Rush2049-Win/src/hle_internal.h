@@ -620,6 +620,8 @@ void hle_wide_layout_free(HleWideLayout *L);
  * consecutive texture rectangles with one render state that tile the framebuffer, the runs before it that tile it without writing
  * depth, and the full-framebuffer fills before it. 1: keep[i] (ndraws entries) set for them; 0: no such background. */
 int hle_wide_backdrop_draws(const HleFrame *f, const uint8_t *verts, unsigned char *keep);
+/* 1: the background draws keep of f sample the title screen's art (its texture keys; blurred, whatever the game state says). */
+int hle_wide_backdrop_is_title(const HleFrame *f, const unsigned char *keep);
 
 /* the vertex program of a GLB substitute's draws: its uniforms (RHLEGlbU) */
 typedef struct {
@@ -709,7 +711,7 @@ typedef struct {
     GLuint fbo, art, depth;     /* the 4:3 background picture (RGBA8, mipmapped) and its depth */
     int artW, artH, levels;
     unsigned char *keep;        /* per draw of keepFrame: 1 = a background draw */
-    int keepCap, keepFound, keepValid;
+    int keepCap, keepFound, keepValid, keepTitle;   /* keepTitle: the background is the title screen's art */
     uint64_t keepFrame;
     int ready;                  /* the picture is drawn for readyFrame at readyW x readyH */
     uint64_t readyFrame;
