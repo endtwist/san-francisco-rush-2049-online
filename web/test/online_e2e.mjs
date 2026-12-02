@@ -90,6 +90,18 @@ const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number)
 const throttles = new Map(String(args.throttle ?? '').split(',').filter(Boolean).map((t) => t.split(':').map(Number)));
 // Every page's net stats (web/online/src/net-stats.ts) and sound queue (shell.js window.rushAudioStats) are in the report (netStats).
 // --keys-page I --keys-at T --keys K1,K2,..: keys page I presses mid-race (see the race below)
+// --join-how code|link: how pages 1.. join page 0's room (default: BROWSE ROOMS). code: JOIN BY CODE, typing the code the room lobby
+// shows (ROOM CODE) on the game's letter grid. link: page 0's "Copy invite" link (web/online browser/room-invite.ts), opened in a fresh
+// browser context that never had the site's invite: the page must be let in by the link, join the room, and show its lobby once on ONLINE.
+const joinHow = args['join-how'] || 'browse';
+// --countdown-keys 1: during the countdown after START RACE every page presses the room lobby's keys (A, B, R, Z, up, down): none may
+// act (the rows are off), the room keeps every player, and the race starts as usual (<out>/page<i>_countdown.png)
+const countdownKeys = args['countdown-keys'] === '1';
+// --resize-mid-race WxH: 5 s into the race every page's window becomes WxH (the screens' canvas is resized while the race has the
+// screen); after the results every page goes back to the room lobby with B (<out>/page<i>_lobby_after.png and _lobby_after_page.png)
+const resizeMidRace = args['resize-mid-race'] ? args['resize-mid-race'].split('x').map(Number) : null;
+// --lobby-after 1: after ONLINE RESULTS, B back to the room lobby and capture it (on with --resize-mid-race)
+const lobbyAfter = args['lobby-after'] === '1' || resizeMidRace !== null;
 const keysPage = args['keys-page'] !== undefined ? Number(args['keys-page']) : -1;
 const keysAt = Number(args['keys-at'] || 600);
 const keyList = String(args.keys ?? 'Enter').split(',').filter(Boolean);
@@ -362,13 +374,13 @@ async function capture(p, name, queued = false) {
 
 /** Power-on to the ONLINE screen: START at the title, START on the next screen, then the MAIN MENU's row 5 (as
  * tools/playable/scripts/online/01_main_menu_online.txt presses it). No Controller Pak (RUSH_PAK=none): no profile screen. */
-async function toOnline(p) {
+async function toOnline(p, lobbyToo = false) {
   await p.page.waitForFunction(() => window.rushOnline && window.rushOnline.phase === 'screens', null, { timeout: 120000 });
   const MAIN_MENU = 512;   // online_screens_where on the MAIN MENU: 512 + its selected row
   const end = Date.now() + 180000;
   while (Date.now() < end) {
     const w = (await state(p)).where;
-    if (w >= 0 && w < 512 && screenOf(w) === SC.ONLINE) return;
+    if (w >= 0 && w < 512 && (screenOf(w) === SC.ONLINE || (lobbyToo && screenOf(w) === SC.LOBBY))) return;
     if (w >= MAIN_MENU) {
       const row = w - MAIN_MENU;
       if (row === 5) { await press(p, 'KeyX'); await sleep(1500); continue; }
@@ -523,19 +535,73 @@ try {
 
   // the others browse and join it, then READY
   async function joinAndReady(p) {
-    await enterBrowse(p);
-    const listed = await waitFor(p, 'the room in the list', (s) => screenOf(s.where) === SC.BROWSE &&
-      s.lobby.rooms.some((r) => r.id === hs.lobby.room.id), 30000);
-    const index = listed.lobby.rooms.findIndex((r) => r.id === hs.lobby.room.id);   // the list may hold other rooms too
-    for (let k = 0; k < index; k++) await press(p, 'ArrowDown');
-    const joined = await act(p, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
+    if (joinHow === 'code') await joinByCode(p, hs.lobby.room.code);
+    else if (joinHow === 'link') await joinByLink(p);
+    else await joinFromBrowse(p);
+    const joined = await waitFor(p, 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 30000);
     if (joined.lobby.room.id !== hs.lobby.room.id) throw new Error(`page${p.i} joined room ${joined.lobby.room.name}, not page0's`);
+    say(`page${p.i}: in the room lobby (${joinHow})`);
+    await capture(p, `lobby_joined_${joinHow}`);
     if (carOf(p.i) !== null) await changeCar(p, carOf(p.i));
     if (joined.lobby.room.seats[joined.lobby.room.your_seat]?.ready !== 1) {   // a seat taken back may be ready already
       await selectRow(p, SC.LOBBY, LOBBY_ROW.READY);
       await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);   // a press toggles: give a busy page time to show it
     }
     say(`page${p.i}: joined and ready (seat ${(await state(p)).lobby.room.your_seat})`);
+  }
+  /** JOIN BY CODE: the code typed on the game's letter grid (frontend/GetHighScoreName.c: nine cells a row, A-Z then 0-9), then START */
+  async function joinByCode(p, code) {
+    const GRID = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    await selectRow(p, SC.ONLINE, ONLINE_ROW.CODE);
+    await act(p, 'KeyX', 'the code entry', (s) => s.where >= 256 && s.where < 512);
+    await sleep(600);
+    let cell = 0;
+    for (const ch of code) {
+      const target = GRID.indexOf(ch);
+      if (target < 0) throw new Error(`room code ${code}: ${ch} is not on the letter grid`);
+      for (let r = Math.floor(cell / 9); r < Math.floor(target / 9); r++) { await press(p, 'ArrowDown'); await sleep(120); }
+      for (let r = Math.floor(cell / 9); r > Math.floor(target / 9); r--) { await press(p, 'ArrowUp'); await sleep(120); }
+      cell = Math.floor(target / 9) * 9 + (cell % 9);
+      while (cell % 9 < target % 9) { await press(p, 'ArrowRight'); cell++; await sleep(120); }
+      while (cell % 9 > target % 9) { await press(p, 'ArrowLeft'); cell--; await sleep(120); }
+      await press(p, 'KeyX');
+      await sleep(300);
+    }
+    say(`page${p.i}: typed the room code ${code}`);
+    await press(p, 'Enter');
+  }
+  /** The room link: page 0's "Copy invite", opened in a fresh browser context with no invite cookie (this page's own is closed). */
+  async function joinByLink(p) {
+    const link = await host.page.evaluate(() => window.rushOnline.copyInvite());
+    if (!link) throw new Error('page0: Copy invite made no link');
+    await capture(host, 'lobby_copy_invite');
+    await host.page.screenshot({ path: path.join(out, 'page0_copy_invite_page.png') });
+    const linkUrl = new URL(link);
+    say(`page0: room link ${linkUrl.pathname}?${[...linkUrl.searchParams.keys()].join('&')} (room ${linkUrl.searchParams.get('room')})`);
+    const fresh = await browser.newContext({ viewport: viewports[Math.min(p.i, viewports.length - 1)] });
+    if ((await fresh.cookies(lobbyUrl)).length) throw new Error('the fresh context has cookies');
+    const page = await fresh.newPage();
+    page.on('console', (m) => { const t = m.text(); p.log.push(t); if (/\[online\]|error|failed/i.test(t)) console.log(`page${p.i}: ${t}`); });
+    page.on('pageerror', (e) => { p.log.push('PAGEERROR ' + e.message); console.log(`page${p.i} error: ${e.message}`); });
+    const pageUrl = new URL(p.page.url());
+    pageUrl.searchParams.delete('invite');
+    for (const [k, v] of linkUrl.searchParams) pageUrl.searchParams.set(k, v);
+    await p.ctx.close();
+    p.page = page; p.ctx = fresh; p.cdp = await fresh.newCDPSession(page);
+    await page.goto(pageUrl.href);
+    await checkInviteTaken(page, lobbyUrl, linkUrl.searchParams.get('invite'));
+    if (page.url().includes('room=')) {
+      await page.waitForFunction(() => !location.search.includes('room='), null, { timeout: 60000 });
+    }
+    await toOnline(p, true);   // the room joined by the link: ONLINE goes straight on to its lobby
+  }
+  async function joinFromBrowse(p) {
+    await enterBrowse(p);
+    const listed = await waitFor(p, 'the room in the list', (s) => screenOf(s.where) === SC.BROWSE &&
+      s.lobby.rooms.some((r) => r.id === hs.lobby.room.id), 30000);
+    const index = listed.lobby.rooms.findIndex((r) => r.id === hs.lobby.room.id);   // the list may hold other rooms too
+    for (let k = 0; k < index; k++) await press(p, 'ArrowDown');
+    await act(p, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
   }
   for (const p of pages.slice(1)) await joinAndReady(p);
   await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === N &&
@@ -582,9 +648,37 @@ try {
   await selectRow(host, SC.LOBBY, 0);
   await act(host, 'KeyX', 'START RACE', (s) => s.lobby.match.valid === 1, 4, 8000);
   say('page0: START RACE');
+  if (countdownKeys) {
+    // the countdown: the lobby's keys on every page do nothing (no leave, no ready change, no settings, no seat pick)
+    const before = await Promise.all(pages.map((p) => waitFor(p, 'the match request', (s) => s.lobby.match.valid === 1, 8000)));
+    await Promise.all(pages.map((p) => capture(p, 'countdown')));
+    await Promise.all(pages.map(async (p) => {
+      for (const key of ['ArrowDown', 'KeyX', 'ArrowDown', 'KeyX', 'KeyR', 'KeyZ', 'Escape']) {
+        const s = await state(p);
+        if (s.phase !== 'screens' || !s.lobby.match.valid) break;
+        await press(p, key);
+      }
+    }));
+    for (const [k, p] of pages.entries()) {
+      const s = await state(p);
+      if (s.phase === 'screens' && screenOf(s.where) !== SC.LOBBY) report.failures.push(`page${p.i}: left the room lobby during the countdown (where ${s.where})`);
+      if (!s.lobby.room.in_room) report.failures.push(`page${p.i}: not in the room after the countdown keys`);
+      if (s.lobby.match.match_id !== before[k].lobby.match.match_id) report.failures.push(`page${p.i}: the match changed during the countdown`);
+    }
+    const hostNow = await state(host);
+    if (hostNow.lobby.room.humans !== N) report.failures.push(`the room has ${hostNow.lobby.room.humans} players after the countdown keys, not ${N}`);
+    say('the countdown: the lobby keys were pressed on every page, nothing acted');
+  }
 
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', 120000)));
   say('every page is racing');
+  if (resizeMidRace) {
+    // the screens' canvas is resized while the race has the screen (as a window resize or the frame governor's density step does)
+    setTimeout(() => {
+      for (const p of pages) p.page.setViewportSize({ width: resizeMidRace[0], height: resizeMidRace[1] }).catch(() => {});
+      say(`every page's window is now ${resizeMidRace.join('x')} (mid-race)`);
+    }, 5000);
+  }
   // --profile-start 1: the CPU profiles of the race's first seconds (page<i>_start.cpuprofile), alongside the start timeline
   const startProfile = args['profile-start'] ? profilePages('_start') : null;
   // the race start's timeline: every 500 ms for 40 s, each page's simulated and canonical tick, frames drawn and step / draw time
@@ -787,8 +881,23 @@ try {
     }
     await Promise.all(live.map((p) => waitFor(p, 'ONLINE RESULTS', (s) => screenOf(s.where) === SC.RESULTS, 30000)));
     await sleep(1500);
-    for (const p of live) await capture(p, 'results');
+    for (const p of live) {
+      await capture(p, 'results');
+      if (lobbyAfter) await p.page.screenshot({ path: path.join(out, `page${p.i}_results_page.png`) });
+    }
     say('every page is on ONLINE RESULTS');
+    if (lobbyAfter) {
+      await sleep(4000);
+      for (const p of live)
+        if (screenOf((await state(p)).where) !== SC.RESULTS) report.failures.push(`page${p.i}: ONLINE RESULTS did not stay up without a key`);
+      for (const p of live) {
+        await act(p, 'Escape', 'the room lobby after the results', (s) => screenOf(s.where) === SC.LOBBY, 4, 10000);
+        await sleep(1500);
+        await capture(p, 'lobby_after');
+        await p.page.screenshot({ path: path.join(out, `page${p.i}_lobby_after_page.png`) });
+      }
+      say('every page is back in the room lobby after B');
+    }
   }
 } catch (e) {
   report.failures.push(String(e.message || e));

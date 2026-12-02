@@ -282,6 +282,7 @@ static struct {
     char match_seen[ONLINE_ID_LEN];
     u32 match_field;                  /* VI field the screens first saw the current match */
     int match_started;
+    int in_room_seen;                 /* the room as the screens last saw it: a room the page joined by itself (a room link) shows */
     s32 results_seen;
     Row rows[MAXROWS];
     int nrows, rowon[MAXROWS], hrow;  /* hrow: 1 = compact rows of small pills under a table (lobby / results) */
@@ -331,6 +332,9 @@ static const char *track_name(int mode, int t, char *buf, size_t n)
 static int mode_has_ai(int mode) { return mode == ONLINE_MODE_RACE || mode == ONLINE_MODE_CIRCUIT; }
 static const OnlineRoomState *room(void) { return &g_state.room; }
 static int you_host(void) { return g_state.room.in_room && g_state.room.you_are_host; }
+/* NEW: the host started the race and its countdown runs: the room lobby's rows and keys are off until the race takes the screen (the
+ * lobby has no way to call a started race off, so nothing on the screen can) */
+static int match_counting_down(void);
 static const OnlineSeat *your_seat(void)
 {
     int s = g_state.room.your_seat;
@@ -384,7 +388,7 @@ static void entry_commit(void)
     int n = 0;
     memcpy(filtered, ARRAY_AT(entry_names, 0).chars, 13);
     filtered[13] = 0;
-    pp_FilterBadChars(filtered);               /* the game's own name filter */
+    if (g_entry != ENTRY_CODE) pp_FilterBadChars(filtered);   /* the game's own name filter (a room code is typed as shown: never starred) */
     for (int i = 0; filtered[i] && i < 12; i++) text[n++] = (char)filtered[i];
     while (n > 0 && text[n - 1] == ' ') n--;
     text[n] = 0;
@@ -448,7 +452,9 @@ static void car_select_watch(void)
 {
     u32 next = (u32)gstate_next;
     if (gstate != 0x100u || next == 0x100u) return;
-    if (next == 0x40000u) {                    /* confirmed */
+    if (next == 0x40000u && match_counting_down())   /* confirmed after the host started the race: the room's cars are set */
+        fprintf(stderr, "[online] car select: confirmed during the race countdown, not sent (field %u)\n", boot_os_field());
+    else if (next == 0x40000u) {               /* confirmed */
         s32 car = ARRAY_AT(car_choice, 0);
         s32 colour = car_colour.current[array_index(car, 13, __LINE__)];
         post_kind(ONLINE_ACT_CHANGE_CAR, car, colour);
@@ -635,6 +641,8 @@ static u32 edge_alpha(f32 y)
 #define HROW_SPACING 40.0f
 /* ... a little wider than the MAIN MENU's, so their longest label (START RACE) centred on the pill clears the cursor */
 #define HROW_PILL_SCALE 1.08f
+#define ROOM_CODE_Y     208                /* the room lobby's ROOM CODE line (screen y, under the rows) */
+#define ROW_OFF_ALPHA   0x60u              /* a row that is off (the lobby's during the race countdown): its pill and text this faded */
 #define HROW_PILL_HALF  (PILL_S1_HALF * HROW_PILL_SCALE)
 /* the x (depth 300) of the centre of a single pill's text: the pill's own centre (each screen's pills are wide enough that its longest
  * label still clears the cursor, PILL_TEXT_LEFT in from the pill's left end) */
@@ -660,17 +668,19 @@ static void update_pills(void)
         obj_orient2(R_CURSOR, HALF_PI, a, 0.4f, 1);
     }
     if (g_hrow) {                                              /* lobby / results: compact rows under the table */
+        int off = g_sc == SC_LOBBY && match_counting_down();   /* dimmed, none lit, no cursor */
         for (int i = 0; i < g_nrows; i++) {
-            ease_flip(R_ROW + i, i == sel && !g_pick);
-            g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - HROW_SPACING * (f32)i; g_rowa[i] = 255;
-            row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, HROW_PILL_SCALE, REC(R_ROW + i)->angle, 255);
+            if (off) REC(R_ROW + i)->angle = 0.0f;           /* unlit at once: no pill edge-on mid-flip while the rows are off */
+            else ease_flip(R_ROW + i, i == sel && !g_pick);
+            g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - HROW_SPACING * (f32)i; g_rowa[i] = off ? ROW_OFF_ALPHA : 255;
+            row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, HROW_PILL_SCALE, REC(R_ROW + i)->angle, g_rowa[i]);
         }
         OnlineRec *r = REC(R_CURSOR);
         f32 ty = g_rowy[sel] * 0.75f, cy = r->xf.pos_y;
         f32 ny = g_snap ? ty : follow(&g_spd[1], cy, ty, 180.0f, 540.0f, 0);
         /* inside the left end of the pill (depth 300), at the cursor's depth 225 (x and y scaled 225 / 300) */
         obj_pos(R_CURSOR, (g_rowx[sel] - HROW_PILL_HALF + PILL_CURSOR_INSET) * 0.75f, ny, 225.0f);
-        obj_show(R_CURSOR, !g_pick);
+        obj_show(R_CURSOR, !g_pick && !off);
         return;
     }
     if (g_sc == SC_BROWSE) { obj_show(R_CURSOR, 0); return; }
@@ -897,6 +907,7 @@ static void input(void)
         if (g_bsel >= g_btop + 8) g_btop = g_bsel - 7;
         return;
     }
+    if (g_sc == SC_LOBBY && match_counting_down()) { g_pick = 0; return; }    /* the rows are off: no key does anything */
     if (g_sc == SC_LOBBY && g_pick) { pick_input(b, rp); return; }
     if (g_sc == SC_LOBBY && you_host()) {      /* the host's controls */
         if (b & B_R) { snd_ok(b); create_open(1); return; }                          /* ROOM SETTINGS */
@@ -965,6 +976,13 @@ static void follow_host(void)
         else if (!g_state.busy && g_state.status[0]) g_wait_room = 0;   /* refused: the status line says why */
         return;
     }
+    /* NEW: a room joined without these screens asking (the page's room link, web/online browser/online-page.ts): its lobby */
+    if (r->in_room && !screens.in_room_seen && (g_sc == SC_ONLINE || g_sc == SC_BROWSE)) {
+        screens.in_room_seen = 1;
+        g_lobby_from = SC_ONLINE; g_sel[SC_LOBBY] = 0; go(SC_LOBBY);
+        return;
+    }
+    screens.in_room_seen = r->in_room;
     if ((g_sc == SC_LOBBY || g_sc == SC_RESULTS) && !r->in_room) { go(SC_ONLINE); return; }
     if (g_state.match.valid && strcmp(g_state.match.match_id, g_match_seen) != 0) {
         snprintf(g_match_seen, sizeof g_match_seen, "%s", g_state.match.match_id);
@@ -985,6 +1003,12 @@ static void follow_host(void)
         g_results_seen = g_state.results.race_no;
         if (g_sc == SC_LOBBY) { g_sel[SC_RESULTS] = 0; go(SC_RESULTS); }
     }
+}
+
+static int match_counting_down(void)
+{
+    if (!g_state.match.valid) return 0;
+    return !g_match_started || strcmp(g_state.match.match_id, g_match_seen) != 0;   /* a new match before follow_host saw it */
 }
 
 void online_screens_create_settings(OnlineSettings *out) { *out = g_cs; }
@@ -1179,7 +1203,7 @@ static void draw_lobby(void)
         else if (mode == ONLINE_MODE_BATTLE) snprintf(extra, sizeof extra, "%s - %d PTS - %d MIN", st->teams ? " - TEAMS" : "", st->points, st->minutes);
         else if (mode == ONLINE_MODE_STUNT) snprintf(extra, sizeof extra, " - %d MIN", st->minutes);
         char vis[24];
-        if (r->is_private) snprintf(vis, sizeof vis, "PRIVATE - CODE %s", r->code); else snprintf(vis, sizeof vis, "PUBLIC");
+        snprintf(vis, sizeof vis, "%s", r->is_private ? "PRIVATE" : "PUBLIC");   /* the code has its own line (draw_room_code) */
         if (mode_has_ai(mode)) snprintf(b, sizeof b, "%s - %s%s - AI FILL %s - %s", online_mode_name(mode), track_name(mode, st->track, t, sizeof t),
                                         extra, st->ai_fill ? "ON" : "OFF", vis);
         else snprintf(b, sizeof b, "%s - %s%s - %s", online_mode_name(mode), track_name(mode, st->track, t, sizeof t), extra, vis);
@@ -1257,6 +1281,15 @@ static void draw_lobby(void)
         line_s(133, b, 3);
     }
 }
+/* NEW: the room's join code, on every page in the room, at the foot of the room lobby: what a friend types in JOIN BY CODE */
+static void draw_room_code(void)
+{
+    char b[32];
+    if (!room()->code[0]) return;
+    snprintf(b, sizeof b, "ROOM CODE  %s", room()->code);
+    depth(0.0f);
+    line_c(ROOM_CODE_Y, b, C_YELLOW);
+}
 /* the results row of this player: a place's seat is -1 for a drone (no seat), so only a seat in range is looked up */
 static int result_is_you(const OnlineResults *res, int p)
 {
@@ -1299,7 +1332,8 @@ static void draw_results(void)
             colour(you ? C_YELLOW : C_WHITE); text_at(x + 6, y, hstr(t));
             colour(you ? C_YELLOW : human ? C_WHITE : C_GREY); text_at(x + 40, y, hstr(res->places[p].name));
             s32 ms = res->places[p].time_ms;
-            if (ms < 0) snprintf(b, sizeof b, "DNF");
+            /* a car still racing when the last human finished has no time: "DNF" is a player's who left or dropped, a drone shows "-" */
+            if (ms < 0) snprintf(b, sizeof b, human ? "DNF" : "-");
             else snprintf(b, sizeof b, "%d:%02d.%03d", ms / 60000, (ms / 1000) % 60, ms % 1000);
             text_r(x + 149, y, hstr(b));
         }
@@ -1356,7 +1390,7 @@ s32 online_draw(Blit *elem)
     justify = 0;
     draw_title();
     if (g_sc == SC_BROWSE) draw_browse();
-    else if (g_sc == SC_LOBBY) draw_lobby();
+    else if (g_sc == SC_LOBBY) { draw_lobby(); draw_room_code(); }
     else if (g_sc == SC_RESULTS) draw_results();
     draw_rows();
     if (g_sc == SC_ONLINE && !g_wait_room) draw_hint();

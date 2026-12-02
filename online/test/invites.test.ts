@@ -275,6 +275,38 @@ describe('the gate', () => {
     ]);
   });
 
+  it("a room link: a member's room invite lets a browser with no cookie in and join by the code; it ends with the member's invite", async () => {
+    const { code, invite } = await createInvite(ctx, { label: 'ALEX' });
+    const host = await browser('ALEX').login({}, code);
+    const { room } = await host.ok('POST', '/api/rooms', { visibility: 'private' });
+    const outsider = await browser('DREW').login({}, code);
+    expect((await outsider.call('POST', `/api/rooms/${room.id}/invite`, {})).body.error).toBe('not_member');
+    const link = await host.ok('POST', `/api/rooms/${room.id}/invite`, {});
+    expect(link.roomCode).toBe(room.code);
+    expect(link.invite).toMatch(INVITE_CODE_RE);
+    expect(link.invite).not.toBe(code);
+    const friend = await browser('BLAKE').login({}, link.invite);
+    const joined = await friend.ok('POST', '/api/rooms/join', { code: room.code.toLowerCase() });
+    expect(joined.room.id).toBe(room.id);
+    // a friend's own room link does not make another one
+    expect((await friend.call('POST', `/api/rooms/${room.id}/invite`, {})).body.error).toBe('invite_required');
+    // the room code alone opens nothing
+    expect(await browser().openInvite(room.code)).toBe('/?invite_status=invite_invalid');
+    await revokeInvite(ctx, invite.id);
+    clock.t += ctx.config.inviteCacheMs + 1;
+    expect((await friend.call('GET', '/api/rooms')).body.error).toBe('invite_required');
+    expect(await browser().openInvite(link.invite)).toBe('/?invite_status=invite_revoked');
+  });
+
+  it('a room link expires after a day', async () => {
+    const { code } = await createInvite(ctx, { label: 'ALEX' });
+    const host = await browser('ALEX').login({}, code);
+    const { room } = await host.ok('POST', '/api/rooms', {});
+    const link = await host.ok('POST', `/api/rooms/${room.id}/invite`, {});
+    clock.t += 24 * 3600 * 1000 + 1;
+    expect(await browser().openInvite(link.invite)).toBe('/?invite_status=invite_expired');
+  });
+
   it('another instance sees a revocation within inviteCacheMs', async () => {
     const { code, invite } = await createInvite(ctx, { label: 'ALEX' });
     const a = await browser().login({}, code);

@@ -256,6 +256,11 @@ export class LobbyScreensHost {
     this.state.region_name = REGION_NAMES[this.region] ?? REGION_NAMES[0];
   }
 
+  /** The id of the room the player is in, or null. */
+  get roomId(): string | null {
+    return this.roomView?.id ?? null;
+  }
+
   /** This machine's clock minus the lobby server's (ms), for NetMatch's serverOffsetMs. */
   get localMinusServerMs(): number {
     return -this.serverOffsetMs;
@@ -279,6 +284,15 @@ export class LobbyScreensHost {
     this.state.results = emptyResults();
     await this.perform({ ...emptyAction(OnlineActionKind.MATCH_DONE) });
     this.state.status = status;
+    this.publish();
+  }
+
+  /**
+   * A room link (`?room=<code>`, browser/online-page.ts): join that room as JOIN BY CODE would. The screens go to its lobby when the
+   * player is on the ONLINE screens (game/boot/boot_online.c follow_host).
+   */
+  async joinFromLink(code: string): Promise<void> {
+    await this.perform({ ...emptyAction(OnlineActionKind.JOIN_CODE), text: code });
     this.publish();
   }
 
@@ -336,7 +350,31 @@ export class LobbyScreensHost {
 
   // ------------------------------------------------------------------ actions
 
+  /**
+   * The room lobby's actions: none of them runs while a started race counts down (the screens turn those rows off; this keeps
+   * anything else the page posts from changing the room before the race takes the screen).
+   */
+  static readonly LOBBY_ACTIONS: ReadonlySet<OnlineActionKind> = new Set([
+    OnlineActionKind.READY,
+    OnlineActionKind.LEAVE,
+    OnlineActionKind.CHANGE_CAR,
+    OnlineActionKind.KICK,
+    OnlineActionKind.HAND_HOST,
+    OnlineActionKind.SETTINGS,
+    OnlineActionKind.START,
+    OnlineActionKind.REMATCH,
+  ]);
+
+  /** A match request is in hand and its start is still ahead (on the lobby server's clock). */
+  matchCountingDown(): boolean {
+    return this.matchRequest !== null && this.serverNow() < this.matchRequest.startAt;
+  }
+
   async perform(a: OnlineAction): Promise<void> {
+    if (LobbyScreensHost.LOBBY_ACTIONS.has(a.kind as OnlineActionKind) && this.matchCountingDown()) {
+      console.log(`[online] lobby action ${a.kind} ignored: the race is counting down`);
+      return;
+    }
     try {
       this.state.status = '';
       if (a.kind !== OnlineActionKind.SET_NAME && this.state.connection !== OnlineConnection.CONNECTED) {

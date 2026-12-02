@@ -146,6 +146,36 @@ describe('LobbyScreensHost', () => {
     expect(quick.room.seats[1].kind).toBe(OnlineSeatKind.AI);
   });
 
+  it('ignores the room lobby actions while a started race counts down', async () => {
+    const a = await player('CARA');
+    const b = await player('DREW');
+    const created = await a.act(OnlineActionKind.CREATE, (x) => (x.settings = defaultSettings()));
+    await b.act(OnlineActionKind.JOIN, (x) => (x.room_id = created.room.id));
+    await b.act(OnlineActionKind.READY, (x) => (x.value = 1));
+    const started = await a.act(OnlineActionKind.START);
+    expect(started.match.valid).toBe(1);
+    await b.poll();
+    expect(b.host.matchCountingDown()).toBe(true);
+    for (const [who, kind] of [
+      [b, OnlineActionKind.LEAVE],
+      [b, OnlineActionKind.READY],
+      [b, OnlineActionKind.CHANGE_CAR],
+      [a, OnlineActionKind.SETTINGS],
+      [a, OnlineActionKind.KICK],
+      [a, OnlineActionKind.START],
+    ] as const) {
+      const after = await who.act(kind, (x) => (x.settings = defaultSettings()));
+      expect(after.room.in_room).toBe(1);
+      expect(after.status).toBe('');
+    }
+    expect((await a.poll()).room.humans).toBe(2);
+    // once the start is behind, the actions run again (here: a leave)
+    await b.poll();
+    for (let k = 0; k < 30 && b.host.matchCountingDown(); k++) await b.poll();
+    expect(b.host.matchCountingDown()).toBe(false);
+    expect((await b.act(OnlineActionKind.LEAVE)).room.in_room).toBe(0);
+  });
+
   it('reports an unreachable lobby', async () => {
     const port = new MemoryScreensPort();
     const { LobbyClient } = await import('../src/lobby-client.js');

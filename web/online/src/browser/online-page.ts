@@ -46,6 +46,7 @@ import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port
 import { BoardRuns, type BoardRunLog } from './records-run.js';
 import type { SoloApp, SoloModule } from './solo-session.js';
 import { WorkerMatch } from './worker-match.js';
+import { RoomInviteButton, takeRoomLink } from './room-invite.js';
 
 export { startRollbackTest } from './rollback-test-page.js';
 export { startLeaderboardPage } from './leaderboard-page.js';
@@ -165,6 +166,9 @@ export interface PageState {
   cutNetwork(): void;
   /** The race menu of the current match (race-menu.ts), null outside a race. */
   raceMenu(): RaceMenuState | null;
+  /** The room link "Copy invite" made last (room-invite.ts), or null; copyInvite() makes one now. */
+  inviteLink(): string | null;
+  copyInvite(): Promise<string | null>;
 }
 
 export interface MatchLog {
@@ -309,7 +313,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     boardRuns: [],
     cutNetwork: () => match?.cutNetwork(),
     raceMenu: () => match?.raceMenuState() ?? null,
+    inviteLink: () => inviteButton?.lastLink ?? null,
+    copyInvite: async () => (await inviteButton?.copy()) ?? null,
   };
+  let inviteButton: RoomInviteButton | null = null;
   (window as unknown as { rushOnline: PageState }).rushOnline = page;
   const pendingCaptures: string[] = [];
   const fail = (e: unknown) => {
@@ -373,6 +380,18 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   await host.connect(firstName);
   host.startLoop(100);
   page.phase = 'screens';
+  // the room link (room-invite.ts): a page opened with ?room=<code> joins that room; "Copy invite" makes such a link while in a room
+  const roomFromLink = takeRoomLink();
+  if (roomFromLink) {
+    console.log(`[online] room link: joining room ${roomFromLink}`);
+    void host.joinFromLink(roomFromLink).then(() => {
+      if (host.state.room.in_room)
+        (window as unknown as { RushSite?: { toast(k: string, t: string, x: string, ms: number): void } }).RushSite?.toast(
+          'info', `In room ${host.state.room.code}`, 'Choose ONLINE in the main menu to see the room.', 9000);
+    });
+  }
+  inviteButton = new RoomInviteButton(host, client, () => page.phase === 'screens' && !match?.onScreen && !boardRuns.active);
+  setInterval(() => inviteButton?.update(), 250);
   app.audioAttach(screens);
   void app.audioContextStart();
   const savePak = app.pakSaver(screens);

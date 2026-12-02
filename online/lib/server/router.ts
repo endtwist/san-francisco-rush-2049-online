@@ -18,6 +18,7 @@ import {
   unauthorized,
 } from './http.js';
 import {
+  createRoomInvite,
   inviteSessionOf,
   invitesRequired,
   codeFromUrl,
@@ -193,6 +194,18 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
         if (req.headers.has('authorization')) s = await auth();
         else await requireInvite(ctx, req);
         return json(room(await readRoom(ctx, s, a, url.searchParams.get('code'))));
+      }
+      if (b === 'invite' && m === 'POST') {
+        // a member's link for a friend (the page's "Copy invite"): a room invite under the member's own invite, or none when the lobby
+        // needs no invites; the page puts it and the room code in the link
+        const s = await auth();
+        await rateLimit(ctx, 'mutate', s.playerId);
+        const r = await getRoom(ctx, a);
+        if (!r.members.some((x) => x.playerId === s.playerId))
+          throw new HttpError(403, 'not_member', 'you are not in this room');
+        if (!invitesRequired(ctx.env)) return json({ roomCode: r.code, invite: null });
+        if (!s.inviteId) throw new HttpError(403, 'invite_required', 'your session has no invite to share');
+        return json({ roomCode: r.code, invite: (await createRoomInvite(ctx, s.inviteId, r.code)).code });
       }
       if (b === 'match' && m === 'GET') {
         const s = await auth();

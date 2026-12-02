@@ -111,6 +111,12 @@ public final class RHLELook {
     static let debugView: Int32 = ProcessInfo.processInfo.environment["RUSH_LOOK_DEBUG"] == "motion" ? 1 : 0
     static let shutter: Float = 0.45
     static let blurMaxPixels: Float = 44
+    /// Motion blur by speed (the watched car's, the look's view-side input as for the shake): the shutter is `shutter` at
+    /// blurSpeedMid, blurScaleTop times it from blurSpeedTop up, blurScaleStill times it standing, linear between; eased per refresh
+    /// (hle_look.c blur_speed_scale).
+    static let blurSpeedMid: Float = 120, blurSpeedTop: Float = 220
+    static let blurScaleStill: Float = 0.6, blurScaleTop: Float = 1.4
+    static let blurScaleRate: Float = 2
 
     public let renderer: RHLERenderer
     /// RUSH_LOOK_NO_BLUR=1 (dev): no motion blur (to compare a picture with and without it).
@@ -147,6 +153,8 @@ public final class RHLELook {
     private var boostLevel: Float = 0
     private var lastSpeed: Float = 0
     private var boostHold: Double = 0
+    /// The eased motion blur scale by speed (blurSpeedScale); 0 before the first refresh.
+    private var blurScale: Float = 0
     private var frameNumber = 0
     private var sceneCache: (frame: RHLEFrame, scene: [Bool], hidden: Set<Int>, cars: Set<Int>, views: Int)?
     private var compositeState: (pipeline: MTLRenderPipelineState, depth: MTLDepthStencilState, samples: Int)?
@@ -394,6 +402,22 @@ public final class RHLELook {
         return kick
     }
 
+    /// The motion blur's shutter scale by speed this refresh, eased from the last refresh's.
+    func blurSpeedScale() -> Float {
+        let dt = Float(min(max(refreshInterval, 1.0 / 240), 0.1))
+        let s = max(0, speed)
+        let target: Float
+        if s < RHLELook.blurSpeedMid {
+            target = RHLELook.blurScaleStill + (1 - RHLELook.blurScaleStill) * s / RHLELook.blurSpeedMid
+        } else if s < RHLELook.blurSpeedTop {
+            target = 1 + (RHLELook.blurScaleTop - 1) * (s - RHLELook.blurSpeedMid) / (RHLELook.blurSpeedTop - RHLELook.blurSpeedMid)
+        } else {
+            target = RHLELook.blurScaleTop
+        }
+        blurScale = blurScale <= 0 ? target : blurScale + (target - blurScale) * min(1, dt * RHLELook.blurScaleRate)
+        return blurScale
+    }
+
     // MARK: encode
 
     /// Draw the frame's 3D view with the look into `output` (the shadow map, the scene, the post-processing), in `cb`. `vertices`:
@@ -411,9 +435,10 @@ public final class RHLELook {
         stageMs = []
         let fx = effects
         let kick = viewKick()
+        let blur = blurSpeedScale()
         if trace && frameNumber % 30 == 0 {
-            FileHandle.standardError.write(Data(String(format: "[look] venue %d speed %.1f boost pad %d level %.2f shown fields %.1f interval %.4f kick %.3f\n",
-                                                       venueIndex, speed, boosting ? 1 : 0, boostLevel, shownFields, refreshInterval, kick.x).utf8))
+            FileHandle.standardError.write(Data(String(format: "[look] venue %d speed %.1f boost pad %d level %.2f shown fields %.1f interval %.4f kick %.3f blur %.2f\n",
+                                                       venueIndex, speed, boosting ? 1 : 0, boostLevel, shownFields, refreshInterval, kick.x, blur).utf8))
         }
         if trace && !tracedCarDraws {
             tracedCarDraws = true
@@ -542,7 +567,7 @@ public final class RHLELook {
         u.gradeP = SIMD4(venue.exposure, venue.contrast, venue.saturation, fx.contains(.taa) ? 0.2 : 0)
         u.gradeShadow = SIMD4(venue.shadowGrade, 0); u.gradeHigh = SIMD4(venue.highlightGrade, 0)
         u.taaP = SIMD4(0.9, shownFields, historyValid ? 1 : 0, 0)
-        u.mbP = SIMD4(RHLELook.shutter, RHLELook.blurMaxPixels * Float(H) / 1440, 0, 0)
+        u.mbP = SIMD4(RHLELook.shutter * blur, RHLELook.blurMaxPixels * max(1, blur) * Float(H) / 1440, 0, 0)
         var flags: Int32 = 0
         if shadows { flags |= RHLELook.shadowsBit }
         if fx.contains(.reflections) && venue.wetness > 0 && oneView { flags |= RHLELook.reflectionsBit }
