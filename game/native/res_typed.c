@@ -371,14 +371,9 @@ int gfx_origin_of(const void *p, u32 *word)
     }
     if (n64_root_origin(p, word))
         return 1;
-    for (i = 0; i < TYPED_SLOTS; i++)
-        if (typed[i].res != NULL && (*word = nl_res_n64(typed[i].res, p)) != 0)
-            return 1;
-    /* a dropped slot's objects (quarantine): a pointer the game still holds into them is the address the original's word keeps, the place the
-     * resource had (a blit's texture after the bank it came from was replaced) */
-    for (i = 0; i < QUARANTINE; i++)
-        if (quarantine[i] != NULL && (*word = nl_res_n64(quarantine[i], p)) != 0)
-            return 1;
+    /* the frame's output blocks before the resources (a display list's vertex and matrix words are mostly theirs): they are the game's own
+     * statics (gfx_frame_begin.c, render_view.c), never an object a loader allocated, so no resource's map holds them and the order changes
+     * no answer (NEW: the order, for the time a race spends here) */
     for (i = 0; i < FRAME_OUTPUTS; i++) {
         const u8 *lo = (const u8 *)frame_outputs[i].host;
 
@@ -387,6 +382,14 @@ int gfx_origin_of(const void *p, u32 *word)
             return 1;
         }
     }
+    for (i = 0; i < TYPED_SLOTS; i++)
+        if (typed[i].res != NULL && (*word = nl_res_n64(typed[i].res, p)) != 0)
+            return 1;
+    /* a dropped slot's objects (quarantine): a pointer the game still holds into them is the address the original's word keeps, the place the
+     * resource had (a blit's texture after the bank it came from was replaced) */
+    for (i = 0; i < QUARANTINE; i++)
+        if (quarantine[i] != NULL && (*word = nl_res_n64(quarantine[i], p)) != 0)
+            return 1;
     if (p == frame_task_rdp_size_object()) {
         *word = RDP_SIZE_ORIGIN;
         return 1;

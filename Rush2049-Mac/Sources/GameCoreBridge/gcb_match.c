@@ -252,6 +252,7 @@ int gcb_match_rollback_to(long tick)
     if (!g_host.active || tick < 0 || tick > g_simulated + 1) return -1;
     if (g_host.ops.restore(g_host.ops.user, tick - 1) != 0) return -1;
     heap_record_index_drop();   /* a cache of the records that were live (native/view_pass.h) */
+    nl_map_host_index_drop();   /* a cache of the address maps as they were (native/loaders/nl_core.h) */
     /* g_simulated and g_seat_mode came back with the state; the hashes of the ticks after it are void */
     for (int i = 0; i < HASHES_KEPT; i++) if (g_host.hash_tick[i] >= tick) g_host.hash_tick[i] = -1;
     return 0;
@@ -270,6 +271,7 @@ int gcb_match_reset_to_start(void)
 {
     if (!g_host.active || g_host.ops.restore(g_host.ops.user, -1) != 0) return -1;
     heap_record_index_drop();
+    nl_map_host_index_drop();
     /* the fast-forward re-simulates every tick this machine has shown: highest stays, so each of them runs with the view off (no frame
      * recorded, no audio mixed: gcb_set_resimulating) and only the ticks past it are drawn */
     for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
