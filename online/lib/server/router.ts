@@ -15,6 +15,7 @@ import {
   json,
   notFound,
   readJson,
+  unauthorized,
 } from './http.js';
 import {
   inviteSessionOf,
@@ -50,7 +51,7 @@ import {
   hostTermView,
   reportHostLost,
 } from './rooms.js';
-import { createSession, renameSession, requireSession, type Session } from './sessions.js';
+import { createSession, renameSession, requireSession, sessionOfToken, type Session } from './sessions.js';
 import { pollSignals, sendSignal } from './signal.js';
 import { mintTurn, turnConfigured } from './turn.js';
 
@@ -198,6 +199,12 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
         if (!r.members.some((x) => x.playerId === s.playerId))
           throw new HttpError(403, 'not_member', 'you are not in this room');
         return json({ phase: r.phase, raceNo: r.raceNo, match: r.match, hostTerm: hostTermView(r) });
+      }
+      if (m === 'POST' && b === 'leave' && !req.headers.has('authorization')) {
+        // a closing page's beacon (navigator.sendBeacon sends no headers): the session token is in the body
+        const token = (await body()).token;
+        if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,128}$/.test(token)) throw unauthorized();
+        return json(await leaveRoom(ctx, await sessionOfToken(ctx, token), a));
       }
       if (m === 'POST') {
         const s = await auth();

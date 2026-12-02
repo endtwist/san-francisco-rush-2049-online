@@ -55,6 +55,11 @@ export interface LobbyClientOptions {
   headers?: Record<string, string>;
   /** A session token kept from an earlier visit. */
   token?: string;
+  /**
+   * The browser's identity secret (leaderboard-client.ts loadIdentity): sent when a session is made, so the lobby gives this browser
+   * the same player id on every visit and a reloaded page takes back its room seat (online/lib/server/sessions.ts).
+   */
+  browserSecret?: string;
 }
 
 export interface Health {
@@ -124,12 +129,14 @@ export class LobbyClient {
   private readonly fetchFn: typeof fetch;
   private readonly baseUrl: string;
   private readonly extraHeaders: Record<string, string>;
+  private readonly browserSecret: string | null;
 
   constructor(baseUrl: string, opts: LobbyClientOptions = {}) {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.fetchFn = opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.extraHeaders = opts.headers ?? {};
     this.token = opts.token ?? null;
+    this.browserSecret = opts.browserSecret ?? null;
   }
 
   async request<T>(method: string, path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
@@ -178,7 +185,12 @@ export class LobbyClient {
   }
 
   async createSession(name: string, buildHash?: string): Promise<SessionInfo> {
-    const s = await this.request<SessionInfo>('POST', '/api/session', { name, buildHash }, { auth: false });
+    const s = await this.request<SessionInfo>(
+      'POST',
+      '/api/session',
+      { name, buildHash, ...(this.browserSecret ? { secret: this.browserSecret } : {}) },
+      { auth: false },
+    );
     this.token = s.token;
     this.playerId = s.playerId;
     this.name = s.name;
@@ -266,6 +278,16 @@ export class LobbyClient {
 
   leave(roomId: string): Promise<{ closed: boolean }> {
     return this.request('POST', `/api/rooms/${enc(roomId)}/leave`, {});
+  }
+
+  /**
+   * Leave from a closing page (pagehide): best effort, with navigator.sendBeacon, which outlives the page but sends no headers, so the
+   * token goes in a text/plain body (a CORS-simple request). Returns whether the browser queued it.
+   */
+  leaveBeacon(roomId: string, send: (url: string, body: Blob) => boolean): boolean {
+    if (!this.token) return false;
+    const body = new Blob([JSON.stringify({ token: this.token })], { type: 'text/plain' });
+    return send(`${this.baseUrl}/api/rooms/${enc(roomId)}/leave`, body);
   }
 
   async settings(roomId: string, patch: SettingsPatch): Promise<RoomView> {

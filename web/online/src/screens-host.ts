@@ -72,6 +72,7 @@ const STATUS_OF_CODE: Record<string, string> = {
   rate_limited: 'TOO MANY REQUESTS - WAIT A MOMENT',
   unauthorized: 'SESSION EXPIRED',
   invite_required: 'YOU NEED AN INVITE LINK',
+  superseded: 'CONNECTION LOST: OPENED IN ANOTHER TAB',
   [NETWORK_ERROR]: 'LOBBY UNREACHABLE',
 };
 
@@ -237,6 +238,8 @@ export class LobbyScreensHost {
   private lastPoll = -Infinity;
   private serverOffsetMs = 0;
   private finishedMatchId: string | null = null;
+  /** Another tab of this browser took the player's session over (409 superseded): this page no longer acts for the player. */
+  supersededByAnotherTab = false;
   private loop: ReturnType<typeof setTimeout> | null = null;
   private readonly pollMs: number;
   private readonly now: () => number;
@@ -362,13 +365,13 @@ export class LobbyScreensHost {
           );
           break;
         case OnlineActionKind.JOIN:
-          this.setRoom(await this.client.joinRoom(a.room_id));
+          this.enterRoom(await this.client.joinRoom(a.room_id));
           break;
         case OnlineActionKind.JOIN_CODE:
-          this.setRoom(await this.client.joinByCode(a.text));
+          this.enterRoom(await this.client.joinByCode(a.text));
           break;
         case OnlineActionKind.QUICK:
-          this.setRoom(
+          this.enterRoom(
             (
               await this.client.quickMatch({
                 mode: a.filter_mode >= 0 ? modeId(a.filter_mode) : undefined,
@@ -426,12 +429,43 @@ export class LobbyScreensHost {
     } catch (e) {
       this.state.status = statusOf(e);
       if (e instanceof LobbyError && e.status === 0) this.state.connection = OnlineConnection.ERROR;
+      if (e instanceof LobbyError && e.code === 'superseded') this.takenOverByAnotherTab();
       if (
         e instanceof LobbyError &&
         (e.code === 'room_not_found' || e.code === 'not_member' || e.code === 'kicked')
       )
         this.setRoom(null);
     }
+  }
+
+  /**
+   * The page is closing (pagehide): leave the room with a beacon, so the seat goes now rather than when its presence expires. Not
+   * when another tab has the session: that tab holds the seat. `send` is navigator.sendBeacon.
+   */
+  leaveOnUnload(send: (url: string, body: Blob) => boolean): boolean {
+    if (this.supersededByAnotherTab || !this.roomView || this.state.connection !== OnlineConnection.CONNECTED)
+      return false;
+    return this.client.leaveBeacon(this.roomView.id, send);
+  }
+
+  /**
+   * A room this page joined (by id, code or quick match). A rejoin while the room is racing (the page reloaded mid-race) does not
+   * enter the race under way, whose seat the protocol has handed to a drone: the page waits in the room lobby for the next race.
+   */
+  private enterRoom(r: RoomView): void {
+    if (r.phase === 'racing' && r.match && !this.matchRequest) {
+      this.finishedMatchId = r.match.matchId;
+      this.state.status = 'A RACE IS IN PROGRESS';
+    }
+    this.setRoom(r);
+  }
+
+  /** Another tab of this browser made a newer session for the player: this page stops polling and shows why. */
+  private takenOverByAnotherTab(): void {
+    this.supersededByAnotherTab = true;
+    this.state.connection = OnlineConnection.ERROR;
+    this.state.status = statusOf(new LobbyError(409, 'superseded', ''));
+    this.setRoom(null);
   }
 
   private playerAt(seat: number): string {
@@ -450,6 +484,7 @@ export class LobbyScreensHost {
       else if (this.browsing) await this.refreshList();
     } catch (e) {
       this.state.status = statusOf(e);
+      if (e instanceof LobbyError && e.code === 'superseded') this.takenOverByAnotherTab();
       if (
         e instanceof LobbyError &&
         (e.code === 'room_not_found' || e.code === 'not_member' || e.code === 'kicked')

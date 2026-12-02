@@ -319,8 +319,11 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   records.publish();
   void records.setPlayerName(firstName);
   let recordsName = firstName;
-  const client = new LobbyClient(lobbyUrl);
+  // the identity's secret makes this browser the same lobby player on every visit: a reload takes back its room seat
+  const client = new LobbyClient(lobbyUrl, { browserSecret: identity.secret });
   const host = new LobbyScreensHost(client, port, { pollMs: 1000 });
+  // a closing tab leaves its room now (best effort); without it the seat goes when its presence expires
+  window.addEventListener('pagehide', () => host.leaveOnUnload((url, body) => navigator.sendBeacon(url, body)));
   await host.connect(firstName);
   host.startLoop(100);
   page.phase = 'screens';

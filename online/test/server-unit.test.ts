@@ -631,3 +631,73 @@ describe('input validation', () => {
     }
   });
 });
+
+describe('a browser holds one seat (its identity secret)', () => {
+  const secretA = 'a'.repeat(43);
+  const secretB = 'b'.repeat(43);
+  const hostSecret = 'h'.repeat(43);
+  const seatsOf = async (p: Player, id: string) =>
+    ((await p.ok('GET', `/api/rooms/${id}`)).room.members as { playerId: string; seat: number }[]).map(
+      (m) => `${m.playerId}@${m.seat}`,
+    );
+
+  it('the same identity joining twice has one seat; different identities two', async () => {
+    const host = await player('HOST', { secret: hostSecret });
+    const id = (await host.ok('POST', '/api/rooms', {})).room.id;
+    const first = await player('TUNA', { secret: secretA });
+    await first.ok('POST', `/api/rooms/${id}/join`, {});
+    // the page reloads: a new session from the same browser is the same player and takes its seat back
+    const reloaded = await player('TUNA', { secret: secretA });
+    expect(reloaded.playerId).toBe(first.playerId);
+    await reloaded.ok('POST', `/api/rooms/${id}/join`, {});
+    expect(await seatsOf(host, id)).toEqual([`${host.playerId}@0`, `${first.playerId}@1`]);
+    // the tab left behind no longer acts for the player
+    const stale = await first.call('GET', `/api/rooms/${id}`);
+    expect(stale.status).toBe(409);
+    expect(stale.body.error).toBe('superseded');
+    // another browser is another player and another seat
+    const other = await player('EEL', { secret: secretB });
+    expect(other.playerId).not.toBe(first.playerId);
+    await other.ok('POST', `/api/rooms/${id}/join`, {});
+    expect(await seatsOf(host, id)).toHaveLength(3);
+  });
+
+  it('a reloading host keeps its seat and the host', async () => {
+    const host = await player('HOST', { secret: hostSecret });
+    const id = (await host.ok('POST', '/api/rooms', {})).room.id;
+    const guest = await player('TUNA', { secret: secretA });
+    await guest.ok('POST', `/api/rooms/${id}/join`, {});
+    const back = await player('HOST', { secret: hostSecret });
+    const room = (await back.ok('POST', `/api/rooms/${id}/join`, {})).room;
+    expect(room.hostId).toBe(host.playerId);
+    expect(room.members).toHaveLength(2);
+  });
+
+  it("a closing page's beacon leaves (token in the body); a superseded tab's beacon cannot", async () => {
+    const host = await player('HOST', { secret: hostSecret });
+    const id = (await host.ok('POST', '/api/rooms', {})).room.id;
+    const first = await player('TUNA', { secret: secretA });
+    await first.ok('POST', `/api/rooms/${id}/join`, {});
+    const second = await player('TUNA', { secret: secretA });
+    await second.ok('POST', `/api/rooms/${id}/join`, {});
+    const beacon = (token: string) =>
+      inProcess(ctx)(
+        new Request(`http://test/api/rooms/${id}/leave`, {
+          method: 'POST',
+          headers: { 'content-type': 'text/plain', 'x-forwarded-for': '10.9.9.9' },
+          body: JSON.stringify({ token }),
+        }),
+      );
+    expect((await beacon(first.token)).status).toBe(409);
+    expect(await seatsOf(host, id)).toHaveLength(2);
+    expect((await beacon(second.token)).status).toBe(200);
+    expect(await seatsOf(host, id)).toEqual([`${host.playerId}@0`]);
+  });
+
+  it('a session without a secret still gets a random player id', async () => {
+    const a = await player('ANON');
+    const b = await player('ANON');
+    expect(a.playerId).not.toBe(b.playerId);
+    expect(a.playerId).toMatch(/^p[a-z2-9]{11}$/);
+  });
+});

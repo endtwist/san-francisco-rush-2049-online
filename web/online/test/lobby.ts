@@ -33,8 +33,9 @@ export async function startLobby(): Promise<LocalLobby> {
 }
 
 /** A client that looks like its own machine to the lobby's per-IP limits, holding the invite cookie unless `invited` is false. */
-export function clientFor(lobby: LocalLobby, index: number, invited = true): LobbyClient {
+export function clientFor(lobby: LocalLobby, index: number, invited = true, browserSecret?: string): LobbyClient {
   return new LobbyClient(lobby.url, {
+    browserSecret,
     headers: {
       'x-forwarded-for': `10.20.${index >> 8}.${index & 255}`,
       ...(invited ? { cookie: lobby.inviteCookie } : {}),
