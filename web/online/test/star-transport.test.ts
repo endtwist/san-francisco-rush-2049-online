@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { LobbyClient } from '../src/lobby-client.js';
 import { SignalChannel } from '../src/signalling.js';
-import { CHANNEL_INIT, StarTransport, type SeatPlayer } from '../src/star-transport.js';
+import { CHANNEL_INIT, StarTransport, type DataChannelLike, type SeatPlayer } from '../src/star-transport.js';
 import { iceServers } from '../src/turn.js';
 import { FakeDataChannel, FakePeerConnection, fakePeerConnection } from './fake-rtc.js';
 import { clientFor, startLobby, type LocalLobby } from './lobby.js';
@@ -21,6 +21,52 @@ async function until(cond: () => boolean, ms = 5000) {
 }
 
 describe('StarTransport over the lobby signalling', () => {
+  it('hands a link\'s channel to its owner when asked (adoptChannel), and takes its state from it by link id', async () => {
+    const clients: LobbyClient[] = [];
+    for (let i = 0; i < 2; i++) {
+      const c = clientFor(lobby, 300 + i);
+      await c.createSession(`ADOPT ${i}`);
+      clients.push(c);
+    }
+    const room = await clients[0].createRoom({ name: 'ADOPT ROOM' });
+    await clients[1].joinRoom(room.id);
+    const members = (await clients[0].getRoom(room.id)).members;
+    const players: SeatPlayer[] = members.map((m) => ({ seat: m.seat, playerId: m.playerId }));
+    const ice = await iceServers(clients[0]);
+    const adopted: { seat: number; linkId: number; channel: DataChannelLike }[] = [];
+    const onMessage = vi.fn();
+    const transports = clients.map((c, i) => {
+      const seat = members.find((m) => m.playerId === c.playerId)!.seat;
+      return new StarTransport({
+        signal: new SignalChannel(c, room.id, { waitMs: 500 }),
+        selfSeat: seat,
+        hostSeat: 0,
+        players,
+        iceServers: ice.iceServers,
+        peerConnection: fakePeerConnection,
+        onMessage,
+        // the host gives its channel away; the peer keeps its own
+        adoptChannel: i === 0 ? (s, channel, linkId) => (adopted.push({ seat: s, linkId, channel }), true) : undefined,
+      });
+    });
+    await transports[1].start();
+    await transports[0].start();
+    const host = transports[0];
+    await until(() => adopted.length === 1 && transports[1].linkState(0) === 'open');
+    expect(host.linkState(1)).toBe('connecting');           // its state now comes from the owner
+    host.channelState(1, adopted[0].linkId + 1, 'open');     // another link's news: ignored
+    expect(host.linkState(1)).toBe('connecting');
+    host.channelState(1, adopted[0].linkId, 'open');
+    expect(host.linkState(1)).toBe('open');
+    expect(host.send(1, new Uint8Array([1]))).toBe(false);  // the owner sends on it, not the transport
+    await until(() => {
+      adopted[0].channel.send(new TextEncoder().encode('from the owner'));
+      return onMessage.mock.calls.length > 0;
+    });
+    expect(new TextDecoder().decode(onMessage.mock.calls[0][1] as Uint8Array)).toBe('from the owner');
+    for (const t of transports) await t.close();
+  });
+
   it('connects the host to 4 peers and carries datagrams both ways', async () => {
     const n = 5;
     const clients: LobbyClient[] = [];
