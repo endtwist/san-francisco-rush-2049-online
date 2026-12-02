@@ -126,9 +126,13 @@ void gcb_hle_set_build_on_record(int on);
  * the tick that was running when the frame gcb_hle_take_built took last was built (-1: none, or built outside a match). */
 void gcb_hle_set_record_tick(long tick);
 long gcb_hle_built_tick(void);
-/* the cars' positions at a match tick that recorded a frame (gcb_match_advance notes them): x, y, z (ft) and kind (2 human, 1 AI) per car;
+/* the cars' positions as the frame of a match tick shows them (gcb_match_advance notes them: each car's dead-reckoned position, at the tick of
+ * the state the frame shows, gcb_hle_built_retag): x, y, z (ft) and kind (2 human, 1 AI) per car;
  * the number of cars, 0 when that tick is not among the last few noted */
 void gcb_hle_note_frame_cars(long tick);
+/* after match tick field_tick's fields: the frame built in them carries the tick of the state it shows (the tick before, or that one);
+ * returns it (field_tick when none was built) */
+long gcb_hle_built_retag(long field_tick);
 int  gcb_hle_frame_cars(long tick, float out[16][4]);
 int   gcb_hle_take_built(uint8_t **out, size_t *len, void **blend, uint32_t *task);
 void  gcb_hle_snapshot_free(void *snap);

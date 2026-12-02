@@ -818,7 +818,8 @@ static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, s
 
 /* build at the RSP start (gcb_hle_set_build_on_record): the newest built frame, until gcb_hle_take_built takes it (view state) */
 static int g_build_on_record;
-static struct { uint8_t *blob; size_t len; void *blend; uint32_t task; int draws; GcbFrameViews views; long tick; } g_built;
+/* tick: the match tick of the state the frame shows (gcb_hle_built_retag); state_tick: that state's sim tick count (app_frame_state_tick) */
+static struct { uint8_t *blob; size_t len; void *blend; uint32_t task; int draws; GcbFrameViews views; long tick, state_tick; } g_built;
 /* the match tick whose fields run now (gcb_hle_set_record_tick), and the tick of the frame gcb_hle_take_built took last (view state) */
 static struct { long recording, taken; } g_built_ticks = { -1, -1 };
 /* every car's position at the last FRAME_CARS_KEPT match ticks that recorded a frame (gcb_hle_note_frame_cars): what the frames on screen
@@ -837,9 +838,11 @@ void gcb_hle_note_frame_cars(long tick)
     g_frame_cars.tick[k] = tick;
     g_frame_cars.ncars[k] = n;
     view_pass_enter();   /* a host query: read as a view pass reads (gcb_autopilot_stick_car) */
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n; i++) {   /* where the frame shows each car (its dead-reckoned position), the frame's own time */
         GcbCar c;
         gcb_car(i, &c);
+        float shown[3];
+        if (app_car_shown_pos(i, shown)) memcpy(c.pos, shown, sizeof shown);
         memcpy(g_frame_cars.pos[k][i], c.pos, sizeof c.pos);
         g_frame_cars.pos[k][i][3] = (float)c.kind;
     }
@@ -901,6 +904,25 @@ static void hle_boot_build(uint32_t task)
     if (g_built.blob) { free(g_built.blob); if (g_built.blend) rdl_blend_free((RdlBlendFrame *)g_built.blend); }
     g_built.blob = blob; g_built.len = len; g_built.blend = blend; g_built.task = task; g_built.draws = draws; g_built.views = views;
     g_built.tick = g_built_ticks.recording;
+    g_built.state_tick = app_frame_state_tick();
+}
+
+/* The frame built in the fields of match tick `field_tick` shows the state of the tick before it, or, now and then, of that tick itself:
+ * the game thread makes the frame (race_frame, update_game_data) before or after the sim thread's step of the same field, and the order
+ * changes every ~182 ticks (measured natively: content one tick behind its field for 494 frames, level with it for 6). A label of the
+ * field's tick put those frames a tick off on the draw clock, every car and the camera moving a tick too far and then a tick too little: a
+ * hitch of the whole scene every ~3 s. The frame now carries the tick of its state: field_tick less how many sim ticks the state is behind
+ * the step count after the fields. Returns that tick (field_tick when no frame was built in it). */
+long gcb_hle_built_retag(long field_tick)
+{
+    pthread_mutex_lock(&g_bm);
+    long tick = field_tick;
+    if (g_built.blob && g_built.tick == field_tick && g_built.state_tick >= 0) {
+        long behind = (long)app_sim_ticks() - g_built.state_tick;
+        if (behind >= 0 && behind <= 4) tick = g_built.tick = field_tick - behind;
+    }
+    pthread_mutex_unlock(&g_bm);
+    return tick;
 }
 
 static void hle_boot_record(uint32_t task)

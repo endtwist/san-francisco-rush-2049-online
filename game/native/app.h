@@ -71,6 +71,12 @@ int app_road_header(uint16_t counts[6]);         /* 0 when there is no road */
 int app_road_swap(const uint8_t *road, size_t len);   /* 0 = swapped; -1 = block too small for its header */
 void app_road_clear_caches(void);
 float app_race_time(void);
+/* the sim tick count (framecount) and the tick of the state the newest frame shows: the latest clock any racing car's record took
+ * (update_game_data copies Car.clock to CarData.time when the frame is made), in ticks; -1 when no car is racing */
+uint32_t app_sim_ticks(void);
+long app_frame_state_tick(void);
+/* where the newest frame shows car i (CarData.pos: its position dead-reckoned to the frame's time by update_game_data); 0 when no such car */
+int app_car_shown_pos(int i, float out[3]);
 int app_laps_to_win(void);
 void app_set_laps_to_win(int n);
 void app_set_random_seed(uint32_t state);   /* the game's generator (seed.state, game/math/rand.c): the online match seed */

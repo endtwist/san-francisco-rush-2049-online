@@ -11,6 +11,7 @@
 #include "native/app.h"
 #include "native/gfx3d.h"
 #include "native/loaders/nl_gen.h"
+#include "race/race_seats.h"
 
 #define BRIDGE_MAX_CARS CAR_COUNT   /* every car of a race: 6 in the original, up to 16 in a 16-seat match */
 
@@ -123,6 +124,29 @@ void app_place_car(int i, const float pos[3], const float M[9])
 }
 
 float app_race_time(void) { return race_clock; }
+uint32_t app_sim_ticks(void) { return (uint32_t)framecount; }
+long app_frame_state_tick(void)
+{
+    long latest = -1;
+    if (!(tick_len > 0.0f))
+        return -1;
+    for (s32 i = 0; i < race_car_slots(); i++) {
+        if (!cars[i].in_game || game_car[i].pl_excluded >= 2)
+            continue;
+        long t = lroundf(game_car[i].time / tick_len);
+        if (t > latest)
+            latest = t;
+    }
+    return latest;
+}
+int app_car_shown_pos(int i, float out[3])
+{
+    if (i < 0 || i >= GAME_CAR_COUNT)
+        return 0;
+    for (int k = 0; k < 3; k++)
+        out[k] = game_car[i].pos[k];
+    return 1;
+}
 
 int app_laps_to_win(void) { return total_laps; }
 

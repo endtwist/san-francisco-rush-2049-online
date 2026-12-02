@@ -234,7 +234,7 @@ int gcb_match_advance(const GcbTickInputs *ti)
     gcb_boot_tick();
     gcb_set_resimulating(0);
     gcb_view_counts(&after);
-    if (after.frames_recorded != before.frames_recorded) gcb_hle_note_frame_cars(ti->tick);
+    if (after.frames_recorded != before.frames_recorded) gcb_hle_note_frame_cars(gcb_hle_built_retag(ti->tick));   /* the tick of the state it shows */
     kernel_seq_compact();   /* the threads' order without the count of switches (the view side's wake-ups differ between peers) */
     g_simulated = ti->tick;
     if (ti->tick > g_host.highest) g_host.highest = ti->tick;
