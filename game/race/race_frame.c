@@ -31,6 +31,7 @@ void race_frame_human_visibility(void);         /* race/load_frame.c */
 void race_car_reset_check(void);                /* race/race_car_reset_check.c */
 void battle_frame(void);                        /* battle/src/battle_update.c */
 void battle_pickups_frame(void);                /* battle/src/battle_main.c */
+void stunt_records_settle(void);                /* battle/src/battle_hud2.c: NEW (online), the stunt HUD's record writes in the sim */
 void race_drone_catchup(void);
 void update_game_data(void);
 void scene_node_pose_set(s16 node, const f32 *pos, const f32 *mat);
@@ -78,6 +79,7 @@ void race_frame_update(void)
     mode = game_mode;
     if (mode == 4) {
         race_stunt_frame();
+        stunt_records_settle();   /* online only: the HUD's display fields of the score records (battle_hud2.c) */
     } else if (mode == 6) {
         battle_frame();
         battle_pickups_frame();

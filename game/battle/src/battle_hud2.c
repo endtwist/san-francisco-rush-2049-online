@@ -17,6 +17,7 @@
  */
 #include "battle.h"
 #include "race/race_seats.h"
+#include "native/view_pass.h"
 
 #define ROWS(m) ((f32 (*)[3])(m))
 #define TEXT_SIZE 64
@@ -28,6 +29,7 @@ static void stunt_board_draw(void);   /* NEW (online): the stunt leaderboard, st
 static struct {
     s32 status_kind;
     s32 weapon_icon;
+    s32 stunt_types_shown[4];   /* NEW (online): per view, the bonus banners shown of the combo's new trick types (stunt_scores[].new_types) */
 } carried;
 
 /* NEW (online, race/view_state.h): the values the icons carry from one frame to the next */
@@ -301,6 +303,41 @@ static void stunt_combo_reset(StuntScore *rec)
         rec->prevcnt[i] = 0;
 }
 
+/* NEW (online): the stunt HUD of the original keeps the score records' display fields from its draw pass (the running combo's icon counts
+ * and points, the combo record cleared once its box has faded, the bonus banners counted off new_types). Those fields are simulation state
+ * (no_bonus, which the combo reset clears, decides whether the next combo scores), and an online peer draws when it can, not once per sim
+ * step: the draws would change the sim and its hash. In an online match (view_pass_isolation) the sim does those writes itself, once per step
+ * for every player, as the HUD does after each step of a local game; the HUD only reads, and counts the banners in its own view state. A
+ * local game is unchanged. */
+static int stunt_records_kept_by_sim(void)
+{
+    return view_pass_isolation != 0;
+}
+
+void stunt_records_settle(void)
+{
+    s32 i;
+
+    if (!stunt_records_kept_by_sim() || game_mode != 4)
+        return;
+    if ((gstate & 0x7C03FFFEu) != 0)
+        return;
+    for (i = 0; i < num_humans && i < RACE_SEATS; i++) {
+        StuntScore *rec = &ARRAY_AT(stunt_scores, i);
+        s32 k;
+
+        if (rec->active != 0 && (race_clock - rec->time < 2.69f || rec->count != 0)) {
+            if (rec->flag == 0)
+                for (k = 0; k < 10; k++)
+                    rec->prevcnt[k] = rec->cnt[k];
+        } else if (rec->count == 0) {
+            stunt_combo_reset(rec);
+        }
+        if (rec->flag == 0)
+            rec->last = rec->cur;
+    }
+}
+
 /* The battle icons per frame. Game mode 6 (battle): the weapon and status icons, then a team coin per viewport (made from the name table by the car's team, scale 1.5, scaled
  * 0.009 with fewer than 3 players else 0.012, turned -pi/2 about x, drawn at the score layout). Mode 4 (stunt): unless the game state & 0x7C03FFFE or paused, per player (stunt
  * record): alpha = (1 - (clock - time) / 2.69) * 255 while no_bonus is set (else 255), at least 0; with a combo running (active) and either younger than 2.69 s or count
@@ -361,7 +398,7 @@ void battle_icons(void)
         big_scale = 0.0035f;
         small_scale = 0.005f;
         for (p = 0; p < np; p++) {
-            StuntScore *rec = &ARRAY_AT(stunt_scores, p);
+            StuntScore *rec = &ARRAY_AT(stunt_scores, race_view_player(p));   /* the player view p watches (race_seats.h) */
             StuntIconRing *ring = &ARRAY_AT(stunt_icon_ring, p);
             f32 fade;
             u32 alpha;
@@ -387,7 +424,7 @@ void battle_icons(void)
                     s32 slot = 0;
                     StuntIcon *icon;
 
-                    if (rec->flag == 0)
+                    if (rec->flag == 0 && !stunt_records_kept_by_sim())
                         rec->prevcnt[k] = rec->cnt[k];
                     if (rec->prevcnt[k] == 0)
                         continue;
@@ -437,7 +474,8 @@ void battle_icons(void)
             } else if (rec->count == 0) {
                 s32 i;
 
-                stunt_combo_reset(rec);
+                if (!stunt_records_kept_by_sim())
+                    stunt_combo_reset(rec);
                 for (i = 0; i != 10; i++) {
                     release_icon(&ring->icon[i].handle);
                     ring->icon[i].kind = 11;
@@ -468,7 +506,7 @@ s32 battle_stunt_hud(void)
     pp_font_size_set(nplayers == 1 ? 10 : 12);
     if (race_local_humans() > 0) {   /* the stunt HUD of the views on this machine (race_seats.h) */
         for (p = 0; ; ) {
-            StuntScore *rec = &ARRAY_AT(stunt_scores, p);
+            StuntScore *rec = &ARRAY_AT(stunt_scores, race_view_player(p));   /* the player view p watches (race_seats.h) */
             StuntIconRing *ring = &ARRAY_AT(stunt_icon_ring, p);
             s32 *counter = &ARRAY_AT(stunt_bonus_timer, p);
             s32 s2;
@@ -510,13 +548,21 @@ s32 battle_stunt_hud(void)
                 format_int(buf, rec->last);
                 x = text_center_x(buf, (s16)(off + x));
                 pp_text_draw((s16)x, (s16)s3, buf);
-            } else if (rec->count == 0) {
+            } else if (rec->count == 0 && !stunt_records_kept_by_sim()) {
                 stunt_combo_reset(rec);
             }
             screen_fade_set(-1.0f);
             {
-                s32 v1 = rec->new_types;
+                s32 *shown = &ARRAY_AT(carried.stunt_types_shown, p);
+                s32 v1;
 
+                if (stunt_records_kept_by_sim()) {   /* the banners still to show: the record's count less the ones this view showed */
+                    if (rec->new_types < *shown)
+                        *shown = rec->new_types;
+                    v1 = rec->new_types - *shown;
+                } else {
+                    v1 = rec->new_types;
+                }
                 if (v1 <= 0) {
                     *counter = -2;
                 } else {
@@ -524,7 +570,10 @@ s32 battle_stunt_hud(void)
 
                     if (v0 == -1) {
                         v0 = -2;
-                        rec->new_types = v1 - 1;
+                        if (stunt_records_kept_by_sim())
+                            *shown = *shown + 1;
+                        else
+                            rec->new_types = v1 - 1;
                         *counter = v0;
                     } else if (v0 == -2) {
                         *counter = 10;
@@ -545,7 +594,8 @@ s32 battle_stunt_hud(void)
                 }
             }
             if (rec->flag == 0) {
-                rec->last = rec->cur;
+                if (!stunt_records_kept_by_sim())
+                    rec->last = rec->cur;
             } else if (rec->no_bonus == 0) {
                 s32 n6c = rec->prev;
                 s32 v;

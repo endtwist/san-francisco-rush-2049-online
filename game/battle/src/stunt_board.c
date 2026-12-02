@@ -1,11 +1,12 @@
 /*
  * stunt_board — the online stunt mode's live leaderboard (NEW, the online version; not original behaviour).
  *
- * In an online stunt match (game mode 4 with a view seat: race_seats.h) a compact panel at the left edge, under the wings counter, lists every human player:
+ * In an online stunt match (game mode 4 with a view seat: race_seats.h) a compact panel in the top-right corner, below the timer's line, lists every human player:
  * rank, name and stunt score (stunt_scores[player].key, the total the stunt HUD's box and the results show), highest first. The sim is the same
  * on every peer, so the board is too. The local player's row is in the yellow the HUD uses for highlights; a score that just went up flashes;
  * when the order changes, rows slide to their new place. The panel is the game's own text (the HUD font, so the remaster's glyph cells draw it
- * crisp) on a translucent dark backing, all one screen-space element in the left third: the widescreen layout anchors it to the left edge.
+ * crisp) on a translucent dark backing, all one screen-space element in the right third: the widescreen layout anchors it to the right edge. Its top leaves room for
+ * the web page's corner buttons (fullscreen, settings), which cover the canvas's top right while the pointer moves.
  *
  * View only: it reads the sim and writes nothing of it. Its animation state (board) is this machine's own and is listed with the view state
  * (race/view_state.c: stunt_board_region), out of the sim hash.
@@ -21,12 +22,14 @@ void pp_text_ellipsize_to_width(u8 *dst, const u8 *src, s16 maxWidth);          
 
 #define BOARD_MAX_ROWS 8          /* rows shown; past that the local player's row takes the last one */
 #define BOARD_FONT 0xC            /* the HUD's small font (the stunt HUD's own with more than one view) */
-#define BOARD_LEFT 12             /* panel position in the 320 x 240 HUD space */
-#define BOARD_TOP 72            /* below the wings counter of the stunt HUD (top left) */
+#define BOARD_RIGHT 308           /* panel position in the 320 x 240 HUD space: its right edge and top */
+#define BOARD_TOP 36              /* below the timer and the page's corner buttons */
 #define BOARD_PAD 3
 #define BOARD_RANK_W 14           /* rank column */
 #define BOARD_NAME_W 78           /* name column (longer names are shortened with an ellipsis) */
 #define BOARD_SCORE_W 34          /* score column, right-aligned */
+#define BOARD_WIDTH (BOARD_PAD * 2 + BOARD_RANK_W + BOARD_NAME_W + BOARD_SCORE_W)
+#define BOARD_LEFT (BOARD_RIGHT - BOARD_WIDTH)
 #define BOARD_FLASH_FRAMES 40     /* how long a score that went up flashes */
 #define BOARD_SLIDE_RATE 0.3f     /* the share of the distance to its place a row moves per frame */
 enum { BOARD_WHITE = 1, BOARD_GREEN = 11, BOARD_YELLOW = 14 };   /* text colours of the game's palette (boot_online.c) */
@@ -109,7 +112,7 @@ static void stunt_board_draw(void)
     line = pp_text_line_height();
     pp_text_depth_set(0.0f);
     pp_text_mode_set(0, 1);
-    pp_results_cell_box_draw(BOARD_LEFT, BOARD_PAD * 2 + BOARD_RANK_W + BOARD_NAME_W + BOARD_SCORE_W, back, BOARD_TOP, BOARD_PAD * 2 + rows * line);
+    pp_results_cell_box_draw(BOARD_LEFT, BOARD_WIDTH, back, BOARD_TOP, BOARD_PAD * 2 + rows * line);
     for (i = 0; i < rows; i++) {
         s32 player = order[i];
         s32 score = ARRAY_AT(stunt_scores, player).key;
