@@ -1299,7 +1299,8 @@ static void draw_results(void)
             colour(you ? C_YELLOW : C_WHITE); text_at(x + 6, y, hstr(t));
             colour(you ? C_YELLOW : human ? C_WHITE : C_GREY); text_at(x + 40, y, hstr(res->places[p].name));
             s32 ms = res->places[p].time_ms;
-            if (ms < 0) snprintf(b, sizeof b, "DNF");
+            /* a car still racing when the last human finished has no time: "DNF" is a player's who left or dropped, a drone shows "-" */
+            if (ms < 0) snprintf(b, sizeof b, human ? "DNF" : "-");
             else snprintf(b, sizeof b, "%d:%02d.%03d", ms / 60000, (ms / 1000) % 60, ms % 1000);
             text_r(x + 149, y, hstr(b));
         }
