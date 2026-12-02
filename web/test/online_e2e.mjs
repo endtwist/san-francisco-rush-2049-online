@@ -126,7 +126,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the ONLINE screens (game/boot/online_link.h online_screens_where): screen * 16 + row, + 256 with a name entry open
 const SC = { ONLINE: 0, CREATE: 1, BROWSE: 2, LOBBY: 3, RESULTS: 4 };
 const ONLINE_ROW = { BROWSE: 0, CREATE: 1, CODE: 2, QUICK: 3, NAME: 4 };
-const CREATE_ROW = { TRACK: 4, LAPS: 5, CREATE: 12 };
+const CREATE_ROW = { MODE: 3, TRACK: 4, LAPS: 5, MINUTES: 8, CREATE: 12 };
+// --mode race|battle|stunt: the room's mode (the CREATE ROOM screen's MODE row); a battle or stunt with the least MINUTES
+const MODE_ORDER = ['race', 'circuit', 'battle', 'stunt'];
+const mode = args.mode || 'race';
+if (!MODE_ORDER.includes(mode)) throw new Error(`--mode ${mode}: race, circuit, battle or stunt`);
 
 // each page's CPU profile for --profile-s seconds (default 8): the functions with the most self time, and the whole profile in
 // <out>/page<i><label>.cpuprofile (Chromium's DevTools format)
@@ -473,17 +477,34 @@ try {
     }
     if ((await state(host)).createTrack !== track) throw new Error(`the CREATE ROOM screen shows track ${(await state(host)).createTrack}, not ${track}`);
   }
-  await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
-  for (let k = 0; k < 12 && (await state(host)).createLaps !== laps; k++) {   // short presses (a held side key repeats), checked
-    await press(host, (await state(host)).createLaps > laps ? 'ArrowLeft' : 'ArrowRight', 90);
-    await sleep(500);
+  if (mode === 'race') {
+    await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
+    for (let k = 0; k < 12 && (await state(host)).createLaps !== laps; k++) {   // short presses (a held side key repeats), checked
+      await press(host, (await state(host)).createLaps > laps ? 'ArrowLeft' : 'ArrowRight', 90);
+      await sleep(500);
+    }
+  } else {
+    // --mode battle|stunt: MODE stepped to it (race, circuit, battle, stunt), its MINUTES down to the least
+    await selectRow(host, SC.CREATE, CREATE_ROW.MODE);
+    for (let k = 0; k < MODE_ORDER.indexOf(mode); k++) {
+      await press(host, 'ArrowRight', 90);
+      await sleep(500);
+    }
+    await selectRow(host, SC.CREATE, CREATE_ROW.MINUTES);
+    for (let k = 0; k < 2; k++) {   // the screen's 3 minutes down to 1 (it wraps from 1 to 15)
+      await press(host, 'ArrowLeft', 90);
+      await sleep(500);
+    }
   }
   await selectRow(host, SC.CREATE, CREATE_ROW.CREATE);
   const hs = await act(host, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
   say(`page0: room ${hs.lobby.room.name} (${hs.lobby.room.code}), track ${hs.lobby.room.settings.track}, laps ${hs.lobby.room.settings.laps}, ` +
       `max players ${hs.lobby.room.settings.max_seats ?? hs.lobby.room.settings.maxSeats}, AI fill ${hs.lobby.room.settings.ai_fill ?? hs.lobby.room.settings.aiFill}`);
   if (track !== null && hs.lobby.room.settings.track !== track) throw new Error(`the room has track ${hs.lobby.room.settings.track}, not ${track}`);
-  if (hs.lobby.room.settings.laps !== laps) throw new Error(`the room has ${hs.lobby.room.settings.laps} laps, not ${laps}`);
+  if (mode !== 'race' && hs.lobby.room.settings.mode !== MODE_ORDER.indexOf(mode) && hs.lobby.room.settings.mode !== mode)
+    throw new Error(`the room's mode is ${hs.lobby.room.settings.mode}, not ${mode}`);
+  if (mode !== 'race') say(`page0: ${mode}, ${hs.lobby.room.settings.minutes} minutes`);
+  if (mode === 'race' && hs.lobby.room.settings.laps !== laps) throw new Error(`the room has ${hs.lobby.room.settings.laps} laps, not ${laps}`);
   if (carOf(host.i) !== null) await changeCar(host, carOf(host.i));
   await capture(host, 'lobby');
 
