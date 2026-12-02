@@ -160,6 +160,11 @@ const browser = await chromium.launch({
          ...String(args['chrome-flags'] || '').split(' ').filter(Boolean)],
 });
 
+// --remote-page I: page I runs in a remote Chromium (a cloud browser) reached over CDP at $RUSH_E2E_REMOTE_CDP (an environment variable:
+// the URL carries the session's credentials); --url and --lobby must then be public (a tunnel), and --ice stun lets WebRTC cross NATs
+const remotePage = args['remote-page'] !== undefined ? Number(args['remote-page']) : -1;
+const remoteBrowser = remotePage >= 0 ? await chromium.connectOverCDP(process.env.RUSH_E2E_REMOTE_CDP) : null;
+
 const pack = args.pack ? packFiles(args.pack) : null;
 const inviteCode = await inviteCodeFor(lobbyUrl, args);
 if (inviteCode) {
@@ -170,7 +175,7 @@ if (inviteCode) {
 
 const pages = [];
 for (let i = 0; i < N; i++) {
-  const ctx = await browser.newContext({ viewport: viewports[Math.min(i, viewports.length - 1)] });
+  const ctx = await (i === remotePage ? remoteBrowser : browser).newContext({ viewport: viewports[Math.min(i, viewports.length - 1)] });
   const page = await ctx.newPage();
   const log = [];
   page.on('console', (m) => {
@@ -195,7 +200,7 @@ for (let i = 0; i < N; i++) {
   const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
     ...inviteQuery,
-    RUSH_ONLINE_LOBBY: lobbyUrl, ...(randomNames ? {} : { RUSH_ONLINE_NAME: `P${i}` }), RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
+    RUSH_ONLINE_LOBBY: lobbyUrl, ...(randomNames ? {} : { RUSH_ONLINE_NAME: `P${i}` }), ...(args.ice === 'stun' ? {} : { RUSH_ICE: 'none' }), RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1', ...(sound ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',
     RUSH_NET_DELAY_MS: String(delay), RUSH_NET_JITTER_MS: String(jitter), RUSH_NET_LOSS: String(loss),
     ...(debugTick ? { RUSH_DEBUG_DIGEST_TICK: debugTick } : {}),
     ...(args['debug-stacks'] ? { RUSH_DEBUG_STACKS: '1' } : {}),   // --debug-stacks 1: the compare keeps the fiber stacks' live frames
@@ -865,4 +870,5 @@ say(`${report.ok ? 'PASS' : 'FAIL'}: ${compared} hash ticks compared, ${mismatch
     `max depth ${matches.map((m) => m.maxRollbackDepth).join(' / ')}; frames ${matches.map((m) => m.frames).join(' / ')}; over at ${overTicks.join(' / ')}`);
 for (const f of report.failures) say('  ' + f);
 await browser.close();
+if (remoteBrowser) await remoteBrowser.close().catch(() => {});
 process.exit(report.ok ? 0 : 1);
