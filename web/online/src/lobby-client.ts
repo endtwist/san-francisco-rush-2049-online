@@ -324,6 +324,11 @@ export class LobbyClient {
     return this.request('POST', '/api/netstats', { matchId, seat, summary });
   }
 
+  /** A link's parts for a friend (the page's "Copy invite"): the room's code and a room invite code (null when the lobby needs none). */
+  roomInvite(roomId: string): Promise<{ roomCode: string; invite: string | null }> {
+    return this.request('POST', `/api/rooms/${enc(roomId)}/invite`, {});
+  }
+
   async rematch(roomId: string): Promise<RoomView> {
     return (await this.request<{ room: RoomView }>('POST', `/api/rooms/${enc(roomId)}/rematch`, {})).room;
   }

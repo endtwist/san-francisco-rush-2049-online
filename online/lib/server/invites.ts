@@ -48,6 +48,11 @@ export interface InviteRecord {
   expiresAt: number | null;
   revoked: boolean;
   revokedAt: number | null;
+  /**
+   * A room invite's (createRoomInvite): the invite of the player who asked for it. Its sessions last only while that invite's do, so
+   * revoking a tester's invite also ends the sessions of the friends they brought in. Absent on the admin's invites.
+   */
+  parentId?: string | null;
 }
 
 export interface InviteSummary extends InviteRecord {
@@ -100,6 +105,8 @@ export interface CreateInviteOptions {
   expiresAt?: number | null;
   /** A chosen code (32 base64url characters) instead of a random one: the dev server's fixed local invite (ONLINE_DEV_INVITE). */
   code?: string;
+  /** A room invite's parent invite (InviteRecord.parentId). */
+  parentId?: string | null;
 }
 
 /** Create an invite. The code is returned here only: the store keeps its hash. */
@@ -125,6 +132,7 @@ export async function createInvite(
     expiresAt,
     revoked: false,
     revokedAt: null,
+    ...(opts.parentId ? { parentId: opts.parentId } : {}),
   };
   if (opts.code !== undefined && !INVITE_CODE_RE.test(opts.code))
     throw new HttpError(400, 'bad_code', 'an invite code is 32 base64url characters');
@@ -184,9 +192,39 @@ async function cachedInvite(ctx: Ctx, id: string): Promise<InviteRecord | null> 
   return inv;
 }
 
-/** Whether a lobby session's invite still lets it play. */
+/** Whether a lobby session's invite still lets it play: a room invite only while its parent invite does too. */
 export async function inviteStillValid(ctx: Ctx, inviteId: string): Promise<boolean> {
-  return sessionsLive(await cachedInvite(ctx, inviteId), ctx.now());
+  const inv = await cachedInvite(ctx, inviteId);
+  if (!sessionsLive(inv, ctx.now())) return false;
+  return !inv!.parentId || sessionsLive(await cachedInvite(ctx, inv!.parentId), ctx.now());
+}
+
+// ------------------------------------------------------------------ room invites
+
+/** A room invite lets this many browsers in, for this long (capped at the parent invite's expiry). */
+export const ROOM_INVITE_MAX_USES = 32;
+export const ROOM_INVITE_TTL_MS = 24 * 3600 * 1000;
+
+/**
+ * A room invite: an invite code for the link a player in a room copies for a friend (the page's "Copy invite":
+ * `/?invite=<code>&room=<room code>`). It is an ordinary invite (a random 192-bit code, redeemed through /api/invite) whose parent is the
+ * asking player's own invite: at most ROOM_INVITE_MAX_USES browsers, for a day, and only while the parent invite is live. The room code
+ * alone (6 characters) never opens the gate.
+ */
+export async function createRoomInvite(
+  ctx: Ctx,
+  parentInviteId: string,
+  roomCode: string,
+): Promise<{ code: string; invite: InviteRecord }> {
+  const parent = await readInvite(ctx, parentInviteId);
+  if (!sessionsLive(parent, ctx.now()) || parent!.parentId) throw inviteRequired();   // one level: a friend's link does not breed
+  const day = ctx.now() + ROOM_INVITE_TTL_MS;
+  return createInvite(ctx, {
+    label: `room ${roomCode}`,
+    maxUses: ROOM_INVITE_MAX_USES,
+    expiresAt: parent!.expiresAt === null ? day : Math.min(day, parent!.expiresAt),
+    parentId: parent!.id,
+  });
 }
 
 function cookieValue(req: Request, name: string): string | null {
@@ -243,6 +281,7 @@ export async function redeemInvite(ctx: Ctx, req: Request, code: unknown): Promi
   const now = ctx.now();
   if (inv.revoked) throw new RedeemError('invite_revoked');
   if (inv.expiresAt !== null && now >= inv.expiresAt) throw new RedeemError('invite_expired');
+  if (inv.parentId && !(await inviteStillValid(ctx, inv.id))) throw new RedeemError('invite_revoked');   // the parent's ended
 
   const held = await inviteSessionOf(ctx, req);
   if (held && held.inviteId === inv.id) {

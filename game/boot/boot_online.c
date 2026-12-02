@@ -282,6 +282,7 @@ static struct {
     char match_seen[ONLINE_ID_LEN];
     u32 match_field;                  /* VI field the screens first saw the current match */
     int match_started;
+    int in_room_seen;                 /* the room as the screens last saw it: a room the page joined by itself (a room link) shows */
     s32 results_seen;
     Row rows[MAXROWS];
     int nrows, rowon[MAXROWS], hrow;  /* hrow: 1 = compact rows of small pills under a table (lobby / results) */
@@ -387,7 +388,7 @@ static void entry_commit(void)
     int n = 0;
     memcpy(filtered, ARRAY_AT(entry_names, 0).chars, 13);
     filtered[13] = 0;
-    pp_FilterBadChars(filtered);               /* the game's own name filter */
+    if (g_entry != ENTRY_CODE) pp_FilterBadChars(filtered);   /* the game's own name filter (a room code is typed as shown: never starred) */
     for (int i = 0; filtered[i] && i < 12; i++) text[n++] = (char)filtered[i];
     while (n > 0 && text[n - 1] == ' ') n--;
     text[n] = 0;
@@ -975,6 +976,13 @@ static void follow_host(void)
         else if (!g_state.busy && g_state.status[0]) g_wait_room = 0;   /* refused: the status line says why */
         return;
     }
+    /* NEW: a room joined without these screens asking (the page's room link, web/online browser/online-page.ts): its lobby */
+    if (r->in_room && !screens.in_room_seen && (g_sc == SC_ONLINE || g_sc == SC_BROWSE)) {
+        screens.in_room_seen = 1;
+        g_lobby_from = SC_ONLINE; g_sel[SC_LOBBY] = 0; go(SC_LOBBY);
+        return;
+    }
+    screens.in_room_seen = r->in_room;
     if ((g_sc == SC_LOBBY || g_sc == SC_RESULTS) && !r->in_room) { go(SC_ONLINE); return; }
     if (g_state.match.valid && strcmp(g_state.match.match_id, g_match_seen) != 0) {
         snprintf(g_match_seen, sizeof g_match_seen, "%s", g_state.match.match_id);
@@ -1195,7 +1203,7 @@ static void draw_lobby(void)
         else if (mode == ONLINE_MODE_BATTLE) snprintf(extra, sizeof extra, "%s - %d PTS - %d MIN", st->teams ? " - TEAMS" : "", st->points, st->minutes);
         else if (mode == ONLINE_MODE_STUNT) snprintf(extra, sizeof extra, " - %d MIN", st->minutes);
         char vis[24];
-        if (r->is_private) snprintf(vis, sizeof vis, "PRIVATE - CODE %s", r->code); else snprintf(vis, sizeof vis, "PUBLIC");
+        snprintf(vis, sizeof vis, "%s", r->is_private ? "PRIVATE" : "PUBLIC");   /* the code has its own line (draw_room_code) */
         if (mode_has_ai(mode)) snprintf(b, sizeof b, "%s - %s%s - AI FILL %s - %s", online_mode_name(mode), track_name(mode, st->track, t, sizeof t),
                                         extra, st->ai_fill ? "ON" : "OFF", vis);
         else snprintf(b, sizeof b, "%s - %s%s - %s", online_mode_name(mode), track_name(mode, st->track, t, sizeof t), extra, vis);
@@ -1272,6 +1280,15 @@ static void draw_lobby(void)
         snprintf(b, sizeof b, "%d OF %d PLAYERS - PRESS READY WHEN YOU ARE SET", r->humans, st->max_seats);
         line_s(133, b, 3);
     }
+}
+/* NEW: the room's join code, on every page in the room, at the foot of the room lobby: what a friend types in JOIN BY CODE */
+static void draw_room_code(void)
+{
+    char b[32];
+    if (!room()->code[0]) return;
+    snprintf(b, sizeof b, "ROOM CODE  %s", room()->code);
+    depth(0.0f);
+    line_c(ROOM_CODE_Y, b, C_YELLOW);
 }
 /* the results row of this player: a place's seat is -1 for a drone (no seat), so only a seat in range is looked up */
 static int result_is_you(const OnlineResults *res, int p)
@@ -1373,7 +1390,7 @@ s32 online_draw(Blit *elem)
     justify = 0;
     draw_title();
     if (g_sc == SC_BROWSE) draw_browse();
-    else if (g_sc == SC_LOBBY) draw_lobby();
+    else if (g_sc == SC_LOBBY) { draw_lobby(); draw_room_code(); }
     else if (g_sc == SC_RESULTS) draw_results();
     draw_rows();
     if (g_sc == SC_ONLINE && !g_wait_room) draw_hint();
