@@ -55,6 +55,8 @@ typedef struct GhostCar {
      * before 2 s, 2 of 3 before 4 s, 1 of 2 after; a test weighs the game's own pattern by them) */
     u32 band_frames[GRACE_BANDS], band_shown[GRACE_BANDS];
     s32 ghosting_style;   /* GHOSTING_* (ghosting_cars_style_set) */
+    /* each car's grace period on the race clock (grace_elapsed): the CarData.collide_time it began at and the race clock then */
+    f32 grace_collide_time[GHOSTING_CARS], grace_start[GHOSTING_CARS];
     /* this frame's view: the racing cars' roots (-1: none), the cars drawn beyond their cull distance and those whose root model the walk
      * skipped (bit per car), and the flags of the nodes car_bodies_view_begin changed, put back by car_bodies_view_end */
     s32 roots[GHOSTING_CARS];
@@ -210,20 +212,41 @@ static s32 car_ghosting(s32 car)
 
 void ghosting_cars_style_set(int style) { ghost_car.ghosting_style = style; }
 
+/* the time ghosting car `car` has been in its grace period, on the race clock. The game steps its blink once a frame for every car at once
+ * (player_update calls blink_resurrecting_cars each frame), so the blink's steps follow the race clock, not the car's own: a drone's clock
+ * moves on only when the AI's round robin steps it, which made its blink uneven. The grace period's start is taken once, when a new
+ * CarData.collide_time (the car's clock when it stopped being collidable, update_game_data) is first seen: the race clock then, less the
+ * car's time into the period by its own clock. collide_time goes back to 0 on the frame the car is collidable again; the start is kept. */
+static f32 grace_elapsed(s32 car)
+{
+    f32 collide_time = game_car[car].collide_time;
+
+    if (collide_time != 0.0f && collide_time != ghost_car.grace_collide_time[car]) {
+        f32 into = cars[car].clock - collide_time;
+
+        ghost_car.grace_collide_time[car] = collide_time;
+        ghost_car.grace_start[car] = race_clock - (into > 0.0f ? into : 0.0f);
+    }
+    return race_clock - ghost_car.grace_start[car];
+}
+
+#define BLINK_SETTLED_STEPS (8 * (s32)N64_FRAMES_PER_SECOND)   /* from 4 s on the blink repeats every 2 steps: a later step is replayed as its match in the window */
+
 /* GHOSTING_BLINK: whether the body of ghosting car `car` is shown now. The game's own blink (blink_resurrecting_cars, then car_draw_cb's
  * toggle of the root's hidden bit while the blink's flag is set) replayed from the start of the grace period, one step per N64 frame of the
- * car's own clock (the same on every peer and in every view) instead of one per 60 Hz field: shown and hidden in turn, a frame of the N64
- * each, every third step shown twice from 2 s to 4 s. */
+ * race clock (the same on every peer and in every view) instead of one per 60 Hz field: shown and hidden in turn, a frame of the N64 each,
+ * every third step shown twice from 2 s to 4 s, and on for as long as the grace period lasts. A car collidable again is shown (its last
+ * ghosting frame, when the blink's flag is still set). */
 static s32 blink_shown(s32 car)
 {
-    f32 elapsed = cars[car].clock - game_car[car].collide_time;
+    f32 elapsed = grace_elapsed(car);
     s32 steps, k, state = -1, count = -1, flag = 0, hidden = 0;
 
-    if (elapsed < 0.0f)
+    if (elapsed < 0.0f || game_car[car].collidable)
         return 1;
     steps = (s32)(elapsed * N64_FRAMES_PER_SECOND);
-    if (steps > 8 * (s32)N64_FRAMES_PER_SECOND)
-        steps = 8 * (s32)N64_FRAMES_PER_SECOND;
+    if (steps > BLINK_SETTLED_STEPS)   /* the same step of the two-step cycle, within the replayed window */
+        steps = BLINK_SETTLED_STEPS - ((steps - BLINK_SETTLED_STEPS) & 1);
     for (k = 0; k <= steps; k++) {
         f32 at = (f32)k / N64_FRAMES_PER_SECOND;
 
@@ -373,7 +396,7 @@ static s32 root_misplaced(s32 car, s32 root)
 /* the band of ghosting car `car`'s time into its grace period (as blink_shown measures it): before 2 s, 2-4 s, 4-8 s, 8 s on */
 static s32 grace_band(s32 car)
 {
-    f32 elapsed = cars[car].clock - game_car[car].collide_time;
+    f32 elapsed = grace_elapsed(car);
 
     return elapsed < 2.0f ? 0 : elapsed < 4.0f ? 1 : elapsed < 8.0f ? 2 : 3;
 }

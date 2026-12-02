@@ -36,7 +36,8 @@ void ghost_car_draw(GfxCmd **gp, s32 view);
  * frames, which the high-quality look's temporal filter all but erased: a car with its arrow and its shadow and no body. render_view draws
  * such a car's body in one of these styles (RUSH_GHOSTING: the host's ghosting_cars_style_set), the simulation untouched:
  *   GHOSTING_TRANSLUCENT  every frame, translucent (the GHOST RACE's alpha 128), after the scene's root chain;
- *   GHOSTING_BLINK        the game's own blink at the N64's frame rate (a step per 24th of a second of the car's own clock);
+ *   GHOSTING_BLINK        the game's own blink at the N64's frame rate (a step per 24th of a second of the race clock, as the game
+ *                         steps it once a frame for every car, for as long as the grace period lasts);
  *   GHOSTING_ORIGINAL     as the game's blink leaves it.
  */
 #define GHOSTING_CARS 16      /* the online version's race seats (race/race_seats.h RACE_SEATS) */
