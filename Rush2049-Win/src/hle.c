@@ -555,6 +555,8 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
      * split-screen views widened, hle_widescreen.c); the x clip of the next build covers its widest view */
     uint32_t state = gcb_game_state();
     h->rhle.config.raceLayout = h->rhle.config.highQuality && (state == 0x00200000u || state == 0x00400000u);
+    /* elsewhere, with high quality: the front end's background across the sides of a wide target, blurred (hle_backdrop.c) */
+    h->rhle.config.backdrop = h->rhle.config.highQuality && !h->rhle.config.raceLayout;
     float clipAspect = 4.0f / 3.0f * (h->rhle.config.raceLayout ? h->rhle.layoutViewWidening : 1);
     gcb_hle_set_aspect(clipAspect > h->rhle.config.aspect ? clipAspect : h->rhle.config.aspect);   /* game/render host view (x clip) */
     memset(&h->rhle.stats, 0, sizeof h->rhle.stats);

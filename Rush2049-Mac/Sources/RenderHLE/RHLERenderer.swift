@@ -111,6 +111,9 @@ public struct RHLEConfig {
     public var skySeams = true
     /// Volumetric trees and forest walls with high quality (RHLEForest); false keeps the game's crossed cards and flat strips.
     public var trees3D = true
+    /// High quality on a target wider than 4:3, outside the race layout: how the sides of a front-end screen with a full-screen
+    /// background are filled from it, blurred and darkened (RHLEBackdrop; the host turns it on in the front end). false: left clear.
+    public var backdrop = false
     public init() {}
 }
 
@@ -146,6 +149,10 @@ public final class RHLERenderer {
     var smoothVertices: [UInt8] = []
     var ring: [MTLBuffer] = []
     var ringIndex = 0
+    /// Vertex buffers in the ring: 3 frames in flight, two encodes each (a front-end frame's background, RHLEBackdrop, then the frame).
+    static let vertexRingSize = 6
+    /// The front end's background on a wider target (high quality, config.backdrop).
+    let backdrop = RHLEBackdrop()
     /// The N64 paint colour index of an RGBA5551 colour (the host's game state: paint_colors_rgba5551), nil = none; selects
     /// models/<OBJ>_LOD<n>@paint<k>.glb by a call's paint colour.
     public var paintIndex: ((UInt16) -> Int?)?
@@ -540,7 +547,7 @@ public final class RHLERenderer {
 
     func vertexBuffer(_ data: Data) -> MTLBuffer? {
         let n = max(16, data.count)
-        if ring.count < 3 { ring.append(device.makeBuffer(length: n, options: .storageModeShared)!) }
+        if ring.count < RHLERenderer.vertexRingSize { ring.append(device.makeBuffer(length: n, options: .storageModeShared)!) }
         ringIndex = (ringIndex + 1) % ring.count
         if ring[ringIndex].length < n { ring[ringIndex] = device.makeBuffer(length: n * 3 / 2, options: .storageModeShared)! }
         let b = ring[ringIndex]
@@ -646,6 +653,7 @@ public final class RHLERenderer {
         lastForest = forestFrame
         var zimg: UInt32 = 0
         let lastCimg = frame.draws.last?.cimgAddr ?? 0
+        encodeBackdropSides(frame, into: enc, width: width, height: height)   // high quality, a front-end screen: the sides first
         var modelsDrawn = Set<Int>()   // the calls whose GLB substitute this pass has drawn
         for (i, d) in frame.draws.enumerated() {
             if let only = onlyDraw, i > only { break }
@@ -1084,6 +1092,7 @@ public final class RHLERenderer {
         rp.depthAttachment.clearDepth = 1.0
         rp.depthAttachment.storeAction = .dontCare
         updateEnvironment(frame, commandBuffer: cb, faces: 6, vertices: vertices)
+        updateBackdrop(frame, commandBuffer: cb, width: width, height: height, vertices: vertices)
         let inline = textures.padSkyPanelsInline
         textures.padSkyPanelsInline = true    // the one frame drawn has the round sky's padded panels
         defer { textures.padSkyPanelsInline = inline }

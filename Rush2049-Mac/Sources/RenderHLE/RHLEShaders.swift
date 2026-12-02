@@ -9,6 +9,7 @@
 //   RHLEShaders.vertex       draw-list vertex shader + GLB-substitute vertex shader
 //   RHLELook.shaderSource    the high-quality look: shadow pass, post-processing kernels (RHLELookShaders.swift)
 //   RHLEForest.shaderSource  volumetric trees and forest walls (RHLEForestShaders.swift)
+//   RHLEBackdrop.shaderSource the front end's background across a wider target's sides (RHLEBackdrop.swift)
 // and every pipeline the census lists is created at start-up
 // (RHLERenderer.precompile), so nothing compiles during play. A draw whose key
 // is not in the generated table uses the uber function (logged once per key).
@@ -16,7 +17,7 @@
 // app target.
 
 enum RHLEShaders {
-    static var librarySource: String { prelude + vertex + uber + RHLELook.shaderSource + RHLEForest.shaderSource + RHLEForest.modelShaderSource + RHLECombinersGen.source }
+    static var librarySource: String { prelude + vertex + uber + RHLELook.shaderSource + RHLEForest.shaderSource + RHLEForest.modelShaderSource + RHLEBackdrop.shaderSource + RHLECombinersGen.source }
 
     static let prelude = """
     #include <metal_stdlib>

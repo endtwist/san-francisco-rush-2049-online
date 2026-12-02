@@ -193,3 +193,72 @@ struct RHLEWidescreenLayout {
         placements = out
     }
 }
+
+// MARK: - the front end's 4:3 background on a wider target
+//
+// A front-end screen (the menus, the title) draws its background art as one run of texture rectangles that tile the whole
+// framebuffer: strips of the same render state, side by side, none overlapping (the menus' circuit board: 256 x 8 strips and a
+// 64-texel column of 64 x 32 blocks; the title's skyline the same way). The menus draw it over a layer of their own: four
+// quadrants of one render state that cover the framebuffer and write no depth (the emblem in the middle and the blue glow around
+// it). The menu's own elements (buttons, text, the 3D) are other draws. RHLEBackdrop draws the background alone into a 4:3
+// picture and extends it across the target's sides.
+
+enum RHLEWidescreenBackdrop {
+    /// The draws of `frame` that make its full-screen background: the first run of consecutive texture rectangles with one render
+    /// state that tile the framebuffer (their areas add up to it; none overlaps another or leaves it), the runs before it that tile
+    /// the framebuffer (clipped to it) without writing depth (the layers under it), and the full-framebuffer fills before it (the
+    /// colour and depth clears). nil: the frame has no such background.
+    static func draws(of f: RHLEFrame) -> [Bool]? {
+        guard f.fbW > 0, f.fbH > 0, !f.draws.isEmpty else { return nil }
+        typealias Box = RHLEWidescreenLayout.Box
+        let W = Float(f.fbW), H = Float(f.fbH)
+        let edge: Float = 0.5                 // framebuffer px of slack at the frame's edges and between neighbours
+        let boxes: [Box?] = f.vertexData.withUnsafeBytes { raw in
+            f.draws.map { d -> Box? in
+                guard d.n > 0, d.first + d.n <= f.vertexCount else { return nil }
+                var b = Box(x0: .infinity, y0: .infinity, x1: -.infinity, y1: -.infinity)
+                for v in d.first..<(d.first + d.n) {
+                    let p = raw.baseAddress!.advanced(by: v * RHLEFrame.vertexStride).assumingMemoryBound(to: Float.self)
+                    guard p[3] > 0 else { return nil }
+                    let x = (p[0] / p[3] + 1) * W / 2, y = (1 - p[1] / p[3]) * H / 2
+                    b.x0 = min(b.x0, x); b.x1 = max(b.x1, x); b.y0 = min(b.y0, y); b.y1 = max(b.y1, y)
+                }
+                return b
+            }
+        }
+        func inside(_ b: Box) -> Bool { b.x0 >= -edge && b.y0 >= -edge && b.x1 <= W + edge && b.y1 <= H + edge }
+        func clipped(_ b: Box) -> Box { Box(x0: max(b.x0, 0), y0: max(b.y0, 0), x1: min(b.x1, W), y1: min(b.y1, H)) }
+        func overlap(_ a: Box, _ b: Box) -> Bool { min(a.x1, b.x1) - max(a.x0, b.x0) > edge && min(a.y1, b.y1) - max(a.y0, b.y0) > edge }
+        func sameState(_ a: RHLEDraw, _ b: RHLEDraw) -> Bool { a.omH == b.omH && a.omL == b.omL && a.combW0 == b.combW0 && a.combW1 == b.combW1 }
+        /// The end of the run of draws from `i` (with `i`'s render state, each accepted by `fits`, their boxes clipped to the frame
+        /// not overlapping) once their areas add up to the framebuffer; nil: the run ends first.
+        func tilingRun(from i: Int, fits: (Int) -> Bool) -> Int? {
+            var run: [Box] = [], area: Float = 0
+            var j = i
+            while area < W * H * 0.995, j < f.draws.count, fits(j), sameState(f.draws[j], f.draws[i]), let b = boxes[j].map(clipped),
+                  b.x1 > b.x0, b.y1 > b.y0, !run.contains(where: { overlap($0, b) }) {
+                run.append(b)
+                area += (b.x1 - b.x0) * (b.y1 - b.y0)
+                j += 1
+            }
+            return area >= W * H * 0.995 ? j : nil
+        }
+        var i = 0
+        while i < f.draws.count {
+            let rect = { (k: Int) in f.draws[k].kind == 1 && boxes[k].map(inside) == true }
+            guard rect(i) else { i += 1; continue }
+            guard let end = tilingRun(from: i, fits: rect) else { i += 1; continue }
+            var keep = [Bool](repeating: false, count: f.draws.count)
+            for k in i..<end { keep[k] = true }
+            var k = 0
+            while k < i {   // under it: the clears, the layers that tile the frame without writing depth
+                let d = f.draws[k]
+                if d.kind == 2, let b = boxes[k], b.x0 <= edge, b.y0 <= edge, b.x1 >= W - edge, b.y1 >= H - edge { keep[k] = true; k += 1; continue }
+                let layer = { (n: Int) in n < i && f.draws[n].omL & 0x20 == 0 }   // Z_UPD off
+                if layer(k), let e = tilingRun(from: k, fits: layer) { for n in k..<e { keep[n] = true }; k = e } else { k += 1 }
+            }
+            return keep
+        }
+        return nil
+    }
+}

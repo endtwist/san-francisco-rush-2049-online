@@ -154,6 +154,7 @@ void hle_renderer_free(HleRenderer *r)
     hle_tex_free(&r->textures);
     hle_wide_layout_free(&r->layout);
     hle_env_free(r);
+    hle_backdrop_free(r);
     hle_models_free(&r->models);
     hle_smooth_free(&r->smoothing);
     if (r->smoothVao) glDeleteVertexArrays(1, &r->smoothVao);
@@ -748,8 +749,12 @@ static int prepare_model(HleRenderer *r, const HleModel *m, int callIndex, HleFr
 void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts)
 {
     if (!f || width <= 0 || height <= 0 || f->fbW <= 0 || f->fbH <= 0) return;
+    /* high quality, a front-end screen on a wide target: its background into the 4:3 picture the sides are made from (an encode of
+     * its draws, hle_backdrop.c), then the sides, before the frame's draws */
+    hle_backdrop_prepare(r, f, width, height, verts);
+    hle_backdrop_draw_sides(r, f, width, height);
     hle_tex_begin_frame(&r->textures);
-    hle_models_pump(&r->models, HLE_MODEL_BUILD_MS);
+    if (!r->backdrop.encoding) hle_models_pump(&r->models, HLE_MODEL_BUILD_MS);
     const uint8_t *vdata = verts ? verts : f->verts;
     size_t vbytes = (size_t)f->nverts * HLE_VERTEX_STRIDE;
     /* glyphs of font pages with glyph cells drawn from their cells (hle_glyph.c) */
