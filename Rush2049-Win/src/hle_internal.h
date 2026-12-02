@@ -139,6 +139,8 @@ typedef struct {
     int sharedFile;         /* high quality: index + 1 of the replacement file whose texture this key shares (0 = own image) */
     int upscaled;           /* the replacement is larger than the N64 texture (a high-resolution pack), not the game's own
                                texels at their own size (the resources folder holds every extracted texture as a same-size PNG) */
+    int provisional;        /* drawn from the frame's own texels while its replacement file waits for a frame with time left (the
+                               per-frame budget of file loads, HLE_TEX_FILE_BUDGET_MS); resolved again on a later frame */
 } HleTexEntry;
 
 /* High quality: one GL texture (with its mip chain) per replacement file, shared by every key that resolves to it. */
@@ -152,6 +154,7 @@ typedef struct {
     int hits, misses, substituted, evicted, resident;
     long long substitutedBytes;   /* replacement images uploaded: level-0 RGBA bytes */
     double substituteMs;          /* time reading + uploading them */
+    int deferred;                 /* replacement loads put off to a later frame (the per-frame budget) */
 } HleTexStats;
 
 typedef struct { uint64_t key; char *file; } HleTexAlias;
@@ -181,6 +184,7 @@ typedef struct {
     int highQuality;        /* CPU mip chains for every texture, replacements shared per file (hle_tex_set_high_quality) */
     HleFileTex *files;
     int nfiles, capfiles;
+    double frameFileMs;     /* this frame's time reading + uploading replacement files (the budget's) */
 } HleTexCache;
 
 /* texture_pack: an optional folder with the same textures/ layout, searched before resources (NULL = none). */
