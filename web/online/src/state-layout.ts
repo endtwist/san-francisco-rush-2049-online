@@ -107,6 +107,8 @@ export const ROOM_DEF: StructDef = {
     ['your_seat', i32],
     ['you_are_host', i32],
     ['humans', i32],
+    ['race_seats', i32],
+    ['race_ms', i32],
   ],
 };
 

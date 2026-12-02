@@ -2,7 +2,7 @@
  * The local player's pad in a race, packed for the protocol (packInput): the keyboard map of the Windows app in a
  * race (Rush2049-Win/src/game.c pad_poll) and the first "standard" Gamepad API pad, as web/shell/shell.js maps it.
  * Keys: arrows / WASD steer, up / W gas (A), down / S brake (B), X = A, Escape / Backspace = B, Space / Z = Z,
- * Q / E = L / R, I J K L = C buttons, Return = START.
+ * Q / E (or R) = L / R, I J K L = C buttons, Return = START.
  */
 import { packInput, type PackedInput } from '../../../../online/lib/protocol/types.js';
 
@@ -31,6 +31,7 @@ const KEY_BUTTONS: Record<string, number> = {
   KeyZ: N64.Z,
   KeyQ: N64.L,
   KeyE: N64.R,
+  KeyR: N64.R,
   KeyI: N64.CU,
   KeyK: N64.CD,
   KeyJ: N64.CL,

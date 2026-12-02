@@ -118,6 +118,10 @@ export interface OnlineRoomState {
   your_seat: number;
   you_are_host: number;
   humans: number;
+  /** While the room races: the seats in the running race (bit s: seat s); a player who joined during it waits for the next. 0 otherwise. */
+  race_seats: number;
+  /** While the room races: the race's time so far (ms since its tick 0) when published; -1 otherwise. */
+  race_ms: number;
 }
 
 export interface OnlineMatch {
@@ -260,6 +264,8 @@ export function emptyRoom(): OnlineRoomState {
     your_seat: -1,
     you_are_host: 0,
     humans: 0,
+    race_seats: 0,
+    race_ms: -1,
   };
 }
 export function emptyMatch(): OnlineMatch {

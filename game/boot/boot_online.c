@@ -283,6 +283,7 @@ static struct {
     u32 match_field;                  /* VI field the screens first saw the current match */
     int match_started;
     int in_room_seen;                 /* the room as the screens last saw it: a room the page joined by itself (a room link) shows */
+    u32 state_field;                  /* VI field the screens copied the host's latest state at (the running race's time from its race_ms) */
     s32 results_seen;
     Row rows[MAXROWS];
     int nrows, rowon[MAXROWS], hrow;  /* hrow: 1 = compact rows of small pills under a table (lobby / results) */
@@ -335,6 +336,8 @@ static int you_host(void) { return g_state.room.in_room && g_state.room.you_are_
 /* NEW: the host started the race and its countdown runs: the room lobby's rows and keys are off until the race takes the screen (the
  * lobby has no way to call a started race off, so nothing on the screen can) */
 static int match_counting_down(void);
+static int race_running(void);
+static void step_sel(int dir);
 static const OnlineSeat *your_seat(void)
 {
     int s = g_state.room.your_seat;
@@ -484,7 +487,9 @@ static void add_row(int kind, const char *label, const char *value, int on)
 static void gval(char *b, size_t n, u32 i) { gcopy(b, n, gstr(i)); }
 static const char *on_off(int on, char *b, size_t n) { gval(b, n, on ? 148 : 147); return b; }   /* ON / OFF */
 enum { CR_NAME, CR_VIS, CR_MAX, CR_MODE, CR_TRACK, CR_LAPS, CR_TEAMS, CR_POINTS, CR_MINUTES, CR_AIFILL, CR_AILEVEL, CR_CATCHUP, CR_CREATE };
-enum { LB_READY, LB_CAR, LB_LEAVE };
+enum { LB_READY, LB_CAR, LB_SETTINGS, LB_LEAVE };   /* the host's rows; the others' have no LB_SETTINGS (lobby_act) */
+/* NEW: the room lobby row `row` as its action (LB_*): the host has a ROOM SETTINGS row between CHANGE CAR and LEAVE ROOM, the others not */
+static int lobby_act(int row) { return you_host() || row < LB_SETTINGS ? row : row + 1; }
 enum { RS_NEXT, RS_CAR, RS_LEAVE };
 static void build_rows(void)
 {
@@ -523,9 +528,13 @@ static void build_rows(void)
         snprintf(g_titlebuf, sizeof g_titlebuf, "%s", room()->name);
         g_title = g_titlebuf;
         g_hrow = 1;
-        if (you_host()) add_row(0, "START RACE", 0, 1);
-        else add_row(0, you_ready() ? "NOT READY" : "READY", 0, 1);
+        /* NEW: while the room races (after its countdown) START RACE / READY is off, drawn dimmed: the next race is the room's
+         * after this one; CHANGE CAR (for the next race) and LEAVE ROOM stay */
+        if (you_host()) add_row(0, "START RACE", 0, !race_running());
+        else add_row(0, you_ready() ? "NOT READY" : "READY", 0, !race_running());
         add_row(0, "CHANGE CAR", 0, 1);
+        /* NEW: the host's ROOM SETTINGS as a row too (the R button opens it as well), off while the room races */
+        if (you_host()) add_row(0, "ROOM SETTINGS", 0, !race_running());
         add_row(0, "LEAVE ROOM", 0, 1);
         break;
     case SC_RESULTS:
@@ -537,6 +546,7 @@ static void build_rows(void)
         break;
     }
     if (g_sel[g_sc] >= g_nrows) g_sel[g_sc] = 0;
+    if (g_nrows > 0 && !g_rowon[g_sel[g_sc]]) step_sel(1);   /* the selected row went off (the room started racing): the next one */
 }
 
 /* ---- screen build / tear-down ---------------------------------------------- */
@@ -639,6 +649,8 @@ static u32 edge_alpha(f32 y)
 /* the lobby's and the results' rows under the table: the MAIN MENU's pill at full size, 40 apart as every menu's rows */
 #define HROW_TOP     -76.0f
 #define HROW_SPACING 40.0f
+#define HROW_SPACING_4 36.0f               /* four rows (the host's room lobby, with ROOM SETTINGS): closer, down to the foot of the screen */
+#define LOBBY_ROWS_FULL 4                  /* the room lobby with this many rows has no ROOM CODE line: the code is on the info line */
 /* ... a little wider than the MAIN MENU's, so their longest label (START RACE) centred on the pill clears the cursor */
 #define HROW_PILL_SCALE 1.08f
 #define ROOM_CODE_Y     208                /* the room lobby's ROOM CODE line (screen y, under the rows) */
@@ -670,9 +682,10 @@ static void update_pills(void)
     if (g_hrow) {                                              /* lobby / results: compact rows under the table */
         int off = g_sc == SC_LOBBY && match_counting_down();   /* dimmed, none lit, no cursor */
         for (int i = 0; i < g_nrows; i++) {
-            if (off) REC(R_ROW + i)->angle = 0.0f;           /* unlit at once: no pill edge-on mid-flip while the rows are off */
+            int row_off = off || !g_rowon[i];                    /* a row that is off on its own (START RACE while racing): dimmed too */
+            if (row_off) REC(R_ROW + i)->angle = 0.0f;       /* unlit at once: no pill edge-on mid-flip while the rows are off */
             else ease_flip(R_ROW + i, i == sel && !g_pick);
-            g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - HROW_SPACING * (f32)i; g_rowa[i] = off ? ROW_OFF_ALPHA : 255;
+            g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - (g_nrows >= LOBBY_ROWS_FULL ? HROW_SPACING_4 : HROW_SPACING) * (f32)i; g_rowa[i] = row_off ? ROW_OFF_ALPHA : 255;
             row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, HROW_PILL_SCALE, REC(R_ROW + i)->angle, g_rowa[i]);
         }
         OnlineRec *r = REC(R_CURSOR);
@@ -909,7 +922,7 @@ static void input(void)
     }
     if (g_sc == SC_LOBBY && match_counting_down()) { g_pick = 0; return; }    /* the rows are off: no key does anything */
     if (g_sc == SC_LOBBY && g_pick) { pick_input(b, rp); return; }
-    if (g_sc == SC_LOBBY && you_host()) {      /* the host's controls */
+    if (g_sc == SC_LOBBY && you_host() && !race_running()) {      /* the host's controls (not while the room races) */
         if (b & B_R) { snd_ok(b); create_open(1); return; }                          /* ROOM SETTINGS */
         if (b & B_Z) {                                                                 /* PLAYERS: kick / hand over host */
             int s = pick_step(room()->your_seat, 1);
@@ -951,12 +964,14 @@ static void input(void)
         else { create_change(sel, 1); build_rows(); }
         break;
     case SC_LOBBY:
-        if (sel == LB_READY) {
+        if (!g_rowon[sel]) break;   /* a row that is off (START RACE / READY, ROOM SETTINGS while the room races): nothing is posted */
+        if (lobby_act(sel) == LB_READY) {
             if (you_host()) post_kind(ONLINE_ACT_START, 0, 0);
             else post_kind(ONLINE_ACT_READY, !you_ready(), 0);
         }
-        else if (sel == LB_CAR) car_change_open();
-        else if (sel == LB_LEAVE) leave_room(g_lobby_from == SC_CREATE ? SC_ONLINE : g_lobby_from);
+        else if (lobby_act(sel) == LB_CAR) car_change_open();
+        else if (lobby_act(sel) == LB_SETTINGS) create_open(1);
+        else if (lobby_act(sel) == LB_LEAVE) leave_room(g_lobby_from == SC_CREATE ? SC_ONLINE : g_lobby_from);
         break;
     case SC_RESULTS:
         if (sel == RS_NEXT) { post_kind(ONLINE_ACT_REMATCH, 0, 0); go(SC_LOBBY); }
@@ -1011,6 +1026,20 @@ static int match_counting_down(void)
     return !g_match_started || strcmp(g_state.match.match_id, g_match_seen) != 0;   /* a new match before follow_host saw it */
 }
 
+/* NEW: the room races and this page's countdown (if it has one) is over: the lobby shows the race in progress, its START RACE / READY
+ * off. A page that joined during the race, or came back to the lobby from it, waits for the next race. */
+static int race_running(void)
+{
+    return g_state.room.in_room && g_state.room.phase == ONLINE_PHASE_RACING && !match_counting_down();
+}
+
+/* the running race's time (ms since its tick 0), from the host's race_ms and the fields since that state was copied; -1: unknown */
+static s32 race_elapsed_ms(void)
+{
+    if (g_state.room.race_ms < 0) return -1;
+    return g_state.room.race_ms + (s32)((boot_os_field() - screens.state_field) * 1000u / 60u);
+}
+
 void online_screens_create_settings(OnlineSettings *out) { *out = g_cs; }
 
 int online_screens_your_place(void)
@@ -1032,7 +1061,7 @@ static void online_frame(void)
 {
     if (gstate_latch != 1) gstate_latch = 1;
     if ((u32)gstate_next != 0x10000000u) return;   /* leaving (the main menu, the car select): the screen is already freed */
-    if (online_link_read(&g_state, g_state_serial)) g_state_serial = g_state.serial;
+    if (online_link_read(&g_state, g_state_serial)) { g_state_serial = g_state.serial; screens.state_field = boot_os_field(); }
     if (g_built != g_sc) screen_build();
     input();
     if (g_built != g_sc) {                     /* left the online screens, or changed screen */
@@ -1083,7 +1112,7 @@ static void draw_rows(void)
     for (int i = 0; i < g_nrows; i++) {
         OnlineRec *r = REC(R_ROW + i);
         f32 ang = r->angle;
-        if (!g_rowon[i] || g_rowa[i] == 0) continue;
+        if ((!g_rowon[i] && !g_hrow) || g_rowa[i] == 0) continue;   /* compact rows: an off row's text is drawn, dimmed */
         if (ang > 0.698f && ang < 2.444f) continue;            /* mid-flip: no text */
         fade((f32)g_rowa[i]);
         depth(32384.0f);
@@ -1094,6 +1123,11 @@ static void draw_rows(void)
         if (g_hrow || g_rows[i].kind == 0) {          /* centred on the pill */
             const f32 at[3] = { pill_text_x(r->xf.pos_x), r->xf.pos_y, r->xf.pos_z };
             proj(at, &x, &y);
+            /* a label wider than START RACE (the widest the pills were sized for: ROOM SETTINGS) moves right, clear of the cursor */
+            if (g_hrow) {
+                s32 over = text_w(hstr(g_rows[i].label)) - text_w(hstr("START RACE"));
+                if (over > 0) x += over / 3;
+            }
             text_c(x, y, hstr(g_rows[i].label));
         } else {
             proj(&r->xf.pos_x, &x, &y);
@@ -1202,8 +1236,10 @@ static void draw_lobby(void)
         if (mode == ONLINE_MODE_RACE) snprintf(extra, sizeof extra, " - %d LAPS", st->laps);
         else if (mode == ONLINE_MODE_BATTLE) snprintf(extra, sizeof extra, "%s - %d PTS - %d MIN", st->teams ? " - TEAMS" : "", st->points, st->minutes);
         else if (mode == ONLINE_MODE_STUNT) snprintf(extra, sizeof extra, " - %d MIN", st->minutes);
-        char vis[24];
-        snprintf(vis, sizeof vis, "%s", r->is_private ? "PRIVATE" : "PUBLIC");   /* the code has its own line (draw_room_code) */
+        char vis[40];
+        /* the code has its own line (draw_room_code), unless the rows reach the foot of the screen: then it is on this line */
+        if (g_nrows >= LOBBY_ROWS_FULL && r->code[0]) snprintf(vis, sizeof vis, "%s - CODE %s", r->is_private ? "PRIVATE" : "PUBLIC", r->code);
+        else snprintf(vis, sizeof vis, "%s", r->is_private ? "PRIVATE" : "PUBLIC");
         if (mode_has_ai(mode)) snprintf(b, sizeof b, "%s - %s%s - AI FILL %s - %s", online_mode_name(mode), track_name(mode, st->track, t, sizeof t),
                                         extra, st->ai_fill ? "ON" : "OFF", vis);
         else snprintf(b, sizeof b, "%s - %s%s - %s", online_mode_name(mode), track_name(mode, st->track, t, sizeof t), extra, vis);
@@ -1230,6 +1266,7 @@ static void draw_lobby(void)
     if (text_w(hstr("HOST")) > status_w) status_w = text_w(hstr("HOST"));
     if (text_w(hstr("WAIT")) > status_w) status_w = text_w(hstr("WAIT"));
     if (r->phase == ONLINE_PHASE_RACING && text_w(hstr("RACING")) > status_w) status_w = text_w(hstr("RACING"));
+    if (r->phase == ONLINE_PHASE_RACING && r->race_seats != 0 && text_w(hstr("WAITING")) > status_w) status_w = text_w(hstr("WAITING"));
     const s32 status_right = 149, car_right = status_right - status_w - 2;
     const s32 name_left = 16, name_right = car_right - text_w(hstr("C16")) - 2;
     for (int s = 0; s < ONLINE_MAX_SEATS; s++) {
@@ -1255,7 +1292,12 @@ static void draw_lobby(void)
             snprintf(v, sizeof v, "C%d", seat->car + 1);
             colour(1); text_r(x + car_right, y, hstr(v));
             if (seat->is_host) { colour(C_YELLOW); text_r(x + status_right, y, hstr("HOST")); break; }
-            if (r->phase == ONLINE_PHASE_RACING) { colour(C_GREEN); text_r(x + status_right, y, hstr("RACING")); break; }   /* the lobby clears ready at START */
+            if (r->phase == ONLINE_PHASE_RACING) {   /* the lobby clears ready at START */
+                /* NEW: a player not in the running race (joined during it) waits for the next; race_seats 0: unknown, all racing */
+                int racing = r->race_seats == 0 || ((u32)r->race_seats >> s & 1u);
+                colour(racing ? C_GREEN : C_GREY); text_r(x + status_right, y, hstr(racing ? "RACING" : "WAITING"));
+                break;
+            }
             colour(seat->ready ? C_GREEN : C_GREY); text_r(x + status_right, y, hstr(seat->ready ? "READY" : "WAIT"));
             break; }
         }
@@ -1273,8 +1315,19 @@ static void draw_lobby(void)
         line_s(133, "A KICK   R HAND OVER HOST   B BACK", C_YELLOW);
     } else if (g_state.status[0]) {
         line_s(133, g_state.status, C_RED);
+    } else if (race_running()) {   /* NEW: this page is not in the running race: it waits for the next, with the race's time so far */
+        s32 ms = race_elapsed_ms();
+        if (ms >= 0 && (mode == ONLINE_MODE_BATTLE || mode == ONLINE_MODE_STUNT) && st->minutes > 0) {
+            s32 left = st->minutes * 60 - ms / 1000;
+            if (left < 0) left = 0;
+            snprintf(b, sizeof b, "RACE IN PROGRESS, %d:%02d LEFT - YOU'LL JOIN THE NEXT RACE", left / 60, left % 60);
+        } else if (ms >= 0) {
+            s32 sec = ms / 1000;
+            snprintf(b, sizeof b, "RACE IN PROGRESS %d:%02d - YOU'LL JOIN THE NEXT RACE", sec / 60, sec % 60);
+        } else snprintf(b, sizeof b, "RACE IN PROGRESS - YOU'LL JOIN THE NEXT RACE");
+        line_s(133, b, C_GREEN);
     } else if (you_host()) {
-        snprintf(b, sizeof b, "%d OF %d READY  -  R ROOM SETTINGS   Z PLAYERS", ready, humans);
+        snprintf(b, sizeof b, "%d OF %d READY  -  Z PLAYERS", ready, humans);
         line_s(133, b, 3);
     } else {
         snprintf(b, sizeof b, "%d OF %d PLAYERS - PRESS READY WHEN YOU ARE SET", r->humans, st->max_seats);
@@ -1285,7 +1338,7 @@ static void draw_lobby(void)
 static void draw_room_code(void)
 {
     char b[32];
-    if (!room()->code[0]) return;
+    if (!room()->code[0] || g_nrows >= LOBBY_ROWS_FULL) return;   /* four rows: the code is on the info line (draw_lobby) */
     snprintf(b, sizeof b, "ROOM CODE  %s", room()->code);
     depth(0.0f);
     line_c(ROOM_CODE_Y, b, C_YELLOW);

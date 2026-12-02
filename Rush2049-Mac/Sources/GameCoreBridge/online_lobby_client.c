@@ -472,6 +472,18 @@ static void read_room(OnlineLobbyClient *c, const JsonDoc *d, int r)
         else seat->kind = ONLINE_SEAT_OPEN;
     }
     read_match(c, d, json_get(d, r, "match"));
+    /* NEW: while racing, the room seats in the running race (a player who joined during it waits) and the race's time so far */
+    out->race_ms = -1;
+    if (out->phase == ONLINE_PHASE_RACING && c->state.match.valid) {
+        const OnlineMatch *m = &c->state.match;
+        for (int i = 0; i < ONLINE_MAX_SEATS; i++) {
+            if (out->seats[i].kind != ONLINE_SEAT_HUMAN) continue;
+            for (int k = 0; k < ONLINE_MAX_SEATS; k++)
+                if (m->seats[k].kind == ONLINE_SEAT_HUMAN && !strcmp(m->seats[k].player_id, out->seats[i].player_id)) out->race_seats |= 1 << i;
+        }
+        double ago = (lobby_client_now_ms() + c->server_offset_ms) - json_num(d, json_get(d, r, "match"), "startAt", 0);
+        out->race_ms = ago > 0 ? (int32_t)ago : 0;
+    }
 }
 static void read_room_list(OnlineLobbyClient *c, const JsonDoc *d, int root)
 {

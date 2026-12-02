@@ -169,7 +169,7 @@ static void rumble_update(void)
  * repeat), so codes that hold several buttons at once work.
  *  - always: arrows / WASD = analog stick X and Y (full range), plus the matching
  *    D-pad bits outside races; Return / keypad Enter = START; X = A; Escape / Backspace = B;
- *    Space or Z = Z; Q = L; E = R; I / K / J / L = C-Up / C-Down / C-Left / C-Right
+ *    Space or Z = Z; Q = L; E or R = R; I / K / J / L = C-Up / C-Down / C-Left / C-Right
  *  - racing only (game state 0x200000 / 0x400000 and not paused, game_is_racing):
  *    Up / W also A (gas), Down / S also B (brake) */
 static PadState pad_poll(const Uint8 *k, int racing)
@@ -192,7 +192,7 @@ static PadState pad_poll(const Uint8 *k, int racing)
     if (k[SDL_SCANCODE_ESCAPE] || k[SDL_SCANCODE_BACKSPACE]) p.buttons |= N64_B;
     if (k[SDL_SCANCODE_SPACE] || k[SDL_SCANCODE_Z]) p.buttons |= N64_Z;
     if (k[SDL_SCANCODE_Q]) p.buttons |= N64_L;
-    if (k[SDL_SCANCODE_E]) p.buttons |= N64_R;
+    if (k[SDL_SCANCODE_E] || k[SDL_SCANCODE_R]) p.buttons |= N64_R;   /* R too: the key the room lobby's ROOM SETTINGS hint names */
     if (k[SDL_SCANCODE_I]) p.buttons |= N64_CU;
     if (k[SDL_SCANCODE_K]) p.buttons |= N64_CD;
     if (k[SDL_SCANCODE_J]) p.buttons |= N64_CL;

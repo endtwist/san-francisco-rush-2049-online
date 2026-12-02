@@ -176,6 +176,45 @@ describe('LobbyScreensHost', () => {
     expect((await b.act(OnlineActionKind.LEAVE)).room.in_room).toBe(0);
   });
 
+  it('a player who joins a racing room waits for the next race: no seat in it, START / READY ignored, CHANGE CAR runs', async () => {
+    const a = await player('EVA');
+    const b = await player('FINN');
+    const c = await player('GUS');
+    const created = await a.act(OnlineActionKind.CREATE, (x) => (x.settings = defaultSettings()));
+    await b.act(OnlineActionKind.JOIN, (x) => (x.room_id = created.room.id));
+    await b.act(OnlineActionKind.READY, (x) => (x.value = 1));
+    expect((await a.act(OnlineActionKind.START)).match.valid).toBe(1);
+    for (let k = 0; k < 30 && a.host.matchCountingDown(); k++) await a.poll();
+    expect(a.host.matchCountingDown()).toBe(false);
+    const joined = await c.act(OnlineActionKind.JOIN, (x) => (x.room_id = created.room.id));
+    expect(joined.room.phase).toBe(OnlinePhase.RACING);
+    expect(joined.match.valid).toBe(0);   // the running race is not this player's
+    expect(joined.status).toBe('');       // the screens say it (game/boot/boot_online.c race_running)
+    const mine = joined.room.your_seat;
+    expect((joined.room.race_seats >> mine) & 1).toBe(0);
+    const racing = joined.room.seats.map((s, k) => (s.kind === OnlineSeatKind.HUMAN && k !== mine ? 1 << k : 0)).reduce((x, y) => x | y, 0);
+    expect(joined.room.race_seats).toBe(racing);
+    expect(joined.room.race_ms).toBeGreaterThanOrEqual(0);
+    // the next race's actions do nothing while the room races
+    await c.act(OnlineActionKind.READY, (x) => (x.value = 1));
+    await a.act(OnlineActionKind.START);
+    await a.act(OnlineActionKind.SETTINGS, (x) => (x.settings = { ...defaultSettings(), mode: OnlineMode.BATTLE }));
+    const seen = await a.poll();
+    expect(seen.room.seats[mine].ready).toBe(0);
+    expect(seen.room.settings.mode).toBe(OnlineMode.RACE);
+    expect(seen.match.valid).toBe(1);
+    // CHANGE CAR is for the next race: it runs
+    const car = await c.act(OnlineActionKind.CHANGE_CAR, (x) => ((x.value = 5), (x.value2 = 0)));
+    expect(car.room.seats[mine].car).toBe(5);
+    // the race ends: the room is back in its lobby and the waiting player readies for the next race
+    const done = await a.act(OnlineActionKind.MATCH_DONE);
+    expect(done.room.phase).toBe(OnlinePhase.LOBBY);
+    expect(done.room.race_seats).toBe(0);
+    expect(done.room.race_ms).toBe(-1);
+    await c.poll();
+    expect((await c.act(OnlineActionKind.READY, (x) => (x.value = 1))).room.seats[mine].ready).toBe(1);
+  });
+
   it('reports an unreachable lobby', async () => {
     const port = new MemoryScreensPort();
     const { LobbyClient } = await import('../src/lobby-client.js');

@@ -566,7 +566,7 @@ The screens:
 | ONLINE | rows BROWSE ROOMS, CREATE ROOM, JOIN BY CODE, QUICK MATCH, NAME with a value pill; a status line |
 | CREATE ROOM | label / value rows like OPTIONS: ROOM NAME, VISIBILITY, MAX PLAYERS (2-16), MODE (RACE / CIRCUIT / BATTLE / STUNT), TRACK, LAPS, AI FILL, AI LEVEL, CATCH UP, then CREATE ROOM; scrolls with the OPTIONS fade past 7 rows |
 | BROWSE ROOMS | MODE and REGION filters, a table of rooms (ROOM, MODE, TRACK, PLAYERS n/16, PING, STATUS) in the results-table cell style, 8 rows visible |
-| ROOM LOBBY | room title, an info line, 16 seats in two columns of 8 (number, handle, car, HOST / READY / WAIT; AI DRIVER, OPEN or CLOSED for empty seats), rows READY, CHANGE CAR, LEAVE ROOM |
+| ROOM LOBBY | room title, an info line, 16 seats in two columns of 8 (number, handle, car, HOST / READY / WAIT, while the room races RACING or WAITING for a player who joined during the race; AI DRIVER, OPEN or CLOSED for empty seats), rows READY (the host: START RACE), CHANGE CAR, ROOM SETTINGS (the host only; also the R button), LEAVE ROOM. While the room races, READY / START RACE and ROOM SETTINGS are off (dimmed, never selected) and a page not in the race shows RACE IN PROGRESS with the race's time and that it joins the next race |
 | ONLINE RESULTS | 16 places in two columns of 8 with the game's PLACE / TIME headers and 1ST .. 6TH strings; rows NEXT RACE, CHANGE CAR, LEAVE ROOM |
 
 Game pieces reused: the OPTIONS pill models, textures (BUTTON, BUTTON_SELECT, BUTTON_TITLE, B1, CURSOR,

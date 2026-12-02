@@ -242,7 +242,10 @@ Other cases: `--close-page 0 --close-at 1500` (the host's tab closes; the lobby 
 `--stall-page 0 --stall-ms 3000` (the host's tab freezes), `--desync-page I --desync-at T` (a forced desync, above), `--race-shots
 T1,T2` (frames of every page at those ticks), `--debug-tick T [--debug-stacks 1]` (where two pages' states differ, named), `--sound 1`
 (a real AudioContext on every page instead of the sample hash: each page's output must not be silent mid-race), `--keys-page 1
---keys-at 600 --keys Enter,wait3000,Enter` (page 1 presses those keys mid-race; every page is screenshotted after each step).
+--keys-at 600 --keys Enter,wait3000,Enter` (page 1 presses those keys mid-race; every page is screenshotted after each step). `--late-join-page 1`
+(page 1 joins the room while page 0's first race runs: its lobby shows the race in progress with START RACE / READY off and sends no
+lobby request; both race the next one), `--settings-mode battle --race-seconds 30` (the host changes MODE in ROOM SETTINGS from its room
+lobby row; every page sees it, the race started is a battle).
 
 An online race never pauses. START is kept out of the match's inputs: the game's own pause menu stops the race for every seat and
 gives its RESTART and QUIT to player 1. START or Escape opens the race menu on that page only (`web/online/src/browser/race-menu.ts`):

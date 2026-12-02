@@ -173,7 +173,20 @@ export function roomFromBackend(r: RoomView, me: string | null): OnlineRoomState
   }
   room.you_are_host = +(r.hostId === me);
   room.humans = r.members.length;
+  room.race_seats = raceSeats(r);
   return room;
+}
+
+/**
+ * While the room races: the room seats whose player is in the running race (bit s: seat s). A player who joined during the race has a
+ * room seat but no car in it (the match's seats were fixed at its start): that player waits for the next race.
+ */
+export function raceSeats(r: RoomView): number {
+  if (r.phase !== 'racing' || !r.match) return 0;
+  const racing = new Set(r.match.seats.filter((s) => s.kind === 'human' || s.kind === 'parked').map((s) => s.playerId));
+  let bits = 0;
+  for (const m of r.members) if (racing.has(m.playerId) && m.seat >= 0 && m.seat < ONLINE_MAX_SEATS) bits |= 1 << m.seat;
+  return bits;
 }
 
 const SEAT_KIND_OF_MATCH = {
@@ -371,9 +384,30 @@ export class LobbyScreensHost {
     return this.matchRequest !== null && this.serverNow() < this.matchRequest.startAt;
   }
 
+  /**
+   * The room lobby's actions that wait for the next race: none of them runs while the room races (the screens show those rows off;
+   * the lobby server would refuse most, and a READY would be cleared at the race's end anyway). CHANGE CAR and LEAVE still run.
+   */
+  static readonly NEXT_RACE_ACTIONS: ReadonlySet<OnlineActionKind> = new Set([
+    OnlineActionKind.READY,
+    OnlineActionKind.START,
+    OnlineActionKind.SETTINGS,
+    OnlineActionKind.KICK,
+    OnlineActionKind.HAND_HOST,
+  ]);
+
+  /** The room this page is in is racing (on the lobby's last word). */
+  roomRacing(): boolean {
+    return this.roomView?.phase === 'racing';
+  }
+
   async perform(a: OnlineAction): Promise<void> {
     if (LobbyScreensHost.LOBBY_ACTIONS.has(a.kind as OnlineActionKind) && this.matchCountingDown()) {
       console.log(`[online] lobby action ${a.kind} ignored: the race is counting down`);
+      return;
+    }
+    if (LobbyScreensHost.NEXT_RACE_ACTIONS.has(a.kind as OnlineActionKind) && this.roomRacing()) {
+      console.log(`[online] lobby action ${a.kind} ignored: the room is racing`);
       return;
     }
     try {
@@ -492,10 +526,8 @@ export class LobbyScreensHost {
    * enter the race under way, whose seat the protocol has handed to a drone: the page waits in the room lobby for the next race.
    */
   private enterRoom(r: RoomView): void {
-    if (r.phase === 'racing' && r.match && !this.matchRequest) {
-      this.finishedMatchId = r.match.matchId;
-      this.state.status = 'A RACE IS IN PROGRESS';
-    }
+    // the screens show the race in progress and that this player joins the next one (game/boot/boot_online.c race_running)
+    if (r.phase === 'racing' && r.match && !this.matchRequest) this.finishedMatchId = r.match.matchId;
     this.setRoom(r);
   }
 
@@ -566,6 +598,9 @@ export class LobbyScreensHost {
 
   private publish(): void {
     this.state.serial = (this.state.serial + 1) >>> 0;
+    // the running race's time so far, as of this state (the screens count on from it)
+    const m = this.roomView?.phase === 'racing' ? this.roomView.match : null;
+    this.state.room.race_ms = m ? Math.max(0, Math.round(this.serverNow() - m.startAt)) : -1;
     this.port.publish(structuredClone(this.state));
   }
 }

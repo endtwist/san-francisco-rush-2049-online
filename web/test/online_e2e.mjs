@@ -102,6 +102,16 @@ const countdownKeys = args['countdown-keys'] === '1';
 const resizeMidRace = args['resize-mid-race'] ? args['resize-mid-race'].split('x').map(Number) : null;
 // --lobby-after 1: after ONLINE RESULTS, B back to the room lobby and capture it (on with --resize-mid-race)
 const lobbyAfter = args['lobby-after'] === '1' || resizeMidRace !== null;
+// --late-join-page I: page I joins page 0's room only once page 0's first race is running (BROWSE ROOMS, the room listed as racing). Its
+// room lobby must show the race in progress (the room racing, no match for this page, its seat WAITING, START RACE / READY off: Up / Down
+// never select it, and no lobby request is sent while its keys are pressed: <out>/page<I>_lobby_race_in_progress.png). Page 0 races on
+// alone; after its results both are in the room lobby, page I READY, START RACE: the race the hashes and results are compared on.
+const lateJoinPage = args['late-join-page'] !== undefined ? Number(args['late-join-page']) : -1;
+// --settings-mode M: once every page is ready, page 0 changes the room's MODE to M in ROOM SETTINGS (the host's ROOM SETTINGS row in the
+// room lobby: <out>/page0_lobby_settings_row.png, <out>/page0_room_settings_mode.png), SAVE SETTINGS; every page's room lobby must show
+// mode M, the others READY again, and the race started is M's (with --track unset: its first track or arena)
+const settingsMode = args['settings-mode'] || null;
+if (settingsMode && !['race', 'circuit', 'battle', 'stunt'].includes(settingsMode)) throw new Error(`--settings-mode ${settingsMode}: not a mode`);
 const keysPage = args['keys-page'] !== undefined ? Number(args['keys-page']) : -1;
 const keysAt = Number(args['keys-at'] || 600);
 const keyList = String(args.keys ?? 'Enter').split(',').filter(Boolean);
@@ -475,7 +485,7 @@ const report = { pages: N, delayMs: delay, jitterMs: jitter, loss, laps, track, 
 // the car select's D-right presses from its first car (car 2) to each car, with every car unlocked (Rush2049-Mac/Sources/GameCoreBridge/
 // gcb.c sa_build: the ALL CARS order 2 3 0 1 7 4 5 6 8 9 10 11 12)
 const CAR_RIGHTS_ALL_CARS = [2, 3, 0, 1, 5, 6, 7, 4, 8, 9, 10, 11, 12];
-const LOBBY_ROW = { READY: 0, CAR: 1 };
+const LOBBY_ROW = { READY: 0, CAR: 1, SETTINGS: 2 };   // SETTINGS: the host's only
 
 /** CHANGE CAR in the room lobby: the game's car select (it opens on the seat's car), D-right to `want`, A; the lobby must then show the
  * seat with that car. A busy page may miss a press: the pick is tried again from the car the seat then has (the list wraps). */
@@ -644,8 +654,9 @@ try {
     for (let k = 0; k < index; k++) await press(p, 'ArrowDown');
     await act(p, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
   }
-  for (const p of pages.slice(1)) await joinAndReady(p);
-  await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === N &&
+  for (const p of pages.slice(1)) if (p.i !== lateJoinPage) await joinAndReady(p);
+  const seatedAtStart = lateJoinPage > 0 && lateJoinPage < N ? N - 1 : N;
+  await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === seatedAtStart &&
     s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
   if (rejoinPage > 0 && rejoinPage < pages.length) {
     // the tab reloads (its pagehide beacon may leave first) and the same browser joins again: one seat, never two
@@ -685,6 +696,89 @@ try {
     await sleep(1500);   // the screen draws the last poll
     report.randomNamesShot = await capture(host, 'lobby_names');
     say(`page0: the room lobby lists ${seated.join(', ')}`);
+  }
+  if (settingsMode) {
+    // ROOM SETTINGS from the host's row in the room lobby: MODE to settingsMode, SAVE SETTINGS
+    const target = ROOM_MODES.indexOf(settingsMode);
+    await selectRow(host, SC.LOBBY, LOBBY_ROW.SETTINGS);
+    await sleep(800);
+    await capture(host, 'lobby_settings_row');
+    await act(host, 'KeyX', 'ROOM SETTINGS', (s) => screenOf(s.where) === SC.CREATE);
+    await selectRow(host, SC.CREATE, CREATE_ROW.MODE);
+    const from = (await state(host)).lobby.room.settings.mode;
+    for (let k = 0; k < (target - from + ROOM_MODES.length) % ROOM_MODES.length; k++) {
+      await press(host, 'ArrowRight', 90);
+      await sleep(500);
+    }
+    await sleep(800);
+    await capture(host, 'room_settings_mode');
+    await selectRow(host, SC.CREATE, CREATE_ROW.CREATE);
+    await act(host, 'KeyX', 'SAVE SETTINGS', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.settings.mode === target, 4, 10000);
+    for (const p of pages.filter((q) => q.i !== lateJoinPage)) {
+      const s = await waitFor(p, `the room's mode ${settingsMode}`, (x) => x.lobby.room.settings.mode === target, 15000);
+      say(`page${p.i}: the room lobby shows mode ${ROOM_MODES[s.lobby.room.settings.mode]}, track ${s.lobby.room.settings.track}`);
+    }
+    report.settingsMode = { mode: settingsMode, track: (await state(host)).lobby.room.settings.track };
+    for (const p of pages.slice(1).filter((q) => q.i !== lateJoinPage)) {   // new settings: every player confirms again
+      await selectRow(p, SC.LOBBY, LOBBY_ROW.READY);
+      await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);
+    }
+    await waitFor(host, 'everyone ready after the settings', (s) =>
+      s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
+  }
+  if (lateJoinPage > 0 && lateJoinPage < N) {
+    // page 0 races first, alone; page I joins while that race runs
+    const late = pages[lateJoinPage];
+    await selectRow(host, SC.LOBBY, 0);
+    await act(host, 'KeyX', 'START RACE', (s) => s.lobby.match.valid === 1, 4, 8000);
+    await waitFor(host, 'the first race', (s) => s.phase === 'racing', 120000);
+    await waitFor(host, 'tick 600 of the first race', (s) => s.last && s.last.ticks >= 600, 300000);
+    say('page0: racing alone; page' + late.i + ' joins now');
+    await joinFromBrowse(late);
+    const joined = await waitFor(late, 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 30000);
+    const r = joined.lobby.room;
+    const lateReport = { page: late.i, phase: r.phase, matchValid: joined.lobby.match.valid, seat: r.your_seat, raceSeats: r.race_seats, raceMs: r.race_ms };
+    if (r.phase !== 1) report.failures.push(`page${late.i}: joined a room that is not racing (phase ${r.phase})`);
+    if (joined.lobby.match.valid) report.failures.push(`page${late.i}: joined mid-race but holds the running match`);
+    if ((r.race_seats >> r.your_seat) & 1) report.failures.push(`page${late.i}: its seat ${r.your_seat} is listed as racing`);
+    if (!((r.race_seats >> (await state(host)).lobby.room.your_seat) & 1)) report.failures.push('page0: its seat is not listed as racing');
+    // START RACE / READY is off: Up and Down never select it, A on the rows they reach posts nothing to the lobby
+    const requests = [];
+    const onRequest = (q) => { if (q.method() !== 'GET' && q.url().startsWith(lobbyUrl) && !/heartbeat|signal|netstats/.test(q.url())) requests.push(`${q.method()} ${new URL(q.url()).pathname}`); };
+    late.page.on('request', onRequest);
+    const rowsSeen = new Set();
+    for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp']) {
+      await press(late, key);
+      await sleep(250);
+      rowsSeen.add(rowOf((await state(late)).where));
+    }
+    if (rowsSeen.has(0)) report.failures.push(`page${late.i}: the cursor reached START RACE / READY while the room races`);
+    await sleep(1500);   // the screen draws the last poll
+    lateReport.shot = await capture(late, 'lobby_race_in_progress');
+    await late.page.screenshot({ path: path.join(out, `page${late.i}_lobby_race_in_progress_page.png`) });
+    await sleep(2000);
+    late.page.off('request', onRequest);
+    lateReport.rowsSeen = [...rowsSeen];
+    lateReport.lobbyRequests = requests;
+    if (requests.length) report.failures.push(`page${late.i}: lobby requests while the room raced: ${requests.join(', ')}`);
+    const host1 = await state(host);
+    if (!host1.last || host1.last.ticks <= 600 || host1.phase !== 'racing') report.failures.push(`page0: not racing on after page${late.i} joined (${host1.phase})`);
+    say(`page${late.i}: in the room lobby during the race: seat ${r.your_seat}, race seats 0x${r.race_seats.toString(16)}, race ${Math.round(r.race_ms / 1000)} s in, rows ${lateReport.rowsSeen.join(',')}, requests ${requests.length}`);
+    report.lateJoin = lateReport;
+    // page 0's race ends; both in the room lobby; page I READY, then the race both run
+    await waitFor(host, 'the first race\'s results', (s) => s.phase === 'screens' && s.matches > 0, timeoutS * 1000);
+    await waitFor(host, 'ONLINE RESULTS', (s) => screenOf(s.where) === SC.RESULTS, 30000);
+    lateReport.firstRace = (await state(host)).last.results;
+    await act(host, 'Escape', 'the room lobby after the first race', (s) => screenOf(s.where) === SC.LOBBY, 4, 10000);
+    await waitFor(late, 'the room back in its lobby', (s) => s.lobby.room.phase === 0, 30000);
+    await sleep(1500);
+    await capture(late, 'lobby_after_first_race');
+    await selectRow(late, SC.LOBBY, LOBBY_ROW.READY);
+    await act(late, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);
+    await waitFor(host, 'page' + late.i + ' ready', (s) => s.lobby.room.humans === N &&
+      s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
+    for (const p of pages) p.matchesBefore = (await state(p)).matches;
+    say(`page${late.i}: ready for the next race`);
   }
   await selectRow(host, SC.LOBBY, 0);
   await act(host, 'KeyX', 'START RACE', (s) => s.lobby.match.valid === 1, 4, 8000);
@@ -916,7 +1010,7 @@ try {
     say(`${raceSeconds} s of racing: the hashes so far are compared (no results awaited)`);
   } else {
     try {
-      await Promise.all(live.map((p) => waitFor(p, 'the results', (s) => s.phase === 'screens' && s.matches > 0, timeoutS * 1000)));
+      await Promise.all(live.map((p) => waitFor(p, 'the results', (s) => s.phase === 'screens' && s.matches > (p.matchesBefore || 0), timeoutS * 1000)));
     } finally {
       clearInterval(progress);
     }

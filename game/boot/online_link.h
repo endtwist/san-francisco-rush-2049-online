@@ -98,6 +98,10 @@ typedef struct {
     int32_t your_seat;        /* -1: not seated */
     int32_t you_are_host;
     int32_t humans;           /* human seats taken */
+    /* NEW: while the room races, which seats are in the running race (bit s: seat s; a player who joined during it waits for the
+     * next) and the race's time so far when published (ms since its tick 0); 0 and -1 in the lobby, or when the host does not know */
+    int32_t race_seats;
+    int32_t race_ms;
 } OnlineRoomState;
 
 /* the match request of the room's current race (the backend's MatchRequest, reduced to what the game needs) */
