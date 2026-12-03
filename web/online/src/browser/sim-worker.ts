@@ -55,6 +55,7 @@ interface SimModule extends OnlineMatchModule, SpectatorModule {
   _web_audio_buffered(): number;
   _web_audio_pull(frames: number): number;
   _web_set_audio_interp(sinc: number): void;
+  _web_match_set_sound_rate(millionths: number): void;
 }
 
 const post = (m: FromSim, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
@@ -210,13 +211,14 @@ class WorkerInstance {
     if (this.audioPort) this.m._web_set_audio_interp(sinc ? 1 : 0);
   }
 
-  /** The match clock's rate the sound plays at: the worklet plays the mixer's samples this much slower (the game makes that many fewer
-   *  a second), so its queue neither runs dry nor grows. */
+  /** The match clock's rate, for the sound: while the clock runs slower the game's sound side runs ahead of its fields by the time left out
+   *  (gcb_match.c "the sound at real time"), so the mixer makes the samples of real time and the worklet plays them at their own pitch and
+   *  tempo. */
   protected soundRate = 1;
   protected followRate(rate: number) {
-    if (rate === this.soundRate || !this.audioPort) return;
+    if (rate === this.soundRate) return;
     this.soundRate = rate;
-    this.audioPort.postMessage({ speed: rate });
+    this.m._web_match_set_sound_rate(Math.round(rate * 1e6));
   }
 
   /** The mixer's ring to the page's AudioWorklet (shell.js audioPump, from here). */

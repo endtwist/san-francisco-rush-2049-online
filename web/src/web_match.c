@@ -225,6 +225,8 @@ EMSCRIPTEN_KEEPALIVE void web_match_forget_shown(void) { gcb_match_forget_shown(
 EMSCRIPTEN_KEEPALIVE int web_match_state_hash(int tick, unsigned out) { return gcb_match_state_hash(tick, (uint64_t *)(uintptr_t)out); }
 EMSCRIPTEN_KEEPALIVE int web_match_simulated_tick(void) { return (int)gcb_match_simulated_tick(); }
 EMSCRIPTEN_KEEPALIVE int web_match_over(void) { return gcb_match_over(); }
+/* the match clock's rate in millionths (1000000: the full rate): the sound side keeps real time while it is slower (gcb_match_set_sound_rate) */
+EMSCRIPTEN_KEEPALIVE void web_match_set_sound_rate(int millionths) { gcb_match_set_sound_rate(millionths / 1e6); }
 /* the host's buffers (tick inputs, hash outputs, the snapshot's range list): the view zone, so the sim zone holds only the game's */
 EMSCRIPTEN_KEEPALIVE unsigned web_malloc(unsigned bytes) { return (unsigned)(uintptr_t)program_heap_alloc(PROGRAM_ZONE_VIEW, bytes); }
 EMSCRIPTEN_KEEPALIVE void web_free(unsigned p) { free((void *)(uintptr_t)p); }

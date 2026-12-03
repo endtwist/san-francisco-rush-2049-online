@@ -12,6 +12,7 @@
 #include "render/ghost_car.h"
 #include "render/name_tags.h"
 #include "audio/musyx/musyx_os.h"
+#include "native/hw.h"
 
 void hw_task_blocks_region(const void **p, size_t *n);   /* audio/musyx/hw_task_submit.c */
 void render_vertex_buffers_region(const void **p, size_t *n);   /* render/render_view.c */
@@ -21,6 +22,7 @@ void scene_emit_last_region(const void **p, size_t *n);   /* frontend/ui_frame_d
 void battle_hud_carried_region(const void **p, size_t *n);   /* battle/src/battle_hud2.c */
 void stunt_board_region(const void **p, size_t *n);   /* battle/src/stunt_board.c */
 void race_own_lead_region(const void **p, size_t *n);   /* race/race.c: the watched car's lead call */
+void snd_frame_lead_region(const void **p, size_t *n);   /* audio/musyx/snd_audio_frame.c: the sound side's lead on the play position */
 void snd_start_trace_region(const void **p, size_t *n);   /* audio/snd_play.c: the development trace of the sounds started */
 
 /* the roots (native_layout.c) of the view side */
@@ -132,7 +134,12 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
     add_region(add, user, scene_emit_last_region);
     add_region(add, user, hw_task_blocks_region);
     add_region(add, user, battle_hud_carried_region);
+    /* the length of the audio task's command list, in the scheduler's record of it and the RSP's copy (native/hw.h): how many subframes the
+     * sound side built, which its lead decides (snd_audio_frame.c) */
+    add(user, &gc_aud_sctask.data_size, sizeof gc_aud_sctask.data_size);
+    add(user, &hw_rsp_task()->data_size, sizeof hw_rsp_task()->data_size);
     add_region(add, user, snd_start_trace_region);   /* a development trace this machine may have (native/snd.h) */
+    add_region(add, user, snd_frame_lead_region);   /* how far the sound side runs ahead of the simulation's clock (snd_audio_frame.c) */
     add_region(add, user, race_own_lead_region);   /* the lead call of the car this machine watches (race/race.c own_calls) */
     add_region(add, user, stunt_board_region);   /* the stunt leaderboard's animation (battle/src/stunt_board.c) */
     add_region(add, user, name_tags_region);   /* the name tags over the other players' cars (render/name_tags.h) */

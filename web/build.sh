@@ -247,7 +247,7 @@ PY
 MATCH_EXPORTS="_web_match_result,_web_match_begin,_web_match_advance,_web_match_rollback_to,_web_match_reset_to_start,_web_match_forget_shown,_web_match_state_hash"
 MATCH_EXPORTS="$MATCH_EXPORTS,_web_match_simulated_tick,_web_match_over,_web_malloc,_web_free,_gcb_web_snapshot_ranges"
 # the match from the ONLINE screens' request, and its results (web_match.c)
-ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_online_record_size,_web_autopilot_stick,_web_match_frame_recording,_web_view_counts"
+ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_match_set_sound_rate,_web_online_record_size,_web_autopilot_stick,_web_match_frame_recording,_web_view_counts"
 # desync diagnosis: the live hash, what the hash leaves out, what a byte of the state is (web_match.c)
 ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes,_web_describe_address,_web_view_car_state,_web_car_body_state,_web_car_bodies,_web_frame_cars"
 # leaderboard runs: the solo start, its result, the car's pose and the ghost car (web_match.c "leaderboard runs")

@@ -17,6 +17,15 @@
 
 enum { SEAT_HUMAN = 0, SEAT_DRONE = 1, SEAT_PARKED = 2 };
 #define HASHES_KEPT 64
+/* The sound at real time (game/audio/musyx/snd_audio_frame.c snd_frame_lead): while the match's clock runs at rate r < 1 (the host slows it
+ * for a lagging peer, online/lib/protocol/types.ts TimelineClock) the game simulates 60 r fields a second, and its sound side, which builds
+ * the AI buffers one field plays, would make 1 / r too little sound: the page played it slower, a lower pitch and tempo. Each tick the sound
+ * side runs ahead by the buffers the missing time holds (AI_BUFFERS_PER_FIELD x (1 / r - 1)), so the music and the voices keep their pitch and
+ * tempo and the samples come at the wall clock's rate. A tick simulated again (a rollback's re-simulation) takes the lead it had, so the
+ * sound side ends where its straight run did. The lead is view state: the sim hash leaves it out. */
+#define SOUND_LEAD_TICKS 65536
+#define AI_BUFFERS_PER_FIELD (22047.0 / 192.0 / 60.0)   /* the DAC's rate / the frames of an AI buffer / fields a second (audio/audio_thread.h) */
+extern uint32_t snd_frame_lead;   /* game/audio/musyx/snd_audio_frame.c */
 static void sound_trace(u32 index, u32 owner, s32 how);
 
 /* simulation state: what the timeline's events did, restored with every snapshot */
@@ -38,6 +47,9 @@ typedef struct MatchHost {
     BattleBot battle_bots[RACE_SEATS];
     long hash_tick[HASHES_KEPT];
     uint64_t hash[HASHES_KEPT];
+    double sound_rate;                /* the match clock's rate (gcb_match_set_sound_rate; 0: the full rate) */
+    double sound_lead;                /* the AI buffers the sound side has run ahead of the simulation's fields since the match began */
+    uint32_t sound_lead_at[SOUND_LEAD_TICKS];   /* the lead each tick had when it was first simulated: a re-simulation takes it again */
 } MatchHost;
 static MatchHost g_host;
 
@@ -232,6 +244,24 @@ static void sound_trace(u32 index, u32 owner, s32 how)
             gcb_resimulating() ? " resim" : "");
 }
 
+void gcb_match_set_sound_rate(double rate)
+{
+    g_host.sound_rate = rate > 0.5 && rate < 1.0 ? rate : 1.0;
+}
+
+/* the sound side's lead for tick `tick` (SOUND_LEAD_TICKS): a new tick adds the buffers the slower clock leaves out, a re-simulated one
+ * takes the lead it had */
+static void sound_lead_take(long tick, int resim)
+{
+    uint32_t *at = &g_host.sound_lead_at[(unsigned long)tick % SOUND_LEAD_TICKS];
+    if (!resim) {
+        double rate = g_host.sound_rate > 0.0 ? g_host.sound_rate : 1.0;
+        g_host.sound_lead += AI_BUFFERS_PER_FIELD * (1.0 / rate - 1.0);
+        *at = (uint32_t)g_host.sound_lead;
+    }
+    snd_frame_lead = *at;
+}
+
 int gcb_match_advance(const GcbTickInputs *ti)
 {
     if (!g_host.active || !ti || ti->tick != g_simulated + 1) return -1;
@@ -241,6 +271,7 @@ int gcb_match_advance(const GcbTickInputs *ti)
         if (port >= 0 && port < GCB_MATCH_SEATS) seat_pad(s, port, ti->inputs[s]);   /* ports 0..3 the controllers, 4..15 the seat pads */
     }
     int resim = ti->tick <= g_host.highest;
+    sound_lead_take(ti->tick, resim);
     gcb_set_resimulating(resim);
     gcb_hle_set_record_tick(ti->tick);   /* the frame this tick builds, if any, carries its tick (draw-time interpolation) */
     GcbViewCounts before, after;
