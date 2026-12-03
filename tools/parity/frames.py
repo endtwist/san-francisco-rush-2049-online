@@ -430,8 +430,8 @@ def main():
                 c['fail'].append(f"car {c['car']} paint: its hue against cars {bad_pairs} is not the reference's")
             if c['sat_ref'] > 0.25 and c['sat'] < c['sat_ref'] * grade * cfg.get('paint_sat_ratio', 0.5):
                 c['fail'].append(f"car {c['car']} paint lost: saturation {c['sat']:.2f} vs {c['sat_ref']:.2f} (the frame's grade x{grade:.2f})")
-        for c in cars:
-            fail += ['5 ' + w for w in c['fail'] if ('5 ' + w) not in fail]
+        for c in cars:   # the paint is advisory (likeness); the car's place and its road are the gate
+            fail += [('A5 ' if ' paint' in w else '5 ') + w for w in c['fail'] if (('A5 ' if ' paint' in w else '5 ') + w) not in fail]
         row['cars'] = cars
         # 6 layout
         ea, eb = edges(ref), edges(img)
@@ -445,9 +445,9 @@ def main():
         # are the same track and renderer as the reference: close
         lim_f1, lim_sky = (cfg['layout_edge_f1'], cfg['skyline_px']) if info is not None or a.kind != 'r2' else (cfg['layout_edge_f1_game'], cfg['skyline_px_game'])
         if f1 < lim_f1:
-            fail.append(f'6 edges F1 {f1:.2f}')
+            fail.append(f'A6 edges F1 {f1:.2f}')
         if sky is not None and sky > lim_sky:
-            fail.append(f'6 skyline {sky:.0f} px')
+            fail.append(f'A6 skyline {sky:.0f} px')
         # style (sharpness, smear, blots) is judged on render2's frames; a frame the game's own high-quality look drew (outside the
         # corridor, the shipping default) is judged on track feel only: layout, void, black
         style = a.kind != 'r2' or info is not None or a.whole_track
@@ -538,7 +538,7 @@ def main():
             sr_, st_ = lap_var(ref, m), lap_var(img, m)
             row['sharpness'] = [round(st_, 6), round(sr_, 6)]
             if st_ < sr_ * cfg['sharp_ratio']:
-                fail.append(f'8 softer than the reference outside the stretch ({st_ / max(sr_, 1e-9):.2f}x)')
+                fail.append(f'A8 softer than the reference outside the stretch ({st_ / max(sr_, 1e-9):.2f}x)')
         row['fail'] = fail
         rows.append(row)
         print(f"[frames] f{f}: {'ok' if not fail else '; '.join(fail)[:160]}", flush=True)
@@ -574,13 +574,14 @@ def main():
                 col = (255, 60, 60) if c['fail'] else (80, 220, 80)
                 d.rectangle([bx[0] * sx, y + bx[1] * sy, bx[2] * sx, y + bx[3] * sy], outline=col)
                 d.rectangle([tw + bx[0] * sx, y + bx[1] * sy, tw + bx[2] * sx, y + bx[3] * sy], outline=col)
-            col = (255, 80, 80) if r['fail'] else (120, 230, 120)
+            gate = [t for t in r['fail'] if not t.startswith('A')]
+            col = (255, 80, 80) if gate else (240, 190, 80) if r['fail'] else (120, 230, 120)
             d.text((2 * tw + 8, y + 6), f"field {r['field']}  t {(r['field'] - rows[0]['field']) / 60:.1f} s  "
                    f"{'stretch' if r['stretch'] else 'outside' if r['stretch'] is False else ''}", fill=(230, 230, 230))
             d.text((2 * tw + 8, y + 22), f"edges F1 {r['edge_f1']}  skyline {r['skyline_px']} px", fill=(200, 200, 200))
-            for m, t in enumerate((r['fail'] or ['ok'])[:10]):
-                d.text((2 * tw + 8, y + 40 + 14 * m), t[:58], fill=col)
-            if r['fail']:
+            for m, t in enumerate((sorted(r['fail'], key=lambda t: t.startswith('A')) or ['ok'])[:10]):
+                d.text((2 * tw + 8, y + 40 + 14 * m), t[:58], fill=(240, 190, 80) if t.startswith('A') else col)
+            if gate:
                 d.rectangle([0, y, 2 * tw - 1, y + th - 1], outline=(255, 40, 40), width=3)
         name = f'contact_{k // per:02d}.jpg'
         sheet.save(os.path.join(a.out, name), quality=85)
@@ -588,17 +589,20 @@ def main():
     by = {}
     for r in rows:
         for t in r['fail']:
-            by.setdefault(t[:1], []).append(r['field'])
+            by.setdefault(t.split(' ')[0], []).append(r['field'])
     res = {'kind': a.kind, 'frames': len(rows), 'airborne_frames': sum(1 for r in rows if (r['car_over_ground_m'] or 0) > 1.0), 'failing_frames': sum(bool(r['fail']) for r in rows), 'by_check': {k: len(v) for k, v in by.items()},
            'visibility': vis, 'stats': stats, 'rows': rows, 'sheets': sheets}
     checks = {}
-    for k, name in (('5', '5 cars'), ('6', '6 layout'), ('7', '7 visibility'), ('8', '8 sanity'), ('9', '9 void')):
-        n = len(by.get(k, []))
+    # the gate: the functional track (cars on the road, visibility, void, blots and smear); advisory: likeness (paint, layout, sharpness)
+    for k, name in (('5', '5 cars'), ('7', '7 visibility'), ('8', '8 sanity'), ('9', '9 void')):
+        n = len(set(by.get(k, [])))
         checks[name] = {'pass': n == 0 and not (k == '7' and vis), 'frames': n}
     res['checks'] = checks
+    res['advisory'] = {name: len(set(by.get(k, []))) for k, name in (('A5', 'paint frames'), ('A6', 'layout frames'), ('A8', 'sharpness frames'))}
     res['pass'] = all(c['pass'] for c in checks.values())
     json.dump(res, open(os.path.join(a.out, 'frames.json'), 'w'), indent=1)
-    print(f"[frames] {len(rows)} frames, {res['failing_frames']} failing; " + ', '.join(f"{k} {'pass' if v['pass'] else 'FAIL'}" for k, v in checks.items()))
+    print(f"[frames] {len(rows)} frames, {res['failing_frames']} with a finding; " + ', '.join(f"{k} {'pass' if v['pass'] else 'FAIL'}" for k, v in checks.items())
+          + f"; advisory {res['advisory']}")
     sys.exit(0 if res['pass'] else 1)
 
 

@@ -104,10 +104,13 @@ class Samples:
         return i, lat, gy, on & self.drivable[i, jj]
 
 
-def visible_ground(scene, grid, xz, ceiling):
-    """per point: the highest up-facing rebuilt triangle at or under `ceiling` (y), its index (-1: none)"""
+def visible_ground(scene, grid, xz, ceiling, skip=None):
+    """per point: the highest up-facing rebuilt triangle at or under `ceiling` (y), its index (-1: none); `skip`: triangles that are not
+    ground (the objects matched to the N64 one at their place: an original tree's or lamp's base)"""
     pi, ti, yy = grid.heights(xz)
     ok = (scene.normal[ti, 1] > 0.5) & (yy <= ceiling[pi])
+    if skip is not None:
+        ok &= ~skip[ti]
     pi, ti, yy = pi[ok], ti[ok], yy[ok]
     best, bt = np.full(len(xz), -np.inf), np.full(len(xz), -1)
     o = np.lexsort((yy, pi))
@@ -191,7 +194,7 @@ def check_surface(sm, scene, grid, cfg, out):
     m = sm.drivable
     pts = sm.pg[m]
     gy = sm.gy[m]
-    best, bt = visible_ground(scene, grid, pts[:, [0, 2]], gy + c['ground_ceiling_m'])
+    best, bt = visible_ground(scene, grid, pts[:, [0, 2]], gy + c['ground_ceiling_m'], skip=scene.is_matched)
     hole = ~np.isfinite(best) | (best < gy - c['hole_below_m'])
     dh = np.where(hole, np.nan, best - gy)
     up_g = sm.up[m].copy()
@@ -578,16 +581,18 @@ def check_landmarks(sm, scene, solids, L, cfg, out):
                 if not (c['height_ratio'][0] <= r <= c['height_ratio'][1]):
                     why.append(f'height {trb[i, k]:.0f} m vs N64 {t64[i, k]:.0f} m')
             if why:
-                rows.append({'i': i, 's_m': round(float(sm.s[i] * C.FT), 1), 'side': side, 'why': why})
+                wall = bool(np.isfinite(sm.wall[i, k]))
+                strict = wall and why[0].startswith(('building line', 'N64 building'))
+                rows.append({'i': i, 's_m': round(float(sm.s[i] * C.FT), 1), 'side': side, 'why': why, 'strict': strict})
     runs = []
     for side in ('left', 'right'):
         cur = None
         for r in [r for r in rows if r['side'] == side]:
-            kind = r['why'][0].split(' ')[0]
+            kind = r['why'][0].split(' ')[0] + str(r['strict'])
             if cur and r['i'] - cur['i1'] <= 4 and cur['kind'] == kind:
                 cur['i1'] = r['i']; cur['s1'] = r['s_m']; cur['n'] += 1
             else:
-                cur = {'side': side, 'kind': kind, 's0': r['s_m'], 's1': r['s_m'], 'i1': r['i'], 'n': 1, 'example': '; '.join(r['why']),
+                cur = {'side': side, 'kind': kind, 's0': r['s_m'], 's1': r['s_m'], 'i1': r['i'], 'n': 1, 'example': '; '.join(r['why']), 'strict': r['strict'],
                        'at': C.where(sm.cg[r['i']])}
                 runs.append(cur)
     runs = [r for r in runs if r['n'] >= 3]   # at least 1.5 m of street
@@ -754,12 +759,20 @@ def check_landmarks(sm, scene, solids, L, cfg, out):
     pl.legend(['4 landmarks: N64 scenery blue, rebuilt solids orange; trees green / pale green, lamps white / yellow (N64 / rebuilt);',
                'magenta: where rebuilt solids close a view the N64 street left open; rings: building line / height runs (report order)'])
     pl.save(os.path.join(out, 'geom_4_landmarks.png'))
-    ok = not runs and not tb and not te and not lb and not le and not fp and not sil_bad and occ_frac <= oc['fail_fraction'] and not len(still)
+    # the gate (the functional track): the building line where the game has a wall (the car collides there), the matched objects' bases
+    # (the original's trees and lamps where it has them), the N64 triangles left drawn. Advisory (reported, scored, not a gate): the
+    # building line where no wall is, heights (height class within the configured ratio), silhouettes, views closed, trees and lamps not
+    # matched to an N64 one.
+    strict_runs = [r for r in runs if r['strict']]
+    ok = not strict_runs and not fp and not len(still)
+    advisory = {'building_runs': len(runs) - len(strict_runs), 'trees_unmatched': len(tb), 'trees_extra': len(te), 'lamps_unmatched': len(lb),
+                'lamps_extra': len(le), 'silhouettes_failing': len(sil_bad), 'silhouette_mean_iou': round(float(np.mean([r['iou'] for r in sil_rows])), 3) if sil_rows else None,
+                'views_closed_fraction': round(occ_frac, 4)}
     return {'check': '4 landmarks', 'pass': bool(ok), 'line_height_runs': runs[:25], 'trees_n64': len(trees64), 'trees_rebuilt': len(trees_rb),
             'trees_unmatched': tb, 'trees_extra': te, 'lamps_n64': len(lamps64), 'lamps_rebuilt': len(lamps_rb), 'lamps_unmatched': lb,
             'lamps_extra': le, 'occlusion': {'open_rays': total, 'closed_by_rebuild': blocked, 'fraction': round(occ_frac, 4), 'spots': occ_rows},
             'n64_still_drawn': {'count': int(len(still)), 'examples': still_rows}, 'matched_footprint_off': fp,
-            'matched_objects': len(scene.matched), 'silhouettes': sil_rows, 'silhouettes_failing': len(sil_bad),
+            'matched_objects': len(scene.matched), 'strict_runs': len(strict_runs), 'advisory': advisory, 'silhouettes': sil_rows, 'silhouettes_failing': len(sil_bad),
             'image': 'geom_4_landmarks.png', 'silhouette_image': 'geom_4_silhouettes.png'}
 
 

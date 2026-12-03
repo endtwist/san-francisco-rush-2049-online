@@ -57,11 +57,13 @@ if g:
                      f"{len(c['lamps_unmatched'])} unmatched, {len(c['lamps_extra'])} extra. Views the N64 street leaves open closed by rebuilt solids: "
                      f"{c['occlusion']['closed_by_rebuild']} of {c['occlusion']['open_rays']} rays ({c['occlusion']['fraction']:.1%}). "
                      f"N64 triangles left drawn in the rebuilt street: {c['n64_still_drawn']['count']}.\n")
-            L.append('Building line / height runs:\n\n| # | side | s m | stations | finding | at |\n|---|---|---|---|---|---|')
+            L.append(f"Gate: {c.get('strict_runs', 0)} building-line runs where the game has a wall, {len(c.get('matched_footprint_off', []))} matched "
+                     f"objects off their N64 base, {c['n64_still_drawn']['count']} N64 triangles left drawn. Advisory (not a gate): `{json.dumps(c.get('advisory', {}))}`.\n")
+            L.append('Building line / height runs (gate: where the game has a wall; the rest advisory):\n\n| # | gate | side | s m | stations | finding | at |\n|---|---|---|---|---|---|---|')
             for k, r in enumerate(c['line_height_runs']):
-                L.append(f"| {k} | {r['side']} | {r['s0']}..{r['s1']} | {r['n']} | {r['example']} | {r['at']} |")
+                L.append(f"| {k} | {'**gate**' if r.get('strict') else 'advisory'} | {r['side']} | {r['s0']}..{r['s1']} | {r['n']} | {r['example']} | {r['at']} |")
             if c.get('silhouettes'):
-                L.append(f"\nSilhouettes from the game's cameras (N64 blue, rebuild orange, both white): {c['silhouettes_failing']} of {len(c['silhouettes'])} past tolerance.\n")
+                L.append(f"\nSilhouettes from the game's cameras, advisory (N64 blue, rebuild orange, both white): {c['silhouettes_failing']} of {len(c['silhouettes'])} past the likeness score.\n")
                 L.append(f"![silhouettes]({c['silhouette_image']})\n")
                 L.append('| camera | look frame | eye | IoU | skyline median px | skyline run px | finding |\n|---|---|---|---|---|---|---|')
                 for r in c['silhouettes']:
@@ -80,6 +82,7 @@ if g:
         L.append('')
 if fr:
     L.append(f"## B. In game: the recorded drive, reference against {'render2' if fr['kind'] == 'r2' else 'a second reference run'}\n")
+    L.append(f"Advisory (likeness, not a gate): {fr.get('advisory')}.\n")
     L.append(f"{fr['frames']} sampled frames ({fr.get('airborne_frames', 0)} with the player's car more than 1 m over the game's ground: jumps), "
              f"{fr['failing_frames']} with a failing check; by check: {fr['by_check']}.\n")
     if fr['visibility']:
