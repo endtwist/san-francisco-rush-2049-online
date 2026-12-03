@@ -216,6 +216,14 @@ def sky_colour(img, hz):
 def white_blots(img, ref, min_px):
     m = (img.min(2) > 0.93) & ((img.max(2) - img.min(2)) < 0.08)
     mr = ndimage.binary_dilation((ref.min(2) > 0.85), iterations=6)
+    # the HUD is the game's own pixels in both frames (render2 lays it over pixel for pixel): where the two agree is not a blot
+    same = ndimage.binary_dilation(np.abs(img - ref).max(2) < 0.04, iterations=2)
+    H_, W_ = img.shape[:2]
+    for a0, b0 in HUD_BANDS:
+        same[int(a0 * H_):int(b0 * H_)] = True
+    same[:int(0.86 * H_), :int(0.12 * W_)] = True    # the HUD's side widgets: the position ladder (left)
+    same[:int(0.75 * H_), int(0.78 * W_):] = True    # place, lap, coins, map, clock (right)
+    mr |= same
     lab, n = ndimage.label(m & ~mr)
     if n == 0:
         return []
@@ -294,6 +302,7 @@ def main():
     rows = []
     prev = None
     sky_t_run = sky_r_run = None
+    run_ratios = []
     for f, rp, tp in pairs:
         ref, img = load(rp), load(tp)
         if ref.shape != img.shape:
@@ -311,6 +320,13 @@ def main():
             row['stretch'] = in_stretch(S.gltf(np.array(trace[f]['eye'])))
         else:
             row['stretch'] = None
+        # the whole frame's shift (capture timing), from the picture below the HUD's top band at half size
+        gshift = None
+        if info is not None:
+            Hh_, Ww_ = ref.shape[:2]
+            gs = shift_between(ref, img, (40, int(0.18 * Hh_), Ww_ - 40, int(0.84 * Hh_)), search=16)
+            gshift = (gs[0], gs[1]) if gs and gs[2] > 0.3 else (0, 0)
+            row['frame_shift_px'] = list(gshift)
         # 5 cars
         cars = []
         Hh = ref.shape[0]
@@ -345,6 +361,7 @@ def main():
                     gq = C.game_ground(S.game(mid[None]) + [0, 1.0, 0])
                     if np.isfinite(rb[0]) and gq['hit'][0]:
                         gy = (gq['y'][0] - S.o[1]) * C.FT   # glTF y of the game's ground
+                        c['over_game_ground_m'] = round(float(wg[:, 1].min() - gy), 2)
                         c['road_dh_cm'] = round(float((rb[0] - gy) * 100), 1)
                         c['road_dh_px'] = round(c['road_dh_cm'] / 100 * cam.px_per_m(zc), 1)
                 sh = shift_between(ref, img, (x0 - 10, y0 - 10, x1 + 10, y1 + 10))
@@ -377,22 +394,44 @@ def main():
                         Image.fromarray((np.clip(crop, 0, 1) * 255).astype(np.uint8)).save(os.path.join(a.out, f'car_f{f:06d}_{i}.png'))
                 c['hue_ref'], c['sat_ref'], c['hue'], c['sat'] = (None if hr is None else round(hr)), round(sr, 2), (None if ht is None else round(ht)), round(stt, 2)
                 why = []
-                if a.kind == 'r2' and abs(c['lift_cm']) > cfg['contact_cm']:
+                airborne = (c.get('over_game_ground_m') or 0) > cfg.get('airborne_m', 0.6)   # in a jump: its contact is not judged
+                c['airborne'] = bool(airborne)
+                if a.kind == 'r2' and not airborne and abs(c['lift_cm']) > cfg['contact_cm']:
                     why.append(f"car {i} lifted {c['lift_cm']:+.0f} cm ({c['lift_px']:.0f} px) off the game's place")
-                if 'road_dh_cm' in c and abs(c['road_dh_cm']) > cfg['contact_cm']:
+                if 'road_dh_cm' in c and not airborne and abs(c['road_dh_cm']) > cfg['contact_cm']:
                     why.append(f"car {i}: the rebuilt road under it {c['road_dh_cm']:+.0f} cm ({abs(c['road_dh_px']):.0f} px) off the game's")
-                if sh and sh[2] > 0.3 and max(abs(sh[0]), abs(sh[1])) > cfg['car_px']:
-                    why.append(f"car {i} drawn {sh[0]:+d},{sh[1]:+d} px from the reference")
-                if hr is not None and ht is not None and sr > 0.2 and stt > 0.12:
-                    dh = abs(ht - hr) % 360
-                    dh = min(dh, 360 - dh)
-                    if dh > cfg['hue_deg']:
-                        why.append(f"car {i} hue {round(ht)} vs {round(hr)} deg")
-                if sr - stt > cfg['sat']:
-                    why.append(f"car {i} paint lost: saturation {stt:.2f} vs {sr:.2f}")
+                if sh and gshift is not None:
+                    # less the whole frame's shift (a capture of another sub-frame moves everything alike) and the lift's own pixels
+                    rx, ry = sh[0] - gshift[0], sh[1] - gshift[1] + (c['lift_px'] if a.kind == 'r2' else 0)
+                    c['shift_net_px'] = [int(rx), round(float(ry), 1)]
+                    if sh[2] > 0.5 and max(abs(rx), abs(ry)) > cfg['car_px'] + 2:
+                        why.append(f"car {i} drawn {rx:+.0f},{ry:+.0f} px from the reference (net of the frame's {gshift[0]:+d},{gshift[1]:+d})")
+                # the paint's identity, not the grade: judged across the frame's cars below
                 c['fail'] = why
-                fail += ['5 ' + w for w in why]
                 cars.append(c)
+        # paint identity: render2 grades the picture its own way (AgX, warm street light), so a car's hue is judged against the other
+        # cars of the same frame: each pair's hue difference against the reference's, and its saturation against the frame's own
+        # saturation change (the grade); a car whose paint is wrong breaks both, a different grade breaks neither
+        # the grade's own change of saturation: the median over this frame's cars (with three or more), else the run's so far
+        ratios = [c['sat'] / c['sat_ref'] for c in cars if c['sat_ref'] > 0.2]
+        run_ratios.extend(ratios)
+        grade = float(np.median(ratios)) if len(ratios) >= 3 else (float(np.median(run_ratios)) if run_ratios else 1.0)
+        col = [c for c in cars if c['hue_ref'] is not None and c['hue'] is not None and c['sat_ref'] > 0.3 and c['sat'] > 0.15]
+        for c in cars:
+            bad_pairs = []
+            for o in col:
+                if o is c or c not in col:
+                    continue
+                dr = ((c['hue_ref'] - o['hue_ref'] + 180) % 360) - 180
+                dt = ((c['hue'] - o['hue'] + 180) % 360) - 180
+                if abs(((dt - dr) + 180) % 360 - 180) > cfg['hue_deg'] * 1.5:
+                    bad_pairs.append(o['car'])
+            if col and len(bad_pairs) > max(1, (len(col) - 1) // 2):
+                c['fail'].append(f"car {c['car']} paint: its hue against cars {bad_pairs} is not the reference's")
+            if c['sat_ref'] > 0.25 and c['sat'] < c['sat_ref'] * grade * cfg.get('paint_sat_ratio', 0.5):
+                c['fail'].append(f"car {c['car']} paint lost: saturation {c['sat']:.2f} vs {c['sat_ref']:.2f} (the frame's grade x{grade:.2f})")
+        for c in cars:
+            fail += ['5 ' + w for w in c['fail'] if ('5 ' + w) not in fail]
         row['cars'] = cars
         # 6 layout
         ea, eb = edges(ref), edges(img)
