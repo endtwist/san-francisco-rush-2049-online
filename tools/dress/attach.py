@@ -129,3 +129,69 @@ def check(scn, neon, signs):
             if scn.over_road(q):
                 bad.append(f'sign {i} ({s.get("art")}): mount {np.round(q, 1).tolist()} is over the road')
     return bad
+
+
+def ray_hits(orig, d, tris):
+    """Möller-Trumbore: distance along unit d from orig to each triangle (inf where missed)"""
+    e1, e2 = tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+    p = np.cross(d, e2)
+    det = (e1 * p).sum(1)
+    ok = np.abs(det) > 1e-9
+    inv = np.where(ok, 1.0 / np.where(ok, det, 1), 0)
+    s = orig - tris[:, 0]
+    u = (s * p).sum(1) * inv
+    q = np.cross(s, e1)
+    v = (q * d).sum(1) * inv
+    t = (e2 * q).sum(1) * inv
+    hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)
+    return np.where(hit, t, np.inf)
+
+
+def onto_facade(scn, q, normal, out, reach=3.0):
+    """q moved onto the facade: a ray from reach in front of q back along -normal; the hit plus out along the normal, or None"""
+    n = np.asarray(normal, float)
+    o = np.asarray(q, float) + n * reach
+    m = np.all((scn.lo - 2 * reach <= o) & (o <= scn.hi + 2 * reach), axis=1)
+    if not m.any():
+        return None
+    t = ray_hits(o, -n, scn.tris[m])
+    k = int(np.argmin(t))
+    if not np.isfinite(t[k]) or t[k] > 2 * reach:
+        return None
+    return o - n * t[k] + n * out
+
+
+def facade_tube(scn, pts, normal, out, step=2.0):
+    """a tube along polyline pts laid onto the facade (every `step` feet), cut where there is no facade or where it would jump
+    (a recess or a corner: the surface more than 1 ft from the last sample's depth); runs as point lists"""
+    runs, cur, last = [], [], None
+    for p0, p1 in zip(pts[:-1], pts[1:]):
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        n = max(1, int(np.linalg.norm(p1 - p0) / step))
+        for k in range(n + 1):
+            q = onto_facade(scn, p0 + (p1 - p0) * k / n, normal, out)
+            jump = q is not None and last is not None and abs(np.dot(q - last, normal)) > 1.0
+            if q is None or jump or scn.over_road(q):
+                if len(cur) > 1:
+                    runs.append(cur)
+                cur = [q] if q is not None and not scn.over_road(q) else []
+            else:
+                cur.append(q)
+            last = q
+    if len(cur) > 1:
+        runs.append(cur)
+    out_runs = []
+    for r in runs:
+        if np.linalg.norm(r[-1] - r[0]) < 4.0:
+            continue
+        # keep the corners only: drop samples on the straight line between their neighbours
+        keep = [r[0]]
+        for i in range(1, len(r) - 1):
+            a, b = keep[-1], r[i + 1]
+            d = b - a
+            L = np.linalg.norm(d)
+            if L > 1e-6 and np.linalg.norm(np.cross(d / L, r[i] - a)) > 0.05:
+                keep.append(r[i])
+        keep.append(r[-1])
+        out_runs.append(keep)
+    return out_runs

@@ -18,13 +18,15 @@ import attach  # noqa: E402
 UNITS_PER_FOOT = 1.0   # the game's world is in feet
 NEAR = 90.0            # a wall triangle this close to the path (xz)
 GAP = 8.0              # a gap this wide splits a wall into two facades
-ROAD_WIDTH = 70.0
+ROAD_WIDTH = 70.0      # the wet asphalt material's zone along the path
+DRIVEN_WIDTH = 40.0    # the cars' part of the street: nothing may hang over it (the sidewalks beside it may have storefronts)
 CAMERA_HEIGHT = 9.0    # the chase camera above the street (feet)
 STOREFRONT = 12.0      # the storefront frame's top above the street
 MAX_TRIM_HEIGHT = 70.0  # a roofline at most this far above the storefront (a tower's top, far up in the dark, is left alone)
 CROSS_WALL_NEAR = 45.0  # a wall facing along the street is dressed only this close to the path (the start's corner)
 MIN_FACADE = 22.0      # a street-facing wall at least this long is a building front
-CLUSTER, GAP_DARK = 160.0, 220.0   # feet of path: a lit cluster, then a dark stretch
+CLUSTER, GAP_DARK = 170.0, 150.0   # feet of path: a lit cluster, then a dark stretch
+PER_CLUSTER = 3        # lit fronts in one cluster
 CYAN, MAGENTA, AMBER, PURPLE, RED, TEAL, GREEN = ([0.1, 0.9, 1.0], [1.0, 0.2, 0.8], [1.0, 0.62, 0.15], [0.62, 0.3, 1.0],
                                                   [1.0, 0.18, 0.12], [0.1, 0.85, 0.7], [0.3, 1.0, 0.45])
 # the stretch's businesses (invented names; the art is dress/art/<sign>.png), in the order the lit facades get them
@@ -154,14 +156,17 @@ def main():
     # a set dresser's choice: lit clusters with dark stretches between (CLUSTER feet lit, then GAP_DARK feet dark), at most a
     # quarter of the facades, one business each, its own one or two colours; the tallest two lit buildings get a roofline
     budget = max(1, len(facades) // 4)
-    chosen = []
-    for w in facades:
-        if len(chosen) < budget and (w['at'] % (CLUSTER + GAP_DARK)) < CLUSTER and not any(abs(c['at'] - w['at']) < 15 and
-                                                                                         np.dot(c['normal'], w['normal']) > 0.5 for c in chosen):
+    chosen, per_cluster = [], {}
+    for w in sorted(facades, key=lambda w: -(w['s'][1] - w['s'][0])):   # the bigger fronts first within each cluster
+        cl = int(w['at'] // (CLUSTER + GAP_DARK))
+        if len(chosen) < budget and (w['at'] % (CLUSTER + GAP_DARK)) < CLUSTER and per_cluster.get(cl, 0) < PER_CLUSTER and \
+                not any(abs(c['at'] - w['at']) < 15 and np.dot(c['normal'], w['normal']) > 0.5 for c in chosen):
             chosen.append(w)
+            per_cluster[cl] = per_cluster.get(cl, 0) + 1
+    chosen.sort(key=lambda w: w['at'])
     landmarks = sorted(chosen, key=lambda w: -(w['y'][1] - w['y'][0]))[:2]
     neon, signs = [], []
-    scn = attach.Scenery(tris, cams, ROAD_WIDTH)
+    scn = attach.Scenery(tris, cams, DRIVEN_WIDTH)
     for i, w in enumerate(chosen):
         biz = BUSINESSES[i % len(BUSINESSES)]
         w['business'] = biz
@@ -176,15 +181,15 @@ def main():
             best = None              # along the facade for longest
             for lift in (0.0, -2.0, 2.0, -1.0, 1.0, 3.0, 4.0, 5.0):
                 pts = [point(w, x, yb + lift) for x, yb in zip(ss, bands)]
-                runs = attach.clip_tube(scn, pts, out=0.21)
+                runs = attach.facade_tube(scn, pts, w['normal'], 0.21)
                 cover = sum(np.linalg.norm(np.asarray(r[-1]) - np.asarray(r[0])) for r in runs)
                 if best is None or cover > best[0] + 1e-6:
                     best = (cover, pts)
-            neon.append({'why': f"storefront: {biz['name']} ({biz['kind']})", 'points': best[1],
+            neon.append({'why': f"storefront: {biz['name']} ({biz['kind']})", 'points': best[1], 'facing': w['normal'],
                          'colour': biz['colours'][0], 'radius': 0.16, 'offset': 0.21})
         if any(w is l for l in landmarks) and y1 - y0 > 25 and y1 - max(bands) < MAX_TRIM_HEIGHT:
             neon.append({'why': f"roofline: {biz['name']} (a landmark of the block)", 'points': [point(w, s0, y1 - 0.6, 0.27), point(w, s1, y1 - 0.6, 0.27)],
-                         'colour': biz['colours'][-1], 'radius': 0.22, 'offset': 0.27})
+                         'facing': w['normal'], 'colour': biz['colours'][-1], 'radius': 0.22, 'offset': 0.27})
         sc = (s0 + s1) / 2
         yb = max(y0, float(np.polyval(fit, sc))) + STOREFRONT
         if biz['sign'] in BLADE_ART:   # a blade sign: perpendicular to the wall, its inner edge mounted on it, above the door
@@ -204,7 +209,9 @@ def main():
                 hgt = wid / (2 if board else 4)
                 for frac in (0.5, 0.35, 0.65, 0.2, 0.8):
                     for up in (1.5, 4.0, 7.0):
-                        c = np.array(point(w, s0 + (s1 - s0) * frac, yb + hgt / 2 + up, 0.15))
+                        c = attach.onto_facade(scn, point(w, s0 + (s1 - s0) * frac, yb + hgt / 2 + up, 0.0), w['normal'], 0.15)
+                        if c is None:
+                            continue
                         mounts = [c + rt * a_ * wid / 2 + np.array([0, b_ * hgt / 2, 0]) for a_, b_ in ((-1, -1), (1, -1), (1, 1), (-1, 1), (0, 0))]
                         if all(scn.distance(m) <= attach.ATTACH_TOLERANCE + 0.15 and not scn.over_road(m) for m in mounts):
                             found = (wid, hgt, c, mounts)
@@ -220,7 +227,8 @@ def main():
     # keep only what runs along the scenery: each tube cut to its runs within the tolerance of a surface, nothing over the road
     clipped = []
     for t in neon:
-        for run in attach.clip_tube(scn, t['points'], out=t['offset']):
+        facing = t.pop('facing')
+        for run in attach.facade_tube(scn, t['points'], facing, t['offset']):
             clipped.append(dict(t, points=[[round(float(v), 2) for v in q] for q in run]))
     neon = clipped
     # flush signs: mounted at their four corners and centre (the renderer's quad: right = cross(-normal, up)); one that would overhang
@@ -254,6 +262,7 @@ def main():
            'neon': neon, 'signs': signs,
            'path': [[round(float(c[0])), round(float(c[1])), round(float(c[2]))] for c in cams[::4]]}
     bad = attach.check(scn, neon, signs)
+    print('lit clusters (feet along the path):', {k * (CLUSTER + GAP_DARK): v for k, v in sorted(per_cluster.items())})
     print(f'{len(facades)} facades, {len(chosen)} dressed ({", ".join(w["business"]["name"] for w in chosen)}), {len(neon)} tube runs, {len(signs)} signs')
     print(f'placement check: '
           f'{"PASS" if not bad else str(len(bad)) + " violations"} (every point within {attach.ATTACH_TOLERANCE} ft of the scenery, none over the road)')
