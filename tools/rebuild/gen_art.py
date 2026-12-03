@@ -276,6 +276,19 @@ def leaves(name, w=512):
 def main():
     prepare_textures(sys.argv[sys.argv.index('--src') + 1] if '--src' in sys.argv else '/tmp/online-rebuild/assets/download')
     leaves('leaves')
+    # the trees' foliage clumps: the leaf clusters on a dark leafy ground, tiling (with a flat normal and a rough map, as the materials)
+    lv = Image.open(os.path.join(OUT, 'leaves.png'))
+    fol = Image.new('RGB', (512, 512), (18, 34, 14))
+    for k in range(9):
+        fol.paste(lv.resize((256, 256)), ((k % 3) * 160 - 40, (k // 3) * 160 - 40), lv.resize((256, 256)))
+    fol.save(os.path.join(OUT, 'foliage_albedo.png'))
+    Image.new('RGB', (64, 64), (128, 128, 255)).save(os.path.join(OUT, 'foliage_normal.png'))
+    Image.new('L', (64, 64), 220).save(os.path.join(OUT, 'foliage_rough.png'))
+    for name, col in (('sig_red', (255, 40, 30)), ('sig_green', (40, 255, 140)), ('sig_amber', (90, 60, 10)), ('walk', (255, 255, 255))):
+        im = np.zeros((32, 32, 3), np.float32) + np.array(col)
+        yy, xx = np.mgrid[0:32, 0:32]
+        im *= (np.hypot(xx - 15.5, yy - 15.5) < 14)[..., None] * 1.0 + 0.04
+        Image.fromarray(im.clip(0, 255).astype(np.uint8)).save(os.path.join(OUT, name + '.png'))
     lens = np.zeros((64, 64, 3), np.float32) + np.array([255, 214, 170])
     yy, xx = np.mgrid[0:64, 0:64]
     lens *= (0.75 + 0.25 * np.exp(-(((xx - 32) / 20.0) ** 2 + ((yy - 32) / 14.0) ** 2)))[..., None]
@@ -296,6 +309,15 @@ def main():
     screen('screen_nightfall')
     billboard('billboard_solar')
     json.dump({'signs': signs}, open(os.path.join(OUT, 'signs.json'), 'w'), indent=1)
+    # JPEGs of the opaque images (what the GLB embeds: tools/rebuild/build_bake.py takes <name>.jpg beside <name>.png)
+    import glob
+    for pth in glob.glob(os.path.join(OUT, '*.png')):
+        if pth.endswith(('_normal.png', '_rough.png')):
+            continue
+        im = Image.open(pth)
+        if im.mode in ('RGBA', 'LA') and np.asarray(im.split()[-1]).min() < 250:
+            continue
+        im.convert('RGB').save(pth[:-4] + '.jpg', quality=88, optimize=True)
     print(len(signs), 'signs ->', OUT)
 
 

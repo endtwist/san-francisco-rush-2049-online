@@ -19,8 +19,8 @@ import bmesh
 import numpy as np
 from mathutils import Vector
 
-LIGHTMAP_RANGE = 8.0
-STATIC = ('ground', 'road_marks', 'buildings', 'street')
+LIGHTMAP_RANGE = 16.0
+STATIC = ('ground', 'road_marks', 'buildings', 'street', 'furniture')
 CHUNK_FT = 220.0
 
 
@@ -176,14 +176,15 @@ def bake(sc, out, blend, threads, size, samples):
     bpy.ops.wm.save_as_mainfile(filepath=blend)
 
 
-def rgbm(img, path):
+def lightmap_png(img, path):
+    """the lightmap for the runtime: light / LIGHTMAP_RANGE, sRGB-encoded 8-bit (sampled through an sRGB texture it is linear again);
+    tools/rebuild/pack.py makes the JPEG the runtime loads"""
     w, h = img.size
     px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)[..., :3]
     v = np.clip(px / LIGHTMAP_RANGE, 0, 1)
-    m = np.clip(np.ceil(v.max(2) * 255) / 255, 1 / 255, 1)
-    enc = np.clip(v / m[..., None], 0, 1)
-    rgba = np.concatenate([enc, m[..., None]], 2)
-    o = bpy.data.images.new('lightmap_rgbm', w, h, alpha=True)
+    enc = np.where(v <= 0.0031308, v * 12.92, 1.055 * np.power(v, 1 / 2.4) - 0.055)
+    rgba = np.concatenate([enc, np.ones((h, w, 1), np.float32)], 2)
+    o = bpy.data.images.new('lightmap_enc', w, h, alpha=False)
     o.colorspace_settings.name = 'Non-Color'
     o.pixels.foreach_set(rgba.ravel())
     o.filepath_raw = path
@@ -231,7 +232,7 @@ def export(sc, out, L, S):
     if img is None or not img.has_data:
         p = os.path.join(out, 'lightmap.exr')
         img = bpy.data.images.load(p)
-    rgbm(img, os.path.join(out, 'track4_lightmap.png'))
+    lightmap_png(img, os.path.join(out, 'track4_lightmap.png'))
     # materials for the runtime: the albedo straight into Base Color (the tint as its factor), no normal / roughness maps, emissive
     # strength as an extra; the lightmap target nodes removed
     for m in bpy.data.materials:
@@ -261,6 +262,8 @@ def export(sc, out, L, S):
         keep += split_chunks(bpy.data.objects['static'], L, S)
     if 'lit' in bpy.data.objects:
         keep += split_chunks(bpy.data.objects['lit'], L, S)
+    if 'furniture_lit' in bpy.data.objects:
+        keep += split_chunks(bpy.data.objects['furniture_lit'], L, S)
     if 'skyline' in bpy.data.objects:
         keep.append(bpy.data.objects['skyline'])
     props = [o for o in bpy.data.objects if o.type == 'MESH' and not o.hide_render and o.name.split('_')[0] in ('ac', 'fire', 'bin', 'hydrant', 'trees')]
@@ -339,8 +342,12 @@ def write_glb(obs, path, out):
             c.filepath_raw = src
             c.file_format = 'PNG'
             c.save()
+        jpg = src[:-4] + '.jpg'   # gen_art.py's JPEG of an opaque image (colour maps): a fifth of the PNG
+        mime = 'image/png'
+        if os.path.exists(jpg):
+            src, mime = jpg, 'image/jpeg'
         data = open(src, 'rb').read()
-        images.append({'bufferView': view(data), 'mimeType': 'image/png', 'name': img.name})
+        images.append({'bufferView': view(data), 'mimeType': mime, 'name': img.name})
         image_index[img.name] = len(images) - 1
         return image_index[img.name]
 
@@ -372,6 +379,7 @@ def write_glb(obs, path, out):
         return mat_index[name]
 
     textures = []
+    mesh_nodes = []
     tris_total = 0
     for o in obs:
         me = o.data
@@ -410,22 +418,44 @@ def write_glb(obs, path, out):
             q = np.round(rows * 4096).astype(np.int64)
             _, first, inv = np.unique(q, axis=0, return_index=True, return_inverse=True)
             V = rows[first]
-            p = V[:, 0:3]; pos = np.c_[p[:, 0], p[:, 2], -p[:, 1]].astype(np.float32)
-            nn = V[:, 3:6]; nrm = np.c_[nn[:, 0], nn[:, 2], -nn[:, 1]].astype(np.float32)
+            p = V[:, 0:3]; pos = np.c_[p[:, 0], p[:, 2], -p[:, 1]].astype(np.float64)
+            nn = V[:, 3:6]; nrm = np.c_[nn[:, 0], nn[:, 2], -nn[:, 1]]
             k = 6
-            attr = {'POSITION': accessor(pos, 'VEC3', minmax=True), 'NORMAL': accessor(nrm, 'VEC3')}
+            # quantised (KHR_mesh_quantization's layout, dequantised by the mesh node's translation and scale): positions int16,
+            # normals int8 normalised, the lightmap uv uint16 normalised, indices uint16 where they fit
+            lo, hi = pos.min(0), pos.max(0)
+            sc = max(float((hi - lo).max()) / 65000.0, 1e-6)
+            centre = (lo + hi) / 2
+            q16 = np.round((pos - centre) / sc).astype(np.int16)
+            q16 = np.c_[q16, np.zeros(len(q16), np.int16)]   # 4-byte aligned elements
+            qa = accessor(q16, 'VEC4', comp=5122)
+            accessors[qa]['type'] = 'VEC3'
+            accessors[qa]['min'] = q16[:, :3].min(0).tolist(); accessors[qa]['max'] = q16[:, :3].max(0).tolist()
+            views[accessors[qa]['bufferView']]['byteStride'] = 8
+            n8 = np.round(np.clip(nrm, -1, 1) * 127).astype(np.int8)
+            n8 = np.c_[n8, np.zeros(len(n8), np.int8)]
+            na = accessor(n8, 'VEC4', comp=5120)
+            accessors[na]['type'] = 'VEC3'; accessors[na]['normalized'] = True
+            views[accessors[na]['bufferView']]['byteStride'] = 4
+            attr = {'POSITION': qa, 'NORMAL': na}
             if uv0 is not None:
                 attr['TEXCOORD_0'] = accessor(V[:, k:k + 2].astype(np.float32), 'VEC2'); k += 2
             if uv1 is not None:
-                attr['TEXCOORD_1'] = accessor(V[:, k:k + 2].astype(np.float32), 'VEC2'); k += 2
+                u16 = np.round(np.clip(V[:, k:k + 2], 0, 1) * 65535).astype(np.uint16)
+                ua = accessor(u16, 'VEC2', comp=5123)
+                accessors[ua]['normalized'] = True
+                attr['TEXCOORD_1'] = ua; k += 2
             if col is not None:
                 attr['COLOR_0'] = accessor(V[:, k:k + 3].astype(np.float32), 'VEC3'); k += 3
             idx = inv.reshape(-1).astype(np.uint32)
+            mesh_nodes.append((len(meshes), [float(c) for c in centre], sc))
             m = me.materials[mi] if mi < len(me.materials) else None
-            prims.append({'attributes': attr, 'indices': accessor(idx, 'SCALAR', 5125, 34963), 'material': material_of(m)})
+            ii = accessor(idx.astype(np.uint16), 'SCALAR', 5123, 34963) if len(V) < 65536 else accessor(idx, 'SCALAR', 5125, 34963)
+            prims.append({'attributes': attr, 'indices': ii, 'material': material_of(m)})
             tris_total += len(sel)
-        meshes.append({'name': o.name, 'primitives': prims})
-        nodes.append({'name': o.name, 'mesh': len(meshes) - 1})
+        for pr, (_, centre, sc) in zip(prims, mesh_nodes[-len(prims):]):
+            meshes.append({'name': o.name, 'primitives': [pr]})
+            nodes.append({'name': o.name, 'mesh': len(meshes) - 1, 'translation': centre, 'scale': [sc, sc, sc]})
     for i in range(len(images)):
         textures.append({'source': i, 'sampler': 0})
     for mj in mats:
@@ -433,6 +463,7 @@ def write_glb(obs, path, out):
         if t:
             t['index'] = t['index']   # one texture per image, same index
     doc = {'asset': {'version': '2.0', 'generator': 'tools/rebuild/build_bake.py', 'extras': {'rhle_high_quality_only': 1}},
+           'extensionsUsed': ['KHR_mesh_quantization'], 'extensionsRequired': ['KHR_mesh_quantization'],
            'scene': 0, 'scenes': [{'nodes': list(range(len(nodes)))}], 'nodes': nodes, 'meshes': meshes, 'materials': mats,
            'textures': textures, 'images': images, 'samplers': [{'magFilter': 9729, 'minFilter': 9987, 'wrapS': 10497, 'wrapT': 10497}],
            'accessors': accessors, 'bufferViews': views, 'buffers': [{'byteLength': len(bin_)}]}

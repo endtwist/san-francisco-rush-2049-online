@@ -35,6 +35,9 @@ LAMP_KEY = 0xa304fcba4572ba0e
 KEEP_KEYS = [0x5c07b56ad05c8a36, 0xe5e55af3a9b651dd, 0x707571ccecbb7523, 0x41711a7a961379d0, 0x38271ea1e50daffe, 0xd73ed64e98a1df57,
              0xc09d4db064f46d5a, 0x83630aab62d7ebab, 0xb0783c9a64a0f7d2, 0x869706328386eea0, 0xe68f54a0b9b36b64]
 ROAD_TEXELS = 256.0
+# the vista past the stretch's end (feet along the last heading, from s1 + start): the N64 buildings there (all but its roads and
+# pavements) are hidden too and the rebuild's backdrop stands in for them; half width half + spread * distance
+VISTA_START, VISTA_LENGTH, VISTA_HALF, VISTA_SPREAD = 300.0, 6000.0, 350.0, 0.6
 
 
 def tri_normals(t):
@@ -192,7 +195,7 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--s0', type=float, default=None)
     ap.add_argument('--s1', type=float, default=None)
-    ap.add_argument('--half-width', type=float, default=230.0)
+    ap.add_argument('--half-width', type=float, default=300.0)
     ap.add_argument('--stretch', default=None)
     a = ap.parse_args()
     d = np.load(a.npz)
@@ -254,6 +257,8 @@ def main():
     ref = inside & (meta[:, 1] == 1) & (meta[:, 3] == 0) & np.array([int(k) not in ROAD_KEYS and int(k) not in GROUND_KEYS for k in keys])
     n64 = np.round(tris[ref], 1).tolist()
     lots = make_lots(facades, stations, a.half_width)
+    furn = inside & np.array([int(k) in KEEP_KEYS for k in keys])
+    furniture = np.round(tris[furn].reshape(-1, 3), 1).tolist()
     # trees and lamps
     tm = (meta[:, 3] == 1) & inside
     trees = []
@@ -270,7 +275,7 @@ def main():
         'note': 'tools/rebuild/layout.py from a RUSH_LOOK_DUMP_ALL log; game world, feet',
         'track': 4, 'origin': np.round(sc[len(sc) // 2], 1).tolist(),
         'stretch': {'s0': s0, 's1': s1, 'half_width': a.half_width},
-        'stations': stations, 'ground': ground, 'facades': facades, 'lots': lots, 'trees': trees, 'lamps': lamps, 'n64': n64,
+        'stations': stations, 'ground': ground, 'facades': facades, 'lots': lots, 'furniture': furniture, 'trees': trees, 'lamps': lamps, 'n64': n64,
         'camera': np.round(cams, 3).tolist(),
     }
     json.dump(out, open(a.out, 'w'))
@@ -279,7 +284,9 @@ def main():
                    'origin': out['origin'], 's0': s0, 's1': s1, 'half_width': a.half_width,
                    'centre': [[round(st['centre'][0], 2), round(st['centre'][1], 2), round(st['centre'][2], 2), round(st['s'], 1)] for st in stations],
                    'rebuilt_ground_keys': ['%016x' % k for k in list(ROAD_KEYS) + [k for k in GROUND_KEYS if k != 0x5c07b56ad05c8a36]],
-                   'keep_keys': ['%016x' % k for k in KEEP_KEYS]}, open(a.stretch, 'w'), indent=0)
+                   'keep_keys': ['%016x' % k for k in KEEP_KEYS],
+                   'vista': {'start': VISTA_START, 'length': VISTA_LENGTH, 'half': VISTA_HALF, 'spread': VISTA_SPREAD}},
+                  open(a.stretch, 'w'), indent=0)
     print(f'{len(stations)} stations, s 0..{stations[-1]["s"]:.0f}, ground {len(ground)}, facades {len(facades["left"])}/{len(facades["right"])}, '
           f'trees {len(trees)}, lamps {len(lamps)}, texel {np.median([st["texel_ft"] for st in stations]):.3f} ft')
 

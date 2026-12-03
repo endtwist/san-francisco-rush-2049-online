@@ -88,6 +88,10 @@ TILE = {
     'rail_steel': (None, 1.0, (0.16, 0.16, 0.17), 0.45, 1.0),
     'slot_dark': (None, 1.0, (0.02, 0.02, 0.02), 0.6, 0.0),
     'bark': ('bark_platanus', 1.5, (0.7, 0.7, 0.7), 0.9, 0.0),
+    'foliage': ('foliage', 1.2, (1.0, 1.0, 1.0), 0.85, 0.0),
+    'road_wear': ('asphalt_02', 4.0, (0.22, 0.22, 0.23), 0.1, 0.0),
+    'kerb_stone': ('brushed_concrete', 1.2, (0.9, 0.9, 0.88), 0.6, 0.0),
+    'glass_dark': (None, 1.0, (0.02, 0.025, 0.03), 0.08, 0.0),
 }
 EMIT = {}   # emissive materials: name -> (image, strength)
 CUT = {'cut_leaves': 'leaves'}
@@ -267,12 +271,23 @@ class Geo:
 
 
 # ---------------------------------------------------------------- ground
-def ground_bvh():
+PAVE = 0.12   # the pavements raised above the road (m): the N64 pavement is flush; a kerb needs its step (view only: a car on the
+              # pavement sits PAVE low in the rebuilt view)
+
+
+def lifted(g, p):
+    q = Vector(S.b(p))
+    if g['class'] in ('pavement', 'plaza'):
+        q.z += PAVE
+    return q
+
+
+def ground_bvh(classes=('road', 'pavement', 'plaza', 'grass', 'start_line')):
     vs, fs = [], []
     for g in L['ground']:
-        if g['class'] in ('road', 'pavement', 'plaza', 'grass', 'start_line'):
+        if g['class'] in classes:
             k = len(vs)
-            vs += [S.b(p) for p in g['v']]
+            vs += [lifted(g, p) for p in g['v']]
             fs.append((k, k + 1, k + 2))
     return BVHTree.FromPolygons(vs, fs)
 
@@ -297,7 +312,8 @@ def clip_poly_u(poly, u0, u1):
 
 
 # the road texture's markings by texel u (layout.py: 256 texels across, centre 128; the N64 strip mirrors at the centre)
-MARKS = [(1.0, 9.5, 'gutter', 0.002), (246.5, 255.0, 'gutter', 0.002),
+MARKS = [(1.0, 9.5, 'gutter', 0.002), (246.5, 255.0, 'gutter', 0.002), (16.0, 34.0, 'road_wear', 0.001), (222.0, 240.0, 'road_wear', 0.001),
+         (62.0, 76.0, 'road_wear', 0.001), (180.0, 194.0, 'road_wear', 0.001),
          (124.6, 126.6, 'paint_yellow', 0.004), (129.4, 131.4, 'paint_yellow', 0.004),
          (96.6, 98.4, 'rail_steel', 0.006), (110.6, 112.4, 'rail_steel', 0.006), (102.6, 103.8, 'slot_dark', 0.003),
          (143.6, 145.4, 'rail_steel', 0.006), (157.6, 159.4, 'rail_steel', 0.006), (152.2, 153.4, 'slot_dark', 0.003)]
@@ -331,7 +347,7 @@ def build_ground(col):
         m = {'pavement': 'pavement', 'plaza': 'plaza', 'grass': 'grass'}.get(cls, 'pavement')
         if nz < 0.6:
             m = 'kerb'
-        g.quad(pts, m)
+        g.quad([lifted(t, p) for p in t['v']], m)
     # the start line's chequer (the N64 texel uv: 32 texels a square pair)
     if 'start_check' not in MATS:
         m = bpy.data.materials.new('start_check')
@@ -343,7 +359,50 @@ def build_ground(col):
         ch.inputs['Color2'].default_value = (0.03, 0.03, 0.03, 1)
         nt.links.new(ch.outputs['Color'], nt.nodes['Principled BSDF'].inputs['Base Color'])
         MATS['start_check'] = m
+    kerbs(g, marks)
     return [g.build(col), marks.build(col)]
+
+
+GAPS = []   # the road edges with no pavement beside them (the cross streets): (s, side)
+
+
+def kerbs(g, marks):
+    """the kerb along each road edge where a pavement is beside it: its face (road to PAVE), a stone top 0.3 m wide; a drain (a grate
+    in the gutter, an inlet in the kerb) every 30 m"""
+    pav = ground_bvh(('pavement', 'plaza'))
+    st = L['stations']
+    for side in ('left', 'right'):
+        prev = None
+        n = 0
+        for k, x in enumerate(st):
+            e = Vector(S.b(x[side]))
+            c = Vector(S.b(x['centre']))
+            out = Vector((e.x - c.x, e.y - c.y, 0)).normalized()
+            hit = pav.ray_cast(Vector((e.x, e.y, e.z + 5)) + out * 0.6, Vector((0, 0, -1)))
+            ok = hit[0] is not None and abs(hit[0].z - (e.z + PAVE)) < 0.6
+            if not ok:
+                GAPS.append((x['s'], side))
+            if ok and prev is not None:
+                a, ao = prev
+                up = Vector((0, 0, PAVE))
+                face = [a + Vector((0, 0, -0.02)), e + Vector((0, 0, -0.02)), e + up, a + up]
+                if side == 'left':
+                    face = [face[1], face[0], face[3], face[2]]
+                g.quad(face, 'kerb_stone')
+                top = [a + up, e + up, e + up + out * 0.3, a + up + ao * 0.3]
+                g.quad(top if side == 'right' else [top[1], top[0], top[3], top[2]], 'kerb_stone')
+                n += 1
+                if n % 12 == 6:   # a drain
+                    mid = (a + e) / 2
+                    along = (e - a).normalized()
+                    inn = -out
+                    gz = Vector((0, 0, 0.008))
+                    gr = [mid - along * 0.45 + gz, mid + along * 0.45 + gz, mid + along * 0.45 + inn * 0.45 + gz, mid - along * 0.45 + inn * 0.45 + gz]
+                    marks.quad(gr if side == 'right' else [gr[1], gr[0], gr[3], gr[2]], 'metal_dark')
+                    sl = [mid - along * 0.5 - out * 0.005, mid + along * 0.5 - out * 0.005, mid + along * 0.5 - out * 0.005 + Vector((0, 0, 0.08)),
+                          mid - along * 0.5 - out * 0.005 + Vector((0, 0, 0.08))]
+                    marks.quad(sl if side == 'left' else [sl[1], sl[0], sl[3], sl[2]], 'slot_dark')
+            prev = (e, out) if ok else None
 
 
 # ---------------------------------------------------------------- buildings
@@ -388,6 +447,16 @@ class Frame:
         def g(p):   # the pavement's height in front of the facade
             hit = bvh.ray_cast(Vector((p.x, p.y, 400)) - self.y * 0.8, Vector((0, 0, -1)))
             return hit[0].z if hit[0] else S.b(a['centre'])[2]
+        # the N64 race furniture the rebuild keeps (the start's barrier, boards, banners): the facade stands behind it
+        need = 0.0
+        for q in L.get('furniture', []):
+            v = Vector(S.b(q)) - self.o
+            lx, ly = v.dot(self.x), v.dot(self.y)
+            if 0 < lx < self.width and -3.0 < ly < 6.0 and v.z < 15:
+                need = max(need, ly + 0.8)
+        if need > 0:
+            self.o = self.o + self.y * need
+            A, B = A + self.y * need, B + self.y * need
         self.ga, self.gb = g(A), g(B)
         self.lot = lot
 
@@ -723,30 +792,185 @@ def build_street(col, bvh):
         if not hit[0]:
             continue
         base = hit[0]
-        tree(trunks, base, R.uniform(7.5, 9.5), k)
+        tree(trunks, base, R.uniform(8.0, 10.0), k)
     return [G.build(col), trunks.build(col)]
 
 
+def kerb_spots(spacing, inset, bvh):
+    """points on the pavement along each kerb every `spacing` metres, `inset` metres in from the road edge: (point, out, along, s)"""
+    st = L['stations']
+    out = []
+    for side in ('left', 'right'):
+        acc = 0.0
+        for k in range(1, len(st)):
+            a, b = Vector(S.b(st[k - 1][side])), Vector(S.b(st[k][side]))
+            acc += (b - a).to_2d().length
+            if acc < spacing:
+                continue
+            acc = 0.0
+            if any(abs(gs - st[k]['s']) < 30 and gside == side for gs, gside in GAPS):
+                continue
+            c = Vector(S.b(st[k]['centre']))
+            o = Vector((b.x - c.x, b.y - c.y, 0)).normalized()
+            p = b + o * inset
+            hit = bvh.ray_cast(Vector((p.x, p.y, p.z + 5)), Vector((0, 0, -1)))
+            if hit[0] is None:
+                continue
+            out.append((hit[0], o, Vector((-o.y, o.x, 0)), st[k]['s']))
+    return out
+
+
+def clear(p, others, r):
+    return all((p - q).to_2d().length > r for q in others)
+
+
+def build_furniture(col, bvh):
+    """the eye-level layer: parking meters and bollards along the kerbs, benches and newspaper boxes, signal poles with mast arms at
+    the intersections (where the kerb breaks), a bus shelter on the hill straight"""
+    G, E = Geo('furniture'), Geo('furniture_lit')
+    taken = [l[0] for l in LAMPS] + [Vector(S.b(t['base'])) for t in L['trees']]
+    n = 0
+    for p, o, al, sv in kerb_spots(9.0, 0.55, bvh):
+        if not clear(p, taken, 1.6):
+            continue
+        n += 1
+        if n % 4 == 0:   # a bollard pair
+            for d in (-0.6, 0.6):
+                G.box(p + al * d + Vector((0, 0, 0.45)), al, o, (0.16, 0.16, 0.9), 'metal_dark')
+        elif n % 4 == 2:   # a parking meter
+            G.box(p + Vector((0, 0, 0.6)), al, o, (0.07, 0.07, 1.2), 'metal_grey')
+            G.box(p + Vector((0, 0, 1.35)), al, o, (0.22, 0.16, 0.34), 'metal_dark')
+        elif n % 8 == 1:   # a bench facing the road, set back
+            q = p + o * 1.6
+            G.box(q + Vector((0, 0, 0.45)), al, o, (1.8, 0.45, 0.06), 'corrugated')
+            G.box(q + o * 0.22 + Vector((0, 0, 0.75)), al, o, (1.8, 0.05, 0.4), 'corrugated')
+            for d in (-0.8, 0.8):
+                G.box(q + al * d + Vector((0, 0, 0.22)), al, o, (0.06, 0.45, 0.45), 'metal_dark')
+        elif n % 8 == 3:   # newspaper boxes
+            q = p + o * 1.2
+            for d, m in ((-0.3, 'fabric_navy'), (0.3, 'fabric_red')):
+                G.box(q + al * d + Vector((0, 0, 0.55)), al, o, (0.5, 0.45, 1.0), m)
+        taken.append(p)
+    # signal poles: at each kerb gap (a cross street), one pole each side at the gap's ends, arm over the road
+    gaps = sorted(GAPS)
+    runs = []
+    for sv, side in gaps:
+        if runs and runs[-1][1] == side and sv - runs[-1][0][-1] < 20:
+            runs[-1][0].append(sv)
+        else:
+            runs.append(([sv], side))
+    for svs, side in runs:
+        if len(svs) < 3 or svs[-1] - svs[0] > 160:
+            continue
+        for sv in (svs[0] - 10, svs[-1] + 10):
+            x = C.station_at(L, sv)
+            e = Vector(S.b(x[side]))
+            c = Vector(S.b(x['centre']))
+            o = Vector((e.x - c.x, e.y - c.y, 0)).normalized()
+            p = e + o * 0.6
+            hit = bvh.ray_cast(Vector((p.x, p.y, p.z + 5)), Vector((0, 0, -1)))
+            if hit[0] is None:
+                continue
+            p = hit[0]
+            al = Vector((-o.y, o.x, 0))
+            G.box(p + Vector((0, 0, 3.0)), al, o, (0.2, 0.2, 6.0), 'metal_grey')
+            arm = p + Vector((0, 0, 5.6)) - o * 2.6
+            G.box(arm, o, al, (5.2, 0.12, 0.12), 'metal_grey')
+            for k, d in enumerate((2.0, 4.6)):
+                h = p + Vector((0, 0, 5.0)) - o * d
+                G.box(h, al, o, (0.36, 0.3, 1.0), 'metal_dark', faces=('back', 'left', 'right', 'top', 'bottom', 'front'))
+                face = h + al * 0.0 - o * 0.0
+                for j, (m, img) in enumerate((('emit_sig_red', 'sig_red'), ('emit_sig_amber', 'sig_amber'), ('emit_sig_green', 'sig_green'))):
+                    z = 0.3 - j * 0.3
+                    lens = face + Vector((0, 0, z))
+                    fwd = al  # the lenses face along the street (the oncoming traffic)
+                    rgt = fwd.cross(Vector((0, 0, 1)))
+                    q = [lens + fwd * 0.181 - rgt * 0.11 - Vector((0, 0, 0.11)), lens + fwd * 0.181 + rgt * 0.11 - Vector((0, 0, 0.11)),
+                         lens + fwd * 0.181 + rgt * 0.11 + Vector((0, 0, 0.11)), lens + fwd * 0.181 - rgt * 0.11 + Vector((0, 0, 0.11))]
+                    E.quad(q, emit_mat(m, img, 8.0 if img != 'sig_amber' else 1.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
+    # a bus shelter: the first clear stretch of pavement on the hill straight's left side past s 1000
+    for p, o, al, sv in kerb_spots(3.0, 1.2, bvh):
+        if sv < 1000 or not clear(p, taken, 3.5):
+            continue
+        q = p + o * 0.3
+        roof = q + Vector((0, 0, 2.6)) + o * 0.8
+        G.box(roof, al, o, (4.6, 1.8, 0.12), 'metal_grey')
+        for d in (-2.2, 2.2):
+            G.box(q + al * d + o * 1.5 + Vector((0, 0, 1.3)), al, o, (0.08, 0.08, 2.6), 'metal_dark')
+        G.box(q + o * 1.6 + Vector((0, 0, 1.35)), al, o, (4.4, 0.03, 2.0), 'glass_dark')
+        G.box(q + o * 1.2 + Vector((0, 0, 0.45)), al, o, (2.8, 0.4, 0.06), 'metal_grey')
+        ad = q + al * 2.25 + o * 0.8 + Vector((0, 0, 1.3))
+        G.box(ad, o, al, (1.4, 0.18, 1.9), 'metal_dark', faces=('left', 'right', 'top', 'bottom'))
+        for sgn in (-1, 1):
+            nrm = al * sgn
+            rgt = (-nrm).cross(Vector((0, 0, 1)))
+            c = ad + nrm * 0.091
+            E.quad([c - rgt * 0.65 - Vector((0, 0, 0.9)), c + rgt * 0.65 - Vector((0, 0, 0.9)), c + rgt * 0.65 + Vector((0, 0, 0.9)),
+                    c - rgt * 0.65 + Vector((0, 0, 0.9))], emit_mat('emit_ad', 'screen_nightfall', 3.0).name, [(0.25, 0), (0.75, 0), (0.75, 1), (0.25, 1)])
+        SPILL.append((ad + Vector((0, 0, 0.4)) - o * 0.2, -o, (0.9, 0.85, 1.0), 40.0))
+        break
+    return [G.build(col), E.build(col)]
+
+
+def tube(G, a, b, ra, rb, m, sides=6):
+    """a tapered tube from a (radius ra) to b (radius rb)"""
+    d = (b - a).normalized()
+    u = d.cross(Vector((0, 0, 1)))
+    if u.length < 1e-3:
+        u = Vector((1, 0, 0))
+    u.normalize()
+    v = d.cross(u)
+    for k in range(sides):
+        t0, t1 = 2 * math.pi * k / sides, 2 * math.pi * (k + 1) / sides
+        c0, c1 = u * math.cos(t0) + v * math.sin(t0), u * math.cos(t1) + v * math.sin(t1)
+        G.quad([a + c0 * ra, a + c1 * ra, b + c1 * rb, b + c0 * rb], m)
+
+
+def clump(G, c, r, rnd):
+    """a leaf clump: a lumpy low sphere (foliage) and leaf cards on its surface facing out (alpha cut out): the canopy's mass and its
+    broken edge"""
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=1, radius=r)
+    for v in bm.verts:
+        v.co *= rnd.uniform(0.78, 1.12)
+        v.co.z *= 0.8
+    for f in bm.faces:
+        G.quad([c + v.co for v in f.verts], 'foliage')
+    for f in list(bm.faces)[::3]:
+        n = f.normal.normalized()
+        p = c + f.calc_center_median() * 1.05
+        a = n.cross(Vector((0, 0, 1)))
+        if a.length < 1e-3:
+            a = Vector((1, 0, 0))
+        a.normalize()
+        b = n.cross(a)
+        sz = r * 0.5
+        G.quad([p - a * sz - b * sz, p + a * sz - b * sz, p + a * sz + b * sz, p - a * sz + b * sz], 'cut_leaves', atlas_uv(rnd.randrange(4), 2, 0.0))
+    bm.free()
+
+
 def tree(G, base, h, seed):
-    """a street tree: a trunk, three limbs and a crown of crossed leaf-cluster cards (alpha cut out)"""
+    """a street tree: a tapered trunk to a fork, four or five limbs rising out, two or three branches on each, a leaf clump at every
+    branch end (sizes from its height h, metres)"""
     r = random.Random(seed)
-    G.box(base + Vector((0, 0, h * 0.3)), (1, 0, 0), (0, 1, 0), (0.28, 0.28, h * 0.6), 'bark')
-    crown = base + Vector((0, 0, h * 0.68))
-    for k in range(3):
-        a = r.uniform(0, 2 * math.pi)
-        d = Vector((math.cos(a), math.sin(a), 0))
-        G.box(base + Vector((0, 0, h * 0.5)) + d * 0.6 + Vector((0, 0, 0.5)), d, Vector((-d.y, d.x, 0)), (1.4, 0.12, 0.12), 'bark')
-    for k in range(34):
-        u = Vector((r.gauss(0, 1), r.gauss(0, 1), r.gauss(0, 0.7)))
-        u.normalize()
-        c = crown + Vector((u.x * h * 0.3, u.y * h * 0.3, u.z * h * 0.22))
-        s = r.uniform(1.6, 2.4)
-        a = r.uniform(0, math.pi)
-        ax = Vector((math.cos(a), math.sin(a), 0))
-        cell = r.randrange(4)
-        uv = atlas_uv(cell, 2, 0.0)
-        for up in (Vector((0, 0, 1)), Vector((-ax.y, ax.x, 0.3)).normalized()):
-            G.quad([c - ax * s / 2 - up * s / 2, c + ax * s / 2 - up * s / 2, c + ax * s / 2 + up * s / 2, c - ax * s / 2 + up * s / 2], 'cut_leaves', uv)
+    fork = base + Vector((r.uniform(-0.2, 0.2), r.uniform(-0.2, 0.2), h * 0.38))
+    tube(G, base + Vector((0, 0, -0.1)), fork, 0.2, 0.14, 'bark')
+    a0 = r.uniform(0, 2 * math.pi)
+    for k in range(r.randint(4, 5)):
+        a = a0 + 2 * math.pi * k / 5 + r.uniform(-0.3, 0.3)
+        tilt = math.radians(r.uniform(30, 50))
+        d = Vector((math.cos(a) * math.sin(tilt), math.sin(a) * math.sin(tilt), math.cos(tilt)))
+        end = fork + d * h * r.uniform(0.3, 0.38)
+        tube(G, fork, end, 0.11, 0.06, 'bark', 5)
+        clump(G, end + Vector((0, 0, 0.3)), h * r.uniform(0.13, 0.17), r)
+        for j in range(r.randint(2, 3)):
+            t = r.uniform(0.45, 0.75)
+            s0 = fork.lerp(end, t)
+            b = a + r.uniform(-1.0, 1.0)
+            dd = Vector((math.cos(b) * 0.8, math.sin(b) * 0.8, r.uniform(0.4, 0.9))).normalized()
+            e2 = s0 + dd * h * r.uniform(0.16, 0.24)
+            tube(G, s0, e2, 0.05, 0.025, 'bark', 4)
+            clump(G, e2, h * r.uniform(0.1, 0.14), r)
 
 
 def import_prop(name, keep=None, ratio=None):
@@ -830,7 +1054,7 @@ def build_props(col, bvh):
 
 
 # ---------------------------------------------------------------- skyline
-def build_skyline(col):
+def build_skyline(col, bvh=None):
     """the city beyond the stretch: towers with lit window grids (skyline_windows: 16 px a floor of 3.5 m, 12 px a 3 m bay) beyond
     the corridor (never inside it: the N64 scenery there is not hidden), most of them in the hill straight's vista, and a landmark: a
     tall tower with a lit crown and a spire at the end of the vista"""
@@ -846,37 +1070,61 @@ def build_skyline(col):
     side = Vector((-hd.y, hd.x, 0))
     r = random.Random(7)
     spots = []
-    for k in range(22):   # the vista: beyond the end of the stretch
-        spots.append(e + hd * r.uniform(220, 900) + side * r.choice([-1, 1]) * r.uniform(40, 420))
+    # the vista past the end (the runtime hides the N64 buildings there): three layers, tall enough to clear the hill's crest from
+    # the straight (eye ~30 m up at f1600, the crest ~48 m higher 170 m on: a slope of ~0.28)
+    for (n_, d0, d1, h0, h1) in ((10, 110, 260, 50, 110), (16, 260, 600, 150, 280), (16, 600, 1400, 260, 480)):
+        for k in range(n_):
+            d = r.uniform(d0, d1)
+            spots.append((e + hd * d + side * r.uniform(-1, 1) * (40 + 0.55 * d), (h0, h1), d))
     for k in range(18):   # either side of the hill straight, behind the rebuilt blocks
         stt = st[r.randrange(len(st) // 3, len(st))]
         c = Vector(S.b(stt['centre']))
         n = Vector(S.b([stt['centre'][0] + stt['normal'][0], stt['centre'][1], stt['centre'][2] + stt['normal'][1]])) - c
         n.z = 0
         n.normalize()
-        spots.append(c + n * r.choice([-1, 1]) * r.uniform(hw + 90, hw + 380))
-    for k, p in enumerate(spots):
+        spots.append((c + n * r.choice([-1, 1]) * r.uniform(hw + 30, hw + 300), (70, 200), 0))
+    # the back row: mid-rise blocks between the rebuilt lots and the corridor's edge (the N64 there is hidden)
+    for k in range(0, len(st), 4):
+        stt = st[k]
+        c = Vector(S.b(stt['centre']))
+        n = Vector(S.b([stt['centre'][0] + stt['normal'][0], stt['centre'][1], stt['centre'][2] + stt['normal'][1]])) - c
+        n.z = 0
+        n.normalize()
+        for sg in (-1, 1):
+            spots.append((c + n * sg * r.uniform(58, hw - 8), (22, 60), -1))
+    zend = S.b([0, end['centre'][1] - 200, 0])[2]
+    for k, (p, (h0, h1), d) in enumerate(spots):
         near = min(((Vector(S.b(x['centre'])) - p).to_2d().length for x in st))
-        if near < hw + 40:
+        if d == -1:
+            if near < 55:
+                continue
+        elif d == 0 and near < hw + 20:
             continue
-        w, d, h = r.uniform(22, 48), r.uniform(22, 40), r.uniform(70, 210)
-        a = r.uniform(0, math.pi)
+        w, dd, h = r.uniform(20, 46), r.uniform(20, 40), r.uniform(h0, h1)
+        if d == -1:
+            w, dd = r.uniform(18, 26), r.uniform(14, 20)
+        a = r.uniform(0, math.pi) if d != -1 else math.atan2(hd.y, hd.x)
         ax = Vector((math.cos(a), math.sin(a), 0))
         ay = Vector((-ax.y, ax.x, 0))
-        z0 = p.z + S.b([0, end['centre'][1] - 60, 0])[2] - p.z if False else S.b([0, end['centre'][1] - 40, 0])[2]
+        hit = bvh.ray_cast(Vector((p.x, p.y, 500)), Vector((0, 0, -1))) if bvh else (None,)
+        z0 = (hit[0].z - 2) if hit[0] is not None else (S.b([0, C.station_at(L, 0)['centre'][1], 0])[2] if d == -1 else zend)
+        if d == -1 and hit[0] is None:
+            near_st = min(st, key=lambda x: (Vector(S.b(x['centre'])) - p).to_2d().length)
+            z0 = S.b(near_st['centre'])[2] - 3
+            h += 3
         c = Vector((p.x, p.y, z0 + h / 2))
-        X, Y, Z = ax * w / 2, ay * d / 2, Vector((0, 0, h / 2))
+        X, Y, Z = ax * w / 2, ay * dd / 2, Vector((0, 0, h / 2))
         u0 = r.random()
-        for (q, length) in (((c - X - Y, c + X - Y), w), ((c + X - Y, c + X + Y), d), ((c + X + Y, c - X + Y), w), ((c - X + Y, c - X - Y), d)):
+        for (q, length) in (((c - X - Y, c + X - Y), w), ((c + X - Y, c + X + Y), dd), ((c + X + Y, c - X + Y), w), ((c - X + Y, c - X - Y), dd)):
             a0, b0 = q
             uv = [(u0, 0), (u0 + length / 128, 0), (u0 + length / 128, h / 224), (u0, h / 224)]
             E.quad([a0 - Z, b0 - Z, b0 + Z, a0 + Z], m, uv)
             u0 += length / 128
         E.quad([c - X - Y + Z, c + X - Y + Z, c + X + Y + Z, c - X + Y + Z], 'metal_dark')
     # the landmark: on the vista's axis, far
-    p = e + hd * 1100
-    z0 = S.b([0, end['centre'][1] - 40, 0])[2]
-    for (w, h0, h1) in ((60, 0, 210), (44, 210, 300), (30, 300, 360)):
+    p = e + hd * 950
+    z0 = S.b([0, end['centre'][1] - 200, 0])[2]
+    for (w, h0, h1) in ((70, 0, 420), (50, 420, 540), (34, 540, 600)):
         c = Vector((p.x, p.y, z0 + (h0 + h1) / 2))
         X, Y, Z = hd * w / 2, side * w / 2, Vector((0, 0, (h1 - h0) / 2))
         u0 = 0.3
@@ -886,7 +1134,7 @@ def build_skyline(col):
             u0 += w / 128
         E.quad([c - X - Y + Z, c + X - Y + Z, c + X + Y + Z, c - X + Y + Z], 'metal_dark')
     ring = emit_mat('emit_crown', 'lamp_lens', 6.0).name
-    c = Vector((p.x, p.y, z0 + 362))
+    c = Vector((p.x, p.y, z0 + 602))
     for k in range(16):   # the crown's lit fins, then the spire
         a0, a1 = 2 * math.pi * k / 16, 2 * math.pi * (k + 0.55) / 16
         q0 = c + Vector((math.cos(a0), math.sin(a0), 0)) * 15
@@ -982,7 +1230,8 @@ def scene():
     build_buildings(col, bvh)
     build_street(col, bvh)
     build_props(col, bvh)
-    build_skyline(col)
+    build_furniture(col, bvh)
+    build_skyline(col, bvh)
     lights = bpy.data.collections.new('lights')
     sc.collection.children.link(lights)
     build_lights(lights)

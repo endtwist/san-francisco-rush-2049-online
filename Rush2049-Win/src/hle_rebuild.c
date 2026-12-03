@@ -8,12 +8,14 @@
  *                  N64 world triangle of the 3D view is hidden (its three vertices collapsed in a copy of the frame's vertices that only
  *                  the look's scene pass draws), except the race furniture the rebuild keeps (keep_keys) and ground the rebuild did not
  *                  rebuild (an up-facing triangle near the road's height whose texture is not one of rebuilt_ground_keys); the N64
- *                  trees inside it (hle_forest.c kinds) are hidden as whole draws. Outside the corridor the N64 scenery stays.
+ *                  trees inside it (hle_forest.c kinds) are hidden as whole draws. Past the stretch's end, a widening vista
+ *                  (vista: start, length, half width, spread) hides the N64 buildings too (not its roads and pavements): the rebuild's
+ *                  backdrop stands there. Elsewhere the N64 scenery stays.
  *   the meshes     <resources>/rebuild/track<N>_rebuild.glb (hle_glb.c): metres, y up, (x, y, z) = ((ox - gx), gy - oy, gz - oz) * 0.3048
  *                  around the stretch's origin (tools/rebuild/common.py); TEXCOORD_1 the lightmap uv, COLOR_0 a prop's baked light;
  *                  material names give the class: road_* the wet road (the look's reflections), emit_* emissive (extras.rhle_emit its
  *                  strength), cut_* alpha cut out, others plain
- *   the lightmap   <resources>/rebuild/track<N>_lightmap.png, RGBM: rgb * a * 8 is the light
+ *   the lightmap   <resources>/rebuild/track<N>_lightmap.jpg, the light / 16 sRGB-encoded (an sRGB texture: linear when sampled)
  * The rebuilt road keeps the N64 road's triangles exactly (the cars sit on it as on the original), and it is drawn before the game's
  * scene, so the game's own decals (the cars' shadows, tyre marks) and the cars land on it depth-tested.
  * RUSH_REBUILD=0 turns it off; RUSH_REBUILD_EXPOSURE scales its light (default 1). High quality only; Original is untouched. */
@@ -26,8 +28,26 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* the stretch's images are JPEG (colour) or PNG (alpha), decoded here; uploaded as BC1 / BC3 where the GPU takes S3TC (compressed
+ * on load: a quarter / half of RGBA8's memory), RGBA8 otherwise. Rush2049-Win/third_party/stb: public domain / MIT. */
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO
+#define STBI_ASSERT(x) ((void)0)
+#include "../third_party/stb/stb_image.h"
+#define STB_DXT_IMPLEMENTATION
+#include "../third_party/stb/stb_dxt.h"
+
 #ifndef GL_SRGB8_ALPHA8
 #define GL_SRGB8_ALPHA8 0x8C43
+#endif
+#ifndef GL_COMPRESSED_SRGB_S3TC_DXT1_EXT
+#define GL_COMPRESSED_SRGB_S3TC_DXT1_EXT 0x8C4C
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT 0x8C4F
+#endif
+#ifndef GL_TEXTURE_MAX_LEVEL
+#define GL_TEXTURE_MAX_LEVEL 0x813D
 #endif
 #ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
 #define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
@@ -35,7 +55,7 @@
 
 enum { MAX_STATIONS = 512, MAX_KEYS = 64, CELL_FT = 4, VERT_FLOATS = 13 };
 static const float FT = 0.3048f;
-/* the lightmap: RGBM, rgb * a * 8 (tools/rebuild/build_bake.py LIGHTMAP_RANGE) */
+
 
 typedef struct {
     GLuint vao, vbo, ibo;
@@ -52,6 +72,7 @@ struct HleRebuild {
     int venue;                          /* loaded for (-1 none) */
     int active;                         /* the venue has a stretch and its meshes loaded */
     float origin[3], s0, s1, halfWidth;
+    float vista[4];                     /* start, length, half width, spread (feet; 0 length: none) */
     float st[MAX_STATIONS][4]; int nst;
     uint64_t ground[MAX_KEYS]; int nground;
     uint64_t keep[MAX_KEYS]; int nkeep;
@@ -108,7 +129,7 @@ static const char *rb_fs =
 "        mat = 2.1 + 0.35 * clamp(m * 0.6, 0.0, 1.0);\n"   /* the look's emissive material: the bloom and the reflections take it */
 "    } else {\n"
 "        vec3 L;\n"
-"        if (u_lit == 1) { vec4 q = texture(u_lightmap, v_uv1); L = q.rgb * q.a * 8.0; }\n"
+"        if (u_lit == 1) L = texture(u_lightmap, v_uv1).rgb * 16.0;\n"
 "        else if (u_lit == 2) L = v_light;\n"
 "        else L = vec3(0.05, 0.06, 0.09);\n"
 "        c = alb * L * u_exposure;\n"
@@ -145,6 +166,16 @@ static void build_mask(HleRebuild *b)
         x0 = fminf(x0, b->st[i][0]); x1 = fmaxf(x1, b->st[i][0]); z0 = fminf(z0, b->st[i][2]); z1 = fmaxf(z1, b->st[i][2]);
     }
     x0 -= b->halfWidth; x1 += b->halfWidth; z0 -= b->halfWidth; z1 += b->halfWidth;
+    /* the vista: past the last station along its heading */
+    const float *ea = b->st[b->nst - 2], *eb = b->st[b->nst - 1];
+    float hx = eb[0] - ea[0], hz = eb[2] - ea[2], hl = sqrtf(hx * hx + hz * hz);
+    if (hl > 0) { hx /= hl; hz /= hl; }
+    if (b->vista[1] > 0 && hl > 0) {
+        float far = b->vista[0] + b->vista[1], w = b->vista[2] + b->vista[3] * b->vista[1];
+        float fx = eb[0] + hx * far, fz = eb[2] + hz * far;
+        x0 = fminf(x0, fminf(fx - w, eb[0] - w)); x1 = fmaxf(x1, fmaxf(fx + w, eb[0] + w));
+        z0 = fminf(z0, fminf(fz - w, eb[2] - w)); z1 = fmaxf(z1, fmaxf(fz + w, eb[2] + w));
+    }
     b->mw = (int)((x1 - x0) / CELL_FT) + 1; b->mh = (int)((z1 - z0) / CELL_FT) + 1;
     b->mx0 = x0; b->mz0 = z0;
     b->mask = calloc((size_t)b->mw * (size_t)b->mh, 1);
@@ -165,6 +196,11 @@ static void build_mask(HleRebuild *b)
             size_t at = (size_t)j * (size_t)b->mw + (size_t)i;
             b->mask[at] = best <= b->halfWidth * b->halfWidth && bs >= b->s0 && bs <= b->s1;
             b->cellY[at] = by;
+            if (!b->mask[at] && b->vista[1] > 0 && hl > 0) {
+                float ax = (px - eb[0]) * hx + (pz - eb[2]) * hz, lat = fabsf(-(px - eb[0]) * hz + (pz - eb[2]) * hx);
+                float d = ax - b->vista[0];
+                if (d > 0 && d < b->vista[1] && lat < b->vista[2] + b->vista[3] * d) b->mask[at] = 2;
+            }
         }
 }
 
@@ -177,13 +213,95 @@ static int inside(const HleRebuild *b, float x, float z, float *roadY)
     return b->mask[at];
 }
 
-static GLuint upload(const unsigned char *px, int w, int h, int srgb, int repeat, float aniso)
+static int s3tc = -1;   /* the GPU takes sRGB S3TC (desktop GL: EXT_texture_compression_s3tc + EXT_texture_sRGB; WebGL: _s3tc_srgb) */
+static long g_gpuBytes;  /* texture memory of the stretch (bytes, all mip levels) */
+
+static int has_s3tc(void)
+{
+    if (s3tc >= 0) return s3tc;
+    s3tc = 0;
+    const char *off = getenv("RUSH_REBUILD_S3TC");
+    if (off && *off == '0') return s3tc;
+    GLint n = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+    int dxt = 0, srgb = 0;
+    for (GLint i = 0; i < n; i++) {
+        const char *e = (const char *)glGetStringi(GL_EXTENSIONS, (GLuint)i);
+        if (!e) continue;
+        if (strstr(e, "s3tc_srgb") || strstr(e, "texture_sRGB")) srgb = 1;
+        if (strstr(e, "texture_compression_s3tc") || strstr(e, "compressed_texture_s3tc")) dxt = 1;
+    }
+    s3tc = dxt && srgb;
+    return s3tc;
+}
+
+/* a 2x box filter (to the next mip level; odd sizes keep their last row / column) */
+static unsigned char *half(const unsigned char *px, int w, int h, int *ow, int *oh)
+{
+    int nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1;
+    unsigned char *o = malloc((size_t)nw * nh * 4);
+    if (!o) return NULL;
+    for (int y = 0; y < nh; y++)
+        for (int x = 0; x < nw; x++)
+            for (int c = 0; c < 4; c++) {
+                int x0 = x * 2 < w ? x * 2 : w - 1, x1 = x * 2 + 1 < w ? x * 2 + 1 : w - 1;
+                int y0 = y * 2 < h ? y * 2 : h - 1, y1 = y * 2 + 1 < h ? y * 2 + 1 : h - 1;
+                int sum = px[((size_t)y0 * w + x0) * 4 + c] + px[((size_t)y0 * w + x1) * 4 + c] + px[((size_t)y1 * w + x0) * 4 + c] +
+                          px[((size_t)y1 * w + x1) * 4 + c];
+                o[((size_t)y * nw + x) * 4 + c] = (unsigned char)((sum + 2) / 4);
+            }
+    *ow = nw; *oh = nh;
+    return o;
+}
+
+/* one level as BC1 (alpha: BC3); the level's size a multiple of 4 */
+static unsigned char *compress(const unsigned char *px, int w, int h, int alpha, size_t *bytes)
+{
+    int bw = (w + 3) / 4, bh = (h + 3) / 4, bs = alpha ? 16 : 8;
+    unsigned char *o = malloc((size_t)bw * bh * bs);
+    if (!o) return NULL;
+    unsigned char blk[64];
+    for (int by = 0; by < bh; by++)
+        for (int bx = 0; bx < bw; bx++) {
+            for (int y = 0; y < 4; y++)
+                for (int x = 0; x < 4; x++) {
+                    int sx = bx * 4 + x < w ? bx * 4 + x : w - 1, sy = by * 4 + y < h ? by * 4 + y : h - 1;
+                    memcpy(blk + (y * 4 + x) * 4, px + ((size_t)sy * w + sx) * 4, 4);
+                }
+            stb_compress_dxt_block(o + ((size_t)by * bw + bx) * bs, blk, alpha, STB_DXT_HIGHQUAL);
+        }
+    *bytes = (size_t)bw * bh * bs;
+    return o;
+}
+
+static GLuint upload(unsigned char *px, int w, int h, int srgb, int repeat, float aniso, int alpha)
 {
     GLuint t;
     glGenTextures(1, &t);
     glBindTexture(GL_TEXTURE_2D, t);
-    glTexImage2D(GL_TEXTURE_2D, 0, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    if (srgb && has_s3tc() && w % 4 == 0 && h % 4 == 0) {
+        int lw = w, lh = h, level = 0;
+        unsigned char *cur = px;
+        for (;;) {
+            size_t n = 0;
+            unsigned char *c = compress(cur, lw, lh, alpha, &n);
+            if (c) glCompressedTexImage2D(GL_TEXTURE_2D, level, alpha ? GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT : GL_COMPRESSED_SRGB_S3TC_DXT1_EXT, lw, lh, 0, (GLsizei)n, c);
+            free(c);
+            g_gpuBytes += (long)n;
+            if (lw <= 4 || lh <= 4) break;
+            int nw, nh;
+            unsigned char *nx = half(cur, lw, lh, &nw, &nh);
+            if (cur != px) free(cur);
+            if (!nx) break;
+            cur = nx; lw = nw; lh = nh; level++;
+        }
+        if (cur != px) free(cur);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, level);
+    } else {
+        glTexImage2D(GL_TEXTURE_2D, 0, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        g_gpuBytes += (long)w * h * 4 * 4 / 3;
+    }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
@@ -191,6 +309,26 @@ static GLuint upload(const unsigned char *px, int w, int h, int srgb, int repeat
     if (aniso > 1) glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
     glBindTexture(GL_TEXTURE_2D, 0);
     return t;
+}
+
+/* an image of the model (embedded or a sibling file), decoded: RGBA8, *alpha when any texel is not opaque */
+static unsigned char *model_image(const HleGlbModel *m, int image, int *w, int *h, int *alpha)
+{
+    if (image < 0 || image >= m->nimages) return NULL;
+    unsigned char *px = NULL;
+    int n = 0;
+    if (m->imageUri && m->imageUri[image]) {
+        char path[1400];
+        snprintf(path, sizeof path, "%s/%s", m->folder ? m->folder : ".", m->imageUri[image]);
+        size_t len = 0;
+        unsigned char *d = read_file(path, &len);
+        if (d) { px = stbi_load_from_memory(d, (int)len, w, h, &n, 4); free(d); }
+    } else if (m->imageOffset[image] + m->imageLength[image] <= m->binLen) {
+        px = stbi_load_from_memory(m->bin + m->imageOffset[image], (int)m->imageLength[image], w, h, &n, 4);
+    }
+    *alpha = 0;
+    for (long i = 0; px && n == 4 && i < (long)*w * *h; i++) if (px[i * 4 + 3] < 250) { *alpha = 1; break; }
+    return px;
 }
 
 static void unload(HleRebuild *b)
@@ -225,6 +363,9 @@ static void load(HleRebuild *b, int venue, float aniso)
     for (int i = 0; o && o->type == JS_ARR && i < 3 && i < o->n; i++) b->origin[i] = (float)json_num(&o->kids[i], 0);
     b->s0 = (float)json_num(json_get(j, "s0"), 0); b->s1 = (float)json_num(json_get(j, "s1"), 0);
     b->halfWidth = (float)json_num(json_get(j, "half_width"), 200);
+    const Js *vi = json_get(j, "vista");
+    b->vista[0] = (float)json_num(json_get(vi, "start"), 0); b->vista[1] = (float)json_num(json_get(vi, "length"), 0);
+    b->vista[2] = (float)json_num(json_get(vi, "half"), 0); b->vista[3] = (float)json_num(json_get(vi, "spread"), 0);
     for (int i = 0; c && c->type == JS_ARR && i < c->n && b->nst < MAX_STATIONS; i++) {
         const Js *e = &c->kids[i];
         if (e->type != JS_ARR || e->n < 4) continue;
@@ -243,10 +384,11 @@ static void load(HleRebuild *b, int venue, float aniso)
     const char *err = NULL;
     if (hle_glb_read(path, &m, &err) != 0) { fprintf(stderr, "[rebuild] %s: %s\n", path, err ? err : "unreadable"); return; }
     b->tex = calloc((size_t)(m.ntextures ? m.ntextures : 1), sizeof(GLuint));
+    g_gpuBytes = 0;
     for (int t = 0; b->tex && t < m.ntextures; t++) {
-        int w = 0, h = 0;
-        unsigned char *px = hle_glb_texture_pixels(&m, t, NULL, &w, &h);
-        if (px) { b->tex[t] = upload(px, w, h, 1, 1, aniso); free(px); }
+        int w = 0, h = 0, alpha = 0;
+        unsigned char *px = model_image(&m, m.textures[t].image, &w, &h, &alpha);
+        if (px) { b->tex[t] = upload(px, w, h, 1, 1, aniso, alpha); stbi_image_free(px); }
     }
     b->ntex = m.ntextures;
     b->prims = calloc((size_t)(m.nprimitives ? m.nprimitives : 1), sizeof(Prim));
@@ -301,14 +443,17 @@ static void load(HleRebuild *b, int venue, float aniso)
     }
     hle_glb_free(&m);
     /* the lightmap */
-    snprintf(path, sizeof path, "%s/rebuild/track%d_lightmap.png", b->resources, venue + 1);
-    int w = 0, h = 0;
-    unsigned char *px = png_load(path, &w, &h);
-    if (px) { b->lightmap = upload(px, w, h, 0, 0, 0); free(px); }
+    snprintf(path, sizeof path, "%s/rebuild/track%d_lightmap.jpg", b->resources, venue + 1);
+    int w = 0, h = 0, nc = 0;
+    size_t len = 0;
+    unsigned char *file = read_file(path, &len);
+    unsigned char *px = file ? stbi_load_from_memory(file, (int)len, &w, &h, &nc, 4) : NULL;
+    free(file);
+    if (px) { b->lightmap = upload(px, w, h, 1, 0, 0, 0); stbi_image_free(px); }
     build_mask(b);
     b->active = b->nprims > 0 && b->mask != NULL;
-    fprintf(stderr, "[rebuild] track %d: %d primitives, %ld triangles, %d textures, lightmap %dx%d, corridor %d stations s %.0f..%.0f\n",
-            venue + 1, b->nprims, tris, b->ntex, w, h, b->nst, b->s0, b->s1);
+    fprintf(stderr, "[rebuild] track %d: %d primitives, %ld triangles, %d textures, lightmap %dx%d, texture memory %.1f MB (%s), corridor %d stations s %.0f..%.0f\n",
+            venue + 1, b->nprims, tris, b->ntex, w, h, g_gpuBytes / 1048576.0, has_s3tc() ? "BC1/BC3" : "RGBA8", b->nst, b->s0, b->s1);
 }
 
 HleRebuild *hle_rebuild_new(const char *resources)
@@ -378,9 +523,11 @@ const uint8_t *hle_rebuild_hide(HleRebuild *b, const HleFrame *f, const uint8_t 
             float cx = (p[0][0] + p[1][0] + p[2][0]) / 3, cy = (p[0][1] + p[1][1] + p[2][1]) / 3, cz = (p[0][2] + p[1][2] + p[2][2]) / 3;
             float gx = space->eye[0] + cx * inv * space->xSign, gy = space->eye[1] + cy * inv, gz = space->eye[2] + cz * inv;
             float roadY = 0;
-            if (!inside(b, gx, gz, &roadY)) continue;
+            int where = inside(b, gx, gz, &roadY);
+            if (!where) continue;
+            if (where == 2 && rebuiltGround) continue;   /* the vista: its roads and pavements stay, its buildings go */
             if (tree) { hidden[i] = 1; any = 1; break; }
-            if (!rebuiltGround) {   /* ground the rebuild did not rebuild (a cross street's kerb, a driveway) stays */
+            if (where == 1 && !rebuiltGround) {   /* ground the rebuild did not rebuild (a cross street's kerb, a driveway) stays */
                 float e1[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] }, e2[3] = { p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2] };
                 float n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
                 float nl = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
