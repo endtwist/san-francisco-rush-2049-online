@@ -20,7 +20,7 @@ fn view_depth(d: f32) -> f32 { return frame.eye.w / max(d, 1e-7); }
 fn view_position(uv: vec2f, d: f32) -> vec3f {
     let depth = view_depth(d);
     let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    return vec3f(ndc.x * depth / frame.proj[0][0], ndc.y * depth / frame.proj[1][1], -depth);
+    return vec3f((ndc.x + frame.proj[2][0]) * depth / frame.proj[0][0], (ndc.y + frame.proj[2][1]) * depth / frame.proj[1][1], -depth);
 }
 
 fn project(p: vec3f) -> vec2f {

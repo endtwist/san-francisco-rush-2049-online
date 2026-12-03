@@ -30,6 +30,23 @@ int r2_mip_count(int w, int h)
     return n;
 }
 
+/* the textures' GPU memory (bytes, every level), as created: render2_texture_bytes */
+static double g_textureBytes;
+static double texture_bytes(const R2Texture2 *t)
+{
+    int bpp = 4;
+    switch (t->format) {
+    case WGPUTextureFormat_RGBA16Float: bpp = 8; break;
+    case WGPUTextureFormat_RGBA32Float: bpp = 16; break;
+    default: bpp = 4; break;
+    }
+    double b = 0;
+    int w = t->width, h = t->height, layers = t->depthOrLayers;
+    for (int m = 0; m < t->mips; m++) { b += (double)w * h * layers * bpp; w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1; }
+    return b;
+}
+double r2_texture_bytes_total(void) { return g_textureBytes; }
+
 R2Texture2 r2_texture(WGPUDevice d, const char *label, int w, int h, int layers, int mips, WGPUTextureFormat f, WGPUTextureUsage usage,
                       WGPUTextureDimension dim, WGPUTextureViewDimension viewDim)
 {
@@ -49,13 +66,14 @@ R2Texture2 r2_texture(WGPUDevice d, const char *label, int w, int h, int layers,
     vd.mipLevelCount = (uint32_t)t.mips;
     vd.arrayLayerCount = dim == WGPUTextureDimension_3D ? 1 : (uint32_t)t.depthOrLayers;
     t.view = wgpuTextureCreateView(t.texture, &vd);
+    g_textureBytes += texture_bytes(&t);
     return t;
 }
 
 void r2_texture_free(R2Texture2 *t)
 {
     if (t->view) wgpuTextureViewRelease(t->view);
-    if (t->texture) { wgpuTextureDestroy(t->texture); wgpuTextureRelease(t->texture); }
+    if (t->texture) { g_textureBytes -= texture_bytes(t); wgpuTextureDestroy(t->texture); wgpuTextureRelease(t->texture); }
     memset(t, 0, sizeof *t);
 }
 

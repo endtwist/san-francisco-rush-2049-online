@@ -29,6 +29,8 @@ typedef struct {
     float up[3];           /* the world's up hint (0, 1, 0 normally) */
     float fovY;            /* vertical field of view, radians */
     float nearZ;           /* near plane (metres); the far plane is at infinity (reversed z) */
+    float aspect;          /* tan(horizontal fov / 2) / tan(vertical fov / 2); 0: the output's width / height */
+    float centre[2];       /* the view centre's offset in NDC (an off-centre projection); 0, 0: centred */
 } R2Camera;
 
 /* a car for this frame: a model (render2_car_model) placed by its world transform, with its lights' state */

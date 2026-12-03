@@ -3,6 +3,8 @@
  * (Module.preinitializedWebGPUDevice: the page asks for the features render2 uses and falls back to the game's renderer without it). */
 #include "../include/render2.h"
 
+double r2_texture_bytes_total(void);   /* r2_gpu.c */
+
 #include <emscripten/emscripten.h>
 #include <stdio.h>
 #include <string.h>
@@ -94,13 +96,14 @@ EMSCRIPTEN_KEEPALIVE void r2web_parts(const float *records, int count)
     render2_set_parts(g_renderer, parts, count);
 }
 
-EMSCRIPTEN_KEEPALIVE void r2web_frame(double dt, float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY)
+EMSCRIPTEN_KEEPALIVE void r2web_frame(double dt, float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY,
+                                       float aspect, float centreX, float centreY)
 {
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     wgpuSurfaceGetCurrentTexture(g_surface, &st);
     if (!st.texture) return;
     WGPUTextureView view = wgpuTextureCreateView(st.texture, NULL);
-    R2Camera cam = { { ex, ey, ez }, { fx, fy, fz }, { ux, uy, uz }, fovY, 0.1f };
+    R2Camera cam = { { ex, ey, ez }, { fx, fy, fz }, { ux, uy, uz }, fovY, 0.1f, aspect, { centreX, centreY } };
     render2_frame(g_renderer, &cam, view, dt);
     wgpuTextureViewRelease(view);
     wgpuTextureRelease(st.texture);
@@ -115,6 +118,7 @@ EMSCRIPTEN_KEEPALIVE const char *r2web_pass_times(void)
     size_t at = 0;
     g_times[0] = 0;
     for (int i = 0; i < n && at < sizeof g_times - 64; i++) at += (size_t)snprintf(g_times + at, sizeof g_times - at, "%s=%.3f;", names[i], ms[i]);
+    snprintf(g_times + at, sizeof g_times - at, "texture MB=%.1f;", r2_texture_bytes_total() / 1048576.0);
     return g_times;
 }
 

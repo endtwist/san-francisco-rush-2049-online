@@ -43,6 +43,7 @@ WGPUShaderModule r2_shader(WGPUDevice d, const char *label, const char *const *p
 R2Texture2 r2_texture(WGPUDevice d, const char *label, int w, int h, int layers, int mips, WGPUTextureFormat f, WGPUTextureUsage usage,
                       WGPUTextureDimension dim, WGPUTextureViewDimension viewDim);
 void r2_texture_free(R2Texture2 *t);
+double r2_texture_bytes_total(void);   /* every live texture's GPU bytes (all levels) */
 WGPUTextureView r2_view(WGPUTexture t, WGPUTextureViewDimension dim, int baseMip, int mips, int baseLayer, int layers);
 WGPUBuffer r2_buffer(WGPUDevice d, const char *label, uint64_t size, WGPUBufferUsage usage);
 WGPUSampler r2_sampler(WGPUDevice d, WGPUAddressMode wrap, WGPUFilterMode filter, WGPUCompareFunction compare, int anisotropy);

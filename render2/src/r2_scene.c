@@ -297,6 +297,9 @@ int r2_model_upload(R2Renderer *r, R2GpuModel *g)
         u.flags[3] = mt->paintImage >= 0 ? R2_SHADING_PAINT : (uint32_t)mt->shading;   /* car paint: the clear coat; r2_gltf.h R2_SHADING_* */
         /* a car body's tail lights (the pack's models name some: C1_TLGHT, C12_TLGHT1..4, C3_TAILIGHT, C10_BRAKELIGHT; a C*_TAIL is the
          * tail panel or the wing): lit by the car's brake and running lights */
+        /* the start line (tools/rebuild/build.py start_check: ShaderNodeTexChecker, scale 2 over the N64 texel uv / 32, colours 0.75 / 0.03):
+         * the export carries the material without its chequer */
+        if (!strcmp(mt->name, "start_check") && mt->baseColorTexture < 0) u.flags[3] = R2_SHADING_START_CHECK;
         if (mt->name[0] == 'C' && (strstr(mt->name, "TLGHT") || strstr(mt->name, "TAILIGHT") || strstr(mt->name, "BRAKELIGHT"))) {
             u.flags[3] = R2_SHADING_TAIL_LIGHT;
             g->tailLights = 1;

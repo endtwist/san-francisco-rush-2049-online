@@ -144,15 +144,17 @@ static void camera_matrices(R2Renderer *r, const R2Camera *cam)
     float up[3] = { cam->up[0], cam->up[1], cam->up[2] };
     if (up[0] == 0 && up[1] == 0 && up[2] == 0) up[1] = 1;
     m4_look(cam->eye, cam->forward, up, r->view);
-    float aspect = (float)r->out.width / (float)(r->out.height > 0 ? r->out.height : 1);
+    float aspect = cam->aspect > 0 ? cam->aspect : (float)r->out.width / (float)(r->out.height > 0 ? r->out.height : 1);
     m4_perspective_reversed(cam->fovY, aspect, cam->nearZ > 0 ? cam->nearZ : 0.1f, r->unjittered);
+    r->unjittered[8] = -cam->centre[0];   /* NDC += centre (w = -z view) */
+    r->unjittered[9] = -cam->centre[1];
     memcpy(r->prevJitter, r->jitter, sizeof r->jitter);
     int i8 = (int)(r->frameIndex % 8) + 1;
     r->jitter[0] = (r2_halton(i8, 2) - 0.5f) * 2.0f / (float)r->out.width;
     r->jitter[1] = (r2_halton(i8, 3) - 0.5f) * 2.0f / (float)r->out.height;
     memcpy(r->proj, r->unjittered, sizeof r->proj);
-    r->proj[8] = -r->jitter[0];   /* clip.xy += jitter * w (w = -z view) */
-    r->proj[9] = -r->jitter[1];
+    r->proj[8] = -cam->centre[0] - r->jitter[0];   /* clip.xy += (centre + jitter) * w (w = -z view) */
+    r->proj[9] = -cam->centre[1] - r->jitter[1];
     m4_inverse(r->view, r->invView);
     m4_mul(r->unjittered, r->view, r->viewProj);   /* unjittered: the culling's */
 }

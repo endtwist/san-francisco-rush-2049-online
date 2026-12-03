@@ -14,7 +14,7 @@ fn view_position(pixel: vec2i) -> vec3f {
     let depth = frame.eye.w / max(d, 1e-7);
     let uv = (vec2f(pixel) + 0.5) * frame.screen.zw;
     let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    return vec3f(ndc.x * depth / frame.proj[0][0], ndc.y * depth / frame.proj[1][1], -depth);
+    return vec3f((ndc.x + frame.proj[2][0]) * depth / frame.proj[0][0], (ndc.y + frame.proj[2][1]) * depth / frame.proj[1][1], -depth);
 }
 
 @compute @workgroup_size(8, 8)

@@ -44,8 +44,9 @@ EM_JS(void, r2bridge_part, (const char *key, float m0, float m1, float m2, float
                             float m10, float m11, float m12, float m13, float m14, float m15), {
     if (globalThis.rushRender2) globalThis.rushRender2.part(UTF8ToString(Number(key)), [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15]);
 });
-EM_JS(int, r2bridge_frame, (float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY, int player), {
-    return globalThis.rushRender2 ? globalThis.rushRender2.frame([ex, ey, ez], [fx, fy, fz], [ux, uy, uz], fovY, player) | 0 : 0;
+EM_JS(int, r2bridge_frame, (float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY, int player,
+                            float aspect, float offX, float offY), {
+    return globalThis.rushRender2 ? globalThis.rushRender2.frame([ex, ey, ez], [fx, fy, fz], [ux, uy, uz], fovY, player, [aspect, offX, offY]) | 0 : 0;
 });
 EM_JS(void, r2bridge_game_frame, (void), { if (globalThis.rushRender2) globalThis.rushRender2.gameFrame(); });
 #endif
@@ -235,10 +236,20 @@ int hle_render2_frame(HleRebuild *rebuild, const HleFrame *f, const uint8_t *cur
     if (lu <= 0) return 0;
     for (int k = 0; k < 3; k++) up[k] /= lu;
     float fovY = 2.0f * atanf(lf / lu);   /* tan(fov / 2) = 1 / P11 = |w row| / |y row (orthogonal)| */
+    /* the rest of the game's projection: its x row's length (the horizontal field, as an aspect against the vertical) and both rows'
+     * parts along the view direction (an off-centre projection: the NDC offset of the view's centre) */
+    float row0[3] = { vp[0] * (sx < 0 ? -1.0f : 1.0f), vp[4], vp[8] };
+    float dx0 = row0[0] * fwd[0] + row0[1] * fwd[1] + row0[2] * fwd[2];
+    float rx[3] = { row0[0] - fwd[0] * dx0, row0[1] - fwd[1] * dx0, row0[2] - fwd[2] * dx0 };
+    float lr = sqrtf(rx[0] * rx[0] + rx[1] * rx[1] + rx[2] * rx[2]);
+    /* tan(fovX / 2) / tan(fovY / 2) of the N64 clip: logged only; the screen's horizontal field is the output's aspect (the game's
+     * renderer widens the N64 clip to the window the same way: hle_widescreen.c), render2 takes 0 (its output's) */
+    float aspect = lr > 0 ? lr / lu : 0;
+    float offX = dx0 / lf * (sx < 0 ? -1.0f : 1.0f), offY = d / lf;
     static int logged;
     if (!logged || (getenv("RUSH_RENDER2_TRACE") && f->serial % 20 == 0)) {
-        fprintf(stderr, "[render2] the game camera: vertical fov %.2f deg, eye %.2f %.2f %.2f m, forward %.3f %.3f %.3f\n", fovY * 57.29578f,
-                eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2]);
+        fprintf(stderr, "[render2] the game camera: vertical fov %.2f deg, aspect %.4f, centre offset %.4f %.4f (NDC), eye %.2f %.2f %.2f m, forward %.3f %.3f %.3f\n",
+                fovY * 57.29578f, aspect, offX, offY, eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2]);
         logged = 1;
     }
     /* the cars: model -> frame = inverse(vp) * proj * mv; frame -> glTF = scale and the eye */
@@ -361,7 +372,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleFrame *f, const uint8_t *cur
             fprintf(stderr, "\n");
         }
     }
-    return r2bridge_frame(eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY, player);
+    return r2bridge_frame(eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY, player, 0.0f, offX, offY);
 #else
     (void)rebuild; (void)f; (void)cur; (void)carCall; (void)space; (void)vp; (void)venue;
     return 0;

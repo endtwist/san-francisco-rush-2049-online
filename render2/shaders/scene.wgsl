@@ -159,6 +159,12 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     m.occlusion = mix(1.0, occ, material.params.w);
     m.emission = em * material.emissive.rgb * frame.settings.z;
     let shading = material.flags.w;
+    if (shading == 5u) {
+        // the start line's chequer: two squares per uv unit, Blender's checker colours (linear)
+        let cell = vec2i(floor(in.uv0 * 2.0));
+        let odd = ((cell.x + cell.y) & 1) != 0;
+        m.base = vec4f(select(vec3f(0.75, 0.75, 0.72), vec3f(0.03), odd), 1.0);
+    }
     if (shading == 2u) {
         // a game wheel (its N64 texels): the bright texels are the rim's metal, the dark ones the tyre's rubber
         let l = luminance(m.base.rgb);

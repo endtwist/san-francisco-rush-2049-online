@@ -17,7 +17,7 @@ fn slice_depth(s: f32) -> f32 {
 }
 
 fn view_point(ndc: vec2f, depth: f32) -> vec3f {
-    return vec3f(ndc.x * depth / frame.proj[0][0], ndc.y * depth / frame.proj[1][1], -depth);
+    return vec3f((ndc.x + frame.proj[2][0]) * depth / frame.proj[0][0], (ndc.y + frame.proj[2][1]) * depth / frame.proj[1][1], -depth);
 }
 
 // a cone (apex, axis, length, half angle) against a sphere: true when they cannot touch (Wronski 2017)

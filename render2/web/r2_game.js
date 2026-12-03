@@ -85,7 +85,7 @@
       },
       part: (key, world) => { const m = state.meshes.get(key); if (m && state.parts.length < 128) state.parts.push({ mesh: m.id, world }); },
       // player: the car nearest the eye drawn this frame (1), not (0), no car near the eye (-1): stats() counts them
-      frame: (eye, forward, up, fovY, player) => {
+      frame: (eye, forward, up, fovY, player, projection) => {
         stats.r2++;
         if (player === 1) stats.playerDrawn++; else if (player === 0) { stats.playerMissing++; if (stats.missingLog++ < 20) console.log('[render2] player car missing: render2 frame ' + stats.r2); }
         else { stats.noCarNear++; if (player === -1) stats.noCarCalls++; else if (player === -2) stats.noCarWithin60m++; else stats.noCarOnGameScreen++; }
@@ -110,7 +110,8 @@
         M._r2web_parts(partRecords, np);
         const now = performance.now(), dt = Math.min((now - state.last) / 1000, 0.1);
         state.last = now;
-        M._r2web_frame(dt, eye[0], eye[1], eye[2], forward[0], forward[1], forward[2], up[0], up[1], up[2], fovY);
+        const pr = projection || [0, 0, 0];
+        M._r2web_frame(dt, eye[0], eye[1], eye[2], forward[0], forward[1], forward[2], up[0], up[1], up[2], fovY, pr[0], pr[1], pr[2]);
         return 1;
       },
       // the game drew this frame itself (outside the stretch): render2's canvas, last frame's picture, hides

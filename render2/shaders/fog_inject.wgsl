@@ -31,7 +31,7 @@ fn cs_fog_inject(@builtin(global_invocation_id) id: vec3u) {
     let uv = (vec2f(id.xy) + 0.5) / vec2f(size.xy);
     let depth = fog_slice_depth(f32(id.z) + 0.5, fogParams);
     let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let viewP = vec3f(ndc.x * depth / frame.proj[0][0], ndc.y * depth / frame.proj[1][1], -depth);
+    let viewP = vec3f((ndc.x + frame.proj[2][0]) * depth / frame.proj[0][0], (ndc.y + frame.proj[2][1]) * depth / frame.proj[1][1], -depth);
     let world = (frame.invView * vec4f(viewP, 1.0)).xyz;
     let extinction = fog_extinction(world.y);
     if (extinction <= 0.0) { textureStore(injectOut, id, vec4f(0.0)); return; }

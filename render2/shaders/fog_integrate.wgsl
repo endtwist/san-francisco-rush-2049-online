@@ -11,7 +11,7 @@ fn cs_fog_integrate(@builtin(global_invocation_id) id: vec3u) {
     let uv = (vec2f(id.xy) + 0.5) / vec2f(size.xy);
     let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     // metres along the ray per metre of view depth
-    let stretch = length(vec3f(ndc.x / frame.proj[0][0], ndc.y / frame.proj[1][1], 1.0));
+    let stretch = length(vec3f((ndc.x + frame.proj[2][0]) / frame.proj[0][0], (ndc.y + frame.proj[2][1]) / frame.proj[1][1], 1.0));
     var scattered = vec3f(0.0);
     var transmittance = 1.0;
     for (var z = 0u; z < size.z; z++) {
