@@ -21,7 +21,10 @@ enum {
     R2_MAX_LIGHTS = 1024,
     R2_FROXEL_X = 160, R2_FROXEL_Y = 90, R2_FROXEL_Z = 64,
     R2_BLOOM_LEVELS = 6,
-    R2_MAX_OBJECTS = 1 + R2_MAX_CARS * 4,
+    R2_CAR_CARDS = 4,             /* light cards per car (r2_cars.c) */
+    /* objects: 0 the world, 1.. the cars, then the host's parts (the wheels), then the cars' light cards */
+    R2_OBJECT_PARTS = 1 + R2_MAX_CARS, R2_OBJECT_CARDS = R2_OBJECT_PARTS + R2_MAX_PARTS,
+    R2_MAX_OBJECTS = R2_OBJECT_CARDS + R2_MAX_CARS * R2_CAR_CARDS,
     R2_MAX_PASSES = 24,
     R2_MAX_RESOURCES = 32,
     R2_LIGHT_TILE = 128, R2_LIGHT_ATLAS = 4096,   /* the lights' baked shadows: 1024 faces of 128 px (r2_light_shadows.c) */
@@ -133,6 +136,7 @@ typedef struct {
     R2GpuMaterial *materials;
     R2Texture2 *images;           /* per (image, colour space): [image * 2 + srgb] */
     int ready;
+    int tailLights;               /* a car body with tail-light materials (R2_SHADING_TAIL_LIGHT) */
 } R2GpuModel;
 
 typedef struct {
@@ -193,6 +197,15 @@ struct R2Renderer {
     R2GpuModel world;
     R2GpuModel cars[R2_MAX_CARS]; int ncarModels;
     R2Car carState[R2_MAX_CARS]; int ncars;
+    R2GpuModel meshes[R2_MAX_MESHES]; int nmeshes;     /* the host's meshes (render2_mesh) */
+    R2Part partState[R2_MAX_PARTS]; int nparts;
+    R2GpuModel cardModel;                             /* a light card: a unit box, emission from its object (r2_cars.c) */
+    int ncards; float cardColor[R2_MAX_CARS * R2_CAR_CARDS][4];   /* rgb, emission */
+    int nstaticLights;                                /* the scene's own lights; the cars' follow them each frame */
+    /* the world's ground (upward-facing triangles) in 2 m cells over x, z: where the cars sit (r2_cars.c) */
+    int groundBuilt, groundW, groundH; float groundX0, groundZ0;
+    uint32_t *groundStart, *groundTris;
+    float carLift[R2_MAX_CARS];                       /* each body's lift onto the rebuilt ground (metres), smoothed */
     float objectModel[R2_MAX_OBJECTS][16], objectPrevModel[R2_MAX_OBJECTS][16];
     char sceneFolder[512];
     int pendingLoads, totalLoads;
@@ -237,6 +250,10 @@ int r2_model_upload(R2Renderer *r, R2GpuModel *g);              /* the model's b
 void r2_model_release(R2GpuModel *g);
 void r2_draw_model(R2Renderer *r, WGPURenderPassEncoder pass, const R2GpuModel *g, uint32_t object, const float *cullViewProj,
                    int pipelineSet);   /* pipelineSet: 0 shadow, 1 prepass, 2 forward, 3 capture */
+
+/* r2_cars.c: the cars' lights (cards, punctual lights) for this frame, after render2_set_cars */
+void r2_cars_init(R2Renderer *r);
+void r2_cars_frame(R2Renderer *r);
 
 /* r2_assets.c */
 void r2_assets_load_scene(R2Renderer *r, const char *folder);

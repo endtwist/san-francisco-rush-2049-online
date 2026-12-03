@@ -699,3 +699,4 @@ int hle_rebuild_origin(const HleRebuild *b, float out[3])
 }
 
 int hle_rebuild_covers(const HleRebuild *b, float gx, float gz) { return b && b->active && inside(b, gx, gz, NULL) != 0; }
+int hle_rebuild_in_corridor(const HleRebuild *b, float gx, float gz) { return b && b->active && inside(b, gx, gz, NULL) == 1; }

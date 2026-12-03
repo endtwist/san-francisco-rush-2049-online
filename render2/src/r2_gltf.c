@@ -157,7 +157,7 @@ void r2_gltf_free_doc(R2GltfDoc *d)
 void r2_model_free(R2Model *m)
 {
     free(m->vertices); free(m->indices); free(m->primitives); free(m->materials); free(m->textures);
-    for (int i = 0; i < m->nimages; i++) free((void *)m->images[i].bytes);
+    for (int i = 0; i < m->nimages; i++) { free((void *)m->images[i].bytes); free(m->images[i].rgba); }
     free(m->images); free(m->lights); free(m->glbBinary);
     memset(m, 0, sizeof *m);
 }

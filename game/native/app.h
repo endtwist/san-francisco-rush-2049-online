@@ -77,6 +77,7 @@ uint32_t app_sim_ticks(void);
 long app_frame_state_tick(void);
 /* where the newest frame shows car i (CarData.pos: its position dead-reckoned to the frame's time by update_game_data); 0 when no such car */
 int app_car_shown_pos(int i, float out[3]);
+int app_car_brake_lit(int i);   /* NEW (render2): car i's brake lights drawn lit (car_light_tex_select's test: game_car flags 0x1000 set, 0x10 clear) */
 int app_laps_to_win(void);
 void app_set_laps_to_win(int n);
 void app_set_random_seed(uint32_t state);   /* the game's generator (seed.state, game/math/rand.c): the online match seed */

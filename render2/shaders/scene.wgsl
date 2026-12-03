@@ -12,7 +12,7 @@ struct Material {
     baseColor: vec4f,
     emissive: vec4f,        // rgb radiance scale; w alpha cutoff
     params: vec4f,          // metallic, roughness, normal scale, occlusion strength
-    flags: vec4u,           // alpha mode (0 opaque, 1 mask, 2 blend), lightmapped, road, clear coat (car paint)
+    flags: vec4u,           // alpha mode (0 opaque, 1 mask, 2 blend), lightmapped, road, shading (r2_gltf.h R2_SHADING_*: 1 car paint)
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -131,6 +131,12 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     let occ = textureSample(occlusionTexture, linearRepeat, in.uv0).r;
     let paintWeights = textureSample(paintTexture, linearRepeat, in.uv0).rgb;
     if ((material.flags.x & 1u) != 0u && base.a < material.emissive.w) { discard; }
+    // the world dissolves within 2 m of the eye: the game's camera goes where the N64 track had open space and the rebuilt street has
+    // a tree, an awning or a wall (a dither the TAA resolves; the same in the prepass and the forward pass)
+    if (in.object == 0u && frame.settings2.z < 0.5) {
+        let near = distance(frame.eye.xyz, in.world);
+        if (near < 2.0 && ign(in.clip.xy, frame.settings2.y) >= smoothstep(0.6, 2.0, near)) { discard; }
+    }
     var n = normalize(in.normal);
     var t = in.tangent.xyz - n * dot(n, in.tangent.xyz);
     t = select(normalize(t), vec3f(0.0), dot(t, t) < 1e-10);
@@ -152,6 +158,25 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     m.roughness = clamp(mr.g * material.params.y, 0.03, 1.0);
     m.occlusion = mix(1.0, occ, material.params.w);
     m.emission = em * material.emissive.rgb * frame.settings.z;
+    let shading = material.flags.w;
+    if (shading == 2u) {
+        // a game wheel (its N64 texels): the bright texels are the rim's metal, the dark ones the tyre's rubber
+        let l = luminance(m.base.rgb);
+        let metal = smoothstep(0.12, 0.35, l);
+        m.metallic = metal;
+        m.roughness = mix(0.85, 0.32, metal);
+    } else if (shading == 3u) {
+        // a car's light card: its object's colour and emission (r2_cars.c)
+        let o = objects[in.object];
+        m.base = vec4f(vec3f(0.02), 1.0);
+        m.roughness = 0.2;
+        m.emission = o.paint[0].rgb * o.lights.x;
+    } else if (shading == 4u) {
+        // a car body's tail lights: running at night (the headlights' state), bright with the brake
+        let o = objects[in.object];
+        let glow = 1.5 * o.lights.y + 10.0 * o.lights.x;
+        m.emission += vec3f(1.0, 0.04, 0.02) * glow * max(luminance(m.base.rgb), 0.15) * 2.0;
+    }
     // the wet road (a global wetness, 0 in the Blender stills: their roads are wet by their own roughness maps): darker, glossier
     let wet = frame.settings2.w * f32(material.flags.z);
     m.base = vec4f(m.base.rgb * mix(1.0, 0.6, wet), m.base.a);

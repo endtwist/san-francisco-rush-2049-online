@@ -147,6 +147,13 @@ static void draw_scene(R2Renderer *r, WGPURenderPassEncoder pass, const float *c
         if (m < 0 || m >= r->ncarModels || !r->cars[m].ready) continue;
         r2_draw_model(r, pass, &r->cars[m], (uint32_t)(1 + i), cull, pipelineSet);
     }
+    for (int i = 0; i < r->nparts; i++) {   /* the host's meshes: the wheels */
+        int m = r->partState[i].mesh;
+        if (m < 0 || m >= r->nmeshes || !r->meshes[m].ready) continue;
+        r2_draw_model(r, pass, &r->meshes[m], (uint32_t)(R2_OBJECT_PARTS + i), cull, pipelineSet);
+    }
+    if (pipelineSet != 0)   /* the light cards cast no shadow */
+        for (int i = 0; i < r->ncards; i++) r2_draw_model(r, pass, &r->cardModel, (uint32_t)(R2_OBJECT_CARDS + i), cull, pipelineSet);
 }
 
 static void pass_shadow(R2Renderer *r, const R2PassContext *c)
@@ -494,16 +501,23 @@ void r2_pass_params(R2Renderer *r)
     wgpuQueueWriteBuffer(r->queue, r->taaParams, 0, taa, sizeof taa);
     float tone[8] = { r->bloomIntensity, r->lutLogMin, r->lutLogMax, (float)r->lutSize, r->contrast, r->saturation, r->lutSize ? 0.0f : 1.0f, (float)r->bloomLevels };
     wgpuQueueWriteBuffer(r->queue, r->toneParams, 0, tone, sizeof tone);
-    ObjectUniforms o[R2_MAX_OBJECTS];
+    static ObjectUniforms o[R2_MAX_OBJECTS];
     memset(o, 0, sizeof o);
-    int n = 1 + r->ncars;
+    int n = R2_OBJECT_CARDS + r->ncards;
     for (int i = 0; i < n && i < R2_MAX_OBJECTS; i++) {
+        int car = i >= 1 && i <= r->ncars, part = i >= R2_OBJECT_PARTS && i < R2_OBJECT_PARTS + r->nparts, card = i >= R2_OBJECT_CARDS;
+        if (i != 0 && !car && !part && !card) continue;
         memcpy(o[i].model, r->objectModel[i], sizeof o[i].model);
         memcpy(o[i].prevModel, r->historyValid ? r->objectPrevModel[i] : r->objectModel[i], sizeof o[i].prevModel);
-        if (i > 0) {
+        if (car) {
             const R2Car *c = &r->carState[i - 1];
             for (int k = 0; k < 3; k++) memcpy(o[i].paint[k], c->paints[k], 3 * sizeof(float));
             o[i].lights[0] = c->brake; o[i].lights[1] = c->headlights; o[i].lights[2] = c->boost;
+        }
+        if (card) {   /* a light card: its colour and emission */
+            const float *cc = r->cardColor[i - R2_OBJECT_CARDS];
+            memcpy(o[i].paint[0], cc, 3 * sizeof(float));
+            o[i].lights[0] = cc[3];
         }
     }
     wgpuQueueWriteBuffer(r->queue, r->objectBuffer, 0, o, sizeof(ObjectUniforms) * (size_t)n);

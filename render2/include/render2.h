@@ -59,7 +59,21 @@ void render2_resize(R2Renderer *r, int width, int height);
 
 /* the cars: a GLB per model (loaded in the background), then each frame's placements */
 int render2_car_model(R2Renderer *r, const char *glbPath);
+int render2_car_ready(const R2Renderer *r, int model);   /* the model is loaded and drawable */
 void render2_set_cars(R2Renderer *r, const R2Car *cars, int count);
+
+/* a mesh the host hands over in memory (the game's own wheels, Rush2049-Win/src/hle_render2.c): length bytes at blob, all
+ * little-endian: 'R2MS', u32 vertex count, u32 part count; per vertex 8 f32 (position, normal, uv); per part 5 u32 (first vertex,
+ * vertex count, texture width, height, flags: 1 clamp s, 2 clamp t); then each part's texels (RGBA8, sRGB-encoded) in turn. Drawn as
+ * triangles in vertex order, two-sided; a part whose texels have cut-out alpha is alpha tested. kind: R2_MESH_WHEEL (rubber and metal
+ * told apart by the texel's brightness). Returns the mesh's index, -1 on failure. */
+enum { R2_MESH_PLAIN = 0, R2_MESH_WHEEL = 2 };
+int render2_mesh(R2Renderer *r, const uint8_t *blob, size_t length, int kind);
+
+/* the meshes' placements for this frame (the wheels): mesh index and model -> world (column major) */
+typedef struct { int mesh; float world[16]; } R2Part;
+enum { R2_MAX_PARTS = 128, R2_MAX_MESHES = 128 };
+void render2_set_parts(R2Renderer *r, const R2Part *parts, int count);
 
 /* one frame into target (the surface's current texture view); dt in seconds (TAA, exposure adaptation) */
 void render2_frame(R2Renderer *r, const R2Camera *camera, WGPUTextureView target, double dt);

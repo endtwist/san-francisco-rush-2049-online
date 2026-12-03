@@ -9,8 +9,14 @@
  *                ratio of their lengths the vertical field of view; all into render2's world (the stretch's glTF space:
  *                x = -(gx - ox) * ft, y = (gy - oy) * ft, z = (gz - oz) * ft, hle_rebuild.c)
  *   the cars     each car body call (CAR<n>FRAME1 / HOOD, the pack's repaintable model of the same name) with its paint colours and
- *                its model -> world transform: inverse(view-projection) * the call's projection * its model-view, then into glTF */
+ *                its model -> world transform: inverse(view-projection) * the call's projection * its model-view, then into glTF; its
+ *                lights: the brake lights the game draws lit for the car nearest the body (gcb_view_cars), the headlights on at night
+ *                (TRACK 4 and 6, where the game's light tables are its night ones)
+ *   the wheels   each wheel call (WHEEL* / TIRE*): the game's own wheel geometry and textures, sent to render2 once per object and level of
+ *                detail in the call's model space (the frame's triangles through the inverse of that transform), then placed each
+ *                frame by its transform (the wheel's spin and steer are in it) */
 #include "hle_internal.h"
+#include "gcb.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -21,16 +27,38 @@
 
 EM_JS(int, r2bridge_ready, (void), { return globalThis.rushRender2 && globalThis.rushRender2.ready() ? 1 : 0; });
 EM_JS(void, r2bridge_cars_begin, (void), { if (globalThis.rushRender2) globalThis.rushRender2.carsBegin(); });
-EM_JS(void, r2bridge_car, (const char *name, int c1, int c2, int c3, float m0, float m1, float m2, float m3, float m4, float m5,
-                           float m6, float m7, float m8, float m9, float m10, float m11, float m12, float m13, float m14, float m15), {
-    if (globalThis.rushRender2) globalThis.rushRender2.car(UTF8ToString(Number(name)), [c1, c2, c3], [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15]);
+EM_JS(int, r2bridge_car, (const char *name, int c1, int c2, int c3, float m0, float m1, float m2, float m3, float m4, float m5,
+                          float m6, float m7, float m8, float m9, float m10, float m11, float m12, float m13, float m14, float m15), {
+    return globalThis.rushRender2 && globalThis.rushRender2.car(UTF8ToString(Number(name)), [c1, c2, c3], [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15]) ? 1 : 0;
 });
-EM_JS(int, r2bridge_frame, (float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY), {
-    return globalThis.rushRender2 ? globalThis.rushRender2.frame([ex, ey, ez], [fx, fy, fz], [ux, uy, uz], fovY) | 0 : 0;
+EM_JS(void, r2bridge_car_lights, (float brake, float headlights), {
+    if (globalThis.rushRender2) globalThis.rushRender2.carLights(brake, headlights);
 });
+EM_JS(int, r2bridge_has_mesh, (const char *key, int triangles), {
+    return globalThis.rushRender2 ? globalThis.rushRender2.hasMesh(UTF8ToString(Number(key)), triangles) | 0 : 1;
+});
+EM_JS(void, r2bridge_mesh, (const char *key, int triangles, const unsigned char *blob, int length, int kind), {
+    if (globalThis.rushRender2) globalThis.rushRender2.mesh(UTF8ToString(Number(key)), triangles, HEAPU8.slice(Number(blob), Number(blob) + length), kind);
+});
+EM_JS(void, r2bridge_part, (const char *key, float m0, float m1, float m2, float m3, float m4, float m5, float m6, float m7, float m8, float m9,
+                            float m10, float m11, float m12, float m13, float m14, float m15), {
+    if (globalThis.rushRender2) globalThis.rushRender2.part(UTF8ToString(Number(key)), [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15]);
+});
+EM_JS(int, r2bridge_frame, (float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY, int player), {
+    return globalThis.rushRender2 ? globalThis.rushRender2.frame([ex, ey, ez], [fx, fy, fz], [ux, uy, uz], fovY, player) | 0 : 0;
+});
+EM_JS(void, r2bridge_game_frame, (void), { if (globalThis.rushRender2) globalThis.rushRender2.gameFrame(); });
 #endif
 
 static const float FT = 0.3048f;
+static int r2stat_bad;   /* car calls whose transform was not finite */
+
+void hle_render2_game_frame(void)
+{
+#ifdef __EMSCRIPTEN__
+    r2bridge_game_frame();
+#endif
+}
 
 int hle_render2_enabled(void)
 {
@@ -77,11 +105,121 @@ static int m4_invert(const float m[16], float out[16])
     return 1;
 }
 
-int hle_render2_frame(HleRebuild *rebuild, const HleFrame *f, const unsigned char *carCall, const HleFrameSpace *space, const float vp[16])
+#ifdef __EMSCRIPTEN__
+static float shift_factor(int sh)
+{
+    if (sh == 0) return 1;
+    if (sh <= 10) return 1.0f / (float)(1 << sh);
+    return (float)(1 << (16 - sh));
+}
+
+static void m4_point_cm(const float m[16], const float p[3], float out[3])
+{
+    float w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+    if (fabsf(w) < 1e-12f) w = 1;
+    for (int k = 0; k < 3; k++) out[k] = (m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k]) / w;
+}
+
+static void put32(unsigned char *p, uint32_t v) { memcpy(p, &v, 4); }
+
+/* A wheel call's triangles as render2's mesh blob (render2.h render2_mesh): positions in the call's model space (frameToModel), welded
+ * normals pointing away from the wheel's centre, uv from each draw's tile (the renderer's: st times the tile's shift, less uls / ult,
+ * over the texture's size), one part per draw with its texture's RGBA8 texels. Returns the blob (malloc'd) and its triangle count. */
+static unsigned char *wheel_mesh(const HleFrame *f, const HleCall *call, const float frameToModel[16], size_t *length, int *triangles)
+{
+    int nv = 0, nparts = 0;
+    size_t pixelBytes = 0;
+    for (int k = call->firstDraw; k < call->firstDraw + call->drawCount && k < f->ndraws; k++) {
+        const HleDraw *d = &f->draws[k];
+        if (d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
+        int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
+        uint32_t bytes = 0;
+        int w = 1, h = 1;
+        if (ti >= 0 && ti < f->ntex && hle_frame_pixels(f, ti, &bytes) && bytes == (uint32_t)(f->tex[ti].w * f->tex[ti].h * 4)) { w = f->tex[ti].w; h = f->tex[ti].h; }
+        nv += (int)(d->n / 3) * 3; nparts++; pixelBytes += (size_t)w * h * 4;
+    }
+    if (nv == 0) return NULL;
+    size_t len = 12 + (size_t)nv * 32 + (size_t)nparts * 20 + pixelBytes;
+    unsigned char *blob = malloc(len);
+    float *pos = malloc(sizeof(float) * 3 * (size_t)nv), *nrm = calloc((size_t)nv * 3, sizeof(float));
+    if (!blob || !pos || !nrm) { free(blob); free(pos); free(nrm); return NULL; }
+    memcpy(blob, "R2MS", 4); put32(blob + 4, (uint32_t)nv); put32(blob + 8, (uint32_t)nparts);
+    unsigned char *vb = blob + 12, *pb = vb + (size_t)nv * 32, *px = pb + (size_t)nparts * 20;
+    int at = 0, part = 0;
+    float centre[3] = { 0, 0, 0 };
+    for (int k = call->firstDraw; k < call->firstDraw + call->drawCount && k < f->ndraws; k++) {
+        const HleDraw *d = &f->draws[k];
+        if (d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
+        int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
+        uint32_t bytes = 0;
+        const uint8_t *texels = ti >= 0 && ti < f->ntex ? hle_frame_pixels(f, ti, &bytes) : NULL;
+        int w = 1, h = 1, clampS = 0, clampT = 0;
+        if (texels && bytes == (uint32_t)(f->tex[ti].w * f->tex[ti].h * 4)) {
+            w = f->tex[ti].w; h = f->tex[ti].h;
+            memcpy(px, texels, (size_t)w * h * 4);
+        } else {
+            texels = NULL;
+            px[0] = d->prim[0]; px[1] = d->prim[1]; px[2] = d->prim[2]; px[3] = 255;
+        }
+        const HleTile *t = &d->tiles[d->texTile >= 0 && d->texTile < 8 ? d->texTile : 0];
+        clampS = (t->cms & 2) != 0 || t->masks == 0;
+        clampT = (t->cmt & 2) != 0 || t->maskt == 0;
+        float fs = shift_factor(t->shifts), ft = shift_factor(t->shiftt), us = (float)t->uls / 4, ut = (float)t->ult / 4;
+        int first = at, count = (int)(d->n / 3) * 3;
+        for (int v = 0; v < count; v++) {
+            const uint8_t *src = f->verts + (size_t)(d->first + (uint32_t)v) * HLE_VERTEX_STRIDE;
+            float st[2], world[3], p[3];
+            memcpy(st, src + 16, 8); memcpy(world, src + 24, 12);
+            m4_point_cm(frameToModel, world, p);
+            memcpy(pos + 3 * at, p, 12);
+            for (int c = 0; c < 3; c++) centre[c] += p[c] / (float)nv;
+            float uv[2] = { texels ? (st[0] * fs - us + 0.5f) / (float)w : 0.5f, texels ? (st[1] * ft - ut + 0.5f) / (float)h : 0.5f };
+            memcpy(vb + (size_t)at * 32 + 24, uv, 8);
+            at++;
+        }
+        put32(pb + part * 20, (uint32_t)first); put32(pb + part * 20 + 4, (uint32_t)count); put32(pb + part * 20 + 8, (uint32_t)w);
+        put32(pb + part * 20 + 12, (uint32_t)h); put32(pb + part * 20 + 16, (uint32_t)(clampS | clampT << 1));
+        px += (size_t)w * h * 4;
+        part++;
+    }
+    /* face normals (away from the wheel's centre), summed over the faces that share a position and lie within 60 degrees */
+    float *face = malloc(sizeof(float) * 3 * (size_t)(nv / 3));
+    for (int tri = 0; face && tri < nv / 3; tri++) {
+        const float *a = pos + 9 * tri, *b = a + 3, *c = a + 6;
+        float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+        float n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+        float l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (l < 1e-12f) { face[3 * tri] = face[3 * tri + 1] = face[3 * tri + 2] = 0; continue; }
+        float out[3] = { (a[0] + b[0] + c[0]) / 3 - centre[0], (a[1] + b[1] + c[1]) / 3 - centre[1], (a[2] + b[2] + c[2]) / 3 - centre[2] };
+        float sign = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0 ? -1.0f : 1.0f;
+        for (int k = 0; k < 3; k++) face[3 * tri + k] = n[k] / l * sign;
+    }
+    for (int v = 0; face && v < nv; v++) {
+        const float *fv = face + 3 * (v / 3);
+        float sum[3] = { 0, 0, 0 };
+        for (int u = 0; u < nv; u++) {
+            const float *p = pos + 3 * u, *q = pos + 3 * v, *fu = face + 3 * (u / 3);
+            if (fabsf(p[0] - q[0]) + fabsf(p[1] - q[1]) + fabsf(p[2] - q[2]) > 1e-3f) continue;
+            if (fu[0] * fv[0] + fu[1] * fv[1] + fu[2] * fv[2] < 0.5f) continue;
+            for (int k = 0; k < 3; k++) sum[k] += fu[k];
+        }
+        float l = sqrtf(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+        for (int k = 0; k < 3; k++) nrm[3 * v + k] = l > 0 ? sum[k] / l : fv[k];
+    }
+    for (int v = 0; v < nv; v++) { memcpy(vb + (size_t)v * 32, pos + 3 * v, 12); memcpy(vb + (size_t)v * 32 + 12, nrm + 3 * v, 12); }
+    free(face); free(pos); free(nrm);
+    *length = len;
+    *triangles = nv / 3;
+    return blob;
+}
+#endif
+
+int hle_render2_frame(HleRebuild *rebuild, const HleFrame *f, const uint8_t *cur, const unsigned char *carCall, const HleFrameSpace *space,
+                      const float vp[16], int venue)
 {
 #ifdef __EMSCRIPTEN__
     float origin[3];
-    if (!rebuild || !space || !hle_rebuild_origin(rebuild, origin) || !hle_rebuild_covers(rebuild, space->eye[0], space->eye[2])) return 0;
+    if (!rebuild || !space || !hle_rebuild_origin(rebuild, origin) || !hle_rebuild_in_corridor(rebuild, space->eye[0], space->eye[2])) return 0;
     /* frame space (16 units a foot, x by xSign) -> glTF metres: a scale per axis and the eye's place */
     const float sx = -space->xSign * FT / HLE_FRAME_SPACE_SCALE, s = FT / HLE_FRAME_SPACE_SCALE;
     const float eye[3] = { -(space->eye[0] - origin[0]) * FT, (space->eye[1] - origin[1]) * FT, (space->eye[2] - origin[2]) * FT };
@@ -105,25 +243,127 @@ int hle_render2_frame(HleRebuild *rebuild, const HleFrame *f, const unsigned cha
     }
     /* the cars: model -> frame = inverse(vp) * proj * mv; frame -> glTF = scale and the eye */
     float ivp[16];
+    float carPos[16][3];
+    uint32_t brakeLit = 0;
+    int ncars = gcb_view_cars(carPos, &brakeLit);
+    for (int i = 0; i < ncars; i++) {
+        float gx = carPos[i][0], gy = carPos[i][1], gz = carPos[i][2];
+        carPos[i][0] = -(gx - origin[0]) * FT; carPos[i][1] = (gy - origin[1]) * FT; carPos[i][2] = (gz - origin[2]) * FT;
+    }
+    const float night = venue == 3 || venue == 5 ? 1.0f : 0.0f;   /* TRACK 4 and 6: the game's night light tables */
+    /* the player's car: the shown car nearest the eye; drawn when a car call of its (not a wheel) lies within 3 m of it (player -1: no
+     * car within 25 m of the eye, 0 not drawn, 1 drawn) */
+    int player = -1;
+    float nearestCar = 25.0f * 25.0f, pc[3] = { 0, 0, 0 };
+    for (int i = 0; i < ncars; i++) {
+        float dx = carPos[i][0] - eye[0], dy = carPos[i][1] - eye[1], dz = carPos[i][2] - eye[2], d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < nearestCar) { nearestCar = d2; memcpy(pc, carPos[i], sizeof pc); player = 0; }
+    }
     r2bridge_cars_begin();
+    float nearestShown = 60.0f * 60.0f;   /* the chase camera's car: on the game's screen, within 60 m */
+    int playerAgree = -1, why = -1;   /* why no car is the player's: -1 no car calls, -2 none within 60 m, -3 none on the game's screen */
     if (m4_invert(vp, ivp))
         for (int c = 0; c < f->ncalls; c++) {
             if (!carCall[c]) continue;
             const HleCall *call = &f->calls[c];
             if (call->objectIndex < 0 || call->objectIndex >= f->nobjs) continue;
             const char *name = f->objects[call->objectIndex].name;
-            if (strncmp(name, "CAR", 3) || (!strstr(name, "FRAME1") && !strstr(name, "HOOD"))) continue;
-            float pm[16], toFrame[16], world[16];
-            m4_mul_cm(call->proj, call->mv, pm);
-            m4_mul_cm(ivp, pm, toFrame);
+            if (strstr(name, "SHEEN")) continue;   /* the bodies' translucent sheen shell: render2's paint has its own */
+            int body = !strncmp(name, "CAR", 3) && (strstr(name, "FRAME1") || strstr(name, "HOOD"));
+            int wheel = !strncmp(name, "WHEEL", 5) || !strncmp(name, "TIRE", 4);
+            /* model -> the refresh's space: the call's model-view (model -> the frame's space: its vertices' positions are the model's
+             * times mv) moved by how far this refresh's vertex records moved the call's vertices (the interpolation between built
+             * frames; the camera is this refresh's) */
+            float toFrame[16], world[16], moved[3] = { 0, 0, 0 };
+            memcpy(toFrame, call->mv, sizeof toFrame);
+            toFrame[3] = toFrame[7] = toFrame[11] = 0; toFrame[15] = 1;
+            if (cur && cur != f->verts) {
+                int nmv = 0;
+                for (int k = call->firstDraw; k < call->firstDraw + call->drawCount && k < f->ndraws; k++) {
+                    const HleDraw *d = &f->draws[k];
+                    if (d->kind != 0 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
+                    for (uint32_t v = d->first; v < d->first + d->n; v++) {
+                        float a[3], b[3];
+                        memcpy(a, cur + (size_t)v * HLE_VERTEX_STRIDE + 24, 12); memcpy(b, f->verts + (size_t)v * HLE_VERTEX_STRIDE + 24, 12);
+                        for (int q = 0; q < 3; q++) moved[q] += a[q] - b[q];
+                        nmv++;
+                    }
+                }
+                if (nmv) for (int q = 0; q < 3; q++) toFrame[12 + q] += moved[q] / (float)nmv;
+            }
             const float g[16] = { sx, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, eye[0], eye[1], eye[2], 1 };
             m4_mul_cm(g, toFrame, world);
-            r2bridge_car(name, call->paintColor[0], call->paintColor[1], call->paintColor[2], world[0], world[1], world[2], world[3], world[4],
-                         world[5], world[6], world[7], world[8], world[9], world[10], world[11], world[12], world[13], world[14], world[15]);
+            int finite = 1;
+            for (int k = 0; k < 16; k++) finite &= isfinite(world[k]) != 0;
+            if (!finite) { r2stat_bad++; continue; }
+            /* a body render2 has the pack's model of (loaded): drawn with its paint and lights */
+            if (body && r2bridge_car(name, call->paintColor[0], call->paintColor[1], call->paintColor[2], world[0], world[1], world[2], world[3],
+                                     world[4], world[5], world[6], world[7], world[8], world[9], world[10], world[11], world[12], world[13],
+                                     world[14], world[15])) {
+                float brake = 0, best = 16.0f;   /* the body's car: the nearest shown car (within 4 m) */
+                for (int i = 0; i < ncars; i++) {
+                    float dx = carPos[i][0] - world[12], dy = carPos[i][1] - world[13], dz = carPos[i][2] - world[14], d2 = dx * dx + dy * dy + dz * dz;
+                    if (d2 < best) { best = d2; brake = (brakeLit >> i) & 1u ? 1.0f : 0.0f; }
+                }
+                r2bridge_car_lights(brake, night);
+            } else {
+                /* everything else of a car (the wheels, a body whose model is not loaded yet or that the pack has none of, the wings,
+                 * a wreck's parts): the game's own geometry, sent once per object and level of detail */
+                char key[40];
+                snprintf(key, sizeof key, "%s#%d", name, call->lod);
+                int tris = 0;
+                for (int k = call->firstDraw; k < call->firstDraw + call->drawCount && k < f->ndraws; k++)
+                    if (f->draws[k].kind == 0) tris += (int)(f->draws[k].n / 3);
+                if (tris == 0) continue;
+                float toModel[16];
+                if (!r2bridge_has_mesh(key, tris) && m4_invert(call->mv, toModel)) {   /* the frame's positions are the model's times mv */
+                    size_t len = 0;
+                    int triangles = 0;
+                    unsigned char *blob = wheel_mesh(f, call, toModel, &len, &triangles);
+                    if (blob) { r2bridge_mesh(key, triangles, blob, (int)len, wheel ? 2 : 0); free(blob); }
+                }
+                r2bridge_part(key, world[0], world[1], world[2], world[3], world[4], world[5], world[6], world[7], world[8], world[9], world[10],
+                              world[11], world[12], world[13], world[14], world[15]);
+            }
+            if (!wheel) {
+                /* the check: where the game's own frame puts this car on screen (its projection times mv) against where render2's camera
+                 * (vp, the refresh's) sees the placement; the nearest such car to the eye is the player's */
+                float cg[4], cr[4], pm[16];
+                m4_mul_cm(call->proj, call->mv, pm);
+                for (int q = 0; q < 4; q++) { cg[q] = pm[12 + q]; cr[q] = vp[q] * toFrame[12] + vp[4 + q] * toFrame[13] + vp[8 + q] * toFrame[14] + vp[12 + q]; }
+                float dx = world[12] - eye[0], dy = world[13] - eye[1], dz = world[14] - eye[2], d2 = dx * dx + dy * dy + dz * dz;
+                if (why > -2) why = -2;
+                if (d2 < nearestShown && why > -3) why = -3;
+                if (cg[3] > 0.1f && fabsf(cg[0]) < cg[3] && fabsf(cg[1]) < cg[3] && d2 < nearestShown) {
+                    nearestShown = d2;
+                    float ex = cr[3] > 0.1f ? cr[0] / cr[3] - cg[0] / cg[3] : 9, ey = cr[3] > 0.1f ? cr[1] / cr[3] - cg[1] / cg[3] : 9;
+                    playerAgree = fabsf(ex) < 0.1f && fabsf(ey) < 0.1f;
+                }
+            }
         }
-    return r2bridge_frame(eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY);
+    /* player: the nearest car on the game's screen within 60 m is on render2's at the same place (1), elsewhere (0); -1 none */
+    player = playerAgree >= 0 ? playerAgree : why;
+    if (player == 0 && getenv("RUSH_RENDER2_TRACE")) {   /* what the frame had of cars, against where the player's is shown */
+        static int traced;
+        if (traced++ < 40) {
+            fprintf(stderr, "[render2] player car not drawn: shown at %.1f %.1f %.1f (eye %.1f %.1f %.1f), %d cars; calls:", pc[0], pc[1], pc[2], eye[0], eye[1], eye[2], ncars);
+            for (int c = 0; c < f->ncalls; c++) {
+                if (!carCall[c]) continue;
+                const HleCall *call = &f->calls[c];
+                const char *name = call->objectIndex >= 0 && call->objectIndex < f->nobjs ? f->objects[call->objectIndex].name : "?";
+                float pm[16], tf[16];
+                m4_mul_cm(call->proj, call->mv, pm);
+                m4_mul_cm(ivp, pm, tf);
+                float w[3] = { sx * tf[12] + eye[0], s * tf[13] + eye[1], s * tf[14] + eye[2] };
+                float dx = w[0] - pc[0], dy = w[1] - pc[1], dz = w[2] - pc[2];
+                fprintf(stderr, " %s(%.1f m)", name, sqrtf(dx * dx + dy * dy + dz * dz));
+            }
+            fprintf(stderr, "\n");
+        }
+    }
+    return r2bridge_frame(eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY, player);
 #else
-    (void)rebuild; (void)f; (void)carCall; (void)space; (void)vp;
+    (void)rebuild; (void)f; (void)cur; (void)carCall; (void)space; (void)vp; (void)venue;
     return 0;
 #endif
 }

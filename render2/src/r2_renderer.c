@@ -66,6 +66,7 @@ R2Renderer *render2_create(WGPUInstance instance, WGPUDevice device, const R2Out
     m4_identity(r->objectModel[0]);
     m4_identity(r->objectPrevModel[0]);
     r2_scene_init(r);
+    r2_cars_init(r);
     R2Bind sb[1] = { R2_BUF_SIZED(0, r->shadowPassUniforms, 64) };
     r->shadowPassGroup = r2_bind_group(device, r->shadowPassLayout, sb, 1);
     r2_brdf_lut(r);
@@ -80,6 +81,8 @@ void render2_destroy(R2Renderer *r)
     if (!r) return;
     r2_model_release(&r->world);
     for (int i = 0; i < r->ncarModels; i++) r2_model_release(&r->cars[i]);
+    for (int i = 0; i < r->nmeshes; i++) r2_model_release(&r->meshes[i]);
+    r2_model_release(&r->cardModel);
     r2_graph_free(&r->graph);
     free(r);   /* the device owns the rest; the host drops the device */
 }
@@ -111,6 +114,8 @@ int render2_car_model(R2Renderer *r, const char *glbPath)
     r2_assets_load_car(r, r->ncarModels, glbPath);
     return r->ncarModels++;
 }
+
+int render2_car_ready(const R2Renderer *r, int model) { return model >= 0 && model < r->ncarModels && r->cars[model].ready; }
 
 void render2_set_cars(R2Renderer *r, const R2Car *cars, int count)
 {
@@ -160,6 +165,7 @@ void render2_frame(R2Renderer *r, const R2Camera *camera, WGPUTextureView target
     int resized = r2_graph_allocate(r, &r->graph, r->out.width, r->out.height);
     if (resized || r->frameGroupsDirty) { r2_passes_bind(r); r->frameGroupsDirty = 0; r->historyValid = 0; }
     camera_matrices(r, camera);
+    r2_cars_frame(r);
     r2_shadow_cascades(r);
     for (int c = 0; c < R2_CASCADES; c++) wgpuQueueWriteBuffer(r->queue, r->shadowPassUniforms, (uint64_t)c * 256, r->cascades[c], 64);
     r2_write_frame_uniforms(r, r->view, r->proj, r->unjittered, 0, r->out.width, r->out.height);

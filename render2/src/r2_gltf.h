@@ -30,7 +30,12 @@ typedef struct {
     int lightmapped;               /* extras.rhle_lightmap: TEXCOORD_1 samples the scene's GI lightmap */
     int road;                      /* a road surface (name road_*): the wetness mask applies */
     int paintImage;                /* extras.rhle_paint: a car's paint map (image index; -1 none): r, g, b the weights of the car's three paints */
+    int shading;                   /* R2_SHADING_*: how the forward pass reads the material (scene.wgsl Material.flags.w) */
 } R2Material;
+
+/* Material.flags.w: 0 plain PBR, 1 car paint (a clear coat; set from paintImage), 2 a game wheel (metal and rubber by brightness),
+ * 3 a car's light card (emission from its object), 4 a car body's tail-light material (lit by its object's brake and running lights) */
+enum { R2_SHADING_PLAIN = 0, R2_SHADING_PAINT = 1, R2_SHADING_WHEEL = 2, R2_SHADING_LIGHT_CARD = 3, R2_SHADING_TAIL_LIGHT = 4 };
 
 typedef struct {
     int image;                     /* -1: none */
@@ -42,6 +47,8 @@ typedef struct {
     const uint8_t *bytes;          /* embedded (a bufferView of the GLB's binary chunk) */
     size_t length;
     char mime[32];
+    uint8_t *rgba;                 /* or texels in memory (RGBA8, owned): a host's mesh (render2_mesh) */
+    int width, height;
 } R2Image;
 
 enum { R2_LIGHT_DIRECTIONAL = 0, R2_LIGHT_POINT = 1, R2_LIGHT_SPOT = 2 };

@@ -140,6 +140,7 @@ void r2_build_lights(R2Renderer *r)
         g->range = l->range > 0 ? l->range : sqrtf(peak / fmaxf(r->lightThreshold, 1e-6f));
         g->radius = r->lightRadius;
     }
+    r->nstaticLights = r->nlights;   /* the cars' lights follow (r2_cars.c) */
     if (r->nlights) wgpuQueueWriteBuffer(r->queue, r->lightBuffer, 0, r->lights, sizeof(R2GpuLight) * (size_t)r->nlights);
     if (r->lightShadowsBaked) r2_light_shadows_bake(r);   /* new ranges: new faces */
     float mean = 0;

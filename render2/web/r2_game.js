@@ -54,16 +54,43 @@
     const format = navigator.gpu.getPreferredCanvasFormat() === 'rgba8unorm' ? 1 : 0;
     if (!M.ccall('r2web_init', 'number', ['string', 'number', 'number', 'number'], ['#render2', canvas.width, canvas.height, format])) return false;
     M.ccall('r2web_load', null, ['string'], [base + 'scene/track4']);
-    const state = { lost: false, models: new Map(), cars: [], last: performance.now() };
-    const records = M._malloc(30 * 4 * 16);
+    const state = { lost: false, models: new Map(), cars: [], meshes: new Map(), parts: [], idle: 0, last: performance.now() };
+    const records = M._malloc(30 * 4 * 16), partRecords = M._malloc(17 * 4 * 128);
+    const stats = { r2: 0, playerDrawn: 0, playerMissing: 0, noCarNear: 0, noCarCalls: 0, noCarWithin60m: 0, noCarOnGameScreen: 0, game: 0, idleHidden: 0, missingLog: 0 };
+    // a display frame without a render2 frame or a game frame of the look (a menu, the results): render2's canvas hides too
+    const watch = () => { if (++state.idle > 2 && canvas.style.visibility !== 'hidden') { canvas.style.visibility = 'hidden'; stats.idleHidden++; } requestAnimationFrame(watch); };
+    requestAnimationFrame(watch);
     globalThis.rushRender2 = {
       ready: () => !state.lost && M._r2web_ready() === 1,
-      carsBegin: () => { state.cars.length = 0; },
+      carsBegin: () => { state.cars.length = 0; state.parts.length = 0; },
+      // a body of the pack's (true: render2 draws it; false: its model is not loaded, or there is none: the game sends its geometry)
       car: (name, colors, world) => {
         if (!state.models.has(name)) state.models.set(name, M.ccall('r2web_car_model', 'number', ['string'], [base + 'cars/' + name + '@paint.glb']));
-        state.cars.push({ model: state.models.get(name), colors, world });
+        const model = state.models.get(name);
+        if (model < 0 || !M._r2web_car_ready(model) || state.cars.length >= 16) return false;
+        state.cars.push({ model, colors, world, brake: 0, headlights: 0 });
+        return true;
       },
-      frame: (eye, forward, up, fovY) => {
+      // the last car's lights: the game's brake lights (0 / 1), the headlights (night)
+      carLights: (brake, headlights) => { const c = state.cars[state.cars.length - 1]; if (c) { c.brake = brake; c.headlights = headlights; } },
+      // the game's wheels (Rush2049-Win/src/hle_render2.c): a mesh per object and level of detail, sent again when a frame has more of
+      // its triangles (one the game clipped), then placed each frame
+      hasMesh: (key, triangles) => { const m = state.meshes.get(key); return m && m.triangles >= triangles ? 1 : 0; },
+      mesh: (key, triangles, bytes, kind) => {
+        const p = M._malloc(bytes.length);
+        M.HEAPU8.set(bytes, p);
+        const id = M._r2web_mesh(p, bytes.length, kind);
+        M._free(p);
+        if (id >= 0) state.meshes.set(key, { id, triangles });
+      },
+      part: (key, world) => { const m = state.meshes.get(key); if (m && state.parts.length < 128) state.parts.push({ mesh: m.id, world }); },
+      // player: the car nearest the eye drawn this frame (1), not (0), no car near the eye (-1): stats() counts them
+      frame: (eye, forward, up, fovY, player) => {
+        stats.r2++;
+        if (player === 1) stats.playerDrawn++; else if (player === 0) { stats.playerMissing++; if (stats.missingLog++ < 20) console.log('[render2] player car missing: render2 frame ' + stats.r2); }
+        else { stats.noCarNear++; if (player === -1) stats.noCarCalls++; else if (player === -2) stats.noCarWithin60m++; else stats.noCarOnGameScreen++; }
+        state.idle = 0;
+        if (canvas.style.visibility !== 'visible') canvas.style.visibility = 'visible';
         if (canvas.width !== gameCanvas.width || canvas.height !== gameCanvas.height) {
           canvas.width = gameCanvas.width; canvas.height = gameCanvas.height;
           M._r2web_resize(canvas.width, canvas.height);
@@ -73,14 +100,23 @@
           f[i * 30] = c.model;
           f.set(c.world, i * 30 + 1);
           c.colors.forEach((col, k) => f.set(paint5551(col), i * 30 + 17 + k * 3));
+          f[i * 30 + 26] = c.brake; f[i * 30 + 27] = c.headlights;
         });
         M.HEAPF32.set(f, records >> 2);
         M._r2web_cars(records, n);
+        const np = state.parts.length, pf = new Float32Array(17 * np);
+        state.parts.forEach((q, i) => { pf[i * 17] = q.mesh; pf.set(q.world, i * 17 + 1); });
+        M.HEAPF32.set(pf, partRecords >> 2);
+        M._r2web_parts(partRecords, np);
         const now = performance.now(), dt = Math.min((now - state.last) / 1000, 0.1);
         state.last = now;
         M._r2web_frame(dt, eye[0], eye[1], eye[2], forward[0], forward[1], forward[2], up[0], up[1], up[2], fovY);
         return 1;
       },
+      // the game drew this frame itself (outside the stretch): render2's canvas, last frame's picture, hides
+      gameFrame: () => { stats.game++; if (canvas.style.visibility !== 'hidden') canvas.style.visibility = 'hidden'; },
+      stats: () => ({ ...stats }),
+      resetStats: () => { for (const k in stats) stats[k] = 0; },
       passTimes: () => M.UTF8ToString(M._r2web_pass_times()),
       set: (name, value) => M.ccall('r2web_set', 'number', ['string', 'number'], [name, value]),
     };

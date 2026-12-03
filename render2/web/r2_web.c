@@ -55,6 +55,7 @@ EMSCRIPTEN_KEEPALIVE int r2web_set(const char *name, float value) { return rende
 EMSCRIPTEN_KEEPALIVE float r2web_get(const char *name) { return render2_get(g_renderer, name); }
 EMSCRIPTEN_KEEPALIVE void r2web_debug(int view) { render2_debug_view(g_renderer, view); }
 EMSCRIPTEN_KEEPALIVE int r2web_car_model(const char *path) { return render2_car_model(g_renderer, path); }
+EMSCRIPTEN_KEEPALIVE int r2web_car_ready(int model) { return render2_car_ready(g_renderer, model); }
 
 EMSCRIPTEN_KEEPALIVE void r2web_resize(int w, int h)
 {
@@ -76,6 +77,21 @@ EMSCRIPTEN_KEEPALIVE void r2web_cars(const float *records, int count)
         cars[i].brake = q[26]; cars[i].headlights = q[27]; cars[i].boost = q[28];
     }
     render2_set_cars(g_renderer, cars, count);
+}
+
+/* a mesh blob (render2.h render2_mesh) at blob: its index, -1 on failure */
+EMSCRIPTEN_KEEPALIVE int r2web_mesh(const uint8_t *blob, int length, int kind) { return render2_mesh(g_renderer, blob, (size_t)length, kind); }
+
+/* parts: count records of 17 floats (mesh index, world[16]) */
+EMSCRIPTEN_KEEPALIVE void r2web_parts(const float *records, int count)
+{
+    R2Part parts[R2_MAX_PARTS];
+    if (count > R2_MAX_PARTS) count = R2_MAX_PARTS;
+    for (int i = 0; i < count; i++) {
+        parts[i].mesh = (int)records[i * 17];
+        memcpy(parts[i].world, records + i * 17 + 1, sizeof parts[i].world);
+    }
+    render2_set_parts(g_renderer, parts, count);
 }
 
 EMSCRIPTEN_KEEPALIVE void r2web_frame(double dt, float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY)

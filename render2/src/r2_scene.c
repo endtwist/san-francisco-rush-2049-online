@@ -218,7 +218,17 @@ static void request_image(R2Renderer *r, R2GpuModel *g, int slot)
     if (!q) return;
     q->r = r; q->g = g; q->slot = slot;
     r->pendingLoads++; r->totalLoads++;
-    if (im->uri[0]) {
+    if (im->rgba) {   /* texels in memory: straight into level 0 */
+        WGPUTexture t = image_create(q, im->width, im->height);
+        WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        dst.texture = t;
+        WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+        layout.bytesPerRow = (uint32_t)im->width * 4;
+        layout.rowsPerImage = (uint32_t)im->height;
+        WGPUExtent3D size = { (uint32_t)im->width, (uint32_t)im->height, 1 };
+        wgpuQueueWriteTexture(r->queue, &dst, im->rgba, (size_t)im->width * im->height * 4, &layout, &size);
+        image_done(q, 1);
+    } else if (im->uri[0]) {
         char path[1024], folder[512];
         snprintf(folder, sizeof folder, "%s", g->path);
         char *slash = strrchr(folder, '/');
@@ -284,7 +294,13 @@ int r2_model_upload(R2Renderer *r, R2GpuModel *g)
         u.flags[0] = mt->alphaMode == R2_ALPHA_OPAQUE ? 0 : 1;   /* bit 0: alpha cut out; bit 1: a decal (set below) */
         u.flags[1] = (uint32_t)mt->lightmapped;
         u.flags[2] = (uint32_t)mt->road;
-        u.flags[3] = mt->paintImage >= 0;   /* car paint: the clear coat */
+        u.flags[3] = mt->paintImage >= 0 ? R2_SHADING_PAINT : (uint32_t)mt->shading;   /* car paint: the clear coat; r2_gltf.h R2_SHADING_* */
+        /* a car body's tail lights (the pack's models name some: C1_TLGHT, C12_TLGHT1..4, C3_TAILIGHT, C10_BRAKELIGHT; a C*_TAIL is the
+         * tail panel or the wing): lit by the car's brake and running lights */
+        if (mt->name[0] == 'C' && (strstr(mt->name, "TLGHT") || strstr(mt->name, "TAILIGHT") || strstr(mt->name, "BRAKELIGHT"))) {
+            u.flags[3] = R2_SHADING_TAIL_LIGHT;
+            g->tailLights = 1;
+        }
         R2GpuMaterial *gm = &g->materials[i];
         gm->uniforms = r2_buffer(r->device, "material", sizeof u, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
         wgpuQueueWriteBuffer(r->queue, gm->uniforms, 0, &u, sizeof u);
