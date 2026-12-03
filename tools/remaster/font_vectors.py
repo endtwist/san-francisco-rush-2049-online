@@ -12,15 +12,16 @@
 Source. The pack's font pages hold every glyph of the fonts drawn from glyph cells (fonts.py ATLAS_FONTS) at 8x the N64 in a
 cell of its own, placed on the N64 glyph box (glyph_boxes.json: the box, its cell, how far the cell runs past the box). Those
 glyphs are the Dreamcast fonts (the same designs the N64 draws at half the size: Aero for the menus, the HUD faces), resampled
-from about 2x to 8x; a code the Dreamcast lacks is the N64 glyph enlarged. Each glyph is traced (outline.trace: potrace on the
-0.5 level of its coverage, upsampled once more) in N64 texel units relative to its box's top-left corner, so the outline sits
-exactly where the pack draws the glyph today.
+from about 2x to 8x. They are too soft to trace into clean outlines (a trace wobbles where the design is straight and lumps
+where it is round), so they are only measured: each glyph is traced (outline.trace and outline.clean, in N64 texel units
+relative to its box's top-left corner) for its ink box, and the font for its cap top and baseline, stem and bar widths
+(outline.FontShape) and corner radius (fit_radius on its 'O').
 
-Clean-up (outline.clean / outline.refine): the trace of a soft image is round where the design is square and wobbles where it
-is straight, so curves that are nearly straight become lines, the rounding on a corner becomes a sharp corner, lines within a
-few degrees of vertical or horizontal become exactly so, horizontal edges near the font's baseline or cap height (measured on
-its flat capitals and digits) go on them, and stems and bars within STEM_TOLERANCE of the font's median width take that
-width. The curves that are left are the design's (bowls, the round ends of the Aero strokes).
+Construction (type_design.py). Every glyph is then drawn from geometric parts with those measures: rounded-rectangle frames
+with concentric corners, bars, stems and straight diagonals of the font's one stem and bar width, merged with exact boolean
+operations (skia-pathops). The shapes inside each glyph follow the design (read from the Dreamcast glyphs, compared glyph by
+glyph); its ink edges are the font's own glyph's, so it sits where the pack draws the glyph today. A code the design has no
+shape for keeps its cleaned trace.
 
 Metrics stay the game's (font resource headers and glyph records, game/frontend/text_glyphs_emit.c): one font unit is 1/64 N64
 texel, the em the line height (ascent + descent bytes of the header), the baseline the ascent below the box top, the advance
@@ -45,6 +46,7 @@ from PIL import Image
 import fonts
 import msdf
 import outline
+import type_design
 
 PACK = os.path.join(ROOT, 'Rush2049-Mac', 'Resources', 'pack')
 UNITS = 64                  # font units per N64 texel
@@ -127,13 +129,68 @@ def tuple_shift(seg, dx, dy):
     return (seg[0],) + tuple((p[0] + dx, p[1] + dy) for p in seg[1:])
 
 
+def char_of(code):
+    return chr(code) if code < 128 else bytes([code]).decode('mac_roman')
+
+
+def ink_box(contours):
+    """(x0, y0, x1, y1) of traced contours (their curves flattened), or None."""
+    pts = [p for c in contours for p in outline.flatten(c, 0.05)]
+    if not pts:
+        return None
+    a = np.array(pts)
+    return a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max()
+
+
+def fit_radius(contours):
+    """The outer corner radius of a rounded-rectangle 'O': at each corner of its ink box, the trace passes r (sqrt 2 - 1)
+    from the corner along the diagonal."""
+    pts = np.concatenate([outline.flatten(c, 0.02) for c in contours])
+    x0, y0, x1, y1 = pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()
+    gaps = [np.hypot(pts[:, 0] - cx, pts[:, 1] - cy).min() for cx in (x0, x1) for cy in (y0, y1)]
+    return float(np.median(gaps)) / (np.sqrt(2) - 1)
+
+
+def accent_parts(contours, metrics):
+    """An accented capital's traced contours split into the letter (the contours that reach into the cap height) and the
+    mark (above the cap top or below the baseline): their ink boxes as type_design.Glyph, or None."""
+    letter, marks = [], []
+    for c in contours:
+        b = ink_box([c])
+        inside = b[3] > metrics.top + metrics.height * 0.3 and b[1] < metrics.base - metrics.height * 0.3
+        (letter if inside else marks).append(c)
+    if not letter or not marks:
+        return None
+    lb, mb = ink_box(letter), ink_box(marks)
+    return [type_design.Glyph(lb[0], lb[2], lb[1], lb[3]), type_design.Glyph(mb[0], mb[2], mb[1], mb[3])]
+
+
 def vector_font(font):
-    """code -> refined contours: traced, cleaned, then the font's alignment heights and stem and bar widths applied."""
+    """code -> constructed contours (type_design), and the font's measures (outline.FontShape, type_design.Metrics).
+
+    The glyphs are traced (traced(), outline.clean) only to measure them: the font's cap top and baseline and its stem and bar
+    widths (outline.FontShape), its corner radius (fit_radius on 'O'), and each glyph's ink box. type_design draws every glyph
+    from those; a code it has no design for keeps its cleaned trace."""
     raw = traced(font)
     em = font.ascent + font.descent
-    # reference glyphs in box coordinates: their flat tops and bottoms set the alignment heights
     shape = outline.FontShape.measure(raw, set(fonts.REFERENCE_CODES), em)
-    return {code: outline.refine(cs, shape, em) for code, cs in raw.items()}, shape
+    base, top = max(shape.zones), min(shape.zones)
+    radius = fit_radius(raw[ord('O')]) if raw.get(ord('O')) else (base - top) * 0.3
+    metrics = type_design.Metrics(top, base, shape.stem, shape.bar, radius)
+    out = {}
+    for code, cs in raw.items():
+        ch = char_of(code)
+        box = ink_box(cs)
+        contours = None
+        if box is not None:
+            g = type_design.Glyph(box[0], box[2], box[1], box[3])
+            parts = accent_parts(cs, metrics) if ch in type_design.ACCENTED else None
+            if ch in type_design.ACCENTED and parts is None:
+                # the font's own glyph has no mark (aero's 'Û' is a plain 'U'): the letter alone
+                ch = type_design.ACCENTED[ch][0]
+            contours = type_design.build(ch, metrics, g, parts)
+        out[code] = outline.orient(contours) if contours else outline.refine(cs, shape, em)
+    return out, shape
 
 
 # ------------------------------------------------------------------ OpenType

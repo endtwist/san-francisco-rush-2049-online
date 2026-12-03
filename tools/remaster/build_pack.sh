@@ -28,8 +28,8 @@
 #             OUT/textures/glyph_boxes.json (the cells the renderers draw the glyphs from), OUT/fonts.json, review sheets in
 #             WORK/review/font_<FONT>.png
 #
-#   font vectors  tools/remaster/font_vectors.py (after fonts; needs the potracer and fonttools packages): those fonts traced
-#             and redrawn as vector outlines, OUT/local/fonts/<FONT>.otf, and drawn again as multi-channel signed distance
+#   font vectors  tools/remaster/font_vectors.py (after fonts; needs the potracer, fonttools and skia-pathops packages): those
+#             fonts measured and constructed as vector outlines (type_design.py), OUT/local/fonts/<FONT>.otf, and drawn again as multi-channel signed distance
 #             fields in the same page layout, OUT/local/textures/<KEY>.png + glyph_boxes.json (pages marked "msdf"): the
 #             renderers draw text from them sharp at any resolution. In local/: made from the disc art, not committed
 #
@@ -99,11 +99,11 @@ echo "[pack] textures: match (cached per venue in $WORK/match; --rematch to redo
 if [ -n "$DC" ]; then
   echo "[pack] fonts: Dreamcast fonts in the N64 font pages -> $OUT/textures"
   "$PY3" "$HERE/fonts.py" --dc "$DC" --out "$OUT" --review "$WORK/review"
-  if "$PY3" -c 'import potrace, fontTools' 2>/dev/null; then
+  if "$PY3" -c 'import potrace, fontTools, pathops' 2>/dev/null; then
     echo "[pack] font vectors: the fonts as outlines (OTF) and distance-field pages -> $OUT/local"
     "$PY3" "$HERE/font_vectors.py" --pack "$OUT" --out "$OUT/local" --review "$WORK/review"
   else
-    echo "[pack] font vectors: skipped (python3 needs the potracer and fonttools packages); the fonts stay coverage pages"
+    echo "[pack] font vectors: skipped (python3 needs the potracer, fonttools and skia-pathops packages); the fonts stay coverage pages"
   fi
   echo "[pack] hud: the race HUD as geometry at 8x (digits, odometer, frames, progress bars, minimaps) -> $OUT/textures"
   "$PY3" "$HERE/hud.py" --dc "$DC" --out "$OUT" --review "$WORK/review"

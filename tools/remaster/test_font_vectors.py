@@ -11,6 +11,7 @@ import numpy as np
 import cv2
 import msdf
 import outline
+import type_design as td
 
 SCALE = 8   # texels per unit, as the pack's font pages
 
@@ -115,6 +116,42 @@ class DistanceField(unittest.TestCase):
         r = msdf.render(f, 100, 100, SCALE * 1.0)
         self.assertLess(r[50, 50], 0.01)
         self.assertGreater(r[30, 30], 0.99)
+
+
+class Construction(unittest.TestCase):
+    m = td.Metrics(top=4.0, base=13.0, stem=1.9, bar=1.5, radius=2.6)
+
+    def contours(self, ch, x0=1.0, x1=10.0):
+        return outline.orient(td.build(ch, self.m, td.Glyph(x0, x1, self.m.top, self.m.base)))
+
+    def test_every_glyph_builds_inside_its_box(self):
+        for ch in td.SHAPES:
+            cs = self.contours(ch)
+            self.assertTrue(cs, ch)
+            pts = np.concatenate([outline.flatten(c, 0.05) for c in cs])
+            self.assertGreaterEqual(pts[:, 0].min(), 1.0 - 1e-6, ch)
+            self.assertLessEqual(pts[:, 0].max(), 10.0 + 1e-6, ch)
+
+    def test_O_keeps_its_stroke_round_the_corners(self):
+        outer, inner = sorted(self.contours('O'), key=lambda c: -abs(outline.signed_area(c)))
+        # along the diagonal through a corner, the stroke is as wide as the concentric arcs give
+        pts_o, pts_i = outline.flatten(outer, 0.01), outline.flatten(inner, 0.01)
+        cx, cy = 1.0 + self.m.radius, 4.0 + self.m.radius
+        def reach(pts):
+            d = np.hypot(pts[:, 0] - cx, pts[:, 1] - cy)
+            ang = np.arctan2(pts[:, 1] - cy, pts[:, 0] - cx)
+            k = np.argmin(np.abs(ang + 3 * np.pi / 4))
+            return d[k]
+        self.assertAlmostEqual(reach(pts_o), self.m.radius, delta=0.01)
+        rx, ry = self.m.radius - self.m.stem, self.m.radius - self.m.bar
+        self.assertAlmostEqual(reach(pts_i), 1 / np.hypot(np.cos(np.pi / 4) / rx, np.sin(np.pi / 4) / ry), delta=0.02)
+
+    def test_H_is_straight_stems_and_one_bar(self):
+        cs = self.contours('H')
+        self.assertEqual(len(cs), 1)
+        self.assertTrue(all(s[0] == 'L' for s in cs[0]))
+        xs = sorted({round(p[0], 6) for s in cs[0] for p in s[1:]})
+        self.assertEqual(xs, [1.0, 2.9, 8.1, 10.0])
 
 
 if __name__ == '__main__':
