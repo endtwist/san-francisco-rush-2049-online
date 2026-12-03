@@ -8,10 +8,11 @@
  * The tag is placed from the transform the car's body was drawn with (its root node after the scene walk of the view: render_view), through
  * that view's own camera (render_view's projection and look-at), so it follows whatever pose the view drew. It is left out when the point
  * above the roof is behind the camera or the name would leave the view, when the body is not drawn (a grace period's blink step, a car not
- * racing), and once the view's own car has finished (the finish camera circles it). Its alpha falls with the distance from the camera and
- * it keeps the font's size, so it never grows near the camera. With the high-quality view the text is drawn at the depth of the point above
- * the roof (the game's own text depth: primitive depth, compared and written), so scenery nearer than the car hides it; the hosts' look
- * keeps the scene's depth for that comparison. Otherwise only the distance fades it.
+ * racing), and once the view's own car has finished (the finish camera circles it). Its alpha falls with the distance from the camera to a
+ * faint floor, never to nothing, and it keeps the font's size, so it never grows near the camera: the online match draws no player arrows
+ * (race/rf_quad.c), and the tag is what finds a player far ahead. With the high-quality view a near tag is drawn at the depth of the point
+ * above the roof (the game's own text depth: primitive depth, compared and written), so scenery nearer than the car hides it; the hosts'
+ * look keeps the scene's depth for that comparison. A far tag shows through the scenery, as the arrow did.
  *
  * View only: it reads the simulation and writes none of it. Its records are this machine's (name_tags_region, race/view_state.c), and the
  * text state it changes is the view's or is put back.
