@@ -444,6 +444,14 @@ ROM oracle tests, they are the ROM's):
   y and z, an oval (also on the N64, where the coin's mottled texture hid it; the remaster's ringed coin shows it); the remaster uses the
   bar's scale in x too.
 
+The title screen on any window (high quality, the pack's `local/wide/<KEY>.png` + `<KEY>.cover` from `tools/remaster/title_wide.py`):
+the backdrop (`hle_backdrop.c`, `RHLEBackdrop.swift`) draws the wide title picture over the whole target at its own aspect, as the
+page's loading screen does (`web/shell/site.css` `.loader-art`: as wide as the window, top on top; its vignette, bottom fade,
+brightness and saturation in window terms), and the title's own strips are not drawn; PRESS START and the copyright line are the
+game's, as before. Wider than 16:9 the picture stays as high as at 16:9 (9/11 of it shown: the logo and the cars), its sides
+extended (mirrored, blurred and darkened outward). 4:3 shows the whole height. Measured against the page at 1920 x 1080: mean
+difference 2.7 / 255 outside the text, no offset. Without the files, or with high quality off, the title is the ROM's 4:3 picture.
+
 ## AUDIO (0x800)
 
 `audio_options_input` (0x800D7634): pending flag 0x8011062C, row 0x80110638 (0..4), song number
