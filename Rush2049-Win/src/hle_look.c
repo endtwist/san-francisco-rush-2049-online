@@ -414,6 +414,10 @@ static const char *post_main[POST_COUNT] = {
 "            }\n"
 "        }\n"
 "        c += emit;\n"
+"        if (car && u.misc.z > 0.5) {\n"   /* the rebuilt stretch: a car takes the light of the lamps and signs around it (the blurred bright lights, the bloom's) */
+"            vec3 around = min(texture(t_scatter, uv).rgb, vec3(3.0));\n"
+"            c += around * clamp(c * 2.5 + 0.04, 0.0, 0.6) * 0.9;\n"
+"        }\n"
 "        for (int i = 0; i < 12; i++) {\n"   /* the dressing's signs and shop windows light the walls, the sidewalk and the wet road near them */
 "            if (float(i) >= u.misc.y) break;\n"
 "            vec3 l = u.lightP[i].xyz - p;\n"
@@ -1302,6 +1306,7 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     u.flags[1] = dbg && strcmp(dbg, "motion") == 0;
     u.misc[0] = (float)L->frameNumber;
     u.misc[1] = (float)road.nlights;
+    u.misc[2] = rebuild ? 1.0f : 0.0f;
     memcpy(u.lightP, road.light, sizeof u.lightP); memcpy(u.lightC, road.lightColour, sizeof u.lightC);
     if (road.count) {
         memcpy(u.relToTrack, road.relToTrack, sizeof u.relToTrack);

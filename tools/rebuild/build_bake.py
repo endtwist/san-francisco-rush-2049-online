@@ -20,7 +20,7 @@ import numpy as np
 from mathutils import Vector
 
 LIGHTMAP_RANGE = 16.0
-STATIC = ('ground', 'road_marks', 'buildings', 'street', 'furniture')
+STATIC = ('ground', 'road_marks', 'buildings', 'street', 'furniture', 'overhead')
 CHUNK_FT = 220.0
 
 
@@ -265,8 +265,9 @@ def export(sc, out, L, S):
         keep += split_chunks(bpy.data.objects['static'], L, S)
     if 'lit' in bpy.data.objects:
         keep += split_chunks(bpy.data.objects['lit'], L, S)
-    if 'furniture_lit' in bpy.data.objects:
-        keep += split_chunks(bpy.data.objects['furniture_lit'], L, S)
+    for lit in ('furniture_lit', 'overhead_lit'):
+        if lit in bpy.data.objects:
+            keep += split_chunks(bpy.data.objects[lit], L, S)
     if 'skyline' in bpy.data.objects:
         keep.append(bpy.data.objects['skyline'])
     props = [o for o in bpy.data.objects if o.type == 'MESH' and not o.hide_render and o.name.split('_')[0] in ('ac', 'fire', 'bin', 'hydrant', 'trees')]

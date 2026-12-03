@@ -590,8 +590,15 @@ def storefront(G, E, F, x0, x1, zf, wall_m, lit=True, awning=None, business=None
     G.box(F.p((x0 + x1) / 2, -0.02, zf + 0.22), F.x, F.y, (x1 - x0, 0.1, 0.45), 'facade_tiles', faces=('front', 'top', 'left', 'right'))
     for (a, b) in (((x0, gz0), (x1, gz0)), ((x1, gz0), (x1, gz1)), ((x1, gz1), (x0, gz1)), ((x0, gz1), (x0, gz0))):
         G.quad([F.p(a[0], 0, a[1]), F.p(b[0], 0, b[1]), F.p(b[0], depth, b[1]), F.p(a[0], depth, a[1])], 'metal_dark')
-    if lit:
-        E.quad([F.p(x0, depth, gz0), F.p(x1, depth, gz0), F.p(x1, depth, gz1), F.p(x0, depth, gz1)], 'emit_shops', atlas_uv(R.randrange(16)))
+    if lit:   # the shop's room: 2.4 m deep, its walls and floor lit by a warm ceiling, the shelves on the back wall
+        dd = 2.4
+        E.quad([F.p(x0, dd, gz0), F.p(x1, dd, gz0), F.p(x1, dd, gz1), F.p(x0, dd, gz1)], 'emit_shops', atlas_uv(R.randrange(16)))
+        G.quad([F.p(x0, depth, gz0 - 0.4), F.p(x1, depth, gz0 - 0.4), F.p(x1, dd, gz0 - 0.4), F.p(x0, dd, gz0 - 0.4)], 'facade_tiles')
+        G.quad([F.p(x0, depth, gz0 - 0.4), F.p(x0, dd, gz0 - 0.4), F.p(x0, dd, gz1), F.p(x0, depth, gz1)], 'plaster_grey')
+        G.quad([F.p(x1, dd, gz0 - 0.4), F.p(x1, depth, gz0 - 0.4), F.p(x1, depth, gz1), F.p(x1, dd, gz1)], 'plaster_grey')
+        E.quad([F.p(x1, depth, gz1), F.p(x0, depth, gz1), F.p(x0, dd, gz1), F.p(x1, dd, gz1)], 'emit_lamp', [(0, 0), (1, 0), (1, 1), (0, 1)])
+        if R.random() < 0.6:   # a counter or a display table inside
+            G.box(F.p((x0 + x1) / 2 + R.uniform(-0.5, 0.5), dd - 1.0, gz0 + 0.1), F.x, F.y, (min(2.4, x1 - x0 - 0.6), 0.7, 1.0), 'metal_dark')
     else:
         G.quad([F.p(x0, depth, gz0), F.p(x1, depth, gz0), F.p(x1, depth, gz1), F.p(x0, depth, gz1)], 'shutter')
     n = max(2, int((x1 - x0) / 1.6))
@@ -602,7 +609,7 @@ def storefront(G, E, F, x0, x1, zf, wall_m, lit=True, awning=None, business=None
     if lit:
         col = business['glow'] if business else (1.0, 0.8, 0.6)
         warm = [0.5 + 0.5 * col[0], 0.45 + 0.35 * col[1], 0.35 + 0.3 * col[2]]
-        SPILL.append((F.p((x0 + x1) / 2, depth - 0.1, gz0 + 1.6), -F.y, warm, 35.0 * (x1 - x0)))
+        SPILL.append((F.p((x0 + x1) / 2, 1.4, gz1 - 0.3), (-F.y + Vector((0, 0, -0.6))).normalized(), warm, 60.0 * (x1 - x0)))
     if awning:
         za = gz1 + 0.15
         out = 1.4
@@ -862,6 +869,27 @@ def building(G, E, F, lot, feature=None):
     if t in ('brick', 'plaster', 'tiled', 'tower') and R.random() < 0.8 and nf >= 2:
         b = next_business('blade')
         blade_sign(G, E, F, R.choice([0.6, W - 0.6]), zf + gfh + 2.9, b)
+    # signs higher up: a wall box sign on the upper floors of most fronts, rooftop letters on some
+    if nf >= 2 and W > 5 and R.random() < 0.75:
+        b = next_business('box')
+        zz = zf + gfh + fh * R.randint(1, max(1, min(nf - 1, 4))) - 0.4
+        w = min(W - 1.2, 4.2)
+        h = w * b['size'][1] / b['size'][0]
+        cx = R.uniform(w / 2 + 0.6, W - w / 2 - 0.6) if W - w > 1.2 else W / 2
+        G.box(F.p(cx, -0.12, zz), F.x, F.y, (w + 0.1, 0.24, h + 0.1), 'metal_dark', faces=('left', 'right', 'top', 'bottom'))
+        E.quad([F.p(cx - w / 2, -0.241, zz - h / 2), F.p(cx + w / 2, -0.241, zz - h / 2), F.p(cx + w / 2, -0.241, zz + h / 2), F.p(cx - w / 2, -0.241, zz + h / 2)],
+               emit_mat('emit_' + b['name'], b['name'], 10.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
+        SIGNS.append((b['text'], tuple(F.p(cx, -0.25, zz))))
+    if t != 'tower' and W > 8 and R.random() < 0.3:
+        b = next_business('box')
+        w = min(W - 1.0, 8.0)
+        h = w * b['size'][1] / b['size'][0] * 1.3
+        for dx in (-w * 0.35, w * 0.35):
+            G.box(F.p(W / 2 + dx, 0.6, top + h / 2 + 0.3), F.x, F.y, (0.1, 0.1, h + 0.6), 'metal_grey')
+        G.box(F.p(W / 2, 0.5, top + 0.6 + h / 2), F.x, F.y, (w + 0.1, 0.12, h + 0.1), 'metal_dark', faces=('back', 'left', 'right', 'top', 'bottom'))
+        E.quad([F.p(W / 2 - w / 2, 0.439, top + 0.6), F.p(W / 2 + w / 2, 0.439, top + 0.6), F.p(W / 2 + w / 2, 0.439, top + 0.6 + h), F.p(W / 2 - w / 2, 0.439, top + 0.6 + h)],
+               emit_mat('emit_' + b['name'], b['name'], 10.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
+        SIGNS.append((b['text'] + ' (rooftop)', tuple(F.p(W / 2, 0.4, top + h))))
     # rooftop: a stair house, AC boxes, a water tank on some
     if t != 'tower' and R.random() < 0.6:
         G.box(F.p(W * R.uniform(0.3, 0.7), D * 0.6, top + 1.3), F.x, F.y, (min(3.5, W * 0.4), 3.0, 2.6), 'corrugated')
@@ -928,6 +956,83 @@ def build_buildings(col, bvh):
 
 # ---------------------------------------------------------------- street: lamps, trees, props
 LAMPS = []
+
+
+def build_overhead(col):
+    """structure over the street: cables between the facades every ~40 m with string lights and now and then a hanging sign, and two
+    sign gantries (a steel truss spanning the road with a lit sign) where the hill straight opens up"""
+    G, E = Geo('overhead'), Geo('overhead_lit')
+    r = random.Random(21)
+    st = L['stations']
+    S1 = st[-1]['s']
+    hw = None
+    sv = 120.0
+    while sv < S1 - 40:
+        x = C.station_at(L, sv)
+        c = Vector(S.b(x['centre']))
+        a, b = Vector(S.b(x['left'])), Vector(S.b(x['right']))
+        across = (a - c).normalized()
+        across.z = 0
+        z = c.z + r.uniform(7.5, 10.0)
+        pa, pb = c + across * ((a - c).length + 4.2), c - across * ((b - c).length + 4.2)
+        pa.z = pb.z = z
+        n = 18
+        prev = None
+        for k in range(n + 1):
+            t = k / n
+            p = pa.lerp(pb, t) - Vector((0, 0, 1.1 * 4 * t * (1 - t)))   # the cable's sag
+            if prev is not None:
+                G.box((p + prev) / 2, (p - prev).normalized(), Vector((0, 0, 1)).cross((p - prev).normalized()), ((p - prev).length, 0.03, 0.03), 'metal_dark')
+            if 0 < k < n and k % 2 == 0:
+                E.box(p - Vector((0, 0, 0.12)), (1, 0, 0), (0, 1, 0), (0.1, 0.1, 0.12), emit_mat('emit_bulb', 'lamp_lens', 14.0).name)
+            prev = p
+        if r.random() < 0.5:   # a hanging sign under the cable's middle
+            bz = next_business('box')
+            mid = pa.lerp(pb, 0.5) - Vector((0, 0, 1.1 + 1.0))
+            fwd = Vector((x['heading'][0], 0, x['heading'][1]))
+            fwd = Vector((S.b([x['centre'][0] + x['heading'][0], x['centre'][1], x['centre'][2] + x['heading'][1]]))) - c
+            fwd.z = 0
+            fwd.normalize()
+            rgt = fwd.cross(Vector((0, 0, 1)))
+            w, h = 3.2, 3.2 * bz['size'][1] / bz['size'][0]
+            G.box(mid, rgt, fwd, (w + 0.1, 0.16, h + 0.1), 'metal_dark', faces=('left', 'right', 'top', 'bottom'))
+            m = emit_mat('emit_' + bz['name'], bz['name'], 10.0).name
+            for sg in (-1, 1):
+                f = -fwd * sg
+                rr = (-f).cross(Vector((0, 0, 1)))
+                q = mid + f * 0.081
+                E.quad([q - rr * w / 2 - Vector((0, 0, h / 2)), q + rr * w / 2 - Vector((0, 0, h / 2)), q + rr * w / 2 + Vector((0, 0, h / 2)),
+                        q - rr * w / 2 + Vector((0, 0, h / 2))], m, [(0, 0), (1, 0), (1, 1), (0, 1)])
+            SIGNS.append((bz['text'] + ' (hanging)', tuple(mid)))
+        sv += r.uniform(110, 150)
+    for sv in (S1 * 0.55, S1 * 0.85):   # gantries
+        x = C.station_at(L, sv)
+        c = Vector(S.b(x['centre']))
+        a, b = Vector(S.b(x['left'])), Vector(S.b(x['right']))
+        across = (a - c)
+        across.z = 0
+        across.normalize()
+        fwd = across.cross(Vector((0, 0, -1)))
+        la, lb = (a - c).length + 1.2, (b - c).length + 1.2
+        for p in (c + across * la, c - across * lb):
+            G.box(Vector((p.x, p.y, c.z + 3.6)), across, fwd, (0.35, 0.35, 7.4), 'metal_grey')
+        span = la + lb
+        mid = c + across * (la - lb) / 2 + Vector((0, 0, 7.2))
+        for dz in (0, 1.1):
+            G.box(mid + Vector((0, 0, dz)), across, fwd, (span, 0.18, 0.18), 'metal_grey')
+        bz = next_business('box')
+        w, h = min(12.0, span * 0.5), min(12.0, span * 0.5) * bz['size'][1] / bz['size'][0]
+        sc = mid + Vector((0, 0, 0.55 + h / 2 + 0.2))
+        G.box(sc, across, fwd, (w + 0.2, 0.3, h + 0.2), 'metal_dark', faces=('left', 'right', 'top', 'bottom'))
+        m = emit_mat('emit_' + bz['name'], bz['name'], 10.0).name
+        for sg in (-1, 1):
+            f = fwd * sg
+            rr = (-f).cross(Vector((0, 0, 1)))
+            q = sc + f * 0.151
+            E.quad([q - rr * w / 2 - Vector((0, 0, h / 2)), q + rr * w / 2 - Vector((0, 0, h / 2)), q + rr * w / 2 + Vector((0, 0, h / 2)),
+                    q - rr * w / 2 + Vector((0, 0, h / 2))], m, [(0, 0), (1, 0), (1, 1), (0, 1)])
+        SIGNS.append((bz['text'] + ' (gantry)', tuple(sc)))
+    return [G.build(col), E.build(col)]
 
 
 def lamp_post(G, base, hz, toward):
@@ -1456,6 +1561,7 @@ def scene():
     build_street(col, bvh)
     build_props(col, bvh)
     build_furniture(col, bvh)
+    build_overhead(col)
     build_skyline(col, bvh)
     lights = bpy.data.collections.new('lights')
     sc.collection.children.link(lights)
