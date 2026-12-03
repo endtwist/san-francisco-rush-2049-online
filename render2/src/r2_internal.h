@@ -268,6 +268,10 @@ void r2_draw_model(R2Renderer *r, WGPURenderPassEncoder pass, const R2GpuModel *
 void r2_cars_init(R2Renderer *r);
 void r2_cars_frame(R2Renderer *r);
 
+/* r2_track.c */
+void r2_track_init(R2Renderer *r);
+void r2_track_draw(R2Renderer *r, WGPURenderPassEncoder pass, const float *cullViewProj, int pipelineSet);
+
 /* r2_assets.c */
 void r2_assets_load_scene(R2Renderer *r, const char *folder);
 void r2_assets_load_car(R2Renderer *r, int index, const char *path);
@@ -275,10 +279,6 @@ void r2_build_lights(R2Renderer *r);
 
 /* r2_passes.c */
 /* the frame uniforms (common.wgsl Frame) for a view: the main camera (capture 0) or a probe face (capture 1) */
-/* r2_track.c */
-void r2_track_init(R2Renderer *r);
-void r2_track_draw(R2Renderer *r, WGPURenderPassEncoder pass, const float *cullViewProj, int pipelineSet);
-
 void r2_write_frame_uniforms(R2Renderer *r, const float view[16], const float proj[16], const float unjittered[16], int capture, int width, int height);
 void r2_passes_init(R2Renderer *r);
 void r2_passes_bind(R2Renderer *r);           /* after (re)allocation */
