@@ -175,6 +175,18 @@ def accent_parts(contours, metrics):
         b = ink_box([c])
         inside = b[3] > metrics.top + metrics.height * 0.3 and b[1] < metrics.base - metrics.height * 0.3
         (letter if inside else marks).append(c)
+    if letter and not marks:
+        # a mark joined to the letter (a cedilla touching the C): the ink beyond the cap height or the baseline
+        pts = np.concatenate([outline.flatten(c, 0.02) for c in letter])
+        out = (pts[:, 1] < metrics.top - 0.3) | (pts[:, 1] > metrics.base + 0.3)
+        if not out.any():
+            return None
+        lb, q = ink_box(letter), pts[out]
+        below = q[:, 1].mean() > metrics.base
+        mb = (q[:, 0].min(), metrics.base if below else q[:, 1].min(), q[:, 0].max(),
+              q[:, 1].max() if below else metrics.top)
+        lb = (lb[0], max(lb[1], metrics.top), lb[2], min(lb[3], metrics.base))
+        return [type_design.Glyph(lb[0], lb[2], lb[1], lb[3]), type_design.Glyph(mb[0], mb[2], mb[1], mb[3])]
     if not letter or not marks:
         return None
     lb, mb = ink_box(letter), ink_box(marks)
