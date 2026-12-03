@@ -1,0 +1,469 @@
+/* Rush2049-Win/src/hle_rebuild.c — a rebuilt stretch of track environment for the high-quality look (GL / WebGL 2; view only: drawn
+ * by the renderer into the look's scene targets, never seen by the game, its collision or its state).
+ *
+ * Where a track has one (<resources>/rebuild/track<N>_stretch.json, N = venue + 1; tools/rebuild/), the look draws the rebuilt stretch
+ * INSTEAD OF the N64 scenery inside it: one resolution, one material language and one lighting solution (tiling PBR albedo at one
+ * texel density, light baked into a lightmap with Cycles), where the dressing (hle_dress.c) only added to the N64 walls.
+ *   the corridor   the stretch's centre line (stations: x, y, z, arc length) and a half width: inside it, between s0 and s1, every
+ *                  N64 world triangle of the 3D view is hidden (its three vertices collapsed in a copy of the frame's vertices that only
+ *                  the look's scene pass draws), except the race furniture the rebuild keeps (keep_keys) and ground the rebuild did not
+ *                  rebuild (an up-facing triangle near the road's height whose texture is not one of rebuilt_ground_keys); the N64
+ *                  trees inside it (hle_forest.c kinds) are hidden as whole draws. Outside the corridor the N64 scenery stays.
+ *   the meshes     <resources>/rebuild/track<N>_rebuild.glb (hle_glb.c): metres, y up, (x, y, z) = ((ox - gx), gy - oy, gz - oz) * 0.3048
+ *                  around the stretch's origin (tools/rebuild/common.py); TEXCOORD_1 the lightmap uv, COLOR_0 a prop's baked light;
+ *                  material names give the class: road_* the wet road (the look's reflections), emit_* emissive (extras.rhle_emit its
+ *                  strength), cut_* alpha cut out, others plain
+ *   the lightmap   <resources>/rebuild/track<N>_lightmap.png, RGBM: rgb * a * 8 is the light
+ * The rebuilt road keeps the N64 road's triangles exactly (the cars sit on it as on the original), and it is drawn before the game's
+ * scene, so the game's own decals (the cars' shadows, tyre marks) and the cars land on it depth-tested.
+ * RUSH_REBUILD=0 turns it off; RUSH_REBUILD_EXPOSURE scales its light (default 1). High quality only; Original is untouched. */
+#include "hle_internal.h"
+#include "hle_glb.h"
+#include "util.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef GL_SRGB8_ALPHA8
+#define GL_SRGB8_ALPHA8 0x8C43
+#endif
+#ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
+#define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
+#endif
+
+enum { MAX_STATIONS = 512, MAX_KEYS = 64, CELL_FT = 4, VERT_FLOATS = 13 };
+static const float FT = 0.3048f;
+/* the lightmap: RGBM, rgb * a * 8 (tools/rebuild/build_bake.py LIGHTMAP_RANGE) */
+
+typedef struct {
+    GLuint vao, vbo, ibo;
+    int count;
+    int tex;            /* index in the textures, -1 none */
+    int kind;           /* 0 plain, 1 road, 2 emissive, 3 cut out */
+    int lit;            /* 1 lightmap, 2 vertex light, 0 ambient */
+    float factor[4], emit;
+    float lo[3], hi[3]; /* bounds, glb space */
+} Prim;
+
+struct HleRebuild {
+    char *resources;
+    int venue;                          /* loaded for (-1 none) */
+    int active;                         /* the venue has a stretch and its meshes loaded */
+    float origin[3], s0, s1, halfWidth;
+    float st[MAX_STATIONS][4]; int nst;
+    uint64_t ground[MAX_KEYS]; int nground;
+    uint64_t keep[MAX_KEYS]; int nkeep;
+    unsigned char *mask; int mw, mh; float mx0, mz0;   /* the corridor, CELL_FT cells over x, z */
+    float *cellY;                                       /* the road's height at each cell (the nearest station's) */
+    Prim *prims; int nprims;
+    GLuint *tex; int ntex;
+    GLuint lightmap;
+    GLuint prog; GLint locMvp, locPrev, locJitter, locNormalM, locKind, locLit, locFactor, locEmit, locExposure, locAlb, locLm, locHasTex;
+    float prevMvp[16]; int hasPrev;
+    uint8_t *verts; size_t vertsCap;    /* the frame's vertices with the stretch's triangles collapsed */
+    float exposure;
+};
+
+static const char *rb_vs =
+"layout(location = 0) in vec3 a_pos;\n"
+"layout(location = 1) in vec3 a_normal;\n"
+"layout(location = 2) in vec2 a_uv;\n"
+"layout(location = 3) in vec2 a_uv1;\n"
+"layout(location = 4) in vec3 a_light;\n"
+"uniform mat4 u_mvp, u_prev;\n"          /* glb -> the look's clip (z' = (z + w) / 2), now and 1/60 s earlier */
+"uniform mat3 u_normalM;\n"              /* glb -> draw-list normals */
+"uniform vec2 u_jitter;\n"
+"out vec2 v_uv, v_uv1; out vec3 v_light, v_normal; out vec4 v_cur, v_prev; out float v_z, v_w;\n"
+"void main() {\n"
+"    vec4 p = u_mvp * vec4(a_pos, 1.0);\n"
+"    v_cur = p; v_prev = u_prev * vec4(a_pos, 1.0);\n"
+"    v_uv = a_uv; v_uv1 = a_uv1; v_light = a_light; v_normal = u_normalM * a_normal;\n"
+"    v_z = p.z; v_w = p.w;\n"
+"    p.xy += u_jitter * p.w;\n"
+"    p.z = 0.0;\n"
+"    gl_Position = p;\n"
+"}\n";
+
+static const char *rb_fs =
+"in vec2 v_uv, v_uv1; in vec3 v_light, v_normal; in vec4 v_cur, v_prev; in float v_z, v_w;\n"
+"uniform int u_kind, u_lit, u_hasTex;\n"   /* kind: 0 plain, 1 road, 2 emissive, 3 cut out; lit: 1 lightmap, 2 vertex light, 0 ambient */
+"uniform vec4 u_factor;\n"
+"uniform float u_emit, u_exposure;\n"
+"uniform sampler2D u_albedo, u_lightmap;\n"
+"layout(location = 0) out vec4 o_color;\n"
+"layout(location = 1) out vec4 o_normal;\n"
+"layout(location = 2) out vec4 o_motion;\n"
+"vec3 enc(vec3 x) { return mix(pow(max(x, 0.0), vec3(1.0 / 2.2)), x, step(1.0, x)); }\n"   /* the inverse of the look's look_linear */
+"void main() {\n"
+"    gl_FragDepth = clamp(v_z / v_w, 0.0, 1.0);\n"
+"    vec4 a = u_hasTex != 0 ? texture(u_albedo, v_uv) : vec4(1.0);\n"   /* sRGB texture: linear */
+"    if (u_kind == 3 && a.a < 0.5) discard;\n"
+"    vec3 alb = a.rgb * u_factor.rgb;\n"
+"    vec3 c; float mat = 2.0;\n"
+"    if (u_kind == 2) {\n"
+"        c = alb * u_emit * 0.35 * u_exposure;\n"
+"        float m = max(c.r, max(c.g, c.b));\n"
+"        mat = 2.1 + 0.35 * clamp(m * 0.6, 0.0, 1.0);\n"   /* the look's emissive material: the bloom and the reflections take it */
+"    } else {\n"
+"        vec3 L;\n"
+"        if (u_lit == 1) { vec4 q = texture(u_lightmap, v_uv1); L = q.rgb * q.a * 8.0; }\n"
+"        else if (u_lit == 2) L = v_light;\n"
+"        else L = vec3(0.05, 0.06, 0.09);\n"
+"        c = alb * L * u_exposure;\n"
+"        if (u_kind == 1) mat = 2.05;\n"   /* the wet road (hle_look.c look_road) */
+"    }\n"
+"    vec3 n = normalize(v_normal);\n"
+"    if (!gl_FrontFacing) n = -n;\n"
+"    vec2 motion = (v_cur.xy / v_cur.w - v_prev.xy / v_prev.w) * 0.5;\n"
+"    o_color = vec4(enc(c), 1.0);\n"
+"    o_normal = vec4(n * 0.5 + 0.5, 1.0);\n"
+"    o_motion = vec4(motion, mat, 1.0);\n"
+"}\n";
+
+static char *read_text(const char *path)
+{
+    size_t n = 0;
+    unsigned char *d = read_file(path, &n);
+    if (!d) return NULL;
+    char *s = realloc(d, n + 1);
+    if (!s) { free(d); return NULL; }
+    s[n] = 0;
+    return s;
+}
+
+static uint64_t parse_key(const char *s) { return (uint64_t)strtoull(s, NULL, 16); }
+
+static int key_in(const uint64_t *k, int n, uint64_t key) { for (int i = 0; i < n; i++) if (k[i] == key) return 1; return 0; }
+
+/* the corridor mask: a cell is inside when its centre is within halfWidth of the centre line between s0 and s1 */
+static void build_mask(HleRebuild *b)
+{
+    float x0 = 1e30f, x1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
+    for (int i = 0; i < b->nst; i++) {
+        x0 = fminf(x0, b->st[i][0]); x1 = fmaxf(x1, b->st[i][0]); z0 = fminf(z0, b->st[i][2]); z1 = fmaxf(z1, b->st[i][2]);
+    }
+    x0 -= b->halfWidth; x1 += b->halfWidth; z0 -= b->halfWidth; z1 += b->halfWidth;
+    b->mw = (int)((x1 - x0) / CELL_FT) + 1; b->mh = (int)((z1 - z0) / CELL_FT) + 1;
+    b->mx0 = x0; b->mz0 = z0;
+    b->mask = calloc((size_t)b->mw * (size_t)b->mh, 1);
+    b->cellY = calloc((size_t)b->mw * (size_t)b->mh, sizeof(float));
+    if (!b->mask || !b->cellY) return;
+    for (int j = 0; j < b->mh; j++)
+        for (int i = 0; i < b->mw; i++) {
+            float px = x0 + (i + 0.5f) * CELL_FT, pz = z0 + (j + 0.5f) * CELL_FT;
+            float best = 1e30f, bs = 0, by = 0;
+            for (int k = 0; k + 1 < b->nst; k++) {
+                const float *a = b->st[k], *c = b->st[k + 1];
+                float dx = c[0] - a[0], dz = c[2] - a[2], l2 = dx * dx + dz * dz;
+                float t = l2 > 0 ? ((px - a[0]) * dx + (pz - a[2]) * dz) / l2 : 0;
+                t = t < 0 ? 0 : t > 1 ? 1 : t;
+                float qx = a[0] + dx * t - px, qz = a[2] + dz * t - pz, d2 = qx * qx + qz * qz;
+                if (d2 < best) { best = d2; bs = a[3] + (c[3] - a[3]) * t; by = a[1] + (c[1] - a[1]) * t; }
+            }
+            size_t at = (size_t)j * (size_t)b->mw + (size_t)i;
+            b->mask[at] = best <= b->halfWidth * b->halfWidth && bs >= b->s0 && bs <= b->s1;
+            b->cellY[at] = by;
+        }
+}
+
+static int inside(const HleRebuild *b, float x, float z, float *roadY)
+{
+    int i = (int)floorf((x - b->mx0) / CELL_FT), j = (int)floorf((z - b->mz0) / CELL_FT);
+    if (i < 0 || j < 0 || i >= b->mw || j >= b->mh) return 0;
+    size_t at = (size_t)j * (size_t)b->mw + (size_t)i;
+    if (roadY) *roadY = b->cellY[at];
+    return b->mask[at];
+}
+
+static GLuint upload(const unsigned char *px, int w, int h, int srgb, int repeat, float aniso)
+{
+    GLuint t;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexImage2D(GL_TEXTURE_2D, 0, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+    if (aniso > 1) glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return t;
+}
+
+static void unload(HleRebuild *b)
+{
+    for (int i = 0; i < b->nprims; i++) {
+        glDeleteVertexArrays(1, &b->prims[i].vao);
+        glDeleteBuffers(1, &b->prims[i].vbo); glDeleteBuffers(1, &b->prims[i].ibo);
+    }
+    free(b->prims); b->prims = NULL; b->nprims = 0;
+    if (b->ntex) glDeleteTextures(b->ntex, b->tex);
+    free(b->tex); b->tex = NULL; b->ntex = 0;
+    if (b->lightmap) glDeleteTextures(1, &b->lightmap);
+    b->lightmap = 0;
+    free(b->mask); b->mask = NULL; free(b->cellY); b->cellY = NULL;
+    b->nst = b->nground = b->nkeep = 0;
+    b->active = 0; b->hasPrev = 0;
+}
+
+static void load(HleRebuild *b, int venue, float aniso)
+{
+    unload(b);
+    b->venue = venue;
+    if (!b->resources) return;
+    char path[1200];
+    snprintf(path, sizeof path, "%s/rebuild/track%d_stretch.json", b->resources, venue + 1);
+    char *text = read_text(path);
+    if (!text) return;
+    Js *j = json_parse(text);
+    free(text);
+    if (!j) { fprintf(stderr, "[rebuild] %s: not JSON\n", path); return; }
+    const Js *o = json_get(j, "origin"), *c = json_get(j, "centre"), *g = json_get(j, "rebuilt_ground_keys"), *k = json_get(j, "keep_keys");
+    for (int i = 0; o && o->type == JS_ARR && i < 3 && i < o->n; i++) b->origin[i] = (float)json_num(&o->kids[i], 0);
+    b->s0 = (float)json_num(json_get(j, "s0"), 0); b->s1 = (float)json_num(json_get(j, "s1"), 0);
+    b->halfWidth = (float)json_num(json_get(j, "half_width"), 200);
+    for (int i = 0; c && c->type == JS_ARR && i < c->n && b->nst < MAX_STATIONS; i++) {
+        const Js *e = &c->kids[i];
+        if (e->type != JS_ARR || e->n < 4) continue;
+        for (int q = 0; q < 4; q++) b->st[b->nst][q] = (float)json_num(&e->kids[q], 0);
+        b->nst++;
+    }
+    for (int i = 0; g && g->type == JS_ARR && i < g->n && b->nground < MAX_KEYS; i++)
+        if (g->kids[i].type == JS_STR) b->ground[b->nground++] = parse_key(g->kids[i].str);
+    for (int i = 0; k && k->type == JS_ARR && i < k->n && b->nkeep < MAX_KEYS; i++)
+        if (k->kids[i].type == JS_STR) b->keep[b->nkeep++] = parse_key(k->kids[i].str);
+    json_free(j);
+    if (b->nst < 2) return;
+    /* the meshes */
+    snprintf(path, sizeof path, "%s/rebuild/track%d_rebuild.glb", b->resources, venue + 1);
+    HleGlbModel m;
+    const char *err = NULL;
+    if (hle_glb_read(path, &m, &err) != 0) { fprintf(stderr, "[rebuild] %s: %s\n", path, err ? err : "unreadable"); return; }
+    b->tex = calloc((size_t)(m.ntextures ? m.ntextures : 1), sizeof(GLuint));
+    for (int t = 0; b->tex && t < m.ntextures; t++) {
+        int w = 0, h = 0;
+        unsigned char *px = hle_glb_texture_pixels(&m, t, NULL, &w, &h);
+        if (px) { b->tex[t] = upload(px, w, h, 1, 1, aniso); free(px); }
+    }
+    b->ntex = m.ntextures;
+    b->prims = calloc((size_t)(m.nprimitives ? m.nprimitives : 1), sizeof(Prim));
+    long tris = 0;
+    for (int i = 0; b->prims && i < m.nprimitives; i++) {
+        const HleGlbPrimitive *p = &m.primitives[i];
+        if (!p->vertexCount) continue;
+        Prim *q = &b->prims[b->nprims];
+        float *buf = malloc(sizeof(float) * VERT_FLOATS * (size_t)p->vertexCount);
+        if (!buf) continue;
+        q->lo[0] = q->lo[1] = q->lo[2] = 1e30f; q->hi[0] = q->hi[1] = q->hi[2] = -1e30f;
+        for (int v = 0; v < p->vertexCount; v++) {
+            const HleGlbVertex *s = &p->vertices[v];
+            float *d = buf + (size_t)v * VERT_FLOATS;
+            d[0] = s->px; d[1] = s->py; d[2] = s->pz; d[3] = s->nx; d[4] = s->ny; d[5] = s->nz; d[6] = s->u; d[7] = s->v;
+            d[8] = p->uv1 ? p->uv1[2 * v] : 0; d[9] = p->uv1 ? p->uv1[2 * v + 1] : 0;
+            d[10] = s->r; d[11] = s->g; d[12] = s->b;
+            for (int a = 0; a < 3; a++) { q->lo[a] = fminf(q->lo[a], d[a]); q->hi[a] = fmaxf(q->hi[a], d[a]); }
+        }
+        glGenVertexArrays(1, &q->vao); glGenBuffers(1, &q->vbo); glGenBuffers(1, &q->ibo);
+        glBindVertexArray(q->vao);
+        glBindBuffer(GL_ARRAY_BUFFER, q->vbo);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(sizeof(float) * VERT_FLOATS * (size_t)p->vertexCount), buf, GL_STATIC_DRAW);
+        free(buf);
+        const int stride = sizeof(float) * VERT_FLOATS;
+        const int sizes[5] = { 3, 3, 2, 2, 3 }, offs[5] = { 0, 3, 6, 8, 10 };
+        for (int a = 0; a < 5; a++) {
+            glEnableVertexAttribArray((GLuint)a);
+            glVertexAttribPointer((GLuint)a, sizes[a], GL_FLOAT, GL_FALSE, stride, (const void *)(size_t)(offs[a] * 4));
+        }
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, q->ibo);
+        if (p->indices) {
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(sizeof(uint32_t) * (size_t)p->indexCount), p->indices, GL_STATIC_DRAW);
+            q->count = p->indexCount;
+        } else {
+            uint32_t *seq = malloc(sizeof(uint32_t) * (size_t)p->vertexCount);
+            for (int v = 0; seq && v < p->vertexCount; v++) seq[v] = (uint32_t)v;
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(sizeof(uint32_t) * (size_t)p->vertexCount), seq, GL_STATIC_DRAW);
+            free(seq);
+            q->count = p->vertexCount;
+        }
+        glBindVertexArray(0);
+        q->tex = p->texture;
+        memcpy(q->factor, p->factor, sizeof q->factor);
+        q->emit = p->emit;
+        const char *name = p->material ? p->material : "";
+        q->kind = p->emit > 0 || !strncmp(name, "emit_", 5) ? 2 : !strncmp(name, "road_", 5) ? 1 : (p->cut || !strncmp(name, "cut_", 4)) ? 3 : 0;
+        if (q->kind == 2 && q->emit <= 0) q->emit = 4;
+        q->lit = p->uv1 ? 1 : p->hasColor ? 2 : 0;
+        tris += q->count / 3;
+        b->nprims++;
+    }
+    hle_glb_free(&m);
+    /* the lightmap */
+    snprintf(path, sizeof path, "%s/rebuild/track%d_lightmap.png", b->resources, venue + 1);
+    int w = 0, h = 0;
+    unsigned char *px = png_load(path, &w, &h);
+    if (px) { b->lightmap = upload(px, w, h, 0, 0, 0); free(px); }
+    build_mask(b);
+    b->active = b->nprims > 0 && b->mask != NULL;
+    fprintf(stderr, "[rebuild] track %d: %d primitives, %ld triangles, %d textures, lightmap %dx%d, corridor %d stations s %.0f..%.0f\n",
+            venue + 1, b->nprims, tris, b->ntex, w, h, b->nst, b->s0, b->s1);
+}
+
+HleRebuild *hle_rebuild_new(const char *resources)
+{
+    HleRebuild *b = calloc(1, sizeof *b);
+    if (!b) return NULL;
+    b->resources = resources ? strdup(resources) : NULL;
+    b->venue = -1;
+    const char *e = getenv("RUSH_REBUILD_EXPOSURE");
+    b->exposure = e ? (float)atof(e) : 1.0f;
+    b->prog = gl_program("hle rebuild", rb_vs, rb_fs);
+    if (!b->prog) { free(b->resources); free(b); return NULL; }
+    GLuint p = b->prog;
+    b->locMvp = glGetUniformLocation(p, "u_mvp"); b->locPrev = glGetUniformLocation(p, "u_prev");
+    b->locJitter = glGetUniformLocation(p, "u_jitter"); b->locNormalM = glGetUniformLocation(p, "u_normalM");
+    b->locKind = glGetUniformLocation(p, "u_kind"); b->locLit = glGetUniformLocation(p, "u_lit");
+    b->locFactor = glGetUniformLocation(p, "u_factor"); b->locEmit = glGetUniformLocation(p, "u_emit");
+    b->locExposure = glGetUniformLocation(p, "u_exposure"); b->locAlb = glGetUniformLocation(p, "u_albedo");
+    b->locLm = glGetUniformLocation(p, "u_lightmap"); b->locHasTex = glGetUniformLocation(p, "u_hasTex");
+    return b;
+}
+
+void hle_rebuild_free(HleRebuild *b)
+{
+    if (!b) return;
+    unload(b);
+    if (b->prog) glDeleteProgram(b->prog);
+    free(b->verts);
+    free(b->resources);
+    free(b);
+}
+
+int hle_rebuild_active(HleRebuild *b, int venue, float aniso)
+{
+    if (!b) return 0;
+    if (venue != b->venue) load(b, venue, aniso);
+    return b->active;
+}
+
+const uint8_t *hle_rebuild_hide(HleRebuild *b, const HleFrame *f, const uint8_t *verts, const unsigned char *scene, const unsigned char *carCall,
+                                unsigned char *hidden, const HleFrameSpace *space)
+{
+    if (!b || !b->active || !f || !space || !verts) return NULL;
+    size_t bytes = (size_t)f->nverts * HLE_VERTEX_STRIDE;
+    if (bytes > b->vertsCap) {
+        uint8_t *g = realloc(b->verts, bytes);
+        if (!g) return NULL;
+        b->verts = g; b->vertsCap = bytes;
+    }
+    memcpy(b->verts, verts, bytes);
+    const float inv = 1.0f / HLE_FRAME_SPACE_SCALE;
+    int any = 0;
+    for (int i = 0; i < f->ndraws; i++) {
+        const HleDraw *d = &f->draws[i];
+        if (!scene[i] || d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
+        if (d->call >= 0 && d->call < f->ncalls && carCall[d->call]) continue;
+        uint64_t key = d->ntiles > 0 && d->tex[0] >= 0 && d->tex[0] < f->ntex ? f->tex[d->tex[0]].key : 0;
+        if (key_in(b->keep, b->nkeep, key)) continue;
+        int tree = hle_forest_kind(f, d, NULL) != HLE_FOREST_NONE;
+        int rebuiltGround = key_in(b->ground, b->nground, key);
+        for (uint32_t v = d->first; v + 2 < d->first + d->n; v += 3) {
+            float p[3][3];
+            for (int k = 0; k < 3; k++) {
+                const uint8_t *q = b->verts + (size_t)(v + k) * HLE_VERTEX_STRIDE;
+                memcpy(p[k], q + 6 * 4, 12);
+            }
+            float cx = (p[0][0] + p[1][0] + p[2][0]) / 3, cy = (p[0][1] + p[1][1] + p[2][1]) / 3, cz = (p[0][2] + p[1][2] + p[2][2]) / 3;
+            float gx = space->eye[0] + cx * inv * space->xSign, gy = space->eye[1] + cy * inv, gz = space->eye[2] + cz * inv;
+            float roadY = 0;
+            if (!inside(b, gx, gz, &roadY)) continue;
+            if (tree) { hidden[i] = 1; any = 1; break; }
+            if (!rebuiltGround) {   /* ground the rebuild did not rebuild (a cross street's kerb, a driveway) stays */
+                float e1[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] }, e2[3] = { p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2] };
+                float n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+                float nl = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if (nl > 0 && fabsf(n[1]) / nl > 0.7f && gy < roadY + 8.0f) continue;
+            }
+            for (int k = 1; k < 3; k++) memcpy(b->verts + (size_t)(v + k) * HLE_VERTEX_STRIDE, b->verts + (size_t)v * HLE_VERTEX_STRIDE, HLE_VERTEX_STRIDE);
+            any = 1;
+        }
+    }
+    return any ? b->verts : NULL;
+}
+
+static void m4mul(const float a[16], const float c[16], float out[16])
+{
+    float t[16];
+    for (int col = 0; col < 4; col++) for (int r = 0; r < 4; r++) {
+        float s = 0;
+        for (int k = 0; k < 4; k++) s += a[k * 4 + r] * c[col * 4 + k];
+        t[col * 4 + r] = s;
+    }
+    memcpy(out, t, sizeof t);
+}
+
+/* a primitive's bounds against the view: all eight corners outside one clip plane culls it */
+static int culled(const float mvp[16], const float lo[3], const float hi[3])
+{
+    int out[6] = { 0, 0, 0, 0, 0, 0 };
+    for (int k = 0; k < 8; k++) {
+        float x = k & 1 ? hi[0] : lo[0], y = k & 2 ? hi[1] : lo[1], z = k & 4 ? hi[2] : lo[2];
+        float c[4];
+        for (int r = 0; r < 4; r++) c[r] = mvp[r] * x + mvp[4 + r] * y + mvp[8 + r] * z + mvp[12 + r];
+        out[0] += c[0] < -c[3]; out[1] += c[0] > c[3]; out[2] += c[1] < -c[3]; out[3] += c[1] > c[3]; out[4] += c[3] <= 0; out[5] += c[2] > c[3];
+    }
+    for (int k = 0; k < 6; k++) if (out[k] == 8) return 1;
+    return 0;
+}
+
+int hle_rebuild_draw(HleRebuild *b, const HleFrameSpace *space, const float vp[16], const float jitter[2])
+{
+    if (!b || !b->active || !space) { if (b) b->hasPrev = 0; return 0; }
+    const float S = HLE_FRAME_SPACE_SCALE, xs = space->xSign;
+    /* glb (metres, y up) -> game (feet): x = ox - X / FT, y = oy + Y / FT, z = oz + Z / FT; then the frame space:
+     * ((game - eye) * (xSign, 1, 1)) * 16 */
+    float m[16];
+    memset(m, 0, sizeof m);
+    m[0] = -xs * S / FT; m[5] = S / FT; m[10] = S / FT; m[15] = 1;
+    m[12] = (b->origin[0] - space->eye[0]) * xs * S; m[13] = (b->origin[1] - space->eye[1]) * S; m[14] = (b->origin[2] - space->eye[2]) * S;
+    float mvp[16];
+    m4mul(vp, m, mvp);
+    if (!b->hasPrev) memcpy(b->prevMvp, mvp, sizeof mvp);
+    float nm[9] = { -xs, 0, 0, 0, 1, 0, 0, 0, 1 };
+    glUseProgram(b->prog);
+    glUniformMatrix4fv(b->locMvp, 1, GL_FALSE, mvp);
+    glUniformMatrix4fv(b->locPrev, 1, GL_FALSE, b->prevMvp);
+    glUniformMatrix3fv(b->locNormalM, 1, GL_FALSE, nm);
+    glUniform2f(b->locJitter, jitter[0], jitter[1]);
+    glUniform1f(b->locExposure, b->exposure);
+    glUniform1i(b->locAlb, 0); glUniform1i(b->locLm, 1);
+    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST);
+    glBindSampler(0, 0); glBindSampler(1, 0);   /* the renderer's sampler objects would override the textures' own filtering */
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, b->lightmap);
+    glActiveTexture(GL_TEXTURE0);
+    int drawn = 0;
+    for (int i = 0; i < b->nprims; i++) {
+        const Prim *p = &b->prims[i];
+        if (culled(mvp, p->lo, p->hi)) continue;
+        int has = p->tex >= 0 && p->tex < b->ntex && b->tex[p->tex];
+        glBindTexture(GL_TEXTURE_2D, has ? b->tex[p->tex] : 0);
+        glUniform1i(b->locHasTex, has);
+        glUniform1i(b->locKind, p->kind);
+        glUniform1i(b->locLit, p->lit == 1 && !b->lightmap ? 0 : p->lit);
+        glUniform4fv(b->locFactor, 1, p->factor);
+        glUniform1f(b->locEmit, p->emit);
+        glBindVertexArray(p->vao);
+        glDrawElements(GL_TRIANGLES, p->count, GL_UNSIGNED_INT, 0);
+        drawn++;
+    }
+    glBindVertexArray(0);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, 0);
+    glUseProgram(0);
+    memcpy(b->prevMvp, mvp, sizeof mvp);
+    b->hasPrev = 1;
+    return drawn;
+}

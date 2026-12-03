@@ -6,7 +6,8 @@
  * TEXCOORD_0, COLOR_0; float or normalized-integer accessors; u8 / u16 / u32 indices), each primitive's material (baseColorFactor,
  * baseColorTexture with its sampler, extras.rhle_draw, extras.rhle_n64_tile, extras.rhle_paint) and the asset's
  * extras.rhle_high_quality_only. Images are embedded (bufferView) or sibling PNG files (uri, relative to the GLB's folder).
- * Positions and normals are baked through the node transforms. Presentation only. */
+ * Positions and normals are baked through the node transforms. Also TEXCOORD_1 and extras.rhle_emit / rhle_cut (the rebuilt
+ * stretch, hle_rebuild.c). Presentation only. */
 #ifndef RUSH_HLE_GLB_H
 #define RUSH_HLE_GLB_H
 
@@ -38,6 +39,9 @@ typedef struct {
     int n64Tile;            /* extras.rhle_n64_tile: game-textured, drawn as the call's draw on that tile; -1 = own texture */
     int glass;              /* the material's name marks glass (WIND, WINS, BKWS, GLASS; RHLEEnvironmentScene.isGlass) */
     char *material;         /* the material's name (malloc'd), NULL none */
+    float *uv1;             /* TEXCOORD_1 (2 floats a vertex, malloc'd), NULL none: the rebuilt stretch's lightmap uv (hle_rebuild.c) */
+    float emit;             /* the material's extras.rhle_emit: an emissive surface's strength (hle_rebuild.c), 0 none */
+    int cut;                /* the material's extras.rhle_cut: alpha cut out */
 } HleGlbPrimitive;
 
 typedef struct {

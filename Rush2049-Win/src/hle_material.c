@@ -99,6 +99,13 @@ float hle_material_classify(uint64_t key, const uint8_t *rgba, int w, int h)
     for (size_t k = 0; k < sizeof MATERIAL_KEYS / sizeof MATERIAL_KEYS[0]; k++)
         if (MATERIAL_KEYS[k].key && MATERIAL_KEYS[k].key == key) return encode(MATERIAL_KEYS[k].cls, MATERIAL_KEYS[k].strength);
     if (!rgba || w <= 0 || h <= 0) return HLE_MATERIAL_PLAIN;
+    static int texdump = -1;   /* RUSH_LOOK_DUMP_ALL=1 (dev, tools/rebuild/): each texture's texels once, as hex RGBA */
+    if (texdump < 0) { const char *e = getenv("RUSH_LOOK_DUMP_ALL"); texdump = e && *e == '1'; }
+    if (texdump && w * h <= 128 * 128) {
+        fprintf(stderr, "[texel] %llx %d %d ", (unsigned long long)key, w, h);
+        for (int i = 0; i < w * h * 4; i++) fprintf(stderr, "%02x", rgba[i]);
+        fprintf(stderr, "\n");
+    }
     TexStats s = tex_stats(rgba, w, h);
     const MaterialRule *hit = NULL;
     for (size_t k = 0; k < sizeof MATERIAL_RULES / sizeof MATERIAL_RULES[0] && !hit; k++)

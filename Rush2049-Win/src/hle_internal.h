@@ -535,6 +535,15 @@ void hle_frame_space_frame(const HleFrameSpace *s, const float g[3], float out[3
 /* the look's dressing (hle_dress.c) of the venue into the bound scene targets, placed by the frame space (vp: draw list -> the look's
  * clip; jitter: TAA, NDC); fills road (the road material's zone); 1 if drawn */
 int hle_dress_draw(HleDress *d, const HleFrameSpace *space, int venue, const float vp[16], const float jitter[2], HleDressRoad *road);
+/* the rebuilt stretch (hle_rebuild.c): drawn instead of the N64 scenery inside its corridor (high quality, one view) */
+typedef struct HleRebuild HleRebuild;
+HleRebuild *hle_rebuild_new(const char *resources);
+void hle_rebuild_free(HleRebuild *b);
+int hle_rebuild_active(HleRebuild *b, int venue, float aniso);   /* loads the venue's stretch; 1 when it has one */
+/* a copy of the frame's vertices with the stretch's N64 triangles collapsed (NULL: nothing hidden); its trees' draws set in hidden */
+const uint8_t *hle_rebuild_hide(HleRebuild *b, const HleFrame *f, const uint8_t *verts, const unsigned char *scene, const unsigned char *carCall,
+                                unsigned char *hidden, const HleFrameSpace *space);
+int hle_rebuild_draw(HleRebuild *b, const HleFrameSpace *space, const float vp[16], const float jitter[2]);
 /* a column's trees and ends where they were planted, and that view's space (the frame's positions move with the eye) */
 typedef struct { uint64_t key; HleWallTree *trees; int n, cap; int inView; float a[2], b[2]; HleFrameSpace space; } HleWallTreeColumn;
 enum { HLE_WALL_TREE_LIFE = 180 };

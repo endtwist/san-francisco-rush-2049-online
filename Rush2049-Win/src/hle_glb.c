@@ -199,7 +199,7 @@ static int read_primitive(HleGlbModel *m, const Reader *r, const Js *pr, const f
     if (!pa || pa->type != JS_NUM) return 0;
     int n = 0, k = 0, nn = 0, nk = 0, un = 0, uk = 0, cn = 0, ck = 0;
     float *pos = read_floats(r, (int)pa->num, &n, &k);
-    const Js *na = member(attrs, "NORMAL"), *ua = member(attrs, "TEXCOORD_0"), *ca = member(attrs, "COLOR_0");
+    const Js *na = member(attrs, "NORMAL"), *ua = member(attrs, "TEXCOORD_0"), *ca = member(attrs, "COLOR_0"), *u1a = member(attrs, "TEXCOORD_1");
     float *nrm = na ? read_floats(r, (int)na->num, &nn, &nk) : NULL;
     float *uv = ua ? read_floats(r, (int)ua->num, &un, &uk) : NULL;
     float *col = ca ? read_floats(r, (int)ca->num, &cn, &ck) : NULL;
@@ -238,6 +238,12 @@ static int read_primitive(HleGlbModel *m, const Reader *r, const Js *pr, const f
         }
     }
     free(pos); free(nrm); free(uv); free(col);
+    if (u1a && u1a->type == JS_NUM) {
+        int u1n = 0, u1k = 0;
+        float *u1 = read_floats(r, (int)u1a->num, &u1n, &u1k);
+        if (u1 && u1k == 2 && u1n >= n) p.uv1 = u1;
+        else free(u1);
+    }
     const Js *ia = member(pr, "indices");
     if (ia && ia->type == JS_NUM) {
         int in = 0, ik = 0;
@@ -264,6 +270,8 @@ static int read_primitive(HleGlbModel *m, const Reader *r, const Js *pr, const f
         const Js *v;
         if ((v = member(ex, "rhle_draw")) && v->type == JS_NUM) p.drawIndex = (int)v->num;
         if ((v = member(ex, "rhle_n64_tile")) && v->type == JS_NUM) p.n64Tile = (int)v->num;
+        if ((v = member(ex, "rhle_emit")) && v->type == JS_NUM) p.emit = (float)v->num;
+        if ((v = member(ex, "rhle_cut")) && v->type == JS_NUM) p.cut = (int)v->num;
         const Js *name = member(mat, "name");
         if (name && name->type == JS_STR) { p.glass = material_is_glass(name->str); p.material = strdup(name->str); }
         const Js *paint = member(ex, "rhle_paint");
@@ -285,7 +293,7 @@ static int read_primitive(HleGlbModel *m, const Reader *r, const Js *pr, const f
         }
     }
     HleGlbPrimitive *g = realloc(m->primitives, sizeof *g * (size_t)(m->nprimitives + 1));
-    if (!g) { free(p.vertices); free(p.indices); free(p.material); *error = "out of memory"; return -1; }
+    if (!g) { free(p.vertices); free(p.indices); free(p.material); free(p.uv1); *error = "out of memory"; return -1; }
     m->primitives = g;
     g[m->nprimitives++] = p;
     return 0;
@@ -384,7 +392,7 @@ void hle_glb_free(HleGlbModel *m)
 {
     if (!m) return;
     for (int i = 0; i < m->nprimitives; i++) {
-        free(m->primitives[i].vertices); free(m->primitives[i].indices); free(m->primitives[i].material);
+        free(m->primitives[i].vertices); free(m->primitives[i].indices); free(m->primitives[i].material); free(m->primitives[i].uv1);
     }
     free(m->primitives);
     for (int t = 0; t < m->ntextures; t++) free(m->textures[t].paintMap);

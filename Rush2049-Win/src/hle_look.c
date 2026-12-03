@@ -221,6 +221,8 @@ struct HleLook {
     int queryCount[2], queryFrame;
     int hasTimer;
     HleDress *dress;                    /* the scenery dressing (hle_dress.c); NULL: RUSH_DRESS=0 */
+    HleRebuild *rebuild;                /* the rebuilt stretch (hle_rebuild.c); NULL: RUSH_REBUILD=0 */
+    float placeScale, placeOffset;      /* the last frame's screen placement of the 3D view (when the sky has not placed it) */
 };
 
 static const char *post_common =
@@ -677,6 +679,8 @@ HleLook *hle_look_new(HleRenderer *r)
     if (L->hasTimer) { glGenQueries(MAX_STAGES, L->queries[0]); glGenQueries(MAX_STAGES, L->queries[1]); }
     e = getenv("RUSH_DRESS");
     if (!(e && strcmp(e, "0") == 0)) L->dress = hle_dress_new(r->forest.resources);
+    e = getenv("RUSH_REBUILD");
+    if (!(e && strcmp(e, "0") == 0)) L->rebuild = hle_rebuild_new(r->forest.resources);
     return L;
 }
 
@@ -701,6 +705,7 @@ void hle_look_free(HleLook *L)
     if (L->hasTimer) { glDeleteQueries(MAX_STAGES, L->queries[0]); glDeleteQueries(MAX_STAGES, L->queries[1]); }
     free(L->scene); free(L->hidden); free(L->carCall); free(L->callMotion);
     hle_dress_free(L->dress);
+    hle_rebuild_free(L->rebuild);
     free(L);
 }
 
@@ -971,11 +976,12 @@ static float blur_speed_scale(HleLook *L, const HleLookInputs *in)
 
 /* RUSH_LOOK_DUMP=N (dev, for placing scenery dressing, hle_dress.c): every N frames the camera (eye, heading) and the 3D view's
  * depth-writing world triangles in the draw list's world space (HleFrameSpace: tools/dress/ turns them into the game's world), with
- * each draw's texture key, to stderr. */
+ * each draw's texture key, to stderr. RUSH_LOOK_DUMP_ALL=1: every 3D world draw, depth-writing or not, as "[tri2] key zupd decal forest-kind"
+ * (tools/rebuild/: the markings and decals, and which draws are trees, for the rebuilt stretch's layout). */
 static void dump_frame(const HleLook *L, const HleRenderer *r, const HleFrame *f, const uint8_t *cur, const HleEnvScene *sc)
 {
-    static int every = -1;
-    if (every < 0) { const char *e = getenv("RUSH_LOOK_DUMP"); every = e ? atoi(e) : 0; }
+    static int every = -1, all = 0;
+    if (every < 0) { const char *e = getenv("RUSH_LOOK_DUMP"); every = e ? atoi(e) : 0; e = getenv("RUSH_LOOK_DUMP_ALL"); all = e && *e == '1'; }
     if (every <= 0 || !sc || L->frameNumber % every != 0) return;
     const float *fw = sc->camera.forward;
     HleFrameSpace space;
@@ -988,12 +994,15 @@ static void dump_frame(const HleLook *L, const HleRenderer *r, const HleFrame *f
         if (d->call >= 0 && d->call < f->ncalls && L->carCall[d->call]) continue;
         HleDrawState s;
         hle_draw_state(r, d, 1, &s);
-        if (!s.zupd) continue;
+        if (!s.zupd && !all) continue;
         unsigned long long key = d->ntiles > 0 && d->tex[0] >= 0 && d->tex[0] < f->ntex ? (unsigned long long)f->tex[d->tex[0]].key : 0;
+        int kind = hle_forest_kind(f, d, NULL);
         for (uint32_t v = d->first; v + 2 < d->first + d->n; v += 3) {
-            fprintf(stderr, "[tri] %llx", key);
+            if (all) fprintf(stderr, "[tri2] %llx %d %d %d", key, s.zupd, s.decal, kind);
+            else fprintf(stderr, "[tri] %llx", key);
             for (int k = 0; k < 3; k++)
                 fprintf(stderr, " %.0f %.0f %.0f", vf(cur, (int)(v + k), 6), vf(cur, (int)(v + k), 7), vf(cur, (int)(v + k), 8));
+            if (all) for (int k = 0; k < 3; k++) fprintf(stderr, " %.3f %.3f", vf(cur, (int)(v + k), 4), vf(cur, (int)(v + k), 5));
             fprintf(stderr, "\n");
         }
     }
@@ -1105,6 +1114,15 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     float lightVP[16];
     sun_view_projection(sun, centre, extent, lightVP);
     dump_frame(L, r, f, cur, envScene);
+    /* the rebuilt stretch (one view): the N64 scenery inside it hidden from the scene pass, the rebuild drawn after the sky (below) */
+    HleFrameSpace rbSpace;
+    int rebuild = L->rebuild && oneView && hle_rebuild_active(L->rebuild, in->venue, r->maxAnisotropy) &&
+                  hle_frame_space(f, 0, r->forest.nshownEyes ? (const float (*)[3])r->forest.shownEyes : NULL, r->forest.nshownEyes, &rbSpace);
+    const uint8_t *sceneVerts = verts;
+    if (rebuild) {
+        const uint8_t *hv = hle_rebuild_hide(L->rebuild, f, cur, L->scene, L->carCall, L->hidden, &rbSpace);
+        if (hv) sceneVerts = hv;
+    }
     if (prev) {
         call_motion(L, f, cur, prev, xScale);
     }
@@ -1169,11 +1187,49 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     memcpy(pass.kick, kick, sizeof kick);
     memcpy(pass.jitter, jitter, sizeof jitter);
     r->pass = pass;
-    hle_renderer_encode(r, f, W, H, verts);
+    if (rebuild && L->sceneCap >= f->ndraws) {
+        /* the scene in two encodes around the rebuilt stretch: the draws before the first depth-writing world draw (the sky, the
+         * backdrop: they write no depth and would paint over it), the rebuild, then the rest of the scene depth tested against it
+         * (the game's own decals, smoke and glows land on it) */
+        int split = f->ndraws;
+        for (int i = 0; i < f->ndraws && split == f->ndraws; i++) {
+            const HleDraw *d = &f->draws[i];
+            if (!L->scene[i] || d->kind != 0 || (d->call >= 0 && d->call < f->ncalls && L->carCall[d->call])) continue;
+            HleDrawState st;
+            hle_draw_state(r, d, 1, &st);
+            if (st.zupd) split = i;
+        }
+        unsigned char *phase = malloc((size_t)f->ndraws);
+        if (phase) {
+            for (int i = 0; i < f->ndraws; i++) phase[i] = L->scene[i] && i < split;
+            r->pass.filter = phase;
+            hle_renderer_encode(r, f, W, H, sceneVerts);
+            float ps = r->pass.hasFirstScene ? r->pass.firstSceneScale : L->placeScale > 0 ? L->placeScale : (4.0f / 3.0f) / r->config.aspect;
+            float po = r->pass.hasFirstScene ? r->pass.firstSceneOffset : L->placeOffset;
+            float P0[16], K0[16], KP0[16], vp0[16];
+            float pr0[4][4] = { { ps, 0, 0, po }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } };
+            float kr0[4][4] = { { kick[0], 0, 0, kick[2] }, { 0, kick[1], 0, kick[3] }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } };
+            m4_rows(P0, pr0); m4_rows(K0, kr0);
+            m4_mul(K0, P0, KP0); m4_mul(KP0, n64VP, vp0);
+            glBindFramebuffer(GL_FRAMEBUFFER, L->color.fbo);
+            glDrawBuffers(3, bufs);
+            glViewport(0, 0, W, H);
+            hle_rebuild_draw(L->rebuild, &rbSpace, vp0, jitter);
+            for (int i = 0; i < f->ndraws; i++) phase[i] = L->scene[i] && i >= split;
+            HleEncodePass keep = r->pass;
+            r->pass = pass;
+            r->pass.filter = phase;
+            r->pass.hasFirstScene = keep.hasFirstScene; r->pass.firstSceneScale = keep.firstSceneScale; r->pass.firstSceneOffset = keep.firstSceneOffset;
+            hle_renderer_encode(r, f, W, H, sceneVerts);
+            r->pass.filter = L->scene;
+            free(phase);
+        } else hle_renderer_encode(r, f, W, H, sceneVerts);
+    } else hle_renderer_encode(r, f, W, H, sceneVerts);
     float placeScale = r->pass.hasFirstScene ? r->pass.firstSceneScale : (4.0f / 3.0f) / r->config.aspect;
     float placeOffset = r->pass.hasFirstScene ? r->pass.firstSceneOffset : 0;
     memset(&r->pass, 0, sizeof r->pass);
     r->pass.hasFirstScene = 1; r->pass.firstSceneScale = placeScale; r->pass.firstSceneOffset = placeOffset;
+    L->placeScale = placeScale; L->placeOffset = placeOffset;
     r->samples = savedSamples;
     float P[16], K[16], KP[16], vp[16];
     float pr[4][4] = { { placeScale, 0, 0, placeOffset }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } };
@@ -1185,7 +1241,7 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     /* the scenery dressing (one view only): into the scene targets, depth tested against the game's scene */
     HleDressRoad road;
     memset(&road, 0, sizeof road);
-    if (L->dress && oneView) {
+    if (L->dress && oneView && !rebuild) {   /* (a rebuilt stretch replaces the dressing) */
         stage_begin(L);
         glBindFramebuffer(GL_FRAMEBUFFER, L->color.fbo);
         glDrawBuffers(3, bufs);

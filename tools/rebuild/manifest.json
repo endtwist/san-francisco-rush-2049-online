@@ -1,0 +1,245 @@
+{
+ "note": "Source art of the rebuilt stretch (tools/rebuild). All CC0; the files are not in the repository (git-ignored output folders).",
+ "assets": [
+  {
+   "id": "asphalt_02",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/asphalt_02",
+   "licence": "CC0",
+   "use": "road surface",
+   "author": "Rob Tuytel"
+  },
+  {
+   "id": "concrete_pavement",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/concrete_pavement",
+   "licence": "CC0",
+   "use": "pavements",
+   "author": "Charlotte Baglioni"
+  },
+  {
+   "id": "brushed_concrete",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/brushed_concrete",
+   "licence": "CC0",
+   "use": "kerbs, sills, cornices, concrete trim",
+   "author": "Dario Barresi, Dimitrios Savva"
+  },
+  {
+   "id": "brick_wall_10",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/brick_wall_10",
+   "licence": "CC0",
+   "use": "brick building type",
+   "author": "Dimitrios Savva"
+  },
+  {
+   "id": "painted_plaster_wall",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/painted_plaster_wall",
+   "licence": "CC0",
+   "use": "plaster building type",
+   "author": "Amal Kumar"
+  },
+  {
+   "id": "concrete_tile_facade",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/concrete_tile_facade",
+   "licence": "CC0",
+   "use": "concrete tower type",
+   "author": "Charlotte Baglioni"
+  },
+  {
+   "id": "rectangular_facade_tiles",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/rectangular_facade_tiles",
+   "licence": "CC0",
+   "use": "tiled storefront bands",
+   "author": "Charlotte Baglioni"
+  },
+  {
+   "id": "metal_plate",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/metal_plate",
+   "licence": "CC0",
+   "use": "metal panels, sign boxes, frames",
+   "author": "Rob Tuytel"
+  },
+  {
+   "id": "painted_metal_shutter",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/painted_metal_shutter",
+   "licence": "CC0",
+   "use": "closed shop shutters",
+   "author": "Dario Barresi, Rico Cilliers, Charlotte Baglioni"
+  },
+  {
+   "id": "corrugated_iron_02",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/corrugated_iron_02",
+   "licence": "CC0",
+   "use": "rooftop sheds, awnings",
+   "author": "Jenelle van Heerden, Sergej Majboroda"
+  },
+  {
+   "id": "leafy_grass",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/leafy_grass",
+   "licence": "CC0",
+   "use": "park lawns"
+  },
+  {
+   "id": "bark_platanus",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/bark_platanus",
+   "licence": "CC0",
+   "use": "tree trunks (fallback)"
+  },
+  {
+   "id": "street_lamp_01",
+   "source": "polyhaven",
+   "kind": "model",
+   "res": "1k",
+   "url": "https://polyhaven.com/a/street_lamp_01",
+   "licence": "CC0",
+   "use": "street lamps at the game's lamp positions",
+   "author": "Josh Dean"
+  },
+  {
+   "id": "fire_hydrant",
+   "source": "polyhaven",
+   "kind": "model",
+   "res": "1k",
+   "url": "https://polyhaven.com/a/fire_hydrant",
+   "licence": "CC0",
+   "use": "hydrants",
+   "author": "Gon\u00e7alo Fel\u00edcio"
+  },
+  {
+   "id": "metal_trash_can",
+   "source": "polyhaven",
+   "kind": "model",
+   "res": "1k",
+   "url": "https://polyhaven.com/a/metal_trash_can",
+   "licence": "CC0",
+   "use": "bins",
+   "author": "GurJas Studios"
+  },
+  {
+   "id": "concrete_road_barrier",
+   "source": "polyhaven",
+   "kind": "model",
+   "res": "1k",
+   "url": "https://polyhaven.com/a/concrete_road_barrier",
+   "licence": "CC0",
+   "use": "barriers",
+   "author": "Amal Kumar"
+  },
+  {
+   "id": "exterior_aircon_unit",
+   "source": "polyhaven",
+   "kind": "model",
+   "res": "1k",
+   "url": "https://polyhaven.com/a/exterior_aircon_unit",
+   "licence": "CC0",
+   "use": "AC units on facades",
+   "author": "Monsta3D"
+  },
+  {
+   "id": "modular_fire_escape",
+   "source": "polyhaven",
+   "kind": "model",
+   "res": "1k",
+   "url": "https://polyhaven.com/a/modular_fire_escape",
+   "licence": "CC0",
+   "use": "fire escapes on the brick type",
+   "author": "Juniix"
+  },
+  {
+   "id": "water_manhole_cover",
+   "source": "polyhaven",
+   "kind": "model",
+   "res": "1k",
+   "url": "https://polyhaven.com/a/water_manhole_cover",
+   "licence": "CC0",
+   "use": "drain / manhole covers",
+   "author": "Raunox"
+  },
+  {
+   "id": "jacaranda_tree",
+   "source": "polyhaven",
+   "kind": "model",
+   "res": "1k",
+   "url": "https://polyhaven.com/a/jacaranda_tree",
+   "licence": "CC0",
+   "use": "street trees at the game's tree positions",
+   "author": "Rob Tuytel, Rico Cilliers"
+  },
+  {
+   "id": "BebasNeue-Regular.ttf",
+   "source": "googlefonts",
+   "kind": "font",
+   "url": "https://github.com/google/fonts/raw/main/ofl/bebasneue/BebasNeue-Regular.ttf",
+   "licence": "SIL Open Font License 1.1",
+   "author": "Dharma Type",
+   "use": "lettering of the original signs (rendered into the sign art)"
+  },
+  {
+   "id": "Monoton-Regular.ttf",
+   "source": "googlefonts",
+   "kind": "font",
+   "url": "https://github.com/google/fonts/raw/main/ofl/monoton/Monoton-Regular.ttf",
+   "licence": "SIL Open Font License 1.1",
+   "author": "Vernon Adams",
+   "use": "lettering of the original signs (rendered into the sign art)"
+  },
+  {
+   "id": "Pacifico-Regular.ttf",
+   "source": "googlefonts",
+   "kind": "font",
+   "url": "https://github.com/google/fonts/raw/main/ofl/pacifico/Pacifico-Regular.ttf",
+   "licence": "SIL Open Font License 1.1",
+   "author": "Vernon Adams, Jacques Le Bailly, Botjo Nikoltchev, Ani Petrova",
+   "use": "lettering of the original signs (rendered into the sign art)"
+  },
+  {
+   "id": "Righteous-Regular.ttf",
+   "source": "googlefonts",
+   "kind": "font",
+   "url": "https://github.com/google/fonts/raw/main/ofl/righteous/Righteous-Regular.ttf",
+   "licence": "SIL Open Font License 1.1",
+   "author": "Astigmatic",
+   "use": "lettering of the original signs (rendered into the sign art)"
+  },
+  {
+   "id": "Anton-Regular.ttf",
+   "source": "googlefonts",
+   "kind": "font",
+   "url": "https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf",
+   "licence": "SIL Open Font License 1.1",
+   "author": "Vernon Adams",
+   "use": "lettering of the original signs (rendered into the sign art)"
+  },
+  {
+   "id": "Audiowide-Regular.ttf",
+   "source": "googlefonts",
+   "kind": "font",
+   "url": "https://github.com/google/fonts/raw/main/ofl/audiowide/Audiowide-Regular.ttf",
+   "licence": "SIL Open Font License 1.1",
+   "author": "Astigmatic",
+   "use": "lettering of the original signs (rendered into the sign art)"
+  }
+ ]
+}

@@ -1,0 +1,63 @@
+"""tools/rebuild/common.py -- shared by the Blender scripts of the rebuilt stretch (blockout.py, build.py): the layout file, the
+game <-> Blender coordinates and the review cameras.
+
+Coordinates. The game's world is in feet, y up; the draw list shows it with x negated unless the track is mirrored (track 4 is not:
+its view x is -x). The Blender scene is the view's world in metres, z up, around the layout's origin:
+    blender = ((-(x - ox)), -(z - oz), (y - oy)) * FT
+so what Blender's camera sees is what the game's camera sees. The exported GLB (glTF, y up) is then (-(x - ox), y - oy, z - oz) * FT,
+and the runtime (Rush2049-Win/src/hle_rebuild.c) takes it back to the game's world: x = ox - X / FT, y = oy + Y / FT, z = oz + Z / FT.
+"""
+import json
+import math
+import os
+
+FT = 0.3048
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+LAYOUT = os.path.join(HERE, 'track4_layout.json')
+# the frames of lane look's review shots (game fields) and the look frame of the dump nearest each (look frame ~ field - 945)
+REVIEW_FRAMES = {'f1150_start_line': 204, 'f1600_straight': 660, 'f1750_wide': 804}
+# the game camera's vertical field of view (degrees), matched against the game's frames (blockout.py --calibrate)
+CAMERA_FOV_Y = 47.0
+
+
+def load_layout(path=LAYOUT):
+    return json.load(open(path))
+
+
+class Space:
+    def __init__(self, layout):
+        self.o = layout['origin']
+
+    def b(self, p):
+        """a game position (feet) -> Blender (metres)"""
+        return (-(p[0] - self.o[0]) * FT, -(p[2] - self.o[2]) * FT, (p[1] - self.o[1]) * FT)
+
+    def game(self, q):
+        return (self.o[0] - q[0] / FT, self.o[1] + q[2] / FT, self.o[2] - q[1] / FT)
+
+
+def camera_at(layout, frame):
+    """the dumped eye and forward nearest a look frame: (eye game feet, forward in the view's space)"""
+    best = min(layout['camera'], key=lambda c: abs(c[0] - frame))
+    return best[1:4], best[4:7]
+
+
+def look_dir_blender(fwd):
+    """a draw-list (view space) direction -> Blender"""
+    return (fwd[0], -fwd[2], fwd[1])
+
+
+def station_at(layout, s):
+    st = layout['stations']
+    for i in range(len(st) - 1):
+        if st[i]['s'] <= s <= st[i + 1]['s']:
+            a, b = st[i], st[i + 1]
+            t = (s - a['s']) / max(b['s'] - a['s'], 1e-6)
+            lerp = lambda u, v: [u[k] + (v[k] - u[k]) * t for k in range(len(u))]
+            h = lerp(a['heading'], b['heading'])
+            ln = math.hypot(h[0], h[1]) or 1
+            h = [h[0] / ln, h[1] / ln]
+            return {'centre': lerp(a['centre'], b['centre']), 'left': lerp(a['left'], b['left']), 'right': lerp(a['right'], b['right']),
+                    'heading': h, 'normal': [-h[1], h[0]], 's': s}
+    return dict(st[0] if s < st[0]['s'] else st[-1])

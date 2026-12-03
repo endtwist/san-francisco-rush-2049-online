@@ -1,0 +1,1094 @@
+"""tools/rebuild/build.py -- the rebuilt stretch in Blender: one resolution, one material language, one lighting solution.
+
+  Blender --background --disable-autoexec --python-exit-code 1 --python tools/rebuild/build.py -- STAGE OUT_DIR [options]
+    STAGE  scene    build the scene from the layout and save OUT_DIR/rebuild.blend
+           still    the review stills, lit (Cycles): OUT_DIR/lit_<name>.png          (--samples N, --res WxH, --only NAME)
+           clay     the same cameras, the geometry as grey clay (Workbench): OUT_DIR/clay_<name>.png
+           bake     the lightmap (Cycles diffuse light, no colour) and the props' vertex light; saved into the .blend
+           export   OUT_DIR/track4_rebuild.glb and OUT_DIR/track4_lightmap.png (RGBM), the runtime's files
+    --threads N   Cycles threads (default 4)
+
+The scene (Blender metres, the view's world: common.py):
+  ground     the N64 triangles the cars drive and stand on, at their exact positions: the road (asphalt, its markings cut from it by the
+             N64 road texture's u: the double yellow line, the cable car rails and slot, the gutters), the pavements and kerbs, the
+             start line, the parks' lawns
+  buildings  one per lot (layout.py), on its facade line and N64 height, four types sharing one kit: brick walk-up, painted plaster,
+             concrete tower, tiled mid-rise. Recessed windows with sills, frames and lit or dark rooms behind them, cornices,
+             storefronts with lit shop interiors, bulkheads, awnings, fascia and blade signs, AC units, fire escapes on the brick type
+  signage    every business has its own original sign (gen_art.py); a billboard on a rooftop frame; one big screen on the feature tower
+  street     lamps at the game's lamp positions, trees at the game's tree positions, bins, hydrants, drains
+  light      warm street lamps, the shops' light spilling onto the pavement, the signs and windows (emission), a dim blue night sky
+Materials: Poly Haven CC0 PBR sets (tools/rebuild/manifest.json) at one texel density (1024 texels per tile; tile sizes below).
+UV0 is box-projected in metres / tile, UV1 the lightmap atlas.
+Material names carry the runtime's class (hle_rebuild.c): road_* (wet road), emit_* (emissive), cut_* (alpha cut out), others plain.
+"""
+import json
+import math
+import os
+import random
+import sys
+
+import bpy
+import bmesh
+from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common as C  # noqa: E402
+
+argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+STAGE = argv[0] if argv else 'scene'
+OUT = argv[1] if len(argv) > 1 else '/tmp/online-rebuild/review'
+
+
+def opt(name, default):
+    return argv[argv.index(name) + 1] if name in argv else default
+
+
+ART = opt('--art', '/tmp/online-rebuild/art')
+DL = opt('--downloads', '/tmp/online-rebuild/assets/download')
+PURCHASED = opt('--purchased', '/tmp/online-look/purchased')
+THREADS = int(opt('--threads', '4'))
+os.makedirs(OUT, exist_ok=True)
+BLEND = os.path.join(OUT, 'rebuild.blend')
+
+L = C.load_layout()
+S = C.Space(L)
+R = random.Random(2049)
+FT = C.FT
+
+# ---------------------------------------------------------------- materials
+# name: (texture id or None, tile metres, tint, roughness, metallic)
+TILE = {
+    'road_asphalt': ('asphalt_02', 4.0, (0.34, 0.34, 0.36), 0.18, 0.0),
+    'gutter': ('brushed_concrete', 1.5, (0.55, 0.55, 0.55), 0.8, 0.0),
+    'pavement': ('concrete_pavement', 2.4, (0.8, 0.8, 0.8), 0.8, 0.0),
+    'kerb': ('brushed_concrete', 1.5, (0.75, 0.75, 0.75), 0.75, 0.0),
+    'plaza': ('rectangular_facade_tiles', 2.0, (0.65, 0.6, 0.58), 0.7, 0.0),
+    'grass': ('leafy_grass', 2.0, (0.6, 0.7, 0.55), 0.95, 0.0),
+    'brick': ('brick_wall_10', 2.2, (1.0, 1.0, 1.0), 0.85, 0.0),
+    'brick_dark': ('brick_wall_10', 2.2, (0.55, 0.5, 0.52), 0.85, 0.0),
+    'plaster_ochre': ('painted_plaster_wall', 2.5, (1.0, 0.78, 0.52), 0.85, 0.0),
+    'plaster_teal': ('painted_plaster_wall', 2.5, (0.55, 0.78, 0.76), 0.85, 0.0),
+    'plaster_rose': ('painted_plaster_wall', 2.5, (0.95, 0.62, 0.6), 0.85, 0.0),
+    'plaster_grey': ('painted_plaster_wall', 2.5, (0.62, 0.64, 0.68), 0.85, 0.0),
+    'concrete_panels': ('concrete_tile_facade', 3.0, (1.6, 1.6, 1.65), 0.8, 0.0),
+    'facade_tiles': ('rectangular_facade_tiles', 2.0, (0.95, 0.92, 0.9), 0.6, 0.0),
+    'trim': ('brushed_concrete', 1.5, (0.95, 0.93, 0.9), 0.7, 0.0),
+    'shutter': ('painted_metal_shutter', 2.0, (0.8, 0.8, 0.85), 0.6, 0.3),
+    'corrugated': ('corrugated_iron_02', 2.0, (0.6, 0.6, 0.62), 0.6, 0.4),
+    'metal_dark': (None, 1.0, (0.035, 0.035, 0.04), 0.45, 0.8),
+    'metal_grey': (None, 1.0, (0.25, 0.26, 0.28), 0.5, 0.8),
+    'roof': ('brushed_concrete', 3.0, (0.35, 0.35, 0.36), 0.9, 0.0),
+    'fabric_red': (None, 1.0, (0.35, 0.03, 0.03), 0.9, 0.0),
+    'fabric_green': (None, 1.0, (0.03, 0.18, 0.1), 0.9, 0.0),
+    'fabric_navy': (None, 1.0, (0.03, 0.05, 0.16), 0.9, 0.0),
+    'paint_yellow': (None, 1.0, (0.85, 0.6, 0.06), 0.5, 0.0),
+    'paint_white': (None, 1.0, (0.8, 0.8, 0.78), 0.5, 0.0),
+    'rail_steel': (None, 1.0, (0.16, 0.16, 0.17), 0.45, 1.0),
+    'slot_dark': (None, 1.0, (0.02, 0.02, 0.02), 0.6, 0.0),
+    'bark': ('bark_platanus', 1.5, (0.7, 0.7, 0.7), 0.9, 0.0),
+}
+EMIT = {}   # emissive materials: name -> (image, strength)
+CUT = {'cut_leaves': 'leaves'}
+
+
+def image(path):
+    name = os.path.basename(path)
+    im = bpy.data.images.get(name)
+    if im is None:
+        im = bpy.data.images.load(path, check_existing=True)
+    return im
+
+
+def purchased(material):
+    """a bought texture set replacing a material's albedo: PURCHASED/<product>/<material>_albedo.png (PNG, already at the stretch's
+    texel density: 1024 texels over the material's tile; /tmp/online-look/paid_shortlist.md lists the candidates)"""
+    import glob
+    hits = sorted(glob.glob(os.path.join(PURCHASED, '*', material + '_albedo.png')))
+    return hits[0] if hits else None
+
+
+def make_pbr(name, tid, tint, rough, metal):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    b.inputs['Roughness'].default_value = rough
+    b.inputs['Metallic'].default_value = metal
+    if tid:
+        tex = nt.nodes.new('ShaderNodeTexImage')
+        tex.image = image(purchased(name) or os.path.join(ART, tid + '_albedo.png'))
+        tex.name = 'albedo'
+        mix = nt.nodes.new('ShaderNodeMix')
+        mix.data_type = 'RGBA'
+        mix.blend_type = 'MULTIPLY'
+        mix.inputs['Factor'].default_value = 1.0
+        nt.links.new(tex.outputs['Color'], mix.inputs['A'])
+        mix.inputs['B'].default_value = (*tint, 1)
+        nt.links.new(mix.outputs['Result'], b.inputs['Base Color'])
+        nrm = nt.nodes.new('ShaderNodeTexImage')
+        nrm.image = image(os.path.join(ART, tid + '_normal.png'))
+        nrm.image.colorspace_settings.name = 'Non-Color'
+        nm = nt.nodes.new('ShaderNodeNormalMap')
+        nm.name = 'normalmap'
+        nt.links.new(nrm.outputs['Color'], nm.inputs['Color'])
+        nt.links.new(nm.outputs['Normal'], b.inputs['Normal'])
+        rg = nt.nodes.new('ShaderNodeTexImage')
+        rg.image = image(os.path.join(ART, tid + '_rough.png'))
+        rg.image.colorspace_settings.name = 'Non-Color'
+        mr = nt.nodes.new('ShaderNodeMath')
+        mr.operation = 'MULTIPLY'
+        mr.inputs[1].default_value = rough / 0.6
+        nt.links.new(rg.outputs['Color'], mr.inputs[0])
+        nt.links.new(mr.outputs[0], b.inputs['Roughness'])
+    else:
+        b.inputs['Base Color'].default_value = (*tint, 1)
+    m['tile'] = TILE[name][1] if name in TILE else 1.0
+    return m
+
+
+def make_emit(name, img, strength, base_dark=True):
+    """a lit surface: its image is its light (signs, rooms, shops, screens); dark painted metal under it"""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    tex = nt.nodes.new('ShaderNodeTexImage')
+    tex.image = image(os.path.join(ART, img + '.png'))
+    tex.name = 'albedo'
+    nt.links.new(tex.outputs['Color'], b.inputs['Base Color'])
+    nt.links.new(tex.outputs['Color'], b.inputs['Emission Color'])
+    b.inputs['Emission Strength'].default_value = strength
+    b.inputs['Roughness'].default_value = 0.35
+    m['emit'] = strength
+    EMIT[name] = (img, strength)
+    return m
+
+
+def make_cut(name, img):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    tex = nt.nodes.new('ShaderNodeTexImage')
+    tex.image = image(os.path.join(ART, img + '.png'))
+    tex.name = 'albedo'
+    nt.links.new(tex.outputs['Color'], b.inputs['Base Color'])
+    nt.links.new(tex.outputs['Alpha'], b.inputs['Alpha'])
+    b.inputs['Roughness'].default_value = 0.8
+    m.blend_method = 'CLIP' if hasattr(m, 'blend_method') else None
+    return m
+
+
+MATS = {}
+
+
+def mat(name):
+    if name in MATS:
+        return MATS[name]
+    if name in TILE:
+        tid, tile, tint, rough, metal = TILE[name]
+        MATS[name] = make_pbr(name, tid, tint, rough, metal)
+    elif name in CUT:
+        MATS[name] = make_cut(name, CUT[name])
+    else:
+        raise KeyError(name)
+    return MATS[name]
+
+
+def emit_mat(name, img, strength):
+    if name not in MATS:
+        MATS[name] = make_emit(name, img, strength)
+    return MATS[name]
+
+
+# ---------------------------------------------------------------- geometry builder
+class Geo:
+    """faces with materials and (optional) explicit UV0 (otherwise box-projected at the material's tile)"""
+
+    def __init__(self, name):
+        self.name = name
+        self.verts, self.faces, self.fmat, self.fuv = [], [], [], []
+
+    def quad(self, pts, m, uv=None):
+        k = len(self.verts)
+        self.verts += [tuple(p) for p in pts]
+        self.faces.append(tuple(range(k, k + len(pts))))
+        self.fmat.append(m)
+        self.fuv.append(uv)
+
+    def box(self, centre, x_axis, y_axis, size, m, faces='all', uv_front=None):
+        """an oriented box: centre, unit axes x (along the facade), y (into the building), z up; size (sx, sy, sz)"""
+        c = Vector(centre)
+        X, Y, Z = Vector(x_axis) * size[0] / 2, Vector(y_axis) * size[1] / 2, Vector((0, 0, 1)) * size[2] / 2
+        p = lambda a, b, d: c + X * a + Y * b + Z * d
+        fs = {'front': [p(-1, -1, -1), p(1, -1, -1), p(1, -1, 1), p(-1, -1, 1)],
+              'back': [p(1, 1, -1), p(-1, 1, -1), p(-1, 1, 1), p(1, 1, 1)],
+              'left': [p(-1, 1, -1), p(-1, -1, -1), p(-1, -1, 1), p(-1, 1, 1)],
+              'right': [p(1, -1, -1), p(1, 1, -1), p(1, 1, 1), p(1, -1, 1)],
+              'top': [p(-1, -1, 1), p(1, -1, 1), p(1, 1, 1), p(-1, 1, 1)],
+              'bottom': [p(-1, 1, -1), p(1, 1, -1), p(1, -1, -1), p(-1, -1, -1)]}
+        for k, f in fs.items():
+            if faces != 'all' and k not in faces:
+                continue
+            self.quad(f, m, uv_front if (k == 'front' and uv_front) else None)
+
+    def build(self, collection=None):
+        me = bpy.data.meshes.new(self.name)
+        me.from_pydata(self.verts, [], self.faces)
+        names = sorted(set(self.fmat))
+        for n in names:
+            me.materials.append(MATS[n] if n in MATS else mat(n))
+        idx = {n: i for i, n in enumerate(names)}
+        for poly, mn in zip(me.polygons, self.fmat):
+            poly.material_index = idx[mn]
+        uvl = me.uv_layers.new(name='UVMap')
+        for poly, mn, uv in zip(me.polygons, self.fmat, self.fuv):
+            tile = TILE[mn][1] if mn in TILE else 1.0
+            n = poly.normal
+            if uv is not None:
+                for li, q in zip(poly.loop_indices, uv):
+                    uvl.data[li].uv = q
+                continue
+            if abs(n.z) > 0.7:
+                ax, ay = Vector((1, 0, 0)), Vector((0, 1, 0))
+            else:
+                h = Vector((n.x, n.y, 0)).normalized()
+                ax, ay = Vector((-h.y, h.x, 0)), Vector((0, 0, 1))
+            for li in poly.loop_indices:
+                co = me.vertices[me.loops[li].vertex_index].co
+                uvl.data[li].uv = (co.dot(ax) / tile, co.dot(ay) / tile)
+        me.validate()
+        me.update()
+        ob = bpy.data.objects.new(self.name, me)
+        (collection or bpy.context.scene.collection).objects.link(ob)
+        return ob
+
+
+# ---------------------------------------------------------------- ground
+def ground_bvh():
+    vs, fs = [], []
+    for g in L['ground']:
+        if g['class'] in ('road', 'pavement', 'plaza', 'grass', 'start_line'):
+            k = len(vs)
+            vs += [S.b(p) for p in g['v']]
+            fs.append((k, k + 1, k + 2))
+    return BVHTree.FromPolygons(vs, fs)
+
+
+def clip_poly_u(poly, u0, u1):
+    """clip a polygon of (point, u) to u0 <= u <= u1 (Sutherland-Hodgman on the two half planes)"""
+    def clip(pts, keep, edge):
+        out = []
+        for i in range(len(pts)):
+            a, b = pts[i], pts[(i + 1) % len(pts)]
+            ia, ib = keep(a[1]), keep(b[1])
+            if ia:
+                out.append(a)
+            if ia != ib:
+                t = (edge - a[1]) / (b[1] - a[1])
+                out.append((a[0].lerp(b[0], t), edge))
+        return out
+    pts = clip(poly, lambda u: u >= u0, u0)
+    if len(pts) >= 3:
+        pts = clip(pts, lambda u: u <= u1, u1)
+    return pts if len(pts) >= 3 else None
+
+
+# the road texture's markings by texel u (layout.py: 256 texels across, centre 128; the N64 strip mirrors at the centre)
+MARKS = [(1.0, 9.5, 'gutter', 0.002), (246.5, 255.0, 'gutter', 0.002),
+         (124.6, 126.6, 'paint_yellow', 0.004), (129.4, 131.4, 'paint_yellow', 0.004),
+         (96.6, 98.4, 'rail_steel', 0.006), (110.6, 112.4, 'rail_steel', 0.006), (102.6, 103.8, 'slot_dark', 0.003),
+         (143.6, 145.4, 'rail_steel', 0.006), (157.6, 159.4, 'rail_steel', 0.006), (152.2, 153.4, 'slot_dark', 0.003)]
+
+
+def build_ground(col):
+    g = Geo('ground')
+    marks = Geo('road_marks')
+    for t in L['ground']:
+        cls = t['class']
+        pts = [Vector(S.b(p)) for p in t['v']]
+        n = (pts[1] - pts[0]).cross(pts[2] - pts[0])
+        if n.length < 1e-6:
+            continue
+        if cls == 'start_line':
+            if abs(n.normalized().z) < 0.7 or max(p[1] for p in t['v']) > min(p[1] for p in t['v']) + 3:
+                continue   # the start gantry's banners: not ground
+            uv = [(q[0] / 32, q[1] / 32) for q in t['uv']]
+            g.quad(pts, 'start_check', uv)
+            continue
+        if cls == 'road':
+            g.quad(pts, 'road_asphalt')
+            us = t['u']
+            for u0, u1, m, lift in MARKS:
+                poly = clip_poly_u([(p, u) for p, u in zip(pts, us)], u0, u1)
+                if poly:
+                    up = Vector((0, 0, lift + 0.003))
+                    marks.quad([p + up for p, _ in poly], m)
+            continue
+        nz = abs(n.normalized().z)
+        m = {'pavement': 'pavement', 'plaza': 'plaza', 'grass': 'grass'}.get(cls, 'pavement')
+        if nz < 0.6:
+            m = 'kerb'
+        g.quad(pts, m)
+    # the start line's chequer (the N64 texel uv: 32 texels a square pair)
+    if 'start_check' not in MATS:
+        m = bpy.data.materials.new('start_check')
+        m.use_nodes = True
+        nt = m.node_tree
+        ch = nt.nodes.new('ShaderNodeTexChecker')
+        ch.inputs['Scale'].default_value = 2.0
+        ch.inputs['Color1'].default_value = (0.75, 0.75, 0.72, 1)
+        ch.inputs['Color2'].default_value = (0.03, 0.03, 0.03, 1)
+        nt.links.new(ch.outputs['Color'], nt.nodes['Principled BSDF'].inputs['Base Color'])
+        MATS['start_check'] = m
+    return [g.build(col), marks.build(col)]
+
+
+# ---------------------------------------------------------------- buildings
+BUSINESSES = json.load(open(os.path.join(ART, 'signs.json')))['signs']
+_business = [0]
+
+
+def next_business(style=None):
+    for k in range(len(BUSINESSES)):
+        b = BUSINESSES[(_business[0] + k) % len(BUSINESSES)]
+        if style is None or (b['style'] == 'blade') == (style == 'blade'):
+            _business[0] = (_business[0] + k + 1) % len(BUSINESSES)
+            return b
+    return BUSINESSES[0]
+
+
+class Frame:
+    """a lot's facade frame: origin on the facade line at the lot's start, x along the street, y into the building, z up (metres)"""
+
+    def __init__(self, lot, bvh):
+        side = 1 if lot['side'] == 'left' else -1
+        a, b = C.station_at(L, lot['s0']), C.station_at(L, lot['s1'])
+        pa = [a['centre'][0] + a['normal'][0] * lot['offset'] * side, a['centre'][1], a['centre'][2] + a['normal'][1] * lot['offset'] * side]
+        pb = [b['centre'][0] + b['normal'][0] * lot['offset'] * side, b['centre'][1], b['centre'][2] + b['normal'][1] * lot['offset'] * side]
+        A, B = Vector(S.b(pa)), Vector(S.b(pb))
+        A.z = B.z = 0
+        d = B - A
+        self.width = d.length
+        self.x = d.normalized()
+        y = Vector((-self.x.y, self.x.x, 0))
+        mid = Vector(S.b(a['centre'])) * 0.5 + Vector(S.b(b['centre'])) * 0.5
+        mid.z = 0
+        if (A - mid).dot(y) < 0:   # y must point away from the street
+            y = -y
+        flip = self.x.cross(y).z < 0   # keep the frame right handed (x to the right of a viewer facing the facade: lettering reads)
+        if flip:
+            A, B = B, A
+            self.x = -self.x
+        self.y = y
+        self.o = A
+
+        def g(p):   # the pavement's height in front of the facade
+            hit = bvh.ray_cast(Vector((p.x, p.y, 400)) - self.y * 0.8, Vector((0, 0, -1)))
+            return hit[0].z if hit[0] else S.b(a['centre'])[2]
+        self.ga, self.gb = g(A), g(B)
+        self.lot = lot
+
+    def p(self, x, y, z):
+        return self.o + self.x * x + self.y * y + Vector((0, 0, z))
+
+
+def wall_with_holes(G, F, x0, x1, z0, z1, holes, m, y=0.0):
+    """the facade plane y between x0..x1, z0..z1, minus rectangular holes (hx0, hx1, hz0, hz1)"""
+    xs = sorted({x0, x1} | {h[0] for h in holes} | {h[1] for h in holes})
+    zs = sorted({z0, z1} | {h[2] for h in holes} | {h[3] for h in holes})
+    for i in range(len(xs) - 1):
+        for j in range(len(zs) - 1):
+            cx, cz = (xs[i] + xs[i + 1]) / 2, (zs[j] + zs[j + 1]) / 2
+            if any(h[0] < cx < h[1] and h[2] < cz < h[3] for h in holes):
+                continue
+            G.quad([F.p(xs[i], y, zs[j]), F.p(xs[i + 1], y, zs[j]), F.p(xs[i + 1], y, zs[j + 1]), F.p(xs[i], y, zs[j + 1])], m)
+
+
+def atlas_uv(cell, n=4, inset=0.02):
+    cx, cy = cell % n, cell // n
+    u0, v0 = (cx + inset) / n, 1 - (cy + 1 - inset) / n
+    u1, v1 = (cx + 1 - inset) / n, 1 - (cy + inset) / n
+    return [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+
+
+def window(G, E, F, x0, x1, z0, z1, depth, wall_m, frame_m='metal_dark', sill_m='trim', lintel=False, room=None):
+    """a recessed window: reveals, a frame with a mullion, the room behind (lit or dark), a sill"""
+    for (a, b) in (((x0, z0), (x1, z0)), ((x1, z0), (x1, z1)), ((x1, z1), (x0, z1)), ((x0, z1), (x0, z0))):
+        G.quad([F.p(a[0], 0, a[1]), F.p(b[0], 0, b[1]), F.p(b[0], depth, b[1]), F.p(a[0], depth, a[1])], wall_m if a[1] == b[1] and a[1] == z1 else 'trim' if a[1] == b[1] else wall_m)
+    cell = room if room is not None else R.randrange(16)
+    E.quad([F.p(x0, depth, z0), F.p(x1, depth, z0), F.p(x1, depth, z1), F.p(x0, depth, z1)], 'emit_rooms', atlas_uv(cell))
+    fw = 0.05
+    d = depth - 0.03
+    for (cx, cz, sx, sz) in (((x0 + x1) / 2, z0 + fw / 2, x1 - x0, fw), ((x0 + x1) / 2, z1 - fw / 2, x1 - x0, fw),
+                             (x0 + fw / 2, (z0 + z1) / 2, fw, z1 - z0), (x1 - fw / 2, (z0 + z1) / 2, fw, z1 - z0),
+                             ((x0 + x1) / 2, (z0 + z1) / 2, 0.04, z1 - z0), ((x0 + x1) / 2, z0 + (z1 - z0) * 0.68, x1 - x0, 0.04)):
+        G.box(F.p(cx, d, cz), F.x, F.y, (sx, 0.05, sz), frame_m, faces=('front', 'left', 'right', 'top', 'bottom'))
+    G.box(F.p((x0 + x1) / 2, -0.04, z0 - 0.05), F.x, F.y, (x1 - x0 + 0.16, depth + 0.08, 0.08), sill_m, faces=('front', 'left', 'right', 'top', 'bottom'))
+    if lintel:
+        G.box(F.p((x0 + x1) / 2, -0.03, z1 + 0.11), F.x, F.y, (x1 - x0 + 0.2, 0.06, 0.22), 'trim', faces=('front', 'left', 'right', 'bottom', 'top'))
+
+
+SPILL = []   # the lit shops' light: (position, direction, colour, power)
+SIGNS = []   # every sign placed: (business, position) for the report
+
+
+def storefront(G, E, F, x0, x1, zf, wall_m, lit=True, awning=None, business=None):
+    """the ground floor's shop: pilasters, a bulkhead, a glazed front with mullions and a transom, the shop's lit interior behind it,
+    the fascia with its sign, an awning on some"""
+    gz0, gz1 = zf + 0.45, zf + 3.2
+    depth = 0.45
+    G.box(F.p((x0 + x1) / 2, -0.02, zf + 0.22), F.x, F.y, (x1 - x0, 0.1, 0.45), 'facade_tiles', faces=('front', 'top', 'left', 'right'))
+    for (a, b) in (((x0, gz0), (x1, gz0)), ((x1, gz0), (x1, gz1)), ((x1, gz1), (x0, gz1)), ((x0, gz1), (x0, gz0))):
+        G.quad([F.p(a[0], 0, a[1]), F.p(b[0], 0, b[1]), F.p(b[0], depth, b[1]), F.p(a[0], depth, a[1])], 'metal_dark')
+    if lit:
+        E.quad([F.p(x0, depth, gz0), F.p(x1, depth, gz0), F.p(x1, depth, gz1), F.p(x0, depth, gz1)], 'emit_shops', atlas_uv(R.randrange(16)))
+    else:
+        G.quad([F.p(x0, depth, gz0), F.p(x1, depth, gz0), F.p(x1, depth, gz1), F.p(x0, depth, gz1)], 'shutter')
+    n = max(2, int((x1 - x0) / 1.6))
+    for i in range(n + 1):
+        x = x0 + (x1 - x0) * i / n
+        G.box(F.p(x, depth - 0.12, (gz0 + gz1) / 2), F.x, F.y, (0.07, 0.08, gz1 - gz0), 'metal_dark', faces=('front', 'left', 'right'))
+    G.box(F.p((x0 + x1) / 2, depth - 0.12, gz0 + (gz1 - gz0) * 0.78), F.x, F.y, (x1 - x0, 0.08, 0.07), 'metal_dark', faces=('front', 'top', 'bottom'))
+    if lit:
+        col = business['glow'] if business else (1.0, 0.8, 0.6)
+        warm = [0.5 + 0.5 * col[0], 0.45 + 0.35 * col[1], 0.35 + 0.3 * col[2]]
+        SPILL.append((F.p((x0 + x1) / 2, depth - 0.1, gz0 + 1.6), -F.y, warm, 35.0 * (x1 - x0)))
+    if awning:
+        za = gz1 + 0.15
+        out = 1.4
+        G.quad([F.p(x0, 0, za + 0.55), F.p(x1, 0, za + 0.55), F.p(x1, -out, za), F.p(x0, -out, za)], awning)
+        G.quad([F.p(x0, -out, za), F.p(x1, -out, za), F.p(x1, -out, za - 0.3), F.p(x0, -out, za - 0.3)], awning)
+        G.quad([F.p(x0, 0, za + 0.55), F.p(x0, -out, za), F.p(x0, -out, za - 0.3), F.p(x0, 0, za - 0.3)], awning)
+        G.quad([F.p(x1, -out, za), F.p(x1, 0, za + 0.55), F.p(x1, 0, za - 0.3), F.p(x1, -out, za - 0.3)], awning)
+    if business and business['style'] != 'blade':
+        w = min(x1 - x0 - 0.4, 5.6)
+        h = w * business['size'][1] / business['size'][0]
+        h = min(h, 1.1)
+        cx, cz = (x0 + x1) / 2, gz1 + 0.75 + (0.5 if awning else 0)
+        G.box(F.p(cx, -0.09, cz), F.x, F.y, (w + 0.1, 0.18, h + 0.1), 'metal_dark', faces=('left', 'right', 'top', 'bottom'))
+        E.quad([F.p(cx - w / 2, -0.181, cz - h / 2), F.p(cx + w / 2, -0.181, cz - h / 2), F.p(cx + w / 2, -0.181, cz + h / 2), F.p(cx - w / 2, -0.181, cz + h / 2)],
+               emit_mat('emit_' + business['name'], business['name'], 6.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
+        SIGNS.append((business['text'], tuple(F.p(cx, -0.2, cz))))
+
+
+def blade_sign(G, E, F, x, z, business):
+    """a vertical sign on a bracket, perpendicular to the facade, lettered on both faces"""
+    w, h, t = 1.1, 5.2, 0.22
+    c = F.p(x, -0.25 - w / 2, z)
+    G.box(c, F.y, F.x, (w + 0.08, t, h + 0.08), 'metal_dark', faces=('top', 'bottom', 'left', 'right'))
+    m = emit_mat('emit_' + business['name'], business['name'], 6.0).name
+    for side in (-1, 1):
+        n = F.x * side
+        a = (-n).cross(Vector((0, 0, 1)))   # the right of a viewer facing this face
+        p0 = c + n * (t / 2 + 0.001)
+        G2 = E
+        G2.quad([p0 - a * w / 2 + Vector((0, 0, -h / 2)), p0 + a * w / 2 + Vector((0, 0, -h / 2)), p0 + a * w / 2 + Vector((0, 0, h / 2)),
+                 p0 - a * w / 2 + Vector((0, 0, h / 2))], m, [(0, 0), (1, 0), (1, 1), (0, 1)])
+    for dz in (-h / 2 + 0.4, h / 2 - 0.4):
+        G.box(F.p(x, -0.15, z + dz), F.x, F.y, (0.06, 0.3, 0.06), 'metal_dark')
+    SIGNS.append((business['text'], tuple(c)))
+
+
+PROPS = []   # (kind, matrix) of placed props: 'ac', 'fire_escape'
+
+
+def side_walls(G, E, F, W, D, zb, z_upper, top, fh, wall):
+    """the two side walls; where a neighbour does not hide them they show, so their upper floors have plain punched windows
+    (no frames) along the front two thirds"""
+    for x, sgn in ((0.0, -1), (W, 1)):
+        # a side wall in its own frame: u along +y (into the building) for x = W, along -y for x = 0 (outward normals)
+        holes = []
+        nf = int((top - z_upper) / fh)
+        for f in range(nf):
+            zz = z_upper + f * fh
+            for k in range(max(1, int(D * 0.66 / 3.2))):
+                c = 1.8 + k * 3.2
+                holes.append((c - 0.6, c + 0.6, zz + 0.9, zz + 2.5))
+        ys = sorted({0.0, D} | {h[0] for h in holes} | {h[1] for h in holes})
+        zs = sorted({zb, top} | {h[2] for h in holes} | {h[3] for h in holes})
+        for i in range(len(ys) - 1):
+            for j in range(len(zs) - 1):
+                cy, cz = (ys[i] + ys[i + 1]) / 2, (zs[j] + zs[j + 1]) / 2
+                if any(h[0] < cy < h[1] and h[2] < cz < h[3] for h in holes):
+                    continue
+                q = [F.p(x, ys[i], zs[j]), F.p(x, ys[i + 1], zs[j]), F.p(x, ys[i + 1], zs[j + 1]), F.p(x, ys[i], zs[j + 1])]
+                G.quad(q if sgn > 0 else [q[1], q[0], q[3], q[2]], wall)
+        inset = F.x * (-0.2 * sgn)
+        for (y0, y1, z0, z1) in holes:
+            a, b = F.p(x, y0, z0), F.p(x, y1, z0)
+            c, d = F.p(x, y1, z1), F.p(x, y0, z1)
+            for (p, q) in ((a, b), (b, c), (c, d), (d, a)):
+                G.quad([p, q, q + inset, p + inset] if sgn > 0 else [q, p, p + inset, q + inset], 'trim')
+            back = [a + inset, b + inset, c + inset, d + inset]
+            E.quad(back if sgn > 0 else [back[1], back[0], back[3], back[2]], 'emit_rooms', atlas_uv(R.randrange(16)))
+
+
+def building(G, E, F, lot, feature=None):
+    t = lot['type']
+    W = F.width
+    ga, gb = F.ga, F.gb
+    zf = max(ga, gb) + 0.05
+    zb = min(ga, gb) - 1.0
+    h64 = max(lot['n64_height'], 30) * FT
+    gfh = 4.6
+    fh = {'brick': 3.3, 'plaster': 3.3, 'tower': 3.7, 'tiled': 3.5}[t]
+    if t == 'tower':
+        nf = max(6, int((h64 + R.uniform(8, 30) - gfh) / fh))
+    elif t == 'plaster':
+        nf = max(2, min(4, int((h64 - gfh) / fh)))
+    else:
+        nf = max(3, min(7, int((h64 - gfh) / fh)))
+    top = zf + gfh + nf * fh
+    D = 22.0 if t == 'tower' else 16.0
+    wall = {'brick': R.choice(['brick', 'brick', 'brick_dark']), 'plaster': R.choice(['plaster_ochre', 'plaster_teal', 'plaster_rose', 'plaster_grey']),
+            'tower': 'concrete_panels', 'tiled': 'facade_tiles'}[t]
+    # plinth across the slope (the low end's base below the shop floor)
+    G.quad([F.p(0, 0, zb), F.p(W, 0, zb), F.p(W, 0, zf), F.p(0, 0, zf)], 'trim')
+    # sides and back (plain), the roof
+    for (xa, xb) in ((0, 0), (W, W)):
+        pass
+    side_walls(G, E, F, W, D, zb, zf + gfh, top, fh, wall)
+    G.quad([F.p(W, D, zb), F.p(0, D, zb), F.p(0, D, top), F.p(W, D, top)], wall)
+    G.quad([F.p(0, 0, top), F.p(W, 0, top), F.p(W, D, top), F.p(0, D, top)], 'roof')
+    # the ground floor: pilasters and the shop (or the tower's lobby)
+    pil = 0.45
+    biz = None
+    lit = R.random() > 0.18
+    if lit:
+        biz = next_business('box')
+    holes = [(pil, W - pil, zf + 0.45, zf + 3.2)]
+    wall_with_holes(G, F, 0, W, zf, zf + gfh, holes, wall if t != 'tower' else 'trim')
+    awn = R.choice([None, None, 'fabric_red', 'fabric_green', 'fabric_navy']) if t in ('brick', 'plaster') else None
+    storefront(G, E, F, pil, W - pil, zf, wall, lit=lit, awning=awn, business=biz)
+    # the upper floors: bays of windows
+    bay = {'brick': 2.6, 'plaster': 3.0, 'tower': 3.2, 'tiled': 3.0}[t]
+    nb = max(1, int((W - 1.0) / bay))
+    bw = (W - 1.0) / nb
+    z = zf + gfh
+    if t == 'tower':
+        # ribbon windows: one long opening per floor, fins between the bays
+        for f in range(nf):
+            zz = z + f * fh
+            h0, h1 = zz + 0.9, zz + fh - 0.35
+            wall_with_holes(G, F, 0, W, zz, zz + fh, [(0.5, W - 0.5, h0, h1)], wall)
+            for (a, b) in (((0.5, h0), (W - 0.5, h0)), ((W - 0.5, h1), (0.5, h1)), ((W - 0.5, h0), (W - 0.5, h1)), ((0.5, h1), (0.5, h0))):
+                G.quad([F.p(a[0], 0, a[1]), F.p(b[0], 0, b[1]), F.p(b[0], 0.3, b[1]), F.p(a[0], 0.3, a[1])], 'trim')
+            for k in range(nb):
+                E.quad([F.p(0.5 + k * bw, 0.3, h0), F.p(0.5 + (k + 1) * bw, 0.3, h0), F.p(0.5 + (k + 1) * bw, 0.3, h1), F.p(0.5 + k * bw, 0.3, h1)],
+                       'emit_rooms', atlas_uv(R.randrange(16)))
+            for k in range(nb + 1):
+                G.box(F.p(0.5 + k * bw, -0.2, zz + fh / 2), F.x, F.y, (0.18, 0.45, fh), 'metal_grey', faces=('front', 'left', 'right'))
+        # the crown: a setback and a lit band
+        G.box(F.p(W / 2, -0.15, top + 0.5), F.x, F.y, (W + 0.3, 0.6, 1.0), 'metal_grey', faces=('front', 'top', 'left', 'right', 'bottom'))
+        if feature == 'screen':
+            sw = min(W - 2, 12.0)
+            sh = sw * 9 / 16
+            cz = zf + gfh + min(nf * fh - sh - 2, 9) + sh / 2
+            G.box(F.p(W / 2, -0.35, cz), F.x, F.y, (sw + 0.6, 0.5, sh + 0.6), 'metal_dark', faces=('left', 'right', 'top', 'bottom', 'front'))
+            E.quad([F.p(W / 2 - sw / 2, -0.61, cz - sh / 2), F.p(W / 2 + sw / 2, -0.61, cz - sh / 2), F.p(W / 2 + sw / 2, -0.61, cz + sh / 2),
+                    F.p(W / 2 - sw / 2, -0.61, cz + sh / 2)], emit_mat('emit_screen', 'screen_nightfall', 5.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
+            SIGNS.append(('big screen (NIGHTFALL)', tuple(F.p(W / 2, -0.6, cz))))
+    else:
+        depth = {'brick': 0.3, 'plaster': 0.22, 'tiled': 0.45}[t]
+        wh = {'brick': 1.9, 'plaster': 1.7, 'tiled': 2.2}[t]
+        ww = bw * {'brick': 0.5, 'plaster': 0.55, 'tiled': 0.72}[t]
+        rows = []
+        for f in range(nf):
+            zz = z + f * fh
+            holes = []
+            for k in range(nb):
+                cx = 0.5 + (k + 0.5) * bw
+                holes.append((cx - ww / 2, cx + ww / 2, zz + 0.9, zz + 0.9 + wh))
+            wall_with_holes(G, F, 0, W, zz, zz + fh, holes, wall)
+            for hx0, hx1, hz0, hz1 in holes:
+                window(G, E, F, hx0, hx1, hz0, hz1, depth, wall, lintel=(t == 'brick'))
+                if t != 'tiled' and R.random() < 0.12:
+                    PROPS.append(('ac', F.p((hx0 + hx1) / 2, -0.22, hz0 - 0.55), F.x))
+            if t == 'tiled' and f % 2 == 1:   # balconies: a slab and a rail
+                G.box(F.p(W / 2, -0.6, zz + 0.1), F.x, F.y, (W - 1.2, 1.2, 0.2), 'trim')
+                G.box(F.p(W / 2, -1.17, zz + 0.65), F.x, F.y, (W - 1.2, 0.04, 0.9), 'metal_dark', faces=('front', 'back', 'top'))
+            rows.append(zz)
+            # a string course between floors (brick, plaster)
+            if t in ('brick', 'plaster'):
+                G.box(F.p(W / 2, -0.05, zz + 0.05), F.x, F.y, (W, 0.1, 0.1), 'trim', faces=('front', 'top', 'bottom', 'left', 'right'))
+        if t == 'tiled':
+            for k in range(nb + 1):
+                G.box(F.p(0.5 + k * bw, -0.15, z + nf * fh / 2), F.x, F.y, (0.12, 0.3, nf * fh), 'metal_dark', faces=('front', 'left', 'right'))
+        # the cornice: a projecting band and a dentil course
+        if t in ('brick', 'plaster'):
+            G.box(F.p(W / 2, -0.2, top - 0.25), F.x, F.y, (W + 0.4, 0.5, 0.5), 'trim', faces=('front', 'top', 'bottom', 'left', 'right'))
+            G.box(F.p(W / 2, -0.1, top - 0.62), F.x, F.y, (W + 0.1, 0.22, 0.22), 'trim', faces=('front', 'bottom', 'left', 'right'))
+        if t == 'brick' and nf >= 3 and W > 7 and R.random() < 0.7:
+            PROPS.append(('fire_escape', F.p(W / 2, -0.75, z), F.x, nf))
+    # a blade sign on some fronts
+    if t in ('brick', 'plaster', 'tiled') and R.random() < 0.45 and nf >= 2:
+        b = next_business('blade')
+        blade_sign(G, E, F, R.choice([0.6, W - 0.6]), zf + gfh + 2.9, b)
+    # rooftop: a stair house, AC boxes, a water tank on some
+    if t != 'tower' and R.random() < 0.6:
+        G.box(F.p(W * R.uniform(0.3, 0.7), D * 0.6, top + 1.3), F.x, F.y, (min(3.5, W * 0.4), 3.0, 2.6), 'corrugated')
+    return top
+
+
+def billboard(G, E, F, top):
+    """a billboard on a steel frame on the roof: legs, a catwalk, the print, three lamps lighting it"""
+    W = min(F.width - 1, 11.0)
+    h = W * 3 / 8
+    z0 = top + 1.2
+    for x in (F.width / 2 - W / 2 + 0.6, F.width / 2, F.width / 2 + W / 2 - 0.6):
+        G.box(F.p(x, 1.2, top + 0.6), F.x, F.y, (0.2, 0.2, 1.2 + h), 'metal_grey')
+        G.box(F.p(x, 2.0, top + h / 2), F.x, F.y, (0.12, 1.6, 0.12), 'metal_grey')
+    G.box(F.p(F.width / 2, 0.6, z0 - 0.1), F.x, F.y, (W, 1.0, 0.08), 'metal_grey')
+    G.box(F.p(F.width / 2, 1.2, z0 + h / 2), F.x, F.y, (W + 0.2, 0.15, h + 0.2), 'metal_dark', faces=('back', 'top', 'bottom', 'left', 'right'))
+    m = mat_plain_image('billboard_print', 'billboard_solar')
+    G.quad([F.p(F.width / 2 - W / 2, 1.12, z0), F.p(F.width / 2 + W / 2, 1.12, z0), F.p(F.width / 2 + W / 2, 1.12, z0 + h),
+            F.p(F.width / 2 - W / 2, 1.12, z0 + h)], m.name, [(0, 0), (1, 0), (1, 1), (0, 1)])
+    for k in (-1, 0, 1):
+        p = F.p(F.width / 2 + k * W / 3, 0.1, z0 - 0.2)
+        G.box(p, F.x, F.y, (0.4, 0.3, 0.15), 'metal_dark')
+        SPILL.append((p + Vector((0, 0, 0.1)), (F.y + Vector((0, 0, 1.6))).normalized(), (1.0, 0.95, 0.85), 220.0, 'spot'))
+    SIGNS.append(('billboard (SOLAR FIZZ)', tuple(F.p(F.width / 2, 1.1, z0 + h / 2))))
+
+
+def mat_plain_image(name, img):
+    if name in MATS:
+        return MATS[name]
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    tex = nt.nodes.new('ShaderNodeTexImage')
+    tex.image = image(os.path.join(ART, img + '.png'))
+    tex.name = 'albedo'
+    nt.links.new(tex.outputs['Color'], nt.nodes['Principled BSDF'].inputs['Base Color'])
+    nt.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.5
+    MATS[name] = m
+    return m
+
+
+def build_buildings(col, bvh):
+    G, E = Geo('buildings'), Geo('lit')
+    emit_mat('emit_rooms', 'rooms', 1.3)
+    emit_mat('emit_shops', 'shops', 1.5)
+    lots = L['lots']
+    # the feature tower (the big screen): the tallest tower lot the hill straight looks at; the billboard: a low roof by the corner
+    towers = [i for i, l in enumerate(lots) if l['type'] == 'tower']
+    feature = max(towers, key=lambda i: lots[i]['n64_height']) if towers else -1
+    low = [i for i, l in enumerate(lots) if l['type'] in ('plaster', 'brick') and l['s0'] < 700]
+    board = low[0] if low else -1
+    tops = []
+    for i, lot in enumerate(lots):
+        F = Frame(lot, bvh)
+        if F.width < 4:
+            continue
+        top = building(G, E, F, lot, feature='screen' if i == feature else None)
+        if i == board:
+            billboard(G, E, F, top)
+        tops.append((i, top))
+    return [G.build(col), E.build(col)]
+
+
+# ---------------------------------------------------------------- street: lamps, trees, props
+LAMPS = []
+
+
+def build_street(col, bvh):
+    G = Geo('street')
+    for lp in L['lamps']:
+        head = Vector(S.b(lp['head']))
+        hit = bvh.ray_cast(head + Vector((0, 0, 1)), Vector((0, 0, -1)))
+        base = hit[0] if hit[0] else Vector((head.x, head.y, S.b([0, lp['ground'], 0])[2]))
+        # the arm reaches toward the road: the nearest station's centre
+        st = min(L['stations'], key=lambda s: (s['centre'][0] - lp['head'][0]) ** 2 + (s['centre'][2] - lp['head'][2]) ** 2)
+        c = Vector(S.b(st['centre']))
+        to = Vector((c.x - base.x, c.y - base.y, 0)).normalized()
+        side = Vector((-to.y, to.x, 0))
+        hz = head.z
+        G.box((base.x, base.y, base.z + (hz - base.z) / 2), to, side, (0.18, 0.18, hz - base.z), 'metal_dark')
+        G.box((base.x, base.y, base.z + 0.4), to, side, (0.34, 0.34, 0.8), 'metal_dark')
+        arm = Vector((base.x, base.y, hz)) + to * 0.9
+        G.box(arm, to, side, (1.8, 0.1, 0.1), 'metal_dark')
+        lum = Vector((base.x, base.y, hz - 0.08)) + to * 1.8
+        G.box(lum, to, side, (0.8, 0.32, 0.14), 'metal_dark', faces=('top', 'left', 'right', 'front', 'back'))
+        G.quad([lum + to * -0.38 + side * -0.14 + Vector((0, 0, -0.071)), lum + to * -0.38 + side * 0.14 + Vector((0, 0, -0.071)),
+                lum + to * 0.38 + side * 0.14 + Vector((0, 0, -0.071)), lum + to * 0.38 + side * -0.14 + Vector((0, 0, -0.071))],
+               emit_mat('emit_lamp', 'lamp_lens', 9.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
+        LAMPS.append((lum + Vector((0, 0, -0.2)), (1.0, 0.72, 0.45)))
+    trunks = Geo('trees')
+    for k, t in enumerate(L['trees']):
+        p = Vector(S.b(t['base']))
+        hit = bvh.ray_cast(p + Vector((0, 0, 30)), Vector((0, 0, -1)))
+        if not hit[0]:
+            continue
+        base = hit[0]
+        tree(trunks, base, R.uniform(7.5, 9.5), k)
+    return [G.build(col), trunks.build(col)]
+
+
+def tree(G, base, h, seed):
+    """a street tree: a trunk, three limbs and a crown of crossed leaf-cluster cards (alpha cut out)"""
+    r = random.Random(seed)
+    G.box(base + Vector((0, 0, h * 0.3)), (1, 0, 0), (0, 1, 0), (0.28, 0.28, h * 0.6), 'bark')
+    crown = base + Vector((0, 0, h * 0.68))
+    for k in range(3):
+        a = r.uniform(0, 2 * math.pi)
+        d = Vector((math.cos(a), math.sin(a), 0))
+        G.box(base + Vector((0, 0, h * 0.5)) + d * 0.6 + Vector((0, 0, 0.5)), d, Vector((-d.y, d.x, 0)), (1.4, 0.12, 0.12), 'bark')
+    for k in range(34):
+        u = Vector((r.gauss(0, 1), r.gauss(0, 1), r.gauss(0, 0.7)))
+        u.normalize()
+        c = crown + Vector((u.x * h * 0.3, u.y * h * 0.3, u.z * h * 0.22))
+        s = r.uniform(1.6, 2.4)
+        a = r.uniform(0, math.pi)
+        ax = Vector((math.cos(a), math.sin(a), 0))
+        cell = r.randrange(4)
+        uv = atlas_uv(cell, 2, 0.0)
+        for up in (Vector((0, 0, 1)), Vector((-ax.y, ax.x, 0.3)).normalized()):
+            G.quad([c - ax * s / 2 - up * s / 2, c + ax * s / 2 - up * s / 2, c + ax * s / 2 + up * s / 2, c - ax * s / 2 + up * s / 2], 'cut_leaves', uv)
+
+
+def import_prop(name, keep=None, ratio=None):
+    """a Poly Haven glTF prop, imported into the scene, joined, decimated to ratio; the original kept hidden as the template"""
+    import glob
+    g = glob.glob(os.path.join(DL, name, '*.gltf'))
+    if not g:
+        return None
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=g[0])
+    obs = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
+    if keep:
+        for o in obs:
+            if not any(k in o.name for k in keep):
+                bpy.data.objects.remove(o)
+        obs = [o for o in bpy.data.objects if o.name in {x.name for x in obs if x.name in bpy.data.objects}]
+        obs = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in obs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = obs[0]
+    if len(obs) > 1:
+        bpy.ops.object.join()
+    ob = bpy.context.view_layer.objects.active
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    if ratio:
+        dm = ob.modifiers.new('dec', 'DECIMATE')
+        dm.ratio = ratio
+        bpy.ops.object.modifier_apply(modifier='dec')
+    for o in [o for o in bpy.data.objects if o not in before and o != ob]:
+        bpy.data.objects.remove(o)
+    ob.name = 'tpl_' + name
+    ob.hide_render = True
+    ob.hide_viewport = True
+    return ob
+
+
+def place(tpl, loc, x_axis, col, name, scale=1.0):
+    ob = tpl.copy()
+    ob.data = tpl.data
+    ob.name = name
+    ob.hide_render = ob.hide_viewport = False
+    x = Vector(x_axis).normalized()
+    y = Vector((0, 0, 1)).cross(x)
+    m = Matrix((x, y, Vector((0, 0, 1)))).transposed().to_4x4()
+    ob.matrix_world = Matrix.Translation(loc) @ m @ Matrix.Scale(scale, 4)
+    col.objects.link(ob)
+    return ob
+
+
+def build_props(col, bvh):
+    ac = import_prop('exterior_aircon_unit', keep=['exterior_aircon_unit'], ratio=0.06)
+    fe = import_prop('modular_fire_escape', ratio=0.5)
+    bin_ = import_prop('metal_trash_can', ratio=0.25)
+    hyd = import_prop('fire_hydrant', ratio=0.06)
+    out = []
+    for k, pr in enumerate(PROPS):
+        if pr[0] == 'ac' and ac:
+            out.append(place(ac, pr[1], pr[2], col, f'ac_{k:03d}', 0.5))
+        elif pr[0] == 'fire_escape' and fe:
+            out.append(place(fe, pr[1], pr[2], col, f'fire_escape_{k:03d}', 0.62))
+    # bins and hydrants along the pavements: every few lamps, on the building side of the lamp
+    for k, lp in enumerate(L['lamps']):
+        head = Vector(S.b(lp['head']))
+        hit = bvh.ray_cast(head + Vector((0, 0, 1)), Vector((0, 0, -1)))
+        if not hit[0]:
+            continue
+        st = min(L['stations'], key=lambda s: (s['centre'][0] - lp['head'][0]) ** 2 + (s['centre'][2] - lp['head'][2]) ** 2)
+        c = Vector(S.b(st['centre']))
+        away = Vector((hit[0].x - c.x, hit[0].y - c.y, 0)).normalized()
+        along = Vector((-away.y, away.x, 0))
+        p = hit[0] + away * 0.9 + along * 2.5
+        h2 = bvh.ray_cast(p + Vector((0, 0, 2)), Vector((0, 0, -1)))
+        if not h2[0]:
+            continue
+        if k % 3 == 0 and bin_:
+            out.append(place(bin_, h2[0], along, col, f'bin_{k:02d}', 0.5))
+        elif k % 3 == 1 and hyd:
+            out.append(place(hyd, h2[0], along, col, f'hydrant_{k:02d}', 0.9))
+    return out
+
+
+# ---------------------------------------------------------------- skyline
+def build_skyline(col):
+    """the city beyond the stretch: towers with lit window grids (skyline_windows: 16 px a floor of 3.5 m, 12 px a 3 m bay) beyond
+    the corridor (never inside it: the N64 scenery there is not hidden), most of them in the hill straight's vista, and a landmark: a
+    tall tower with a lit crown and a spire at the end of the vista"""
+    E = Geo('skyline')
+    m = emit_mat('emit_skyline', 'skyline_windows', 1.6).name
+    st = L['stations']
+    end = st[-1]
+    hw = L['stretch']['half_width'] * FT
+    e = Vector(S.b(end['centre']))
+    hd = Vector(S.b([end['centre'][0] + end['heading'][0], end['centre'][1], end['centre'][2] + end['heading'][1]])) - e
+    hd.z = 0
+    hd.normalize()
+    side = Vector((-hd.y, hd.x, 0))
+    r = random.Random(7)
+    spots = []
+    for k in range(22):   # the vista: beyond the end of the stretch
+        spots.append(e + hd * r.uniform(220, 900) + side * r.choice([-1, 1]) * r.uniform(40, 420))
+    for k in range(18):   # either side of the hill straight, behind the rebuilt blocks
+        stt = st[r.randrange(len(st) // 3, len(st))]
+        c = Vector(S.b(stt['centre']))
+        n = Vector(S.b([stt['centre'][0] + stt['normal'][0], stt['centre'][1], stt['centre'][2] + stt['normal'][1]])) - c
+        n.z = 0
+        n.normalize()
+        spots.append(c + n * r.choice([-1, 1]) * r.uniform(hw + 90, hw + 380))
+    for k, p in enumerate(spots):
+        near = min(((Vector(S.b(x['centre'])) - p).to_2d().length for x in st))
+        if near < hw + 40:
+            continue
+        w, d, h = r.uniform(22, 48), r.uniform(22, 40), r.uniform(70, 210)
+        a = r.uniform(0, math.pi)
+        ax = Vector((math.cos(a), math.sin(a), 0))
+        ay = Vector((-ax.y, ax.x, 0))
+        z0 = p.z + S.b([0, end['centre'][1] - 60, 0])[2] - p.z if False else S.b([0, end['centre'][1] - 40, 0])[2]
+        c = Vector((p.x, p.y, z0 + h / 2))
+        X, Y, Z = ax * w / 2, ay * d / 2, Vector((0, 0, h / 2))
+        u0 = r.random()
+        for (q, length) in (((c - X - Y, c + X - Y), w), ((c + X - Y, c + X + Y), d), ((c + X + Y, c - X + Y), w), ((c - X + Y, c - X - Y), d)):
+            a0, b0 = q
+            uv = [(u0, 0), (u0 + length / 128, 0), (u0 + length / 128, h / 224), (u0, h / 224)]
+            E.quad([a0 - Z, b0 - Z, b0 + Z, a0 + Z], m, uv)
+            u0 += length / 128
+        E.quad([c - X - Y + Z, c + X - Y + Z, c + X + Y + Z, c - X + Y + Z], 'metal_dark')
+    # the landmark: on the vista's axis, far
+    p = e + hd * 1100
+    z0 = S.b([0, end['centre'][1] - 40, 0])[2]
+    for (w, h0, h1) in ((60, 0, 210), (44, 210, 300), (30, 300, 360)):
+        c = Vector((p.x, p.y, z0 + (h0 + h1) / 2))
+        X, Y, Z = hd * w / 2, side * w / 2, Vector((0, 0, (h1 - h0) / 2))
+        u0 = 0.3
+        for (a0, b0) in ((c - X - Y, c + X - Y), (c + X - Y, c + X + Y), (c + X + Y, c - X + Y), (c - X + Y, c - X - Y)):
+            uv = [(u0, h0 / 224), (u0 + w / 128, h0 / 224), (u0 + w / 128, h1 / 224), (u0, h1 / 224)]
+            E.quad([a0 - Z, b0 - Z, b0 + Z, a0 + Z], m, uv)
+            u0 += w / 128
+        E.quad([c - X - Y + Z, c + X - Y + Z, c + X + Y + Z, c - X + Y + Z], 'metal_dark')
+    ring = emit_mat('emit_crown', 'lamp_lens', 6.0).name
+    c = Vector((p.x, p.y, z0 + 362))
+    for k in range(16):   # the crown's lit fins, then the spire
+        a0, a1 = 2 * math.pi * k / 16, 2 * math.pi * (k + 0.55) / 16
+        q0 = c + Vector((math.cos(a0), math.sin(a0), 0)) * 15
+        q1 = c + Vector((math.cos(a1), math.sin(a1), 0)) * 15
+        E.quad([q0, q1, q1 + Vector((0, 0, 14)), q0 + Vector((0, 0, 14))], ring, [(0, 0), (1, 0), (1, 1), (0, 1)])
+    E.box(c + Vector((0, 0, 60)), (1, 0, 0), (0, 1, 0), (1.5, 1.5, 120), 'metal_grey')
+    E.box(c + Vector((0, 0, 121)), (1, 0, 0), (0, 1, 0), (2.0, 2.0, 2.0), ring)
+    return E.build(col)
+
+
+# ---------------------------------------------------------------- lights, world
+def build_lights(col):
+    for k, (p, c) in enumerate(LAMPS):
+        ld = bpy.data.lights.new(f'lamp_{k:02d}', 'SPOT')
+        ld.energy = 1600
+        ld.color = c
+        ld.spot_size = math.radians(140)
+        ld.spot_blend = 0.6
+        ld.shadow_soft_size = 0.25
+        ob = bpy.data.objects.new(ld.name, ld)
+        ob.location = p
+        col.objects.link(ob)
+        ld2 = bpy.data.lights.new(f'lamp_{k:02d}_glow', 'POINT')
+        ld2.energy = 60
+        ld2.color = c
+        ld2.shadow_soft_size = 0.3
+        ob2 = bpy.data.objects.new(ld2.name, ld2)
+        ob2.location = p + Vector((0, 0, 0.3))
+        col.objects.link(ob2)
+    for k, sp in enumerate(SPILL):
+        p, d, c, e = sp[:4]
+        kind = sp[4] if len(sp) > 4 else 'area'
+        if kind == 'spot':
+            ld = bpy.data.lights.new(f'board_{k:02d}', 'SPOT')
+            ld.spot_size = math.radians(70)
+            ld.energy = e
+        else:
+            ld = bpy.data.lights.new(f'shop_{k:02d}', 'AREA')
+            ld.shape = 'RECTANGLE'
+            ld.size, ld.size_y = 2.5, 1.8
+            ld.energy = e
+        ld.color = c
+        ob = bpy.data.objects.new(ld.name, ld)
+        ob.location = p
+        ob.rotation_euler = Vector(d).to_track_quat('-Z', 'Y').to_euler()
+        col.objects.link(ob)
+    # the moon: a faint cool key from high behind the corner
+    sun = bpy.data.lights.new('moon', 'SUN')
+    sun.energy = 0.06
+    sun.color = (0.6, 0.7, 1.0)
+    sun.angle = math.radians(1.5)
+    ob = bpy.data.objects.new('moon', sun)
+    ob.rotation_euler = (math.radians(55), 0, math.radians(200))
+    col.objects.link(ob)
+
+
+def build_world(fog=True):
+    sc = bpy.context.scene
+    w = bpy.data.worlds.new('night')
+    sc.world = w
+    w.use_nodes = True
+    nt = w.node_tree
+    bg = nt.nodes['Background']
+    sky = nt.nodes.new('ShaderNodeTexGradient')
+    sky.gradient_type = 'LINEAR'
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tc.outputs['Generated'], sep.inputs[0])
+    ramp = nt.nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].position = 0.45
+    ramp.color_ramp.elements[0].color = (0.035, 0.04, 0.08, 1)
+    ramp.color_ramp.elements[1].position = 0.75
+    ramp.color_ramp.elements[1].color = (0.006, 0.008, 0.025, 1)
+    nt.links.new(sep.outputs['Z'], ramp.inputs['Fac'])
+    nt.links.new(ramp.outputs['Color'], bg.inputs['Color'])
+    bg.inputs['Strength'].default_value = 1.0
+    if fog:
+        vol = nt.nodes.new('ShaderNodeVolumePrincipled')
+        vol.inputs['Density'].default_value = 0.0022
+        vol.inputs['Color'].default_value = (0.55, 0.6, 0.75, 1)
+        vol.inputs['Anisotropy'].default_value = 0.35
+        nt.links.new(vol.outputs[0], nt.nodes['World Output'].inputs['Volume'])
+
+
+# ---------------------------------------------------------------- stages
+def scene():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    col = bpy.data.collections.new('rebuild')
+    sc.collection.children.link(col)
+    bvh = ground_bvh()
+    build_ground(col)
+    build_buildings(col, bvh)
+    build_street(col, bvh)
+    build_props(col, bvh)
+    build_skyline(col)
+    lights = bpy.data.collections.new('lights')
+    sc.collection.children.link(lights)
+    build_lights(lights)
+    build_world()
+    json.dump({'signs': SIGNS, 'lamps': len(LAMPS), 'shops_lit': len(SPILL)}, open(os.path.join(OUT, 'placed.json'), 'w'), indent=1)
+    bpy.ops.wm.save_as_mainfile(filepath=BLEND)
+    print('scene saved', BLEND, 'signs', len(SIGNS), 'lamps', len(LAMPS), 'spill', len(SPILL))
+
+
+def cycles(samples):
+    sc = bpy.context.scene
+    sc.render.engine = 'CYCLES'
+    sc.cycles.device = 'CPU'
+    sc.render.threads_mode = 'FIXED'
+    sc.render.threads = THREADS
+    sc.cycles.samples = samples
+    sc.cycles.use_denoising = True
+    sc.cycles.max_bounces = 4
+    sc.cycles.volume_bounces = 0
+    sc.cycles.volume_step_rate = 4.0
+    sc.view_settings.view_transform = 'AgX'
+    try:
+        sc.view_settings.look = 'AgX - Punchy'
+    except TypeError:
+        pass
+    sc.view_settings.exposure = 1.2
+
+
+def review_cameras():
+    """the review cameras: lane look's three frames (the game's eye and heading), a pavement-level side angle across the hill
+    straight's facades, and an aerial down the straight from above the corner: name -> (eye, direction, vertical fov), Blender space"""
+    cams = {}
+    for name, frame in C.REVIEW_FRAMES.items():
+        eye, fwd = C.camera_at(L, frame)
+        cams[name] = (Vector(S.b(eye)), Vector(C.look_dir_blender(fwd)), C.CAMERA_FOV_Y)
+    a = C.station_at(L, 760)
+    c = Vector(S.b(a['centre']))
+    n = Vector(S.b([a['centre'][0] + a['normal'][0], a['centre'][1], a['centre'][2] + a['normal'][1]])) - c
+    hd = Vector(S.b([a['centre'][0] + a['heading'][0], a['centre'][1], a['centre'][2] + a['heading'][1]])) - c
+    n.z = hd.z = 0
+    eye = c - n.normalized() * 6.0 + Vector((0, 0, 1.7))
+    cams['side_street_level'] = (eye, (n.normalized() * 1.0 + hd.normalized() * 0.9 + Vector((0, 0, 0.32))), 50.0)
+    b = C.station_at(L, 330)
+    e2 = Vector(S.b(b['centre'])) + Vector((0, 0, 70)) - hd.normalized() * 40
+    t2 = Vector(S.b(C.station_at(L, 1000)['centre']))
+    cams['aerial'] = (e2, t2 - e2, 45.0)
+    return cams
+
+
+def shoot_all(prefix):
+    sc = bpy.context.scene
+    only = opt('--only', '')
+    for name, (eye, d, fov) in review_cameras().items():
+        if only and only not in name:
+            continue
+        cd = bpy.data.cameras.new(name)
+        cd.sensor_fit = 'VERTICAL'
+        cd.angle_y = math.radians(fov)
+        cd.clip_start = 0.3
+        cd.clip_end = 2500
+        ob = bpy.data.objects.new(name, cd)
+        sc.collection.objects.link(ob)
+        ob.location = eye
+        ob.rotation_euler = Vector(d).to_track_quat('-Z', 'Y').to_euler()
+        sc.camera = ob
+        sc.render.filepath = os.path.join(OUT, f'{prefix}_{name}.png')
+        bpy.ops.render.render(write_still=True)
+        print('wrote', sc.render.filepath)
+
+
+def still():
+    bpy.ops.wm.open_mainfile(filepath=BLEND, load_ui=False)
+    sc = bpy.context.scene
+    cycles(int(opt('--samples', '64')))
+    w, h = map(int, opt('--res', '1600x900').split('x'))
+    sc.render.resolution_x, sc.render.resolution_y = w, h
+    shoot_all('lit')
+
+
+def clay():
+    """the rebuilt geometry as grey clay (Workbench: one grey, cavity, soft studio light; the signs and lit windows grey too)"""
+    bpy.ops.wm.open_mainfile(filepath=BLEND, load_ui=False)
+    sc = bpy.context.scene
+    sc.render.engine = 'BLENDER_WORKBENCH'
+    sh = sc.display.shading
+    sh.light = 'STUDIO'
+    sh.color_type = 'SINGLE'
+    sh.single_color = (0.62, 0.62, 0.6)
+    sh.show_cavity = True
+    sh.cavity_type = 'BOTH'
+    sh.show_shadows = True
+    sh.shadow_intensity = 0.5
+    sc.display.light_direction = (0.35, -0.45, 0.82)
+    sc.view_settings.view_transform = 'Standard'
+    sc.world.color = (0.1, 0.11, 0.13)
+    w, h = map(int, opt('--res', '1600x900').split('x'))
+    sc.render.resolution_x, sc.render.resolution_y = w, h
+    shoot_all('clay')
+
+
+if STAGE == 'scene':
+    scene()
+elif STAGE == 'still':
+    still()
+elif STAGE == 'clay':
+    clay()
+else:
+    import build_bake  # noqa: E402  (bake / export: tools/rebuild/build_bake.py)
+    build_bake.run(STAGE, OUT, BLEND, THREADS, L, S, opt)

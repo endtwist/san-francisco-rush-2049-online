@@ -1,0 +1,302 @@
+"""tools/rebuild/gen_art.py -- the rebuilt stretch's generated art: the businesses' signs, the window and shop interiors, the skyline's
+window grids and the feature building's screen. Original designs: invented names, lettered in OFL fonts (tools/rebuild/manifest.json),
+no brand, logo or real sign copied.
+
+  python3 -I tools/rebuild/gen_art.py OUT_DIR [--fonts DIR] [--src DOWNLOADS]
+
+Also the tiling materials at their in-game size (prepare_textures) and the street trees' leaf clusters.
+
+Writes OUT_DIR/<name>.png (sRGB, straight alpha) and OUT_DIR/signs.json (each sign's name, kind, size in metres, glow colour).
+Signs are lit boxes and letters: a dark painted metal face, the lettering lit (its colour carries the glow; the runtime's emissive
+material takes it), a thin lit border where the sign is a neon one; neon only as part of the lettering of a sign.
+"""
+import json
+import math
+import os
+import sys
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp/online-rebuild/art'
+FONTS = sys.argv[sys.argv.index('--fonts') + 1] if '--fonts' in sys.argv else '/tmp/online-rebuild/assets/download/fonts'
+os.makedirs(OUT, exist_ok=True)
+RNG = np.random.default_rng(2049)
+
+PINK, CYAN, AMBER, VIOLET, RED, TEAL, GREEN, WHITE = ((255, 60, 170), (60, 220, 255), (255, 170, 60), (170, 90, 255), (255, 60, 50),
+                                                       (40, 230, 190), (90, 255, 120), (255, 240, 220))
+
+# the stretch's businesses: name, kind (what the storefront is), lettering font, glow colour, sign style
+BUSINESSES = [
+    ('KUMO RAMEN', 'noodle bar', 'Righteous-Regular.ttf', PINK, 'neon'),
+    ('HOTEL ORBIT', 'hotel', 'Audiowide-Regular.ttf', CYAN, 'blade'),
+    ('VOLT  ARCADE', 'arcade', 'Monoton-Regular.ttf', VIOLET, 'neon'),
+    ('MIDNIGHT DINER', 'diner', 'Pacifico-Regular.ttf', RED, 'neon'),
+    ('ECHO RECORDS', 'record shop', 'BebasNeue-Regular.ttf', AMBER, 'box'),
+    ('NOVA PHARMACY', 'pharmacy', 'Anton-Regular.ttf', GREEN, 'box'),
+    ('LUNA KARAOKE', 'karaoke bar', 'Pacifico-Regular.ttf', VIOLET, 'blade'),
+    ('SUSHI 24', 'sushi bar', 'Righteous-Regular.ttf', TEAL, 'neon'),
+    ('CIRCUIT CAFE', 'all-night cafe', 'Audiowide-Regular.ttf', AMBER, 'neon'),
+    ('PIXEL BAR', 'bar', 'Monoton-Regular.ttf', CYAN, 'neon'),
+    ('HOTPOT HOUSE', 'hotpot restaurant', 'BebasNeue-Regular.ttf', RED, 'box'),
+    ('LAUNDROMAT', 'laundromat', 'Anton-Regular.ttf', WHITE, 'box'),
+    ('STARLITE', 'cocktail lounge', 'Pacifico-Regular.ttf', PINK, 'blade'),
+    ('GRID GARAGE', 'parking garage', 'Anton-Regular.ttf', GREEN, 'blade'),
+    ('BAO BAO', 'dumpling shop', 'Righteous-Regular.ttf', AMBER, 'neon'),
+    ('OPEN 24H', 'convenience store', 'BebasNeue-Regular.ttf', CYAN, 'box'),
+]
+
+
+def font(name, size):
+    return ImageFont.truetype(os.path.join(FONTS, name), size)
+
+
+def glow(img, colour, radius, strength):
+    """a soft halo of the lit pixels (the lettering's light on the sign's own face)"""
+    a = np.asarray(img.split()[-1], dtype=np.float32) / 255
+    halo = Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius))
+    h = np.asarray(halo, dtype=np.float32)[..., None] / 255 * strength
+    return h * np.array(colour, dtype=np.float32)[None, None, :]
+
+
+def lettering(text, fnt, colour, w, h, pad=0.12, vertical=False):
+    """the lit letters (RGBA, alpha = letter), fitted into w x h"""
+    im = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    if vertical:
+        chars = [c for c in text if c != ' ']
+        n = len(chars)
+        cell = h * (1 - 2 * pad) / n
+        size = int(min(cell * 0.95, w * (1 - 2 * pad)))
+        f = font(fnt, max(size, 8))
+        for i, c in enumerate(chars):
+            bb = d.textbbox((0, 0), c, font=f)
+            x = (w - (bb[2] - bb[0])) / 2 - bb[0]
+            y = h * pad + cell * i + (cell - (bb[3] - bb[1])) / 2 - bb[1]
+            d.text((x, y), c, font=f, fill=colour + (255,))
+        return im
+    size = int(h * (1 - 2 * pad))
+    f = font(fnt, size)
+    while True:
+        bb = d.textbbox((0, 0), text, font=f)
+        if bb[2] - bb[0] <= w * (1 - 2 * pad) or size < 10:
+            break
+        size = int(size * 0.92)
+        f = font(fnt, size)
+    x = (w - (bb[2] - bb[0])) / 2 - bb[0]
+    y = (h - (bb[3] - bb[1])) / 2 - bb[1]
+    d.text((x, y), text, font=f, fill=colour + (255,))
+    return im
+
+
+def sign(name, text, fnt, colour, style, w_m, h_m, ppm=96, vertical=False):
+    """a sign's face: painted dark metal, lit lettering, a neon frame for a neon sign; size in metres"""
+    w, h = int(w_m * ppm), int(h_m * ppm)
+    base = np.zeros((h, w, 3), np.float32)
+    # the face: dark painted metal with a faint vertical grain and an edge bevel
+    base[:] = np.array([16, 15, 18], np.float32)
+    base += RNG.normal(0, 2.0, (h, w, 1))
+    yy, xx = np.mgrid[0:h, 0:w]
+    edge = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
+    base[edge < max(3, ppm // 24)] = np.array([46, 46, 50], np.float32)
+    if style == 'box':   # a backlit box: the whole face glows faintly in its colour, letters dark on it, then lit
+        base[edge >= max(3, ppm // 24)] = np.array(colour, np.float32) * 0.22 + 18
+    lt = lettering(text, fnt, colour, w, h, vertical=vertical)
+    halo = glow(lt, colour, max(2, ppm // 10), 0.9)
+    a = np.asarray(lt, np.float32)[..., 3:4] / 255
+    core = np.minimum(np.array(colour, np.float32) * 0.55 + 140, 255)   # a lit tube / letter is near white at its core
+    rgb = base * (1 - a) + (np.asarray(lt, np.float32)[..., :3] * 0.4 + core * 0.6) * a
+    rgb = np.minimum(rgb + halo * (1 - a), 255)
+    if style == 'neon':   # the tube outline of the sign, inset from the edge
+        o = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(o)
+        m = max(6, ppm // 8)
+        d.rounded_rectangle([m, m, w - 1 - m, h - 1 - m], radius=m * 1.5, outline=colour + (255,), width=max(2, ppm // 32))
+        ao = np.asarray(o, np.float32)[..., 3:4] / 255
+        rgb = np.minimum(rgb * (1 - ao) + core * ao + glow(o, colour, max(2, ppm // 12), 0.7) * (1 - ao), 255)
+    out = Image.fromarray(rgb.astype(np.uint8), 'RGB')
+    out.save(os.path.join(OUT, name + '.png'))
+    return {'name': name, 'text': text, 'style': style, 'size': [w_m, h_m], 'glow': [c / 255 for c in colour], 'vertical': vertical}
+
+
+def interiors(name, kinds, cell=256, n=4, shop=False):
+    """an atlas of n x n room / shop interiors seen through a window: back wall, floor, ceiling light, furniture silhouettes, blinds or
+    curtains; each cell its own light level (the alpha: 0 a dark room, 1 a lit one)"""
+    W = cell * n
+    atlas = np.zeros((W, W, 4), np.float32)
+    for k in range(n * n):
+        cx, cy = (k % n) * cell, (k // n) * cell
+        kind = kinds[k % len(kinds)]
+        warm = RNG.uniform(0, 1)
+        lit = kind != 'dark'
+        tint = np.array([255, 196, 140]) if warm > 0.4 else np.array([200, 225, 255])
+        if shop:
+            tint = np.array([255, 225, 185]) if warm > 0.3 else np.array([225, 245, 255])
+        img = Image.new('RGB', (cell, cell))
+        d = ImageDraw.Draw(img)
+        lvl = RNG.uniform(0.55, 1.0) if lit else RNG.uniform(0.03, 0.08)
+        back = tuple(int(c * lvl * 0.55) for c in tint)
+        d.rectangle([0, 0, cell, cell], fill=back)
+        # floor and ceiling in perspective: the room's box seen from outside, its back wall in the middle
+        m = int(cell * 0.18)
+        fl = tuple(int(c * lvl * 0.3) for c in tint)
+        ce = tuple(int(c * lvl * 0.75) for c in tint)
+        d.polygon([(0, cell), (cell, cell), (cell - m, cell - m), (m, cell - m)], fill=fl)
+        d.polygon([(0, 0), (cell, 0), (cell - m, m), (m, m)], fill=ce)
+        d.polygon([(0, 0), (m, m), (m, cell - m), (0, cell)], fill=tuple(int(c * lvl * 0.45) for c in tint))
+        d.polygon([(cell, 0), (cell - m, m), (cell - m, cell - m), (cell, cell)], fill=tuple(int(c * lvl * 0.4) for c in tint))
+        if lit:   # the ceiling light
+            lx = RNG.uniform(0.3, 0.7) * cell
+            d.rectangle([lx - cell * 0.12, m - 4, lx + cell * 0.12, m + 2], fill=tuple(min(255, int(c * 1.0 + 40)) for c in tint))
+        if shop:   # shelves / counter / menu boards
+            for r in range(3):
+                y = int(cell * (0.35 + 0.17 * r))
+                d.rectangle([m + 6, y, cell - m - 6, y + 5], fill=tuple(int(c * lvl * 0.2) for c in tint))
+                for j in range(int(RNG.integers(6, 14))):
+                    x = RNG.uniform(m + 8, cell - m - 16)
+                    col = tuple(int(v) for v in RNG.integers(40, 230, 3) * lvl)
+                    d.rectangle([x, y - RNG.uniform(8, 22), x + RNG.uniform(5, 12), y], fill=col)
+            d.rectangle([cell * 0.2, cell * 0.78, cell * 0.8, cell], fill=tuple(int(c * lvl * 0.18) for c in tint))
+        else:   # furniture silhouettes, a figure now and then
+            for j in range(int(RNG.integers(1, 4))):
+                x = RNG.uniform(0, cell * 0.8)
+                d.rectangle([x, cell * RNG.uniform(0.55, 0.7), x + RNG.uniform(cell * 0.1, cell * 0.3), cell], fill=tuple(int(c * lvl * 0.12) for c in tint))
+            if lit and RNG.uniform() < 0.25:
+                x = RNG.uniform(cell * 0.2, cell * 0.7)
+                d.ellipse([x, cell * 0.42, x + cell * 0.07, cell * 0.5], fill=(10, 8, 8))
+                d.rectangle([x - cell * 0.01, cell * 0.5, x + cell * 0.08, cell * 0.85], fill=(10, 8, 8))
+            if kind == 'blinds':
+                for y in range(0, cell, 9):
+                    d.line([(0, y), (cell, y)], fill=tuple(int(c * lvl * 0.8) for c in tint), width=4)
+            if kind == 'curtain':
+                for x in range(0, cell, 14):
+                    d.line([(x, 0), (x + 4, cell)], fill=tuple(int(c * lvl * 0.9) for c in tint), width=8)
+        a = np.asarray(img.filter(ImageFilter.GaussianBlur(1.2)), np.float32)
+        atlas[cy:cy + cell, cx:cx + cell, :3] = a
+        atlas[cy:cy + cell, cx:cx + cell, 3] = 255 * (lvl if lit else 0)
+    Image.fromarray(atlas.clip(0, 255).astype(np.uint8), 'RGBA').save(os.path.join(OUT, name + '.png'))
+
+
+def skyline_windows(name, w=512, h=1024):
+    """a distant tower's face: a dark curtain wall with a grid of lit and dark windows, floor bands"""
+    im = np.zeros((h, w, 3), np.float32) + np.array([10, 12, 18])
+    fh, cw = 16, 12
+    for y in range(0, h, fh):
+        for x in range(0, w, cw):
+            r = RNG.uniform()
+            if r < 0.38:
+                c = np.array([255, 200, 130]) if RNG.uniform() < 0.6 else np.array([190, 220, 255])
+                im[y + 3:y + fh - 3, x + 2:x + cw - 2] = c * RNG.uniform(0.35, 0.9)
+            else:
+                im[y + 3:y + fh - 3, x + 2:x + cw - 2] = np.array([18, 22, 32])
+        im[y:y + 2] = np.array([26, 26, 30])
+    Image.fromarray(im.clip(0, 255).astype(np.uint8)).save(os.path.join(OUT, name + '.png'))
+
+
+def screen(name, w=1024, h=576):
+    """the feature building's big screen: an original abstract advert (a gradient field, rings, lettering)"""
+    yy, xx = np.mgrid[0:h, 0:w] / np.array([h, w])[:, None, None]
+    c0, c1 = np.array([255, 40, 150]), np.array([40, 80, 255])
+    t = (xx * 0.7 + yy * 0.3)[..., None]
+    im = c0 * (1 - t) + c1 * t
+    for k in range(6):
+        cx, cy, r = RNG.uniform(0.4, 0.9), RNG.uniform(0.2, 0.8), RNG.uniform(0.08, 0.3)
+        dd = np.sqrt(((xx - cx) * w / h) ** 2 + (yy - cy) ** 2)
+        im += (np.exp(-((dd - r) / 0.01) ** 2))[..., None] * 160
+    img = Image.fromarray(im.clip(0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(img)
+    f = font('Audiowide-Regular.ttf', int(h * 0.2))
+    d.text((w * 0.06, h * 0.22), 'NIGHTFALL', font=f, fill=(255, 255, 255))
+    f2 = font('BebasNeue-Regular.ttf', int(h * 0.11))
+    d.text((w * 0.065, h * 0.5), 'RACE THE CITY  /  2049', font=f2, fill=(255, 230, 250))
+    img.save(os.path.join(OUT, name + '.png'))
+
+
+def billboard(name, w=1024, h=384):
+    """a rooftop billboard's print: an original drink advert, lit from below by its lamps"""
+    yy, xx = np.mgrid[0:h, 0:w] / np.array([h, w])[:, None, None]
+    im = np.array([20, 160, 190]) * (1 - yy[..., None]) + np.array([10, 40, 90]) * yy[..., None]
+    img = Image.fromarray(im.clip(0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(img)
+    d.ellipse([w * 0.66, h * 0.1, w * 0.66 + h * 0.8, h * 0.9], fill=(255, 210, 60))
+    d.ellipse([w * 0.70, h * 0.18, w * 0.66 + h * 0.72, h * 0.82], fill=(255, 150, 30))
+    f = font('Anton-Regular.ttf', int(h * 0.36))
+    d.text((w * 0.05, h * 0.12), 'SOLAR FIZZ', font=f, fill=(255, 255, 255))
+    f2 = font('BebasNeue-Regular.ttf', int(h * 0.16))
+    d.text((w * 0.055, h * 0.6), 'ICE COLD AFTER DARK', font=f2, fill=(220, 250, 255))
+    img.save(os.path.join(OUT, name + '.png'))
+
+
+TEXTURES = {   # source id -> (published name, size): albedo (the AO multiplied in), normal (OpenGL), roughness
+    'asphalt_02': 1024, 'concrete_pavement': 1024, 'brushed_concrete': 1024, 'brick_wall_10': 1024, 'painted_plaster_wall': 1024,
+    'concrete_tile_facade': 1024, 'rectangular_facade_tiles': 1024, 'painted_metal_shutter': 512, 'corrugated_iron_02': 512,
+    'metal_plate': 512, 'leafy_grass': 512, 'bark_platanus': 512,
+}
+
+
+def prepare_textures(src):
+    """the tiling materials at their in-game size (one texel density for the stretch: 1024 texels over the material's tile),
+    PNG (the runtime's decoder): <id>_albedo.png, <id>_normal.png, <id>_rough.png"""
+    for tid, size in TEXTURES.items():
+        d = os.path.join(src, tid)
+        dst = os.path.join(OUT, tid + '_albedo.png')
+        if os.path.exists(dst):
+            continue
+        a = Image.open(os.path.join(d, f'{tid}_diff_2k.jpg')).convert('RGB').resize((size, size), Image.LANCZOS)
+        aop = os.path.join(d, f'{tid}_ao_2k.jpg')
+        if os.path.exists(aop):
+            ao = np.asarray(Image.open(aop).convert('L').resize((size, size), Image.LANCZOS), np.float32) / 255
+            a = Image.fromarray((np.asarray(a, np.float32) * (0.35 + 0.65 * ao)[..., None]).clip(0, 255).astype(np.uint8))
+        a.save(dst)
+        Image.open(os.path.join(d, f'{tid}_nor_gl_2k.jpg')).convert('RGB').resize((size, size), Image.LANCZOS).save(os.path.join(OUT, tid + '_normal.png'))
+        Image.open(os.path.join(d, f'{tid}_rough_2k.jpg')).convert('L').resize((size // 2, size // 2), Image.LANCZOS).save(os.path.join(OUT, tid + '_rough.png'))
+
+
+def leaves(name, w=512):
+    """a street tree's leaf clusters (2 x 2 cells, alpha cut out): overlapping leaves, darker toward each cluster's middle"""
+    im = Image.new('RGBA', (w, w), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    c = w // 2
+    for k in range(4):
+        ox, oy = (k % 2) * c, (k // 2) * c
+        for j in range(140):
+            r = RNG.uniform(0, 0.42) * c
+            t = RNG.uniform(0, 2 * math.pi)
+            x, y = ox + c / 2 + math.cos(t) * r, oy + c / 2 + math.sin(t) * r * 0.85
+            L = RNG.uniform(10, 22)
+            ang = RNG.uniform(0, math.pi)
+            dx, dy = math.cos(ang) * L / 2, math.sin(ang) * L / 2
+            shade = 1 - 0.5 * (1 - r / (0.42 * c))
+            g = RNG.uniform(0.75, 1.1) * shade
+            col = (int(52 * g), int(88 * g), int(34 * g), 255)
+            d.polygon([(x - dx, y - dy), (x - dy * 0.35, y + dx * 0.35), (x + dx, y + dy), (x + dy * 0.35, y - dx * 0.35)], fill=col)
+    im.save(os.path.join(OUT, name + '.png'))
+
+
+def main():
+    prepare_textures(sys.argv[sys.argv.index('--src') + 1] if '--src' in sys.argv else '/tmp/online-rebuild/assets/download')
+    leaves('leaves')
+    lens = np.zeros((64, 64, 3), np.float32) + np.array([255, 214, 170])
+    yy, xx = np.mgrid[0:64, 0:64]
+    lens *= (0.75 + 0.25 * np.exp(-(((xx - 32) / 20.0) ** 2 + ((yy - 32) / 14.0) ** 2)))[..., None]
+    Image.fromarray(lens.clip(0, 255).astype(np.uint8)).save(os.path.join(OUT, 'lamp_lens.png'))
+    signs = []
+    for i, (text, kind, fnt, col, style) in enumerate(BUSINESSES):
+        key = 'sign_%02d' % i
+        if style == 'blade':
+            s = sign(key, text, fnt, col, 'neon', 1.1, 5.2, vertical=True)
+            s['style'] = 'blade'
+        else:
+            s = sign(key, text, fnt, col, style, 5.6, 1.1)
+        s['business'] = kind
+        signs.append(s)
+    interiors('rooms', ['lit', 'blinds', 'curtain', 'dark', 'lit', 'dark', 'blinds', 'dark'])
+    interiors('shops', ['lit'], shop=True)
+    skyline_windows('skyline_windows')
+    screen('screen_nightfall')
+    billboard('billboard_solar')
+    json.dump({'signs': signs}, open(os.path.join(OUT, 'signs.json'), 'w'), indent=1)
+    print(len(signs), 'signs ->', OUT)
+
+
+main()
