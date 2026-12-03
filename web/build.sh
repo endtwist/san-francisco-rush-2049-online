@@ -148,7 +148,7 @@ build_app() {
   $CC -O2 -std=gnu11 -I$GC $PROGRAM_HEAP_FLAGS -c "$PROGRAM_HEAP" -o "$OBJ/program_heap.o"
   # the Windows host's renderer and game session, compiled in place (as Windows compiles gcb.c from the Mac tree); web/src: the rest
   local f
-  for f in "$WIN"/gl.c "$WIN"/hle.c "$WIN"/hle_frame.c "$WIN"/hle_glyph.c "$WIN"/hle_render.c "$WIN"/hle_shaders.c "$WIN"/hle_tex.c "$WIN"/hle_mip.c "$WIN"/hle_glb.c "$WIN"/hle_models.c "$WIN"/hle_smooth.c "$WIN"/hle_widescreen.c "$WIN"/hle_backdrop.c "$WIN"/hle_reflect.c "$WIN"/hle_sky.c "$WIN"/hle_look.c "$WIN"/hle_forest.c "$WIN"/hle_forest_models.c "$WIN"/overlay.c "$WIN"/util.c "$WIN"/game.c \
+  for f in "$WIN"/gl.c "$WIN"/hle.c "$WIN"/hle_frame.c "$WIN"/hle_glyph.c "$WIN"/hle_render.c "$WIN"/hle_shaders.c "$WIN"/hle_tex.c "$WIN"/hle_mip.c "$WIN"/hle_glb.c "$WIN"/hle_models.c "$WIN"/hle_smooth.c "$WIN"/hle_widescreen.c "$WIN"/hle_backdrop.c "$WIN"/hle_reflect.c "$WIN"/hle_sky.c "$WIN"/hle_look.c "$WIN"/hle_material.c "$WIN"/hle_forest.c "$WIN"/hle_forest_models.c "$WIN"/overlay.c "$WIN"/util.c "$WIN"/game.c \
            "$GC"/native/fiber_emscripten.c "$WEB"/src/*.c; do
     case "$f" in */web_match.c) continue;; esac
     $CC $CFLAGS_APP -c "$f" -o "$OBJ/$(basename "${f%.c}").o"

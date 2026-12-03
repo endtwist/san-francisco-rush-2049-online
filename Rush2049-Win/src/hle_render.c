@@ -378,6 +378,7 @@ void hle_bind_tiles(HleRenderer *r, const HleFrame *f, const HleDraw *d, HleDraw
              * (tc / tsize) is at the same place in it whichever tile, and its own chain picks the level from the derivatives in
              * the replacement's texel space. Holding tile k at chain level k (as the N64 level would be) only blurred it: level k
              * of a 4x replacement is still 4x that N64 level, and the hardware already goes there when the surface is that far. */
+            if (k == 0 && r->pass.pass == HLE_PASS_LOOK_SCENE) s->u.look[3] = e->material;   /* the look's surface class */
             mip = e->mipmapped && (!hq || e->upscaled || (d->kind == 0 && !lodOn));
             r->stats.texturesBound++;
             if (e->substituted) r->stats.texturesSubstituted++;

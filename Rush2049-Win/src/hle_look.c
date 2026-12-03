@@ -43,9 +43,11 @@
 #define GL_TIME_ELAPSED 0x88BF
 #endif
 
-enum { SHADOW_SIZE = 2048, BLOOM_LEVELS = 5, MAX_STAGES = 12 };
+enum { SHADOW_SIZE = 2048, BLOOM_LEVELS = 6, MAX_STAGES = 12 };
 #define HLE_ICON_MAX_W 48.0f   /* the HUD's 3D icons: every vertex nearer than this (hle_reflect.c ICON_MAX_W) */
 static const float SHADOW_HALF_EXTENT = 1600.0f;
+static const float SCENERY_SHADOW_HALF_EXTENT = 2600.0f;   /* with the scenery (Venue.sceneryShadows): 2.5 world units a texel */
+static const float SHADOW_AHEAD = 0.55f;
 static const float FOV_KICK = 0.115f;          /* clip x / y scaled by 1 - kick at full boost */
 static const float SHUTTER = 0.45f;            /* motion blur: the fraction of 1/60 s the shutter is open */
 static const float BLUR_MAX_PIXELS = 44.0f;    /* the longest streak at 1440 lines */
@@ -58,44 +60,67 @@ enum { FLAG_SHADOWS = 1, FLAG_REFLECTIONS = 2, FLAG_FOG = 4, FLAG_TAA = 8, FLAG_
 
 float hle_look_view_margin(void) { return 1.0f / (1.0f - FOV_KICK) + 0.02f; }
 
-/* ---- per-venue look (RHLELookVenue.preset) ---- */
+/* ---- per-venue look (RHLELookVenue.preset) ----
+ * Three moods from the tracks' own skies and vertex colours: DAY (TRACK 2 and the battle arenas: blue sky, clouds), DUSK (TRACK 1's
+ * purple dusk, TRACK 3's and TRACK 5's sunsets) and NIGHT (TRACK 4's night city, TRACK 6's dark sky; the stunt arenas' black sky, dry).
+ * Night: the emissive texels (hle_material.c) lifted into HDR for the bloom, haze lit by the lights (in-scattering), a wet mirror road
+ * with streaked reflections. Day: the sun's shadows from the scenery too (not only the cars), a blue haze on distant towers. */
 typedef struct {
     float sun[3], sunColor[3], sunGlow, fogColor[3], fogDensity, fogHeightFalloff, fogMax, wetness, shadowStrength, shadowTint[3];
     float skyExpand, lightGain, surfaceExpand, exposure, contrast, saturation, shadowGrade[3], highlightGrade[3];
     float bloomIntensity, bloomThreshold;
+    float emissiveGain;      /* an emissive texel's light: its colour times 1 + this (HDR) */
+    float scatter;           /* fog in-scattering: the blurred bright lights (the bloom's) added into the fog, times this */
+    float reflAmount, reflRoughness, fresnelMax, wetDarken;   /* the wet road: mirror strength, normal jitter, Fresnel cap, darkening */
+    int reflStretch;         /* the reflections' vertical blur step (half-resolution pixels): light streaks on wet asphalt */
+    float highlightWhite;    /* how far the HDR highlights roll off toward white per channel (a neon tube's white core) */
+    float vignette, grain;
+    int sceneryShadows;      /* the sun's shadow map holds the scenery too (day and dusk: buildings, bridges, walls onto the road) */
 } Venue;
 
 static Venue venue_preset(int venue)
 {
-    Venue v = { { 0.40f, 0.70f, 0.35f }, { 1.0f, 0.85f, 0.65f }, 0, { 0.75f, 0.72f, 0.68f }, 1.0f / 160000, 1.0f / 1500, 0.04f, 0.25f,
-                0.42f, { 0.80f, 0.86f, 1.0f }, 2.0f, 2.0f, 0.6f, 1.0f, 1.05f, 1.07f, { 0.98f, 1.0f, 1.03f }, { 1.03f, 1.0f, 0.96f },
-                0.07f, 0.95f };
-    if (venue == 2) {          /* TRACK 3: sunset ahead, warm */
+    Venue v = { { 0.40f, 0.70f, 0.35f }, { 1.0f, 0.92f, 0.78f }, 0, { 0.70f, 0.78f, 0.90f }, 1.0f / 140000, 1.0f / 1800, 0.10f, 0.25f,
+                0.50f, { 0.78f, 0.86f, 1.0f }, 2.0f, 2.0f, 0.6f, 1.0f, 1.07f, 1.10f, { 0.98f, 1.0f, 1.03f }, { 1.03f, 1.0f, 0.96f },
+                0.06f, 0.95f,
+                0.25f, 0.0f, 0.75f, 0.06f, 0.65f, 0.2f, 1, 0.4f, 0.10f, 0.012f, 1 };
+    if (venue == 0 || venue == 2 || venue == 4) {   /* DUSK: TRACK 1 (purple), TRACK 3 and TRACK 5 (orange): a low warm sun */
         v.sun[0] = 0.552f; v.sun[1] = 0.276f; v.sun[2] = 0.787f;
         v.sunColor[0] = 1.0f; v.sunColor[1] = 0.62f; v.sunColor[2] = 0.32f;
         v.sunGlow = 0.8f;
         v.fogColor[0] = 0.95f; v.fogColor[1] = 0.64f; v.fogColor[2] = 0.50f;
-        v.fogDensity = 1.0f / 140000; v.fogMax = 0.10f;
+        if (venue == 0) { v.fogColor[0] = 0.62f; v.fogColor[1] = 0.45f; v.fogColor[2] = 0.70f; v.sunColor[2] = 0.45f; }
+        v.fogDensity = 1.0f / 120000; v.fogMax = 0.14f;
         v.wetness = 0.55f;
         v.skyExpand = 2.3f;
         v.bloomIntensity = 0.08f; v.bloomThreshold = 0.9f;
-    } else if (venue == 3) {   /* TRACK 4: night city, neon, a wet street; moonlight */
+        v.emissiveGain = 1.5f; v.scatter = 0.25f;
+        v.shadowTint[0] = 0.72f; v.shadowTint[1] = 0.74f; v.shadowTint[2] = 1.0f;
+    } else if (venue == 3 || venue == 5) {   /* NIGHT: TRACK 4 (night city, neon), TRACK 6 (a dark green sky); moonlight, a wet street */
         v.sun[0] = -0.3f; v.sun[1] = 0.5f; v.sun[2] = 0.4f;
         v.sunColor[0] = 0.55f; v.sunColor[1] = 0.62f; v.sunColor[2] = 0.85f;
         v.fogColor[0] = 0.10f; v.fogColor[1] = 0.12f; v.fogColor[2] = 0.22f;
-        v.fogDensity = 1.0f / 40000; v.fogHeightFalloff = 1.0f / 1200; v.fogMax = 0.25f;
+        if (venue == 5) { v.fogColor[0] = 0.10f; v.fogColor[1] = 0.15f; v.fogColor[2] = 0.14f; }
+        v.fogDensity = 1.0f / 30000; v.fogHeightFalloff = 1.0f / 900; v.fogMax = 0.32f;
         v.wetness = 1.0f;
         v.shadowStrength = 0.35f;
         v.skyExpand = 1.0f; v.lightGain = 2.6f; v.surfaceExpand = 1.6f;
-        v.contrast = 1.06f; v.saturation = 1.1f;
-        v.shadowGrade[0] = 0.97f; v.shadowGrade[2] = 1.05f; v.highlightGrade[0] = 1.04f; v.highlightGrade[2] = 0.95f;
-        v.bloomIntensity = 0.11f; v.bloomThreshold = 0.8f;
-    } else if (venue >= 6 && venue <= 13) {   /* battle arenas: dry */
+        v.contrast = 1.08f; v.saturation = 1.12f;
+        v.shadowGrade[0] = 0.96f; v.shadowGrade[1] = 1.0f; v.shadowGrade[2] = 1.06f;
+        v.highlightGrade[0] = 1.04f; v.highlightGrade[1] = 1.0f; v.highlightGrade[2] = 0.95f;
+        v.bloomIntensity = 0.14f; v.bloomThreshold = 0.75f;
+        v.emissiveGain = 2.5f; v.scatter = 0.7f;
+        v.reflAmount = 1.0f; v.reflRoughness = 0.03f; v.fresnelMax = 0.85f; v.wetDarken = 0.3f; v.reflStretch = 3;
+        v.highlightWhite = 0.5f; v.vignette = 0.16f;
+        v.sceneryShadows = 0;
+    } else if (venue >= 6 && venue <= 13) {   /* DAY: the battle arenas, dry */
         v.wetness = 0.15f;
     } else if (venue >= 14 && venue <= 18) {  /* stunt arenas, obstacle course: dry, night skies (a dark fog), a high light */
         v.sun[0] = 0.35f; v.sun[1] = 0.8f; v.sun[2] = 0.3f;
         v.fogColor[0] = 0.08f; v.fogColor[1] = 0.10f; v.fogColor[2] = 0.16f;
+        v.fogMax = 0.04f;
         v.wetness = 0.1f;
+        v.emissiveGain = 2.0f; v.scatter = 0.3f;
     }
     return v;
 }
@@ -155,6 +180,8 @@ typedef struct {
     float vp[16], invVp[16], lightVp[16];
     float size[4], sunDir[4], sunScreen[4], sunColor[4], fogA[4], fogColor[4], shadowP[4], shadowTint[4], ssrP[4], hdrP[4], bloomP[4];
     float gradeP[4], gradeShadow[4], gradeHigh[4], taaP[4], mbP[4];
+    float emiP[4];      /* emissive gain, Fresnel cap, wet darkening, - */
+    float scatterP[4];  /* fog in-scattering, vignette, grain, highlights to white */
     int32_t flags[4];
     float misc[4];
 } LookU;
@@ -190,7 +217,7 @@ static const char *post_common =
 "layout(std140) uniform LookU {\n"
 "    mat4 vp, invVp, lightVp;\n"
 "    vec4 size, sunDir, sunScreen, sunColor, fogA, fogColor, shadowP, shadowTint, ssrP, hdrP, bloomP, gradeP, gradeShadow, gradeHigh,\n"
-"         taaP, mbP;\n"
+"         taaP, mbP, emiP, scatterP;\n"
 "    ivec4 flags;\n"
 "    vec4 misc;\n"
 "} u;\n"
@@ -216,10 +243,15 @@ static const char *post_common =
 "    vec4 r = vec4(u.invVp[0].w, u.invVp[1].w, u.invVp[2].w, u.invVp[3].w);\n"
 "    return 1.0 / dot(r, vec4(uv * 2.0 - 1.0, depth, 1.0));\n"
 "}\n"
-"float look_wet(vec3 n, vec3 sceneGamma) {\n"
+"// the scene's material (hle_shaders.c): a road texture (hle_material.c) is 2.05, an emissive texel 2.1 + 0.35 * its glow\n"
+"bool look_road(float mat) { return abs(mat - 2.05) < 0.02; }\n"
+"float look_glow(float mat) { return mat > 2.09 && mat < 2.5 ? clamp((mat - 2.1) / 0.35, 0.0, 1.0) : 0.0; }\n"
+"float look_wet(vec3 n, vec3 sceneGamma, float mat) {\n"
+"    float up = smoothstep(0.82, 0.95, n.y);\n"
+"    if (look_road(mat)) return up * u.ssrP.w;\n"
 "    float mx = look_max3(sceneGamma), mn = min(sceneGamma.r, min(sceneGamma.g, sceneGamma.b));\n"
 "    float sat = (mx - mn) / max(mx, 1e-3);\n"
-"    return smoothstep(0.82, 0.95, n.y) * (1.0 - smoothstep(0.16, 0.40, sat)) * (1.0 - smoothstep(0.72, 0.95, mx)) * u.ssrP.w;\n"
+"    return up * (1.0 - smoothstep(0.16, 0.40, sat)) * (1.0 - smoothstep(0.72, 0.95, mx)) * u.ssrP.w;\n"
 "}\n";
 
 static const char *post_vs =
@@ -236,7 +268,7 @@ static const char *post_main[POST_COUNT] = {
 "    float d = texelFetch(t_depth, fid, 0).r;\n"
 "    if (mat < 1.5 || mat > 2.5 || d >= 1.0) { o_color = vec4(0.0); return; }\n"
 "    vec3 n = normalize(texelFetch(t_normal, fid, 0).xyz * 2.0 - 1.0);\n"
-"    float wet = look_wet(n, texelFetch(t_scene, fid, 0).rgb);\n"
+"    float wet = look_wet(n, texelFetch(t_scene, fid, 0).rgb, mat);\n"
 "    if (wet < 0.01) { o_color = vec4(0.0); return; }\n"
 "    vec2 uv = (vec2(fid) + 0.5) * u.size.zw;\n"
 "    float pw;\n"
@@ -269,7 +301,8 @@ static const char *post_main[POST_COUNT] = {
 "    vec3 col = mix(u.fogColor.rgb, look_linear(e.rgb / max(e.a, 1e-3)), smoothstep(0.0, 0.6, e.a));\n"
 "    if (hit) {\n"
 "        float fade = smoothstep(0.0, 0.08, min(huv.x, 1.0 - huv.x)) * smoothstep(0.0, 0.08, min(huv.y, 1.0 - huv.y));\n"
-"        col = mix(col, look_linear(texture(t_scene, huv).rgb), fade);\n"
+"        float hg = look_glow(texelFetch(t_motion, ivec2(huv * u.size.xy), 0).z);\n"   /* a lit window / neon mirrored as bright as it is */
+"        col = mix(col, look_linear(texture(t_scene, huv).rgb) * (1.0 + u.emiP.x * hg), fade);\n"
 "    }\n"
 "    o_color = vec4(min(col, 16.0), wet);\n"
 "}\n",
@@ -284,7 +317,7 @@ static const char *post_main[POST_COUNT] = {
 "    o_color = s;\n"
 "}\n",
 /* POST_LIGHT */
-"uniform sampler2D t_scene, t_depth, t_normal, t_motion, t_refl;\n"
+"uniform sampler2D t_scene, t_depth, t_normal, t_motion, t_refl, t_scatter;\n"
 "uniform highp sampler2DShadow t_shadow;\n"
 "void main() {\n"
 "    ivec2 id = ivec2(gl_FragCoord.xy);\n"
@@ -308,6 +341,7 @@ static const char *post_main[POST_COUNT] = {
 "        vec3 p = look_world(uv, d, pw);\n"
 "        vec3 n = normalize(texelFetch(t_normal, id, 0).xyz * 2.0 - 1.0);\n"
 "        bool car = mat < 1.5;\n"
+"        vec3 emit = c * (u.emiP.x * look_glow(mat));\n"   /* emissive: its own light, kept out of the shadows and the wet darkening */
 "        if ((fl & F_SHADOWS) != 0 && !car) {\n"
 "            float ndl = dot(n, u.sunDir.xyz);\n"
 "            vec4 lp = u.lightVp * vec4(p + n * u.shadowP.y, 1.0);\n"
@@ -324,15 +358,16 @@ static const char *post_main[POST_COUNT] = {
 "        }\n"
 "        if ((fl & F_SSR) != 0 && !car) {\n"
 "            vec4 r = texture(t_refl, uv);\n"
-"            float wet = look_wet(n, sc.rgb);\n"
+"            float wet = look_wet(n, sc.rgb, mat);\n"
 "            if (wet > 0.01) {\n"
 "                vec3 v = normalize(p);\n"
-"                float f = min(0.04 + 0.96 * pow(1.0 - clamp(-dot(n, v), 0.0, 1.0), 5.0), 0.65);\n"
+"                float f = min(0.04 + 0.96 * pow(1.0 - clamp(-dot(n, v), 0.0, 1.0), 5.0), u.emiP.y);\n"
 "                float amount = f * wet * u.ssrP.x * clamp(r.a / max(wet, 1e-3), 0.0, 1.0);\n"
-"                c *= 1.0 - 0.2 * wet;\n"
+"                c *= 1.0 - u.emiP.z * wet;\n"
 "                c = mix(c, r.rgb, amount);\n"
 "            }\n"
 "        }\n"
+"        c += emit;\n"
 "        if ((fl & F_FOG) != 0) {\n"
 "            float dist = length(p);\n"
 "            vec3 v = p / max(dist, 1e-3);\n"
@@ -340,8 +375,11 @@ static const char *post_main[POST_COUNT] = {
 "            float g = abs(dy) > 1e-3 ? (1.0 - exp(-dy)) / dy : 1.0;\n"
 "            float amount = min(1.0 - exp(-u.fogA.x * dist * g), u.fogA.w);\n"
 "            float sunAmt = pow(clamp(dot(v, u.sunDir.xyz), 0.0, 1.0), 6.0);\n"
-"            c = mix(c, mix(u.fogColor.rgb, u.sunColor.rgb, sunAmt * 0.4), amount);\n"
+"            vec3 lit = texture(t_scatter, uv).rgb * u.scatterP.x;\n"   /* the haze lit by the bright lights around (last frame's bloom) */
+"            c = mix(c, mix(u.fogColor.rgb, u.sunColor.rgb, sunAmt * 0.4) + lit, amount);\n"
 "        }\n"
+"    } else if ((fl & F_FOG) != 0 && d >= 1.0) {\n"   /* the sky: the haze in front of it */
+"        c += texture(t_scatter, uv).rgb * u.scatterP.x * u.fogA.w;\n"
 "    }\n"
 "    o_color = vec4(c, 1.0);\n"
 "}\n",
@@ -454,6 +492,7 @@ static const char *post_main[POST_COUNT] = {
 "}\n",
 /* POST_TONEMAP */
 "uniform sampler2D t_src, t_bloom, t_motion;\n"
+"float look_shoulder(float x, float k) { return x <= k ? x : k + (1.0 - k) * (1.0 - exp(-(x - k) / (1.0 - k))); }\n"
 "void main() {\n"
 "    ivec2 id = ivec2(gl_FragCoord.xy), lim = ivec2(u.size.xy) - 1;\n"
 "    if (u.flags.y == 1) {\n"   /* RUSH_LOOK_DEBUG=motion */
@@ -471,13 +510,21 @@ static const char *post_main[POST_COUNT] = {
 "    if ((u.flags.x & F_BLOOM) != 0) c += texture(t_bloom, uv).rgb * u.bloomP.z;\n"
 "    c *= u.gradeP.x;\n"
 "    c = 0.18 * pow(max(c, 0.0) / 0.18, vec3(u.gradeP.y));\n"
+"    // the shoulder: on the brightest channel (the hue kept), and for the HDR highlights more and more per channel, so an emissive\n"
+"    // tube's core goes white inside its coloured glow\n"
 "    float m = look_max3(c), k = 0.62;\n"
-"    if (m > k) { float s = k + (1.0 - k) * (1.0 - exp(-(m - k) / (1.0 - k))); c *= s / m; }\n"
+"    vec3 pc = vec3(look_shoulder(c.r, k), look_shoulder(c.g, k), look_shoulder(c.b, k));\n"
+"    if (m > k) c *= look_shoulder(m, k) / m;\n"
+"    c = mix(c, pc, smoothstep(1.0, 6.0, m) * u.scatterP.w);\n"
 "    float l = look_luma(c);\n"
 "    c = max(mix(vec3(l), c, u.gradeP.z), 0.0);\n"
 "    float wsh = 1.0 - smoothstep(0.0, 0.3, l), whi = smoothstep(0.3, 0.9, l);\n"
 "    c *= mix(vec3(1.0), u.gradeShadow.rgb, wsh) * mix(vec3(1.0), u.gradeHigh.rgb, whi);\n"
-"    o_color = vec4(look_gamma(clamp(c, 0.0, 1.0)), 1.0);\n"
+"    vec2 q = (uv - 0.5) * vec2(u.size.x * u.size.w, 1.0);\n"
+"    c *= 1.0 - u.scatterP.y * smoothstep(0.35, 1.0, length(q) * 1.1);\n"
+"    vec3 g = look_gamma(clamp(c, 0.0, 1.0));\n"
+"    g += (look_hash(uvec2(id), uint(u.misc.x) * 3u + 7u) - 0.5) * u.scatterP.z;\n"   /* grain (and a dither against banding) */
+"    o_color = vec4(clamp(g, 0.0, 1.0), 1.0);\n"
 "}\n",
 /* POST_IMAGE: the tone-mapped image into the framebuffer, and the scene's depth */
 "uniform sampler2D t_src, t_depth;\n"
@@ -500,7 +547,7 @@ static GLuint post_program(int pass)
     if (!p) return 0;
     glUseProgram(p);
     static const char *units[] = { "t_scene", "t_depth", "t_normal", "t_motion", "t_refl", "t_shadow", "t_src", "t_hist", "t_bloom",
-                                   "t_lower", "t_level", "t_env" };
+                                   "t_lower", "t_level", "t_env", "t_scatter" };
     for (int k = 0; k < (int)(sizeof units / sizeof units[0]); k++) {
         GLint loc = glGetUniformLocation(p, units[k]);
         if (loc >= 0) glUniform1i(loc, k);
@@ -511,7 +558,7 @@ static GLuint post_program(int pass)
     return p;
 }
 enum { UNIT_SCENE = 0, UNIT_DEPTH, UNIT_NORMAL, UNIT_MOTION, UNIT_REFL, UNIT_SHADOW, UNIT_SRC, UNIT_HIST, UNIT_BLOOM, UNIT_LOWER, UNIT_LEVEL,
-       UNIT_ENV };
+       UNIT_ENV, UNIT_SCATTER };
 
 static int has_ext(const char *name)
 {
@@ -792,7 +839,7 @@ static int fit_view_projection(const HleLook *L, const HleFrame *f, const uint8_
 }
 
 /* orthographic world -> clip from the sun around `centre`, snapped to whole shadow-map texels (RHLELook.sunViewProjection) */
-static void sun_view_projection(const float sunIn[3], const float centre[3], float out[16])
+static void sun_view_projection(const float sunIn[3], const float centre[3], float e, float out[16])
 {
     float f[3] = { -sunIn[0], -sunIn[1], -sunIn[2] }, up[3] = { 0, 1, 0 }, x[3] = { 1, 0, 0 }, r[3], u[3];
     v3_normalize(f);
@@ -800,7 +847,7 @@ static void sun_view_projection(const float sunIn[3], const float centre[3], flo
     if (v3_dot(r, r) < 1e-8f) v3_cross(f, x, r);
     v3_normalize(r);
     v3_cross(r, f, u);
-    const float e = SHADOW_HALF_EXTENT, depth = 20000, texel = 2 * e / SHADOW_SIZE;
+    const float depth = 20000, texel = 2 * e / SHADOW_SIZE;
     float cr = roundf(v3_dot(r, centre) / texel) * texel, cu = roundf(v3_dot(u, centre) / texel) * texel;
     float rows[4][4] = { { r[0] / e, r[1] / e, r[2] / e, -cr / e },
                          { u[0] / e, u[1] / e, u[2] / e, -cu / e },
@@ -961,8 +1008,17 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     const HleEnvScene *envScene = hle_env_scene(r, f, cur);
     float centre[3] = { 0, 0, 0 };
     if (envScene) memcpy(centre, envScene->centre, sizeof centre);
+    /* the scenery's shadows need the map ahead of the car and wider: centred SHADOW_AHEAD of the extent along the camera's heading */
+    int oneView = L->views <= 1;
+    int sceneryShadows = v.sceneryShadows && oneView && envScene && !(getenv("RUSH_LOOK_OFF") && strstr(getenv("RUSH_LOOK_OFF"), "scenery"));
+    float extent = sceneryShadows ? SCENERY_SHADOW_HALF_EXTENT : SHADOW_HALF_EXTENT;
+    if (sceneryShadows) {
+        float fw[3] = { envScene->camera.forward[0], 0, envScene->camera.forward[2] };
+        v3_normalize(fw);
+        for (int k = 0; k < 3; k++) centre[k] += fw[k] * extent * SHADOW_AHEAD;
+    }
     float lightVP[16];
-    sun_view_projection(sun, centre, lightVP);
+    sun_view_projection(sun, centre, extent, lightVP);
     if (prev) {
         call_motion(L, f, cur, prev, xScale);
     }
@@ -980,7 +1036,6 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     r->samples = 1;
 
     /* the shadow map */
-    int oneView = L->views <= 1;
     int shadows = envScene != NULL && oneView;
     if (shadows) {
         stage_begin(L);
@@ -1000,7 +1055,7 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
             int trees = r->config.highQuality && r->config.trees3D;
             for (int i = 0; i < f->ndraws; i++) {
                 int c = f->draws[i].call;
-                casters[i] = L->scene[i] && ((c >= 0 && c < f->ncalls && L->carCall[c]) ||
+                casters[i] = L->scene[i] && (sceneryShadows || (c >= 0 && c < f->ncalls && L->carCall[c]) ||
                                              (trees && hle_forest_kind(f, &f->draws[i], NULL) != HLE_FOREST_NONE));
             }
             sp.filter = casters;
@@ -1060,8 +1115,10 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
                                   u.gradeShadow[k] = v.shadowGrade[k]; u.gradeHigh[k] = v.highlightGrade[k]; }
     u.sunColor[3] = v.sunGlow;
     u.fogA[0] = v.fogDensity; u.fogA[1] = v.fogHeightFalloff; u.fogA[3] = v.fogMax;
-    u.shadowP[0] = v.shadowStrength; u.shadowP[1] = 6; u.shadowP[2] = 0.75f / SHADOW_SIZE;
-    u.ssrP[0] = 0.75f; u.ssrP[1] = 0.06f; u.ssrP[2] = 9000; u.ssrP[3] = v.wetness;
+    u.shadowP[0] = v.shadowStrength; u.shadowP[1] = sceneryShadows ? 10 : 6; u.shadowP[2] = 0.75f / SHADOW_SIZE;
+    u.ssrP[0] = v.reflAmount; u.ssrP[1] = v.reflRoughness; u.ssrP[2] = 9000; u.ssrP[3] = v.wetness;
+    u.emiP[0] = v.emissiveGain; u.emiP[1] = v.fresnelMax; u.emiP[2] = v.wetDarken;
+    u.scatterP[0] = v.scatter; u.scatterP[1] = v.vignette; u.scatterP[2] = v.grain; u.scatterP[3] = v.highlightWhite;
     u.hdrP[0] = v.skyExpand; u.hdrP[2] = v.surfaceExpand;
     u.bloomP[0] = v.bloomThreshold; u.bloomP[1] = 0.5f; u.bloomP[2] = v.bloomIntensity;
     u.gradeP[0] = v.exposure; u.gradeP[1] = v.contrast; u.gradeP[2] = v.saturation; u.gradeP[3] = 0.2f;
@@ -1104,11 +1161,12 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
         draw_into(&L->refl, W2, H2);
         glUseProgram(L->post[POST_BLUR]);
         glUniform2f(L->dirLoc, 1, 0); bind_tex(UNIT_SRC, GL_TEXTURE_2D, L->refl.tex); draw_into(&L->reflB, W2, H2);
-        glUniform2f(L->dirLoc, 0, 1); bind_tex(UNIT_SRC, GL_TEXTURE_2D, L->reflB.tex); draw_into(&L->refl, W2, H2);
+        glUniform2f(L->dirLoc, 0, (float)v.reflStretch); bind_tex(UNIT_SRC, GL_TEXTURE_2D, L->reflB.tex); draw_into(&L->refl, W2, H2);
         stage_end(L, "reflections");
     }
     stage_begin(L);
     bind_tex(UNIT_REFL, GL_TEXTURE_2D, L->refl.tex);
+    bind_tex(UNIT_SCATTER, GL_TEXTURE_2D, L->bloomUp[2].tex);   /* last frame's: this frame's bloom comes after the light */
     glUseProgram(L->post[POST_LIGHT]);
     draw_into(&L->hdrA, W, H);
     stage_end(L, "light");
@@ -1168,7 +1226,7 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     glDepthMask(GL_TRUE);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glDisable(GL_DEPTH_TEST);
-    for (int k = UNIT_ENV; k >= 0; k--) bind_tex(k, k == UNIT_ENV ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, 0);
+    for (int k = UNIT_SCATTER; k >= 0; k--) bind_tex(k, k == UNIT_ENV ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, 0);
     glBindVertexArray(0);
     glUseProgram(0);
     r->pass.filter = L->scene; r->pass.filterKeep = 0;

@@ -449,6 +449,11 @@ static void resolve(HleTexCache *c, const HleTexInfo *info, int i, const HleFram
         c->stats.substituteMs += ms;
         c->frameFileMs += ms;
     }
+    if (c->highQuality && info->w > 0 && info->h > 0) {   /* the look's surface class, from the game's own texels */
+        uint32_t nb = 0;
+        const uint8_t *px = hle_frame_pixels(f, i, &nb);
+        e->material = hle_material_classify(info->key, px && nb >= (uint32_t)info->w * (uint32_t)info->h * 4u ? px : NULL, info->w, info->h);
+    }
     if (!e->tex && info->w > 0 && info->h > 0) {
         uint32_t nb = 0;
         const uint8_t *px = hle_frame_pixels(f, i, &nb);

@@ -142,7 +142,14 @@ typedef struct {
                                texels at their own size (the resources folder holds every extracted texture as a same-size PNG) */
     int provisional;        /* drawn from the frame's own texels while its replacement file waits for a frame with time left (the
                                per-frame budget of file loads, HLE_TEX_FILE_BUDGET_MS); resolved again on a later frame */
+    float material;         /* high quality: the look's surface class from the N64 texels (hle_material.c, HLE_MATERIAL_*) */
 } HleTexEntry;
+
+/* the look's surface classes (hle_material.c), as HleDrawU.look.w: plain, road (asphalt), emissive + its strength (0..1) */
+#define HLE_MATERIAL_PLAIN 0.0f
+#define HLE_MATERIAL_ROAD 1.0f
+#define HLE_MATERIAL_EMISSIVE 2.0f
+float hle_material_classify(uint64_t key, const uint8_t *rgba, int w, int h);
 
 /* High quality: one GL texture (with its mip chain) per replacement file, shared by every key that resolves to it. */
 typedef struct {
