@@ -293,6 +293,67 @@ def banner(name, text, sub, w=2048, h=512):
     img.save(os.path.join(OUT, name + '.png'))
 
 
+def skyline_facades(src):
+    """the distant towers' facades, one repeating tile each (8 bays of 1.5 m by 8 floors of 3.5 m: 12 x 28 m, 1024 px square, so a
+    texel is ~1.2 x 2.7 cm): skyline_<kind>_albedo.png (the wall, the frames, the glass with the sky's gradient in it, the rooms'
+    dim interiors seen through it) and skyline_<kind>_emit.png (only the lit rooms: clustered floors, mostly off; warm 2700 K,
+    cool 4000 K, a few TV-blue; blinds, curtains, a back wall and a ceiling light in each, so they read as rooms, not squares).
+    kinds: glass (curtain wall), concrete (punched), brick (punched), apartment (balconied)"""
+    W = 1024
+    bays, floors = 8, 8
+    bw, fh = W // bays, W // floors
+    kinds = {'glass': ((22, 26, 34), 0.9, 0.08), 'concrete': ((70, 70, 74), 0.55, 0.16), 'brick': ((72, 44, 38), 0.5, 0.18),
+             'apartment': ((60, 58, 62), 0.6, 0.14)}
+    temps = [np.array([255, 178, 100]), np.array([255, 205, 150]), np.array([215, 230, 255]), np.array([120, 150, 255])]
+    for kind, (wall, win_w, frame) in kinds.items():
+        alb = np.zeros((W, W, 3), np.float32) + np.array(wall, np.float32)
+        emi = np.zeros((W, W, 3), np.float32)
+        alb += RNG.normal(0, 4, (W, W, 1))
+        lit_floor = RNG.uniform(0, 1, floors) < 0.4          # whole floors on or off (offices) ...
+        for f in range(floors):
+            run_lit = lit_floor[f]
+            for b in range(bays):
+                if RNG.uniform() < 0.25:
+                    run_lit = not run_lit                         # ... in clusters along them
+                x0 = b * bw + int(bw * (1 - win_w) / 2)
+                x1 = (b + 1) * bw - int(bw * (1 - win_w) / 2)
+                y0 = f * fh + int(fh * frame)
+                y1 = (f + 1) * fh - int(fh * 0.12)
+                if kind == 'glass':
+                    y0 = f * fh + int(fh * 0.22)                  # spandrel band
+                h, w = y1 - y0, x1 - x0
+                yy = np.linspace(0, 1, h)[:, None, None]
+                glass = np.array([30, 40, 62]) * (1 - yy) + np.array([14, 16, 26]) * yy   # the night sky in the glass, darker down
+                room = glass.copy() + 0
+                if run_lit and RNG.uniform() < 0.85:
+                    tint = temps[min(3, int(RNG.choice(4, p=[0.45, 0.25, 0.22, 0.08])))]
+                    lvl = RNG.uniform(0.35, 1.0)
+                    back = tint * lvl * 0.55
+                    rm = np.zeros((h, w, 3)) + back
+                    rm[: max(2, h // 10)] = np.minimum(tint * lvl * 1.1, 255)            # the ceiling light
+                    rm[int(h * 0.7):] *= 0.5                                              # the floor and desks, darker
+                    if RNG.uniform() < 0.4:                                               # blinds
+                        rm[::4] *= 0.45
+                    if RNG.uniform() < 0.3:                                               # a curtain half drawn
+                        rm[:, : int(w * RNG.uniform(0.2, 0.6))] *= 0.35
+                    if RNG.uniform() < 0.35:                                              # someone / a plant / a shelf
+                        cx = int(RNG.uniform(0.2, 0.8) * w)
+                        rm[int(h * 0.45):, max(0, cx - w // 10): cx + w // 10] *= 0.3
+                    emi[y0:y1, x0:x1] = rm
+                    alb[y0:y1, x0:x1] = rm * 0.35 + glass * 0.65
+                else:
+                    alb[y0:y1, x0:x1] = glass + RNG.normal(0, 2, (h, w, 1))
+                # the frame and a mullion
+                alb[y0:y1, x0:x0 + 3] = alb[y0:y1, x1 - 3:x1] = np.array(wall) * 1.3
+                alb[y0:y0 + 3, x0:x1] = np.array(wall) * 1.3
+                alb[y0:y1, (x0 + x1) // 2 - 1:(x0 + x1) // 2 + 1] = np.array(wall) * 1.2
+                if kind == 'apartment':                                                   # balcony rail across the bay
+                    alb[y1 - int(h * 0.3):y1 - int(h * 0.3) + 3, x0:x1] = (90, 90, 96)
+                    emi[y1 - int(h * 0.3):y1 - int(h * 0.3) + 3, x0:x1] *= 0.2
+        Image.fromarray(alb[::-1].clip(0, 255).astype(np.uint8)).save(os.path.join(OUT, f'skyline_{kind}_albedo.png'))
+        Image.fromarray(emi[::-1].clip(0, 255).astype(np.uint8)).save(os.path.join(OUT, f'skyline_{kind}_emit.png'))
+
+
 def skyline_windows(name, w=512, h=1024):
     """a distant tower's face: a dark curtain wall with a grid of lit and dark windows, floor bands"""
     im = np.zeros((h, w, 3), np.float32) + np.array([10, 12, 18])
@@ -504,6 +565,7 @@ def main():
     interiors('rooms', ['lit', 'blinds', 'curtain', 'dark', 'lit', 'dark', 'blinds', 'dark'])
     interiors('shops', ['lit'], shop=True)
     skyline_windows('skyline_windows')
+    skyline_facades(None)
     screen('screen_nightfall')
     billboard('billboard_solar')
     json.dump({'signs': signs}, open(os.path.join(OUT, 'signs.json'), 'w'), indent=1)
