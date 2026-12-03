@@ -225,7 +225,7 @@ static unsigned char *wheel_mesh(const HleFrame *f, const HleCall *call, const f
  * Textures go to render2 once, by key. Record per vertex: 10 f32 (position, uv, rgba shade 0..1, wrap flags); per batch: 4 i32 (first
  * vertex, count, texture id, kind: 1 cut-out, 2 decal). */
 enum { TRACK_TEX_SLOTS = 8192 };
-static struct { uint64_t key[TRACK_TEX_SLOTS]; int id[TRACK_TEX_SLOTS]; int used[TRACK_TEX_SLOTS]; } g_trackTex;
+static struct { uint64_t key[TRACK_TEX_SLOTS]; int id[TRACK_TEX_SLOTS]; int used[TRACK_TEX_SLOTS]; unsigned char soft[TRACK_TEX_SLOTS]; } g_trackTex;
 static float *g_trackVerts; static int g_trackVertCap;
 static int32_t *g_trackBatches; static int g_trackBatchCap;
 
@@ -238,19 +238,24 @@ EM_JS(void, r2bridge_track, (const float *verts, int nverts, const int *batches,
                                      HEAP32.subarray(Number(batches) >> 2, (Number(batches) >> 2) + nbatches * 4), nbatches);
 });
 
-static int track_texture(const HleFrame *f, int ti)
+/* a texture's id in render2 (-1: none); *soft: its alpha is graded (smoke, glows), not a cut-out's 0 / 1 */
+static int track_texture(const HleFrame *f, int ti, int *soft)
 {
+    *soft = 0;
     if (ti < 0 || ti >= f->ntex) return -1;
     uint64_t key = f->tex[ti].key;
     uint32_t k = (uint32_t)(key ^ (key >> 29) ^ (key >> 41)) & (TRACK_TEX_SLOTS - 1);
     for (int n = 0; n < TRACK_TEX_SLOTS && g_trackTex.used[k]; n++, k = (k + 1) & (TRACK_TEX_SLOTS - 1))
-        if (g_trackTex.key[k] == key) return g_trackTex.id[k];
+        if (g_trackTex.key[k] == key) { *soft = g_trackTex.soft[k]; return g_trackTex.id[k]; }
     uint32_t bytes = 0;
     const uint8_t *px = hle_frame_pixels(f, ti, &bytes);
     if (!px || bytes != (uint32_t)(f->tex[ti].w * f->tex[ti].h * 4)) return -1;   /* no texels this frame: untextured, tried again later */
     if (g_trackTex.used[k]) return -1;   /* the table is full */
     int id = r2bridge_track_texture(f->tex[ti].w, f->tex[ti].h, px);
-    g_trackTex.used[k] = 1; g_trackTex.key[k] = key; g_trackTex.id[k] = id;
+    uint32_t graded = 0, n = bytes / 4;
+    for (uint32_t i = 0; i < n; i++) graded += px[i * 4 + 3] > 24 && px[i * 4 + 3] < 232;
+    g_trackTex.used[k] = 1; g_trackTex.key[k] = key; g_trackTex.id[k] = id; g_trackTex.soft[k] = graded * 5 > n;   /* over a fifth graded */
+    *soft = g_trackTex.soft[k];
     return id;
 }
 
@@ -277,7 +282,8 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             int count = (int)(d->n / 3) * 3;
             if (pass == 0) { nv += count; nb++; continue; }
             int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
-            int tex = track_texture(f, ti);
+            int soft = 0, tex = track_texture(f, ti, &soft);
+            if (st.blend == 1 && soft) continue;   /* smoke, glows: a cut-out of them is a blot (no blended pass yet) */
             const HleTile *t = &d->tiles[d->texTile >= 0 && d->texTile < 8 ? d->texTile : 0];
             float fs = shift_factor(t->shifts), ft = shift_factor(t->shiftt), us = (float)t->uls / 4, ut = (float)t->ult / 4;
             float w = tex >= 0 ? (float)f->tex[ti].w : 1, h = tex >= 0 ? (float)f->tex[ti].h : 1;
