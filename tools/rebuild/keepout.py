@@ -8,8 +8,9 @@ tools/xtrack/n64road.py), not from a list of spots.
                buildings, behind their walls)
   the margin   the course grown MARGIN_FT sideways where no wall bounds it; next to a wall the cell touching it stays free (a facade
                on the game's wall line and what stands up to ~1 ft proud of it is where the game's wall stops the car)
-  the envelope from the surface up CLEAR_FT: the car and the chase camera (it rides ~2.5 m above the car and a few metres behind it,
-               so over the course; over the hill straight's crest render2's drive put it ~7 m over the surface)
+  the envelope from the surface up to the car's roof and the chase camera's eye: the eye rides up to 3.2 m over the car, up to 7.5 m
+               behind (and beside) it, so per cell up to 3.2 m (+ its radius) over the highest course surface within 7.5 m; then raised
+               around every eye recorded closest to the scene (camera_eyes.json: a car flying the crest put it ~7 m up)
 
   KeepOut(path).intrudes(points)  -> bool per point (points: (n, 3) game feet)
   python3 -I tools/rebuild/keepout.py [ROAD.bin] --png OUT.png [--box x0 z0 x1 z1]   a map of the course, walls and margin
@@ -30,12 +31,16 @@ import n64road as R  # noqa: E402
 ROAD = os.path.join(ROOT, 'Rush2049-Mac', 'Resources', 'data', 'res', '142_road_TRACK4.bin')
 CELL = 1.0          # feet
 MARGIN_FT = 4.0     # ~1.2 m beside the drivable surface
-CLEAR_FT = 27.0     # ~8.2 m above it: the chase camera rides ~2.5 m over the car, and ~7 m over the surface where the car flies a crest
+CAR_FT = 1.6 / 0.3048          # the car's height
+EYE_UP_FT = (3.2 + 0.25) / 0.3048   # the chase camera's eye over the car (the game's camera over a recorded drive: tools/parity config), + its radius
+EYE_BACK_FT = 7.5 / 0.3048     # how far behind (and, yawing, beside) the car the eye rides
+EYES = os.path.join(HERE, 'camera_eyes.json')
+CLEAR_FT = EYE_UP_FT           # (kept for the report line)
 WALL = 5
 
 
 class KeepOut:
-    def __init__(self, path=ROAD, margin=MARGIN_FT, clear=CLEAR_FT):
+    def __init__(self, path=ROAD, margin=MARGIN_FT, clear=CLEAR_FT, eyes=EYES):
         r = R.parse(open(path, 'rb').read())
         polys = R.world_polys(r)
         kind = r['polys']['flags'] & 15
@@ -104,6 +109,29 @@ class KeepOut:
             nlo[wall] = glo[wall]
             nhi[wall] = ghi[wall]
             glo, ghi = nlo, nhi
+        # the envelope's top per cell: the car's roof over the surface, and the chase camera's eye: up to EYE_UP_FT over the car's
+        # surface wherever the car can be within EYE_BACK_FT (the highest course surface around, so an uphill car's camera behind it is
+        # held); then raised to hold every eye recorded closest to the scene (a car flying a crest)
+        fin = np.isfinite(ghi)
+        m = np.where(fin, ghi, -np.inf)
+        for _ in range(int(round(EYE_BACK_FT / CELL))):
+            n_ = m.copy()
+            for dz, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                n_ = np.maximum(n_, np.roll(m, (dz, dx), (0, 1)))
+            n_[~fin | wall] = -np.inf   # not across a wall: the camera follows the car along the course
+            m = n_
+        top = np.where(fin, np.maximum(ghi + CAR_FT, m + EYE_UP_FT), -np.inf)
+        self.raised = 0
+        if eyes and os.path.exists(eyes):
+            import json
+            r_ = int(30 / CELL)
+            for x, y, z in json.load(open(eyes))['eyes']:
+                i, j = int((x - self.x0) / CELL), int((z - self.z0) / CELL)
+                sl = (slice(max(0, j - r_), j + r_ + 1), slice(max(0, i - r_), i + r_ + 1))
+                need = y + 1.0
+                if fin[sl].any() and (top[sl][fin[sl]] < need).any():
+                    top[sl] = np.where(fin[sl], np.maximum(top[sl], need), top[sl])
+                    self.raised += 1
         # the cells touching a wall stay free: a facade on the wall line, its sills, string courses and flush signs (up to ~1 ft
         # proud of it) are where the game's own wall stops the car
         near = wall.copy()
@@ -111,7 +139,8 @@ class KeepOut:
             near |= np.roll(wall, (dz, dx), (0, 1))
         glo[near] = np.inf
         ghi[near] = -np.inf
-        self.lo, self.hi, self.wall, self.clear = glo, ghi, wall, clear
+        top[near] = -np.inf
+        self.lo, self.hi, self.top, self.wall, self.clear = glo, ghi, top, wall, clear
 
     def _reachable(self, free, seeds):
         """the free cells 4-connected to any seed (runs per row, joined row to row: a union-find over the runs)"""
@@ -188,7 +217,18 @@ class KeepOut:
         lo = self.lo[j[ok], i[ok]]
         hi = self.hi[j[ok], i[ok]]
         y = pts[ok, 1]
-        out[ok] = np.isfinite(hi) & (y > lo - 1.0) & (y < hi + self.clear)
+        top = self.top[j[ok], i[ok]]
+        out[ok] = np.isfinite(hi) & (y > lo - 1.0) & (y < top)
+        return out
+
+    def top_at(self, pts):
+        """the envelope's top (feet) over each point (x, z of (n, 3) game feet); -inf where there is no course"""
+        pts = np.asarray(pts, np.float64).reshape(-1, 3)
+        i = ((pts[:, 0] - self.x0) / CELL).astype(int)
+        j = ((pts[:, 2] - self.z0) / CELL).astype(int)
+        ok = (i >= 0) & (i < self.nx) & (j >= 0) & (j < self.nz)
+        out = np.full(len(pts), -np.inf)
+        out[ok] = self.top[j[ok], i[ok]]
         return out
 
     def png(self, path, box=None):

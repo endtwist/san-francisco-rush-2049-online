@@ -1,0 +1,50 @@
+{
+ "note": "the chase camera's eye where it came closest to the rebuilt scene in render2's hand-driven run (tools/render2/drive.mjs, ~/Downloads/rush-wgpu-review/round3/collision_spots/spots.txt, 'Eye' rows), in the game's world (feet): keepout.py raises its envelope to hold them",
+ "eyes": [
+  [
+   5536.31,
+   151.57,
+   -331.91
+  ],
+  [
+   5473.32,
+   223.09,
+   -510.06
+  ],
+  [
+   5460.19,
+   206.36,
+   -585.52
+  ],
+  [
+   4677.06,
+   162.07,
+   -600.28
+  ],
+  [
+   4694.77,
+   154.52,
+   -585.19
+  ],
+  [
+   4795.49,
+   154.85,
+   -596.34
+  ],
+  [
+   4963.47,
+   154.85,
+   -557.63
+  ],
+  [
+   4615.38,
+   107.28,
+   -424.75
+  ],
+  [
+   4608.16,
+   77.75,
+   -329.94
+  ]
+ ]
+}
