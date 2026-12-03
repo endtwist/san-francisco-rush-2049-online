@@ -111,8 +111,24 @@ class GameFont:
         return (self.fixed_width if self.monospace else x1 - x0 + 1) + self.char_gap
 
 
+TRACE_CACHE = None   # --trace-cache: a folder of <font>.pkl (traced() results), keyed by the font's page keys
+
+
 def traced(font):
     """code -> contours (N64 texels, relative to the glyph box's top-left), cleaned (outline.clean)."""
+    if TRACE_CACHE:
+        import pickle
+        path = os.path.join(TRACE_CACHE, '%s_%s.pkl' % (font.name, '_'.join(font.keys)))
+        if os.path.exists(path):
+            return pickle.load(open(path, 'rb'))
+        out = traced_now(font)
+        os.makedirs(TRACE_CACHE, exist_ok=True)
+        pickle.dump(out, open(path, 'wb'))
+        return out
+    return traced_now(font)
+
+
+def traced_now(font):
     out = {}
     for code in sorted(font.glyphs):
         cell = font.cell_of(code)
@@ -338,7 +354,10 @@ def main():
     ap.add_argument('--out', help='output folder (default PACK/local)')
     ap.add_argument('--review', help='folder for review sheets')
     ap.add_argument('--fonts', help='only these font resources (comma separated, e.g. 032_font_aero_plain12)')
+    ap.add_argument('--trace-cache', help='folder keeping each font\'s traces between runs (they depend on the pack\'s pages only)')
     args = ap.parse_args()
+    global TRACE_CACHE
+    TRACE_CACHE = args.trace_cache
     out = args.out or os.path.join(args.pack, 'local')
     report = json.load(open(os.path.join(args.pack, 'fonts.json')))
     boxes = json.load(open(os.path.join(args.pack, 'textures', fonts.GLYPH_BOXES)))

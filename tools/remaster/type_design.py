@@ -398,12 +398,21 @@ def g_Q(m, g):
 
 
 def s_frames(m, g, upper_closed, upper_corners, lower_closed, lower_corners, mid=0.52):
-    """Two frames stacked on a shared middle bar at `mid` of the cap height (S, 2, 5)."""
+    """Two frames stacked on a shared middle bar at `mid` of the cap height (S, 2, 5). In the shared bar each frame keeps only
+    what lies inside the other's outline too, so a square end never pokes past the other's rounded corner."""
     y = m.top + m.height * mid
-    up = frame(m, g.x0, m.top, g.x1, y + m.bar / 2, closed=upper_closed, corners=upper_corners,
-               radius=min(m.radius, (y + m.bar / 2 - m.top) * 0.5))
-    low = frame(m, g.x0, y - m.bar / 2, g.x1, m.base, closed=lower_closed, corners=lower_corners,
-                radius=min(m.radius, (m.base - y + m.bar / 2) * 0.5))
+    y_up, y_low = y + m.bar / 2, y - m.bar / 2
+    r_up, r_low = min(m.radius, (y_up - m.top) * 0.5), min(m.radius, (m.base - y_low) * 0.5)
+    up = frame(m, g.x0, m.top, g.x1, y_up, closed=upper_closed, corners=upper_corners, radius=r_up)
+    low = frame(m, g.x0, y_low, g.x1, m.base, closed=lower_closed, corners=lower_corners, radius=r_low)
+    band = rect(g.x0 - 1, y_low, g.x1 + 1, y_up)
+
+    def outer(y0, y1, corners, r):
+        c = corners.split()
+        return rrect(g.x0, y0, g.x1, y1, *[(r, r) if k in c else (0, 0) for k in ('tl', 'tr', 'br', 'bl')])
+    up_outer, low_outer = outer(m.top, y_up, upper_corners, r_up), outer(y_low, m.base, lower_corners, r_low)
+    up = union(diff(up, band), inter(inter(up, band), low_outer))
+    low = union(diff(low, band), inter(inter(low, band), up_outer))
     return union(up, low)
 
 
