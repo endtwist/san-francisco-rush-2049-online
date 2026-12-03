@@ -338,6 +338,7 @@ static int you_host(void) { return g_state.room.in_room && g_state.room.you_are_
 /* NEW: the host started the race and its countdown runs: the room lobby's rows and keys are off until the race takes the screen (the
  * lobby has no way to call a started race off, so nothing on the screen can) */
 static int match_counting_down(void);
+static int lobby_locked(void);
 static int race_running(void);
 static void step_sel(int dir);
 static const OnlineSeat *your_seat(void)
@@ -664,8 +665,8 @@ static u32 edge_alpha(f32 y)
 #define HROW_SPACING_4 36.0f               /* four rows (the host's room lobby, with ROOM SETTINGS): closer, down to the foot of the screen */
 #define HROW_SPACING_5 29.0f               /* five (a host who joined during the race, with WATCH RACE): closer still */
 #define LOBBY_ROWS_FULL 4                  /* the room lobby with this many rows has no ROOM CODE line: the code is on the info line */
-/* ... a little wider than the MAIN MENU's, so their longest label (START RACE) centred on the pill clears the cursor */
-#define HROW_PILL_SCALE 1.08f
+/* ... a little wider than the MAIN MENU's, so their longest label (ROOM SETTINGS) centred on the pill clears the cursor */
+#define HROW_PILL_SCALE 1.13f
 #define ROOM_CODE_Y     208                /* the room lobby's ROOM CODE line (screen y, under the rows) */
 #define ROW_OFF_ALPHA   0x60u              /* a row that is off (the lobby's during the race countdown): its pill and text this faded */
 #define HROW_PILL_HALF  (PILL_S1_HALF * HROW_PILL_SCALE)
@@ -693,7 +694,7 @@ static void update_pills(void)
         obj_orient2(R_CURSOR, HALF_PI, a, 0.4f, 1);
     }
     if (g_hrow) {                                              /* lobby / results: compact rows under the table */
-        int off = g_sc == SC_LOBBY && match_counting_down();   /* dimmed, none lit, no cursor */
+        int off = g_sc == SC_LOBBY && lobby_locked();   /* dimmed, none lit, no cursor */
         for (int i = 0; i < g_nrows; i++) {
             int row_off = off || !g_rowon[i];                    /* a row that is off on its own (START RACE while racing): dimmed too */
             if (row_off) REC(R_ROW + i)->angle = 0.0f;       /* unlit at once: no pill edge-on mid-flip while the rows are off */
@@ -933,7 +934,7 @@ static void input(void)
         if (g_bsel >= g_btop + 8) g_btop = g_bsel - 7;
         return;
     }
-    if (g_sc == SC_LOBBY && match_counting_down()) { g_pick = 0; return; }    /* the rows are off: no key does anything */
+    if (g_sc == SC_LOBBY && lobby_locked()) { g_pick = 0; return; }    /* the rows are off: no key does anything */
     if (g_sc == SC_LOBBY && g_pick) { pick_input(b, rp); return; }
     if (g_sc == SC_LOBBY && you_host() && !race_running()) {      /* the host's controls (not while the room races) */
         if (b & B_R) { snd_ok(b); create_open(1); return; }                          /* ROOM SETTINGS */
@@ -1040,6 +1041,17 @@ static int match_counting_down(void)
     return !g_match_started || strcmp(g_state.match.match_id, g_match_seen) != 0;   /* a new match before follow_host saw it */
 }
 
+/* NEW: the room lobby's rows are off: during the countdown, and after it until this page's race takes the screen (the match stays
+ * valid for a racer until its MATCH_DONE; a page with no seat in it, a late joiner, keeps its rows) */
+static int lobby_locked(void)
+{
+    if (match_counting_down()) return 1;
+    if (!g_state.match.valid) return 0;
+    for (int s = 0; s < ONLINE_MAX_SEATS; s++)
+        if (g_state.match.seats[s].is_you) return 1;
+    return 0;
+}
+
 /* NEW: the room races and this page's countdown (if it has one) is over: the lobby shows the race in progress, its START RACE / READY
  * off. A page that joined during the race, or came back to the lobby from it, waits for the next race. */
 static int race_running(void)
@@ -1137,11 +1149,6 @@ static void draw_rows(void)
         if (g_hrow || g_rows[i].kind == 0) {          /* centred on the pill */
             const f32 at[3] = { pill_text_x(r->xf.pos_x), r->xf.pos_y, r->xf.pos_z };
             proj(at, &x, &y);
-            /* a label wider than START RACE (the widest the pills were sized for: ROOM SETTINGS) moves right, clear of the cursor */
-            if (g_hrow) {
-                s32 over = text_w(hstr(g_rows[i].label)) - text_w(hstr("START RACE"));
-                if (over > 0) x += over / 3;
-            }
             text_c(x, y, hstr(g_rows[i].label));
         } else {
             proj(&r->xf.pos_x, &x, &y);
@@ -1324,7 +1331,7 @@ static void draw_lobby(void)
         snprintf(b, sizeof b, "ALL READY - STARTING IN %d", left_ms > 0 ? (left_ms + 999) / 1000 : 0);
         line_s(133, b, C_GREEN);
     } else if (g_state.match.valid) {
-        line_s(133, "RACE IN PROGRESS", C_GREEN);
+        line_s(133, lobby_locked() ? "ALL READY - STARTING" : "RACE IN PROGRESS", C_GREEN);
     } else if (g_pick) {
         line_s(133, "A KICK   R HAND OVER HOST   B BACK", C_YELLOW);
     } else if (g_state.status[0]) {
