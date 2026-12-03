@@ -158,6 +158,19 @@ def ink_box(contours):
     return a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max()
 
 
+def level_width(contours):
+    """The ink's width along the level line through the middle of its height (a slash's level stroke width)."""
+    box = ink_box(contours)
+    y = (box[1] + box[3]) / 2
+    xs = []
+    for c in contours:
+        p = outline.flatten(c, 0.02)
+        q = np.roll(p, -1, axis=0)
+        cross = (p[:, 1] - y) * (q[:, 1] - y) < 0
+        xs += list(p[cross, 0] + (y - p[cross, 1]) * (q[cross, 0] - p[cross, 0]) / (q[cross, 1] - p[cross, 1]))
+    return max(xs) - min(xs) if len(xs) >= 2 else None
+
+
 def fit_radius(contours):
     """The outer corner radius of a rounded-rectangle 'O': at each corner of its ink box, the trace passes r (sqrt 2 - 1)
     from the corner along the diagonal."""
@@ -211,7 +224,7 @@ def vector_font(font):
         box = ink_box(cs)
         contours = None
         if box is not None:
-            g = type_design.Glyph(box[0], box[2], box[1], box[3])
+            g = type_design.Glyph(box[0], box[2], box[1], box[3], level_width(cs) if ch in '/\\' else None)
             parts = accent_parts(cs, metrics) if ch in type_design.ACCENTED else None
             if ch in type_design.ACCENTED and parts is None:
                 # the font's own glyph has no mark (aero's 'Û' is a plain 'U'): the letter alone

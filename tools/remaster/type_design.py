@@ -162,8 +162,9 @@ class Metrics:
 class Glyph:
     """What one glyph takes from the font's own: its ink's left / right edges and top / bottom (N64 texels, box-relative)."""
 
-    def __init__(self, x0, x1, y0, y1):
+    def __init__(self, x0, x1, y0, y1, hstroke=None):
         self.x0, self.x1, self.y0, self.y1 = x0, x1, y0, y1
+        self.hstroke = hstroke   # a diagonal's ink across, measured level at mid-height (the slashes), when known
 
     @property
     def width(self):
@@ -532,12 +533,19 @@ def g_equal(m, g):
     return union(rect(g.x0, g.y0, g.x1, g.y0 + m.bar), rect(g.x0, g.y1 - m.bar, g.x1, g.y1))
 
 
+def slash(m, g, rising):
+    """A straight stroke across the ink box, its level width the font's own glyph's (hstroke) or 0.9 stem."""
+    h = g.hstroke or m.stem * 0.9
+    top, bottom = (g.x1 - h, g.x0) if rising else (g.x0, g.x1 - h)
+    return poly((top, g.y0), (top + h, g.y0), (bottom + h, g.y1), (bottom, g.y1))
+
+
 def g_slash(m, g):
-    return inter(diag(g.x1 - m.stem * 0.45, g.y0, g.x0 + m.stem * 0.45, g.y1, m.stem * 0.75), rect(g.x0, g.y0, g.x1, g.y1))
+    return slash(m, g, True)
 
 
 def g_backslash(m, g):
-    return inter(diag(g.x0 + m.stem * 0.45, g.y0, g.x1 - m.stem * 0.45, g.y1, m.stem * 0.75), rect(g.x0, g.y0, g.x1, g.y1))
+    return slash(m, g, False)
 
 
 def chevron(m, g, pointing):
