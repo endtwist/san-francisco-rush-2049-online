@@ -904,7 +904,17 @@ def build_ground(col):
         GROUND['holes'] = coverage_check(vs, fs)
     kerbs(g, marks)
     road_detail(marks)
-    return [g.build(col), marks.build(col)]
+    gob = g.build(col)
+    # one surface: the pieces' shared corners welded, smooth across the game's gentle creases (its own polys are smoothed where it
+    # smooths them), sharp at kerbs and steps
+    bm = bmesh.new()
+    bm.from_mesh(gob.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.002)
+    bm.to_mesh(gob.data)
+    bm.free()
+    gob.data.shade_smooth()
+    gob.data.set_sharp_from_angle(angle=math.radians(15))
+    return [gob, marks.build(col)]
 
 
 def build_terrain(col):
@@ -948,9 +958,9 @@ def build_terrain(col):
     Z = lambda j: k.z0 + (j0 + j * B) * keepout.CELL
     for j in range(ny - 1):
         for i in range(nx - 1):
-            near = k.course[j0 + max(0, j - 2) * B:j0 + (j + 3) * B, i0 + max(0, i - 2) * B:i0 + (i + 3) * B]
-            if near.any():
-                continue   # within ~8 m of the course: the game's own ground and the blocks are there (never terrain in the car's way)
+            near = k.course[j0 + j * B:j0 + (j + 2) * B, i0 + i * B:i0 + (i + 2) * B]
+            if near.mean() > 0.5:
+                continue   # mostly course: the game's own ground is drawn there (and the terrain stays 2 m under it anyway)
             dz_ = 26.0 if REMASTER[0] else 2.0   # under the original's own hillsides and yards when they are there
             q = [(X(i), f[j, i] - dz_, Z(j)), (X(i + 1), f[j, i + 1] - dz_, Z(j)), (X(i + 1), f[j + 1, i + 1] - dz_, Z(j + 1)), (X(i), f[j + 1, i] - dz_, Z(j + 1))]
             P = [Vector(S.b(v)) for v in q]
@@ -2124,7 +2134,7 @@ def lamp_post(G, base, hz, toward, reach=1.8):
     side = Vector((-to.y, to.x, 0))
     Z = Vector((0, 0, 1))
     o = Vector((base.x, base.y, base.z))
-    G.box(o + Z * 0.04, to, side, (0.62, 0.62, 0.14), 'trim')
+    G.box(o + Z * -0.05, to, side, (0.62, 0.62, 0.12), 'trim')   # the footing flush with the pavement
     z0 = 0.11
     P = lambda z, out=0.0, sd=0.0: o + Z * z + to * out + side * sd
     cyl(G, P(z0), P(z0 + 0.03), 0.21, 0.21, 'lamp_paint', 16)
@@ -2262,7 +2272,7 @@ def build_street(col, bvh, fac):
         base = hit[0]
         tree(trunks, base, R.uniform(8.0, 10.0), k)   # the game's tree, where it has it
         TREES_MATCHED.append(f'trees[{k}] at {[round(v, 1) for v in t["base"]]}')
-        trunks.quad([base + Vector((-0.6, -0.6, 0.006)), base + Vector((0.6, -0.6, 0.006)), base + Vector((0.6, 0.6, 0.006)), base + Vector((-0.6, 0.6, 0.006))],
+        trunks.quad([on_ground(base + Vector(d_), 0.006) for d_ in ((-0.6, -0.6, 0), (0.6, -0.6, 0), (0.6, 0.6, 0), (-0.6, 0.6, 0))],
                     'grate', [(0, 0), (1, 0), (1, 1), (0, 1)])
     # the start: floodlights on the facades over the grid (the race's own lighting), cool white, aimed down at the road
     for sv in (0, 10, 70, 130, 190, 250):
