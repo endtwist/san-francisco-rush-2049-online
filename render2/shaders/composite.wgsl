@@ -16,11 +16,16 @@ struct FogParams { near: f32, far: f32, slices: f32, pad: f32 };
 
 // the reflections' noise (GGX-scattered rays) spread over a disc that grows with the roughness, weighted by depth likeness: a rough
 // surface's reflection is blurry anyway, a mirror's keeps its pixel
-fn resolve_reflection(pixel: vec2i, d: f32, roughness: f32) -> vec4f {
-    let centre = textureLoad(reflection, pixel, 0);
-    let radius = clamp(roughness * 24.0, 0.0, 10.0);
-    if (radius < 0.75) { return centre; }
+fn resolve_reflection(fullPixel: vec2i, d: f32, roughness: f32) -> vec4f {
+    // the reflections are at half resolution: this pixel's texel, and a disc of its neighbours there
     let size = vec2i(textureDimensions(reflection));
+    let pixel = min(fullPixel / 2, size - 1);
+    let centre = textureLoad(reflection, pixel, 0);
+    let radius = clamp(roughness * 12.0, 0.0, 6.0);
+    if (radius < 0.75) {
+        let uv = (vec2f(fullPixel) + 0.5) * frame.screen.zw;
+        return textureSampleLevel(reflection, linearClamp, uv, 0.0);
+    }
     let rotation = ign(vec2f(pixel), frame.settings2.y) * 6.2831853;
     var sum = centre;
     var weight = 1.0;
@@ -30,7 +35,7 @@ fn resolve_reflection(pixel: vec2i, d: f32, roughness: f32) -> vec4f {
         let a = fi * 2.39996323 + rotation;
         let r = sqrt(fi / 12.0) * radius;
         let q = clamp(pixel + vec2i(vec2f(cos(a), sin(a)) * r), vec2i(0), size - 1);
-        let qd = textureLoad(depthTexture, q, 0);
+        let qd = textureLoad(depthTexture, min(q * 2, vec2i(textureDimensions(depthTexture)) - 1), 0);
         if (qd <= 0.0) { continue; }
         let w = exp(-abs(frame.eye.w / qd - depth) / (0.05 * depth + 0.05));
         sum += textureLoad(reflection, q, 0) * w;

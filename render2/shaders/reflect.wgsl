@@ -63,10 +63,14 @@ fn sample_ggx(n: vec3f, a: f32, xi: vec2f) -> vec3f {
 fn cs_reflect(@builtin(global_invocation_id) id: vec3u) {
     let size = textureDimensions(reflectionOut);
     if (id.x >= size.x || id.y >= size.y) { return; }
-    let pixel = vec2i(id.xy);
+    // half resolution: each texel traces from one of its 2 x 2 full-resolution pixels, a different one each frame (TAA averages them)
+    let out = vec2i(id.xy);
+    let phase = u32(frame.settings2.y);
+    let fullSize = vec2i(textureDimensions(depthTexture));
+    let pixel = min(out * 2 + vec2i(i32(phase & 1u), i32((phase >> 1u) & 1u)), fullSize - 1);
     let d = textureLoad(depthTexture, pixel, 0);
     let spec = textureLoad(specular, pixel, 0);
-    if (d <= 0.0 || max(spec.r, max(spec.g, spec.b)) < 1e-4) { textureStore(reflectionOut, pixel, vec4f(0.0)); return; }
+    if (d <= 0.0 || max(spec.r, max(spec.g, spec.b)) < 1e-4) { textureStore(reflectionOut, out, vec4f(0.0)); return; }
     let roughness = spec.a;
     let uv = (vec2f(pixel) + 0.5) * frame.screen.zw;
     let p = view_position(uv, d);
@@ -129,5 +133,5 @@ fn cs_reflect(@builtin(global_invocation_id) id: vec3u) {
         }
     }
     let result = mix(fallback, hitColor, confidence);
-    textureStore(reflectionOut, pixel, vec4f(result, confidence));
+    textureStore(reflectionOut, out, vec4f(result, confidence));
 }

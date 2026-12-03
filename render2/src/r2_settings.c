@@ -32,7 +32,7 @@ void r2_settings_defaults(R2Renderer *r)
     r->wetness = 0.0f;
     r->taaBlend = 0.9f;
     r->ssrMaxRoughness = 0.55f;
-    r->lightThreshold = 0.004f;
+    r->lightThreshold = 0.012f;   /* W/m2 where a light's range ends: measured against the stills, no visible change from 0.004 and a third of the light work */
     r->contrast = 1.0f;
     r->saturation = 1.0f;
     r->moonScale = 1.0f;

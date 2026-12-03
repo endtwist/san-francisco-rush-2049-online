@@ -324,7 +324,7 @@ void r2_passes_init(R2Renderer *r)
     r->resSpecular = r2_graph_resource(g, "specular weight", WGPUTextureFormat_RGBA8Unorm, 1, 0, 0, 1, 1, D2, V2);
     r->resFroxelInject = r2_graph_resource(g, "froxels injected", WGPUTextureFormat_RGBA16Float, 0, R2_FROXEL_X, R2_FROXEL_Y, R2_FROXEL_Z, 1, D3, V3);
     r->resFroxel = r2_graph_resource(g, "froxels", WGPUTextureFormat_RGBA16Float, 0, R2_FROXEL_X, R2_FROXEL_Y, R2_FROXEL_Z, 1, D3, V3);
-    r->resReflection = r2_graph_resource(g, "reflections", WGPUTextureFormat_RGBA16Float, 1, 0, 0, 1, 1, D2, V2);
+    r->resReflection = r2_graph_resource(g, "reflections", WGPUTextureFormat_RGBA16Float, 0.5f, 0, 0, 1, 1, D2, V2);   /* half resolution: rays are the cost */
     r->resLit = r2_graph_resource(g, "lit", WGPUTextureFormat_RGBA16Float, 1, 0, 0, 1, 1, D2, V2);
     r->resTaa[0] = r2_graph_resource(g, "taa a", WGPUTextureFormat_RGBA16Float, 1, 0, 0, 1, 1, D2, V2);
     r->resTaa[1] = r2_graph_resource(g, "taa b", WGPUTextureFormat_RGBA16Float, 1, 0, 0, 1, 1, D2, V2);
