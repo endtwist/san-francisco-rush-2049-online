@@ -960,7 +960,7 @@ def build_terrain(col):
     big = 197.0
     for a in np.arange(cx_ - 5000, cx_ + 5000, big):
         for b in np.arange(cz_ - 5000, cz_ + 5000, big):
-            if a + big > ex0 + 13 and a < ex1 - 13 and b + big > ez0 + 13 and b < ez1 - 13:
+            if a > ex0 + 30 and a + big < ex1 - 30 and b > ez0 + 30 and b + big < ez1 - 30:   # (overlapping the inner ground: no gap)
                 continue
             q = [(a, mid_y, b), (a + big, mid_y, b), (a + big, mid_y, b + big), (a, mid_y, b + big)]
             P = [Vector(S.b(v)) for v in q]
@@ -1792,7 +1792,21 @@ def build_buildings(col, bvh):
     low = [i for i, l in enumerate(lots) if l['type'] in ('plaster', 'brick') and l['s0'] < 700]
     board = low[0] if low else -1
     tops = []
+    parts = []   # the lots, split where the original's roofline steps (a lower wing, a taller end): each part its own height
     for i, lot in enumerate(lots):
+        P = LOT_PARAMS.get(i)
+        rl = P.get('roofline_m') if P else None
+        if rl and max(rl) - min(rl) > 3.5 and lot['s1'] - lot['s0'] > 30:
+            k0 = 0
+            for k in range(1, 4):
+                if k == 3 or abs(rl[k] - rl[k0]) > 3.5:
+                    sub = dict(lot, s0=lot['s0'] + (lot['s1'] - lot['s0']) * k0 / 3, s1=lot['s0'] + (lot['s1'] - lot['s0']) * k / 3)
+                    parts.append((i, sub, dict(P, height_m=max(rl[k0:k]))))
+                    k0 = k
+        else:
+            parts.append((i, lot, P))
+    print('lots: %d, in %d parts by the original\'s roofline' % (len(lots), len(parts)))
+    for i, lot, Pp in parts:
         F = Frame(lot, bvh)
         if F.width < 4:
             continue
@@ -1807,7 +1821,7 @@ def build_buildings(col, bvh):
             SKIPPED_LOTS.append((i, lot['side'], round(lot['s0']), round(lot['s1'])))
             top = building(Gn, En, F, lot, feature='screen' if i == feature else None, depth=6.0)
             continue
-        top = building(G, E, F, lot, feature='screen' if i == feature else None, depth=D, P=LOT_PARAMS.get(i), li=i)
+        top = building(G, E, F, lot, feature='screen' if i == feature else None, depth=D, P=Pp, li=i)
         if i == board:
             billboard(G, E, F, top)
         tops.append((i, top))
