@@ -103,7 +103,7 @@ function fakeScreensModule(sizes = [STATE_SIZE, ACTION_SIZE, MATCH_SIZE, RESULTS
   const published: Uint8Array[] = [];
   const actions: Uint8Array[] = [];
   let match: Uint8Array | null = null;
-  const m: ScreensModuleExports & { published: Uint8Array[]; post(a: Uint8Array): void; endCountdown(b: Uint8Array): void } = {
+  const m: ScreensModuleExports & { opens: number; published: Uint8Array[]; post(a: Uint8Array): void; endCountdown(b: Uint8Array): void } = {
     HEAPU8: heap,
     _web_malloc: (n) => {
       const p = top;
@@ -125,6 +125,8 @@ function fakeScreensModule(sizes = [STATE_SIZE, ACTION_SIZE, MATCH_SIZE, RESULTS
       return 1;
     },
     _web_online_record_size: (w) => sizes[w] ?? -1,
+    _web_online_open_screens: () => void (m.opens += 1),
+    opens: 0,
     published,
     post: (a) => void actions.push(a),
     endCountdown: (b) => (match = b),
@@ -159,6 +161,13 @@ describe('WasmScreensPort', () => {
     m.endCountdown(bytes);
     expect(port.takeMatchStart()).toEqual(bytes);
     expect(port.takeMatchStart()).toBeNull();
+  });
+
+  it('asks the module to open the ONLINE screens (a room link)', () => {
+    const m = fakeScreensModule();
+    const port = new WasmScreensPort(m);
+    port.openScreens();
+    expect(m.opens).toBe(1);
   });
 
   it('refuses a module whose records have another size', () => {

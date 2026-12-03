@@ -14,6 +14,9 @@ extern "C" {
 #endif
 
 void gcb_online_publish(const OnlineState *state);
+/* open the ONLINE screens from wherever the front end is, on the room lobby when the published state has the player in a room, else on
+ * ONLINE with its status line (online_link.h online_link_request_open): a room link. Publish first. */
+void gcb_online_request_open(void);
 int  gcb_online_take_action(OnlineAction *out);
 void gcb_online_use_demo(void);
 /* the native development bridge (gcb_online_lobby.c): base_url like "http://127.0.0.1:8787", the player's name

@@ -412,6 +412,7 @@ void gcb_set_online_option(int on) { boot_online_set(on); }
 void gcb_set_start_at_title_option(int on) { boot_startup_skip_set(on); }
 /* the screens' host (gcb_online.h, game/boot/online_link.h) */
 void gcb_online_publish(const OnlineState *state) { online_link_publish(state); }
+void gcb_online_request_open(void) { online_link_request_open(); }
 int  gcb_online_take_action(OnlineAction *out) { return online_link_take_action(out); }
 void gcb_online_use_demo(void) { online_demo_install(); }
 /* the online records' host (gcb_records.h, game/frontend/records_link.h) */

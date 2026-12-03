@@ -142,6 +142,10 @@ extern void (*boot_exit_game_hook)(void);
  * MIDWAY legal screen) requests the title at once on its first visit (boot_frontend.c fe_startup_screen). The web build's default. */
 extern int boot_startup_skip;
 void boot_startup_skip_set(int on);
+/* the host's request for the MAIN MENU (0 in the game; NEW, not original behaviour; the online screens' open request, boot_online.c): while
+ * it is set the title leaves as its START does (no profile choice), the after-title screen takes its START path and the attract mode
+ * leaves as START does (to the MAIN MENU). Whoever set it clears it. */
+extern int boot_menu_request;
 /* the host's code-image hook (NULL in the game): called when boot_res_load_code has loaded a code image (boot_res_overlay says which overlay
  * is resident), before the game's code runs on it */
 extern void (*boot_res_code_loaded_hook)(void);

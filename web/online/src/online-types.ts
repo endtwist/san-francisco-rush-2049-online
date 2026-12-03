@@ -199,6 +199,11 @@ export interface OnlineAction {
 export interface ScreensPort {
   publish(state: OnlineState): void;
   takeActions(): OnlineAction[];
+  /**
+   * Open the ONLINE screens from wherever the game's front end is (title, attract, MAIN MENU): on the room lobby when the published state
+   * has the player in a room, else on ONLINE, whose status line says why (online_link.h online_link_request_open). A room link.
+   */
+  openScreens(): void;
 }
 
 // ------------------------------------------------------------------ empty values

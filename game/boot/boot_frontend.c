@@ -57,6 +57,7 @@ void pp_snd_cmd_post_stop_all(void);
 void pp_exit_game_hook(void);
 void (*boot_exit_game_hook)(void);   /* HOST (boot.h): NULL in the game */
 int boot_startup_skip;   /* HOST (boot.h): 0 in the game */
+int boot_menu_request;   /* HOST (boot.h): 0 in the game */
 void boot_startup_skip_set(int on) { boot_startup_skip = on != 0; }
 void pp_menu_input_sound_play(s32 arg0);
 void menu_input_sound_updown(s32 arg0);
@@ -225,6 +226,11 @@ void fe_pak_check_screen(void)
         title_leave();
         return;
     }
+    if (boot_menu_request != 0) {   /* NEW: the host asks for the MAIN MENU (boot.h): leave as START does, no profile choice */
+        title_choice = 0;
+        title_leave();
+        return;
+    }
     pad = 0;
     while (pads[pad].connected == 0) {
         pad++;
@@ -381,7 +387,7 @@ void fe_after_title_screen(void)
         }
         controller_and_player_input_clear();
     }
-    if (any_edge & 1) {
+    if ((any_edge & 1) || boot_menu_request != 0) {   /* NEW: or the host asks for the MAIN MENU (boot.h) */
         s32 i;
 
         if (after_title_flag != -1) after_title_flag = -1;

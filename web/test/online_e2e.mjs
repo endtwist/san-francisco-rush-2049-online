@@ -92,8 +92,13 @@ const throttles = new Map(String(args.throttle ?? '').split(',').filter(Boolean)
 // --keys-page I --keys-at T --keys K1,K2,..: keys page I presses mid-race (see the race below)
 // --join-how code|link: how pages 1.. join page 0's room (default: BROWSE ROOMS). code: JOIN BY CODE, typing the code the room lobby
 // shows (ROOM CODE) on the game's letter grid. link: page 0's "Copy invite" link (web/online browser/room-invite.ts), opened in a fresh
-// browser context that never had the site's invite: the page must be let in by the link, join the room, and show its lobby once on ONLINE.
+// browser context that never had the site's invite: the page must be let in by the link, join the room, and land on its lobby by itself
+// (no key pressed: the game goes from its title through the MAIN MENU to the room lobby, online_link.h online_link_request_open).
 const joinHow = args['join-how'] || 'browse';
+// --link-only 1 (with --join-how link): stop once the pages are in the room by the link; then one more fresh page opens a link with a room
+// code no room has (?room=ZZZZZZ) and must land, with no key pressed, on ONLINE with "NO ROOM WITH THAT CODE" on its status line
+// (<out>/page<N>_link_bad_code.png). No race.
+const linkOnly = args['link-only'] === '1';
 // --countdown-keys 1: during the countdown after START RACE every page presses the room lobby's keys (A, B, R, Z, up, down): none may
 // act (the rows are off), the room keeps every player, and the race starts as usual (<out>/page<i>_countdown.png)
 const countdownKeys = args['countdown-keys'] === '1';
@@ -656,7 +661,40 @@ try {
     if (page.url().includes('room=')) {
       await page.waitForFunction(() => !location.search.includes('room='), null, { timeout: 60000 });
     }
-    await toOnline(p, true);   // the room joined by the link: ONLINE goes straight on to its lobby
+    // no key: the page boots to its title and the game takes itself to the room lobby once the join is done
+    const opened = Date.now();
+    const landed = await waitFor(p, 'the room lobby from the link, with no key pressed', (s) => s.phase === 'screens' &&
+      screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 180000);
+    say(`page${p.i}: the link landed on the room lobby by itself, ${((Date.now() - opened) / 1000).toFixed(1)} s after the page opened (room ${landed.lobby.room.code})`);
+    roomLinkUsed = linkUrl;
+  }
+  let roomLinkUsed = null;
+  /** --link-only: a fresh page opens the room link with a code no room has; it must land on ONLINE with the reason, no key pressed */
+  async function badCodeLink() {
+    const i = N;
+    const ctx = await browser.newContext({ viewport: viewports[0] });
+    const page = await ctx.newPage();
+    const log = [];
+    page.on('console', (m) => { const t = m.text(); log.push(t); if (/\[online\]|error|failed/i.test(t)) console.log(`page${i}: ${t}`); });
+    page.on('pageerror', (e) => { log.push('PAGEERROR ' + e.message); console.log(`page${i} error: ${e.message}`); });
+    const p = { i, page, log, ctx, cdp: await ctx.newCDPSession(page) };
+    const url = new URL(pages[1].page.url());
+    url.searchParams.delete('invite');
+    if (roomLinkUsed?.searchParams.get('invite')) url.searchParams.set('invite', roomLinkUsed.searchParams.get('invite'));
+    url.searchParams.set('room', 'ZZZZZZ');
+    if (url.searchParams.has('RUSH_ONLINE_NAME')) url.searchParams.set('RUSH_ONLINE_NAME', `P${i}`);
+    await page.goto(url.href);
+    const opened = Date.now();
+    // window.rushOnline.lobby() reads the page's lobby host, made after rushOnline itself: wait for the screens phase first (as toOnline does)
+    await page.waitForFunction(() => window.rushOnline && window.rushOnline.phase === 'screens', null, { timeout: 120000 });
+    const s = await waitFor(p, 'ONLINE with the reason, with no key pressed', (x) => x.phase === 'screens' && screenOf(x.where) === SC.ONLINE &&
+      x.lobby.status === 'NO ROOM WITH THAT CODE', 180000);
+    say(`page${i}: the bad link landed on ONLINE by itself, ${((Date.now() - opened) / 1000).toFixed(1)} s after the page opened: "${s.lobby.status}"`);
+    if (s.lobby.room.in_room) report.failures.push(`page${i}: in a room after a link with a bad code`);
+    await sleep(1500);   // the screen draws the status
+    report.badCodeLink = { status: s.lobby.status, where: s.where, shot: await capture(p, 'link_bad_code') };
+    await page.screenshot({ path: path.join(out, `page${i}_link_bad_code_page.png`) });
+    await ctx.close();
   }
   async function joinFromBrowse(p) {
     await enterBrowse(p);
@@ -713,6 +751,17 @@ try {
     if (spec.cars.some((c) => !c.watched || !c.watched.name)) report.failures.push(`page${sp.i}: a spectator shot without the watched car's name`);
   }
   for (const p of pages.slice(1)) if (p.i !== lateJoinPage && p.i !== spectatePage) await joinAndReady(p);
+  if (linkOnly) {
+    if (joinHow !== 'link') throw new Error('--link-only needs --join-how link');
+    for (const p of pages.slice(1)) await p.page.screenshot({ path: path.join(out, `page${p.i}_lobby_joined_link_page.png`) });
+    await badCodeLink();
+    report.ok = report.failures.length === 0;
+    report.seconds = Number(((Date.now() - t0) / 1000).toFixed(1));
+    fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
+    say(`${report.ok ? 'PASS' : 'FAIL'}: room link${report.failures.length ? ': ' + report.failures.join('; ') : ''}`);
+    await browser.close();
+    process.exit(report.ok ? 0 : 1);
+  }
   const seatedAtStart = (lateJoinPage > 0 && lateJoinPage < N) || (spectatePage > 0 && spectatePage < N) ? N - 1 : N;
   await waitFor(host, 'everyone ready', (s) => s.lobby.room.humans === seatedAtStart &&
     s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);

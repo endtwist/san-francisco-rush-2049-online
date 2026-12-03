@@ -326,12 +326,17 @@ export class LobbyScreensHost {
   }
 
   /**
-   * A room link (`?room=<code>`, browser/online-page.ts): join that room as JOIN BY CODE would. The screens go to its lobby when the
-   * player is on the ONLINE screens (game/boot/boot_online.c follow_host).
+   * A room link (`?room=<code>`, browser/online-page.ts): join that room as JOIN BY CODE would, publish, then open the game's ONLINE
+   * screens wherever its front end is (ScreensPort.openScreens): the room lobby when the join worked, else ONLINE with the reason on its
+   * status line ("NO ROOM WITH THAT CODE", "THE ROOM HAS CLOSED"). Call after connect: with no session (the lobby unreachable, no
+   * invite) the join is not tried and the connection's own status stays.
    */
   async joinFromLink(code: string): Promise<void> {
-    await this.perform({ ...emptyAction(OnlineActionKind.JOIN_CODE), text: code });
+    if (this.state.connection === OnlineConnection.CONNECTED)
+      await this.perform({ ...emptyAction(OnlineActionKind.JOIN_CODE), text: code });
+    else if (!this.state.status) this.state.status = 'NOT CONNECTED';
     this.publish();
+    this.port.openScreens();
   }
 
   /** The lobby server's clock now, estimated from /api/health at connect. */
@@ -650,5 +655,10 @@ export class MemoryScreensPort implements ScreensPort {
   }
   post(a: OnlineAction): void {
     this.posted.push(a);
+  }
+  /** openScreens calls, each with the state published before it */
+  readonly opened: OnlineState[] = [];
+  openScreens(): void {
+    this.opened.push(this.latest);
   }
 }
