@@ -697,6 +697,7 @@ def collision_ground():
                     break
             for q in rest:   # what no drawn triangle covers: pavement
                 pieces.append(([(x, Y(x, z), z) for x, z in q], 'pavement', None, None))
+    Hc = CollisionHeight()
     for ti, (v, cls, us, uvs) in enumerate(tris):
         if ti in used:
             continue
@@ -708,6 +709,8 @@ def collision_ground():
             continue   # over the course: the course's own surface is drawn there
         if 0 <= i < k.nx and 0 <= j < k.nz and np.isfinite(k.hi[j, i]) and c[1] - k.hi[j, i] > 6.0:
             continue   # floating over the course: not ground
+        if any(Hc(q[0], q[2], q[1]) is not None for q in list(v) + [c]):
+            continue   # over the game's drivable surface (its own polys are drawn there, at its heights)
         pieces.append(([tuple(q) for q in v], cls, list(us) if us else None, [tuple(q) for q in uvs] if uvs else None))
     return pieces
 
@@ -945,9 +948,10 @@ def build_terrain(col):
     Z = lambda j: k.z0 + (j0 + j * B) * keepout.CELL
     for j in range(ny - 1):
         for i in range(nx - 1):
-            if oncourse[j, i] and oncourse[j + 1, i] and oncourse[j, i + 1] and oncourse[j + 1, i + 1]:
-                continue
-            dz_ = 26.0 if REMASTER[0] else 1.0   # under the original's own hillsides and yards when they are there
+            near = k.course[j0 + max(0, j - 2) * B:j0 + (j + 3) * B, i0 + max(0, i - 2) * B:i0 + (i + 3) * B]
+            if near.any():
+                continue   # within ~8 m of the course: the game's own ground and the blocks are there (never terrain in the car's way)
+            dz_ = 26.0 if REMASTER[0] else 2.0   # under the original's own hillsides and yards when they are there
             q = [(X(i), f[j, i] - dz_, Z(j)), (X(i + 1), f[j, i + 1] - dz_, Z(j)), (X(i + 1), f[j + 1, i + 1] - dz_, Z(j + 1)), (X(i), f[j + 1, i] - dz_, Z(j + 1))]
             P = [Vector(S.b(v)) for v in q]
             if (P[1] - P[0]).cross(P[3] - P[0]).z < 0:
@@ -1813,7 +1817,7 @@ def build_buildings(col, bvh):
         g0 = min(F.ga, F.gb)
         D = None
         for d in ((40.0, 30.0, 22.0, 16.0, 12.0, 9.0, 6.0, 4.0) if lot['type'] == 'tower' else (36.0, 26.0, 16.0, 12.0, 9.0, 6.0, 4.0)):   # the block runs back
-            foot = [F.p(x, y, g0 + z) for x in np.linspace(-0.4, F.width + 0.4, 12) for y in np.linspace(0.3, d + 0.4, 10) for z in (0.5, 3.0, 6.0, 9.0)]
+            foot = [F.p(x, y, g0 + z) for x in np.linspace(-0.4, F.width + 0.4, 16) for y in np.linspace(0.3, d + 0.4, 12) for z in (0.3, 0.9, 1.5, 3.0, 6.0, 9.0)]
             if not on_course(*foot):   # as deep as the block is: the game's course may run behind it (another street)
                 D = d
                 break
@@ -2340,7 +2344,7 @@ def build_furniture(col, bvh):
     G, E = Geo('furniture'), Geo('furniture_lit')
     taken = [l[0] for l in LAMPS] + [Vector(S.b(t['base'])) for t in L['trees']]
     n = 0
-    for p, o, al, sv in kerb_spots(9.0, 0.55, bvh):
+    for p, o, al, sv in ([] if pk().course.any() else kerb_spots(9.0, 0.55, bvh)):   # (the pavement is the game's course: no kerbside furniture)
         if not clear(p, taken, 1.6) or on_course(*[p + al * a_ + o * b_ + Vector((0, 0, c_)) for a_ in (-1.3, 0, 1.3) for b_ in (-0.3, 0.6, 1.4, 2.0)
                                                    for c_ in (0.2, 1.0, 2.0)]):
             continue   # (on the pavement the cars drive on: nothing stands there)
@@ -2634,6 +2638,8 @@ def build_props(col, bvh):
         h2 = bvh.ray_cast(p + Vector((0, 0, 2)), Vector((0, 0, -1)))
         if not h2[0] or on_course(h2[0] + Vector((0, 0, 0.3))):
             continue
+        if True:   # (bins and hydrants stood on the pavement, the game's course: none)
+            continue
         if k % 3 == 0 and bin_:
             out.append(place(bin_, h2[0], along, col, f'bin_{k:02d}', 0.5))
         elif k % 3 == 1 and hyd:
@@ -2764,6 +2770,9 @@ def build_skyline(col, bvh=None):
         for tw in ORIGINAL_TOWERS:
             if tw['depth_ft'] < 15 or tw['width_ft'] < 15:
                 continue   # a flat backdrop card, not a tower
+            cs_ = np.array([[x['centre'][0], x['centre'][2]] for x in L['stations']])
+            if np.min(np.hypot(cs_[:, 0] - tw['centre'][0], cs_[:, 1] - tw['centre'][2])) - max(tw['width_ft'], tw['depth_ft']) * 0.75 < 200:
+                continue   # its footprint would reach the street's own blocks (they are the lots)
             base = Vector(S.b(tw['centre']))
             ax = Vector(S.b((tw['centre'][0] + tw['axis'][0], tw['centre'][1], tw['centre'][2] + tw['axis'][1]))) - base
             ax.z = 0
@@ -2977,7 +2986,46 @@ def build_world(fog=True):
 
 
 # ---------------------------------------------------------------- the course check
-GROUND_OBJECTS = ('ground', 'road_marks', 'terrain')   # the N64 surface itself and the decals on it
+GROUND_OBJECTS = ('ground', 'road_marks')   # the N64 surface itself and the decals on it
+
+
+def judge_intrudes(g):
+    """the parity judge's own keep-out test (tools/parity/keepout.py, through tools/rebuild/parity_envelope.py --test: it needs
+    scipy and the game's ground query, so it runs in its Python) on the points near the course or the camera (game feet)"""
+    import subprocess
+    import tempfile
+    P_ = pk()
+    i = ((g[:, 0] - P_.x0) / P_.cell).astype(int)
+    j = ((g[:, 2] - P_.z0) / P_.cell).astype(int)
+    ok = (i >= 0) & (i < P_.course.shape[1]) & (j >= 0) & (j < P_.course.shape[0])
+    near = np.zeros(len(g), bool)
+    top = np.full(len(g), -np.inf)
+    top[ok] = P_.top[j[ok], i[ok]]
+    gr = np.full(len(g), np.nan)
+    gr[ok] = P_.ground[j[ok], i[ok]]
+    near[ok] = (g[ok, 1] < top[ok] + 3.0) & ((g[ok, 1] > gr[ok] - 3.0) | ~np.isfinite(gr[ok]))
+    if not near.any():
+        return np.zeros(len(g), bool)
+    if '_GROWN' not in globals():   # the course grown 3 ft, for the points beside it
+        c_ = P_.course.copy()
+        for _ in range(3):
+            c_ = c_ | np.roll(c_, 1, 0) | np.roll(c_, -1, 0) | np.roll(c_, 1, 1) | np.roll(c_, -1, 1)
+        globals()['_GROWN'] = c_
+    near[ok] &= np.isfinite(top[ok]) | _GROWN[j[ok], i[ok]]
+    idx = np.flatnonzero(near)
+    if not len(idx):
+        return np.zeros(len(g), bool)
+    d = tempfile.mkdtemp()
+    np.save(os.path.join(d, 'pts.npy'), g[idx])
+    subprocess.run(['nice', '-n', '19', opt('--judge-python', '/opt/homebrew/bin/python3.13'), '-I', os.path.join(HERE_DIR, 'parity_envelope.py'),
+                    os.path.join(d, 'mask.npy'), '--test', os.path.join(d, 'pts.npy')], check=True, capture_output=True)
+    m = np.load(os.path.join(d, 'mask.npy'))
+    out = np.zeros(len(g), bool)
+    out[idx] = m[:, 0] | m[:, 1]
+    return out
+
+
+HERE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def keepout_check():
@@ -2985,7 +3033,7 @@ def keepout_check():
     (keepout.py): the vertices, the face centres, and big faces sampled every ~1.5 m. Writes OUT/keepout_report.json; returns the
     intruding objects (name -> count, the materials, a point in Blender metres)"""
     dg = bpy.context.evaluated_depsgraph_get()
-    bad = {}
+    bad, batch = {}, []
     for ob in bpy.data.objects:
         if ob.type != 'MESH' or ob.hide_render or ob.name in GROUND_OBJECTS or ob.get('still_only') or ob.get('n64_match'):
             continue   # (the game's own trees, lamps and buildings, where it has them: the original car meets them there too)
@@ -3015,16 +3063,23 @@ def keepout_check():
         M = np.concatenate(mat)
         W = np.asarray(ob.matrix_world)
         P = P @ W[:3, :3].T + W[:3, 3]
-        hit = pk().intrudes(to_game(P))
+        names = [m_.name if m_ else '(none)' for m_ in me.materials]
+        batch.append((ob.name, P, M, names))
+        ob.evaluated_get(dg).to_mesh_clear()
+    allP = np.concatenate([b_[1] for b_ in batch]) if batch else np.zeros((0, 3))
+    hits = judge_intrudes(to_game(allP)) if len(allP) else np.zeros(0, bool)   # one call: the judge's own test
+    o_ = 0
+    for name, P, M, names in batch:
+        hit = hits[o_:o_ + len(P)]
+        o_ += len(P)
         if hit.any():
             per = {}
             for m in sorted(set(M[hit].tolist())):
                 sel = hit & (M == m)
-                nm = me.materials[m].name if 0 <= m < len(me.materials) and me.materials[m] else '(vertex)'
+                nm = names[m] if 0 <= m < len(names) else '(vertex)'
                 per[nm] = {'points': int(sel.sum()), 'at_blender_m': [round(v, 2) for v in P[sel][0]]}
-            bad[ob.name] = {'points': int(hit.sum()), 'materials': per}
-        ob.evaluated_get(dg).to_mesh_clear()
-    json.dump({'keepout': 'tools/rebuild/keepout.py (track 4 road resource; margin %.1f ft, clearance %.1f ft)' % (keepout.MARGIN_FT, keepout.CLEAR_FT),
+            bad[name] = {'points': int(hit.sum()), 'materials': per}
+    json.dump({'keepout': 'the parity judge\'s (tools/parity/keepout.py, run by tools/rebuild/parity_envelope.py --test)',
                'intruding': bad, 'n64_matched_exempt': N64_MATCHED}, open(os.path.join(OUT, 'keepout_report.json'), 'w'), indent=1)
     json.dump(N64_MATCHED, open(os.path.join(OUT, 'n64_matched.json'), 'w'), indent=1)
     return bad

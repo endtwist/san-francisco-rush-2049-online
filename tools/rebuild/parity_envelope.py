@@ -2,7 +2,8 @@
 envelope), computed by the judge's own code and saved for tools/rebuild/build.py, so the scene is built against the one keep-out it is
 judged by.
 
-  /opt/homebrew/bin/python3.13 -I tools/rebuild/parity_envelope.py OUT.npz [--parity DIR]
+  /opt/homebrew/bin/python3.13 -I tools/rebuild/parity_envelope.py OUT.npz [--parity DIR]          the placement grid
+  /opt/homebrew/bin/python3.13 -I tools/rebuild/parity_envelope.py OUT.npy --test POINTS.npy       the judge's own test (tools/parity/keepout.py)
 
 DIR is tools/parity (default: this tree's, else $PARITY_DIR, else /tmp/online-parity/wt/tools/parity). It needs scipy and the judge's
 ground query (tools/xtrack/ground_cmp.c, built by tools/parity/common.py). Writes, in the game's world (feet):
@@ -27,45 +28,37 @@ PAR = argv[argv.index('--parity') + 1] if '--parity' in argv else next(
     if p and os.path.exists(os.path.join(p, 'geom.py')))
 sys.path.insert(0, PAR)
 import common as C  # noqa: E402
-import geom as G  # noqa: E402
-
-
-class Stub:
-    """what geom.envelope needs of its Samples: the space and the road's heights"""
-    def __init__(self, L, road):
-        self.S = C.Space(L['origin'])
-        self.road_y = road.segs[:, 1]
+from keepout import KeepOut  # noqa: E402  (the judge's one keep-out definition)
 
 
 def main():
-    cfg = C.config()
-    L = C.layout()
-    road = C.Road()
-    allp = np.concatenate(road.polys)
-    box = (allp[:, 0].min() - 60, allp[:, 2].min() - 60, allp[:, 0].max() + 60, allp[:, 2].max() + 60)
-    seeds = np.array([s['centre'] for s in L['stations']], float)
-    course = C.Course(road, box, 1.0, seeds=seeds)
-    sm = Stub(L, road)
-    E = sm.S.game(G.envelope(sm, course, cfg, None))
-    # the ground under every course cell (every 2 ft, spread to its 1 ft cells)
+    if '--test' in argv:   # the build's check: the judge's own test on the scene's points (POINTS.npy, game feet) -> OUT.npy masks
+        pts = np.load(argv[argv.index('--test') + 1])
+        ko = KeepOut()
+        car, eye = ko.test(pts)
+        np.save(OUT, np.stack([car, eye], 1))
+        print('parity keep-out test', len(pts), 'points:', int(car.sum()), 'car,', int((eye & ~car).sum()), 'eye')
+        return
+    ko = KeepOut()
+    course = ko.course
+    E = ko.eyes
+    # the ground under every course cell (every 2 ft, spread to its 1 ft cells; the nearest found where the query finds none)
     J, I = np.nonzero(course.course[::2, ::2])
     xz = np.stack([course.x0 + (I * 2 + 1.0) * course.cell, course.z0 + (J * 2 + 1.0) * course.cell], 1)
-    from scipy.spatial import cKDTree
-    _, k = cKDTree(road.segs[:, [0, 2]]).query(xz)
-    y0 = road.segs[k, 1]
-    gy = np.full(len(xz), np.nan)
-    for dy in (8.0, 1.0):
-        r = C.game_ground(np.c_[xz[:, 0], y0 + dy, xz[:, 1]])
-        y0 = np.where(r['hit'], r['y'], y0)
-        gy = np.where(r['hit'], r['y'], gy)
+    gy = ko.ground_y(xz)
     ground = np.full(course.course.shape, np.nan, np.float32)
     for dj in (0, 1):
         for di in (0, 1):
             jj, ii = J * 2 + dj, I * 2 + di
             ok = (jj < ground.shape[0]) & (ii < ground.shape[1])
             ground[jj[ok], ii[ok]] = gy[ok]
+    from scipy import ndimage
+    miss = ~np.isfinite(ground)
+    if miss.any() and (~miss).any():
+        _, (jj, ii) = ndimage.distance_transform_edt(miss, return_indices=True)
+        ground = ground[jj, ii]
     ground[~course.course] = np.nan
-    k = cfg['keepout']
+    k = ko.cfg['keepout']
     np.savez_compressed(OUT, x0=course.x0, z0=course.z0, cell=course.cell, course=course.course, wall=course.wall, ground=ground,
                         eyes=E.astype(np.float32), car_floor_m=k['floor_m'], car_height_m=k['car_height_m'], eye_radius_m=k['eye_radius_m'],
                         parity=PAR)
