@@ -57,7 +57,8 @@
     const state = { lost: false, models: new Map(), cars: [], meshes: new Map(), parts: [], idle: 0, trackCap: 0, trackV: 0, trackB: 0, last: performance.now() };
     const records = M._malloc(30 * 4 * 16), partRecords = M._malloc(17 * 4 * 128);
     const stats = { r2: 0, playerDrawn: 0, playerMissing: 0, noCarNear: 0, noCarCalls: 0, noCarWithin60m: 0, noCarOnGameScreen: 0, game: 0, idleHidden: 0, missingLog: 0, clipEye: 0, clipCar: 0, clipEyeAt: null, clipCarAt: null };
-    const clipBuf = M._malloc(7 * 4);
+    const clipBuf = M._malloc(12 * 4);
+    const groundSamples = globalThis.r2GroundSamples = [];
     // a display frame without a render2 frame or a game frame of the look (a menu, the results): render2's canvas hides too
     const watch = () => {
       if (++state.idle > 2 && canvas.style.visibility !== 'hidden') { canvas.style.visibility = 'hidden'; gameCanvas.style.opacity = ''; stats.idleHidden++; }
@@ -66,6 +67,9 @@
     // the HUD composited by render2 (one canvas; ?RUSH_RENDER2_HUD=gl keeps the game's canvas on top instead)
     const hud = new URLSearchParams(location.search).get('RUSH_RENDER2_HUD') !== 'gl';
     M.r2OverlaySource = gameCanvas;
+    const shotFields = new Map((new URLSearchParams(location.search).get('RUSH_SHOT') || '').split(',').filter(Boolean)
+      .map((e) => { const [f, n] = e.split(':'); return [Number(f), n]; }));
+    const r2Shots = globalThis.r2Shots = {};
     requestAnimationFrame(watch);
     globalThis.rushRender2 = {
       ready: () => !state.lost && M._r2web_ready() === 1,
@@ -92,7 +96,7 @@
       },
       part: (key, world) => { const m = state.meshes.get(key); if (m && state.parts.length < 128) state.parts.push({ mesh: m.id, world }); },
       // player: the car nearest the eye drawn this frame (1), not (0), no car near the eye (-1): stats() counts them
-      frame: (eye, forward, up, fovY, player, projection) => {
+      frame: (eye, forward, up, fovY, player, projection, field) => {
         stats.r2++;
         if (player === 1) stats.playerDrawn++; else if (player === 0) { stats.playerMissing++; if (stats.missingLog++ < 20) console.log('[render2] player car missing: render2 frame ' + stats.r2); }
         else { stats.noCarNear++; if (player === -1) stats.noCarCalls++; else if (player === -2) stats.noCarWithin60m++; else stats.noCarOnGameScreen++; }
@@ -124,8 +128,15 @@
           if (hud) M._r2web_overlay();
           M._r2web_frame(dt, eye[0], eye[1], eye[2], forward[0], forward[1], forward[2], up[0], up[1], up[2], fovY, pr[0], pr[1], pr[2]);
           // the rebuilt street's solids in the game's open space (the scene lane's list): the eye, the player's car
+          // RUSH_SHOT's fields: render2's own picture (HUD in it) at that very frame, as window.r2Shots[name] (PNG bytes)
+          const shotName = shotFields.get(field);
+          if (shotName && !(shotName in r2Shots)) {
+            r2Shots[shotName] = null;
+            canvas.toBlob((b) => b && b.arrayBuffer().then((a) => { r2Shots[shotName] = new Uint8Array(a); }), 'image/png');
+          }
           M._r2web_clips(clipBuf);
-          const cf = M.HEAPF32.subarray(clipBuf >> 2, (clipBuf >> 2) + 7);
+          const cf = M.HEAPF32.subarray(clipBuf >> 2, (clipBuf >> 2) + 12);
+          if (cf[7] > 0.5 && groundSamples.length < 50000) groundSamples.push([+cf[8].toFixed(2), +cf[9].toFixed(2), +cf[10].toFixed(2), +cf[11].toFixed(3)]);
           if (cf[0] & 1) { stats.clipEye++; stats.clipEyeAt = [cf[1], cf[2], cf[3]].map((v) => +v.toFixed(1)); }
           if (cf[0] & 2) { stats.clipCar++; stats.clipCarAt = [cf[4], cf[5], cf[6]].map((v) => +v.toFixed(1)); }
         });

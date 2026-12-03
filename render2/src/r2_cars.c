@@ -279,6 +279,8 @@ static int ground_height(const R2Renderer *r, float x, float z, float top, float
 static void cars_to_ground(R2Renderer *r)
 {
     if (!r->groundBuilt && r->world.ready) ground_build(r);
+    r->groundValid = 0;
+    float eye[3] = { r->invView[12], r->invView[13], r->invView[14] }, nearest = 30.0f * 30.0f;
     for (int i = 0; i < r->ncars; i++) {
         R2Car *c = &r->carState[i];
         if (c->model < 0 || c->model >= r->ncarModels || !r->cars[c->model].ready || !strstr(r->cars[c->model].path, "FRAME1")) continue;
@@ -306,6 +308,8 @@ static void cars_to_ground(R2Renderer *r)
         float ground, want = 0;
         if (ground_height(r, centre[0], centre[2], centre[1] + 2.0f, &ground)) {
             float gap = bottom - ground;
+            float dx = centre[0] - eye[0], dy = centre[1] - eye[1], dz = centre[2] - eye[2], d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < nearest) { nearest = d2; r->groundValid = 1; memcpy(r->groundAt, centre, sizeof centre); r->groundGap = gap; }
             if (gap < 0) want = -gap;                 /* sunk: out of the ground */
             else if (gap < 0.5f) want = -gap;         /* hovering a little: down onto it */
         }
@@ -443,6 +447,14 @@ static void clip_check(R2Renderer *r)
         m4_point(c->world, pts[k], q);
         if (near_solid(r, q, 0.15f)) { r->clipCar = 1; memcpy(r->clipCarAt, q, sizeof q); return; }
     }
+}
+
+int render2_ground_gap(const R2Renderer *r, float at[3], float *gap)
+{
+    if (!r->groundValid) return 0;
+    memcpy(at, r->groundAt, 12);
+    *gap = r->groundGap;
+    return 1;
 }
 
 int render2_clips(const R2Renderer *r, float eyeAt[3], float carAt[3])

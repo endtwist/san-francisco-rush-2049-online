@@ -45,8 +45,8 @@ EM_JS(void, r2bridge_part, (const char *key, float m0, float m1, float m2, float
     if (globalThis.rushRender2) globalThis.rushRender2.part(UTF8ToString(Number(key)), [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15]);
 });
 EM_JS(int, r2bridge_frame, (float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY, int player,
-                            float aspect, float offX, float offY), {
-    return globalThis.rushRender2 ? globalThis.rushRender2.frame([ex, ey, ez], [fx, fy, fz], [ux, uy, uz], fovY, player, [aspect, offX, offY]) | 0 : 0;
+                            float aspect, float offX, float offY, int field), {
+    return globalThis.rushRender2 ? globalThis.rushRender2.frame([ex, ey, ez], [fx, fy, fz], [ux, uy, uz], fovY, player, [aspect, offX, offY], field) | 0 : 0;
 });
 EM_JS(void, r2bridge_game_frame, (void), { if (globalThis.rushRender2) globalThis.rushRender2.gameFrame(); });
 #endif
@@ -463,6 +463,9 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
         }
     /* player: the nearest car on the game's screen within 60 m is on render2's at the same place (1), elsewhere (0); -1 none */
     player = playerAgree >= 0 ? playerAgree : why;
+    GcbBootInfo boot;
+    gcb_boot_info(&boot);
+    int field = (int)boot.field;   /* the game field this frame shows (RUSH_SHOT's numbering: render2's own captures, r2_game.js) */
     if (player == 0 && getenv("RUSH_RENDER2_TRACE")) {   /* what the frame had of cars, against where the player's is shown */
         static int traced;
         if (traced++ < 40) {
@@ -481,7 +484,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
             fprintf(stderr, "\n");
         }
     }
-    return r2bridge_frame(eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY, player, 0.0f, offX, offY);
+    return r2bridge_frame(eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY, player, 0.0f, offX, offY, field);
 #else
     (void)rebuild; (void)r; (void)f; (void)cur; (void)sceneVerts; (void)scene; (void)hidden; (void)carCall; (void)space; (void)vp; (void)venue;
     return 0;

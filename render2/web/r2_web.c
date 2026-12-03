@@ -104,10 +104,11 @@ EMSCRIPTEN_KEEPALIVE int r2web_overlay(void)
     return t ? r2js_copy_overlay(t, g_width, g_height) : 0;
 }
 
-/* the last frame's clips (render2_clips) as 7 floats at out: flags, eye xyz, car xyz */
+/* the last frame's clips (render2_clips) as 12 floats at out: flags, eye xyz, car xyz; the player's ground gap: valid, xyz, gap */
 EMSCRIPTEN_KEEPALIVE void r2web_clips(float *out)
 {
     out[0] = (float)render2_clips(g_renderer, out + 1, out + 4);
+    out[7] = (float)render2_ground_gap(g_renderer, out + 8, out + 11);   /* valid, x y z, gap */
 }
 
 EMSCRIPTEN_KEEPALIVE int r2web_track_texture(const uint8_t *rgba, int w, int h) { return render2_track_texture(g_renderer, rgba, w, h); }
