@@ -2,13 +2,17 @@
  * RHLELookShaders.swift; view only: it reads the game's frame and camera, never writes game state).
  *
  * A race frame's 3D view is drawn in passes from the draw list (hle_renderer_encode with HleRenderer.pass):
- *   shadow  the cars' opaque and cut-out draws from the sun into a 2048² depth map around the player's car
+ *   shadow  the cars' opaque and cut-out draws from the sun into a 2048² depth map around the player's car (day and dusk venues: the
+ *           scenery's too, a wider map centred ahead of the car)
  *   scene   the 3D view, single sample, into HDR colour (RGBA16F; the game's additive light times a gain), normal (RGBA8), motion +
  *           material (RGBA16F) and depth targets; the vertex programs add the TAA jitter, the FOV kick and the shake, and the motion
  *           is each vertex's position now minus 1/60 s earlier from the game's own interpolation (hle.c), a GLB / smoothed call's
  *           own mean motion
  *   post    fullscreen fragment passes (Metal: compute kernels; the same steps and constants): wet-road reflections (half
- *           resolution), light (highlights, sun glow, car shadows, reflections, height fog), TAA, motion blur, bloom, tone map
+ *           resolution), light (highlights, emissive texels, sun glow, shadows, reflections, height fog lit by the last frame's
+ *           bloom), TAA, motion blur, bloom, tone map (highlights toward white, vignette, grain)
+ *           The GL look has gone further than the Metal one (RHLELook.swift): the surface materials (hle_material.c), the emissive
+ *           light, the lit haze, the reflectance floor and streaks, the scenery's shadows and the three moods are GL only so far.
  *   HUD     the tone-mapped image into the framebuffer that was bound, with the scene's depth (a HUD draw that compares depth sees the 3D
  *           view's, as without the look: the online version's name tags, game/render/name_tags.h), then every draw that is not the 3D view
  * GL conventions: textures rendered here have row 0 at the bottom, so every uv in the post passes is y up (the motion too); the shadow
