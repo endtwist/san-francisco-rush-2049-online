@@ -224,11 +224,11 @@ class WorkerInstance {
     this.m._web_match_set_sound_rate(Math.round(rate * 1e6));
   }
 
-  /** The mixer's ring to the page's AudioWorklet (shell.js audioPump, from here); the frames posted. */
-  protected pumpAudio(): number {
+  /** The mixer's ring to the page's AudioWorklet (shell.js audioPump, from here). */
+  protected soundFramesPosted = 0;
+  protected pumpAudio() {
     const port = this.audioPort;
-    if (!port) return 0;
-    let posted = 0;
+    if (!port) return;
     const m = this.m;
     const base = m._web_audio_buffer_address() >>> 2;
     let avail = m._web_audio_buffered();
@@ -238,16 +238,18 @@ class WorkerInstance {
       avail -= n;
       const samples = new Float32Array(m.HEAPU8.buffer, base * 4, 2 * n).slice();
       port.postMessage(samples, [samples.buffer]);
-      posted += n;
+      this.soundFramesPosted += n;
     }
-    return posted;
   }
 
   /** The slow clock's share of the timing (slowClock*): from the previous step to this one, when the clock ran slower than real time. */
   private slowClockAt = -1;
   private slowClockTick = -1;
-  protected trackSlowClock(rate: number, tick: number, soundFrames: number) {
+  private slowClockSoundMark = 0;
+  protected trackSlowClock(rate: number, tick: number) {
     const t = performance.now();
+    const soundFrames = this.soundFramesPosted - this.slowClockSoundMark;
+    this.slowClockSoundMark = this.soundFramesPosted;
     if (rate < 1 && this.slowClockAt >= 0 && tick >= this.slowClockTick) {
       this.timing.slowClockMs += t - this.slowClockAt;
       this.timing.slowClockTicks += tick - this.slowClockTick;
@@ -457,7 +459,8 @@ class SimCore extends WorkerInstance {
     this.postFrame(false);
     if (!this.networkCut) this.spectators.serve(this.run, (to, bytes) => this.sendRaw(to, bytes));
     this.followRate(session.timeline.rate);
-    this.trackSlowClock(session.timeline.rate, run.timeline.simulatedTick, this.pumpAudio());
+    this.pumpAudio();
+    this.trackSlowClock(session.timeline.rate, run.timeline.simulatedTick);
     this.benchBuild();
     const depth = r.rollback !== null && run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : null;
     const cost = run.stepCost;
