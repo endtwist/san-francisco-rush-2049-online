@@ -580,6 +580,10 @@ const uint8_t *hle_rebuild_hide(HleRebuild *b, const HleFrame *f, const uint8_t 
     memcpy(b->verts, verts, bytes);
     const float inv = 1.0f / HLE_FRAME_SPACE_SCALE;
     int any = 0;
+    /* the vista hides the N64 buildings past the stretch's end only for an eye inside the corridor (the rebuild's backdrop stands for them
+     * there); the lap itself runs through the vista's ground elsewhere (its tunnels, ramps and walls): with the eye there, nothing of it
+     * is hidden (it left the camera in a pink void with the skyline hanging upside down) */
+    const int eyeInCorridor = inside(b, space->eye[0], space->eye[2], NULL) == 1;
     for (int i = 0; i < f->ndraws; i++) {
         const HleDraw *d = &f->draws[i];
         if (!scene[i] || d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
@@ -599,7 +603,7 @@ const uint8_t *hle_rebuild_hide(HleRebuild *b, const HleFrame *f, const uint8_t 
             float roadY = 0;
             int where = inside(b, gx, gz, &roadY);
             if (!where) continue;
-            if (where == 2 && rebuiltGround) continue;   /* the vista: its roads and pavements stay, its buildings go */
+            if (where == 2 && (rebuiltGround || !eyeInCorridor)) continue;   /* the vista: its roads and pavements stay, its buildings go */
             if (tree) { hidden[i] = 1; any = 1; break; }
             if (where == 1 && !rebuiltGround) {   /* ground the rebuild did not rebuild (a cross street's kerb, a driveway) stays */
                 float e1[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] }, e2[3] = { p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2] };
