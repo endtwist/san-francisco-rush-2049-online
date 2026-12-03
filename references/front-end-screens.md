@@ -424,6 +424,10 @@ the pills' BUTTON / BUTTON_SELECT switch work as before, and both renderers draw
 (`hle_models.c`, `RHLEModels.swift`: `<pack>/local/models` is searched after the pack's `models`). `ui_render.py` (Blender,
 Cycles) renders each texture as a picture of the piece modelled and lit, seen straight on and framed on the texture's
 rectangle; `ui_pieces.py` and `menu_hd.py` install them at 8x. Without the pack the game's models and textures are drawn.
+The pills' walls take one texel of the rows above the pill (t < 9, never on the face), which `ui_pieces.py` makes near black;
+the N64 walls take the rim's outermost row, a light band under or over a pill. The pills' bands follow the N64 art's: the
+face is t 12 .. 29 (the inner face's rows), so the game's labels sit on it as on the N64 pills (measured on the main menu and
+the room lobby: the face's centre within 1.5 px of the N64's at 1920 x 1080).
 
 ## AUDIO (0x800)
 

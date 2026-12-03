@@ -8,7 +8,8 @@ Each RENDER_DIR/<record>.png is the piece as the camera saw it (display orientat
 its rows put in texel order (t grows with the model's z, which is down the render), and, for the opaque textures, the pixels
 the render left empty (outside the piece's outline: corners the game's mesh never shows, the rows above the pills) filled
 from the nearest drawn ones (push-pull), so filtering at the outline never mixes in black. The arrow keeps its alpha, its
-empty pixels coloured the same way. Writes PIECES_DIR/<record>.png for `menu_hd.py --pieces PIECES_DIR`.
+empty pixels coloured the same way. A pill texture's rows above the pill (t < 9, which its face never shows) are made
+near black: the smooth pills' walls sample them (ui_meshes.py). Writes PIECES_DIR/<record>.png for `menu_hd.py --pieces PIECES_DIR`.
 Needs numpy and Pillow (as menu_hd.py).
 """
 import argparse
@@ -17,6 +18,9 @@ import os
 
 import numpy as np
 from PIL import Image
+
+
+DARK = (0.012, 0.014, 0.022)   # the pills' walls: near black, as the N64's dark edges
 
 
 def push_pull(rgb, a):
@@ -59,6 +63,8 @@ def piece(render_png, meta, texels):
     else:   # opaque: the drawn piece over its own fill
         rgb = rgb * alpha[..., None] + filled * (1 - alpha[..., None])
         out = np.concatenate([rgb, np.ones_like(alpha)[..., None]], -1)
+    if meta.get('dark_rows'):     # texel rows the model's own surface never shows: the pills' walls sample them (ui_meshes.py)
+        out[:meta['dark_rows'] * texels, :, :3] = DARK
     return Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA')
 
 

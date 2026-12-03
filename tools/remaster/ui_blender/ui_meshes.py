@@ -24,6 +24,7 @@ flipping pill, A1 or B1 on the ball) with the call's state: references/remaster-
 
 Winding as the N64's: cross(b - a, c - a) points into the solid (game axes). Positions are model units (the call's matrix
 places them), so the size, pivot and orientation are the N64's and the cursor's spin and the pills' flip work unchanged.
+The pills' walls (the band between their two rims) take one dark texel of the rows above the pill instead (WALL_ST).
 
 --json DIR also writes DIR/<NAME>.json ({"name", "parts": [{"part", "positions", "st", "normals", "indices"}]}) for the Blender
 scripts. The models are made from measurements of the game's; they go to the pack's local/ folder (not committed).
@@ -310,6 +311,10 @@ def pill(m, segments, knots):
 
 # ------------------------------------------------------------------ output
 
+WALL_ST = (32.0, 4.0)    # the pills' walls: a texel of the rows above the pill (t < 9), which the face never shows: ui_pieces.py
+                         # makes them near black (the N64's walls take the rim's outermost rows: a light band under a pill)
+
+
 def write_glb(path, name, parts, st_of):
     blob = bytearray()
     views, accessors, prims = [], [], []
@@ -331,7 +336,7 @@ def write_glb(path, name, parts, st_of):
         base = len(positions)
         positions += p.positions
         normals += p.normals
-        sts += [st_of(q) for q in p.positions]
+        sts += part_st(p, st_of)
         indices += [base + i for i in p.indices]
     n = len(positions)
     lo = [min(v[i] for v in positions) for i in range(3)]
@@ -361,6 +366,13 @@ def write_glb(path, name, parts, st_of):
     with open(path, 'wb') as f:
         f.write(out)
     return n, len(indices) // 3
+
+
+def part_st(part, st_of):
+    """the part's texture coordinates: the texture map's, or the dark texel for a pill's wall"""
+    if part.name == 'edge':
+        return [WALL_ST] * len(part.positions)
+    return [st_of(q) for q in part.positions]
 
 
 PILLS = ['BUTTONG1'] + ['BUTTON_S%dG1' % k for k in range(9)]
@@ -396,7 +408,7 @@ def main():
         if a.json:
             os.makedirs(a.json, exist_ok=True)
             json.dump({'name': name, 'parts': [{'part': p.name, 'positions': p.positions, 'normals': p.normals,
-                                                'st': [st_of(q) for q in p.positions], 'indices': p.indices} for p in parts]},
+                                                'st': part_st(p, st_of), 'indices': p.indices} for p in parts]},
                       open(os.path.join(a.json, name + '.json'), 'w'))
         print(f'[ui_meshes] {name}: {len(m["triangles"])} N64 triangles -> {nt} ({nv} vertices); texture map error {err:.3f} texel')
 

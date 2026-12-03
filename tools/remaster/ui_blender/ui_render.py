@@ -502,21 +502,26 @@ def piece_pill(record):
     title = record == 'button_title'
     flip = -1.0 if select else 1.0
     if select:
-        face, rim_tint = (0.72, 0.50, 0.01), (1.0, 0.78, 0.35)
+        face, rim_tint = (0.62, 0.40, 0.004), (1.0, 0.78, 0.35)
     elif title:
         face, rim_tint = (0.005, 0.09, 0.62), (0.75, 0.92, 1.0)
     else:
         face, rim_tint = (0.004, 0.10, 0.78), (0.50, 0.88, 1.0)
 
+    # the bands across the rim follow the N64 pill's: the mesh's rim slope is d 0 .. 0.62 (radius 272 to the inner face's
+    # 210), the face inside it (texels t 12 .. 29, the label centred on it): a dark edge line (it parts pills stacked close,
+    # as the N64's black line), a chrome bead, a dark groove at the face's edge, then the face
+    edge_w, bead_in, face_in = 0.12, 0.50, 0.62
+
     def fn(X, Y):
         d = stadium_sdf(X, Y, co, ro)
-        bead_w = 0.50
-        bead = 0.16 * np.sqrt(np.clip(1 - ((d - bead_w / 2) / (bead_w / 2)) ** 2, 0, 1))
+        bc, bh = (edge_w + bead_in) / 2, (bead_in - edge_w) / 2
+        bead = 0.16 * np.sqrt(np.clip(1 - ((d - bc) / bh) ** 2, 0, 1))
         pillow = 0.05 + 0.55 * np.sqrt(np.clip(1 - (1 - np.clip(d / ro, 0, 1)) ** 2, 0, 1))
-        Z = np.where(d < 0, -1.0, np.maximum(bead, pillow * smoothstep(bead_w * 0.8, bead_w * 1.15, d)))
-        outline = 1 - smoothstep(0.09, 0.13, d)
-        groove = np.exp(-((d - bead_w - 0.02) / 0.025) ** 2)
-        rimm = smoothstep(0.10, 0.14, d) * (1 - smoothstep(bead_w - 0.02, bead_w + 0.02, d))
+        Z = np.where(d < 0, -1.0, np.maximum(bead, pillow * smoothstep(face_in - 0.06, face_in + 0.04, d)))
+        outline = 1 - smoothstep(edge_w - 0.03, edge_w + 0.01, d)
+        groove = smoothstep(bead_in - 0.02, bead_in + 0.01, d) * (1 - smoothstep(face_in - 0.03, face_in + 0.01, d))
+        rimm = smoothstep(edge_w - 0.01, edge_w + 0.03, d) * (1 - smoothstep(bead_in - 0.02, bead_in + 0.01, d))
         inside = (d >= 0).astype(np.float32)
         return Z, {'mask': np.stack([outline, rimm, groove], -1).reshape(-1, 3), 'inside': inside.reshape(-1)}
 
@@ -529,15 +534,17 @@ def piece_pill(record):
     # the face: enamel, a little deeper in colour away from the light band
     tc = m.nt.nodes.new('ShaderNodeTexCoord')
     sxyz = m.node('ShaderNodeSeparateXYZ', Vector=tc.outputs['Object'])
-    yy = m.math('MULTIPLY', sxyz.outputs['Y'], flip / ro)
-    tone = m.mix(m.math('MULTIPLY', m.math('ADD', m.math('MULTIPLY', yy, -0.5), 0.5), 0.5), face,
-                 tuple(c * 0.45 for c in face))
+    yy = m.math('MULTIPLY', sxyz.outputs['Y'], 1.0 / ro)
+    # deeper towards both long edges (a tube's falloff, centred on the face so the label sits in the middle of the light);
+    # the yellow, much lighter for the same colour depth, falls off further
+    falloff = 0.80 if select else 0.62
+    tone = m.mix(m.math('MULTIPLY', m.math('MULTIPLY', yy, yy), falloff), face, tuple(c * 0.30 for c in face))
     face_sh = enamel(m, tone, roughness=0.16, sss=0.1)
     rim_sh = chrome(m, tint=rim_tint, roughness=0.22)
     dark = m.node('ShaderNodeBsdfPrincipled', **{'Roughness': 0.25, 'Coat Weight': 1.0, 'Coat Roughness': 0.05})
     dark.inputs['Base Color'].default_value = (0.004, 0.006, 0.012, 1)
     s1 = m.mix_shader(rimm, face_sh, rim_sh)
-    s2 = m.mix_shader(m.math('MAXIMUM', outline, m.math('MULTIPLY', groove, 0.85)), s1, dark.outputs['BSDF'])
+    s2 = m.mix_shader(m.math('MAXIMUM', outline, groove), s1, dark.outputs['BSDF'])
     hold = m.node('ShaderNodeHoldout')
     s3 = m.mix_shader(ins.outputs[0], hold.outputs['Holdout'], s2)
     hf.data.materials.append(m.done(s3))
@@ -556,9 +563,13 @@ def piece_pill(record):
         bpy.ops.object.shade_smooth()
         mc = M('collar')
         collar.data.materials.append(mc.done(chrome(mc, tint=(0.75, 0.85, 1.0), roughness=0.12)))
-    lights(ro * 1.3, flip=flip, strip_len=2 * (co + ro) * 1.1, key=0.35 if title else 0.28, strip=380)
+    lights(ro * 1.3, flip=flip, strip_len=2 * (co + ro) * 1.1, key=0.2 if select else (0.35 if title else 0.28),
+           strip=110 if select else 200)
+    # a weaker strip below (display), so the face's light is balanced about its middle
+    area('strip_low', (0, -flip * 1.6 * ro * 1.3, 2.4 * ro * 1.3), (2 * (co + ro) * 1.1, 0.5 * ro * 1.3),
+         (85 if select else 150) * (ro * 1.3) ** 2, shape='RECTANGLE', target=(0, -flip * 0.2 * ro * 1.3, 0))
     camera(rect, 'cam')
-    render(record, rect, (64, 32), {'flip_rows': True})
+    render(record, rect, (64, 32), {'flip_rows': True, 'dark_rows': 9})
 
 
 def piece_coin(record):

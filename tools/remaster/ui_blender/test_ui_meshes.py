@@ -97,6 +97,15 @@ class UiMeshes(unittest.TestCase):
                     inward += sum(n[i] * m[i] for i in range(3)) < 0
                 self.assertGreater(inward, 0.99 * len(ix) / 3, name)
 
+    def test_pill_walls_take_the_dark_texel(self):
+        """the walls between a pill's rims sample one texel of the rows above the pill (ui_pieces.py makes them dark)"""
+        for name in ['BUTTON_S1G1', 'BUTTON_S8G1']:
+            parts = {p['part']: p for p in self.smooth(name)['parts']}
+            self.assertEqual({tuple(st) for st in parts['edge']['st']}, {ui_meshes.WALL_ST})
+            self.assertLess(ui_meshes.WALL_ST[1], 9)
+            face = [st[1] for st in parts['front']['st']]
+            self.assertGreater(min(face), 9)
+
     def test_glb_names_the_game_tile(self):
         path = os.path.join(self.d, 'glb', 'BUTTON_S1G1.glb')
         data = open(path, 'rb').read()
