@@ -277,6 +277,51 @@ void race_split_time(s32 slot, f32 t)
 
 /* ---- race_passed_checkpoint --------------------------
  * `car` crossed the plane of its next checkpoint at race time t. */
+/* ---- own_calls (NEW, the online version) --------------------------------
+ * The announcer's calls of a human's laps, finish and lead are the calls of the players at this machine's speakers. The original's are its
+ * local players' (a split screen shares them: laps_left is the race's fewest laps to go, lead_flag player 0's lead). Every peer of an online
+ * match simulates every human's car, so there only the car this machine watches makes them (race_seats.h race_car_sounds_own): its finish
+ * place, its own laps to go and the lead call of its own first place. The simulation's state (laps_left, lead_flag, lead_time) stays as
+ * the original keeps it; the watched car's lead state is the view's own (own_lead, a view region: race_own_lead_region). */
+static struct {
+    s8 flag;
+    f32 time;
+} own_lead;
+
+void race_own_lead_region(const void **p, size_t *n)
+{
+    *p = &own_lead;
+    *n = sizeof own_lead;
+}
+
+/* the watched car started a lap with `left` laps to go: the final lap's call, or the laps-to-go banner as the original's */
+static void own_laps_call(s32 slot, s32 left)
+{
+    if (left == 1) {
+        if (sfx_enable.enabled) call_sfx(0x4A, slot, 1, 1);   /* final lap */
+    } else if (left > 1) {
+        call_hud_message(0, 2.0f, 1, 0, 2, left + 0x4F, 0x50);   /* N laps to go */
+    }
+}
+
+/* the watched car's "first place" call, as the original's for player 0 (race_check_checkpoints) */
+static void own_lead_call(void)
+{
+    s32 me = race_view_car(0);
+
+    if (own_lead.time != 0.0f && (3.0f < timer_sec - own_lead.time || timer_sec < own_lead.time))
+        own_lead.time = 0.0f;
+    if (!race_view_has_driver(0) || ARRAY_AT(game_car, me).place != 0 || (gstate & GSTATE_NO_LAPS)) {
+        own_lead.flag = 0;
+        return;
+    }
+    if (own_lead.flag == 0 && own_lead.time == 0.0f) {
+        own_lead.time = timer_sec;
+        if (sfx_enable.enabled) call_sfx(0x10, me, 1, 1);
+    }
+    own_lead.flag = 1;
+}
+
 void race_passed_checkpoint(Car *car, f32 t)
 {
     s16 last, slot;
@@ -339,7 +384,7 @@ void race_passed_checkpoint(Car *car, f32 t)
                 case 2:  snd = 0x43; break;
                 default: snd = 0x41; break;
                 }
-                if (sfx_enable.enabled) call_sfx(snd, slot, 1, 1);
+                if (sfx_enable.enabled && race_car_sounds_own(slot)) call_sfx(snd, slot, 1, 1);   /* NEW (online): own_calls */
                 rec->pl_active = 1;
                 rec->collidable = 1;
                 rec->collide_count = (s8)((u8)rec->collide_count | 1);
@@ -351,6 +396,10 @@ void race_passed_checkpoint(Car *car, f32 t)
             }
         }
         now = laps_left;
+        if (race_view_is_set()) {   /* NEW (online): the laps of the car this machine watches, not the race's fewest (own_calls) */
+            if (race_car_sounds_own(slot)) own_laps_call(slot, left);
+            return;
+        }
         if (old == now) return;
         if (now == 1) {
             if (sfx_enable.enabled) call_sfx(0x4A, slot, 1, 1);   /* final lap */
@@ -431,6 +480,7 @@ void race_check_checkpoints(void)
         if (lead != 0.0f && 3.0f < timer_sec - lead)
             lead_time = 0.0f;
     }
+    if (race_view_is_set()) own_lead_call();   /* NEW (online): the lead call of the car this machine watches (own_calls) */
     if (local_player_count != 1) { lead_flag = 0; return; }
     {
         u8 me = players[0].car_slot;
@@ -441,7 +491,7 @@ void race_check_checkpoints(void)
         }
         if (lead_flag == 0 && lead_time == 0.0f) {
             lead_time = timer_sec;
-            if (sfx_enable.enabled) call_sfx(0x10, me, 1, 1);
+            if (sfx_enable.enabled && !race_view_is_set()) call_sfx(0x10, me, 1, 1);
         }
         lead_flag = 1;
     }

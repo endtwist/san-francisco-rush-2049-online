@@ -7,13 +7,15 @@
  * one step per timer interval); when the state returns to zero it steps back down to nothing, frees the sound and clears the flags. While active
  * it also poses the object from the car's pose angle and, in a one-player game (num_humans == 1), spawns the crash effect for the car. Visibility
  * and translucency follow the car flags (0x10 hides, 0x08 makes translucent). The car's model record is cars[slot] and its game record
- * game_car[slot]. The sound start of the two show paths is one helper.
+ * game_car[slot]. The sound start of the two show paths is one helper; NEW (online): it plays only for this machine's own car
+ * (race_seats.h race_car_sounds_own).
  *
  * ROM: 0x800924F4 (1676 bytes)
  */
 #include "native/types.h"
 #include "native/mutexes.h"
 #include "car_native.h"
+#include "race/race_seats.h"
 s32 pp_visual_show_set(s32 flag, const s16 *object);
 void scene_node_hide(s32 node, s32 mode, u32 views);
 void scene_node_show(s32 node, s32 mode, u32 views);
@@ -47,7 +49,11 @@ typedef struct Frame {
 /* Starts the car's sound 61 and sets its parameters under the sound command lock. */
 static void sound_start(Car *model)
 {
-    s32 handle = snd_play(61, model->slot, 2, 2);
+    s32 handle;
+
+    if (!race_car_sounds_own(model->slot))   /* NEW (online): another player's wings are not this machine's to hear (race_seats.h) */
+        return;
+    handle = snd_play(61, model->slot, 2, 2);
 
     model->sound = handle;
     mutex_take(MUTEX_SOUND);

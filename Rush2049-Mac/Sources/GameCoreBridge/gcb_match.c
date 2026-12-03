@@ -8,6 +8,7 @@
 #include "race/race_spectate.h"   /* a spectator's watched car */
 #include "race/match_start.h"  /* the direct start */
 #include "native/view_pass.h"  /* every peer's view passes read the heap without changing it */
+#include "native/snd.h"        /* the development trace of the sounds started */
 
 #include <math.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@
 
 enum { SEAT_HUMAN = 0, SEAT_DRONE = 1, SEAT_PARKED = 2 };
 #define HASHES_KEPT 64
+static void sound_trace(u32 index, u32 owner, s32 how);
 
 /* simulation state: what the timeline's events did, restored with every snapshot */
 static uint8_t g_seat_mode[GCB_MATCH_SEATS];
@@ -156,6 +158,7 @@ int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, con
     g_host.highest = -1;
     for (int i = 0; i < HASHES_KEPT; i++) g_host.hash_tick[i] = -1;
     g_host.active = 1;
+    { const char *trace = getenv("RUSH_SOUND_TRACE"); snd_start_trace = trace && trace[0] == '1' ? sound_trace : NULL; }
     kernel_seq_compact();
     g_host.ops.save(g_host.ops.user, -1);
     return 0;
@@ -217,6 +220,16 @@ static void seat_pad(int seat, int port, uint32_t packed)
     int8_t x = (int8_t)((packed >> 8) & 0xFFu), y = (int8_t)(packed & 0xFFu);
     if (g_seat_mode[seat] != SEAT_HUMAN) { buttons = 0; x = 0; y = 0; }   /* parked, or the game's drone AI drives the car */
     gcb_set_pad(port, buttons, x, y);
+}
+
+/* RUSH_SOUND_TRACE=1 (development): a line for every sound the game starts during the match, on stderr: the tick, the sound, its owner (a
+ * car slot) and how it started (a two-dimensional sound, one left quiet as another player's, a positioned voice), and whether the tick was a
+ * re-simulation (whose sound is never mixed) */
+static void sound_trace(u32 index, u32 owner, s32 how)
+{
+    static const char *const hows[] = { "play", "quiet", "voice" };
+    fprintf(stderr, "[sound] tick %ld id %u owner %d %s%s\n", g_simulated + 1, (unsigned)index, (int)owner, hows[how >= 0 && how < 3 ? how : 0],
+            gcb_resimulating() ? " resim" : "");
 }
 
 int gcb_match_advance(const GcbTickInputs *ti)

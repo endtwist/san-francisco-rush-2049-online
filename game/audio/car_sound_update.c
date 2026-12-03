@@ -10,6 +10,10 @@
  * starts the horn one-shot (a sound from car_tex_index, id 26 and up) at most every 0.1 s while the player's edge and horn buttons overlap and
  * flag 16 of the car is clear. Car.bog_state drives looped sound 25: 1 starts it (becomes 2), 3 frees it (becomes 0).
  *
+ * NEW (the online version): the kind 2 part runs for every human's car, as every peer simulates them all (the impacts draw the game's random
+ * numbers, the bog state is the car's), but only the car this machine watches plays its sounds there (race_seats.h race_car_sounds_own):
+ * another player's wheel, surface, impact, horn and bog sounds start nothing (snd_quiet, native/snd.h).
+ *
  * ROM: 0x800E05F0 (1328 bytes)
  */
 #include "pp_rt.h"
@@ -19,6 +23,8 @@
 #include "audio/snd_layer.h"
 #include <string.h>
 #include "input/input.h"
+#include "native/snd.h"
+#include "race/race_seats.h"
 void snd_free(s32 h);
 void voice_release(s32 h);
 void snd_volume_set(s32 h, f32 opacity);
@@ -86,6 +92,7 @@ void car_sound_update(Car *model)
         return;
     car_engine_sound_update(model);
     slot = model->slot;
+    snd_quiet = model->kind == 2 && !race_car_sounds_own(original_slot);   /* NEW (online): another player's car (native/snd.h) */
     if (model->kind == 2) {
         style = 0.5f;
         level = value = 0.0f;
@@ -119,8 +126,10 @@ void car_sound_update(Car *model)
             }
         }
     }
-    if (model->kind != 2)
+    if (model->kind != 2) {
+        snd_quiet = 0;
         return;
+    }
     rf_car_surface_layers(model);
     car_impact_feedback(model);
     if (timer_sec < ARRAY_AT(horn_last_time, original_slot))
@@ -139,4 +148,5 @@ void car_sound_update(Car *model)
         ARRAY_AT(bog_sound_handle, original_slot) = -1;
         model->bog_state = 0;
     }
+    snd_quiet = 0;
 }

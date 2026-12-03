@@ -16,6 +16,14 @@
 #define SND_NODE_N64_SIZE 68u
 #define SND_NODE_TAG_OFFSET 12u      /* SndNode.tag */
 #define SND_NO_SOUND 0xFFFFFFFFu     /* the handle of no sound: what a sound call on a handle passes over (snd_handle_lookup) */
+/* NEW (online, race_seats.h race_car_sounds_own): nonzero while the game runs the sounds of a car that is not this machine's own; snd_play and
+ * snd_start_cmd then start nothing and give SND_NO_SOUND. Set and cleared around those calls, zero between them (car_sound_update.c). */
+extern s32 snd_quiet;
+/* Development (RUSH_SOUND_TRACE, gcb_match.c): called for every sound the game starts, before it starts: the sound, its owner (the car slot the
+ * game passes) and how it starts (SND_TRACE_*). NULL: no trace. A view region (race/view_state.c), so a peer that traces hashes as one that
+ * does not. */
+enum { SND_TRACE_PLAY = 0, SND_TRACE_QUIET = 1, SND_TRACE_VOICE = 2 };
+extern void (*snd_start_trace)(u32 index, u32 owner, s32 how);
 
 /* The tag word of slot `index` of the table as the original reads it: the node's tag for a slot of the table, else the word at that place past the
  * table (the handle mask can name a slot past the capacity: the original reads the bytes of the heap that follow the table there, heap_read). */

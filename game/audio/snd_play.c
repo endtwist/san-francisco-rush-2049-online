@@ -9,7 +9,8 @@
  * node's handle (its tag) is returned.
  *
  * NEW (the online version): with no free command block or sound source the sound is not played: the handle is -1, the original's "no sound",
- * which the sound calls on a handle (snd_free, snd_params_set, ...) pass over. The original wrote through the NULL.
+ * which the sound calls on a handle (snd_free, snd_params_set, ...) pass over. The original wrote through the NULL. Nor while snd_quiet is
+ * set (another player's car's own sounds, native/snd.h).
  *
  * ROM: 0x80092360 (292 bytes)
  */
@@ -24,11 +25,24 @@
 #include <string.h>
 SndCmdSlot * snd_cmd_alloc(void);
 
+s32 snd_quiet;
+void (*snd_start_trace)(u32 index, u32 owner, s32 how);
+
+void snd_start_trace_region(const void **p, size_t *n)
+{
+    *p = &snd_start_trace;
+    *n = sizeof snd_start_trace;
+}
+
 u32 snd_play(u32 index, u32 other, u32 value, u8 mode)
 {
     SndCmdSlot *object;
     SndNode *node;
     u32 result;
+    if (snd_start_trace != NULL)
+        snd_start_trace(index, other, snd_quiet ? SND_TRACE_QUIET : SND_TRACE_PLAY);
+    if (snd_quiet)   /* NEW (online): another player's car's own sound (native/snd.h) */
+        return SND_NO_SOUND;
     mutex_take(MUTEX_SOUND);
     object = snd_cmd_alloc();
     if (object == NULL) {

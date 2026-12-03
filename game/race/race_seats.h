@@ -132,6 +132,16 @@ s32 race_player_of_car(s32 car);
 /* the views of this machine that watch `car` (bit v: view v): the per-view hidden bits of a scene node (scene_node_hide) for that car */
 u32 race_view_bits_of_car(s32 car);
 void race_view_seat_region(const void **p, size_t *n);
+/* NEW (online): this machine has a view seat or a watched car (an online racer or spectator); 0 in every local game */
+s32 race_view_is_set(void);
+/* NEW (online): whose sounds a car makes on this machine. Every peer simulates every human's car, but only the car this machine watches is its
+ * player's own: its engine (the two-dimensional layers of a human's car), crashes, horn, surface and impact layers, and the announcer's lap,
+ * finish and place calls. Another human's car sounds as a drone's does (positioned engine voices, its crash voice) and its own calls are not
+ * played here. In every local game (no view seat) every car's sounds are its own, as in the original (the callers keep the original's kind
+ * tests). Which kind a car's sounds have is latched when they start (car_sounds_start: race_car_sounds_latch), so a spectator who switches cars
+ * never treats a positioned voice as a two-dimensional sound or the reverse; it lives in the view seat's region. */
+void race_car_sounds_latch(s32 car);
+s32 race_car_sounds_own(s32 car);
 /* The rumble of every seat (NEW, online): the level the game asks of a player's Rumble Pak (update_model.c), kept for every controller port, the
  * seat pads past the four too, which have no accessory. An online match has no accessories (every peer alike), so the machine that watches a
  * seat drives its own controller from that seat's request (race_view_rumble, gcb_view_rumble). Simulation state, the same on every peer. */

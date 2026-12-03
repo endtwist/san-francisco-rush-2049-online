@@ -1,7 +1,8 @@
 /*
  * car_sfx_play_at — plays a sound at a world position relative to a local car and returns its handle.
  *
- * Returns -1 when sfx_enable is clear or the slot's kind is not 6. Otherwise the offset from the car to the position is rotated into the car's
+ * Returns -1 when sfx_enable is clear or the slot's kind is not 6 (NEW, online: or the car is another player's, race_seats.h
+ * race_car_sounds_own). Otherwise the offset from the car to the position is rotated into the car's
  * frame with mat3_mul_vec3. If the offset is longer than 1, it counts as ahead (1), behind (2), right (4) or left (8) only when within
  * 22.5 degrees of that axis; otherwise direction stays 0. The sound starts through snd_start_cmd; sound 6 gets no pan values, any other gets
  * the pan values snd_dir_pan_y[direction] and snd_dir_pan_z[direction].
@@ -14,6 +15,7 @@
 #include "native/layout.h"
 #include "native/array_bounds.h"
 #include <string.h>
+#include "race/race_seats.h"
 u32 snd_start_cmd(u32 index, u32 other, u32 value, u8 mode, f32 x, f32 y, f32 z);
 
 void mat3_mul_vec3(const f32 *vec, f32 *out, const f32 *mat);
@@ -31,6 +33,8 @@ s32 car_sfx_play_at(s32 sound, s32 slot, const f32 *position, u8 mode)
     if (sfx_enable.enabled == 0)
         return -1;
     if (ARRAY_AT(slots, slot).kind != 6)
+        return -1;
+    if (!race_car_sounds_own(slot))   /* NEW (online): another player's pickup or hit is not this machine's to hear (race_seats.h) */
         return -1;
     car = &ARRAY_AT(game_car, slot);
     offset[0] = position[0] - car->pos[0];

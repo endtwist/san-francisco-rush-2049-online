@@ -20,6 +20,7 @@
 #include "native/layout.h"
 #include "native/array_bounds.h"
 #include "native/ghost.h"
+#include "race/race_seats.h"
 void race_stunt_frame(void);
 
 void race_frame_players(void);
@@ -127,7 +128,10 @@ void race_frame_update(void)
                 if (quiet_mode == 2 && replay_playing(car->slot))
                     quiet = 1;
                 if (!quiet && sfx_enable.enabled != 0) {
-                    snd_play(0x2D, (u32)(s32)car->slot, 1, 1);
+                    if (race_car_sounds_own(car->slot))
+                        snd_play(0x2D, (u32)(s32)car->slot, 1, 1);
+                    else   /* NEW (online): another player's crash sounds where it is, as a drone's (race_seats.h) */
+                        voice_play_3d(car->RWR, 0, 400.0f, 0.0f, 1.0f, 0.0f, 0x2D, (u32)(s32)car->slot, 0, 0x80);
                     quiet_mode = game_mode;
                 }
             } else {

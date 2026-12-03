@@ -20,6 +20,8 @@ void frame_wide_blocks_region(const void **p, size_t *n);   /* frontend/gfx_fram
 void scene_emit_last_region(const void **p, size_t *n);   /* frontend/ui_frame_draw.c */
 void battle_hud_carried_region(const void **p, size_t *n);   /* battle/src/battle_hud2.c */
 void stunt_board_region(const void **p, size_t *n);   /* battle/src/stunt_board.c */
+void race_own_lead_region(const void **p, size_t *n);   /* race/race.c: the watched car's lead call */
+void snd_start_trace_region(const void **p, size_t *n);   /* audio/snd_play.c: the development trace of the sounds started */
 
 /* the roots (native_layout.c) of the view side */
 static const char *const view_roots[] = {
@@ -130,6 +132,8 @@ void view_state_regions(void (*add)(void *user, const void *p, size_t n), void *
     add_region(add, user, scene_emit_last_region);
     add_region(add, user, hw_task_blocks_region);
     add_region(add, user, battle_hud_carried_region);
+    add_region(add, user, snd_start_trace_region);   /* a development trace this machine may have (native/snd.h) */
+    add_region(add, user, race_own_lead_region);   /* the lead call of the car this machine watches (race/race.c own_calls) */
     add_region(add, user, stunt_board_region);   /* the stunt leaderboard's animation (battle/src/stunt_board.c) */
     add_region(add, user, name_tags_region);   /* the name tags over the other players' cars (render/name_tags.h) */
     add_region(add, user, ghost_car_region);   /* the ghost car this machine draws (render/ghost_car.h) */

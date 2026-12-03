@@ -261,7 +261,8 @@ s32 race_local_views(s32 humans)
 static struct {
     s32 player;
     s32 car;
-} view_seat = { -1, -1 };
+    u8 sounds_own[RACE_SEATS];   /* race_car_sounds_latch: 0 not latched, 1 a drone's sounds, 2 this machine's own */
+} view_seat = { -1, -1, { 0 } };
 
 void race_view_seat_set(s32 player)
 {
@@ -365,6 +366,32 @@ s32 race_view_rumble(void)
         return 0;
     port = players[ARRAY_IDX(race_view_player(0), RACE_SEATS)].port;
     return port < RACE_SEATS ? seat_rumble_request[port] : 0;
+}
+
+s32 race_view_is_set(void)
+{
+    return view_seat.player >= 0 || view_seat.car >= 0;
+}
+
+/* the car's sounds are this machine's own now: every car in a local game (the original's rule, whatever its kind), the watched car online */
+static s32 car_sounds_own_now(s32 car)
+{
+    return !race_view_is_set() || race_view_bits_of_car(car) != 0;
+}
+
+void race_car_sounds_latch(s32 car)
+{
+    if (car >= 0 && car < RACE_SEATS)
+        view_seat.sounds_own[car] = (u8)(car_sounds_own_now(car) ? 2 : 1);
+}
+
+s32 race_car_sounds_own(s32 car)
+{
+    if (car < 0 || car >= RACE_SEATS)
+        return !race_view_is_set();
+    if (view_seat.sounds_own[car] != 0)
+        return view_seat.sounds_own[car] == 2;
+    return car_sounds_own_now(car);
 }
 
 void race_view_seat_region(const void **p, size_t *n)

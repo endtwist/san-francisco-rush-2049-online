@@ -110,7 +110,8 @@ class WorkerInstance {
         },
       ],
       print: (text: string) => console.log(text),
-      printErr: (text: string) => console.log('[sim] ' + text),
+      // the development sound trace (RUSH_SOUND_TRACE, gcb_match.c) goes to the page's console, where the tests read a page's lines
+      printErr: (text: string) => (text.startsWith('[sound]') ? post({ type: 'print', text }) : console.log('[sim] ' + text)),
       onAbort: (what: unknown) => post({ type: 'error', message: `abort: ${what instanceof Error ? what.stack : String(what)}` }),
       webRumble: (on: number) => post({ type: 'rumble', on }),
       webReady: () => ready(),
