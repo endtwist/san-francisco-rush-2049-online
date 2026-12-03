@@ -202,7 +202,7 @@
     })).catch(() => null);
   }
   // A chosen folder's file -> its path in the pack, or null: from its textures/ or models/ folder on (the pack's folder, or the
-  // folder above it, may be the one chosen), local/textures/ kept under local/ (the pack's art from outside the repository,
+  // folder above it, may be the one chosen), local/textures/ and local/models/ kept under local/ (the pack's art from outside the repository,
   // searched before its own textures: tools/remaster/title_hd.py), or a file at the top of the chosen folder (fonts.json).
   function packPath(relative) {
     const parts = relative.split('/').filter(Boolean);

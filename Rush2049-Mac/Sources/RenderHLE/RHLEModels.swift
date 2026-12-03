@@ -4,7 +4,7 @@
 // is one object call (RHLEObjCall: OBJS name + LOD, from the decompiled draw
 // driver's tables). When the single resources folder holds
 //   models/<OBJNAME>_LOD<n>.glb   or   models/<OBJNAME>.glb
-// (or, with RUSH_PACK=<dir>, <dir>/models/...; per car paint <OBJ>_LOD<n>@paint<k>.glb, k = the N64 paint
+// (or, with RUSH_PACK=<dir>, <dir>/models/... and <dir>/local/models/...; per car paint <OBJ>_LOD<n>@paint<k>.glb, k = the N64 paint
 // colour index of the body's primary colour, RHLEObjCall.paintColor; or one repaintable <OBJ>@paint.glb, whose
 // materials name a paint map and take the call's three paint colours when loaded, see "Repaintable models")
 // the renderer skips the game's triangles for that call and draws the GLB
@@ -134,12 +134,15 @@ public final class RHLEModelLibrary {
         lock.unlock()
         files = [:]
         packCount = 0
-        for base in [resources, pack] {     // later folders replace earlier names: the pack wins
+        // later folders replace earlier names: the pack wins, and its local/ folder (models from outside the repository, not
+        // committed with the pack, as local/textures in RHLETextureCache; tools/remaster/ui_blender: the menus' smooth UI models)
+        let local = pack?.appendingPathComponent("local")
+        for base in [resources, pack, local] {
             guard let dir = base?.appendingPathComponent("models"),
                   let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { continue }
             let glbs = names.filter { $0.lowercased().hasSuffix(".glb") }
             for n in glbs { files[n] = dir.appendingPathComponent(n) }
-            if base == pack { packCount = glbs.count }
+            if base != resources { packCount += glbs.count }
         }
     }
 

@@ -20,7 +20,8 @@ the decoded ones). --fit fits and checks them as the title's.
 
 A piece is cut into every texture of its record (the record's whole image, or a part of it the game loads on its own: the
 table's x, y, w, h) at --scale times that texture's N64 size, resized when the piece is at another multiple. Each piece is
-checked against the N64 texels (box-filtered to the N64 size): it must correlate better as it is than flipped either way.
+checked against the N64 texels (box-filtered to the N64 size): it must correlate better as it is than flipped either way
+(--no-flip-check: reported only, for pieces made from the model's own texture map with other lighting, tools/remaster/ui_blender).
 
 Everything is written as PACK_DIR/local/textures/<KEY>.png: searched by both renderers before the pack's own textures
 (hle_tex.c, RHLETextureCache.swift) and not committed (.gitignore). The art is game art: it lives outside git (the
@@ -68,7 +69,7 @@ def correlation(a, b):
     return float((a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-9))
 
 
-def write_piece(path, out, scale):
+def write_piece(path, out, scale, flip_check=True):
     record = os.path.splitext(os.path.basename(path))[0].upper()
     textures, (rw, rh) = record_textures(record)
     if not textures:
@@ -84,7 +85,7 @@ def write_piece(path, out, scale):
         n64 = on_grey(Image.open(os.path.join(N64_TEXTURES, whole[0][0] + '.png')))
         small = on_grey(piece.resize((rw, rh), Image.BOX))
         c, cy, cx = correlation(small, n64), correlation(small[::-1], n64), correlation(small[:, ::-1], n64)
-        if max(cy, cx) > c + FLIP_MARGIN:
+        if flip_check and max(cy, cx) > c + FLIP_MARGIN:
             sys.exit(f'error: {path} matches {record}\'s N64 texels better flipped (as is {c:.3f}, flipped vertically '
                      f'{cy:.3f}, horizontally {cx:.3f})')
         check = f'; vs the N64 texels: correlation {c:.3f} (flipped {cy:.3f} / {cx:.3f})'
@@ -110,6 +111,9 @@ def main():
     ap.add_argument('--pieces', help='a folder of <record>.png pieces (each the record\'s whole image)')
     ap.add_argument('--scale', type=int, default=8, help='output texels per N64 texel (default 8)')
     ap.add_argument('--fit', action='store_true', help='fit the pictures\' framing to the N64 picture (as title_hd.py)')
+    ap.add_argument('--no-flip-check', action='store_true',
+                    help='report the pieces\' correlation with the N64 texels but do not refuse a better flipped one (pieces '
+                         'rendered from the model\'s own texture map, tools/remaster/ui_blender, whose lighting is not the N64 art\'s)')
     a = ap.parse_args()
     if not (a.background or a.background2 or a.pieces):
         sys.exit('error: nothing to do: give --background, --background2 and/or --pieces')
@@ -122,7 +126,7 @@ def main():
         if not files:
             sys.exit(f'error: no .png pieces in {a.pieces}')
         for f in files:
-            write_piece(os.path.join(a.pieces, f), a.out, a.scale)
+            write_piece(os.path.join(a.pieces, f), a.out, a.scale, flip_check=not a.no_flip_check)
 
 
 if __name__ == '__main__':

@@ -404,6 +404,27 @@ pills), shown and hidden with `scene_node_show` / `scene_node_hide`.
 `options_defaults_init` (0x800DE45C) resets the four player records (port 5, inactive), the control
 mapping and the 41 option bytes, and switches the cheats off.
 
+### The UI models (resource 54) and the remaster pack
+
+Resource 54 (`fe_menu_art`) holds 16 models, one level each, all unlit (vertex colours white; combiner TEXEL0 x SHADE): AB_BUTTONG1
+(the A / B ball: a dome 218 units in radius and 45 high, 15 sides, 75 triangles), ARROW_FGG1 / ARROW_BGG1 (flat quads),
+BUTTONG1 and BUTTON_S0G1..S8G1 (the pills, half widths 1279..3839: a stadium plate, rim of radius 272 at y -80..50 standing
+above an inner face of radius 210 at y -64..35 on both sides, ends of 8 straight sides from 0 to 81 degrees, 156 triangles),
+CURSORG1 (the coin: faces at y 87 / -35 out to radius 243, chamfered to a rim of radius 320, 18 sides, 140 triangles) and BAR_*.
+None binds a texture: the screen sets it on the node (A1, B1, BUTTON, BUTTON_SELECT, BUTTON_TITLE, CURSOR, CURSOR_B,
+ARROW_LRG_LR_FG). Every one maps its texture as a plane: s, t are linear in x and z (largest error 0.09 texel); the pills' s is
+a function of |x| (the left half, mirrored), stretched in the middle of the wider pills. With the node's -pi/2 tilt the picture
+shows the texture's rows bottom up (A1 and B1 are stored upside down for that); a selected pill after its half turn shows its
+back, rows top down. The title pill's stud at each end is in the pack's 2x BUTTON_TITLE art, not in the N64 texture.
+
+`tools/remaster/ui_blender/build.sh` remakes them for the pack (view only, in the pack's `local/` folder, not committed):
+`ui_meshes.py` writes smooth models of the same size, pivot and texture map (the ball and coin with 128 sides, pill ends as
+semicircles of 64) as `<pack>/local/models/<NAME>.glb`, game-textured (`extras.rhle_n64_tile` 0), so the screen's texture and
+the pills' BUTTON / BUTTON_SELECT switch work as before, and both renderers draw them in place of the game's triangles
+(`hle_models.c`, `RHLEModels.swift`: `<pack>/local/models` is searched after the pack's `models`). `ui_render.py` (Blender,
+Cycles) renders each texture as a picture of the piece modelled and lit, seen straight on and framed on the texture's
+rectangle; `ui_pieces.py` and `menu_hd.py` install them at 8x. Without the pack the game's models and textures are drawn.
+
 ## AUDIO (0x800)
 
 `audio_options_input` (0x800D7634): pending flag 0x8011062C, row 0x80110638 (0..4), song number

@@ -2,7 +2,7 @@
  * Rush2049-Mac/Sources/RenderHLE/RHLEModels.swift; the drawing is in hle_render.c).
  *
  * Rush 2049 draws named objects: every G_DL into a model-record level stream is one object call (HleCall: OBJS name + LOD). When
- * the resources folder or the pack holds models/<OBJNAME>_LOD<n>.glb or models/<OBJNAME>.glb (a car body per paint:
+ * the resources folder or the pack (its models/, then its local/models/) holds models/<OBJNAME>_LOD<n>.glb or models/<OBJNAME>.glb (a car body per paint:
  * <OBJ>[_LOD<n>]@paint<k>[-<second>-<third>].glb, or one repaintable <OBJ>[_LOD<n>]@paint.glb, recoloured for the call's three
  * paint colours when built; references/remaster-car-models.md), the renderer skips the game's triangles for that call and draws
  * the GLB instead, with the same MV / P / viewport the game set up for the call.
@@ -86,6 +86,13 @@ void hle_models_init(HleModelLibrary *lib, const char *resources, const char *pa
     lib->buildsInBackground = 1;
     add_folder(lib, resources, 0);
     add_folder(lib, pack, 1);
+    /* <pack>/local/models: the pack's models from outside the repository (not committed with it, as local/textures in hle_tex.c),
+     * searched last so they replace the pack's own of the same name (tools/remaster/ui_blender: the menus' smooth UI models) */
+    if (pack && *pack) {
+        char local[1200];
+        snprintf(local, sizeof local, "%s/local", pack);
+        add_folder(lib, local, 1);
+    }
 }
 
 static void model_free(HleModel *m)
