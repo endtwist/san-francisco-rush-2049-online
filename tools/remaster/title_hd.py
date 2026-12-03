@@ -21,6 +21,7 @@ aspect (the owner's copy is 2560 x 1760: 8x). It is game art: it lives outside g
 The renderers search PACK_DIR/local before the pack's own textures (hle_tex.c, RHLETextureCache.swift); a replacement is drawn
 in the N64 texture's own texel space at whatever resolution its PNG has, so these strips at 8x sit beside a pack at 2x. The
 strips are clamped (the game's tile mode) and each PNG holds only its own rows: no strip samples its neighbour.
+write_picture() does this for any such picture (tools/remaster/menu_hd.py: the menu backgrounds).
 Needs python3 with numpy, Pillow and opencv-python (as build_pack.sh).
 """
 import argparse
@@ -37,44 +38,99 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 SCREENS_DIR = os.path.join(ROOT, 'tools', 'content', 'screens')
 TABLE = os.path.join(SCREENS_DIR, 'screens_textures.json')
 N64_TEXTURES = os.path.join(SCREENS_DIR, 'textures')
-IMAGE_LEFT = {'RUSH_SPLASH_A': 0, 'RUSH_SPLASH_B': 256}   # the two images' place on the screen, in N64 texels
-TITLE_W, TITLE_H = 320, 220
+TITLE_IMAGES = {'RUSH_SPLASH_A': 0, 'RUSH_SPLASH_B': 256}   # the two images' place on the screen, in N64 texels
+PICTURE_W, PICTURE_H = 320, 220
 MIN_CORRELATION = 0.95     # ECC correlation with the N64 picture below this: not the title picture
 MAX_SCALE_ERROR = 0.005    # an affine fit further than this from 1 (or turned): framed differently, refused
 
 
-def title_strips():
-    """[(key, image, first row, N64 width, N64 height)] of the title screen's strips"""
+def picture_strips(images, screen=None):
+    """[(key, image, first row, N64 width, N64 height)] of the strips of the records in `images` (record -> left x), only
+    those drawn on `screen` when it is given"""
     strips = []
     for key, t in json.load(open(TABLE))['textures'].items():
         n64 = t.get('n64')
-        if 'title' in t.get('screens', []) and n64 and n64.get('record') in IMAGE_LEFT:
+        if n64 and n64.get('record') in images and (screen is None or screen in t.get('screens', [])):
             strips.append((key, n64['record'], n64['y'], t['w'], t['h']))
     return sorted(strips, key=lambda s: (s[1], s[2]))
 
 
 def screen_rows(y, h, scale):
     """The picture's rows (top first, at scale) holding a strip's stored rows y .. y+h-1 (stored bottom row first)."""
-    return (TITLE_H - y - h) * scale, (TITLE_H - y) * scale
+    return (PICTURE_H - y - h) * scale, (PICTURE_H - y) * scale
 
 
-def n64_picture(strips):
+def n64_picture(strips, images):
     """The N64's picture, top row first, 320 x 220 RGB float."""
-    pic = np.zeros((TITLE_H, TITLE_W, 3), np.float32)
+    pic = np.zeros((PICTURE_H, PICTURE_W, 3), np.float32)
     for key, image, y, w, h in strips:
         texels = np.asarray(Image.open(os.path.join(N64_TEXTURES, key + '.png')).convert('RGB'), np.float32)
         if texels.shape[:2] != (h, w):
             sys.exit(f'error: {key}.png is {texels.shape[1]}x{texels.shape[0]}, not {w}x{h}')
         top, bottom = screen_rows(y, h, 1)
-        pic[top:bottom, IMAGE_LEFT[image]:IMAGE_LEFT[image] + w] = texels[::-1]
+        pic[top:bottom, images[image]:images[image] + w] = texels[::-1]
     return pic
 
 
 def fit(reference, picture, motion):
     gray = lambda a: cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
     criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 500, 1e-7)
-    small = cv2.resize(picture, (TITLE_W, TITLE_H), interpolation=cv2.INTER_AREA)
+    small = cv2.resize(picture, (PICTURE_W, PICTURE_H), interpolation=cv2.INTER_AREA)
     return cv2.findTransformECC(gray(reference), gray(small), np.eye(2, 3, dtype=np.float32), motion, criteria, None, 5)
+
+
+def write_picture(art_path, out_dir, scale, images, screen=None, fit_to_n64=True, label='title_hd'):
+    """Cut the strips of the records in `images` from the picture at art_path into out_dir/local/textures (see the module
+    docstring: resized to 320 x 220 at scale, framed to the N64 picture by a whole-pixel translation, rows flipped back to
+    the stored order). fit_to_n64=False: the picture is taken as framed on the texel grid already (no fit, no check)."""
+    s = scale
+    strips = picture_strips(images, screen)
+    if len(strips) == 0:
+        sys.exit(f'error: no strips of {sorted(images)} in ' + TABLE)
+
+    art = np.asarray(Image.open(art_path).convert('RGB'), np.float32)
+    h0, w0 = art.shape[:2]
+    if abs(w0 / h0 - PICTURE_W / PICTURE_H) > 0.01:
+        sys.exit(f'error: {art_path} is {w0}x{h0}, not of the picture\'s {PICTURE_W}:{PICTURE_H} aspect')
+    W, H = PICTURE_W * s, PICTURE_H * s
+    if (w0, h0) != (W, H):
+        art = cv2.resize(art, (W, H), interpolation=cv2.INTER_AREA if w0 > W else cv2.INTER_LANCZOS4)
+        art = np.clip(art, 0, 255)
+
+    if fit_to_n64:
+        reference = n64_picture(strips, images)
+        cc, shift = fit(reference, art, cv2.MOTION_TRANSLATION)
+        _, affine = fit(reference, art, cv2.MOTION_AFFINE)
+        linear = affine[:, :2]
+        if cc < MIN_CORRELATION or np.abs(linear - np.eye(2)).max() > MAX_SCALE_ERROR:
+            sys.exit(f'error: {art_path} does not match the N64 picture of {sorted(images)} (correlation {cc:.4f}, affine '
+                     f'{np.round(affine, 4).tolist()})')
+        # the fit: small(x + t) ~ n64(x), so the picture moves by -t (in output pixels: -t * scale), rounded to whole pixels
+        dx, dy = (int(round(-float(shift[0, 2]) * s)), int(round(-float(shift[1, 2]) * s)))
+        if max(abs(dx), abs(dy)) > 2 * s:
+            sys.exit(f'error: {art_path} is framed {dx}, {dy} px from the N64 picture: more than two texels')
+        padded = np.pad(art, ((max(dy, 0), max(-dy, 0)), (max(dx, 0), max(-dx, 0)), (0, 0)), mode='edge')
+        art = padded[max(-dy, 0):max(-dy, 0) + H, max(-dx, 0):max(-dx, 0) + W]
+        cc_after, rest = fit(reference, art, cv2.MOTION_TRANSLATION)
+        print(f'[{label}] {art_path} {w0}x{h0} -> {W}x{H} ({s}x); framing vs the N64 picture: '
+              f'{float(shift[0, 2]):+.3f}, {float(shift[1, 2]):+.3f} texels (correlation {cc:.4f}, affine scale '
+              f'{linear[0, 0]:.4f} / {linear[1, 1]:.4f}), moved {dx:+d}, {dy:+d} px; left {float(rest[0, 2]):+.3f}, '
+              f'{float(rest[1, 2]):+.3f} texels (correlation {cc_after:.4f})')
+    else:
+        print(f'[{label}] {art_path} {w0}x{h0} -> {W}x{H} ({s}x); taken as framed on the texel grid (not fitted)')
+
+    art = np.clip(np.round(art), 0, 255).astype(np.uint8)
+    out = os.path.join(out_dir, 'local', 'textures')
+    os.makedirs(out, exist_ok=True)
+    total = 0
+    for key, image, y, w, h in strips:
+        top, bottom = screen_rows(y, h, s)
+        left = images[image] * s
+        strip = np.ascontiguousarray(art[top:bottom, left:left + w * s][::-1])
+        path = os.path.join(out, key + '.png')
+        Image.fromarray(strip, 'RGB').save(path, compress_level=9)
+        total += os.path.getsize(path)
+    print(f'[{label}] {len(strips)} strips -> {out} ({total} bytes)')
 
 
 def main():
@@ -83,51 +139,7 @@ def main():
     ap.add_argument('--out', required=True, help='the pack folder (the strips go to OUT/local/textures)')
     ap.add_argument('--scale', type=int, default=8, help='output texels per N64 texel (default 8)')
     a = ap.parse_args()
-    s = a.scale
-    strips = title_strips()
-    if len(strips) == 0:
-        sys.exit('error: no title strips in ' + TABLE)
-
-    art = np.asarray(Image.open(a.art).convert('RGB'), np.float32)
-    h0, w0 = art.shape[:2]
-    if abs(w0 / h0 - TITLE_W / TITLE_H) > 0.01:
-        sys.exit(f'error: {a.art} is {w0}x{h0}, not of the title picture\'s {TITLE_W}:{TITLE_H} aspect')
-    W, H = TITLE_W * s, TITLE_H * s
-    if (w0, h0) != (W, H):
-        art = cv2.resize(art, (W, H), interpolation=cv2.INTER_AREA if w0 > W else cv2.INTER_LANCZOS4)
-        art = np.clip(art, 0, 255)
-
-    reference = n64_picture(strips)
-    cc, shift = fit(reference, art, cv2.MOTION_TRANSLATION)
-    _, affine = fit(reference, art, cv2.MOTION_AFFINE)
-    linear = affine[:, :2]
-    if cc < MIN_CORRELATION or np.abs(linear - np.eye(2)).max() > MAX_SCALE_ERROR:
-        sys.exit(f'error: {a.art} does not match the N64 title picture (correlation {cc:.4f}, affine {np.round(affine, 4).tolist()})')
-    # the fit: small(x + t) ~ n64(x), so the picture moves by -t (in output pixels: -t * scale), rounded to whole pixels
-    dx, dy = (int(round(-float(shift[0, 2]) * s)), int(round(-float(shift[1, 2]) * s)))
-    if max(abs(dx), abs(dy)) > 2 * s:
-        sys.exit(f'error: {a.art} is framed {dx}, {dy} px from the N64 picture: more than two texels')
-    padded = np.pad(art, ((max(dy, 0), max(-dy, 0)), (max(dx, 0), max(-dx, 0)), (0, 0)), mode='edge')
-    art = padded[max(-dy, 0):max(-dy, 0) + H, max(-dx, 0):max(-dx, 0) + W]
-    cc_after, rest = fit(reference, art, cv2.MOTION_TRANSLATION)
-    print(f'[title_hd] {a.art} {w0}x{h0} -> {W}x{H} ({s}x); framing vs the N64 picture: '
-          f'{float(shift[0, 2]):+.3f}, {float(shift[1, 2]):+.3f} texels (correlation {cc:.4f}, affine scale '
-          f'{linear[0, 0]:.4f} / {linear[1, 1]:.4f}), moved {dx:+d}, {dy:+d} px; left {float(rest[0, 2]):+.3f}, '
-          f'{float(rest[1, 2]):+.3f} texels (correlation {cc_after:.4f})')
-
-    art = np.clip(np.round(art), 0, 255).astype(np.uint8)
-    out = os.path.join(a.out, 'local', 'textures')
-    os.makedirs(out, exist_ok=True)
-    total = 0
-    for key, image, y, w, h in strips:
-        top, bottom = screen_rows(y, h, s)
-        left = IMAGE_LEFT[image] * s
-        strip = np.ascontiguousarray(art[top:bottom, left:left + w * s][::-1])
-        path = os.path.join(out, key + '.png')
-        Image.fromarray(strip, 'RGB').save(path, compress_level=9)
-        total += os.path.getsize(path)
-    print(f'[title_hd] {len(strips)} strips -> {out} ({total} bytes)')
-
+    write_picture(a.art, a.out, a.scale, TITLE_IMAGES, screen='title')
 
 if __name__ == '__main__':
     main()

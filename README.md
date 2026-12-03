@@ -113,6 +113,8 @@ RUSH_PACK="$HOME/Library/Application Support/Rush2049/Pack" Rush2049-Mac/.build/
   line, at any multiple; your own copy, kept out of git in `remaster-art/title.jpg` or given with `--title FILE`) adds the
   title screen at 8x: `tools/remaster/title_hd.py` fits its framing to the N64 picture and cuts the title's strips from it
   into the pack's `local/textures/`, which the renderers search before the pack's own textures and which is not committed.
+  `tools/remaster/menu_hd.py` does the same for the menus' art (`remaster-art/menu/`: the two backgrounds' strips and the menu
+  pieces, each cut into the textures of its record at 8x).
   The web build draws the loading screen and the link preview from the same strips (`web/tools/title_art.py`).
 - It is off by default. Turn it on with `RUSH_PACK=<folder>` (Mac and Windows apps) or
   `defaults write Rush2049 Pack <folder>` (Mac). On the web page, **Choose folder…** under the game stores the pack in the

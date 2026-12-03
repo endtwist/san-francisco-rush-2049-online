@@ -42,11 +42,17 @@
 #             committed with the pack (.gitignore); run the script alone for the repository's pack:
 #             tools/remaster/title_hd.py --art remaster-art/title.jpg --out Rush2049-Mac/Resources/pack
 #
+#   menu      tools/remaster/menu_hd.py (with menu art in remaster-art/menu/: background.png, background2.png, pieces/): the
+#             menus' background strips and pieces (pills, A/B balls, cursor, arrow, swirl texture) at 8x into OUT/local/textures,
+#             likewise not committed:
+#             tools/remaster/menu_hd.py --out Rush2049-Mac/Resources/pack --background remaster-art/menu/background.png \
+#               --background2 remaster-art/menu/background2.png --pieces remaster-art/menu/pieces
+#
 # Use: RUSH_PACK=OUT (Mac app, Windows app), or the user default `defaults write Rush2049 Pack OUT` (Mac);
 # the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
 #
 # Everything this writes is derived from the discs. In this online repository the built pack (OUT) is committed, by the
-# owner's decision, except OUT/local (the title picture's strips); the work folder (WORK: the decoded disc textures, match
+# owner's decision, except OUT/local (the title picture's strips, the menu art); the work folder (WORK: the decoded disc textures, match
 # results, review sheets) is not, and neither are the disc images or the title picture. Build OUT outside the repository and
 # copy it in.
 set -eu
@@ -102,6 +108,15 @@ fi
 if [ -n "$TITLE" ]; then
   echo "[pack] title: the title picture at 8x from $TITLE -> $OUT/local/textures"
   "$PY3" "$HERE/title_hd.py" --art "$TITLE" --out "$OUT"
+fi
+MENU="$HERE/../../remaster-art/menu"
+if [ -d "$MENU" ]; then
+  echo "[pack] menu: the menu art at 8x from $MENU -> $OUT/local/textures"
+  MENU_ARGS=()
+  [ -f "$MENU/background.png" ] && MENU_ARGS+=(--background "$MENU/background.png")
+  [ -f "$MENU/background2.png" ] && MENU_ARGS+=(--background2 "$MENU/background2.png")
+  [ -d "$MENU/pieces" ] && MENU_ARGS+=(--pieces "$MENU/pieces")
+  [ ${#MENU_ARGS[@]} -eq 0 ] || "$PY3" "$HERE/menu_hd.py" --out "$OUT" "${MENU_ARGS[@]}"
 fi
 echo "[pack] done: $OUT (coverage: $WORK/survey.md, review sheets: $WORK/review)"
 echo "[pack] use it: RUSH_PACK=\"$OUT\" (or: defaults write Rush2049 Pack \"$OUT\")"
