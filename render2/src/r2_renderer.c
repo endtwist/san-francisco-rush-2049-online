@@ -116,7 +116,14 @@ int render2_car_model(R2Renderer *r, const char *glbPath)
     return r->ncarModels++;
 }
 
-int render2_car_ready(const R2Renderer *r, int model) { return model >= 0 && model < r->ncarModels && r->cars[model].ready; }
+/* drawable: loaded with every texture in (a body drawn before its textures came read white) */
+int render2_car_ready(const R2Renderer *r, int model)
+{
+    if (model < 0 || model >= r->ncarModels || !r->cars[model].ready) return 0;
+    const R2GpuModel *g = &r->cars[model];
+    for (int i = 0; i < g->model.nmaterials; i++) if (g->materials[i].pendingTextures > 0) return 0;
+    return 1;
+}
 
 void render2_set_cars(R2Renderer *r, const R2Car *cars, int count)
 {

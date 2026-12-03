@@ -66,7 +66,7 @@ EMSCRIPTEN_KEEPALIVE void r2web_resize(int w, int h)
     render2_resize(g_renderer, w, h);
 }
 
-/* cars: count records of 30 floats (model index, world[16], three paint rgb, brake, headlights, boost, unused x 2) */
+/* cars: count records of 30 floats (model index, world[16], three paint rgb, brake, headlights, boost, unused, mesh index (model -1)) */
 EMSCRIPTEN_KEEPALIVE void r2web_cars(const float *records, int count)
 {
     R2Car cars[R2_MAX_CARS];
@@ -76,7 +76,7 @@ EMSCRIPTEN_KEEPALIVE void r2web_cars(const float *records, int count)
         cars[i].model = (int)q[0];
         memcpy(cars[i].world, q + 1, sizeof cars[i].world);
         memcpy(cars[i].paints, q + 17, sizeof cars[i].paints);
-        cars[i].brake = q[26]; cars[i].headlights = q[27]; cars[i].boost = q[28];
+        cars[i].brake = q[26]; cars[i].headlights = q[27]; cars[i].boost = q[28]; cars[i].mesh = (int)q[29];
     }
     render2_set_cars(g_renderer, cars, count);
 }

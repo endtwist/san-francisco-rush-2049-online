@@ -41,6 +41,8 @@ typedef struct {
     float brake;           /* 0..1: brake lights */
     float headlights;      /* 0..1 */
     float boost;           /* 0..1: the boost flame's light */
+    int mesh;              /* model -1: the body drawn as this host mesh (render2_mesh: the game's own geometry), placed as a part; its
+                            * bounds place the lights; -1 none */
 } R2Car;
 
 enum { R2_MAX_CARS = 16 };

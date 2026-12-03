@@ -16,10 +16,25 @@ addToLibrary({
     });
   },
 
-  r2js_image__deps: ['$WebGPU'],
+  // image fetches: at most 6 at once, each tried 4 times (a burst of hundreds failed with 'Failed to fetch' on a busy machine, and a
+  // car whose base texture never came drew white)
+  $r2Fetch: { active: 0, queue: [] },
+  $r2FetchBlob__deps: ['$r2Fetch'],
+  $r2FetchBlob: (path) => new Promise((resolve, reject) => {
+    const run = (tries) => {
+      r2Fetch.active++;
+      fetch(path).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status + ' ' + path))))
+        .then((b) => { r2Fetch.active--; next(); resolve(b); })
+        .catch((e) => { r2Fetch.active--; next(); if (tries > 1) setTimeout(() => r2Fetch.queue.push(() => run(tries - 1)) && next(), 250); else reject(e); });
+    };
+    const next = () => { while (r2Fetch.active < 6 && r2Fetch.queue.length) r2Fetch.queue.shift()(); };
+    r2Fetch.queue.push(() => run(4));
+    next();
+  }),
+  r2js_image__deps: ['$WebGPU', '$r2FetchBlob'],
   r2js_image: (pathPtr, bytesPtr, length, mimePtr, create, done, user) => {
     const path = pathPtr ? UTF8ToString(pathPtr) : '';
-    const source = pathPtr ? fetch(path).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status + ' ' + path))))
+    const source = pathPtr ? r2FetchBlob(path)
                            : Promise.resolve(new Blob([HEAPU8.slice(bytesPtr, bytesPtr + length)], { type: UTF8ToString(mimePtr) || 'image/png' }));
     source.then((blob) => createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none', imageOrientation: 'from-image' }))
       .then((bitmap) => {

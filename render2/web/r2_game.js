@@ -78,6 +78,7 @@
       car: (name, colors, world) => {
         if (!state.models.has(name)) state.models.set(name, M.ccall('r2web_car_model', 'number', ['string'], [base + 'cars/' + name + '@paint.glb']));
         const model = state.models.get(name);
+        if ((state.paintLogged = (state.paintLogged || 0) + 1) <= 12) console.log('[render2] car ' + name + ' paints ' + colors.map((c) => paint5551(c).map((v) => v.toFixed(2)).join(' ')).join(' | ') + ' raw ' + colors.join(','));
         if (model < 0 || !M._r2web_car_ready(model) || state.cars.length >= 16) return false;
         state.cars.push({ model, colors, world, brake: 0, headlights: 0 });
         return true;
@@ -94,7 +95,13 @@
         M._free(p);
         if (id >= 0) state.meshes.set(key, { id, triangles });
       },
-      part: (key, world) => { const m = state.meshes.get(key); if (m && state.parts.length < 128) state.parts.push({ mesh: m.id, world }); },
+      // a part; a body (CAR*FRAME1: the game's own geometry) also stands for its car (its lights, its ground): carLights follow it
+      part: (key, world) => {
+        const m = state.meshes.get(key);
+        if (!m || state.parts.length >= 128) return;
+        state.parts.push({ mesh: m.id, world });
+        if (/^CAR\d+FRAME1#/.test(key) && state.cars.length < 16) state.cars.push({ model: -1, mesh: m.id, colors: [0, 0, 0], world, brake: 0, headlights: 0 });
+      },
       // player: the car nearest the eye drawn this frame (1), not (0), no car near the eye (-1): stats() counts them
       frame: (eye, forward, up, fovY, player, projection, field) => {
         stats.r2++;
@@ -111,7 +118,7 @@
           f[i * 30] = c.model;
           f.set(c.world, i * 30 + 1);
           c.colors.forEach((col, k) => f.set(paint5551(col), i * 30 + 17 + k * 3));
-          f[i * 30 + 26] = c.brake; f[i * 30 + 27] = c.headlights;
+          f[i * 30 + 26] = c.brake; f[i * 30 + 27] = c.headlights; f[i * 30 + 29] = c.mesh === undefined ? -1 : c.mesh;
         });
         M.HEAPF32.set(f, records >> 2);
         M._r2web_cars(records, n);

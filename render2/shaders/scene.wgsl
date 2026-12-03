@@ -178,8 +178,8 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         m.emission = m.base.rgb * material.emissive.rgb;
     }
     if (shading == 5u) {
-        // the start line's chequer: two squares per uv unit, Blender's checker colours (linear)
-        let cell = vec2i(floor(in.uv0 * 2.0));
+        // the start line's chequer, Blender's checker colours (linear)
+        let cell = vec2i(floor(in.uv0 * 4.0));   // the N64 start line's squares (8 texels: the uv is texels / 32)
         let odd = ((cell.x + cell.y) & 1) != 0;
         m.base = vec4f(select(vec3f(0.75, 0.75, 0.72), vec3f(0.03), odd), 1.0);
     }

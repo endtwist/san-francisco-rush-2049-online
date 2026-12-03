@@ -239,7 +239,7 @@ EM_JS(void, r2bridge_track, (const float *verts, int nverts, const int *batches,
 });
 
 /* a texture's id in render2 (-1: none); *soft: its alpha is graded (smoke, glows), not a cut-out's 0 / 1 */
-static int track_texture(const HleFrame *f, int ti, int *soft)
+static int track_texture(const HleRenderer *r, const HleFrame *f, int ti, int *soft)
 {
     *soft = 0;
     if (ti < 0 || ti >= f->ntex) return -1;
@@ -247,13 +247,16 @@ static int track_texture(const HleFrame *f, int ti, int *soft)
     uint32_t k = (uint32_t)(key ^ (key >> 29) ^ (key >> 41)) & (TRACK_TEX_SLOTS - 1);
     for (int n = 0; n < TRACK_TEX_SLOTS && g_trackTex.used[k]; n++, k = (k + 1) & (TRACK_TEX_SLOTS - 1))
         if (g_trackTex.key[k] == key) { *soft = g_trackTex.soft[k]; return g_trackTex.id[k]; }
-    uint32_t bytes = 0;
-    const uint8_t *px = hle_frame_pixels(f, ti, &bytes);
-    if (!px || bytes != (uint32_t)(f->tex[ti].w * f->tex[ti].h * 4)) return -1;   /* no texels this frame: untextured, tried again later */
     if (g_trackTex.used[k]) return -1;   /* the table is full */
-    int id = r2bridge_track_texture(f->tex[ti].w, f->tex[ti].h, px);
-    uint32_t graded = 0, n = bytes / 4;
+    /* the texture the game's look samples: the pack's (or resources') replacement for the key, else the frame's texels (hle_tex_image;
+     * a replacement is sampled in the original texel space, so the uv stays the same) */
+    int w = 0, h = 0;
+    unsigned char *px = hle_tex_image((HleTexCache *)&r->textures, ti, f, &w, &h);
+    if (!px) return -1;   /* no texels this frame: untextured, tried again later */
+    int id = r2bridge_track_texture(w, h, px);
+    uint32_t graded = 0, n = (uint32_t)(w * h);
     for (uint32_t i = 0; i < n; i++) graded += px[i * 4 + 3] > 24 && px[i * 4 + 3] < 232;
+    free(px);
     g_trackTex.used[k] = 1; g_trackTex.key[k] = key; g_trackTex.id[k] = id; g_trackTex.soft[k] = graded * 5 > n;   /* over a fifth graded */
     *soft = g_trackTex.soft[k];
     return id;
@@ -282,7 +285,7 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             int count = (int)(d->n / 3) * 3;
             if (pass == 0) { nv += count; nb++; continue; }
             int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
-            int soft = 0, tex = track_texture(f, ti, &soft);
+            int soft = 0, tex = track_texture(r, f, ti, &soft);
             if (st.blend == 1 && soft) continue;   /* smoke, glows: a cut-out of them is a blot (no blended pass yet) */
             const HleTile *t = &d->tiles[d->texTile >= 0 && d->texTile < 8 ? d->texTile : 0];
             float fs = shift_factor(t->shifts), ft = shift_factor(t->shiftt), us = (float)t->uls / 4, ut = (float)t->ult / 4;
@@ -360,7 +363,9 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
                 fovY * 57.29578f, aspect, offX, offY, eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2]);
         logged = 1;
     }
-    if (wholeTrack) send_track(r, f, sceneVerts ? sceneVerts : (cur ? cur : f->verts), scene, hidden, carCall, sx, s, eye);
+    /* the game's own track draws the look keeps (inside the corridor: its signs, banners, arrows, the start gantry; the stretch's own N64
+     * triangles collapsed) */
+    send_track(r, f, sceneVerts ? sceneVerts : (cur ? cur : f->verts), scene, hidden, carCall, sx, s, eye);
     /* the cars: model -> frame = inverse(vp) * proj * mv; frame -> glTF = scale and the eye */
     float ivp[16];
     float carPos[16][3];
@@ -416,8 +421,12 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
             int finite = 1;
             for (int k = 0; k < 16; k++) finite &= isfinite(world[k]) != 0;
             if (!finite) { r2stat_bad++; continue; }
-            /* a body render2 has the pack's model of (loaded): drawn with its paint and lights */
-            if (body && r2bridge_car(name, call->paintColor[0], call->paintColor[1], call->paintColor[2], world[0], world[1], world[2], world[3],
+            /* a body render2 has the pack's model of (loaded): drawn with its paint and lights. Only with RUSH_RENDER2_PACKCARS=1: the
+             * game's look draws the cars from the game's own geometry and texels (their paint in the texels' palette), and render2 matches
+             * it by default (below) */
+            static int packCars = -1;
+            if (packCars < 0) { const char *e = getenv("RUSH_RENDER2_PACKCARS"); packCars = e && *e == '1'; }
+            if (body && packCars && r2bridge_car(name, call->paintColor[0], call->paintColor[1], call->paintColor[2], world[0], world[1], world[2], world[3],
                                      world[4], world[5], world[6], world[7], world[8], world[9], world[10], world[11], world[12], world[13],
                                      world[14], world[15])) {
                 float brake = 0, best = 16.0f;   /* the body's car: the nearest shown car (within 4 m) */
@@ -429,8 +438,8 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
             } else {
                 /* everything else of a car (the wheels, a body whose model is not loaded yet or that the pack has none of, the wings,
                  * a wreck's parts): the game's own geometry, sent once per object and level of detail */
-                char key[40];
-                snprintf(key, sizeof key, "%s#%d", name, call->lod);
+                char key[64];   /* a body's texels carry its car's paint (the palette at the call): one mesh per paint */
+                snprintf(key, sizeof key, "%s#%d#%u-%u-%u", name, call->lod, call->paintColor[0], call->paintColor[1], call->paintColor[2]);
                 int tris = 0;
                 for (int k = call->firstDraw; k < call->firstDraw + call->drawCount && k < f->ndraws; k++)
                     if (f->draws[k].kind == 0) tris += (int)(f->draws[k].n / 3);
@@ -444,6 +453,14 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
                 }
                 r2bridge_part(key, world[0], world[1], world[2], world[3], world[4], world[5], world[6], world[7], world[8], world[9], world[10],
                               world[11], world[12], world[13], world[14], world[15]);
+                if (!strncmp(name, "CAR", 3) && strstr(name, "FRAME1")) {   /* the game's own body stands for its car: its lights */
+                    float brake = 0, best = 16.0f;
+                    for (int i = 0; i < ncars; i++) {
+                        float dx = carPos[i][0] - world[12], dy = carPos[i][1] - world[13], dz = carPos[i][2] - world[14], d2 = dx * dx + dy * dy + dz * dz;
+                        if (d2 < best) { best = d2; brake = (brakeLit >> i) & 1u ? 1.0f : 0.0f; }
+                    }
+                    r2bridge_car_lights(brake, night);
+                }
             }
             if (!wheel) {
                 /* the check: where the game's own frame puts this car on screen (its projection times mv) against where render2's camera

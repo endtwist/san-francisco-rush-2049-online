@@ -201,6 +201,14 @@ static void add_card(R2Renderer *r, const float world[16], const float centre[3]
     r->cardColor[i][3] = emission;
 }
 
+/* a car's body as this frame has it: its model (the pack's, or the host's mesh of the game's own body), 0 when none is drawable */
+static const R2Model *body_of(const R2Renderer *r, const R2Car *c)
+{
+    if (c->model >= 0 && c->model < r->ncarModels && r->cars[c->model].ready && strstr(r->cars[c->model].path, "FRAME1")) return &r->cars[c->model].model;
+    if (c->model < 0 && c->mesh >= 0 && c->mesh < r->nmeshes && r->meshes[c->mesh].ready) return &r->meshes[c->mesh].model;
+    return NULL;
+}
+
 /* ---------------------------------------------------------------- the ground under the cars */
 
 enum { GROUND_CELL = 2 };
@@ -283,31 +291,38 @@ static void cars_to_ground(R2Renderer *r)
     float eye[3] = { r->invView[12], r->invView[13], r->invView[14] }, nearest = 30.0f * 30.0f;
     for (int i = 0; i < r->ncars; i++) {
         R2Car *c = &r->carState[i];
-        if (c->model < 0 || c->model >= r->ncarModels || !r->cars[c->model].ready || !strstr(r->cars[c->model].path, "FRAME1")) continue;
-        const R2Model *bm = &r->cars[c->model].model;
+        const R2Model *bm = body_of(r, c);
+        if (!bm) continue;
         float *w = r->objectModel[1 + i];
         float centre[3] = { w[12], w[13], w[14] };
-        /* the body's lowest point and its wheels' */
-        float bottom = 1e30f;
-        for (int k = 0; k < 8; k++) {
-            float p[3] = { k & 1 ? bm->hi[0] : bm->lo[0], k & 2 ? bm->hi[1] : bm->lo[1], k & 4 ? bm->hi[2] : bm->lo[2] }, q[3];
-            m4_point(w, p, q);
-            bottom = fminf(bottom, q[1]);
-        }
+        /* the gap to the rebuilt ground under each contact: each wheel's lowest point over the ground under that wheel, else the body's
+         * four bottom corners over the ground under each (on a slope the body's single lowest point against the ground under its
+         * middle read a pitched car as sunk) */
+        float gap = 1e30f;
+        int contacts = 0;
         for (int k = 0; k < r->nparts; k++) {
             const float *pw = r->objectModel[R2_OBJECT_PARTS + k];
             float dx = pw[12] - centre[0], dz = pw[14] - centre[2];
             if (dx * dx + dz * dz > 9.0f || r->partState[k].mesh < 0 || r->partState[k].mesh >= r->nmeshes) continue;
+            if (r->meshes[r->partState[k].mesh].model.materials[0].shading != R2_SHADING_WHEEL) continue;
             const R2Model *pm = &r->meshes[r->partState[k].mesh].model;
+            float low = 1e30f;
             for (int q8 = 0; q8 < 8; q8++) {
                 float p[3] = { q8 & 1 ? pm->hi[0] : pm->lo[0], q8 & 2 ? pm->hi[1] : pm->lo[1], q8 & 4 ? pm->hi[2] : pm->lo[2] }, q[3];
                 m4_point(pw, p, q);
-                bottom = fminf(bottom, q[1]);
+                low = fminf(low, q[1]);
             }
+            float g;
+            if (ground_height(r, pw[12], pw[14], pw[13] + 2.0f, &g)) { gap = fminf(gap, low - g); contacts++; }
         }
-        float ground, want = 0;
-        if (ground_height(r, centre[0], centre[2], centre[1] + 2.0f, &ground)) {
-            float gap = bottom - ground;
+        if (!contacts)
+            for (int k = 0; k < 4; k++) {
+                float p[3] = { k & 1 ? bm->hi[0] : bm->lo[0], bm->lo[1], k & 2 ? bm->hi[2] : bm->lo[2] }, q[3], g;
+                m4_point(w, p, q);
+                if (ground_height(r, q[0], q[2], q[1] + 2.0f, &g)) { gap = fminf(gap, q[1] - g); contacts++; }
+            }
+        float want = 0;
+        if (contacts) {
             float dx = centre[0] - eye[0], dy = centre[1] - eye[1], dz = centre[2] - eye[2], d2 = dx * dx + dy * dy + dz * dz;
             if (d2 < nearest) { nearest = d2; r->groundValid = 1; memcpy(r->groundAt, centre, sizeof centre); r->groundGap = gap; }
             if (gap < 0) want = -gap;                 /* sunk: out of the ground */
@@ -432,13 +447,13 @@ static void clip_check(R2Renderer *r)
     float bd = 30.0f * 30.0f;
     for (int i = 0; i < r->ncars; i++) {
         const R2Car *c = &r->carState[i];
-        if (c->model < 0 || c->model >= r->ncarModels || !r->cars[c->model].ready || !strstr(r->cars[c->model].path, "FRAME1")) continue;
+        if (!body_of(r, c)) continue;
         float dx = c->world[12] - eye[0], dy = c->world[13] - eye[1], dz = c->world[14] - eye[2], d = dx * dx + dy * dy + dz * dz;
         if (d < bd) { bd = d; best = i; }
     }
     if (best < 0) return;
     const R2Car *c = &r->carState[best];
-    const R2Model *bm = &r->cars[c->model].model;
+    const R2Model *bm = body_of(r, c);
     float my = (bm->lo[1] + bm->hi[1]) * 0.5f;
     const float pts[5][3] = { { (bm->lo[0] + bm->hi[0]) * 0.5f, my, (bm->lo[2] + bm->hi[2]) * 0.5f }, { bm->lo[0], my, bm->lo[2] }, { bm->hi[0], my, bm->lo[2] },
                               { bm->lo[0], my, bm->hi[2] }, { bm->hi[0], my, bm->hi[2] } };
@@ -476,10 +491,10 @@ void r2_cars_frame(R2Renderer *r)
     r->ncards = 0;
     for (int i = 0; i < r->ncars; i++) {
         const R2Car *c = &r->carState[i];
-        if (c->model < 0 || c->model >= r->ncarModels || !r->cars[c->model].ready) continue;
-        const R2GpuModel *g = &r->cars[c->model];
-        if (!strstr(g->path, "FRAME1")) continue;   /* the hood is a part of the same car: its body carries the lights */
-        const float *lo = g->model.lo, *hi = g->model.hi;
+        const R2Model *bm = body_of(r, c);   /* a body (not the hood: a part of the same car), the pack's or the game's own */
+        if (!bm) continue;
+        int tailLights = c->model >= 0 && r->cars[c->model].tailLights;
+        const float *lo = bm->lo, *hi = bm->hi;
         float half = (hi[0] - lo[0]) * 0.5f, cx = (hi[0] + lo[0]) * 0.5f, height = hi[1] - lo[1], length = hi[2] - lo[2];
         const float *world = c->world;
         float running = c->headlights;   /* at night the tail lights run with the headlights */
@@ -499,7 +514,7 @@ void r2_cars_frame(R2Renderer *r)
                 car_light(r, world, p, ahead, white, 1, 30, 12);
             }
         /* a body with no tail-light materials: two light cards at its rear */
-        if (!g->tailLights && cards + 2 <= R2_MAX_CARS * R2_CAR_CARDS)
+        if (!tailLights && cards + 2 <= R2_MAX_CARS * R2_CAR_CARDS)
             for (int side = -1; side <= 1; side += 2) {
                 float centre[3] = { cx + side * half * 0.62f, lo[1] + height * 0.55f, lo[2] + 0.75f }, size[3] = { half * 0.22f, height * 0.07f, 1.5f };
                 float red[3] = { 1.0f, 0.04f, 0.02f };
