@@ -265,11 +265,20 @@ static void pass_reflect(R2Renderer *r, const R2PassContext *c)
     end_compute(p);
 }
 
+static void pass_reflect_resolve(R2Renderer *r, const R2PassContext *c)
+{
+    int parity = (int)(r->frameIndex & 1);
+    const R2Texture2 *t = R2_RES(r, r->resReflHistory[parity]);
+    WGPUComputePassEncoder p = begin_compute(c, "reflection resolve");
+    r2_compute(p, r->reflResolvePipeline, r->passGroups[r->passReflResolve][parity], groups(t->width, 8), groups(t->height, 8), 1);
+    end_compute(p);
+}
+
 static void pass_composite(R2Renderer *r, const R2PassContext *c)
 {
     const R2Texture2 *t = R2_RES(r, r->resLit);
     WGPUComputePassEncoder p = begin_compute(c, "composite");
-    r2_compute(p, r->compositePipeline, r->passGroups[r->passComposite][0], groups(t->width, 8), groups(t->height, 8), 1);
+    r2_compute(p, r->compositePipeline, r->passGroups[r->passComposite][r->frameIndex & 1], groups(t->width, 8), groups(t->height, 8), 1);
     end_compute(p);
 }
 
@@ -332,6 +341,9 @@ void r2_passes_init(R2Renderer *r)
     r->resFroxelInject = r2_graph_resource(g, "froxels injected", WGPUTextureFormat_RGBA16Float, 0, R2_FROXEL_X, R2_FROXEL_Y, R2_FROXEL_Z, 1, D3, V3);
     r->resFroxel = r2_graph_resource(g, "froxels", WGPUTextureFormat_RGBA16Float, 0, R2_FROXEL_X, R2_FROXEL_Y, R2_FROXEL_Z, 1, D3, V3);
     r->resReflection = r2_graph_resource(g, "reflections", WGPUTextureFormat_RGBA16Float, 0.5f, 0, 0, 1, 1, D2, V2);   /* half resolution: rays are the cost */
+    r->resReflHistory[0] = r2_graph_resource(g, "reflections a", WGPUTextureFormat_RGBA16Float, 0.5f, 0, 0, 1, 1, D2, V2);
+    r->resReflHistory[1] = r2_graph_resource(g, "reflections b", WGPUTextureFormat_RGBA16Float, 0.5f, 0, 0, 1, 1, D2, V2);
+    g->resources[r->resReflHistory[0]].history = g->resources[r->resReflHistory[1]].history = 1;
     r->resLit = r2_graph_resource(g, "lit", WGPUTextureFormat_RGBA16Float, 1, 0, 0, 1, 1, D2, V2);
     r->resTaa[0] = r2_graph_resource(g, "taa a", WGPUTextureFormat_RGBA16Float, 1, 0, 0, 1, 1, D2, V2);
     r->resTaa[1] = r2_graph_resource(g, "taa b", WGPUTextureFormat_RGBA16Float, 1, 0, 0, 1, 1, D2, V2);
@@ -352,8 +364,11 @@ void r2_passes_init(R2Renderer *r)
       r->passFog = r2_graph_pass(g, "volumetric fog", pass_fog, NULL, 0, w, a, 2); }
     { int rd[4] = { r->resDepth, r->resNormal, r->resHdr, r->resSpecular }, w[1] = { r->resReflection }, a[1] = { S };
       r->passReflect = r2_graph_pass(g, "reflections", pass_reflect, rd, 4, w, a, 1); }
-    { int rd[5] = { r->resHdr, r->resSpecular, r->resReflection, r->resDepth, r->resFroxel }, w[1] = { r->resLit }, a[1] = { S };
-      r->passComposite = r2_graph_pass(g, "composite", pass_composite, rd, 5, w, a, 1); }
+    { int rd[6] = { r->resReflection, r->resReflHistory[0], r->resReflHistory[1], r->resMotion, r->resDepth, r->resSpecular },
+          w[2] = { r->resReflHistory[0], r->resReflHistory[1] }, a[2] = { S | R2_READ_SAMPLED, S | R2_READ_SAMPLED };
+      r->passReflResolve = r2_graph_pass(g, "reflection resolve", pass_reflect_resolve, rd, 6, w, a, 2); }
+    { int rd[6] = { r->resHdr, r->resSpecular, r->resReflHistory[0], r->resReflHistory[1], r->resDepth, r->resFroxel }, w[1] = { r->resLit }, a[1] = { S };
+      r->passComposite = r2_graph_pass(g, "composite", pass_composite, rd, 6, w, a, 1); }
     { int rd[5] = { r->resLit, r->resTaa[0], r->resTaa[1], r->resMotion, r->resDepth }, w[2] = { r->resTaa[0], r->resTaa[1] }, a[2] = { S, S };
       r->passTaa = r2_graph_pass(g, "taa", pass_taa, rd, 5, w, a, 2); }
     { int rd[2] = { r->resTaa[0], r->resTaa[1] }, w[2] = { r->resBloomDown, r->resBloomUp }, a[2] = { S | R2_READ_SAMPLED, S | R2_READ_SAMPLED };
@@ -370,6 +385,8 @@ void r2_passes_init(R2Renderer *r)
       r->reflectPipeline = r2_compute_pipeline(r->device, "reflections", module_of(r, "reflect", p, 2), "cs_reflect"); }
     { const char *p[5] = { r2_wgsl_common, r2_wgsl_clusters, r2_wgsl_light_shadow, r2_wgsl_fog, r2_wgsl_fog_inject };
       r->froxelInjectPipeline = r2_compute_pipeline(r->device, "fog inject", module_of(r, "fog inject", p, 5), "cs_fog_inject"); }
+    { const char *p[2] = { r2_wgsl_common, r2_wgsl_reflect_resolve };
+      r->reflResolvePipeline = r2_compute_pipeline(r->device, "reflection resolve", module_of(r, "reflect resolve", p, 2), "cs_reflect_resolve"); }
     { const char *p[3] = { r2_wgsl_common, r2_wgsl_fog, r2_wgsl_fog_integrate };
       r->froxelIntegratePipeline = r2_compute_pipeline(r->device, "fog integrate", module_of(r, "fog integrate", p, 3), "cs_fog_integrate"); }
     { const char *p[2] = { r2_wgsl_common, r2_wgsl_composite };
@@ -388,6 +405,7 @@ void r2_passes_init(R2Renderer *r)
     WGPUBufferUsage u = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
     r->aoParams = r2_buffer(r->device, "ao params", 16, u);
     r->reflectParams = r2_buffer(r->device, "reflect params", 16, u);
+    r->reflResolveParams = r2_buffer(r->device, "reflection resolve params", 16, u);
     r->fogParams = r2_buffer(r->device, "fog params", 16, u);
     r->taaParams = r2_buffer(r->device, "taa params", 16, u);
     r->toneParams = r2_buffer(r->device, "tone params", 32, u);
@@ -444,9 +462,15 @@ void r2_passes_bind(R2Renderer *r)
       r->passGroups[r->passFog][0] = compute_group(r, r->froxelInjectPipeline, b, 10); }
     { R2Bind b[4] = { R2_BUF(0, r->frameUniforms), R2_TEX(1, R2_RES(r, r->resFroxelInject)->view), R2_TEX(2, R2_RES(r, r->resFroxel)->view), R2_BUF(3, r->fogParams) };
       r->passGroups[r->passFog][1] = compute_group(r, r->froxelIntegratePipeline, b, 4); }
-    { R2Bind b[10] = { R2_BUF(0, r->frameUniforms), R2_TEX(1, hdr), R2_TEX(2, spec), R2_TEX(3, refl), R2_TEX(4, depth),
-                       R2_TEX(5, R2_RES(r, r->resFroxel)->view), R2_TEX(6, r->sky.view), R2_SMP(7, r->linearClamp), R2_TEX(8, lit), R2_BUF(9, r->fogParams) };
-      r->passGroups[r->passComposite][0] = compute_group(r, r->compositePipeline, b, 10); }
+    for (int parity = 0; parity < 2; parity++) {
+        WGPUTextureView cur = R2_RES(r, r->resReflHistory[parity])->view, old = R2_RES(r, r->resReflHistory[1 - parity])->view;
+        R2Bind rb[9] = { R2_BUF(0, r->frameUniforms), R2_TEX(1, refl), R2_TEX(2, old), R2_TEX(3, R2_RES(r, r->resMotion)->view), R2_TEX(4, depth),
+                         R2_TEX(5, spec), R2_SMP(6, r->linearClamp), R2_TEX(7, cur), R2_BUF(8, r->reflResolveParams) };
+        r->passGroups[r->passReflResolve][parity] = compute_group(r, r->reflResolvePipeline, rb, 9);
+        R2Bind b[10] = { R2_BUF(0, r->frameUniforms), R2_TEX(1, hdr), R2_TEX(2, spec), R2_TEX(3, cur), R2_TEX(4, depth),
+                         R2_TEX(5, R2_RES(r, r->resFroxel)->view), R2_TEX(6, r->sky.view), R2_SMP(7, r->linearClamp), R2_TEX(8, lit), R2_BUF(9, r->fogParams) };
+        r->passGroups[r->passComposite][parity] = compute_group(r, r->compositePipeline, b, 10);
+    }
     for (int parity = 0; parity < 2; parity++) {
         R2Bind b[8] = { R2_BUF(0, r->frameUniforms), R2_TEX(1, lit), R2_TEX(2, R2_RES(r, r->resTaa[1 - parity])->view), R2_TEX(3, R2_RES(r, r->resMotion)->view),
                         R2_TEX(4, depth), R2_SMP(5, r->linearClamp), R2_TEX(6, R2_RES(r, r->resTaa[parity])->view), R2_BUF(7, r->taaParams) };
@@ -497,6 +521,8 @@ void r2_pass_params(R2Renderer *r)
     wgpuQueueWriteBuffer(r->queue, r->aoParams, 0, ao, sizeof ao);
     float rf[4] = { r->ssrMaxRoughness, 80.0f, 0.35f, 48.0f };
     wgpuQueueWriteBuffer(r->queue, r->reflectParams, 0, rf, sizeof rf);
+    float rr[4] = { r->historyValid ? 1.0f : 0.0f, r->reflectionResolve, 0, 0 };
+    wgpuQueueWriteBuffer(r->queue, r->reflResolveParams, 0, rr, sizeof rr);
     float taa[4] = { r->taaBlend, r->historyValid ? 1.0f : 0.0f, 0, 0 };
     wgpuQueueWriteBuffer(r->queue, r->taaParams, 0, taa, sizeof taa);
     float tone[8] = { r->bloomIntensity, r->lutLogMin, r->lutLogMax, (float)r->lutSize, r->contrast, r->saturation, r->lutSize ? 0.0f : 1.0f, (float)r->bloomLevels };

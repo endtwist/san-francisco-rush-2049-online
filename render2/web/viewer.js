@@ -48,7 +48,7 @@
     }
     const fov = (cam.fov_y_deg || 58) * Math.PI / 180;
     const t0 = performance.now();
-    M._r2web_frame(dt, eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], 0, 1, 0, fov);
+    M._r2web_frame(dt, eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], 0, 1, 0, fov, 0, 0, 0);
     cpuMs = cpuMs * 0.9 + (performance.now() - t0) * 0.1;
     const ready = M._r2web_ready();
     if (ready) rendered++;
@@ -58,6 +58,22 @@
     if (!q.has('quiet')) say(ready ? `GPU ${total.toFixed(2)} ms  CPU ${cpuMs.toFixed(2)} ms\n` + times.split(';').join('\n') : `loading ${(M._r2web_progress() * 100).toFixed(0)}%`);
     if (rendered === frames) window.r2State = 'ready';
     if (!ready && Math.floor(now / 3000) !== Math.floor((now - dt * 1000) / 3000)) console.log('[viewer] loading ' + M._r2web_progress().toFixed(3));
+    // ?seq=camA,camB,N: once ready, the page steps a moving camera itself (window.r2Seq(i): frame i of N between the two cameras at
+    // 60 Hz, resolved when the GPU is done): tools/render2/sequence.mjs screenshots each
+    if (ready && q.get('seq') && !window.r2Seq) {
+      const [a, b, n] = q.get('seq').split(','), A = cams[a], B = cams[b], N = Number(n);
+      const fovSeq = Number(q.get('fov') || 69.02) * Math.PI / 180;
+      window.r2Seq = async (i) => {
+        const t = Math.min(Math.max(i / (N - 1), 0), 1), e = A.eye.map((v, k) => v + (B.eye[k] - v) * t);
+        let f = A.forward.map((v, k) => v + (B.forward[k] - v) * t);
+        const l = Math.hypot(...f); f = f.map((v) => v / l);
+        M._r2web_frame(1 / 60, e[0], e[1], e[2], f[0], f[1], f[2], 0, 1, 0, fovSeq, 0, 0, 0);
+        await device.queue.onSubmittedWorkDone();
+        return true;
+      };
+      window.r2State = 'seq';
+      return;
+    }
     // ?bench=N: once ready, N frames each waited for on the GPU (render, then the queue's completion): the GPU-bound frame time
     if (ready && q.get('bench') && !benchStarted) { benchStarted = true; runBench(Number(q.get('bench'))); return; }
     requestAnimationFrame(frame);
@@ -67,7 +83,7 @@
     const fov = (cam.fov_y_deg || 58) * Math.PI / 180, times = [];
     for (let i = 0; i < n + 20; i++) {
       const t0 = performance.now();
-      M._r2web_frame(1 / 60, cam.eye[0], cam.eye[1], cam.eye[2], cam.forward[0], cam.forward[1], cam.forward[2], 0, 1, 0, fov);
+      M._r2web_frame(1 / 60, cam.eye[0], cam.eye[1], cam.eye[2], cam.forward[0], cam.forward[1], cam.forward[2], 0, 1, 0, fov, 0, 0, 0);
       await device.queue.onSubmittedWorkDone();
       if (i >= 20) times.push(performance.now() - t0);
     }

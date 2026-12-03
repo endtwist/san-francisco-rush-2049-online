@@ -212,11 +212,11 @@ struct R2Renderer {
 
     /* the frame graph and its passes (r2_passes.c) */
     R2Graph graph;
-    int resDepth, resNormal, resMotion, resHdr, resSpecular, resAo, resReflection, resLit, resTaa[2], resBloomDown, resBloomUp,
+    int resDepth, resNormal, resMotion, resHdr, resSpecular, resAo, resReflection, resReflHistory[2], resLit, resTaa[2], resBloomDown, resBloomUp,
         resFroxelInject, resFroxel;
-    int passShadow, passPrepass, passClusters, passAo, passForward, passFog, passReflect, passComposite, passTaa, passBloom, passTonemap;
-    WGPUBuffer aoParams, reflectParams, fogParams, taaParams, toneParams;
-    WGPUComputePipeline clusterPipeline, aoPipeline, reflectPipeline, compositePipeline, taaPipeline, froxelInjectPipeline,
+    int passShadow, passPrepass, passClusters, passAo, passForward, passFog, passReflect, passReflResolve, passComposite, passTaa, passBloom, passTonemap;
+    WGPUBuffer aoParams, reflectParams, reflResolveParams, fogParams, taaParams, toneParams;
+    WGPUComputePipeline clusterPipeline, aoPipeline, reflectPipeline, reflResolvePipeline, compositePipeline, taaPipeline, froxelInjectPipeline,
                         froxelIntegratePipeline, bloomDownPipeline, bloomUpPipeline, bloomFirstPipeline;
     WGPURenderPipeline tonemapPipeline, skyPipeline;
     WGPUShaderModule postModule;
@@ -240,7 +240,7 @@ struct R2Renderer {
     /* settings (r2_settings.c) */
     float exposureEv, giScale, emissiveScale, fogDensity, fogSkyShare, bloomIntensity, specularIntensity, probeDiffuse,
           lightRadius, wetness, taaBlend, ssrMaxRoughness, lightThreshold, contrast, saturation, moonScale, skyScale, lightScale,
-          aoRadius, aoStrength;
+          aoRadius, aoStrength, reflectionResolve;
     int debugView;
 };
 
@@ -284,6 +284,7 @@ void r2_settings_defaults(R2Renderer *r);
 extern const char *const r2_wgsl_common, *const r2_wgsl_clusters, *const r2_wgsl_scene, *const r2_wgsl_mip, *const r2_wgsl_cluster,
     *const r2_wgsl_ao, *const r2_wgsl_reflect, *const r2_wgsl_fog, *const r2_wgsl_fog_inject, *const r2_wgsl_fog_integrate,
     *const r2_wgsl_composite, *const r2_wgsl_taa, *const r2_wgsl_bloom, *const r2_wgsl_tonemap, *const r2_wgsl_probe,
-    *const r2_wgsl_probe_brdf, *const r2_wgsl_probe_prefilter, *const r2_wgsl_probe_sky, *const r2_wgsl_light_shadow, *const r2_wgsl_probe_face;
+    *const r2_wgsl_probe_brdf, *const r2_wgsl_probe_prefilter, *const r2_wgsl_probe_sky, *const r2_wgsl_light_shadow, *const r2_wgsl_probe_face,
+    *const r2_wgsl_reflect_resolve;
 
 #endif

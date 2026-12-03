@@ -100,3 +100,8 @@ static const char probe_face_source[] = {
 #embed "../shaders/probe_face.wgsl"
 , 0 };
 const char *const r2_wgsl_probe_face = probe_face_source;
+
+static const char reflect_resolve_source[] = {
+#embed "../shaders/reflect_resolve.wgsl"
+, 0 };
+const char *const r2_wgsl_reflect_resolve = reflect_resolve_source;
