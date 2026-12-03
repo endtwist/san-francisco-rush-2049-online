@@ -438,6 +438,15 @@ static const char *post_main[POST_COUNT] = {
 "            vec3 lit = min(texture(t_scatter, uv).rgb * (u.scatterP.x * 0.25), vec3(1.5));\n"   /* the haze lit by the bright lights around (last frame's bloom) */
 "            c = mix(c, mix(u.fogColor.rgb, u.sunColor.rgb, sunAmt * 0.4) + lit, amount);\n"
 "        }\n"
+"    } else if (d >= 1.0 && u.misc.z > 0.5) {\n"   /* the rebuilt stretch's sky (tools/rebuild/build.py build_world): the city's glow at the horizon to blue-violet overhead */
+"        float pw2;\n"
+"        vec3 dir = normalize(look_world(uv, 0.99999, pw2));\n"
+"        float z = dir.y;\n"
+"        vec3 sky = mix(vec3(0.16, 0.06, 0.09), vec3(0.07, 0.035, 0.12), smoothstep(0.47, 0.53, z));\n"
+"        sky = mix(sky, vec3(0.02, 0.03, 0.10), smoothstep(0.53, 0.62, z));\n"
+"        sky = mix(sky, vec3(0.008, 0.012, 0.05), smoothstep(0.62, 0.8, z));\n"
+"        sky = mix(vec3(0.16, 0.06, 0.09), sky, smoothstep(0.0, 0.47, z)) * 1.6;\n"
+"        c = sky + min(texture(t_scatter, uv).rgb * (u.scatterP.x * 0.25), vec3(1.5)) * u.fogA.w;\n"
 "    } else if ((fl & F_FOG) != 0 && d >= 1.0) {\n"   /* the sky: the haze in front of it */
 "        c += min(texture(t_scatter, uv).rgb * (u.scatterP.x * 0.25), vec3(1.5)) * u.fogA.w;\n"
 "    }\n"

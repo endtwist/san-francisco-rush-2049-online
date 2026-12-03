@@ -536,7 +536,7 @@ HleRebuild *hle_rebuild_new(const char *resources)
     b->resources = resources ? strdup(resources) : NULL;
     b->venue = -1;
     const char *e = getenv("RUSH_REBUILD_EXPOSURE");
-    b->exposure = e ? (float)atof(e) : 1.0f;
+    b->exposure = e ? (float)atof(e) : 2.0f;   /* matched to the Blender stills (tools/rebuild parity: the game was a stop darker) */
     b->prog = gl_program("hle rebuild", rb_vs, rb_fs);
     if (!b->prog) { free(b->resources); free(b); return NULL; }
     GLuint p = b->prog;

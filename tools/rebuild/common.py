@@ -16,9 +16,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 LAYOUT = os.path.join(HERE, 'track4_layout.json')
 # the frames of lane look's review shots (game fields) and the look frame of the dump nearest each (look frame ~ field - 945)
-REVIEW_FRAMES = {'f1150_start_line': 204, 'f1600_straight': 660, 'f1750_wide': 804}
+REVIEW_FRAMES = {'f1150_start_line': 204, 'f1600_straight': 655, 'f1750_wide': 805}
 # the game camera's vertical field of view (degrees), matched against the game's frames (blockout.py --calibrate)
-CAMERA_FOV_Y = 47.0
+CAMERA_FOV_Y = 58.0
 
 
 def load_layout(path=LAYOUT):
@@ -38,8 +38,14 @@ class Space:
 
 
 def camera_at(layout, frame):
-    """the dumped eye and forward nearest a look frame: (eye game feet, forward in the view's space)"""
-    best = min(layout['camera'], key=lambda c: abs(c[0] - frame))
+    """the dumped eye and forward at a look frame, interpolated between the dump's frames: (eye game feet, forward, view space)"""
+    cams = sorted(layout['camera'], key=lambda c: c[0])
+    for a, b in zip(cams, cams[1:]):
+        if a[0] <= frame <= b[0]:
+            t = (frame - a[0]) / max(b[0] - a[0], 1e-6)
+            m = [a[k] + (b[k] - a[k]) * t for k in range(len(a))]
+            return m[1:4], m[4:7]
+    best = min(cams, key=lambda c: abs(c[0] - frame))
     return best[1:4], best[4:7]
 
 
