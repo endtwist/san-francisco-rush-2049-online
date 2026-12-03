@@ -1396,8 +1396,10 @@ static void draw_results(void)
     const s32 ty = 40, rh = 10;
     const u8 *place = lang_table_string(lang_text.strs, 0x58), *time = lang_table_string(lang_text.strs, 0x340);
     int your_place = -1;
-    for (int c = 0; c < 2; c++) {
-        s32 x = c == 0 ? 6 : 162;
+    /* eight places or fewer: one column, centred on the 320-wide screen; nine to sixteen: two columns of eight */
+    const int ncols = res->count > 8 ? 2 : 1;
+    for (int c = 0; c < ncols; c++) {
+        s32 x = ncols == 1 ? (320 - 152) / 2 : c == 0 ? 6 : 162;
         cell(x, ty, 152, rh - 1, 0, 0, 0x60, 0xC0);
         for (int r = 0; r < 8; r++) {
             int p = c * 8 + r;
@@ -1407,8 +1409,8 @@ static void draw_results(void)
     }
     depth(0.0f);
     font(12);
-    for (int c = 0; c < 2; c++) {
-        s32 x = c == 0 ? 6 : 162;
+    for (int c = 0; c < ncols; c++) {
+        s32 x = ncols == 1 ? (320 - 152) / 2 : c == 0 ? 6 : 162;
         colour(C_YELLOW);
         text_at(x + 4, ty + 5, place);
         text_at(x + 40, ty + 5, hstr("DRIVER"));

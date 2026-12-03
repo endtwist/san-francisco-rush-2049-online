@@ -33,9 +33,12 @@ const out = args.out || '/tmp/online-e2e/run';
 const timeoutS = Number(args.timeout || 900);
 const delay = Number(args.delay ?? 40), jitter = Number(args.jitter ?? 30), loss = Number(args.loss ?? 0);
 const laps = Number(args.laps || 1);
-// --track T: the room's track (the CREATE ROOM screen's TRACK row, race 0-5; default: the screen's own). The room races 16 cars: the
-// screen's MAX PLAYERS 16 with AI FILL on.
+// --track T: the room's track (the CREATE ROOM screen's TRACK row, race 0-5; default: the screen's own). The room races MAX PLAYERS cars
+// with AI FILL on.
 const track = args.track !== undefined ? Number(args.track) : null;
+// --max-players N: the room's MAX PLAYERS (2-16; default: the screen's 8), from the screen's 8 by side presses (checked in the room's
+// settings): with AI FILL on the race and ONLINE RESULTS have N cars
+const maxPlayers = args['max-players'] !== undefined ? Number(args['max-players']) : null;
 // --mode M: the room's mode, race (default), circuit, battle or stunt (the CREATE ROOM screen's MODE row; --track is then that mode's
 // track or arena, and LAPS is only set for race). --minutes N: a battle or stunt room's MINUTES row (default: the screen's 3).
 const ROOM_MODES = ['race', 'circuit', 'battle', 'stunt'];
@@ -176,7 +179,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the ONLINE screens (game/boot/online_link.h online_screens_where): screen * 16 + row, + 256 with a name entry open
 const SC = { ONLINE: 0, CREATE: 1, BROWSE: 2, LOBBY: 3, RESULTS: 4 };
 const ONLINE_ROW = { BROWSE: 0, CREATE: 1, CODE: 2, QUICK: 3, NAME: 4 };
-const CREATE_ROW = { MODE: 3, TRACK: 4, LAPS: 5, MINUTES: 8, CREATE: 12 };
+const CREATE_ROW = { MAX: 2, MODE: 3, TRACK: 4, LAPS: 5, MINUTES: 8, CREATE: 12 };
 // --race-seconds S: compare the hashes after S s of racing instead of awaiting the results (a battle's drone pilots never score)
 const raceSeconds = Number(args['race-seconds'] || 0);
 
@@ -576,6 +579,13 @@ try {
     }
     if ((await state(host)).createTrack !== track) throw new Error(`the CREATE ROOM screen shows track ${(await state(host)).createTrack}, not ${track}`);
   }
+  if (maxPlayers !== null) {
+    await selectRow(host, SC.CREATE, CREATE_ROW.MAX);
+    for (let k = 0; k < Math.abs(maxPlayers - 8); k++) {
+      await press(host, maxPlayers < 8 ? 'ArrowLeft' : 'ArrowRight', 90);
+      await sleep(500);
+    }
+  }
   if (mode === 'race') {
     await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
     for (let k = 0; k < 12 && (await state(host)).createLaps !== laps; k++) {   // short presses (a held side key repeats), checked
@@ -597,6 +607,9 @@ try {
   if (track !== null && hs.lobby.room.settings.track !== track) throw new Error(`the room has track ${hs.lobby.room.settings.track}, not ${track}`);
   if (hs.lobby.room.settings.mode !== ROOM_MODES.indexOf(mode)) throw new Error(`the room's mode is ${ROOM_MODES[hs.lobby.room.settings.mode]}, not ${mode}`);
   if (mode === 'race' && hs.lobby.room.settings.laps !== laps) throw new Error(`the room has ${hs.lobby.room.settings.laps} laps, not ${laps}`);
+  if (maxPlayers !== null && (hs.lobby.room.settings.max_seats ?? hs.lobby.room.settings.maxSeats) !== maxPlayers) {
+    throw new Error(`the room has max players ${hs.lobby.room.settings.max_seats ?? hs.lobby.room.settings.maxSeats}, not ${maxPlayers}`);
+  }
   if (minutes !== null && hs.lobby.room.settings.minutes !== minutes) throw new Error(`the room has ${hs.lobby.room.settings.minutes} minutes, not ${minutes}`);
   if (carOf(host.i) !== null) await changeCar(host, carOf(host.i));
   await capture(host, 'lobby');
