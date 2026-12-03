@@ -357,6 +357,17 @@ async function press(p, key, minHoldMs = 60) {
   await fieldsPass(p, await fieldOf(p), 3);
 }
 
+/** A CREATE ROOM row's value (state() field `prop`) to `target` by side presses, each one waited for: a loaded machine runs several
+ *  fields per page frame and repeats a held key, so a press may move the value by more than one, and the next press corrects it. */
+async function setByPresses(p, prop, target, maxPresses = 30) {
+  for (let k = 0; k < maxPresses; k++) {
+    const v = (await state(p))[prop];
+    if (v === target) return;
+    await press(p, v > target ? 'ArrowLeft' : 'ArrowRight', 30);
+    for (let t = 0; t < 30 && (await state(p))[prop] === v; t++) await sleep(100);
+  }
+}
+
 /** Wait until the screens' position differs from `where` (at most ms). */
 async function whereChanges(p, where, ms = 8000) {
   const end = Date.now() + ms;
@@ -581,18 +592,12 @@ try {
   }
   if (maxPlayers !== null) {
     await selectRow(host, SC.CREATE, CREATE_ROW.MAX);
-    for (let k = 0; k < 20 && (await state(host)).createMax !== maxPlayers; k++) {   // short presses, checked (a held side key repeats)
-      await press(host, (await state(host)).createMax > maxPlayers ? 'ArrowLeft' : 'ArrowRight', 90);
-      await sleep(500);
-    }
+    await setByPresses(host, 'createMax', maxPlayers);
     if ((await state(host)).createMax !== maxPlayers) throw new Error(`the CREATE ROOM screen shows max players ${(await state(host)).createMax}, not ${maxPlayers}`);
   }
   if (mode === 'race') {
     await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
-    for (let k = 0; k < 12 && (await state(host)).createLaps !== laps; k++) {   // short presses (a held side key repeats), checked
-      await press(host, (await state(host)).createLaps > laps ? 'ArrowLeft' : 'ArrowRight', 90);
-      await sleep(500);
-    }
+    await setByPresses(host, 'createLaps', laps);
   }
   if (minutes !== null && (mode === 'battle' || mode === 'stunt')) {   // from the screen's 3 (checked in the room's settings below)
     await selectRow(host, SC.CREATE, CREATE_ROW.MINUTES);
