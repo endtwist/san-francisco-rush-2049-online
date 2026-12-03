@@ -464,7 +464,8 @@ def main():
             big = int(ndimage.sum(np.ones_like(lab), lab, range(1, n + 1)).max()) if n else 0
             row['void_px'] = [int(vt.sum()), int(vr.sum()), int(excess.sum()), big]
             if big >= cfg.get('void_blob_px', 300) or excess.mean() > cfg.get('void_frac', 0.003):
-                fail.append(f'9 void: {excess.sum()} px of sky colour where the original has ground (largest {big} px)')
+                # without render2's coverage pass (the game's own look drew it) the void is a colour estimate: advisory
+                fail.append(f'A9 void (colour estimate): {excess.sum()} px of sky colour where the original has ground (largest {big} px)')
         if info:
             camv = Camera(info)
             hz = horizon_rows(camv, ref.shape[1])
@@ -505,8 +506,9 @@ def main():
                 row['void_image'] = f'void_f{f:06d}.jpg'
         # 7 visibility (per frame)
         if info is not None and a.kind == 'r2':
-            if info.get('player') != 1:
-                fail.append(f"7 player car not drawn (player {info.get('player')})")
+            if info.get('player') == 0:   # render2 had the player's car and did not draw it (-1..-3: no car near the eye, r2_game.js)
+                fail.append("7 player car not drawn")
+            row['player'] = info.get('player')
             clip = info.get('clip') or [0]
             if int(clip[0]) & 1:
                 fail.append('7 eye in a rebuilt solid')
@@ -525,10 +527,11 @@ def main():
         if blots:
             fail.append(f"8 white blot {blots[0]['px']} px at {blots[0]['at']}")
         if prev is not None:
-            dt = float(np.abs(lum(img) - lum(prev[1])).mean())
-            dr = float(np.abs(lum(ref) - lum(prev[0])).mean())
+            # each in its own picture's contrast (render2's grade is punchier: the same motion changes more pixel values)
+            dt = float(np.abs(lum(img) - lum(prev[1])).mean()) / max(float(lum(img).std()), 1e-3)
+            dr = float(np.abs(lum(ref) - lum(prev[0])).mean()) / max(float(lum(ref).std()), 1e-3)
             row['motion'] = [round(dt, 4), round(dr, 4)]
-            if style and dr > 0.01 and (dt / dr > cfg['smear_ratio'] or dr / max(dt, 1e-6) > cfg['smear_ratio'] * 1.5):
+            if style and dr > 0.05 and (dt / dr > cfg['smear_ratio'] or dr / max(dt, 1e-6) > cfg['smear_ratio'] * 1.5):
                 fail.append(f'8 frame-to-frame change {dt:.3f} vs reference {dr:.3f}')
         prev = (ref, img)
         if row['stretch'] is False and style:
@@ -598,7 +601,8 @@ def main():
         n = len(set(by.get(k, [])))
         checks[name] = {'pass': n == 0 and not (k == '7' and vis), 'frames': n}
     res['checks'] = checks
-    res['advisory'] = {name: len(set(by.get(k, []))) for k, name in (('A5', 'paint frames'), ('A6', 'layout frames'), ('A8', 'sharpness frames'))}
+    res['advisory'] = {name: len(set(by.get(k, []))) for k, name in (('A5', 'paint frames'), ('A6', 'layout frames'), ('A8', 'sharpness frames'),
+                                                                     ('A9', 'void estimate frames (the game drew them)'))}
     res['pass'] = all(c['pass'] for c in checks.values())
     json.dump(res, open(os.path.join(a.out, 'frames.json'), 'w'), indent=1)
     print(f"[frames] {len(rows)} frames, {res['failing_frames']} with a finding; " + ', '.join(f"{k} {'pass' if v['pass'] else 'FAIL'}" for k, v in checks.items())
