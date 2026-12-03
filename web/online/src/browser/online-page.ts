@@ -647,9 +647,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.cpuBenchMs = await deviceBench(app, Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS));
       const m = await app.createInstance({
         canvas: this.canvas,
-        // RUSH_GHOSTING (view only: how a car in its grace period after a re-placement is drawn, render/ghost_car.h) is the one page
-        // setting it takes
-        env: { RUSH_MATCH_INSTANCE: '1', ...(settings.RUSH_GHOSTING ? { RUSH_GHOSTING: settings.RUSH_GHOSTING } : {}) },
+        // the page settings it takes: RUSH_GHOSTING (view only: how a car in its grace period after a re-placement is drawn,
+        // render/ghost_car.h) and RUSH_SOUND_TRACE=1 (development: every sound the game starts on the console, gcb_match.c sound_trace)
+        env: { RUSH_MATCH_INSTANCE: '1',
+               ...Object.fromEntries(['RUSH_GHOSTING', 'RUSH_SOUND_TRACE'].filter((k) => settings[k]).map((k) => [k, settings[k]])) },
         label: 'match',
         pak: false,
         inheritSettings: false,

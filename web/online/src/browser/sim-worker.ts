@@ -87,7 +87,10 @@ class WorkerInstance {
   protected venue = -1;
   protected audioPort: MessagePort | null = null;
   protected readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0, slowdownMs: 0,
-                                framesPosted: 0, frameBytesPosted: 0, frameMsPosted: 0 };
+                                framesPosted: 0, frameBytesPosted: 0, frameMsPosted: 0,
+                                // while the match clock ran slower than real time: the wall time, the new ticks and the sound frames posted
+                                // (the sound keeps real time: about the AudioContext's rate a second; the ticks 60 x the rate)
+                                slowClockMs: 0, slowClockTicks: 0, slowClockSoundFrames: 0 };
 
   /** The app's instance of this worker (RUSH_MATCH_INSTANCE=sim: no window, no renderer), with the host statics left out of snapshots. */
   protected async loadInstance(msg: Extract<ToSim, { type: 'init' }>) {
@@ -221,10 +224,11 @@ class WorkerInstance {
     this.m._web_match_set_sound_rate(Math.round(rate * 1e6));
   }
 
-  /** The mixer's ring to the page's AudioWorklet (shell.js audioPump, from here). */
-  protected pumpAudio() {
+  /** The mixer's ring to the page's AudioWorklet (shell.js audioPump, from here); the frames posted. */
+  protected pumpAudio(): number {
     const port = this.audioPort;
-    if (!port) return;
+    if (!port) return 0;
+    let posted = 0;
     const m = this.m;
     const base = m._web_audio_buffer_address() >>> 2;
     let avail = m._web_audio_buffered();
@@ -234,7 +238,23 @@ class WorkerInstance {
       avail -= n;
       const samples = new Float32Array(m.HEAPU8.buffer, base * 4, 2 * n).slice();
       port.postMessage(samples, [samples.buffer]);
+      posted += n;
     }
+    return posted;
+  }
+
+  /** The slow clock's share of the timing (slowClock*): from the previous step to this one, when the clock ran slower than real time. */
+  private slowClockAt = -1;
+  private slowClockTick = -1;
+  protected trackSlowClock(rate: number, tick: number, soundFrames: number) {
+    const t = performance.now();
+    if (rate < 1 && this.slowClockAt >= 0 && tick >= this.slowClockTick) {
+      this.timing.slowClockMs += t - this.slowClockAt;
+      this.timing.slowClockTicks += tick - this.slowClockTick;
+      this.timing.slowClockSoundFrames += soundFrames;
+    }
+    this.slowClockAt = t;
+    this.slowClockTick = Math.max(this.slowClockTick, tick);
   }
 
   setBuildSettings(words: Uint32Array) {
@@ -437,7 +457,7 @@ class SimCore extends WorkerInstance {
     this.postFrame(false);
     if (!this.networkCut) this.spectators.serve(this.run, (to, bytes) => this.sendRaw(to, bytes));
     this.followRate(session.timeline.rate);
-    this.pumpAudio();
+    this.trackSlowClock(session.timeline.rate, run.timeline.simulatedTick, this.pumpAudio());
     this.benchBuild();
     const depth = r.rollback !== null && run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : null;
     const cost = run.stepCost;
