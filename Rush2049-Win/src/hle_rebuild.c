@@ -15,7 +15,8 @@
  *                  around the stretch's origin (tools/rebuild/common.py); TEXCOORD_1 the lightmap uv, COLOR_0 a prop's baked light;
  *                  material names give the class: road_* the wet road (the look's reflections), emit_* emissive (extras.rhle_emit its
  *                  strength), cut_* alpha cut out, others plain
- *   the lightmap   <resources>/rebuild/track<N>_lightmap.jpg, the light / 16 sRGB-encoded (an sRGB texture: linear when sampled)
+ *   the lightmap   <resources>/rebuild/track<N>_lightmap_<k>.jpg, 2 x 2 tiles, the light / 16 sRGB-encoded (an sRGB texture: linear when
+ *                  sampled), decoded and compressed one tile at a time (load_lightmap)
  * The rebuilt road keeps the N64 road's triangles exactly (the cars sit on it as on the original), and it is drawn before the game's
  * scene, so the game's own decals (the cars' shadows, tyre marks) and the cars land on it depth-tested.
  * RUSH_REBUILD=0 turns it off; RUSH_REBUILD_EXPOSURE scales its light (default 1). High quality only; Original is untouched. */
@@ -319,6 +320,72 @@ static GLuint upload(unsigned char *px, int w, int h, int srgb, int repeat, floa
     return t;
 }
 
+/* the lightmap: track<N>_lightmap_<k>.jpg, 2 x 2 tiles (row major, top first) of one square texture. Each tile is decoded, compressed
+ * (BC1, with its mip levels) and uploaded into its place on its own, then freed: the whole texture is never held decoded (a 4096
+ * square RGBA8 image is 64 MB, half the view zone the renderer has on the web). Without S3TC: RGBA8 tiles, the mips by the GPU. */
+static long g_peak, g_live;
+static void track(long d) { g_live += d; if (g_live > g_peak) g_peak = g_live; }
+
+static GLuint load_lightmap(const char *res, int venue, int *ow, int *oh)
+{
+    char path[1200];
+    GLuint t = 0;
+    int T = 0, levels = 1, comp = has_s3tc();
+    for (int k = 0; k < 4; k++) {
+        snprintf(path, sizeof path, "%s/rebuild/track%d_lightmap_%d.jpg", res, venue + 1, k);
+        size_t len = 0;
+        unsigned char *file = read_file(path, &len);
+        if (!file) break;
+        track((long)len);
+        int w = 0, h = 0, nc = 0;
+        unsigned char *px = stbi_load_from_memory(file, (int)len, &w, &h, &nc, 4);
+        free(file); track(-(long)len);
+        if (!px) break;
+        track((long)w * h * 4);
+        if (!t) {
+            T = w;
+            for (int s = T; s > 4; s /= 2) levels++;
+            glGenTextures(1, &t);
+            glBindTexture(GL_TEXTURE_2D, t);
+            if (comp) glTexStorage2D(GL_TEXTURE_2D, levels, GL_COMPRESSED_SRGB_S3TC_DXT1_EXT, 2 * T, 2 * T);
+            else glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, 2 * T, 2 * T, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            g_gpuBytes += comp ? (long)(2 * T) * (2 * T) / 2 * 4 / 3 : (long)(2 * T) * (2 * T) * 4 * 4 / 3;
+            *ow = *oh = 2 * T;
+        }
+        glBindTexture(GL_TEXTURE_2D, t);
+        int ox = (k % 2) * T, oy = (k / 2) * T;   /* the tile's place: row 0 of an image is v 1 (glTF uv: v down), as one upload of the whole would be */
+        if (w == T && h == T && comp) {
+            unsigned char *cur = px;
+            int lw = w, lh = h;
+            for (int level = 0; level < levels; level++) {
+                size_t n = 0;
+                unsigned char *c = compress(cur, lw, lh, 0, &n);
+                if (c) { track((long)n); glCompressedTexSubImage2D(GL_TEXTURE_2D, level, ox >> level, oy >> level, lw, lh, GL_COMPRESSED_SRGB_S3TC_DXT1_EXT, (GLsizei)n, c); free(c); track(-(long)n); }
+                if (level + 1 >= levels) break;
+                int nw, nh;
+                unsigned char *nx = half(cur, lw, lh, &nw, &nh);
+                if (nx) track((long)nw * nh * 4);
+                if (cur != px) { free(cur); track(-(long)lw * lh * 4); }
+                if (!nx) break;
+                cur = nx; lw = nw; lh = nh;
+            }
+            if (cur != px) { free(cur); track(-(long)lw * lh * 4); }
+        } else if (w == T && h == T) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, ox, oy, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        }
+        stbi_image_free(px); track(-(long)w * h * 4);
+    }
+    if (t) {
+        if (!comp) glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    return t;
+}
+
 /* an image of the model (embedded or a sibling file), decoded: RGBA8, *alpha when any texel is not opaque */
 static unsigned char *model_image(const HleGlbModel *m, int image, int *w, int *h, int *alpha)
 {
@@ -392,11 +459,11 @@ static void load(HleRebuild *b, int venue, float aniso)
     const char *err = NULL;
     if (hle_glb_read(path, &m, &err) != 0) { fprintf(stderr, "[rebuild] %s: %s\n", path, err ? err : "unreadable"); return; }
     b->tex = calloc((size_t)(m.ntextures ? m.ntextures : 1), sizeof(GLuint));
-    g_gpuBytes = 0;
+    g_gpuBytes = 0; g_peak = g_live = 0;
     for (int t = 0; b->tex && t < m.ntextures; t++) {
         int w = 0, h = 0, alpha = 0;
         unsigned char *px = model_image(&m, m.textures[t].image, &w, &h, &alpha);
-        if (px) { b->tex[t] = upload(px, w, h, 1, 1, aniso, alpha); stbi_image_free(px); }
+        if (px) { track((long)w * h * 4); b->tex[t] = upload(px, w, h, 1, 1, aniso, alpha); stbi_image_free(px); track(-(long)w * h * 4); }
     }
     b->ntex = m.ntextures;
     b->prims = calloc((size_t)(m.nprimitives ? m.nprimitives : 1), sizeof(Prim));
@@ -454,17 +521,12 @@ static void load(HleRebuild *b, int venue, float aniso)
     }
     hle_glb_free(&m);
     /* the lightmap */
-    snprintf(path, sizeof path, "%s/rebuild/track%d_lightmap.jpg", b->resources, venue + 1);
-    int w = 0, h = 0, nc = 0;
-    size_t len = 0;
-    unsigned char *file = read_file(path, &len);
-    unsigned char *px = file ? stbi_load_from_memory(file, (int)len, &w, &h, &nc, 4) : NULL;
-    free(file);
-    if (px) { b->lightmap = upload(px, w, h, 1, 0, 0, 0); stbi_image_free(px); }
+    int w = 0, h = 0;
+    b->lightmap = load_lightmap(b->resources, venue, &w, &h);
     build_mask(b);
     b->active = b->nprims > 0 && b->mask != NULL;
-    fprintf(stderr, "[rebuild] track %d: %d primitives, %ld triangles, %d textures, lightmap %dx%d, texture memory %.1f MB (%s), corridor %d stations s %.0f..%.0f\n",
-            venue + 1, b->nprims, tris, b->ntex, w, h, g_gpuBytes / 1048576.0, has_s3tc() ? "BC1/BC3" : "RGBA8", b->nst, b->s0, b->s1);
+    fprintf(stderr, "[rebuild] track %d: %d primitives, %ld triangles, %d textures, lightmap %dx%d, texture memory %.1f MB (%s), largest transient decode %.1f MB, corridor %d stations s %.0f..%.0f\n",
+            venue + 1, b->nprims, tris, b->ntex, w, h, g_gpuBytes / 1048576.0, has_s3tc() ? "BC1/BC3" : "RGBA8", g_peak / 1048576.0, b->nst, b->s0, b->s1);
 }
 
 HleRebuild *hle_rebuild_new(const char *resources)
