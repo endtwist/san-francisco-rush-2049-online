@@ -36,6 +36,34 @@
    "use": "sign art"
   },
   {
+   "file": "art/shop_arcade.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "The interior of a retro-futurist arcade: rows of glowing game cabinets, magenta and cyan screen glow, dark carpet. Straight-on view through a large shop window at night, the glass filling the frame edge to edge, warm interior light, no text, no letters, no signs, no logos, no people facing camera, no watermark. Original design.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/shop_cafe.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "The interior of an all-night cafe: wooden tables, a coffee bar with chrome machines, warm amber pendant lights, a few plants. Straight-on view through a large shop window at night, the glass filling the frame edge to edge, warm interior light, no text, no letters, no signs, no logos, no people facing camera, no watermark. Original design.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/shop_karaoke.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "The interior of a karaoke bar: purple and pink light, a small stage with a microphone stand, booths, a disco glow. Straight-on view through a large shop window at night, the glass filling the frame edge to edge, warm interior light, no text, no letters, no signs, no logos, no people facing camera, no watermark. Original design.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/shop_noodle.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "The interior of a small noodle bar: a long counter with stools, steam, hanging paper lanterns, warm amber and a little magenta light. Straight-on view through a large shop window at night, the glass filling the frame edge to edge, warm interior light, no text, no letters, no signs, no logos, no people facing camera, no watermark. Original design.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
    "file": "art/skyline_sushi.png",
    "source": "generated with fal.ai fal-ai/nano-banana-pro",
    "prompt": "A red and teal neon sign reading \"SKYLINE SUSHI\" with a fish pictogram made of a single neon tube. Front view, perfectly flat and centred, filling the frame edge to edge, on a pure black background, no wall, no perspective, no people, no photo frame, no watermark. Retro-futurist 2049 San Francisco mood. Original design, not any real brand or logo. Crisp legible lettering spelled exactly as given.",

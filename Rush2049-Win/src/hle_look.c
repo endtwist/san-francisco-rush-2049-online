@@ -192,6 +192,7 @@ typedef struct {
     float relToTrack[16];   /* the dressing's road material (hle_dress.c): draw list -> game world */
     float roadP[4];         /* segments, tile (feet), puddles, albedo detail */
     float roadBox[HLE_DRESS_MAX_ROAD][4], roadDir[HLE_DRESS_MAX_ROAD][4];
+    float lightP[HLE_DRESS_MAX_LIGHTS][4], lightC[HLE_DRESS_MAX_LIGHTS][4];   /* the dressing's lights: position + reach, colour */
 } LookU;
 
 struct HleLook {
@@ -230,7 +231,7 @@ static const char *post_common =
 "    ivec4 flags;\n"
 "    vec4 misc;\n"
 "    mat4 relToTrack;\n"
-"    vec4 roadP, roadBox[8], roadDir[8];\n"
+"    vec4 roadP, roadBox[8], roadDir[8], lightP[12], lightC[12];\n"
 "} u;\n"
 "uniform sampler2D t_road;\n"
 "const int F_SHADOWS = 1, F_SSR = 2, F_FOG = 4, F_TAA = 8, F_MOTION = 16, F_BLOOM = 32;\n"
@@ -409,6 +410,16 @@ static const char *post_main[POST_COUNT] = {
 "            }\n"
 "        }\n"
 "        c += emit;\n"
+"        for (int i = 0; i < 12; i++) {\n"   /* the dressing's signs and shop windows light the walls, the sidewalk and the wet road near them */
+"            if (float(i) >= u.misc.y) break;\n"
+"            vec3 l = u.lightP[i].xyz - p;\n"
+"            float dl = length(l), r = u.lightP[i].w;\n"
+"            if (dl >= r) continue;\n"
+"            float att = (1.0 - dl / r); att *= att / (1.0 + dl * dl / (r * r * 0.04));\n"
+"            float ndl = max(dot(n, l / max(dl, 1e-3)), 0.0) * 0.8 + 0.2;\n"
+"            vec3 albedo = car ? vec3(0.15) : clamp(c * 2.5, vec3(0.06), vec3(0.6));\n"
+"            c += u.lightC[i].rgb * att * ndl * albedo;\n"
+"        }\n"
 "        if ((fl & F_FOG) != 0) {\n"
 "            float dist = length(p);\n"
 "            vec3 v = p / max(dist, 1e-3);\n"
@@ -1229,6 +1240,8 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     const char *dbg = getenv("RUSH_LOOK_DEBUG");
     u.flags[1] = dbg && strcmp(dbg, "motion") == 0;
     u.misc[0] = (float)L->frameNumber;
+    u.misc[1] = (float)road.nlights;
+    memcpy(u.lightP, road.light, sizeof u.lightP); memcpy(u.lightC, road.lightColour, sizeof u.lightC);
     if (road.count) {
         memcpy(u.relToTrack, road.relToTrack, sizeof u.relToTrack);
         u.roadP[0] = (float)road.count; u.roadP[1] = 9.84f; u.roadP[2] = 1; u.roadP[3] = 0.8f;   /* the asphalt's 3 m tile, in feet */

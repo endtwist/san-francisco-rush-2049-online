@@ -22,7 +22,7 @@
 
 enum { MAX_SIGNS = 32, TUBE_SIDES = 6 };
 
-typedef struct { float centre[3], normal[3], size[2], intensity; GLuint tex; } Sign;
+typedef struct { float centre[3], normal[3], size[2], intensity, mean[3]; GLuint tex; } Sign;
 
 struct HleDress {
     char *resources;
@@ -107,11 +107,16 @@ static char *read_text(const char *path)
     return s;
 }
 
-static GLuint load_texture(const char *path, int repeat)
+static GLuint load_texture(const char *path, int repeat, float mean[3])
 {
     int w = 0, h = 0;
     unsigned char *px = png_load(path, &w, &h);
     if (!px) return 0;
+    if (mean) {   /* the image's mean colour, linear: the light it casts */
+        double acc[3] = { 0, 0, 0 };
+        for (int i = 0; i < w * h; i++) for (int k = 0; k < 3; k++) acc[k] += powf(px[(size_t)i * 4 + k] / 255.0f, 2.2f);
+        for (int k = 0; k < 3; k++) mean[k] = (float)(acc[k] / (double)(w * h));
+    }
     GLuint t;
     glGenTextures(1, &t);
     glBindTexture(GL_TEXTURE_2D, t);
@@ -211,7 +216,7 @@ static void load(HleDress *d, int venue)
             !js_vec(json_get(t, "size"), s->size, 2)) continue;
         s->intensity = (float)json_num(json_get(t, "intensity"), 1.6);
         snprintf(path, sizeof path, "%s/dress/art/%s.png", d->resources, art->str);
-        s->tex = load_texture(path, 0);
+        s->tex = load_texture(path, 0, s->mean);
         if (s->tex) d->nsigns++;
     }
     const Js *ro = json_get(j, "road");
@@ -227,7 +232,7 @@ static void load(HleDress *d, int venue)
     }
     if (d->nroad) {
         snprintf(path, sizeof path, "%s/dress/road.png", d->resources);
-        d->roadTex = load_texture(path, 1);
+        d->roadTex = load_texture(path, 1, NULL);
         if (!d->roadTex) d->nroad = 0;
     }
     json_free(j);
@@ -346,6 +351,19 @@ int hle_dress_draw(HleDress *d, const HleFrameSpace *space, int venue, const flo
     }
     memcpy(d->prevMvp, mvp, sizeof mvp);
     d->hasPrev = 1;
+    if (road) {   /* each sign's light: from just in front of its face, as far as its size carries */
+        for (int i = 0; i < d->nsigns && road->nlights < HLE_DRESS_MAX_LIGHTS; i++) {
+            const Sign *sg = &d->signs[i];
+            float p[4] = { sg->centre[0] + sg->normal[0] * 2, sg->centre[1] + sg->normal[1] * 2 - sg->size[1] * 0.25f, sg->centre[2] + sg->normal[2] * 2, 1 }, q[4];
+            for (int r = 0; r < 4; r++) q[r] = tr[r] * p[0] + tr[4 + r] * p[1] + tr[8 + r] * p[2] + tr[12 + r];
+            float *L = road->light[road->nlights], *C = road->lightColour[road->nlights];
+            float area = sg->size[0] * sg->size[1];
+            L[0] = q[0]; L[1] = q[1]; L[2] = q[2]; L[3] = (8.0f + sqrtf(area) * 1.6f) * HLE_FRAME_SPACE_SCALE;   /* reach (draw-list units) */
+            for (int k = 0; k < 3; k++) C[k] = sg->mean[k] * sg->intensity * 4.0f;
+            C[3] = 0;
+            road->nlights++;
+        }
+    }
     if (road && d->nroad && d->roadTex) {   /* the draw list -> dressing transform for the light pass's road material */
         float inv[16];
         /* tr is R (scaled rotation) and a translation: invert the 3x3 by its adjugate */

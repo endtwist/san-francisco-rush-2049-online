@@ -38,8 +38,13 @@ def road(src, dst):
 def art(src, dst):
     im = Image.open(src).convert('RGB')
     w, h = im.size
+    if os.path.basename(src).startswith('shop_karaoke'):   # its window only (the generated image shows the street around it)
+        im = im.crop((int(w * 0.215), int(h * 0.12), int(w * 0.86), int(h * 0.93)))
+        w, h = im.size
+        im = im.resize((h * 4, h))
+        w = h * 4
     a = w / h
-    if a > 3:
+    if a > 2.5:
         size = (1024, 256)
     elif a < 1 / 3:
         size = (256, 1024)

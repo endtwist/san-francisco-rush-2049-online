@@ -152,7 +152,7 @@ typedef struct {
 float hle_material_classify(uint64_t key, const uint8_t *rgba, int w, int h);
 
 /* the look's scenery dressing (hle_dress.c): tubes and signs drawn into the scene targets, and the road material's zone */
-enum { HLE_DRESS_MAX_ROAD = 8 };
+enum { HLE_DRESS_MAX_ROAD = 8, HLE_DRESS_MAX_LIGHTS = 12 };
 typedef struct HleDress HleDress;
 typedef struct {
     float relToTrack[16];                 /* draw list -> dressing coordinates (column-major) */
@@ -160,6 +160,9 @@ typedef struct {
     float dir[HLE_DRESS_MAX_ROAD][4];     /* its direction x, z */
     int count;
     GLuint tex;                           /* the wet asphalt material (dress/road.png) */
+    float light[HLE_DRESS_MAX_LIGHTS][4]; /* the signs' and shop windows' light on what is near them: draw-list position, reach */
+    float lightColour[HLE_DRESS_MAX_LIGHTS][4];
+    int nlights;
 } HleDressRoad;
 HleDress *hle_dress_new(const char *resources);
 void hle_dress_free(HleDress *d);

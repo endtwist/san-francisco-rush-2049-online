@@ -31,12 +31,12 @@ CYAN, MAGENTA, AMBER, PURPLE, RED, TEAL, GREEN = ([0.1, 0.9, 1.0], [1.0, 0.2, 0.
                                                   [1.0, 0.18, 0.12], [0.1, 0.85, 0.7], [0.3, 1.0, 0.45])
 # the stretch's businesses (invented names; the art is dress/art/<sign>.png), in the order the lit facades get them
 BUSINESSES = [
-    {'name': 'Nova Noodle', 'kind': 'noodle bar', 'sign': 'nova_noodle', 'colours': [MAGENTA, CYAN]},
+    {'name': 'Nova Noodle', 'kind': 'noodle bar', 'sign': 'nova_noodle', 'colours': [MAGENTA, CYAN], 'window': 'shop_noodle'},
     {'name': 'Hotel Orbit', 'kind': 'hotel', 'sign': 'hotel_orbit', 'colours': [CYAN, AMBER]},
-    {'name': 'Zero-G Arcade', 'kind': 'arcade', 'sign': 'zero_g_arcade', 'colours': [MAGENTA]},
-    {'name': 'Circuit Cafe', 'kind': 'all-night cafe', 'sign': 'circuit_cafe', 'colours': [AMBER]},
-    {'name': 'Moonbeam Karaoke', 'kind': 'karaoke bar', 'sign': 'moonbeam', 'colours': [PURPLE, MAGENTA]},
-    {'name': 'Skyline Sushi', 'kind': 'sushi bar', 'sign': 'skyline_sushi', 'colours': [RED, TEAL]},
+    {'name': 'Zero-G Arcade', 'kind': 'arcade', 'sign': 'zero_g_arcade', 'colours': [MAGENTA], 'window': 'shop_arcade'},
+    {'name': 'Circuit Cafe', 'kind': 'all-night cafe', 'sign': 'circuit_cafe', 'colours': [AMBER], 'window': 'shop_cafe'},
+    {'name': 'Moonbeam Karaoke', 'kind': 'karaoke bar', 'sign': 'moonbeam', 'colours': [PURPLE, MAGENTA], 'window': 'shop_karaoke'},
+    {'name': 'Skyline Sushi', 'kind': 'sushi bar', 'sign': 'skyline_sushi', 'colours': [RED, TEAL], 'window': 'shop_noodle'},
     {'name': 'Park', 'kind': 'parking garage', 'sign': 'park_blade', 'colours': [GREEN]},
     {'name': 'Volta Cells', 'kind': 'billboard on a feature wall', 'sign': 'volta_cells', 'colours': [CYAN]},
 ]
@@ -176,6 +176,25 @@ def main():
         g = [ground(w, x) for x in ss]
         fit = np.polyfit(ss, g, 1) if len(ss) > 1 else (0.0, g[0])   # one slope per wall: the street rises evenly beside it
         bands = [max(y0, float(np.polyval(fit, x))) + STOREFRONT for x in ss]
+        if biz.get('window'):   # the shop's window at street level: its lit interior, one shop wide, flush on the facade
+            rt = np.cross(-w['normal'], np.array([0, 1.0, 0])); rt /= np.linalg.norm(rt)
+            for wid in (22.0, 18.0, 14.0, 10.0):
+                placed = False
+                for frac in (0.5, 0.35, 0.65, 0.2, 0.8):
+                    xs = s0 + (s1 - s0) * frac
+                    gy = max(y0, float(np.polyval(fit, xs)))
+                    c = attach.onto_facade(scn, point(w, xs, gy + 1.5 + 4.0, 0.0), w['normal'], 0.12)
+                    if c is None:
+                        continue
+                    mounts = [c + rt * a_ * wid / 2 + np.array([0, b_ * 4.0, 0]) for a_, b_ in ((-1, -1), (1, -1), (1, 1), (-1, 1), (0, 0))]
+                    if all(scn.distance(m) <= attach.ATTACH_TOLERANCE + 0.12 and not scn.over_road(m) for m in mounts):
+                        signs.append({'why': f"shop window: {biz['name']} ({biz['kind']}), its lit interior", 'art': biz['window'],
+                                      'centre': [round(float(x), 2) for x in c], 'offset': 0.12, 'normal': [round(float(x), 3) for x in w['normal']],
+                                      'size': [wid, 8.0], 'intensity': 0.55, 'mount': [[round(float(v), 2) for v in m] for m in mounts]})
+                        placed = True
+                        break
+                if placed:
+                    break
         sc = (s0 + s1) / 2
         yb = max(y0, float(np.polyval(fit, sc))) + STOREFRONT
         if biz['sign'] in BLADE_ART:   # a blade sign: perpendicular to the wall, its inner edge mounted on it, above the door
