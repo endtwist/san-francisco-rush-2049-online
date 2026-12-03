@@ -225,8 +225,18 @@ PY
   # and the icon; the title art of the loading screen and the link preview are drawn from the pack (web/tools/title_art.py)
   cp "$WEB/shell/index.html" "$WEB/shell/shell.js" "$WEB/shell/audio-worklet.js" "$WEB/shell/site.js" "$WEB/shell/site.css" \
      "$WEB/shell/prompts.svg" "$WEB/shell/favicon.svg" "$WEB/shell/icon-180.png" "$OUT/"
-  rm -f "$OUT/title.png" "$OUT/og.png"
-  if [ -n "$PACK_PRE" ]; then python3 "$WEB/tools/title_art.py" "$RES/pack" "$OUT"; fi
+  rm -f "$OUT/title.png" "$OUT/og.png" "$OUT/title.webp" "$OUT/og.jpg"
+  if [ -n "$PACK_PRE" ]; then
+    # title_art.py needs Pillow: the first python3 with it (or $PY3)
+    local PYA="${PY3:-}" p
+    if [ -z "$PYA" ]; then
+      for p in python3 python3.13 /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3; do
+        if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import PIL' 2>/dev/null; then PYA=$(command -v "$p"); break; fi
+      done
+    fi
+    if [ -n "$PYA" ]; then "$PYA" "$WEB/tools/title_art.py" "$RES/pack" "$OUT"
+    else echo "[web] app: warning: no python3 with Pillow (set PY3): no title art (title.webp, og.jpg)" >&2; fi
+  fi
   write_build_id build-id.json
   build_page
   ls -l "$OUT/rush2049.wasm" | awk '{print "[web] app: rush2049.wasm " $5 " bytes"}'

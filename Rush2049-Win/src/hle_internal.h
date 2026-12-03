@@ -172,7 +172,8 @@ typedef struct {
 } HleTexFolder;
 
 typedef struct {
-    HleTexFolder pack;      /* the texture pack (searched first), root NULL when none */
+    HleTexFolder local;     /* the pack's local/ folder (searched first): art from outside the repository, root NULL when none */
+    HleTexFolder pack;      /* the texture pack (searched next), root NULL when none */
     HleTexFolder resources; /* the resources folder */
     HleTexEntry *entries;
     int nentries, capentries;

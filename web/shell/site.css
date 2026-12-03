@@ -45,7 +45,7 @@ body.cursor-idle, body.cursor-idle #stage > canvas { cursor: none; }
 /* ---- loading screen and start gate */
 #loader { position: fixed; inset: 0; z-index: 20; background: var(--ink); overflow: hidden; transition: opacity 0.9s var(--ease), visibility 0s linear 0.9s; }
 #loader.leaving { opacity: 0; visibility: hidden; }
-.loader-art { position: absolute; inset: 0; background: url(title.png) center top / cover no-repeat; filter: brightness(0.94) saturate(1.05); transform-origin: 50% 20%; animation: drift 40s ease-out both; }
+.loader-art { position: absolute; inset: 0; background: url(title.webp) center top / cover no-repeat; filter: brightness(0.94) saturate(1.05); transform-origin: 50% 20%; animation: drift 40s ease-out both; }
 .loader-art::after {
   content: ""; position: absolute; inset: 0;
   background:

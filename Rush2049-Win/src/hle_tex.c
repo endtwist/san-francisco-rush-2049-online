@@ -3,8 +3,10 @@
  *
  * One GL texture per KEY, persistent across frames, LRU-evicted by the frame
  * it was last used in. A key is resolved in this order:
- *   1. <pack>/textures/<KEY>.png, then <pack>/textures/aliases.json, when a
- *      texture pack is set ($RUSH_PACK, util.c remaster_pack_dir; off by default)
+ *   1. <pack>/local/textures/<KEY>.png (and its aliases.json), then <pack>/textures/<KEY>.png, then
+ *      <pack>/textures/aliases.json, when a texture pack is set ($RUSH_PACK, util.c remaster_pack_dir; off by default).
+ *      local/ holds the pack's art from outside the repository, not committed with the pack (tools/remaster/title_hd.py:
+ *      the title picture at 8x)
  *   2. <resources>/textures/<KEY>.png          (any resolution: hi-res packs)
  *   3. <resources>/textures/aliases.json       {"KEY": "OTHERKEY" | "file.png"}
  *   4. the texels the interpreter decoded from TMEM for this frame
@@ -197,8 +199,16 @@ static int folder_has(const HleTexFolder *f, uint64_t key)
     return f->naliases && bsearch(&key, f->aliases, (size_t)f->naliases, sizeof *f->aliases, cmp_alias);
 }
 
+/* The pack's file for `key`: its local/ folder's, else its own; NULL when neither replaces it. */
+static const char *pack_file(const HleTexCache *c, uint64_t key, char *path, size_t size)
+{
+    const char *file = folder_file(&c->local, key, path, size);
+    return file ? file : folder_file(&c->pack, key, path, size);
+}
+
 const HleGlyphPage *hle_tex_glyph_page(const HleTexCache *c, uint64_t key)
 {
+    if (folder_has(&c->local, key)) return hle_glyph_page_find(c->local.glyph_pages, c->local.nglyph_pages, key);
     if (folder_has(&c->pack, key)) return hle_glyph_page_find(c->pack.glyph_pages, c->pack.nglyph_pages, key);
     if (folder_has(&c->resources, key)) return hle_glyph_page_find(c->resources.glyph_pages, c->resources.nglyph_pages, key);
     return NULL;
@@ -213,6 +223,15 @@ void hle_tex_init(HleTexCache *c, const char *resources, const char *texture_pac
     folder_index(&c->pack, texture_pack);
     if (c->pack.root)
         fprintf(stderr, "[texture pack] %s: %d textures, %d aliases\n", c->pack.root, c->pack.navailable, c->pack.naliases);
+    if (texture_pack && *texture_pack) {
+        char local[1200];
+        snprintf(local, sizeof local, "%s/local", texture_pack);
+        folder_index(&c->local, local);
+        if (c->local.navailable || c->local.naliases)
+            fprintf(stderr, "[texture pack] %s: %d textures, %d aliases\n", c->local.root, c->local.navailable, c->local.naliases);
+        else
+            folder_free(&c->local);
+    }
 }
 
 void hle_tex_free(HleTexCache *c)
@@ -221,6 +240,7 @@ void hle_tex_free(HleTexCache *c)
     free(c->entries);
     free(c->table);
     free(c->files);
+    folder_free(&c->local);
     folder_free(&c->pack);
     folder_free(&c->resources);
     memset(c, 0, sizeof *c);
@@ -384,7 +404,7 @@ unsigned char *hle_tex_image(HleTexCache *c, int i, const HleFrame *f, int *w, i
     if (i < 0 || i >= f->ntex || f->tex[i].w <= 0 || f->tex[i].h <= 0) return NULL;
     const HleTexInfo *info = &f->tex[i];
     char path[1300];
-    const char *file = folder_file(&c->pack, info->key, path, sizeof path);
+    const char *file = pack_file(c, info->key, path, sizeof path);
     if (!file) file = folder_file(&c->resources, info->key, path, sizeof path);
     if (file) {
         unsigned char *img = png_load(file, w, h);
@@ -413,7 +433,7 @@ unsigned char *hle_tex_image(HleTexCache *c, int i, const HleFrame *f, int *w, i
 static void resolve(HleTexCache *c, const HleTexInfo *info, int i, const HleFrame *f, HleTexEntry *e)
 {
     char path[1300];
-    const char *file = folder_file(&c->pack, info->key, path, sizeof path);
+    const char *file = pack_file(c, info->key, path, sizeof path);
     if (!file) file = folder_file(&c->resources, info->key, path, sizeof path);
     if (file && c->frameFileMs >= HLE_TEX_FILE_BUDGET_MS) {
         e->provisional = 1;

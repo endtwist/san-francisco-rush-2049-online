@@ -94,8 +94,9 @@ node web/test/browser_capture.mjs --query 'RUSH_VENUE=track1&RUSH_AUTOGAS=1&RUSH
 
 `shell/index.html` is the whole page; the game's canvas fills the window. `shell/site.js` and `shell/site.css` are the site around
 the game, with no game logic:
-- **Loading screen:** the title screen's art (`title.png`, drawn from the pack's textures by `tools/title_art.py` at build
-  time, without what the game draws over it) and one progress bar
+- **Loading screen:** the title screen's art (`title.webp`, 1600 x 1100, drawn from the pack's title strips by
+  `tools/title_art.py` at build time, without what the game draws over it: the pack's `local/` strips when it has them, the
+  high-resolution picture of `tools/remaster/title_hd.py`, else its own) and one progress bar
   over the module's code (`rush2049.wasm`, fetched and compiled once by the page for every instance) and the resources bundles
   (the file packager's `setStatus`).
 - **Start gate:** "Press any key to start" once the first instance is ready, before its first frame. The key, click or gamepad
@@ -109,7 +110,7 @@ the game, with no game logic:
   `shell/prompts.svg`, written by `tools/input_prompts.py` from the pack's zip.
 - **Invites:** a toast when an invite link is accepted or does not work, and when online play needs one (`GET /api/invite`).
   The invite query is dropped from the address bar at once.
-- `og.png` (the link preview: the same art, `tools/title_art.py`), `shell/favicon.svg` and `shell/icon-180.png` are served
+- `og.jpg` (the link preview, 1200 x 630: the same art, `tools/title_art.py`), `shell/favicon.svg` and `shell/icon-180.png` are served
   from the site's root
   (`online/scripts/stage_public.sh`).
 

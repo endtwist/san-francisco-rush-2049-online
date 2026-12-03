@@ -7,7 +7,7 @@
 # own -O3 link, no debug info) unless --no-build, then writes:
 #   public/index.html          the page. It has a <base href="/b/<build>/"> so every file it loads comes from that build's folder, and
 #                              its default is this origin's lobby (RUSH_ONLINE_LOBBY: the ONLINE screens) unless the URL sets it.
-#   public/favicon.svg, icon-180.png, og.png   the site's icon and link preview image, at fixed addresses.
+#   public/favicon.svg, icon-180.png, og.jpg   the site's icon and link preview image, at fixed addresses.
 #   public/b/<build>/          rush2049.{js,wasm,data}, rush2049_pack.data + pack.json (the remaster pack, Rush2049-Mac/Resources/pack),
 #                              shell.js, audio-worklet.js, online-page.js, sim-worker.js, build-id.json, rush2049.host_statics.json. <build> is a
 #                              hash of their content, so vercel.json serves
@@ -36,10 +36,10 @@ fi
 # snapshot leaves out)
 FILES=(rush2049.js rush2049.wasm rush2049.data shell.js audio-worklet.js online-page.js sim-worker.js build-id.json rush2049.host_statics.json
        site.js site.css prompts.svg)
-# at the site's root, at fixed addresses: the icon and the link preview image (index.html names them /favicon.svg, /og.png)
+# at the site's root, at fixed addresses: the icon and the link preview image (index.html names them /favicon.svg, /og.jpg)
 ROOT_FILES=(favicon.svg icon-180.png)
 # the title art (web/tools/title_art.py, from the pack): the loading screen's in the build folder, the link preview at the root
-[ -f "$BUILD/title.png" ] && FILES+=(title.png) && ROOT_FILES+=(og.png)
+[ -f "$BUILD/title.webp" ] && FILES+=(title.webp) && ROOT_FILES+=(og.jpg)
 [ -f "$BUILD/rush2049_pack.data" ] && FILES+=(rush2049_pack.data pack.json)
 for f in "${FILES[@]}" "${ROOT_FILES[@]}" index.html; do
   [ -f "$BUILD/$f" ] || { echo "error: $BUILD/$f is missing (build the web app first)"; exit 1; }

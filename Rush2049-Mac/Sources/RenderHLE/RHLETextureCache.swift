@@ -2,9 +2,10 @@
 //
 // One Metal texture per KEY, persistent across frames, LRU-evicted by the
 // frame it was last used in. A key is resolved in this order:
-//   1. <pack>/textures/<KEY>.png, then <pack>/textures/aliases.json, when a
-//      texture pack is set (setTexturePack; off unless the user picks one:
-//      RUSH_PACK / the Pack user default, AppSettings.pack)
+//   1. <pack>/local/textures/<KEY>.png (and its aliases.json), then <pack>/textures/<KEY>.png, then
+//      <pack>/textures/aliases.json, when a texture pack is set (setTexturePack; off unless the user picks one:
+//      RUSH_PACK / the Pack user default, AppSettings.pack). local/ holds the pack's art from outside the
+//      repository, not committed with the pack (tools/remaster/title_hd.py: the title picture at 8x)
 //   2. <resources>/textures/<KEY>.png          (any resolution: hi-res packs)
 //   3. <resources>/textures/aliases.json       {"KEY": "OTHERKEY" | "file.png"}
 //      (many keys -> one asset: animated / per-frame textures, references/display-lists-and-textures.md)
@@ -95,6 +96,7 @@ public final class RHLETextureCache {
     public private(set) var resources: URL?
     public private(set) var texturePack: URL?
     var packFolder: RHLETextureFolder?
+    var localFolder: RHLETextureFolder?   // <pack>/local, searched before the pack (nil: none, or nothing in it)
     var resourceFolder: RHLETextureFolder?
     var entries: [UInt64: Entry] = [:]
     /// High quality: one texture (with its mip chain) per replacement file, shared by the keys that resolve to it.
@@ -138,6 +140,8 @@ public final class RHLETextureCache {
     public func setTexturePack(_ url: URL?) {
         texturePack = url
         packFolder = url.map { RHLETextureFolder(root: $0) }
+        localFolder = url.map { RHLETextureFolder(root: $0.appendingPathComponent("local")) }
+            .flatMap { $0.available.isEmpty && $0.aliases.isEmpty ? nil : $0 }
         entries.removeAll()
         fileTextures.removeAll()
         dropSkyPanels()
@@ -150,7 +154,7 @@ public final class RHLETextureCache {
     private func decodeInBackground() {
         decoded.withLock { $0 = [:] }
         let generation = decodeGeneration.withLock { g -> Int in g += 1; return g }
-        let files = [packFolder, resourceFolder].compactMap { $0 }.flatMap { folder in
+        let files = [localFolder, packFolder, resourceFolder].compactMap { $0 }.flatMap { folder in
             Set(folder.available.map { folder.file(for: $0)! } + folder.aliases.keys.compactMap { folder.file(for: $0) })
                 .sorted { $0.path < $1.path }
         }
@@ -216,14 +220,15 @@ public final class RHLETextureCache {
 
     /// The glyph cells of `key`'s replacement, from the folder its image comes from (nil: none, or no replacement).
     public func glyphPage(_ key: UInt64) -> RHLEGlyphPage? {
+        if let local = localFolder, local.file(for: key) != nil { return local.glyphPages[key] }
         if let pack = packFolder, pack.file(for: key) != nil { return pack.glyphPages[key] }
         if let res = resourceFolder, res.file(for: key) != nil { return res.glyphPages[key] }
         return nil
     }
 
-    /// The pack's file for `key`, else the resources folder's.
+    /// The pack's file for `key` (its local/ folder's first), else the resources folder's.
     func replacementFile(_ key: UInt64) -> URL? {
-        packFolder?.file(for: key) ?? resourceFolder?.file(for: key)
+        localFolder?.file(for: key) ?? packFolder?.file(for: key) ?? resourceFolder?.file(for: key)
     }
 
     /// The Metal texture for texture-table entry `i` of `frame`.

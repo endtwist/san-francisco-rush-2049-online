@@ -202,11 +202,12 @@
     })).catch(() => null);
   }
   // A chosen folder's file -> its path in the pack, or null: from its textures/ or models/ folder on (the pack's folder, or the
-  // folder above it, may be the one chosen), or a file at the top of the chosen folder (fonts.json).
+  // folder above it, may be the one chosen), local/textures/ kept under local/ (the pack's art from outside the repository,
+  // searched before its own textures: tools/remaster/title_hd.py), or a file at the top of the chosen folder (fonts.json).
   function packPath(relative) {
     const parts = relative.split('/').filter(Boolean);
     const at = parts.findIndex((p) => p === 'textures' || p === 'models');
-    if (at >= 0 && at < parts.length - 1) return parts.slice(at).join('/');
+    if (at >= 0 && at < parts.length - 1) return (at > 0 && parts[at - 1] === 'local' ? 'local/' : '') + parts.slice(at).join('/');
     if (parts.length === 2 && /\.(json|txt)$/i.test(parts[1])) return parts[1];
     return null;
   }

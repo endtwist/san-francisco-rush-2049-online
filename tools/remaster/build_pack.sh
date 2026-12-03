@@ -1,11 +1,13 @@
 #!/bin/sh
 # tools/remaster/build_pack.sh — build the remaster pack from YOUR OWN disc images, on your machine.
 #
-#   tools/remaster/build_pack.sh [--arcade CHD] [--dc DIR] [--out DIR] [--work DIR] [--jobs N] [--rematch]
+#   tools/remaster/build_pack.sh [--arcade CHD] [--dc DIR] [--title FILE] [--out DIR] [--work DIR] [--jobs N] [--rematch]
 #
 #   --arcade CHD  an arcade hard-disk image (MAME CHD; the Tournament Edition sf2049te.chd matches best)
 #   --dc DIR      a Dreamcast GD-ROM folder (.gdi + tracks), or a folder of such folders; per level the newest
 #                 disc (IP.BIN date) that has it is used, so the Aug 2000 v1.000 comes before the prototypes
+#   --title FILE  a high-resolution copy of the title screen's picture (optional; default remaster-art/title.jpg in the
+#                 repository when it is there: git-ignored, as is what is made from it)
 #   --out DIR     where the pack goes (default: ~/Library/Application Support/Rush2049/Pack on macOS,
 #                 ${XDG_DATA_HOME:-~/.local/share}/rush2049/pack elsewhere)
 #   --work DIR    decoded sources, match results and review sheets (default: OUT/../PackWork)
@@ -35,12 +37,18 @@
 #   models    tools/remaster/car_models.py (--dc only): the Dreamcast car bodies with paint maps, repainted by the renderer in
 #             any N64 paint: OUT/models/CAR<n>{FRAME1,HOOD,SHEEN}@paint.glb + OUT/models/textures/, OUT/models/car_paint.json
 #
+#   title     tools/remaster/title_hd.py (with a title picture): the title screen's strips cut from it at 8x, framed to the
+#             N64's picture: OUT/local/textures/<KEY>.png. local/ is searched before the pack's own textures and is not
+#             committed with the pack (.gitignore); run the script alone for the repository's pack:
+#             tools/remaster/title_hd.py --art remaster-art/title.jpg --out Rush2049-Mac/Resources/pack
+#
 # Use: RUSH_PACK=OUT (Mac app, Windows app), or the user default `defaults write Rush2049 Pack OUT` (Mac);
 # the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
 #
 # Everything this writes is derived from the discs. In this online repository the built pack (OUT) is committed, by the
-# owner's decision; the work folder (WORK: the decoded disc textures, match results, review sheets) is not, and neither are
-# the disc images. Build OUT outside the repository and copy it in.
+# owner's decision, except OUT/local (the title picture's strips); the work folder (WORK: the decoded disc textures, match
+# results, review sheets) is not, and neither are the disc images or the title picture. Build OUT outside the repository and
+# copy it in.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 # the first python3 with numpy, Pillow, scipy and opencv-python (or $PY3)
@@ -50,20 +58,23 @@ if [ -z "${PY3:-}" ]; then
   done
 fi
 [ -n "${PY3:-}" ] || { echo "error: no python3 with numpy, Pillow, scipy and opencv-python (set PY3)"; exit 2; }
-ARCADE= DC= OUT= WORK= JOBS=0 REMATCH=
+ARCADE= DC= TITLE= OUT= WORK= JOBS=0 REMATCH=
 while [ $# -gt 0 ]; do
   case "$1" in
     --arcade) ARCADE=$2; shift 2;;
     --dc) DC=$2; shift 2;;
+    --title) TITLE=$2; shift 2;;
     --out) OUT=$2; shift 2;;
     --work) WORK=$2; shift 2;;
     --jobs) JOBS=$2; shift 2;;
     --rematch) REMATCH=--force; shift;;
-    -h|--help) sed -n '2,34p' "$0"; exit 0;;
+    -h|--help) sed -n '2,43p' "$0"; exit 0;;
     *) echo "unknown option $1 (--help)"; exit 2;;
   esac
 done
 [ -n "$ARCADE$DC" ] || { echo "error: give --arcade CHD and/or --dc DIR (your own disc images)"; exit 2; }
+if [ -z "$TITLE" ] && [ -f "$HERE/../../remaster-art/title.jpg" ]; then TITLE="$HERE/../../remaster-art/title.jpg"; fi
+[ -z "$TITLE" ] || [ -f "$TITLE" ] || { echo "error: --title $TITLE: no such file"; exit 2; }
 if [ -z "$OUT" ]; then
   if [ "$(uname)" = Darwin ]; then OUT="$HOME/Library/Application Support/Rush2049/Pack"
   else OUT="${XDG_DATA_HOME:-$HOME/.local/share}/rush2049/pack"; fi
@@ -87,6 +98,10 @@ if [ -n "$DC" ]; then
   "$PY3" "$HERE/hud.py" --dc "$DC" --out "$OUT" --review "$WORK/review"
   echo "[pack] models: repaintable Dreamcast car bodies -> $OUT/models"
   "$PY3" "$HERE/car_models.py" --dc "$DC" --out "$OUT"
+fi
+if [ -n "$TITLE" ]; then
+  echo "[pack] title: the title picture at 8x from $TITLE -> $OUT/local/textures"
+  "$PY3" "$HERE/title_hd.py" --art "$TITLE" --out "$OUT"
 fi
 echo "[pack] done: $OUT (coverage: $WORK/survey.md, review sheets: $WORK/review)"
 echo "[pack] use it: RUSH_PACK=\"$OUT\" (or: defaults write Rush2049 Pack \"$OUT\")"

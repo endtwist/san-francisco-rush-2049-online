@@ -109,6 +109,11 @@ RUSH_PACK="$HOME/Library/Application Support/Rush2049/Pack" Rush2049-Mac/.build/
 - The pack goes to `~/Library/Application Support/Rush2049/Pack` (macOS) or `~/.local/share/rush2049/pack`, or to
   `--out`. It is a folder of `textures/<KEY>.png` and `textures/aliases.json`, the same layout as
   `Rush2049-Mac/Resources/textures`; a key in the pack is drawn from the pack instead.
+- A high-resolution copy of the title screen's picture (the whole 320 x 220 picture without PRESS START and the copyright
+  line, at any multiple; your own copy, kept out of git in `remaster-art/title.jpg` or given with `--title FILE`) adds the
+  title screen at 8x: `tools/remaster/title_hd.py` fits its framing to the N64 picture and cuts the title's strips from it
+  into the pack's `local/textures/`, which the renderers search before the pack's own textures and which is not committed.
+  The web build draws the loading screen and the link preview from the same strips (`web/tools/title_art.py`).
 - It is off by default. Turn it on with `RUSH_PACK=<folder>` (Mac and Windows apps) or
   `defaults write Rush2049 Pack <folder>` (Mac). On the web page, **Choose folder…** under the game stores the pack in the
   browser (IndexedDB) and **Remove** takes it out. It only changes the drawing; the game runs the same with or without it.
