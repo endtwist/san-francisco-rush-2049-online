@@ -959,8 +959,8 @@ def build_terrain(col):
     for j in range(ny - 1):
         for i in range(nx - 1):
             near = k.course[j0 + j * B:j0 + (j + 2) * B, i0 + i * B:i0 + (i + 2) * B]
-            if near.mean() > 0.5:
-                continue   # mostly course: the game's own ground is drawn there (and the terrain stays 2 m under it anyway)
+            if near.any():
+                continue   # any course in it: the game's own ground is drawn there
             dz_ = 26.0 if REMASTER[0] else 2.0   # under the original's own hillsides and yards when they are there
             q = [(X(i), f[j, i] - dz_, Z(j)), (X(i + 1), f[j, i + 1] - dz_, Z(j)), (X(i + 1), f[j + 1, i + 1] - dz_, Z(j + 1)), (X(i), f[j + 1, i] - dz_, Z(j + 1))]
             P = [Vector(S.b(v)) for v in q]
