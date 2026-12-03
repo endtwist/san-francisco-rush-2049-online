@@ -36,8 +36,8 @@ const laps = Number(args.laps || 1);
 // --track T: the room's track (the CREATE ROOM screen's TRACK row, race 0-5; default: the screen's own). The room races MAX PLAYERS cars
 // with AI FILL on.
 const track = args.track !== undefined ? Number(args.track) : null;
-// --max-players N: the room's MAX PLAYERS (2-16; default: the screen's 8), from the screen's 8 by side presses (checked in the room's
-// settings): with AI FILL on the race and ONLINE RESULTS have N cars
+// --max-players N: the room's MAX PLAYERS (2-16; default: the screen's 8), by side presses checked on the screen and in the room's
+// settings: with AI FILL on the race and ONLINE RESULTS have N cars
 const maxPlayers = args['max-players'] !== undefined ? Number(args['max-players']) : null;
 // --mode M: the room's mode, race (default), circuit, battle or stunt (the CREATE ROOM screen's MODE row; --track is then that mode's
 // track or arena, and LAPS is only set for race). --minutes N: a battle or stunt room's MINUTES row (default: the screen's 3).
@@ -581,10 +581,11 @@ try {
   }
   if (maxPlayers !== null) {
     await selectRow(host, SC.CREATE, CREATE_ROW.MAX);
-    for (let k = 0; k < Math.abs(maxPlayers - 8); k++) {
-      await press(host, maxPlayers < 8 ? 'ArrowLeft' : 'ArrowRight', 90);
+    for (let k = 0; k < 20 && (await state(host)).createMax !== maxPlayers; k++) {   // short presses, checked (a held side key repeats)
+      await press(host, (await state(host)).createMax > maxPlayers ? 'ArrowLeft' : 'ArrowRight', 90);
       await sleep(500);
     }
+    if ((await state(host)).createMax !== maxPlayers) throw new Error(`the CREATE ROOM screen shows max players ${(await state(host)).createMax}, not ${maxPlayers}`);
   }
   if (mode === 'race') {
     await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
