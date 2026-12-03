@@ -1,5 +1,6 @@
 """tools/dress/plan.py -- propose a stretch's dressing from a RUSH_LOOK_DUMP log: building walls along the camera's path get neon
-tubes (roofline, storefront band, corner verticals) and sign slots. The output is a starting point for the track's dressing JSON
+signs (one business per lit front: a flush shop sign with its neon frame, a blade sign, or a backlit board); neon only as part of a
+sign, never as lines along facades, corners or rooflines. The output is a starting point for the track's dressing JSON
 (Rush2049-Mac/Resources/dress/<track>.json): edit it by hand afterwards (colours, which walls, sign art).
 
   python3 -I tools/dress/plan.py LOG --track TRACK4 --frames 0:800 --out plan.json [--png topdown.png]
@@ -22,7 +23,6 @@ ROAD_WIDTH = 70.0      # the wet asphalt material's zone along the path
 DRIVEN_WIDTH = 40.0    # the cars' part of the street: nothing may hang over it (the sidewalks beside it may have storefronts)
 CAMERA_HEIGHT = 9.0    # the chase camera above the street (feet)
 STOREFRONT = 12.0      # the storefront frame's top above the street
-MAX_TRIM_HEIGHT = 70.0  # a roofline at most this far above the storefront (a tower's top, far up in the dark, is left alone)
 CROSS_WALL_NEAR = 45.0  # a wall facing along the street is dressed only this close to the path (the start's corner)
 MIN_FACADE = 22.0      # a street-facing wall at least this long is a building front
 CLUSTER, GAP_DARK = 170.0, 150.0   # feet of path: a lit cluster, then a dark stretch
@@ -154,7 +154,7 @@ def main():
         facades.append(w)
     facades.sort(key=lambda w: w['at'])
     # a set dresser's choice: lit clusters with dark stretches between (CLUSTER feet lit, then GAP_DARK feet dark), at most a
-    # quarter of the facades, one business each, its own one or two colours; the tallest two lit buildings get a roofline
+    # quarter of the facades, one business each, its own one or two colours (no rooflines on this stretch)
     budget = max(1, len(facades) // 4)
     chosen, per_cluster = [], {}
     for w in sorted(facades, key=lambda w: -(w['s'][1] - w['s'][0])):   # the bigger fronts first within each cluster
@@ -164,7 +164,6 @@ def main():
             chosen.append(w)
             per_cluster[cl] = per_cluster.get(cl, 0) + 1
     chosen.sort(key=lambda w: w['at'])
-    landmarks = sorted(chosen, key=lambda w: -(w['y'][1] - w['y'][0]))[:2]
     neon, signs = [], []
     scn = attach.Scenery(tris, cams, DRIVEN_WIDTH)
     for i, w in enumerate(chosen):
@@ -177,19 +176,6 @@ def main():
         g = [ground(w, x) for x in ss]
         fit = np.polyfit(ss, g, 1) if len(ss) > 1 else (0.0, g[0])   # one slope per wall: the street rises evenly beside it
         bands = [max(y0, float(np.polyval(fit, x))) + STOREFRONT for x in ss]
-        if max(bands) < y1 - 4:   # the storefront frame's top edge, following the street's slope: the height (10-17 ft) it runs
-            best = None              # along the facade for longest
-            for lift in (0.0, -2.0, 2.0, -1.0, 1.0, 3.0, 4.0, 5.0):
-                pts = [point(w, x, yb + lift) for x, yb in zip(ss, bands)]
-                runs = attach.facade_tube(scn, pts, w['normal'], 0.21)
-                cover = sum(np.linalg.norm(np.asarray(r[-1]) - np.asarray(r[0])) for r in runs)
-                if best is None or cover > best[0] + 1e-6:
-                    best = (cover, pts)
-            neon.append({'why': f"storefront: {biz['name']} ({biz['kind']})", 'points': best[1], 'facing': w['normal'],
-                         'colour': biz['colours'][0], 'radius': 0.16, 'offset': 0.21})
-        if any(w is l for l in landmarks) and y1 - y0 > 25 and y1 - max(bands) < MAX_TRIM_HEIGHT:
-            neon.append({'why': f"roofline: {biz['name']} (a landmark of the block)", 'points': [point(w, s0, y1 - 0.6, 0.27), point(w, s1, y1 - 0.6, 0.27)],
-                         'facing': w['normal'], 'colour': biz['colours'][-1], 'radius': 0.22, 'offset': 0.27})
         sc = (s0 + s1) / 2
         yb = max(y0, float(np.polyval(fit, sc))) + STOREFRONT
         if biz['sign'] in BLADE_ART:   # a blade sign: perpendicular to the wall, its inner edge mounted on it, above the door
@@ -205,7 +191,7 @@ def main():
             board = biz['sign'] in BOARD_ART
             rt = np.cross(-w['normal'], np.array([0, 1.0, 0])); rt /= np.linalg.norm(rt)
             found = None
-            for wid in (26.0, 20.0, 16.0, 12.0, 9.0):
+            for wid in (20.0, 16.0, 12.0, 9.0):
                 hgt = wid / (2 if board else 4)
                 for frac in (0.5, 0.35, 0.65, 0.2, 0.8):
                     for up in (1.5, 4.0, 7.0):
@@ -224,12 +210,18 @@ def main():
                               'centre': [round(float(x), 2) for x in c], 'offset': 0.15, 'normal': [round(float(x), 3) for x in w['normal']],
                               'size': [wid, hgt], 'intensity': 0.9 if board else 1.3,
                               'mount': [[round(float(v), 2) for v in m] for m in mounts]})
+                if not board:   # the sign's neon frame: a tube outline just outside the panel, in the business's colour
+                    fw, fh = wid / 2 + 0.6, hgt / 2 + 0.6
+                    corners = [c + rt * a_ * fw + np.array([0, b_ * fh, 0]) for a_, b_ in ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1))]
+                    neon.append({'why': f"sign frame: {biz['name']}", 'sign': True, 'points': [[float(v) for v in q] for q in corners],
+                                 'facing': w['normal'], 'colour': biz['colours'][-1], 'radius': 0.12, 'offset': 0.17})
     # keep only what runs along the scenery: each tube cut to its runs within the tolerance of a surface, nothing over the road
     clipped = []
     for t in neon:
-        facing = t.pop('facing')
-        for run in attach.facade_tube(scn, t['points'], facing, t['offset']):
-            clipped.append(dict(t, points=[[round(float(v), 2) for v in q] for q in run]))
+        facing = np.asarray(t.pop('facing'))
+        laid = [attach.onto_facade(scn, q, facing, t['offset']) for q in t['points']]
+        if all(q is not None for q in laid):   # a frame stays whole on its wall, or is left out
+            clipped.append(dict(t, points=[[round(float(v), 2) for v in q] for q in laid]))
     neon = clipped
     # flush signs: mounted at their four corners and centre (the renderer's quad: right = cross(-normal, up)); one that would overhang
     # its wall is left out

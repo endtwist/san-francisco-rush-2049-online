@@ -102,6 +102,9 @@ def is_straight(r):
     return max(np.linalg.norm(np.cross(d / L, p - a)) for p in r) < 0.05
 
 
+MAX_TUBE_RUN = 24.0   # feet: a tube longer than a storefront's width must belong to a sign (tagged 'sign')
+
+
 def check(scn, neon, signs):
     """every tube's points (and samples between them) and every sign's mounting points within tolerance of the scenery, none over the
     road; returns the list of violations"""
@@ -109,6 +112,11 @@ def check(scn, neon, signs):
     for i, t in enumerate(neon):
         pts = [np.asarray(p, float) for p in t['points']]
         out = t.get('offset', 0.0)
+        if not t.get('sign'):
+            bad.append(f'neon {i} ({t.get("why")}): a tube that is not part of a sign')
+        span = max(np.linalg.norm(a - b) for a in pts for b in pts)
+        if span > MAX_TUBE_RUN:
+            bad.append(f'neon {i} ({t.get("why")}): spans {span:.1f} ft, wider than a storefront ({MAX_TUBE_RUN} ft)')
         for p0, p1 in zip(pts[:-1], pts[1:]):
             n = max(1, int(np.linalg.norm(p1 - p0) / 2.0))
             for k in range(n + 1):
