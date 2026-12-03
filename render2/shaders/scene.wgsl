@@ -4,7 +4,7 @@
 struct Object {
     model: mat4x4f,
     prevModel: mat4x4f,
-    tint: vec4f,            // a car's paint (rgb; w 1 when it replaces the base colour's hue), 0 for the world
+    paint: array<vec4f, 3>, // a car's three paint colours (sRGB-encoded rgb), 0 for the world
     lights: vec4f,          // a car's brake, head, boost lights 0..1
 };
 
@@ -38,6 +38,7 @@ struct Material {
 @group(1) @binding(3) var normalTexture: texture_2d<f32>;
 @group(1) @binding(4) var emissiveTexture: texture_2d<f32>;
 @group(1) @binding(5) var occlusionTexture: texture_2d<f32>;
+@group(1) @binding(6) var paintTexture: texture_2d<f32>;   // a car's paint map: r, g, b the weights of its three paints
 
 struct ShadowPass { viewProj: mat4x4f };   // a moon cascade's or a light face's
 @group(2) @binding(0) var<uniform> shadowPass: ShadowPass;
@@ -67,8 +68,15 @@ struct VertexOut {
 fn vs_scene(v: VertexIn) -> VertexOut {
     let o = objects[v.object];
     var out: VertexOut;
-    let world = o.model * vec4f(v.position, 1.0);
-    let prevWorld = o.prevModel * vec4f(v.position, 1.0);
+    var world = o.model * vec4f(v.position, 1.0);
+    var prevWorld = o.prevModel * vec4f(v.position, 1.0);
+    if ((material.flags.x & 2u) != 0u) {
+        // a decal laid on another surface: a few millimetres toward the eye (more with distance), so it wins its depth test
+        let toEye = frame.eye.xyz - world.xyz;
+        let pull = normalize(toEye) * (0.004 + 0.0004 * length(toEye));
+        world = vec4f(world.xyz + pull, 1.0);
+        prevWorld = vec4f(prevWorld.xyz + pull, 1.0);
+    }
     out.world = world.xyz;
     out.normal = normalize((o.model * vec4f(v.normal, 0.0)).xyz);
     out.tangent = vec4f(normalize((o.model * vec4f(v.tangent.xyz, 0.0)).xyz + vec3f(1e-6)), v.tangent.w);
@@ -94,7 +102,7 @@ fn vs_shadow(v: VertexIn) -> VertexOut {
 }
 
 fn alpha_test(uv: vec2f) {
-    if (material.flags.x == 1u) {
+    if ((material.flags.x & 1u) != 0u) {
         let a = textureSample(baseColorTexture, linearRepeat, uv).a * material.baseColor.a;
         if (a < material.emissive.w) { discard; }
     }
@@ -121,7 +129,8 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     let nt = textureSample(normalTexture, linearRepeat, in.uv0).xyz * 2.0 - 1.0;
     let em = textureSample(emissiveTexture, linearRepeat, in.uv0).rgb;
     let occ = textureSample(occlusionTexture, linearRepeat, in.uv0).r;
-    if (material.flags.x == 1u && base.a < material.emissive.w) { discard; }
+    let paintWeights = textureSample(paintTexture, linearRepeat, in.uv0).rgb;
+    if ((material.flags.x & 1u) != 0u && base.a < material.emissive.w) { discard; }
     var n = normalize(in.normal);
     var t = in.tangent.xyz - n * dot(n, in.tangent.xyz);
     t = select(normalize(t), vec3f(0.0), dot(t, t) < 1e-10);
@@ -132,8 +141,12 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     if (dot(t, t) < 0.5) { mapped = n; }
     m.normal = mapped;
     var albedo = base.rgb;
-    let tint = objects[in.object].tint;
-    if (tint.w > 0.0) { albedo = mix(albedo, tint.rgb * luminance(albedo) * 4.0, tint.w); }
+    if (material.flags.w == 1u) {
+        // the pack's repaint (references/remaster-car-models.md): fixed + w1 C1 + w2 C2 + w3 C3, in the texture's own (sRGB) encoding
+        let o = objects[in.object];
+        let encoded = pow(albedo, vec3f(1.0 / 2.2)) + paintWeights.r * o.paint[0].rgb + paintWeights.g * o.paint[1].rgb + paintWeights.b * o.paint[2].rgb;
+        albedo = pow(clamp(encoded, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
+    }
     m.base = vec4f(albedo, base.a);
     m.metallic = clamp(mr.b * material.params.x, 0.0, 1.0);
     m.roughness = clamp(mr.g * material.params.y, 0.03, 1.0);
@@ -248,6 +261,18 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
         }
         lightCount = range.count;
     }
+    // car paint: a clear coat over the base (a second, sharp GGX lobe from every light of the cluster)
+    if (material.flags.w == 1u && !capture) {
+        let range = clusterRanges[cluster_index(in.clip.xy, viewDepth)];
+        var coat: Surface = s;
+        coat.albedo = vec3f(0.0);
+        coat.f0 = vec3f(0.04);
+        coat.roughness = 0.06;
+        for (var i = 0u; i < range.count; i++) {
+            let index = clusterLights[range.offset + i];
+            direct += shade_light(coat, lights[index]);
+        }
+    }
     // the moon
     if (frame.moonDirection.w > 0.0) {
         let ld = frame.moonDirection.xyz;
@@ -280,7 +305,8 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
     let nv = max(dot(s.normal, s.view), 1e-4);
     let dfg = textureSampleLevel(brdfLut, linearClamp, vec2f(nv, s.roughness), 0.0).rg;
     let specOcclusion = clamp(pow(nv + ao, exp2(-16.0 * s.roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
-    let specWeight = (s.f0 * dfg.x + dfg.y) * specOcclusion * frame.probeInfo.y;
+    var specWeight = (s.f0 * dfg.x + dfg.y) * specOcclusion * frame.probeInfo.y;
+    if (material.flags.w == 1u) { specWeight += vec3f(0.04 + 0.96 * pow(1.0 - nv, 5.0)) * specOcclusion; }   // the clear coat's reflection
 
     var color = direct + diffuseIndirect + m.emission;
     if (capture) {

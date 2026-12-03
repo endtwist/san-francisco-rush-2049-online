@@ -201,6 +201,7 @@ static void read_material(const R2Json *m, R2Material *out)
     out->doubleSided = r2_json_int(r2_json_get(m, "doubleSided"), 0);
     out->lightmapped = r2_json_get(extras, "rhle_lightmap") != NULL;
     out->road = !strncmp(out->name, "road_", 5);
+    out->paintImage = -1;
 }
 
 static void read_light(const R2Json *l, R2Light *out)
@@ -437,6 +438,17 @@ int r2_gltf_build(R2GltfDoc *d, R2Model *out, const char **error)
             uint8_t *copy = malloc(len ? len : 1);
             if (copy) { memcpy(copy, d->buffers[buf] + off, len); o->bytes = copy; o->length = len; }
         }
+    }
+    /* the paint maps (extras.rhle_paint, a path beside the model): images of their own after the model's */
+    for (int i = 0; out->images && i < out->nmaterials; i++) {
+        const char *paint = r2_json_string(r2_json_get(r2_json_get(&mats->kids[i], "extras"), "rhle_paint"));
+        if (!paint) continue;
+        R2Image *g = realloc(out->images, sizeof(R2Image) * (size_t)(out->nimages + 2));
+        if (!g) break;
+        out->images = g;
+        memset(&out->images[out->nimages], 0, sizeof(R2Image));
+        snprintf(out->images[out->nimages].uri, sizeof out->images[out->nimages].uri, "%s", paint);
+        out->materials[i].paintImage = out->nimages++;
     }
     const R2Json *texs = r2_json_get(j, "textures"), *samplers = r2_json_get(j, "samplers");
     out->ntextures = texs ? texs->n : 0;

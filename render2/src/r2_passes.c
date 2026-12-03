@@ -17,7 +17,7 @@ typedef struct {
     float probes[R2_MAX_PROBES][4];
 } FrameUniforms;   /* = common.wgsl Frame */
 
-typedef struct { float model[16], prevModel[16], tint[4], lights[4]; } ObjectUniforms;   /* = scene.wgsl Object */
+typedef struct { float model[16], prevModel[16], paint[3][4], lights[4]; } ObjectUniforms;   /* = scene.wgsl Object */
 
 static const float CLUSTER_NEAR = 0.5f, CLUSTER_FAR = 1000.0f;
 static const float FOG_NEAR = 0.5f, FOG_FAR = 800.0f;
@@ -502,8 +502,7 @@ void r2_pass_params(R2Renderer *r)
         memcpy(o[i].prevModel, r->historyValid ? r->objectPrevModel[i] : r->objectModel[i], sizeof o[i].prevModel);
         if (i > 0) {
             const R2Car *c = &r->carState[i - 1];
-            memcpy(o[i].tint, c->paint, 3 * sizeof(float));
-            o[i].tint[3] = 0;
+            for (int k = 0; k < 3; k++) memcpy(o[i].paint[k], c->paints[k], 3 * sizeof(float));
             o[i].lights[0] = c->brake; o[i].lights[1] = c->headlights; o[i].lights[2] = c->boost;
         }
     }

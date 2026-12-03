@@ -690,3 +690,12 @@ int hle_rebuild_draw(HleRebuild *b, const HleFrameSpace *space, const float vp[1
     b->hasPrev = 1;
     return drawn;
 }
+
+int hle_rebuild_origin(const HleRebuild *b, float out[3])
+{
+    if (!b || !b->active) return 0;
+    memcpy(out, b->origin, sizeof b->origin);
+    return 1;
+}
+
+int hle_rebuild_covers(const HleRebuild *b, float gx, float gz) { return b && b->active && inside(b, gx, gz, NULL) != 0; }

@@ -544,6 +544,12 @@ int hle_rebuild_active(HleRebuild *b, int venue, float aniso);   /* loads the ve
 const uint8_t *hle_rebuild_hide(HleRebuild *b, const HleFrame *f, const uint8_t *verts, const unsigned char *scene, const unsigned char *carCall,
                                 unsigned char *hidden, const HleFrameSpace *space);
 int hle_rebuild_draw(HleRebuild *b, const HleFrameSpace *space, const float vp[16], const float jitter[2]);
+int hle_rebuild_origin(const HleRebuild *b, float out[3]);              /* the stretch's origin (game feet); 0 when none is loaded */
+int hle_rebuild_covers(const HleRebuild *b, float gx, float gz);        /* a point (game feet) is inside the corridor or its vista */
+/* render2, the remastered world's WebGPU renderer (hle_render2.c): RUSH_RENDER=wgpu and render2 ready */
+int hle_render2_enabled(void);
+/* hands render2 this frame's camera and cars when the eye is inside the rebuilt stretch; 1 when render2 drew the frame */
+int hle_render2_frame(HleRebuild *rebuild, const HleFrame *f, const unsigned char *carCall, const HleFrameSpace *space, const float vp[16]);
 /* a column's trees and ends where they were planted, and that view's space (the frame's positions move with the eye) */
 typedef struct { uint64_t key; HleWallTree *trees; int n, cap; int inView; float a[2], b[2]; HleFrameSpace space; } HleWallTreeColumn;
 enum { HLE_WALL_TREE_LIFE = 180 };

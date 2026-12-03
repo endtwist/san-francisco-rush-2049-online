@@ -35,7 +35,7 @@ typedef struct {
 typedef struct {
     int model;             /* index from render2_car_model, -1: not drawn */
     float world[16];       /* model -> world, column major */
-    float paint[3];        /* body colour, linear */
+    float paints[3][3];    /* the body's three paint colours (sRGB-encoded 0..1, as the pack's paint maps add them) */
     float brake;           /* 0..1: brake lights */
     float headlights;      /* 0..1 */
     float boost;           /* 0..1: the boost flame's light */
@@ -54,6 +54,7 @@ void render2_destroy(R2Renderer *r);
 int render2_load_scene(R2Renderer *r, const char *sceneFolder);   /* starts loading; 0 when the folder's manifest was read */
 float render2_load_progress(const R2Renderer *r);                  /* 0..1 */
 int render2_ready(const R2Renderer *r);                            /* the scene is loaded and its probes captured */
+void render2_pump(R2Renderer *r);                                  /* once loaded: bakes the lights' shadows and the probes (a frame does it too) */
 void render2_resize(R2Renderer *r, int width, int height);
 
 /* the cars: a GLB per model (loaded in the background), then each frame's placements */

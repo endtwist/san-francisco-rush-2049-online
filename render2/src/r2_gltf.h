@@ -29,6 +29,7 @@ typedef struct {
     int alphaMode, doubleSided;
     int lightmapped;               /* extras.rhle_lightmap: TEXCOORD_1 samples the scene's GI lightmap */
     int road;                      /* a road surface (name road_*): the wetness mask applies */
+    int paintImage;                /* extras.rhle_paint: a car's paint map (image index; -1 none): r, g, b the weights of the car's three paints */
 } R2Material;
 
 typedef struct {

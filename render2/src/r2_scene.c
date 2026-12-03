@@ -121,15 +121,16 @@ void r2_scene_init(R2Renderer *r)
         texture_entry(15, WGPUTextureSampleType_Depth, WGPUTextureViewDimension_2D),
     };
     r->frameLayout = layout(d, "frame", fe, 16);
-    WGPUBindGroupLayoutEntry me[6] = {
-        buffer_entry(0, WGPUShaderStage_Fragment, WGPUBufferBindingType_Uniform, 0),
+    WGPUBindGroupLayoutEntry me[7] = {
+        buffer_entry(0, WGPUShaderStage_Fragment | WGPUShaderStage_Vertex, WGPUBufferBindingType_Uniform, 0),
         texture_entry(1, WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D),
         texture_entry(2, WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D),
         texture_entry(3, WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D),
         texture_entry(4, WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D),
         texture_entry(5, WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D),
+        texture_entry(6, WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D),
     };
-    r->materialLayout = layout(d, "material", me, 6);
+    r->materialLayout = layout(d, "material", me, 7);
     WGPUBindGroupLayoutEntry se[1] = { buffer_entry(0, WGPUShaderStage_Vertex, WGPUBufferBindingType_Uniform, 1) };
     r->shadowPassLayout = layout(d, "shadow pass", se, 1);
     WGPUBindGroupLayout sceneGroups[2] = { r->frameLayout, r->materialLayout };
@@ -150,9 +151,10 @@ void r2_scene_init(R2Renderer *r)
         int cull = !doubleSided;
         r->shadowPipeline[doubleSided] = scene_pipeline(r, "shadow", r->shadowLayout, "vs_shadow", "fs_shadow", NULL, 0, WGPUCompareFunction_Less, 1, 0, 2);
         for (int decal = 0; decal < 2; decal++) {
-            int k = doubleSided + 2 * decal, bias = decal ? 8 : 0;
-            r->prepassPipeline[k] = scene_pipeline(r, "prepass", r->sceneLayout, "vs_scene", "fs_prepass", prepassTargets, 2, WGPUCompareFunction_GreaterEqual, 1, cull, bias);
-            r->forwardPipeline[k] = scene_pipeline(r, "forward", r->sceneLayout, "vs_scene", "fs_forward", forwardTargets, 2, WGPUCompareFunction_Equal, 0, cull, bias);
+            /* a decal is pulled toward the eye in the vertex shader (Material.flags.x bit 2), the same in both passes */
+            int k = doubleSided + 2 * decal;
+            r->prepassPipeline[k] = scene_pipeline(r, "prepass", r->sceneLayout, "vs_scene", "fs_prepass", prepassTargets, 2, WGPUCompareFunction_GreaterEqual, 1, cull, 0);
+            r->forwardPipeline[k] = scene_pipeline(r, "forward", r->sceneLayout, "vs_scene", "fs_forward", forwardTargets, 2, WGPUCompareFunction_Equal, 0, cull, 0);
         }
         /* a capture mirrors its image (r2_probes.c): its winding is reversed, so it culls nothing */
         r->capturePipeline[doubleSided] = scene_pipeline(r, "capture", r->sceneLayout, "vs_scene", "fs_forward", forwardTargets, 2, WGPUCompareFunction_Greater, 1, 0, 0);
@@ -183,7 +185,7 @@ static int material_uses(const R2Material *m, const R2Model *model, int slot)
     const int isSrgb[5] = { 1, 0, 0, 1, 0 };
     for (int k = 0; k < 5; k++)
         if (refs[k] >= 0 && refs[k] < model->ntextures && model->textures[refs[k]].image == image && isSrgb[k] == srgb) return 1;
-    return 0;
+    return m->paintImage >= 0 && m->paintImage == image && !srgb;
 }
 
 static void image_done(void *user, int ok)
@@ -246,15 +248,16 @@ static void material_group(R2Renderer *r, R2GpuModel *g, int i)
     const R2Material *m = &g->model.materials[i];
     R2GpuMaterial *gm = &g->materials[i];
     if (gm->group) wgpuBindGroupRelease(gm->group);
-    R2Bind b[6] = {
+    R2Bind b[7] = {
         R2_BUF(0, gm->uniforms),
         R2_TEX(1, texture_view(g, m->baseColorTexture, 1, r->white.view)),
         R2_TEX(2, texture_view(g, m->metallicRoughnessTexture, 0, r->white.view)),
         R2_TEX(3, texture_view(g, m->normalTexture, 0, r->flatNormal.view)),
         R2_TEX(4, texture_view(g, m->emissiveTexture, 1, r->white.view)),
         R2_TEX(5, texture_view(g, m->occlusionTexture, 0, r->white.view)),
+        R2_TEX(6, m->paintImage >= 0 && g->images[m->paintImage * 2].view ? g->images[m->paintImage * 2].view : r->black.view),
     };
-    gm->group = r2_bind_group(r->device, r->materialLayout, b, 6);
+    gm->group = r2_bind_group(r->device, r->materialLayout, b, 7);
 }
 
 int r2_model_upload(R2Renderer *r, R2GpuModel *g)
@@ -278,16 +281,17 @@ int r2_model_upload(R2Renderer *r, R2GpuModel *g)
         u.emissive[3] = mt->alphaCutoff;
         u.params[0] = mt->metallic; u.params[1] = mt->roughness; u.params[2] = mt->normalScale; u.params[3] = mt->occlusionStrength;
         /* BLEND is drawn as a cut-out (no sorted transparency yet: the exports' blended materials are opaque in practice) */
-        u.flags[0] = mt->alphaMode == R2_ALPHA_OPAQUE ? 0 : 1;
+        u.flags[0] = mt->alphaMode == R2_ALPHA_OPAQUE ? 0 : 1;   /* bit 0: alpha cut out; bit 1: a decal (set below) */
         u.flags[1] = (uint32_t)mt->lightmapped;
         u.flags[2] = (uint32_t)mt->road;
-        u.flags[3] = !strncmp(mt->name, "paint", 5) || strstr(mt->name, "Paint") != NULL;
+        u.flags[3] = mt->paintImage >= 0;   /* car paint: the clear coat */
         R2GpuMaterial *gm = &g->materials[i];
         gm->uniforms = r2_buffer(r->device, "material", sizeof u, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
         wgpuQueueWriteBuffer(r->queue, gm->uniforms, 0, &u, sizeof u);
         gm->alphaMode = mt->alphaMode;
         gm->doubleSided = mt->doubleSided;
         gm->decal = mt->alphaMode == R2_ALPHA_MASK && (!strncmp(mt->name, "cut_", 4) || mt->road) && strcmp(mt->name, "cut_leaves") != 0;
+        if (gm->decal) { u.flags[0] |= 2u; wgpuQueueWriteBuffer(r->queue, gm->uniforms, 0, &u, sizeof u); }
         material_group(r, g, i);
     }
     /* each image once per colour space it is used in (base colour and emissive: sRGB) */
@@ -302,6 +306,7 @@ int r2_model_upload(R2Renderer *r, R2GpuModel *g)
             if (image < 0 || image >= m->nimages) continue;
             wanted[image * 2 + srgb[k]] = 1;
         }
+        if (mt->paintImage >= 0 && mt->paintImage < m->nimages) wanted[mt->paintImage * 2] = 1;
     }
     for (int i = 0; wanted && i < m->nmaterials; i++)
         for (int s = 0; s < m->nimages * 2; s++)

@@ -57,7 +57,7 @@ R2Renderer *render2_create(WGPUInstance instance, WGPUDevice device, const R2Out
     r->clusterRanges = r2_buffer(device, "cluster ranges", 8 * (uint64_t)clusters, storage);
     r->clusterLights = r2_buffer(device, "cluster lights", 4 * (uint64_t)clusters * 48, storage);
     r->clusterCounter = r2_buffer(device, "cluster counter", 16, storage);
-    r->objectBuffer = r2_buffer(device, "objects", 160 * R2_MAX_OBJECTS, storage);
+    r->objectBuffer = r2_buffer(device, "objects", 192 * R2_MAX_OBJECTS, storage);
     r->shadowPassUniforms = r2_buffer(device, "shadow passes", 256 * (uint64_t)R2_SHADOW_SLOTS, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     r->lightFaces = r2_buffer(device, "light faces", 80 * 6 * (uint64_t)R2_MAX_LIGHTS, storage);
     r->lightAtlas = r2_texture(device, "light shadows", 1, 1, 1, 1, WGPUTextureFormat_Depth32Float, WGPUTextureUsage_TextureBinding,
@@ -92,6 +92,16 @@ float render2_load_progress(const R2Renderer *r)
 }
 
 int render2_ready(const R2Renderer *r) { return r->world.ready && r->pendingLoads == 0 && r->probesCaptured; }
+
+void render2_pump(R2Renderer *r)
+{
+    if (r->world.ready && r->pendingLoads == 0 && !r->probesCaptured && r->sky.width > 1) {
+        if (!r->graph.allocated) { r2_graph_allocate(r, &r->graph, r->out.width, r->out.height); r2_passes_bind(r); }
+        r2_shadow_cascades(r);
+        if (!r->lightShadowsBaked) r2_light_shadows_bake(r);
+        r2_probes_capture(r);
+    }
+}
 
 void render2_resize(R2Renderer *r, int width, int height) { r->out.width = width; r->out.height = height; }
 
@@ -146,11 +156,7 @@ void render2_frame(R2Renderer *r, const R2Camera *camera, WGPUTextureView target
 {
     r->time += dt;
     r->targetView = target;
-    if (r->world.ready && r->pendingLoads == 0 && !r->probesCaptured && r->sky.width > 1) {
-        r2_shadow_cascades(r);
-        if (!r->lightShadowsBaked) r2_light_shadows_bake(r);
-        r2_probes_capture(r);
-    }
+    render2_pump(r);
     int resized = r2_graph_allocate(r, &r->graph, r->out.width, r->out.height);
     if (resized || r->frameGroupsDirty) { r2_passes_bind(r); r->frameGroupsDirty = 0; r->historyValid = 0; }
     camera_matrices(r, camera);

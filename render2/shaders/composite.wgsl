@@ -14,6 +14,31 @@
 struct FogParams { near: f32, far: f32, slices: f32, pad: f32 };
 @group(0) @binding(9) var<uniform> fogParams: FogParams;
 
+// the reflections' noise (GGX-scattered rays) spread over a disc that grows with the roughness, weighted by depth likeness: a rough
+// surface's reflection is blurry anyway, a mirror's keeps its pixel
+fn resolve_reflection(pixel: vec2i, d: f32, roughness: f32) -> vec4f {
+    let centre = textureLoad(reflection, pixel, 0);
+    let radius = clamp(roughness * 24.0, 0.0, 10.0);
+    if (radius < 0.75) { return centre; }
+    let size = vec2i(textureDimensions(reflection));
+    let rotation = ign(vec2f(pixel), frame.settings2.y) * 6.2831853;
+    var sum = centre;
+    var weight = 1.0;
+    let depth = frame.eye.w / d;
+    for (var i = 0u; i < 12u; i++) {
+        let fi = f32(i) + 0.5;
+        let a = fi * 2.39996323 + rotation;
+        let r = sqrt(fi / 12.0) * radius;
+        let q = clamp(pixel + vec2i(vec2f(cos(a), sin(a)) * r), vec2i(0), size - 1);
+        let qd = textureLoad(depthTexture, q, 0);
+        if (qd <= 0.0) { continue; }
+        let w = exp(-abs(frame.eye.w / qd - depth) / (0.05 * depth + 0.05));
+        sum += textureLoad(reflection, q, 0) * w;
+        weight += w;
+    }
+    return sum / weight;
+}
+
 @compute @workgroup_size(8, 8)
 fn cs_composite(@builtin(global_invocation_id) id: vec3u) {
     let size = textureDimensions(litOut);
@@ -32,7 +57,7 @@ fn cs_composite(@builtin(global_invocation_id) id: vec3u) {
         depth = 1e6;
     } else {
         let spec = textureLoad(specular, pixel, 0).rgb;
-        let refl = textureLoad(reflection, pixel, 0);
+        let refl = resolve_reflection(pixel, d, textureLoad(specular, pixel, 0).a);
         color = textureLoad(hdr, pixel, 0).rgb;
         if (dv == 0u) { color += spec * refl.rgb; }
         if (dv == 6u) { color = refl.rgb * spec + vec3f(0.0, refl.a * 0.02, 0.0); }

@@ -50,7 +50,7 @@ EMSCRIPTEN_KEEPALIVE int r2web_init(const char *canvasSelector, int width, int h
 
 EMSCRIPTEN_KEEPALIVE void r2web_load(const char *folder) { render2_load_scene(g_renderer, folder); }
 EMSCRIPTEN_KEEPALIVE float r2web_progress(void) { return render2_load_progress(g_renderer); }
-EMSCRIPTEN_KEEPALIVE int r2web_ready(void) { return render2_ready(g_renderer); }
+EMSCRIPTEN_KEEPALIVE int r2web_ready(void) { render2_pump(g_renderer); return render2_ready(g_renderer); }
 EMSCRIPTEN_KEEPALIVE int r2web_set(const char *name, float value) { return render2_set(g_renderer, name, value); }
 EMSCRIPTEN_KEEPALIVE float r2web_get(const char *name) { return render2_get(g_renderer, name); }
 EMSCRIPTEN_KEEPALIVE void r2web_debug(int view) { render2_debug_view(g_renderer, view); }
@@ -63,17 +63,17 @@ EMSCRIPTEN_KEEPALIVE void r2web_resize(int w, int h)
     render2_resize(g_renderer, w, h);
 }
 
-/* cars: count records of 24 floats (model index, world[16], paint rgb, brake, headlights, boost, unused) */
+/* cars: count records of 30 floats (model index, world[16], three paint rgb, brake, headlights, boost, unused x 2) */
 EMSCRIPTEN_KEEPALIVE void r2web_cars(const float *records, int count)
 {
     R2Car cars[R2_MAX_CARS];
     if (count > R2_MAX_CARS) count = R2_MAX_CARS;
     for (int i = 0; i < count; i++) {
-        const float *q = records + i * 24;
+        const float *q = records + i * 30;
         cars[i].model = (int)q[0];
         memcpy(cars[i].world, q + 1, sizeof cars[i].world);
-        memcpy(cars[i].paint, q + 17, sizeof cars[i].paint);
-        cars[i].brake = q[20]; cars[i].headlights = q[21]; cars[i].boost = q[22];
+        memcpy(cars[i].paints, q + 17, sizeof cars[i].paints);
+        cars[i].brake = q[26]; cars[i].headlights = q[27]; cars[i].boost = q[28];
     }
     render2_set_cars(g_renderer, cars, count);
 }

@@ -1141,6 +1141,22 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
         const uint8_t *hv = hle_rebuild_hide(L->rebuild, f, cur, L->scene, L->carCall, L->hidden, &rbSpace);
         if (hv) sceneVerts = hv;
     }
+    /* render2 (RUSH_RENDER=wgpu, inside the rebuilt stretch): it draws the world and the cars on its own canvas; this one keeps only the
+     * HUD, over a transparent clear (hle_render2.c) */
+    if (rebuild && hle_render2_enabled() && hle_render2_frame(L->rebuild, f, L->carCall, &rbSpace, n64VP)) {
+        glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)outFbo);
+        glViewport(vp0[0], vp0[1], vp0[2], vp0[3]);
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0, 0, 0, 0);
+        glDepthMask(GL_TRUE);
+        glClearDepthf(1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        r->pass.filter = L->scene; r->pass.filterKeep = 0;
+        hle_renderer_encode(r, f, W, H, verts);
+        memset(&r->pass, 0, sizeof r->pass);
+        L->historyValid = 0;
+        return 1;
+    }
     if (prev) {
         call_motion(L, f, cur, prev, xScale);
     }

@@ -683,7 +683,16 @@
     // the match instance takes no page settings: its environment (in its memory before main) is the same on every peer
     const env = Object.assign({}, opts.inheritSettings === false ? {} : settings, opts.env || {});
     const label = opts.label || 'game';
-    return new Promise((resolve, reject) => {
+    // RUSH_RENDER=wgpu: render2, the remastered world's WebGPU renderer, on a canvas under this one (render2/web/r2_game.js); its
+    // setup makes this canvas's WebGL context transparent before the app creates it, then loads in the background
+    const render2 = env.RUSH_RENDER === 'wgpu' && canvas === firstCanvas ? new Promise((done) => {
+      const s = document.createElement('script');
+      s.src = 'render2/r2_game.js';
+      s.onload = () => { globalThis.rushRender2Setup(canvas).catch((e) => console.log('[render2] not used: ' + e.message)); done(); };
+      s.onerror = () => { console.log('[render2] not staged (render2/web/stage.sh): the game renders as before'); done(); };
+      document.head.appendChild(s);
+    }) : Promise.resolve();
+    return render2.then(() => new Promise((resolve, reject) => {
       let module = null, mainDone = false;
       const settle = () => {
         if (!module || !mainDone) return;
@@ -733,7 +742,7 @@
         webShot: (path, frame, field) => saveShot(module, label, path, frame, field),
         webReady: () => { mainDone = true; settle(); },
       }).then((m) => { module = m; settle(); }, reject);
-    }).then((module) => startGate(canvas).then(() => module));
+    })).then((module) => startGate(canvas).then(() => module));
   }
 
   // the Controller Pak's folder: saved after the game writes it
