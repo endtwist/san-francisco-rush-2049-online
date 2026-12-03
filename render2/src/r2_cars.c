@@ -289,22 +289,47 @@ static void cars_to_ground(R2Renderer *r)
     if (!r->groundBuilt && r->world.ready) ground_build(r);
     r->groundValid = 0;
     float eye[3] = { r->invView[12], r->invView[13], r->invView[14] }, nearest = 30.0f * 30.0f;
+    /* each part (wheel, a body of the game's own geometry, a sheen) and each hood belongs to the nearest body within 3 m: a neighbour on
+     * the grid (side by side, under 3 m apart) no longer lends its wheels or takes this car's lift */
+    int owner[R2_MAX_PARTS], hoodOwner[R2_MAX_CARS];
+    for (int k = 0; k < r->nparts; k++) {
+        const float *pw = r->objectModel[R2_OBJECT_PARTS + k];
+        float best = 9.0f;
+        owner[k] = -1;
+        for (int i = 0; i < r->ncars; i++) {
+            if (!body_of(r, &r->carState[i])) continue;
+            const float *w = r->objectModel[1 + i];
+            float dx = pw[12] - w[12], dz = pw[14] - w[14], d = dx * dx + dz * dz;
+            if (d < best) { best = d; owner[k] = i; }
+        }
+    }
+    for (int k = 0; k < r->ncars; k++) {
+        hoodOwner[k] = -1;
+        const R2Car *h = &r->carState[k];
+        if (body_of(r, h) || h->model < 0 || h->model >= r->ncarModels) continue;
+        float best = 4.0f;
+        for (int i = 0; i < r->ncars; i++) {
+            if (i == k || !body_of(r, &r->carState[i])) continue;
+            const float *w = r->objectModel[1 + i], *hw = r->objectModel[1 + k];
+            float dx = hw[12] - w[12], dz = hw[14] - w[14], d = dx * dx + dz * dz;
+            if (d < best) { best = d; hoodOwner[k] = i; }
+        }
+    }
     for (int i = 0; i < r->ncars; i++) {
         R2Car *c = &r->carState[i];
         const R2Model *bm = body_of(r, c);
         if (!bm) continue;
         float *w = r->objectModel[1 + i];
         float centre[3] = { w[12], w[13], w[14] };
-        /* the gap to the rebuilt ground under each contact: each wheel's lowest point over the ground under that wheel, else the body's
-         * four bottom corners over the ground under each (on a slope the body's single lowest point against the ground under its
-         * middle read a pitched car as sunk) */
+        /* the gap to the rebuilt ground under each contact: each of its own wheels' lowest point over the ground under that wheel (the
+         * ground looked for at most 0.6 m above the wheel: an awning or a bridge deck overhead is not its road), else the body's four
+         * bottom corners over the ground under each */
         float gap = 1e30f;
         int contacts = 0;
         for (int k = 0; k < r->nparts; k++) {
-            const float *pw = r->objectModel[R2_OBJECT_PARTS + k];
-            float dx = pw[12] - centre[0], dz = pw[14] - centre[2];
-            if (dx * dx + dz * dz > 9.0f || r->partState[k].mesh < 0 || r->partState[k].mesh >= r->nmeshes) continue;
+            if (owner[k] != i || r->partState[k].mesh < 0 || r->partState[k].mesh >= r->nmeshes) continue;
             if (r->meshes[r->partState[k].mesh].model.materials[0].shading != R2_SHADING_WHEEL) continue;
+            const float *pw = r->objectModel[R2_OBJECT_PARTS + k];
             const R2Model *pm = &r->meshes[r->partState[k].mesh].model;
             float low = 1e30f;
             for (int q8 = 0; q8 < 8; q8++) {
@@ -313,20 +338,20 @@ static void cars_to_ground(R2Renderer *r)
                 low = fminf(low, q[1]);
             }
             float g;
-            if (ground_height(r, pw[12], pw[14], pw[13] + 2.0f, &g)) { gap = fminf(gap, low - g); contacts++; }
+            if (ground_height(r, pw[12], pw[14], low + 0.6f, &g)) { gap = fminf(gap, low - g); contacts++; }
         }
         if (!contacts)
             for (int k = 0; k < 4; k++) {
                 float p[3] = { k & 1 ? bm->hi[0] : bm->lo[0], bm->lo[1], k & 2 ? bm->hi[2] : bm->lo[2] }, q[3], g;
                 m4_point(w, p, q);
-                if (ground_height(r, q[0], q[2], q[1] + 2.0f, &g)) { gap = fminf(gap, q[1] - g); contacts++; }
+                if (ground_height(r, q[0], q[2], q[1] + 0.6f, &g)) { gap = fminf(gap, q[1] - g); contacts++; }
             }
         float want = 0;
         r->carContact[i][0] = 0; r->carContact[i][1] = contacts ? gap : NAN; r->carContact[i][2] = (float)contacts;
         if (contacts) {
             float dx = centre[0] - eye[0], dy = centre[1] - eye[1], dz = centre[2] - eye[2], d2 = dx * dx + dy * dy + dz * dz;
             if (d2 < nearest) { nearest = d2; r->groundValid = 1; memcpy(r->groundAt, centre, sizeof centre); r->groundGap = gap; }
-            if (gap < 0) want = -gap;                 /* sunk: out of the ground */
+            if (gap < 0) want = -gap;                 /* sunk: out of the ground (at most 0.6 m: the search's reach) */
             else if (gap < 0.5f) want = -gap;         /* hovering a little: down onto it */
         }
         /* smoothed (no pop over a seam), never left sunk */
@@ -336,18 +361,10 @@ static void cars_to_ground(R2Renderer *r)
         r->carContact[i][0] = lift;
         if (lift == 0) continue;
         w[13] += lift; c->world[13] += lift;
-        for (int k = 0; k < r->nparts; k++) {   /* its wheels, hood, parts: within 3 m */
-            float *pw = r->objectModel[R2_OBJECT_PARTS + k];
-            float dx = pw[12] - centre[0], dz = pw[14] - centre[2];
-            if (dx * dx + dz * dz <= 9.0f) pw[13] += lift;
-        }
-        for (int k = 0; k < r->ncars; k++) {   /* the hood of the same car */
-            if (k == i) continue;
-            float *hw = r->objectModel[1 + k];
-            float dx = hw[12] - centre[0], dz = hw[14] - centre[2];
-            if (dx * dx + dz * dz <= 4.0f && r->carState[k].model >= 0 && r->carState[k].model < r->ncarModels &&
-                !strstr(r->cars[r->carState[k].model].path, "FRAME1")) { hw[13] += lift; r->carState[k].world[13] += lift; }
-        }
+        for (int k = 0; k < r->nparts; k++)   /* its wheels, its parts */
+            if (owner[k] == i) r->objectModel[R2_OBJECT_PARTS + k][13] += lift;
+        for (int k = 0; k < r->ncars; k++)    /* its hood */
+            if (hoodOwner[k] == i) { r->objectModel[1 + k][13] += lift; r->carState[k].world[13] += lift; }
     }
 }
 
@@ -530,8 +547,9 @@ void r2_cars_frame(R2Renderer *r)
                 float white[3] = { 28.0f * c->headlights, 26.0f * c->headlights, 23.0f * c->headlights };
                 car_light(r, world, p, ahead, white, 1, 30, 12);
             }
-        /* a body with no tail-light materials: two light cards at its rear */
-        if (!tailLights && cards + 2 <= R2_MAX_CARS * R2_CAR_CARDS)
+        /* light cards at the rear: only on a body that has neither tail-light materials nor its own texels' lamps (the pack's bodies all
+         * carry their lamps in their texels: the cards were extra pink slabs over them; render2_set("tail_cards", 1) brings them back) */
+        if (!tailLights && r->tailCards > 0 && cards + 2 <= R2_MAX_CARS * R2_CAR_CARDS)
             for (int side = -1; side <= 1; side += 2) {
                 float centre[3] = { cx + side * half * 0.62f, lo[1] + height * 0.55f, lo[2] + 0.75f }, size[3] = { half * 0.22f, height * 0.07f, 1.5f };
                 float red[3] = { 1.0f, 0.04f, 0.02f };
