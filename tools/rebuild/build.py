@@ -3076,6 +3076,87 @@ def voidcheck():
         raise SystemExit('void below the horizon from the high cameras: %.3f %% (void_report.json)' % (worst * 100))
 
 
+def n64ref():
+    """the original, as reference: every N64 triangle the dump saw (tools/rebuild/extract.py's layout.npz, --n64; never in git) with
+    its own texels, unlit (the N64's textures carry its light), shot from the review cameras: OUT/n64_<camera>.png beside the rebuild's
+    lit_<camera>.png. For looking and modelling only: nothing of it goes into the rebuild's files"""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    d = np.load(opt('--n64', '/tmp/online-rebuild/work/layout.npz'), allow_pickle=True)
+    tris, meta, uvs = d['tris'], d['meta'], d['uvs']
+    tex = {int(k): (int(w), int(h), hx) for k, w, h, hx in zip(d['texkeys'], d['texw'], d['texh'], d['texhex'])}
+    mats, idx = {}, {}
+    for key in sorted(set(int(k) for k in meta[:, 0])):
+        m = bpy.data.materials.new('n64_%x' % key)
+        m.use_nodes = True
+        nt = m.node_tree
+        for n in list(nt.nodes):
+            if n.type != 'OUTPUT_MATERIAL':
+                nt.nodes.remove(n)
+        out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL')
+        em = nt.nodes.new('ShaderNodeEmission')
+        tr = nt.nodes.new('ShaderNodeBsdfTransparent')
+        mix = nt.nodes.new('ShaderNodeMixShader')
+        if key in tex:
+            w, h, hx = tex[key]
+            a = np.frombuffer(bytes.fromhex(hx), np.uint8).reshape(h, w, 4).astype(np.float32) / 255
+            im = bpy.data.images.new('n64tex_%x' % key, w, h, alpha=True)
+            im.pixels.foreach_set(a[::-1].ravel())
+            t = nt.nodes.new('ShaderNodeTexImage')
+            t.image = im
+            t.interpolation = 'Closest'
+            nt.links.new(t.outputs['Color'], em.inputs['Color'])
+            gt = nt.nodes.new('ShaderNodeMath')
+            gt.operation = 'GREATER_THAN'
+            gt.inputs[1].default_value = 0.5
+            nt.links.new(t.outputs['Alpha'], gt.inputs[0])
+            nt.links.new(gt.outputs[0], mix.inputs['Fac'])
+            mats[key] = (m, w, h)
+        else:
+            em.inputs['Color'].default_value = (0.3, 0.3, 0.3, 1)
+            mix.inputs['Fac'].default_value = 1.0
+            mats[key] = (m, 1, 1)
+        nt.links.new(tr.outputs[0], mix.inputs[1])
+        nt.links.new(em.outputs[0], mix.inputs[2])
+        nt.links.new(mix.outputs[0], out.inputs['Surface'])
+    vs, fs, fm, fuv = [], [], [], []
+    keys = list(mats)
+    kidx = {k: i for i, k in enumerate(keys)}
+    for t, mt, uv in zip(tris, meta, uvs):
+        k = int(mt[0])
+        b = len(vs)
+        vs += [S.b(tuple(v)) for v in t]
+        fs.append((b, b + 1, b + 2))
+        fm.append(kidx[k])
+        _, w, h = mats[k]
+        fuv.append([(q[0] / w, 1 - q[1] / h) for q in uv])
+    me = bpy.data.meshes.new('n64')
+    me.from_pydata(vs, [], fs)
+    for k in keys:
+        me.materials.append(mats[k][0])
+    for poly, mi in zip(me.polygons, fm):
+        poly.material_index = mi
+    ul = me.uv_layers.new(name='UVMap')
+    for poly, uv in zip(me.polygons, fuv):
+        for li, q in zip(poly.loop_indices, uv):
+            ul.data[li].uv = q
+    ob = bpy.data.objects.new('n64', me)
+    bpy.context.scene.collection.objects.link(ob)
+    sc = bpy.context.scene
+    sc.world = bpy.data.worlds.new('n64sky')
+    sc.world.color = (0.02, 0.02, 0.05)
+    sc.render.engine = 'CYCLES'
+    sc.cycles.device = 'CPU'
+    sc.render.threads_mode = 'FIXED'
+    sc.render.threads = THREADS
+    sc.cycles.samples = 8
+    sc.cycles.max_bounces = 0
+    sc.view_settings.view_transform = 'Standard'
+    w, h = map(int, opt('--res', '960x540').split('x'))
+    sc.render.resolution_x, sc.render.resolution_y = w, h
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'n64_ref.blend'))
+    shoot_all('n64')
+
+
 def shoot_all(prefix):
     sc = bpy.context.scene
     only = opt('--only', '')
@@ -3131,6 +3212,8 @@ if STAGE == 'scene':
     scene()
 elif STAGE == 'still':
     still()
+elif STAGE == 'n64ref':
+    n64ref()
 elif STAGE == 'voidcheck':
     voidcheck()
 elif STAGE == 'clay':
