@@ -114,6 +114,12 @@ RUSH_PACK="$HOME/Library/Application Support/Rush2049/Pack" Rush2049-Mac/.build/
   title screen at 8x: `tools/remaster/title_hd.py` fits its framing to the N64 picture and cuts the title's strips from it
   into the pack's `local/textures/`, which the renderers search before the pack's own textures and which is not committed.
   The web build draws the loading screen and the link preview from the same strips (`web/tools/title_art.py`).
+- With the `potracer`, `fonttools` and `skia-pathops` Python packages, the pack's menu and HUD fonts are also constructed as
+  vector outlines (`tools/remaster/font_vectors.py`, `type_design.py`: one stem width, concentric round corners, straight
+  diagonals, fitted to the fonts' own glyphs and the game's metrics) into the pack's
+  `local/fonts/<FONT>.otf`, and drawn again as multi-channel signed distance fields into `local/textures/`: the renderers
+  then draw text sharp at any resolution, in the game's layout. Run it alone for the repository's pack:
+  `tools/remaster/font_vectors.py` (writes `Rush2049-Mac/Resources/pack/local/`, not committed).
 - It is off by default. Turn it on with `RUSH_PACK=<folder>` (Mac and Windows apps) or
   `defaults write Rush2049 Pack <folder>` (Mac). On the web page, **Choose folder…** under the game stores the pack in the
   browser (IndexedDB) and **Remove** takes it out. It only changes the drawing; the game runs the same with or without it.

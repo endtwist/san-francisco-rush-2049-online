@@ -28,6 +28,11 @@
 #             OUT/textures/glyph_boxes.json (the cells the renderers draw the glyphs from), OUT/fonts.json, review sheets in
 #             WORK/review/font_<FONT>.png
 #
+#   font vectors  tools/remaster/font_vectors.py (after fonts; needs the potracer, fonttools and skia-pathops packages): those
+#             fonts measured and constructed as vector outlines (type_design.py), OUT/local/fonts/<FONT>.otf, and drawn again as multi-channel signed distance
+#             fields in the same page layout, OUT/local/textures/<KEY>.png + glyph_boxes.json (pages marked "msdf"): the
+#             renderers draw text from them sharp at any resolution. In local/: made from the disc art, not committed
+#
 #   hud       tools/remaster/hud.py (--dc only): the race HUD redrawn as geometry at 8x the N64: the speedometer, timer and
 #             lap digits (7-segment, in the Dreamcast digit fonts' proportions), every roll window of the odometer, the
 #             speedometer and timer frames, the progress bars and their markers, the minimap dots and the minimap of every
@@ -68,7 +73,7 @@ while [ $# -gt 0 ]; do
     --work) WORK=$2; shift 2;;
     --jobs) JOBS=$2; shift 2;;
     --rematch) REMATCH=--force; shift;;
-    -h|--help) sed -n '2,43p' "$0"; exit 0;;
+    -h|--help) sed -n '2,48p' "$0"; exit 0;;
     *) echo "unknown option $1 (--help)"; exit 2;;
   esac
 done
@@ -94,6 +99,12 @@ echo "[pack] textures: match (cached per venue in $WORK/match; --rematch to redo
 if [ -n "$DC" ]; then
   echo "[pack] fonts: Dreamcast fonts in the N64 font pages -> $OUT/textures"
   "$PY3" "$HERE/fonts.py" --dc "$DC" --out "$OUT" --review "$WORK/review"
+  if "$PY3" -c 'import potrace, fontTools, pathops' 2>/dev/null; then
+    echo "[pack] font vectors: the fonts as outlines (OTF) and distance-field pages -> $OUT/local"
+    "$PY3" "$HERE/font_vectors.py" --pack "$OUT" --out "$OUT/local" --review "$WORK/review"
+  else
+    echo "[pack] font vectors: skipped (python3 needs the potracer, fonttools and skia-pathops packages); the fonts stay coverage pages"
+  fi
   echo "[pack] hud: the race HUD as geometry at 8x (digits, odometer, frames, progress bars, minimaps) -> $OUT/textures"
   "$PY3" "$HERE/hud.py" --dc "$DC" --out "$OUT" --review "$WORK/review"
   echo "[pack] models: repaintable Dreamcast car bodies -> $OUT/models"
