@@ -1,0 +1,74 @@
+{
+ "assets": [
+  {
+   "file": "art/circuit_cafe.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "An amber and white neon sign reading \"CIRCUIT CAFE\" with a coffee cup pictogram made of circuit traces and a small red \"24H\" badge. Front view, perfectly flat and centred, filling the frame edge to edge, on a pure black background, no wall, no perspective, no people, no photo frame, no watermark. Retro-futurist 2049 San Francisco mood. Original design, not any real brand or logo. Crisp legible lettering spelled exactly as given.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/hotel_orbit.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "A tall vertical neon blade sign reading \"HOTEL ORBIT\" with letters stacked vertically, cyan tubes with an amber ringed planet pictogram at the top. Front view, perfectly flat and centred, filling the frame edge to edge, on a pure black background, no wall, no perspective, no people, no photo frame, no watermark. Retro-futurist 2049 San Francisco mood. Original design, not any real brand or logo. Crisp legible lettering spelled exactly as given.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/moonbeam.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "A neon sign reading \"MOONBEAM KARAOKE\" in purple and pink tubes with a crescent moon and a microphone pictogram. Front view, perfectly flat and centred, filling the frame edge to edge, on a pure black background, no wall, no perspective, no people, no photo frame, no watermark. Retro-futurist 2049 San Francisco mood. Original design, not any real brand or logo. Crisp legible lettering spelled exactly as given.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/nova_noodle.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "A glowing neon-tube shop sign reading \"NOVA NOODLE\" in hot magenta script with a cyan neon steaming noodle bowl pictogram on the left. Front view, perfectly flat and centred, filling the frame edge to edge, on a pure black background, no wall, no perspective, no people, no photo frame, no watermark. Retro-futurist 2049 San Francisco mood. Original design, not any real brand or logo. Crisp legible lettering spelled exactly as given.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/park_blade.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "A tall vertical neon blade sign with a big \"P\" at the top then the letters \"PARK\" stacked vertically, green and white tubes, an arrow pointing down at the bottom. Front view, perfectly flat and centred, filling the frame edge to edge, on a pure black background, no wall, no perspective, no people, no photo frame, no watermark. Retro-futurist 2049 San Francisco mood. Original design, not any real brand or logo. Crisp legible lettering spelled exactly as given.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/skyline_sushi.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "A red and teal neon sign reading \"SKYLINE SUSHI\" with a fish pictogram made of a single neon tube. Front view, perfectly flat and centred, filling the frame edge to edge, on a pure black background, no wall, no perspective, no people, no photo frame, no watermark. Retro-futurist 2049 San Francisco mood. Original design, not any real brand or logo. Crisp legible lettering spelled exactly as given.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/volta_cells.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "A futuristic backlit advertising billboard for invented battery brand \"VOLTA CELLS\": a glowing electric-blue battery pictogram with lightning, slogan \"CHARGE THE NIGHT\". Front view, perfectly flat and centred, filling the frame edge to edge, on a pure black background, no wall, no perspective, no people, no photo frame, no watermark. Retro-futurist 2049 San Francisco mood. Original design, not any real brand or logo. Crisp legible lettering spelled exactly as given.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/window_band.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "A seamless tileable horizontal strip of lit shopfront windows at night seen straight on: warm and cool interior light, shelves, blinds and plants silhouettes, thin dark mullions, left and right edges continue seamlessly. Front view, perfectly flat and centred, filling the frame edge to edge, on a pure black background, no wall, no perspective, no people, no photo frame, no watermark. Retro-futurist 2049 San Francisco mood. Original design, not any real brand or logo. Crisp legible lettering spelled exactly as given.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "art/zero_g_arcade.png",
+   "source": "generated with fal.ai fal-ai/nano-banana-pro",
+   "prompt": "A holographic backlit billboard advertising \"ZERO-G ARCADE\": glowing magenta and cyan grid, a stylised floating joystick pictogram, the text \"ZERO-G ARCADE\" and smaller \"OPEN ALL NIGHT\". Front view, perfectly flat and centred, filling the frame edge to edge, on a pure black background, no wall, no perspective, no people, no photo frame, no watermark. Retro-futurist 2049 San Francisco mood. Original design, not any real brand or logo. Crisp legible lettering spelled exactly as given.",
+   "licence": "generated for this project (original art)",
+   "use": "sign art"
+  },
+  {
+   "file": "road.png",
+   "source": "https://polyhaven.com/a/asphalt_02",
+   "author": "Rob Tuytel",
+   "licence": "CC0",
+   "use": "wet asphalt material of the dressed stretches (albedo detail, roughness, normal)"
+  }
+ ]
+}

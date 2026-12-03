@@ -47,7 +47,7 @@
 #define GL_TIME_ELAPSED 0x88BF
 #endif
 
-enum { SHADOW_SIZE = 2048, BLOOM_LEVELS = 6, MAX_STAGES = 12 };
+enum { SHADOW_SIZE = 2048, BLOOM_LEVELS = 6, MAX_STAGES = 14 };
 #define HLE_ICON_MAX_W 48.0f   /* the HUD's 3D icons: every vertex nearer than this (hle_reflect.c ICON_MAX_W) */
 static const float SHADOW_HALF_EXTENT = 1600.0f;
 static const float SCENERY_SHADOW_HALF_EXTENT = 2600.0f;   /* with the scenery (Venue.sceneryShadows): 2.5 world units a texel */
@@ -114,7 +114,7 @@ static Venue venue_preset(int venue)
         v.shadowGrade[0] = 0.96f; v.shadowGrade[1] = 1.0f; v.shadowGrade[2] = 1.06f;
         v.highlightGrade[0] = 1.04f; v.highlightGrade[1] = 1.0f; v.highlightGrade[2] = 0.95f;
         v.bloomIntensity = 0.14f; v.bloomThreshold = 0.75f;
-        v.emissiveGain = 2.5f; v.scatter = 1.2f;
+        v.emissiveGain = 2.5f; v.scatter = 2.4f;
         v.reflAmount = 1.0f; v.reflRoughness = 0.03f; v.fresnelMax = 0.85f; v.wetDarken = 0.3f; v.reflStretch = 3; v.reflFloor = 0.3f;
         v.highlightWhite = 0.5f; v.vignette = 0.16f;
         v.sceneryShadows = 0;
@@ -189,6 +189,9 @@ typedef struct {
     float scatterP[4];  /* fog in-scattering, vignette, grain, highlights to white */
     int32_t flags[4];
     float misc[4];
+    float relToTrack[16];   /* the dressing's road material (hle_dress.c): draw list -> game world */
+    float roadP[4];         /* segments, tile (feet), puddles, albedo detail */
+    float roadBox[HLE_DRESS_MAX_ROAD][4], roadDir[HLE_DRESS_MAX_ROAD][4];
 } LookU;
 
 struct HleLook {
@@ -216,6 +219,7 @@ struct HleLook {
     const char *queryNames[2][MAX_STAGES];
     int queryCount[2], queryFrame;
     int hasTimer;
+    HleDress *dress;                    /* the scenery dressing (hle_dress.c); NULL: RUSH_DRESS=0 */
 };
 
 static const char *post_common =
@@ -225,7 +229,10 @@ static const char *post_common =
 "         taaP, mbP, emiP, scatterP;\n"
 "    ivec4 flags;\n"
 "    vec4 misc;\n"
+"    mat4 relToTrack;\n"
+"    vec4 roadP, roadBox[8], roadDir[8];\n"
 "} u;\n"
+"uniform sampler2D t_road;\n"
 "const int F_SHADOWS = 1, F_SSR = 2, F_FOG = 4, F_TAA = 8, F_MOTION = 16, F_BLOOM = 32;\n"
 "out vec4 o_color;\n"
 "vec3 look_linear(vec3 c) { return pow(clamp(c, 0.0, 1.0), vec3(2.2)) + max(c - 1.0, 0.0); }\n"
@@ -251,6 +258,22 @@ static const char *post_common =
 "// the scene's material (hle_shaders.c): a road texture (hle_material.c) is 2.05, an emissive texel 2.1 + 0.35 * its glow\n"
 "bool look_road(float mat) { return abs(mat - 2.05) < 0.02; }\n"
 "float look_glow(float mat) { return mat > 2.09 && mat < 2.5 ? clamp((mat - 2.1) / 0.35, 0.0, 1.0) : 0.0; }\n"
+"// the dressed road's wet asphalt (hle_dress.c): how much of p is in a road segment (zone), and the material there: r albedo detail,\n"
+"// g roughness, b / a normal x / y; puddles where a far coarser sample of the roughness is low\n"
+"vec4 look_road_tex(vec3 p, out float zone, out float puddle) {\n"
+"    zone = 0.0; puddle = 0.0;\n"
+"    if (u.roadP.x < 0.5) return vec4(0.5, 0.5, 0.5, 0.5);\n"
+"    vec3 t = (u.relToTrack * vec4(p, 1.0)).xyz;\n"
+"    for (int i = 0; i < 8; i++) {\n"
+"        if (float(i) >= u.roadP.x) break;\n"
+"        vec2 d = t.xz - u.roadBox[i].xy, ax = u.roadDir[i].xy;\n"
+"        float a = abs(dot(d, ax)), b = abs(dot(d, vec2(-ax.y, ax.x)));\n"
+"        zone = max(zone, (1.0 - smoothstep(u.roadBox[i].z - 40.0, u.roadBox[i].z, a)) * (1.0 - smoothstep(u.roadBox[i].w * 0.8, u.roadBox[i].w, b)));\n"
+"    }\n"
+"    if (zone <= 0.0) return vec4(0.5, 0.5, 0.5, 0.5);\n"
+"    puddle = 1.0 - smoothstep(0.42, 0.58, texture(t_road, t.xz / (u.roadP.y * 5.3) + 0.37).g);\n"
+"    return texture(t_road, t.xz / u.roadP.y);\n"
+"}\n"
 "float look_wet(vec3 n, vec3 sceneGamma, float mat) {\n"
 "    float up = smoothstep(0.82, 0.95, n.y);\n"
 "    if (look_road(mat)) return up * u.ssrP.w;\n"
@@ -274,15 +297,21 @@ static const char *post_main[POST_COUNT] = {
 "    if (mat < 1.5 || mat > 2.5 || d >= 1.0) { o_color = vec4(0.0); return; }\n"
 "    vec3 n = normalize(texelFetch(t_normal, fid, 0).xyz * 2.0 - 1.0);\n"
 "    float wet = look_wet(n, texelFetch(t_scene, fid, 0).rgb, mat);\n"
-"    if (wet < 0.01) { o_color = vec4(0.0); return; }\n"
 "    vec2 uv = (vec2(fid) + 0.5) * u.size.zw;\n"
 "    float pw;\n"
 "    vec3 p = look_world(uv, d, pw);\n"
+"    float zone, puddle;\n"
+"    vec4 rt = look_road_tex(p, zone, puddle);\n"
+"    float up = smoothstep(0.82, 0.95, n.y);\n"
+"    wet = mix(wet, u.ssrP.w * up * (0.6 + 0.4 * puddle), zone);\n"
+"    if (wet < 0.01) { o_color = vec4(0.0); return; }\n"
 "    vec3 v = normalize(p);\n"
 "    uint fr = uint(u.misc.x);\n"
 "    float h1 = look_hash(uvec2(id), 11u + fr * 7u), h2 = look_hash(uvec2(id), 13u + fr * 5u), h3 = look_hash(uvec2(id), 17u + fr * 3u);\n"
 "    vec3 t = normalize(cross(n, abs(n.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), b = cross(n, t);\n"
-"    vec3 nr = normalize(n + u.ssrP.y * ((h1 * 2.0 - 1.0) * t + (h2 * 2.0 - 1.0) * b));\n"
+"    float rough = u.ssrP.y * mix(1.0, (0.4 + 1.6 * rt.g) * (1.0 - puddle), zone);\n"
+"    vec3 nm = n + zone * (1.0 - puddle) * 0.35 * ((rt.b * 2.0 - 1.0) * t + (rt.a * 2.0 - 1.0) * b);\n"
+"    vec3 nr = normalize(nm + rough * ((h1 * 2.0 - 1.0) * t + (h2 * 2.0 - 1.0) * b));\n"
 "    vec3 rd = reflect(v, nr);\n"
 "    if (dot(rd, n) < 0.02) rd = normalize(rd + n * (0.02 - dot(rd, n)));\n"
 "    float stepLen = max(length(p) * 0.03, 16.0);\n"
@@ -364,9 +393,16 @@ static const char *post_main[POST_COUNT] = {
 "        if ((fl & F_SSR) != 0 && !car) {\n"
 "            vec4 r = texture(t_refl, uv);\n"
 "            float wet = look_wet(n, sc.rgb, mat);\n"
+"            float zone, puddle;\n"
+"            vec4 rt = look_road_tex(p, zone, puddle);\n"
+"            float up = smoothstep(0.82, 0.95, n.y);\n"
+"            if (zone > 0.0 && (wet > 0.01 || look_road(mat))) {\n"   /* the dressed road: the asphalt's detail, puddles mirror more */
+"                c *= mix(1.0, (0.45 + 1.4 * rt.r) * (1.0 - 0.35 * puddle), u.roadP.w * zone * up);\n"
+"                wet = mix(wet, u.ssrP.w * up * (0.6 + 0.4 * puddle), zone);\n"
+"            }\n"
 "            if (wet > 0.01) {\n"
 "                vec3 v = normalize(p);\n"
-"                float f = clamp(0.04 + 0.96 * pow(1.0 - clamp(-dot(n, v), 0.0, 1.0), 5.0), u.emiP.w, u.emiP.y);\n"
+"                float f = clamp(0.04 + 0.96 * pow(1.0 - clamp(-dot(n, v), 0.0, 1.0), 5.0), u.emiP.w * (1.0 + zone * (puddle - 0.4)), u.emiP.y);\n"
 "                float amount = f * wet * u.ssrP.x * clamp(r.a / max(wet, 1e-3), 0.0, 1.0);\n"
 "                c *= 1.0 - u.emiP.z * wet;\n"
 "                c = mix(c, r.rgb, amount);\n"
@@ -380,11 +416,11 @@ static const char *post_main[POST_COUNT] = {
 "            float g = abs(dy) > 1e-3 ? (1.0 - exp(-dy)) / dy : 1.0;\n"
 "            float amount = min(1.0 - exp(-u.fogA.x * dist * g), u.fogA.w);\n"
 "            float sunAmt = pow(clamp(dot(v, u.sunDir.xyz), 0.0, 1.0), 6.0);\n"
-"            vec3 lit = texture(t_scatter, uv).rgb * u.scatterP.x;\n"   /* the haze lit by the bright lights around (last frame's bloom) */
+"            vec3 lit = min(texture(t_scatter, uv).rgb * (u.scatterP.x * 0.25), vec3(1.5));\n"   /* the haze lit by the bright lights around (last frame's bloom) */
 "            c = mix(c, mix(u.fogColor.rgb, u.sunColor.rgb, sunAmt * 0.4) + lit, amount);\n"
 "        }\n"
 "    } else if ((fl & F_FOG) != 0 && d >= 1.0) {\n"   /* the sky: the haze in front of it */
-"        c += texture(t_scatter, uv).rgb * u.scatterP.x * u.fogA.w;\n"
+"        c += min(texture(t_scatter, uv).rgb * (u.scatterP.x * 0.25), vec3(1.5)) * u.fogA.w;\n"
 "    }\n"
 "    o_color = vec4(c, 1.0);\n"
 "}\n",
@@ -552,7 +588,7 @@ static GLuint post_program(int pass)
     if (!p) return 0;
     glUseProgram(p);
     static const char *units[] = { "t_scene", "t_depth", "t_normal", "t_motion", "t_refl", "t_shadow", "t_src", "t_hist", "t_bloom",
-                                   "t_lower", "t_level", "t_env", "t_scatter" };
+                                   "t_lower", "t_level", "t_env", "t_scatter", "t_road" };
     for (int k = 0; k < (int)(sizeof units / sizeof units[0]); k++) {
         GLint loc = glGetUniformLocation(p, units[k]);
         if (loc >= 0) glUniform1i(loc, k);
@@ -563,7 +599,7 @@ static GLuint post_program(int pass)
     return p;
 }
 enum { UNIT_SCENE = 0, UNIT_DEPTH, UNIT_NORMAL, UNIT_MOTION, UNIT_REFL, UNIT_SHADOW, UNIT_SRC, UNIT_HIST, UNIT_BLOOM, UNIT_LOWER, UNIT_LEVEL,
-       UNIT_ENV, UNIT_SCATTER };
+       UNIT_ENV, UNIT_SCATTER, UNIT_ROAD };
 
 static int has_ext(const char *name)
 {
@@ -628,6 +664,8 @@ HleLook *hle_look_new(HleRenderer *r)
     if (L->timing) L->hasTimer = 1;
 #endif
     if (L->hasTimer) { glGenQueries(MAX_STAGES, L->queries[0]); glGenQueries(MAX_STAGES, L->queries[1]); }
+    e = getenv("RUSH_DRESS");
+    if (!(e && strcmp(e, "0") == 0)) L->dress = hle_dress_new(r->forest.resources);
     return L;
 }
 
@@ -651,6 +689,7 @@ void hle_look_free(HleLook *L)
     if (L->emptyVao) glDeleteVertexArrays(1, &L->emptyVao);
     if (L->hasTimer) { glDeleteQueries(MAX_STAGES, L->queries[0]); glDeleteQueries(MAX_STAGES, L->queries[1]); }
     free(L->scene); free(L->hidden); free(L->carCall); free(L->callMotion);
+    hle_dress_free(L->dress);
     free(L);
 }
 
@@ -919,6 +958,36 @@ static float blur_speed_scale(HleLook *L, const HleLookInputs *in)
     return L->blurScale;
 }
 
+/* RUSH_LOOK_DUMP=N (dev, for placing scenery dressing, hle_dress.c): every N frames the camera (eye, heading) and the 3D view's
+ * depth-writing world triangles in the draw list's world space (HleFrameSpace: tools/dress/ turns them into the game's world), with
+ * each draw's texture key, to stderr. */
+static void dump_frame(const HleLook *L, const HleRenderer *r, const HleFrame *f, const uint8_t *cur, const HleEnvScene *sc)
+{
+    static int every = -1;
+    if (every < 0) { const char *e = getenv("RUSH_LOOK_DUMP"); every = e ? atoi(e) : 0; }
+    if (every <= 0 || !sc || L->frameNumber % every != 0) return;
+    const float *fw = sc->camera.forward;
+    HleFrameSpace space;
+    if (!hle_frame_space(f, 0, r->forest.nshownEyes ? (const float (*)[3])r->forest.shownEyes : NULL, r->forest.nshownEyes, &space)) return;
+    fprintf(stderr, "[dump] frame %d eye %.2f %.2f %.2f xsign %.0f fwd %.3f %.3f %.3f\n", L->frameNumber, space.eye[0], space.eye[1], space.eye[2],
+            space.xSign, fw[0], fw[1], fw[2]);
+    for (int i = 0; i < f->ndraws; i++) {
+        const HleDraw *d = &f->draws[i];
+        if (!L->scene[i] || d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
+        if (d->call >= 0 && d->call < f->ncalls && L->carCall[d->call]) continue;
+        HleDrawState s;
+        hle_draw_state(r, d, 1, &s);
+        if (!s.zupd) continue;
+        unsigned long long key = d->ntiles > 0 && d->tex[0] >= 0 && d->tex[0] < f->ntex ? (unsigned long long)f->tex[d->tex[0]].key : 0;
+        for (uint32_t v = d->first; v + 2 < d->first + d->n; v += 3) {
+            fprintf(stderr, "[tri] %llx", key);
+            for (int k = 0; k < 3; k++)
+                fprintf(stderr, " %.0f %.0f %.0f", vf(cur, (int)(v + k), 6), vf(cur, (int)(v + k), 7), vf(cur, (int)(v + k), 8));
+            fprintf(stderr, "\n");
+        }
+    }
+}
+
 /* ---- passes ---- */
 static double now_ms(void)
 {
@@ -1024,6 +1093,7 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     }
     float lightVP[16];
     sun_view_projection(sun, centre, extent, lightVP);
+    dump_frame(L, r, f, cur, envScene);
     if (prev) {
         call_motion(L, f, cur, prev, xScale);
     }
@@ -1094,16 +1164,30 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     memset(&r->pass, 0, sizeof r->pass);
     r->pass.hasFirstScene = 1; r->pass.firstSceneScale = placeScale; r->pass.firstSceneOffset = placeOffset;
     r->samples = savedSamples;
-    stage_end(L, "scene");
-
-    /* the uniforms */
-    LookU u;
-    memset(&u, 0, sizeof u);
     float P[16], K[16], KP[16], vp[16];
     float pr[4][4] = { { placeScale, 0, 0, placeOffset }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } };
     float kr[4][4] = { { kick[0], 0, 0, kick[2] }, { 0, kick[1], 0, kick[3] }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } };
     m4_rows(P, pr); m4_rows(K, kr);
     m4_mul(K, P, KP); m4_mul(KP, n64VP, vp);
+    stage_end(L, "scene");
+
+    /* the scenery dressing (one view only): into the scene targets, depth tested against the game's scene */
+    HleDressRoad road;
+    memset(&road, 0, sizeof road);
+    if (L->dress && oneView) {
+        stage_begin(L);
+        glBindFramebuffer(GL_FRAMEBUFFER, L->color.fbo);
+        glDrawBuffers(3, bufs);
+        glViewport(0, 0, W, H);
+        HleFrameSpace space;
+        int known = hle_frame_space(f, 0, r->forest.nshownEyes ? (const float (*)[3])r->forest.shownEyes : NULL, r->forest.nshownEyes, &space);
+        hle_dress_draw(L->dress, known ? &space : NULL, in->venue, vp, jitter, &road);
+        stage_end(L, "dressing");
+    }
+
+    /* the uniforms */
+    LookU u;
+    memset(&u, 0, sizeof u);
     memcpy(u.vp, vp, sizeof vp);
     if (!m4_inverse(vp, u.invVp)) { glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)outFbo); return 0; }
     memcpy(u.lightVp, lightVP, sizeof lightVP);
@@ -1145,6 +1229,11 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     const char *dbg = getenv("RUSH_LOOK_DEBUG");
     u.flags[1] = dbg && strcmp(dbg, "motion") == 0;
     u.misc[0] = (float)L->frameNumber;
+    if (road.count) {
+        memcpy(u.relToTrack, road.relToTrack, sizeof u.relToTrack);
+        u.roadP[0] = (float)road.count; u.roadP[1] = 9.84f; u.roadP[2] = 1; u.roadP[3] = 0.8f;   /* the asphalt's 3 m tile, in feet */
+        memcpy(u.roadBox, road.box, sizeof u.roadBox); memcpy(u.roadDir, road.dir, sizeof u.roadDir);
+    }
     glBindBuffer(GL_UNIFORM_BUFFER, L->ubo);
     glBufferData(GL_UNIFORM_BUFFER, sizeof u, &u, GL_STREAM_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, L->ubo);
@@ -1160,6 +1249,7 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     bind_tex(UNIT_MOTION, GL_TEXTURE_2D, L->motion.tex);
     bind_tex(UNIT_SHADOW, GL_TEXTURE_2D, L->shadow.tex);
     bind_tex(UNIT_ENV, GL_TEXTURE_CUBE_MAP, hle_env_ready(r) ? r->env.cube : r->env.black);
+    bind_tex(UNIT_ROAD, GL_TEXTURE_2D, road.count ? road.tex : 0);
     if (flags & FLAG_REFLECTIONS) {
         stage_begin(L);
         glUseProgram(L->post[POST_SSR]);
@@ -1171,7 +1261,8 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     }
     stage_begin(L);
     bind_tex(UNIT_REFL, GL_TEXTURE_2D, L->refl.tex);
-    bind_tex(UNIT_SCATTER, GL_TEXTURE_2D, L->bloomUp[2].tex);   /* last frame's: this frame's bloom comes after the light */
+    bind_tex(UNIT_SCATTER, GL_TEXTURE_2D, L->bloomUp[2].tex);   /* last frame's: this frame's bloom comes after the light; it sums 4 levels (the shader takes a quarter, and caps it, so the loop
+                                                                  through the next frame's bloom stays well below a gain of 1) */
     glUseProgram(L->post[POST_LIGHT]);
     draw_into(&L->hdrA, W, H);
     stage_end(L, "light");
@@ -1231,7 +1322,7 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     glDepthMask(GL_TRUE);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glDisable(GL_DEPTH_TEST);
-    for (int k = UNIT_SCATTER; k >= 0; k--) bind_tex(k, k == UNIT_ENV ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, 0);
+    for (int k = UNIT_ROAD; k >= 0; k--) bind_tex(k, k == UNIT_ENV ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, 0);
     glBindVertexArray(0);
     glUseProgram(0);
     r->pass.filter = L->scene; r->pass.filterKeep = 0;

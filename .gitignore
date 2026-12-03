@@ -91,3 +91,10 @@ tools/refactor/data/access_trace.tsv
 # per-call recordings of the native differential harness (tools/native/record_calls.py): derived from running the game
 # on the extracted resources, so ROM-derived; they live outside the repo by default ($TMPDIR/native-cases)
 *.dcc
+
+# The look's scenery dressing (Rush2049-Mac/Resources/dress): the track JSON files and manifest.json are committed; the art,
+# materials and purchased assets are made locally by tools/dress/prepare_assets.py (sources and licences in manifest.json)
+/Rush2049-Mac/Resources/dress/art/
+/Rush2049-Mac/Resources/dress/road.png
+/Rush2049-Mac/Resources/dress/purchased/
+/Rush2049-Mac/Resources/dress/models/

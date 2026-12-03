@@ -151,6 +151,20 @@ typedef struct {
 #define HLE_MATERIAL_EMISSIVE 2.0f
 float hle_material_classify(uint64_t key, const uint8_t *rgba, int w, int h);
 
+/* the look's scenery dressing (hle_dress.c): tubes and signs drawn into the scene targets, and the road material's zone */
+enum { HLE_DRESS_MAX_ROAD = 8 };
+typedef struct HleDress HleDress;
+typedef struct {
+    float relToTrack[16];                 /* draw list -> dressing coordinates (column-major) */
+    float box[HLE_DRESS_MAX_ROAD][4];     /* a road segment: centre x, z, half length, half width */
+    float dir[HLE_DRESS_MAX_ROAD][4];     /* its direction x, z */
+    int count;
+    GLuint tex;                           /* the wet asphalt material (dress/road.png) */
+} HleDressRoad;
+HleDress *hle_dress_new(const char *resources);
+void hle_dress_free(HleDress *d);
+
+
 /* High quality: one GL texture (with its mip chain) per replacement file, shared by every key that resolves to it. */
 typedef struct {
     char *path;             /* NULL = free slot */
@@ -515,6 +529,9 @@ typedef struct { float eye[3]; float xSign; } HleFrameSpace;
 int hle_frame_space(const HleFrame *f, int view, const float (*eyes)[3], int neyes, HleFrameSpace *out);
 void hle_frame_space_game(const HleFrameSpace *s, const float p[3], float out[3]);
 void hle_frame_space_frame(const HleFrameSpace *s, const float g[3], float out[3]);
+/* the look's dressing (hle_dress.c) of the venue into the bound scene targets, placed by the frame space (vp: draw list -> the look's
+ * clip; jitter: TAA, NDC); fills road (the road material's zone); 1 if drawn */
+int hle_dress_draw(HleDress *d, const HleFrameSpace *space, int venue, const float vp[16], const float jitter[2], HleDressRoad *road);
 /* a column's trees and ends where they were planted, and that view's space (the frame's positions move with the eye) */
 typedef struct { uint64_t key; HleWallTree *trees; int n, cap; int inView; float a[2], b[2]; HleFrameSpace space; } HleWallTreeColumn;
 enum { HLE_WALL_TREE_LIFE = 180 };
