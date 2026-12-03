@@ -182,7 +182,7 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     if (shading == 6u) {
         // the game's track: the texel times the game's baked shade (sRGB-encoded) is its colour, and its own light (track_light)
         let shade = pow(clamp(in.tangent.rgb, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
-        m.base = vec4f(m.base.rgb * shade, m.base.a);
+        m.base = vec4f(m.base.rgb * shade, m.base.a * clamp(in.tangent.a, 0.0, 1.0));   // the shade's alpha: a fireball's, a puff's fade
         m.metallic = 0.0;
         m.emission = m.base.rgb * material.emissive.rgb;
     }

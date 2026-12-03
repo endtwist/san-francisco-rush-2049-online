@@ -56,7 +56,7 @@
     M.ccall('r2web_load', null, ['string'], [base + 'scene/track4']);
     const state = { lost: false, models: new Map(), cars: [], meshes: new Map(), parts: [], idle: 0, trackCap: 0, trackV: 0, trackB: 0, last: performance.now() };
     const records = M._malloc(33 * 4 * 16), partRecords = M._malloc(17 * 4 * 128);
-    const stats = { r2: 0, playerDrawn: 0, playerMissing: 0, noCarNear: 0, noCarCalls: 0, noCarWithin60m: 0, noCarOnGameScreen: 0, game: 0, idleHidden: 0, missingLog: 0, clipEye: 0, clipCar: 0, clipEyeAt: null, clipCarAt: null };
+    const stats = { r2: 0, playerDrawn: 0, playerMissing: 0, noCarNear: 0, noCarCalls: 0, noCarWithin60m: 0, noCarOnGameScreen: 0, game: 0, idleHidden: 0, missingLog: 0, clipEye: 0, clipCar: 0, clipEyeAt: null, clipCarAt: null, clipLog: [] };
     const clipBuf = M._malloc(12 * 4);
     const groundSamples = globalThis.r2GroundSamples = [];
     // a display frame without a render2 frame or a game frame of the look (a menu, the results): render2's canvas hides too
@@ -170,16 +170,16 @@
           M._r2web_clips(clipBuf);
           const cf = M.HEAPF32.subarray(clipBuf >> 2, (clipBuf >> 2) + 12);
           if (cf[7] > 0.5 && groundSamples.length < 50000) groundSamples.push([+cf[8].toFixed(2), +cf[9].toFixed(2), +cf[10].toFixed(2), +cf[11].toFixed(3)]);
-          if (cf[0] & 1) { stats.clipEye++; stats.clipEyeAt = [cf[1], cf[2], cf[3]].map((v) => +v.toFixed(1)); }
-          if (cf[0] & 2) { stats.clipCar++; stats.clipCarAt = [cf[4], cf[5], cf[6]].map((v) => +v.toFixed(1)); }
+          if (cf[0] & 1) { stats.clipEye++; stats.clipEyeAt = [cf[1], cf[2], cf[3]].map((v) => +v.toFixed(1)); if (stats.clipLog.length < 2000) stats.clipLog.push(['eye', field, ...stats.clipEyeAt]); }
+          if (cf[0] & 2) { stats.clipCar++; stats.clipCarAt = [cf[4], cf[5], cf[6]].map((v) => +v.toFixed(1)); if (stats.clipLog.length < 2000) stats.clipLog.push(['car', field, ...stats.clipCarAt]); }
         });
         if (hud && gameCanvas.style.opacity !== '0') gameCanvas.style.opacity = '0';
         return 1;
       },
       // the game drew this frame itself (outside the stretch): render2's canvas, last frame's picture, hides
       gameFrame: () => { stats.game++; if (canvas.style.visibility !== 'hidden') canvas.style.visibility = 'hidden'; if (gameCanvas.style.opacity === '0') gameCanvas.style.opacity = ''; },
-      stats: () => ({ ...stats }),
-      resetStats: () => { for (const k in stats) stats[k] = typeof stats[k] === 'number' ? 0 : null; },
+      stats: () => ({ ...stats, clipLog: stats.clipLog.slice() }),
+      resetStats: () => { for (const k in stats) stats[k] = typeof stats[k] === 'number' ? 0 : Array.isArray(stats[k]) ? [] : null; },
       // the game's own track (Rush2049-Win/src/hle_render2.c send_track): textures once, then each frame's triangles
       trackTexture: (w, h, texels) => {
         const p = M._malloc(texels.length);

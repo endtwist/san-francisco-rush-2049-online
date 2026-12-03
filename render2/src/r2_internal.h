@@ -256,7 +256,7 @@ struct R2Renderer {
     /* settings (r2_settings.c) */
     float exposureEv, giScale, emissiveScale, fogDensity, fogSkyShare, bloomIntensity, specularIntensity, probeDiffuse,
           lightRadius, wetness, taaBlend, ssrMaxRoughness, lightThreshold, contrast, saturation, moonScale, skyScale, lightScale,
-          aoRadius, aoStrength, reflectionResolve, trackLight, carFill, tailCards;
+          aoRadius, aoStrength, reflectionResolve, trackLight, carFill, tailCards, carConform;
     int debugView;
 };
 

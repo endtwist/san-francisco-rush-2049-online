@@ -149,6 +149,8 @@ static int car_draw_skipped(const HleRenderer *r, const HleFrame *f, const HleDr
     hle_draw_state(r, d, 1, &st);
     if (st.blend >= 2) return 1;
     if (st.blend != 1 || blended) return 0;   /* a blended mesh (the sheen shell) keeps its graded alpha */
+    for (uint32_t v = d->first; v < d->first + d->n && v < (uint32_t)f->nverts; v++)   /* fading by its vertices: an effect (the track's pass) */
+        if (f->verts[(size_t)v * HLE_VERTEX_STRIDE + 39] < 250) return 1;
     int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
     uint32_t bytes = 0;
     const uint8_t *px = ti >= 0 && ti < f->ntex ? hle_frame_pixels(f, ti, &bytes) : NULL;
@@ -308,8 +310,27 @@ static int track_texture(const HleRenderer *r, const HleFrame *f, int ti, int *s
     return id;
 }
 
-static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *verts, const unsigned char *scene, const unsigned char *hidden,
-                       const unsigned char *carCall, float sx, float s, const float eye[3])
+/* a blended draw that fades by its vertices' alpha (a fireball, a puff of smoke): any vertex under 250 */
+static int draw_fades(const HleFrame *f, const HleDraw *d)
+{
+    for (uint32_t v = d->first; v < d->first + d->n && v < (uint32_t)f->nverts; v++)
+        if (f->verts[(size_t)v * HLE_VERTEX_STRIDE + 39] < 250) return 1;
+    return 0;
+}
+
+/* a texture whose alpha is graded (over a fifth of its texels between 24 and 232): smoke, glows */
+static int texture_soft(const HleFrame *f, int ti)
+{
+    uint32_t bytes = 0;
+    const uint8_t *px = ti >= 0 && ti < f->ntex ? hle_frame_pixels(f, ti, &bytes) : NULL;
+    if (!px) return 0;
+    uint32_t graded = 0, n = bytes / 4;
+    for (uint32_t i = 0; i < n; i++) graded += px[i * 4 + 3] > 24 && px[i * 4 + 3] < 232;
+    return graded * 5 > n;
+}
+
+static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *verts, const uint8_t *allVerts, const unsigned char *scene,
+                       const unsigned char *hidden, const unsigned char *carCall, float sx, float s, const float eye[3])
 {
     int split = f->ndraws, nv = 0, nb = 0;
     for (int i = 0; i < f->ndraws; i++) {
@@ -324,15 +345,19 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
         for (int i = split; i < f->ndraws; i++) {
             const HleDraw *d = &f->draws[i];
             if (!scene[i] || hidden[i] || d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
-            if (d->call >= 0 && d->call < f->ncalls && carCall[d->call]) continue;
             HleDrawState st;
             hle_draw_state(r, d, 1, &st);
             if (st.blend == 3) continue;   /* multiply (the blob shadows: render2 has its own) */
+            int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
+            int fading = st.blend == 1 && draw_fades(f, d);
+            /* a car's own draws are its meshes, but for its effects: a crash's fireball, its smoke, a flame (blended: they change every
+             * frame, so they go with the track's per-frame draws) */
+            int carDraw = d->call >= 0 && d->call < f->ncalls && carCall[d->call];
+            if (carDraw && st.blend != 2 && !fading && !(st.blend == 1 && texture_soft(f, ti))) continue;
             int count = (int)(d->n / 3) * 3;
             if (pass == 0) { nv += count; nb++; continue; }
-            int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
             int soft = 0, tex = track_texture(r, f, ti, &soft);
-            int blendKind = st.blend == 2 ? 16 : st.blend == 1 && soft ? 32 : 0;   /* additive glows; smoke and soft glows: drawn blended */
+            int blendKind = st.blend == 2 ? 16 : st.blend == 1 && (soft || fading) ? 32 : 0;   /* additive glows; smoke, soft glows, fades: blended */
             const HleTile *t = &d->tiles[d->texTile >= 0 && d->texTile < 8 ? d->texTile : 0];
             float fs = shift_factor(t->shifts), ft = shift_factor(t->shiftt), us = (float)t->uls / 4, ut = (float)t->ult / 4;
             float w = tex >= 0 ? (float)f->tex[ti].w : 1, h = tex >= 0 ? (float)f->tex[ti].h : 1;
@@ -342,8 +367,11 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             float tint[3];
             combiner_tint(d, tint);
             int first = nv;
+            /* the effects (blended: a crash's fireball, smoke, glows) from all the frame's vertices: the stretch's hiding collapses
+             * the N64 triangles inside its corridor, effects included */
+            const uint8_t *vsrc = blendKind && allVerts ? allVerts : verts;
             for (int v = 0; v < count; v++) {
-                const uint8_t *src = verts + (size_t)(d->first + (uint32_t)v) * HLE_VERTEX_STRIDE;
+                const uint8_t *src = vsrc + (size_t)(d->first + (uint32_t)v) * HLE_VERTEX_STRIDE;
                 float st2[2], p[3];
                 memcpy(st2, src + 16, 8); memcpy(p, src + 24, 12);
                 float *o = g_trackVerts + (size_t)nv * 10;
@@ -383,6 +411,35 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
     /* frame space (16 units a foot, x by xSign) -> glTF metres: a scale per axis and the eye's place */
     const float sx = -space->xSign * FT / HLE_FRAME_SPACE_SCALE, s = FT / HLE_FRAME_SPACE_SCALE;
     const float eye[3] = { -(space->eye[0] - origin[0]) * FT, (space->eye[1] - origin[1]) * FT, (space->eye[2] - origin[2]) * FT };
+    /* the camera: where the view-projection's x, y and w rows are all zero (the frame's own eye; frame space is relative to the view's
+     * eye the game recorded, which is not the camera in the game's crash and replay views: the camera stood metres off, under the
+     * rebuilt street) */
+    float cam[3] = { eye[0], eye[1], eye[2] };
+    {
+        const double a[3][3] = { { vp[0], vp[4], vp[8] }, { vp[1], vp[5], vp[9] }, { vp[3], vp[7], vp[11] } };
+        const double bv[3] = { -vp[12], -vp[13], -vp[15] };
+        double det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                     a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+        if (fabs(det) > 1e-12) {
+            double c[3];
+            for (int k = 0; k < 3; k++) {
+                double m[3][3];
+                memcpy(m, a, sizeof m);
+                for (int r = 0; r < 3; r++) m[r][k] = bv[r];
+                c[k] = (m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                        m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])) / det;
+            }
+            float cs[3] = { (float)c[0] * (-space->xSign * FT / HLE_FRAME_SPACE_SCALE), (float)c[1] * (FT / HLE_FRAME_SPACE_SCALE),
+                            (float)c[2] * (FT / HLE_FRAME_SPACE_SCALE) };
+            if (isfinite(cs[0]) && isfinite(cs[1]) && isfinite(cs[2]) && fabsf(cs[0]) + fabsf(cs[1]) + fabsf(cs[2]) < 500.0f)
+                for (int k = 0; k < 3; k++) cam[k] = eye[k] + cs[k];
+        }
+    }
+    if (getenv("RUSH_RENDER2_TRACE") && f->serial % 15 == 0)
+        fprintf(stderr, "[render2] eyes: space %.1f %.1f %.1f, frame %.1f %.1f %.1f (%d views), camera offset %.2f %.2f %.2f m\n", space->eye[0], space->eye[1],
+                space->eye[2], f->viewEyes[0][0], f->viewEyes[0][1], f->viewEyes[0][2], f->nviewEyes, cam[0] - eye[0], cam[1] - eye[1], cam[2] - eye[2]);
+    /* the camera itself inside the corridor (outside it the game's look draws, render2 has no world there) */
+    if (!wholeTrack && !hle_rebuild_in_corridor(rebuild, origin[0] - cam[0] / FT, origin[2] + cam[2] / FT)) return 0;
     float row1[3] = { vp[1], vp[5], vp[9] }, row3[3] = { vp[3], vp[7], vp[11] };
     float fwd[3] = { row3[0] * (sx < 0 ? -1.0f : 1.0f), row3[1], row3[2] };
     float up[3] = { row1[0] * (sx < 0 ? -1.0f : 1.0f), row1[1], row1[2] };
@@ -413,7 +470,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
     }
     /* the game's own track draws the look keeps (inside the corridor: its signs, banners, arrows, the start gantry; the stretch's own N64
      * triangles collapsed) */
-    send_track(r, f, sceneVerts ? sceneVerts : (cur ? cur : f->verts), scene, hidden, carCall, sx, s, eye);
+    send_track(r, f, sceneVerts ? sceneVerts : (cur ? cur : f->verts), cur ? cur : f->verts, scene, hidden, carCall, sx, s, eye);
     /* the cars: model -> frame = inverse(vp) * proj * mv; frame -> glTF = scale and the eye */
     float ivp[16];
     float carPos[16][3];
@@ -559,7 +616,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
             fprintf(stderr, "\n");
         }
     }
-    return r2bridge_frame(eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY, player, 0.0f, offX, offY, field);
+    return r2bridge_frame(cam[0], cam[1], cam[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY, player, 0.0f, offX, offY, field);
 #else
     (void)rebuild; (void)r; (void)f; (void)cur; (void)sceneVerts; (void)scene; (void)hidden; (void)carCall; (void)space; (void)vp; (void)venue;
     return 0;

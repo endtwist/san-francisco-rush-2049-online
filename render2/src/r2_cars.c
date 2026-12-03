@@ -348,9 +348,14 @@ static void cars_to_ground(R2Renderer *r)
             }
         float want = 0;
         r->carContact[i][0] = 0; r->carContact[i][1] = contacts ? gap : NAN; r->carContact[i][2] = (float)contacts;
-        if (contacts) {
+        if (contacts) {   /* the player's gap, measured always (render2_ground_gap) */
             float dx = centre[0] - eye[0], dy = centre[1] - eye[1], dz = centre[2] - eye[2], d2 = dx * dx + dy * dy + dz * dz;
             if (d2 < nearest) { nearest = d2; r->groundValid = 1; memcpy(r->groundAt, centre, sizeof centre); r->groundGap = gap; }
+        }
+        /* conforming the car to the rebuilt road: only with the setting car_conform 1 (a stopgap where the rebuilt road truly differs from
+         * the game's). Off by default: the measured gap is the game's wheel against the rebuilt road, and the game's wheels sit a little
+         * into its own road, so where the two roads agree the conform moved cars that were right (the parity judge: +29 cm, -12 cm) */
+        if (contacts && r->carConform > 0) {
             if (gap < 0) want = -gap;                 /* sunk: out of the ground (at most 0.6 m: the search's reach) */
             else if (gap < 0.5f) want = -gap;         /* hovering a little: down onto it */
         }
