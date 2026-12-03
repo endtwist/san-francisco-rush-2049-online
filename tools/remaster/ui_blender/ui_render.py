@@ -502,7 +502,7 @@ def piece_pill(record):
     title = record == 'button_title'
     flip = -1.0 if select else 1.0
     if select:
-        face, rim_tint = (0.62, 0.40, 0.004), (1.0, 0.78, 0.35)
+        face, rim_tint = (0.50, 0.32, 0.003), (1.0, 0.78, 0.35)
     elif title:
         face, rim_tint = (0.005, 0.09, 0.62), (0.75, 0.92, 1.0)
     else:
@@ -535,9 +535,8 @@ def piece_pill(record):
     tc = m.nt.nodes.new('ShaderNodeTexCoord')
     sxyz = m.node('ShaderNodeSeparateXYZ', Vector=tc.outputs['Object'])
     yy = m.math('MULTIPLY', sxyz.outputs['Y'], 1.0 / ro)
-    # deeper towards both long edges (a tube's falloff, centred on the face so the label sits in the middle of the light);
-    # the yellow, much lighter for the same colour depth, falls off further
-    falloff = 0.80 if select else 0.62
+    # deeper towards both long edges (a tube's falloff, centred on the face so the label sits in the middle of the light)
+    falloff = 0.62
     tone = m.mix(m.math('MULTIPLY', m.math('MULTIPLY', yy, yy), falloff), face, tuple(c * 0.30 for c in face))
     face_sh = enamel(m, tone, roughness=0.16, sss=0.1)
     rim_sh = chrome(m, tint=rim_tint, roughness=0.22)
@@ -563,11 +562,13 @@ def piece_pill(record):
         bpy.ops.object.shade_smooth()
         mc = M('collar')
         collar.data.materials.append(mc.done(chrome(mc, tint=(0.75, 0.85, 1.0), roughness=0.12)))
-    lights(ro * 1.3, flip=flip, strip_len=2 * (co + ro) * 1.1, key=0.2 if select else (0.35 if title else 0.28),
-           strip=110 if select else 200)
+    # one rig for every pill (only the materials' colours differ). The selected pill is seen from its back after its half turn
+    # about the screen's horizontal axis (row_pill: the X tilt by its angle), which shows its texture upside down: its rig is
+    # mirrored top to bottom (flip) so that on the screen its lights sit where the blue pills' do (key top left, the same bands)
+    lights(ro * 1.3, flip=flip, strip_len=2 * (co + ro) * 1.1, key=0.28, strip=200)
     # a weaker strip below (display), so the face's light is balanced about its middle
     area('strip_low', (0, -flip * 1.6 * ro * 1.3, 2.4 * ro * 1.3), (2 * (co + ro) * 1.1, 0.5 * ro * 1.3),
-         (85 if select else 150) * (ro * 1.3) ** 2, shape='RECTANGLE', target=(0, -flip * 0.2 * ro * 1.3, 0))
+         150 * (ro * 1.3) ** 2, shape='RECTANGLE', target=(0, -flip * 0.2 * ro * 1.3, 0))
     camera(rect, 'cam')
     render(record, rect, (64, 32), {'flip_rows': True, 'dark_rows': 9})
 
