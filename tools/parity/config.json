@@ -7,6 +7,7 @@
              "camera": {"note": "the chase camera's eye relative to the car in its heading's frame (back, up over the ground, side): p5 / p50 / p95 of the game's own camera over the recorded drive (tools/parity/record.c trace, 3 laps: back 5.7 / 7.1 / 8.3 m, up 0.1 / 2.2 / 3.9 m over the car's origin, side -0.8 / 0 / 1.5 m), the car's origin taken 0.4 m over the ground; the recorded eyes join the envelope as they are",
                         "back_m": [5.7, 7.1, 8.3], "up_m": [0.5, 2.6, 4.3], "side_m": [-1.5, 0.0, 1.5], "yaw_deg": 35.0}},
  "landmarks": {"line_m": 1.5, "band_m": [3.0, 8.0], "height_ratio": [0.6, 1.7], "tree_m": 2.0, "lamp_m": 1.5, "matched_footprint_m": 0.5,
+               "silhouette": {"note": "from the game's dumped camera path, 320 x 180 at the game's 69.02 deg field: N64 scenery against the rebuild's buildings, walls and hillsides", "cameras": 18, "iou": 0.7, "skyline_px": 8, "skyline_run_px": 24},
                "occlusion": {"ratio": 0.5, "min_open_m": 25.0, "max_m": 150.0, "fail_fraction": 0.01}},
  "frames": {"every_s": 0.5, "car_px": 6, "car_iou": 0.6, "contact_cm": 5, "hue_deg": 20, "sat": 0.15,
             "layout_edge_f1": 0.55, "skyline_px": 12, "black_frac": 0.5, "white_blot_px": 400, "smear_ratio": 1.6, "sharp_ratio": 1.0,

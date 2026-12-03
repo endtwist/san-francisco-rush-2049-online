@@ -29,6 +29,7 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
+from keepout import KeepOut  # noqa: E402
 
 # rebuilt materials that are ground (the street's surface and what lies flat on it) and that are street furniture / foliage
 GROUND_MATS = {'road_asphalt', 'start_check', 'cut_cracks', 'cut_manhole', 'cut_paint_yellow', 'road_patch_dark', 'road_patch_light',
@@ -390,78 +391,17 @@ def check_edges(sm, scene, grid, solids, cfg, out):
 
 # ------------------------------------------------------------------------------------------------ 3 keep-out
 
-def camera_envelope(course, gy_of, cfg, trace, cell_ft=4.0):
-    """the chase camera's eye points (game feet): a car on every course cell (every cell_ft), heading along the road +- yaw, the game
-    camera's offsets behind / over / beside it (keepout.camera); kept where the eye is over the course (the game pulls its eye in when
-    a ray from the car meets its own collision: setcamview pull_eye_if_blocked); plus the recorded eye path (a trace)"""
-    cam = cfg['keepout']['camera']
-    k = max(int(cell_ft / course.cell), 1)
-    J, I = np.nonzero(course.course[::k, ::k])
-    xz = np.stack([course.x0 + (I * k + 0.5) * course.cell, course.z0 + (J * k + 0.5) * course.cell], 1)
-    gy = gy_of(xz)
-    ok = np.isfinite(gy)
-    xz, gy = xz[ok], gy[ok]
-    hd = course.heading(xz)
-    E = []
-    for yaw in np.radians(np.linspace(-cam['yaw_deg'], cam['yaw_deg'], 5)):
-        c, s_ = np.cos(yaw), np.sin(yaw)
-        f = np.stack([hd[:, 0] * c - hd[:, 1] * s_, hd[:, 0] * s_ + hd[:, 1] * c], 1)
-        side = np.stack([-f[:, 1], f[:, 0]], 1)
-        for back in cam['back_m']:
-            for up in cam['up_m']:
-                for sd in cam['side_m']:
-                    e = xz - f * (back / C.FT) + side * (sd / C.FT)
-                    E.append(np.c_[e[:, 0], gy + up / C.FT, e[:, 1]])
-    E = np.concatenate(E)
-    E = E[course.on_course(E[:, [0, 2]], grow=3)]
-    E = np.unique(np.round(E / 0.5) * 0.5, axis=0)   # half-foot cells: the envelope without its many repeats
-    if trace is not None and len(trace):
-        E = np.concatenate([E, trace])
-    return E
-
-
-def envelope(sm, course, cfg, trace_eyes):
-    """the chase camera's eye points (glTF): camera_envelope over the course, the recorded drive's eyes and the scene lane's recorded
-    closest eyes (tools/rebuild/camera_eyes.json)"""
-    S = sm.S
-
-    # the ground under the envelope's car places: from the course cells' own query (a point well over the track, then 1 ft over it)
-    def gy_of(xz):
-        hi = np.c_[xz[:, 0], np.full(len(xz), 2000.0), xz[:, 1]]
-        y = np.full(len(xz), np.nan)
-        # the course's ground: the rebuilt stretch's samples nearby give a start height; elsewhere the segments' heights
-        _, k = course._segtree.query(xz)
-        y0 = sm.road_y[k]
-        for dy in (3.0, 1.0):
-            r = C.game_ground(np.c_[xz[:, 0], y0 + dy, xz[:, 1]])
-            y0 = np.where(r['hit'], r['y'], y0)
-            y = np.where(r['hit'], r['y'], y)
-        return y
-    extra = [] if trace_eyes is None else [S.game(trace_eyes)]
-    ce = os.environ.get('PARITY_CAMERA_EYES') or os.path.join(C.ROOT, 'tools', 'rebuild', 'camera_eyes.json')
-    if os.path.exists(ce):   # the eyes render2's hand drive recorded closest to the scene (tools/rebuild/camera_eyes.json, game feet)
-        extra.append(np.array(json.load(open(ce))['eyes'], float).reshape(-1, 3))
-    E = S.gltf(camera_envelope(course, gy_of, cfg, np.concatenate(extra) if extra else None))
-    return E
-
-
-def check_keepout(sm, scene, all_solids, course, cfg, out, E):
-    """every rebuilt solid point over the game's course (anywhere on the track, not only the stretch): the game's ground under it (its
-    wheel ground query), in the car's volume (floor_m .. car_height_m over it) or at the chase camera's eye"""
+def check_keepout(sm, scene, all_solids, ko, cfg, out):
+    """every rebuilt solid point (the additions: not the objects matched to the N64 object at their place) against the shared keep-out
+    (tools/parity/keepout.py): in the car's volume over the game's course, anywhere on the track, or at the chase camera's eye"""
     c = cfg['keepout']
     S = sm.S
     sp, st = all_solids
     g = S.game(sp)
-    Et = cKDTree(E)
-    near = course.on_course(g[:, [0, 2]], grow=int(round(2.0 / C.FT / course.cell))) | np.isfinite(Et.query(sp, distance_upper_bound=0.5)[0])
+    near = ko.near(g)
     sp, st, g = sp[near], st[near], g[near]
-    q = C.game_ground(g)
-    hgt = np.where(q['hit'], (g[:, 1] - q['y']) * C.FT, np.nan)
-    over = course.on_course(g[:, [0, 2]])
-    car = over & np.isfinite(hgt) & (hgt > c['floor_m']) & (hgt < c['car_height_m'])
-
-    d, _ = Et.query(sp, distance_upper_bound=c['eye_radius_m'])
-    eye = np.isfinite(d)
+    car, eye = ko.test(g)
+    E = S.gltf(ko.eyes)
     hits = car | eye
     hp = np.flatnonzero(hits)
     t = st[hp]
@@ -498,6 +438,7 @@ def check_keepout(sm, scene, all_solids, course, cfg, out, E):
     # plan view: over the box of everything found and the stretch
     pts_all = np.concatenate([sm.cg[:, [0, 2]], np.array([m['centre'] for m in merged]).reshape(-1, 3)[:, [0, 2]]])
     pl = Plan(pts_all, px_per_m=2.0)
+    course = ko.course
     cg = S.gltf(np.c_[course.x0 + (np.nonzero(course.course)[1][::9] + 0.5) * course.cell, np.zeros(len(np.nonzero(course.course)[1][::9])),
                       course.z0 + (np.nonzero(course.course)[0][::9] + 0.5) * course.cell])
     pl.dots(cg, [(60, 60, 70)], 0.6)
@@ -558,6 +499,48 @@ class Voxels:
         any_ = hit.any(1)
         out[any_] = k[np.argmax(hit[any_], axis=1)]
         return out
+
+
+def silhouette(tris, eye, fwd, W=320, H=180, fov_deg=69.02, near=0.3):
+    """the image (H x W bool) the triangles cover from a game camera (eye, forward; y up; the game's vertical field of view)"""
+    f = np.asarray(fwd, float); f /= np.linalg.norm(f)
+    r = np.cross(f, [0, 1, 0]); r /= max(np.linalg.norm(r), 1e-9)
+    u = np.cross(r, f)
+    t = np.tan(np.radians(fov_deg) / 2)
+    d = tris - eye
+    z = d @ f
+    x = (d @ r) / t / (W / H)
+    y = (d @ u) / t
+    img = Image.new('1', (W, H), 0)
+    dr = ImageDraw.Draw(img)
+    front = (z > near).all(1)
+    # in front: projected directly; straddling the near plane: clipped to it
+    for k in np.flatnonzero(front | ((z > near).any(1))):
+        if front[k]:
+            P = [(x[k, i], y[k, i], z[k, i]) for i in range(3)]
+        else:
+            P = []
+            for i in range(3):
+                a, b = i, (i + 1) % 3
+                za, zb = z[k, a], z[k, b]
+                if za > near:
+                    P.append((x[k, a], y[k, a], za))
+                if (za > near) != (zb > near):
+                    w = (near - za) / (zb - za)
+                    P.append((x[k, a] + w * (x[k, b] - x[k, a]), y[k, a] + w * (y[k, b] - y[k, a]), near))
+            if len(P) < 3:
+                continue
+        pts = [((px / pz + 1) / 2 * W, (1 - py / pz) / 2 * H) for px, py, pz in P]
+        xs = [q[0] for q in pts]; ys = [q[1] for q in pts]
+        if max(xs) < 0 or min(xs) > W or max(ys) < 0 or min(ys) > H:
+            continue
+        dr.polygon(pts, fill=1)
+    return np.asarray(img, bool)
+
+
+def skyline_rows(m):
+    has = m.any(0)
+    return np.where(has, np.argmax(m, 0), m.shape[0]).astype(float)
 
 
 def check_landmarks(sm, scene, solids, L, cfg, out):
@@ -668,7 +651,7 @@ def check_landmarks(sm, scene, solids, L, cfg, out):
     oc = c['occlusion']
     cams = np.array(L['camera'], float)
     eyes = S.gltf(cams[:, 1:4])
-    fwd = np.stack([-cams[:, 4], cams[:, 5], cams[:, 6]], 1)   # the dump's view direction is in the draw list's frame (x negated): glTF's
+    fwd = cams[:, 4:7]   # the dump's view direction, in the draw list's frame (x negated, as glTF's)
     cell = 1.0
     lo = np.minimum(pts64.min(0), rp.min(0)) - 5
     hi = np.maximum(pts64.max(0), rp.max(0)) + 5
@@ -710,6 +693,52 @@ def check_landmarks(sm, scene, solids, L, cfg, out):
     dd, _ = rb_tree.query(S.gltf(tc[left])[:, [0, 2]])
     still = left[dd < 3.0]
     still_rows = [{'at': C.where(S.gltf(tc[k]))} for k in still[:20]]
+    # silhouettes from the game's own cameras (the dumped eye path through the stretch): the N64 scenery the stretch replaces against
+    # the rebuild's buildings, walls and hillsides (not its road surface, trees, lamps or street furniture), within the corridor
+    sc = c.get('silhouette', {})
+    corr = cKDTree(sm.cg[:, [0, 2]])
+    T = scene.tris
+    keep_rb = ~np.isin(scene.material, list(GROUND_MATS - {'grass'}) + ['bark', 'cut_leaves', 'foliage', 'emit_bulb', 'emit_lamp'])
+    keep_rb &= ~np.array([n.startswith(('lamp', 'hydrant', 'bin', 'ac_', 'door', 'board', 'fire_escape')) or n in ('trees', 'overhead_lit', 'skyline')
+                          for n in scene.node])
+    keep_rb &= corr.query(T.mean(1)[:, [0, 2]])[0] < st_json['half_width'] * C.FT
+    keep_rb &= scene.area > 0.01
+    rbT = T[keep_rb]
+    sil_rows, sheet = [], []
+    for k in range(0, len(cams), max(1, len(cams) // sc.get('cameras', 18))):
+        e, f = eyes[k], fwd[k]
+        m64, mrb = silhouette(n64, e, f), silhouette(rbT, e, f)
+        inter, union = (m64 & mrb).sum(), (m64 | mrb).sum()
+        iou = float(inter / union) if union else 1.0
+        s64, srb = skyline_rows(m64), skyline_rows(mrb)
+        dsky = np.abs(s64 - srb)
+        med = float(np.median(dsky))
+        run = 0
+        cur = 0
+        for v in dsky > sc.get('skyline_px', 8):
+            cur = cur + 1 if v else 0
+            run = max(run, cur)
+        why = []
+        if iou < sc.get('iou', 0.7):
+            why.append(f'silhouette IoU {iou:.2f}')
+        if med > sc.get('skyline_px', 8) or run > sc.get('skyline_run_px', 24):
+            why.append(f'skyline off by {med:.0f} px median, {run} columns past {sc.get("skyline_px", 8)} px')
+        sil_rows.append({'camera': k, 'look_frame': cams[k, 0], 'eye': C.where(e), 'iou': round(iou, 3), 'skyline_median_px': round(med, 1),
+                         'skyline_run_px': run, 'fail': why})
+        rgb = np.zeros(m64.shape + (3,), np.uint8)
+        rgb[m64 & ~mrb] = (70, 130, 255); rgb[mrb & ~m64] = (255, 140, 40); rgb[m64 & mrb] = (230, 230, 230)
+        sheet.append((rgb, k, why))
+    if sheet:
+        cols = 4
+        rows_n = (len(sheet) + cols - 1) // cols
+        img = Image.new('RGB', (cols * 324, rows_n * 196), (20, 20, 24))
+        d = ImageDraw.Draw(img)
+        for n, (rgb, k, why) in enumerate(sheet):
+            x0, y0 = (n % cols) * 324, (n // cols) * 196
+            img.paste(Image.fromarray(rgb), (x0 + 2, y0 + 14))
+            d.text((x0 + 4, y0 + 1), f'cam {k}: ' + ('; '.join(why) if why else 'ok')[:48], fill=(255, 90, 90) if why else (150, 230, 150))
+        img.save(os.path.join(out, 'geom_4_silhouettes.png'))
+    sil_bad = [r for r in sil_rows if r['fail']]
     pl = Plan(sm.cg[:, [0, 2]])
     pl.dots(pts64[::3], [(90, 140, 255)], 0.7)
     pl.dots(rp[::9], [(255, 150, 60)], 0.6)
@@ -725,12 +754,13 @@ def check_landmarks(sm, scene, solids, L, cfg, out):
     pl.legend(['4 landmarks: N64 scenery blue, rebuilt solids orange; trees green / pale green, lamps white / yellow (N64 / rebuilt);',
                'magenta: where rebuilt solids close a view the N64 street left open; rings: building line / height runs (report order)'])
     pl.save(os.path.join(out, 'geom_4_landmarks.png'))
-    ok = not runs and not tb and not te and not lb and not le and not fp and occ_frac <= oc['fail_fraction'] and not len(still)
+    ok = not runs and not tb and not te and not lb and not le and not fp and not sil_bad and occ_frac <= oc['fail_fraction'] and not len(still)
     return {'check': '4 landmarks', 'pass': bool(ok), 'line_height_runs': runs[:25], 'trees_n64': len(trees64), 'trees_rebuilt': len(trees_rb),
             'trees_unmatched': tb, 'trees_extra': te, 'lamps_n64': len(lamps64), 'lamps_rebuilt': len(lamps_rb), 'lamps_unmatched': lb,
             'lamps_extra': le, 'occlusion': {'open_rays': total, 'closed_by_rebuild': blocked, 'fraction': round(occ_frac, 4), 'spots': occ_rows},
             'n64_still_drawn': {'count': int(len(still)), 'examples': still_rows}, 'matched_footprint_off': fp,
-            'matched_objects': len(scene.matched), 'image': 'geom_4_landmarks.png'}
+            'matched_objects': len(scene.matched), 'silhouettes': sil_rows, 'silhouettes_failing': len(sil_bad),
+            'image': 'geom_4_landmarks.png', 'silhouette_image': 'geom_4_silhouettes.png'}
 
 
 # ------------------------------------------------------------------------------------------------ main
@@ -756,48 +786,19 @@ def main():
     solids = solid_points(scene, near & ~ground_flat & (scene.area > 1e-6), cfg['keepout']['point_spacing_m'])
     g_all = sm.S.game(scene.tris.reshape(-1, 3))
     box = (g_all[:, 0].min() - 60, g_all[:, 2].min() - 60, g_all[:, 0].max() + 60, g_all[:, 2].max() + 60)
-    course = C.Course(road, box, 1.0, seeds=sm.c)
-    from scipy import ndimage
-    dist_ft = ndimage.distance_transform_edt(~course.course) * course.cell
+    ko = KeepOut(box=box, cfg=cfg, road=road, trace=a.trace, seeds=sm.c)
+    course = ko.course
 
-    road_y = cKDTree(road.segs[:, [0, 2]])
-
-    def band(gpts, pad_m):   # within the height the car and its camera reach over the road nearby (the nearest segment's height)
-        _, k = road_y.query(gpts[:, [0, 2]])
-        dy = (gpts[:, 1] - road.segs[k, 1]) * C.FT
-        return (dy > -10.0 - pad_m) & (dy < 15.0 + pad_m)
-
-    trace = None
-    if a.trace and os.path.exists(a.trace):
-        tr = json.load(open(a.trace))
-        trace = sm.S.gltf(np.array([f['eye'] for f in tr['fields'] if f.get('eye')], float))
-    E = envelope(sm, course, cfg, trace)
-    Et = cKDTree(E)
-
-    def keep(T, e):   # a piece near the course (within its own size and 3 m) and near its height
-        g = sm.S.game(T.reshape(-1, 3)).reshape(T.shape)
-        i, j, ok = course.cells(g.mean(1)[:, [0, 2]])
-        near = ok & (dist_ft[j, i] * C.FT <= e + 3.0)
-        lo, hi = g[:, :, 1].min(1), g[:, :, 1].max(1)
-        _, k = road_y.query(g.mean(1)[:, [0, 2]])
-        ry = road.segs[k, 1]
-        at_eye = Et.query(T.mean(1))[0] <= e + 1.0
-        return (near & ((hi - ry) * C.FT > -10.0 - e) & ((lo - ry) * C.FT < 15.0 + e)) | at_eye
-
-    grow = int(round(2.0 / C.FT / course.cell))
-
+    def keep(T, e):
+        return ko.keep_piece(sm.S.game(T.reshape(-1, 3)).reshape(T.shape), e)
 
     def point_filter(p):
-        g = sm.S.game(p)
-        return (course.on_course(g[:, [0, 2]], grow=0) | course.on_course(g[:, [0, 2]], grow=grow) & band(g, 0)
-                | np.isfinite(Et.query(p, distance_upper_bound=0.5)[0]))
-    # keep-out applies to the rebuild's additions: an object the scene matched to the N64 object at its place (n64_match) is judged by
-    # its footprint against that object instead (check 4)
+        return ko.near(sm.S.game(p))
     all_solids = solid_points(scene, ~ground_flat & (scene.area > 1e-6) & ~scene.is_matched, cfg['keepout']['point_spacing_m'], keep, point_filter)
     res = {'export': exp, 'gltf': scene.path, 'road': C.ROAD, 'stations': int(len(sm.c)), 'stretch_m': round(float(sm.s[-1] * C.FT), 1),
            'drivable_samples': int(sm.drivable.sum()), 'checks': []}
     for fn in (lambda: check_surface(sm, scene, grid, cfg, a.out), lambda: check_edges(sm, scene, grid, solids, cfg, a.out),
-               lambda: check_keepout(sm, scene, all_solids, course, cfg, a.out, E), lambda: check_landmarks(sm, scene, solids, L, cfg, a.out)):
+               lambda: check_keepout(sm, scene, all_solids, ko, cfg, a.out), lambda: check_landmarks(sm, scene, solids, L, cfg, a.out)):
         r = fn()
         res['checks'].append(r)
         print(f"[parity] {r['check']}: {'pass' if r['pass'] else 'FAIL'}", flush=True)

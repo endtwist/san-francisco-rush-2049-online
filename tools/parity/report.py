@@ -60,6 +60,12 @@ if g:
             L.append('Building line / height runs:\n\n| # | side | s m | stations | finding | at |\n|---|---|---|---|---|---|')
             for k, r in enumerate(c['line_height_runs']):
                 L.append(f"| {k} | {r['side']} | {r['s0']}..{r['s1']} | {r['n']} | {r['example']} | {r['at']} |")
+            if c.get('silhouettes'):
+                L.append(f"\nSilhouettes from the game's cameras (N64 blue, rebuild orange, both white): {c['silhouettes_failing']} of {len(c['silhouettes'])} past tolerance.\n")
+                L.append(f"![silhouettes]({c['silhouette_image']})\n")
+                L.append('| camera | look frame | eye | IoU | skyline median px | skyline run px | finding |\n|---|---|---|---|---|---|---|')
+                for r in c['silhouettes']:
+                    L.append(f"| {r['camera']} | {int(r['look_frame'])} | {r['eye']} | {r['iou']} | {r['skyline_median_px']} | {r['skyline_run_px']} | {'; '.join(r['fail']) or 'ok'} |")
             if c['occlusion']['spots']:
                 L.append('\nWhere rebuilt solids close an open view (most rays first):\n')
                 for s in c['occlusion']['spots'][:10]:
