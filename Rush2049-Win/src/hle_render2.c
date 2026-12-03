@@ -177,6 +177,10 @@ static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const 
         int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1, j = k - call->firstDraw;
         iw[j] = ih[j] = 1;
         if (ti >= 0 && ti < f->ntex) imgs[j] = hle_tex_image((HleTexCache *)&r->textures, ti, f, &iw[j], &ih[j]);
+        if (ti >= 0 && !imgs[j]) {   /* a texture with no texels this frame: no mesh yet (it is kept: one drawn in a fallback colour stayed so) */
+            for (int q = 0; q < MAX_DRAWS; q++) free(imgs[q]);
+            return NULL;
+        }
         if (!imgs[j]) iw[j] = ih[j] = 1;
         nv += (int)(d->n / 3) * 3; nparts++; pixelBytes += (size_t)iw[j] * ih[j] * 4;
     }
@@ -204,7 +208,8 @@ static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const 
                 for (int c = 0; c < 3; c++) px[i * 4 + c] = (unsigned char)(px[i * 4 + c] * tint[c] + 0.5f);
         } else {
             texels = NULL;
-            px[0] = d->prim[0]; px[1] = d->prim[1]; px[2] = d->prim[2]; px[3] = 255;
+            for (int c = 0; c < 3; c++) px[c] = (unsigned char)(255.0f * tint[c] + 0.5f);   /* untextured: the combiner's tint (white without one) */
+            px[3] = 255;
         }
         const HleTile *t = &d->tiles[d->texTile >= 0 && d->texTile < 8 ? d->texTile : 0];
         clampS = (t->cms & 2) != 0 || t->masks == 0;
@@ -357,6 +362,17 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             int count = (int)(d->n / 3) * 3;
             if (pass == 0) { nv += count; nb++; continue; }
             int soft = 0, tex = track_texture(r, f, ti, &soft);
+            if (ti >= 0 && tex < 0) {
+                /* its texture has no texels this frame (nor a replacement): left out, tried again next frame. Drawn in its primitive colour
+                 * it came out as magenta patches and a green line across the screen */
+                static uint64_t warned[64];
+                static int nwarned;
+                uint64_t key = ti < f->ntex ? f->tex[ti].key : 0;
+                int seen = 0;
+                for (int k = 0; k < nwarned; k++) seen |= warned[k] == key;
+                if (!seen && nwarned < 64) { warned[nwarned++] = key; fprintf(stderr, "[render2] track texture %016llx (%dx%d) has no texels: its draws left out\n", (unsigned long long)key, ti < f->ntex ? f->tex[ti].w : 0, ti < f->ntex ? f->tex[ti].h : 0); }
+                continue;
+            }
             int blendKind = st.blend == 2 ? 16 : st.blend == 1 && (soft || fading) ? 32 : 0;   /* additive glows; smoke, soft glows, fades: blended */
             const HleTile *t = &d->tiles[d->texTile >= 0 && d->texTile < 8 ? d->texTile : 0];
             float fs = shift_factor(t->shifts), ft = shift_factor(t->shiftt), us = (float)t->uls / 4, ut = (float)t->ult / 4;
@@ -378,12 +394,12 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
                 o[0] = sx * p[0] + eye[0]; o[1] = s * p[1] + eye[1]; o[2] = s * p[2] + eye[2];
                 o[3] = tex >= 0 ? (st2[0] * fs - us + 0.5f) / w : 0.5f; o[4] = tex >= 0 ? (st2[1] * ft - ut + 0.5f) / h : 0.5f;
                 for (int c = 0; c < 4; c++) o[5 + c] = src[36 + c] / 255.0f;
-                for (int c = 0; c < 3; c++) o[5 + c] *= tex < 0 ? d->prim[c] / 255.0f : tint[c];
+                for (int c = 0; c < 3; c++) o[5 + c] *= tint[c];   /* untextured: the shade times the combiner's tint */
                 o[9] = wrap;
                 nv++;
             }
             int32_t *b = g_trackBatches + (size_t)nb * 4;
-            b[0] = first; b[1] = count; b[2] = tex; b[3] = blendKind ? blendKind : (st.blend == 1 ? 1 : 0) | (st.decal ? 2 : 0);
+            b[0] = first; b[1] = count; b[2] = tex; b[3] = blendKind ? blendKind : (st.blend == 1 || (d->omL & 3) != 0 ? 1 : 0) | (st.decal ? 2 : 0);   /* cut out: alpha blended, or alpha compared (a road line's stripe, a fence) */
             nb++;
         }
         if (pass == 0) {
