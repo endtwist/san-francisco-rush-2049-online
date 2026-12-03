@@ -135,6 +135,9 @@ def bake(sc, out, blend, threads, size, samples):
     sc.cycles.max_bounces = 3
     sc.cycles.use_denoising = False
     # no volume in the bake: the haze is the runtime's
+    for o in bpy.data.objects:
+        if o.get('still_only'):
+            bpy.data.objects.remove(o)
     if sc.world and sc.world.node_tree:
         wo = sc.world.node_tree.nodes['World Output']
         for l in list(wo.inputs['Volume'].links):

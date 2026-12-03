@@ -108,6 +108,24 @@
    "use": "tree trunks (fallback)"
   },
   {
+   "id": "pavement_03",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/pavement_03",
+   "licence": "CC0",
+   "use": "pavement slabs, a third block",
+   "author": "Dario Barresi, Charlotte Baglioni"
+  },
+  {
+   "id": "herringbone_pavement_02",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/herringbone_pavement_02",
+   "licence": "CC0",
+   "use": "pavement paving, a second block",
+   "author": "Amal Kumar"
+  },
+  {
    "id": "street_lamp_01",
    "source": "polyhaven",
    "kind": "model",

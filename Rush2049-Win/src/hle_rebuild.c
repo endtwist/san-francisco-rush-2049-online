@@ -63,6 +63,8 @@ typedef struct {
     int tex;            /* index in the textures, -1 none */
     int kind;           /* 0 plain, 1 road, 2 emissive, 3 cut out */
     int lit;            /* 1 lightmap, 2 vertex light, 0 ambient */
+    int cut;            /* alpha cut out (a decal: cracks, puddles, worn paint; leaves) */
+    float wet;          /* a road surface's wetness (the look's reflections): puddle 1, rut 0.75, asphalt 0.45, a dry patch 0.2 */
     float factor[4], emit;
     float lo[3], hi[3]; /* bounds, glb space */
 } Prim;
@@ -81,7 +83,7 @@ struct HleRebuild {
     Prim *prims; int nprims;
     GLuint *tex; int ntex;
     GLuint lightmap;
-    GLuint prog; GLint locMvp, locPrev, locJitter, locNormalM, locKind, locLit, locFactor, locEmit, locExposure, locAlb, locLm, locHasTex;
+    GLuint prog; GLint locCut, locWet, locMvp, locPrev, locJitter, locNormalM, locKind, locLit, locFactor, locEmit, locExposure, locAlb, locLm, locHasTex;
     float prevMvp[16]; int hasPrev;
     uint8_t *verts; size_t vertsCap;    /* the frame's vertices with the stretch's triangles collapsed */
     float exposure;
@@ -109,7 +111,8 @@ static const char *rb_vs =
 
 static const char *rb_fs =
 "in vec2 v_uv, v_uv1; in vec3 v_light, v_normal; in vec4 v_cur, v_prev; in float v_z, v_w;\n"
-"uniform int u_kind, u_lit, u_hasTex;\n"   /* kind: 0 plain, 1 road, 2 emissive, 3 cut out; lit: 1 lightmap, 2 vertex light, 0 ambient */
+"uniform int u_kind, u_lit, u_hasTex, u_cut;\n"
+"uniform float u_wet;\n"   /* kind: 0 plain, 1 road, 2 emissive, 3 cut out; lit: 1 lightmap, 2 vertex light, 0 ambient */
 "uniform vec4 u_factor;\n"
 "uniform float u_emit, u_exposure;\n"
 "uniform sampler2D u_albedo, u_lightmap;\n"
@@ -120,7 +123,7 @@ static const char *rb_fs =
 "void main() {\n"
 "    gl_FragDepth = clamp(v_z / v_w, 0.0, 1.0);\n"
 "    vec4 a = u_hasTex != 0 ? texture(u_albedo, v_uv) : vec4(1.0);\n"   /* sRGB texture: linear */
-"    if (u_kind == 3 && a.a < 0.5) discard;\n"
+"    if ((u_kind == 3 || u_cut != 0) && a.a < 0.5) discard;\n"
 "    vec3 alb = a.rgb * u_factor.rgb;\n"
 "    vec3 c; float mat = 2.0;\n"
 "    if (u_kind == 2) {\n"
@@ -132,8 +135,13 @@ static const char *rb_fs =
 "        if (u_lit == 1) L = texture(u_lightmap, v_uv1).rgb * 16.0;\n"
 "        else if (u_lit == 2) L = v_light;\n"
 "        else L = vec3(0.05, 0.06, 0.09);\n"
+"        L += vec3(0.010, 0.010, 0.018);\n"   /* a little sky bounce everywhere: nothing the player drives through goes black */
 "        c = alb * L * u_exposure;\n"
-"        if (u_kind == 1) mat = 2.05;\n"   /* the wet road (hle_look.c look_road) */
+"        if (u_kind == 1) {\n"   /* the wet road; its wetness in the material code (2.03 .. 2.07, hle_look.c look_wetf), broken up by the asphalt's own grain */
+"            float grain = dot(a.rgb, vec3(0.3, 0.6, 0.1));\n"
+"            float w = clamp(u_wet * (1.25 - grain * 1.6), 0.0, 1.0);\n"
+"            mat = 2.03 + 0.04 * w;\n"
+"        }\n"   /* the wet road (hle_look.c look_road) */
 "    }\n"
 "    vec3 n = normalize(v_normal);\n"
 "    if (!gl_FrontFacing) n = -n;\n"
@@ -438,6 +446,9 @@ static void load(HleRebuild *b, int venue, float aniso)
         q->kind = p->emit > 0 || !strncmp(name, "emit_", 5) ? 2 : !strncmp(name, "road_", 5) ? 1 : (p->cut || !strncmp(name, "cut_", 4)) ? 3 : 0;
         if (q->kind == 2 && q->emit <= 0) q->emit = 4;
         q->lit = p->uv1 ? 1 : p->hasColor ? 2 : 0;
+        q->cut = p->cut || !strncmp(name, "cut_", 4);
+        q->wet = !strcmp(name, "road_puddle") ? 1.0f : !strcmp(name, "road_wear") ? 0.75f : !strcmp(name, "road_patch_dark") ? 0.55f :
+                 !strcmp(name, "road_patch_light") ? 0.2f : 0.45f;
         tris += q->count / 3;
         b->nprims++;
     }
@@ -473,6 +484,7 @@ HleRebuild *hle_rebuild_new(const char *resources)
     b->locFactor = glGetUniformLocation(p, "u_factor"); b->locEmit = glGetUniformLocation(p, "u_emit");
     b->locExposure = glGetUniformLocation(p, "u_exposure"); b->locAlb = glGetUniformLocation(p, "u_albedo");
     b->locLm = glGetUniformLocation(p, "u_lightmap"); b->locHasTex = glGetUniformLocation(p, "u_hasTex");
+    b->locCut = glGetUniformLocation(p, "u_cut"); b->locWet = glGetUniformLocation(p, "u_wet");
     return b;
 }
 
@@ -602,6 +614,8 @@ int hle_rebuild_draw(HleRebuild *b, const HleFrameSpace *space, const float vp[1
         glUniform1i(b->locLit, p->lit == 1 && !b->lightmap ? 0 : p->lit);
         glUniform4fv(b->locFactor, 1, p->factor);
         glUniform1f(b->locEmit, p->emit);
+        glUniform1i(b->locCut, p->cut);
+        glUniform1f(b->locWet, p->wet);
         glBindVertexArray(p->vao);
         glDrawElements(GL_TRIANGLES, p->count, GL_UNSIGNED_INT, 0);
         drawn++;

@@ -89,7 +89,7 @@ def lettering(text, fnt, colour, w, h, pad=0.12, vertical=False):
     return im
 
 
-def sign(name, text, fnt, colour, style, w_m, h_m, ppm=96, vertical=False):
+def sign(name, text, fnt, colour, style, w_m, h_m, ppm=256, vertical=False):
     """a sign's face: painted dark metal, lit lettering, a neon frame for a neon sign; size in metres"""
     w, h = int(w_m * ppm), int(h_m * ppm)
     base = np.zeros((h, w, 3), np.float32)
@@ -119,7 +119,7 @@ def sign(name, text, fnt, colour, style, w_m, h_m, ppm=96, vertical=False):
     return {'name': name, 'text': text, 'style': style, 'size': [w_m, h_m], 'glow': [c / 255 for c in colour], 'vertical': vertical}
 
 
-def interiors(name, kinds, cell=256, n=4, shop=False):
+def interiors(name, kinds, cell=512, n=4, shop=False):
     """an atlas of n x n room / shop interiors seen through a window: back wall, floor, ceiling light, furniture silhouettes, blinds or
     curtains; each cell its own light level (the alpha: 0 a dark room, 1 a lit one)"""
     W = cell * n
@@ -151,11 +151,14 @@ def interiors(name, kinds, cell=256, n=4, shop=False):
         if shop:   # shelves / counter / menu boards
             for r in range(3):
                 y = int(cell * (0.35 + 0.17 * r))
-                d.rectangle([m + 6, y, cell - m - 6, y + 5], fill=tuple(int(c * lvl * 0.2) for c in tint))
-                for j in range(int(RNG.integers(6, 14))):
-                    x = RNG.uniform(m + 8, cell - m - 16)
+                d.rectangle([m + 6, y, cell - m - 6, y + 8], fill=tuple(int(c * lvl * 0.2) for c in tint))
+                x = m + 10
+                while x < cell - m - 20:   # goods on the shelf, packed, each with a label band
+                    wv, hv = RNG.uniform(8, 20), RNG.uniform(14, 44)
                     col = tuple(int(v) for v in RNG.integers(40, 230, 3) * lvl)
-                    d.rectangle([x, y - RNG.uniform(8, 22), x + RNG.uniform(5, 12), y], fill=col)
+                    d.rectangle([x, y - hv, x + wv, y], fill=col)
+                    d.rectangle([x, y - hv * 0.6, x + wv, y - hv * 0.45], fill=tuple(min(255, int(v * 1.4 + 30)) for v in col))
+                    x += wv + RNG.uniform(1, 4)
             d.rectangle([cell * 0.2, cell * 0.78, cell * 0.8, cell], fill=tuple(int(c * lvl * 0.18) for c in tint))
         else:   # furniture silhouettes, a figure now and then
             for j in range(int(RNG.integers(1, 4))):
@@ -171,7 +174,7 @@ def interiors(name, kinds, cell=256, n=4, shop=False):
             if kind == 'curtain':
                 for x in range(0, cell, 14):
                     d.line([(x, 0), (x + 4, cell)], fill=tuple(int(c * lvl * 0.9) for c in tint), width=8)
-        a = np.asarray(img.filter(ImageFilter.GaussianBlur(1.2)), np.float32)
+        a = np.asarray(img, np.float32)
         atlas[cy:cy + cell, cx:cx + cell, :3] = a
         atlas[cy:cy + cell, cx:cx + cell, 3] = 255 * (lvl if lit else 0)
     Image.fromarray(atlas.clip(0, 255).astype(np.uint8), 'RGBA').save(os.path.join(OUT, name + '.png'))
@@ -193,7 +196,7 @@ def skyline_windows(name, w=512, h=1024):
     Image.fromarray(im.clip(0, 255).astype(np.uint8)).save(os.path.join(OUT, name + '.png'))
 
 
-def screen(name, w=1024, h=576):
+def screen(name, w=2048, h=1152):
     """the feature building's big screen: an original abstract advert (a gradient field, rings, lettering)"""
     yy, xx = np.mgrid[0:h, 0:w] / np.array([h, w])[:, None, None]
     c0, c1 = np.array([255, 40, 150]), np.array([40, 80, 255])
@@ -212,7 +215,7 @@ def screen(name, w=1024, h=576):
     img.save(os.path.join(OUT, name + '.png'))
 
 
-def billboard(name, w=1024, h=384):
+def billboard(name, w=2048, h=768):
     """a rooftop billboard's print: an original drink advert, lit from below by its lamps"""
     yy, xx = np.mgrid[0:h, 0:w] / np.array([h, w])[:, None, None]
     im = np.array([20, 160, 190]) * (1 - yy[..., None]) + np.array([10, 40, 90]) * yy[..., None]
@@ -230,7 +233,7 @@ def billboard(name, w=1024, h=384):
 TEXTURES = {   # source id -> (published name, size): albedo (the AO multiplied in), normal (OpenGL), roughness
     'asphalt_02': 1024, 'concrete_pavement': 1024, 'brushed_concrete': 1024, 'brick_wall_10': 1024, 'painted_plaster_wall': 1024,
     'concrete_tile_facade': 1024, 'rectangular_facade_tiles': 1024, 'painted_metal_shutter': 512, 'corrugated_iron_02': 512,
-    'metal_plate': 512, 'leafy_grass': 512, 'bark_platanus': 512,
+    'metal_plate': 512, 'leafy_grass': 512, 'bark_platanus': 512, 'herringbone_pavement_02': 1024, 'pavement_03': 1024,
 }
 
 
@@ -252,18 +255,18 @@ def prepare_textures(src):
         Image.open(os.path.join(d, f'{tid}_rough_2k.jpg')).convert('L').resize((size // 2, size // 2), Image.LANCZOS).save(os.path.join(OUT, tid + '_rough.png'))
 
 
-def leaves(name, w=512):
+def leaves(name, w=1024):
     """a street tree's leaf clusters (2 x 2 cells, alpha cut out): overlapping leaves, darker toward each cluster's middle"""
     im = Image.new('RGBA', (w, w), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     c = w // 2
     for k in range(4):
         ox, oy = (k % 2) * c, (k // 2) * c
-        for j in range(140):
+        for j in range(170):
             r = RNG.uniform(0, 0.42) * c
             t = RNG.uniform(0, 2 * math.pi)
             x, y = ox + c / 2 + math.cos(t) * r, oy + c / 2 + math.sin(t) * r * 0.85
-            L = RNG.uniform(10, 22)
+            L = RNG.uniform(20, 44)
             ang = RNG.uniform(0, math.pi)
             dx, dy = math.cos(ang) * L / 2, math.sin(ang) * L / 2
             shade = 1 - 0.5 * (1 - r / (0.42 * c))
@@ -273,7 +276,73 @@ def leaves(name, w=512):
     im.save(os.path.join(OUT, name + '.png'))
 
 
+def decals():
+    """the road's and pavements' decals (RGBA, alpha cut out): crack networks, puddles, a manhole cover, a utility plate, a tree pit
+    grate, stains, worn lane paint"""
+    W = 1024
+    # cracks: random walks branching
+    im = Image.new('RGBA', (W, W), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    for k in range(9):
+        x, y, a = RNG.uniform(0, W), RNG.uniform(0, W), RNG.uniform(0, 2 * math.pi)
+        stack = [(x, y, a, 60)]
+        while stack:
+            x, y, a, n = stack.pop()
+            for j in range(n):
+                a += RNG.normal(0, 0.35)
+                nx, ny = x + math.cos(a) * 7, y + math.sin(a) * 7
+                d.line([(x, y), (nx, ny)], fill=(14, 13, 12, 255), width=int(RNG.integers(2, 4)))
+                x, y = nx, ny
+                if RNG.uniform() < 0.05 and n > 10:
+                    stack.append((x, y, a + RNG.choice([-1, 1]) * RNG.uniform(0.6, 1.2), n // 2))
+    im.save(os.path.join(OUT, 'cracks.png'))
+    # puddles: soft blobs, thresholded (the cut-out edge irregular)
+    yy, xx = np.mgrid[0:512, 0:512] / 512.0
+    f = np.zeros((512, 512))
+    for k in range(14):
+        cx, cy, r = RNG.uniform(0.2, 0.8), RNG.uniform(0.2, 0.8), RNG.uniform(0.05, 0.18)
+        f += np.exp(-(((xx - cx) / r) ** 2 + ((yy - cy) / (r * 0.6)) ** 2))
+    f += RNG.normal(0, 0.06, f.shape)
+    a = (f > 0.55).astype(np.uint8) * 255
+    p = np.zeros((512, 512, 4), np.uint8); p[..., :3] = (18, 18, 20); p[..., 3] = a
+    Image.fromarray(p, 'RGBA').save(os.path.join(OUT, 'puddle.png'))
+    # a manhole cover: a cast disc with a grid and a rim
+    m = Image.new('RGBA', (512, 512), (0, 0, 0, 0)); d = ImageDraw.Draw(m)
+    d.ellipse([8, 8, 504, 504], fill=(52, 50, 48, 255)); d.ellipse([40, 40, 472, 472], fill=(38, 37, 36, 255))
+    for k in range(-200, 220, 28):
+        d.line([(256 + k, 50), (256 + k, 462)], fill=(62, 60, 57, 255), width=8)
+        d.line([(50, 256 + k), (462, 256 + k)], fill=(62, 60, 57, 255), width=8)
+    d.ellipse([40, 40, 472, 472], outline=(70, 68, 64, 255), width=10)
+    m.save(os.path.join(OUT, 'manhole.png'))
+    # a utility plate and a tree pit grate (square, slotted)
+    for name, slots, base in (('plate', 0, (60, 58, 55)), ('grate', 1, (34, 33, 32))):
+        g = Image.new('RGBA', (256, 256), base + (255,)); d = ImageDraw.Draw(g)
+        d.rectangle([4, 4, 251, 251], outline=(78, 76, 72, 255), width=8)
+        if slots:
+            for k in range(24, 236, 16):
+                d.rectangle([24, k, 232, k + 7], fill=(6, 6, 6, 255))
+            d.ellipse([88, 88, 168, 168], fill=(20, 16, 12, 255))
+        else:
+            for k in range(20, 240, 12):
+                for j in range(20, 240, 12):
+                    d.point((k, j), fill=(84, 82, 78, 255))
+        g.save(os.path.join(OUT, name + '.png'))
+    # stains: dark irregular splotches
+    f = np.zeros((512, 512))
+    for k in range(10):
+        cx, cy, r = RNG.uniform(0.15, 0.85), RNG.uniform(0.15, 0.85), RNG.uniform(0.04, 0.14)
+        f += np.exp(-(((xx - cx) / r) ** 2 + ((yy - cy) / r) ** 2))
+    f += RNG.normal(0, 0.08, f.shape)
+    p = np.zeros((512, 512, 4), np.uint8); p[..., :3] = (22, 20, 18); p[..., 3] = (f > 0.5).astype(np.uint8) * 255
+    Image.fromarray(p, 'RGBA').save(os.path.join(OUT, 'stain.png'))
+    # worn lane paint: the paint's colour, its alpha eaten away in flecks and lengthwise scuffs
+    for name, col in (('paint_yellow_worn', (216, 156, 22)), ('paint_white_worn', (205, 205, 198))):
+        n = RNG.uniform(0, 1, (256, 64)) * 0.6 + np.repeat(RNG.uniform(0, 1, (256, 1)), 64, 1) * 0.4
+        p = np.zeros((256, 64, 4), np.uint8); p[..., :3] = col; p[..., 3] = (n > 0.32).astype(np.uint8) * 255
+        Image.fromarray(p, 'RGBA').save(os.path.join(OUT, name + '.png'))
+
+
 def main():
+    decals()
     prepare_textures(sys.argv[sys.argv.index('--src') + 1] if '--src' in sys.argv else '/tmp/online-rebuild/assets/download')
     leaves('leaves')
     # the trees' foliage clumps: the leaf clusters on a dark leafy ground, tiling (with a flat normal and a rough map, as the materials)
@@ -289,7 +358,7 @@ def main():
         yy, xx = np.mgrid[0:32, 0:32]
         im *= (np.hypot(xx - 15.5, yy - 15.5) < 14)[..., None] * 1.0 + 0.04
         Image.fromarray(im.clip(0, 255).astype(np.uint8)).save(os.path.join(OUT, name + '.png'))
-    lens = np.zeros((64, 64, 3), np.float32) + np.array([255, 214, 170])
+    lens = np.zeros((64, 64, 3), np.float32) + np.array([255, 178, 96])
     yy, xx = np.mgrid[0:64, 0:64]
     lens *= (0.75 + 0.25 * np.exp(-(((xx - 32) / 20.0) ** 2 + ((yy - 32) / 14.0) ** 2)))[..., None]
     Image.fromarray(lens.clip(0, 255).astype(np.uint8)).save(os.path.join(OUT, 'lamp_lens.png'))

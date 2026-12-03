@@ -260,6 +260,8 @@ static const char *post_common =
 "}\n"
 "// the scene's material (hle_shaders.c): a road texture (hle_material.c) is 2.05, an emissive texel 2.1 + 0.35 * its glow\n"
 "bool look_road(float mat) { return abs(mat - 2.05) < 0.02; }\n"
+"// a rebuilt road's wetness (hle_rebuild.c: 2.03 dry .. 2.07 a puddle); the N64 road's 2.05 is half wet\n"
+"float look_wetf(float mat) { return clamp((mat - 2.03) / 0.04, 0.0, 1.0); }\n"
 "float look_glow(float mat) { return mat > 2.09 && mat < 2.5 ? clamp((mat - 2.1) / 0.35, 0.0, 1.0) : 0.0; }\n"
 "// the dressed road's wet asphalt (hle_dress.c): how much of p is in a road segment (zone), and the material there: r albedo detail,\n"
 "// g roughness, b / a normal x / y; puddles where a far coarser sample of the roughness is low\n"
@@ -279,7 +281,7 @@ static const char *post_common =
 "}\n"
 "float look_wet(vec3 n, vec3 sceneGamma, float mat) {\n"
 "    float up = smoothstep(0.82, 0.95, n.y);\n"
-"    if (look_road(mat)) return up * u.ssrP.w;\n"
+"    if (look_road(mat)) return up * u.ssrP.w * (0.2 + 0.8 * look_wetf(mat));\n"
 "    float mx = look_max3(sceneGamma), mn = min(sceneGamma.r, min(sceneGamma.g, sceneGamma.b));\n"
 "    float sat = (mx - mn) / max(mx, 1e-3);\n"
 "    return up * (1.0 - smoothstep(0.16, 0.40, sat)) * (1.0 - smoothstep(0.72, 0.95, mx)) * u.ssrP.w;\n"
@@ -312,7 +314,7 @@ static const char *post_main[POST_COUNT] = {
 "    uint fr = uint(u.misc.x);\n"
 "    float h1 = look_hash(uvec2(id), 11u + fr * 7u), h2 = look_hash(uvec2(id), 13u + fr * 5u), h3 = look_hash(uvec2(id), 17u + fr * 3u);\n"
 "    vec3 t = normalize(cross(n, abs(n.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), b = cross(n, t);\n"
-"    float rough = u.ssrP.y * mix(1.0, (0.4 + 1.6 * rt.g) * (1.0 - puddle), zone);\n"
+"    float rough = u.ssrP.y * mix(1.0, (0.4 + 1.6 * rt.g) * (1.0 - puddle), zone) * (look_road(mat) ? mix(2.2, 0.2, look_wetf(mat)) : 1.0);\n"
 "    vec3 nm = n + zone * (1.0 - puddle) * 0.35 * ((rt.b * 2.0 - 1.0) * t + (rt.a * 2.0 - 1.0) * b);\n"
 "    vec3 nr = normalize(nm + rough * ((h1 * 2.0 - 1.0) * t + (h2 * 2.0 - 1.0) * b));\n"
 "    vec3 rd = reflect(v, nr);\n"
@@ -1119,7 +1121,10 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     int rebuild = L->rebuild && oneView && hle_rebuild_active(L->rebuild, in->venue, r->maxAnisotropy) &&
                   hle_frame_space(f, 0, r->forest.nshownEyes ? (const float (*)[3])r->forest.shownEyes : NULL, r->forest.nshownEyes, &rbSpace);
     const uint8_t *sceneVerts = verts;
-    if (rebuild) {
+    if (rebuild) {   /* the rebuilt stretch's air: denser lit haze tinted violet, a stronger bloom halo on its lamps and signs */
+        v.fogDensity *= 1.6f; v.scatter *= 1.5f; v.bloomIntensity *= 1.25f;
+        const float violet[3] = { 0.17f, 0.13f, 0.27f };
+        for (int k = 0; k < 3; k++) v.fogColor[k] = v.fogColor[k] * 0.5f + violet[k] * 0.5f;
         const uint8_t *hv = hle_rebuild_hide(L->rebuild, f, cur, L->scene, L->carCall, L->hidden, &rbSpace);
         if (hv) sceneVerts = hv;
     }
