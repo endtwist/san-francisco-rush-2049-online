@@ -56,7 +56,8 @@
     M.ccall('r2web_load', null, ['string'], [base + 'scene/track4']);
     const state = { lost: false, models: new Map(), cars: [], meshes: new Map(), parts: [], idle: 0, trackCap: 0, trackV: 0, trackB: 0, last: performance.now() };
     const records = M._malloc(30 * 4 * 16), partRecords = M._malloc(17 * 4 * 128);
-    const stats = { r2: 0, playerDrawn: 0, playerMissing: 0, noCarNear: 0, noCarCalls: 0, noCarWithin60m: 0, noCarOnGameScreen: 0, game: 0, idleHidden: 0, missingLog: 0 };
+    const stats = { r2: 0, playerDrawn: 0, playerMissing: 0, noCarNear: 0, noCarCalls: 0, noCarWithin60m: 0, noCarOnGameScreen: 0, game: 0, idleHidden: 0, missingLog: 0, clipEye: 0, clipCar: 0, clipEyeAt: null, clipCarAt: null };
+    const clipBuf = M._malloc(7 * 4);
     // a display frame without a render2 frame or a game frame of the look (a menu, the results): render2's canvas hides too
     const watch = () => {
       if (++state.idle > 2 && canvas.style.visibility !== 'hidden') { canvas.style.visibility = 'hidden'; gameCanvas.style.opacity = ''; stats.idleHidden++; }

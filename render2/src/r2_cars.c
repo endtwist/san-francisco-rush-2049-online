@@ -330,9 +330,132 @@ static void cars_to_ground(R2Renderer *r)
     }
 }
 
+/* ---------------------------------------------------------------- where the rebuilt street's solids stand in the game's open space */
+
+static void solid_build(R2Renderer *r)
+{
+    r->solidBuilt = 1;
+    const R2Model *m = &r->world.model;
+    if (!r->groundStart || !m->nindices) return;
+    int w = r->groundW, h = r->groundH;
+    float x0 = r->groundX0, z0 = r->groundZ0;
+    uint32_t *count = calloc((size_t)w * h + 1, sizeof *count), total = 0, ntris = m->nindices / 3;
+    if (!count) return;
+    for (int pass = 0; pass < 2; pass++) {
+        for (uint32_t t = 0; t < ntris; t++) {
+            const float *a = m->vertices[m->indices[3 * t]].position, *b = m->vertices[m->indices[3 * t + 1]].position,
+                        *c = m->vertices[m->indices[3 * t + 2]].position;
+            float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] }, n[3];
+            v3_cross(e1, e2, n);
+            float l = v3_length(n);
+            if (l < 1e-8f || fabsf(n[1]) / l > 0.9f) continue;   /* level surfaces (the street, roofs) are not in the way */
+            int i0 = (int)((fminf(a[0], fminf(b[0], c[0])) - x0) / GROUND_CELL), i1 = (int)((fmaxf(a[0], fmaxf(b[0], c[0])) - x0) / GROUND_CELL);
+            int j0 = (int)((fminf(a[2], fminf(b[2], c[2])) - z0) / GROUND_CELL), j1 = (int)((fmaxf(a[2], fmaxf(b[2], c[2])) - z0) / GROUND_CELL);
+            for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < h; j++)
+                for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < w; i++) {
+                    size_t cell = (size_t)j * w + i;
+                    if (pass == 0) { count[cell + 1]++; total++; }
+                    else r->solidTris[r->solidStart[cell] + count[cell]++] = t;
+                }
+        }
+        if (pass == 0) {
+            r->solidStart = malloc(sizeof *r->solidStart * ((size_t)w * h + 1));
+            r->solidTris = malloc(sizeof *r->solidTris * (total + 1));
+            if (!r->solidStart || !r->solidTris) { free(count); free(r->solidStart); free(r->solidTris); r->solidStart = r->solidTris = NULL; return; }
+            r->solidStart[0] = 0;
+            for (size_t c = 0; c < (size_t)w * h; c++) r->solidStart[c + 1] = r->solidStart[c] + count[c + 1];
+            memset(count, 0, sizeof *count * ((size_t)w * h + 1));
+        }
+    }
+    free(count);
+}
+
+/* the squared distance from p to triangle abc (Ericson, Real-Time Collision Detection 5.1.5) */
+static float tri_dist2(const float p[3], const float a[3], const float b[3], const float c[3])
+{
+    float ab[3], ac[3], ap[3], q[3];
+    for (int k = 0; k < 3; k++) { ab[k] = b[k] - a[k]; ac[k] = c[k] - a[k]; ap[k] = p[k] - a[k]; }
+    float d1 = v3_dot(ab, ap), d2 = v3_dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) { memcpy(q, a, 12); goto done; }
+    float bp[3] = { p[0] - b[0], p[1] - b[1], p[2] - b[2] }, d3 = v3_dot(ab, bp), d4 = v3_dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) { memcpy(q, b, 12); goto done; }
+    float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) { float v = d1 / (d1 - d3); for (int k = 0; k < 3; k++) q[k] = a[k] + v * ab[k]; goto done; }
+    float cp[3] = { p[0] - c[0], p[1] - c[1], p[2] - c[2] }, d5 = v3_dot(ab, cp), d6 = v3_dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) { memcpy(q, c, 12); goto done; }
+    float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) { float w = d2 / (d2 - d6); for (int k = 0; k < 3; k++) q[k] = a[k] + w * ac[k]; goto done; }
+    float va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+        float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        for (int k = 0; k < 3; k++) q[k] = b[k] + w * (c[k] - b[k]);
+        goto done;
+    }
+    {
+        float denom = 1.0f / (va + vb + vc), v = vb * denom, w = vc * denom;
+        for (int k = 0; k < 3; k++) q[k] = a[k] + ab[k] * v + ac[k] * w;
+    }
+done:;
+    float d[3] = { p[0] - q[0], p[1] - q[1], p[2] - q[2] };
+    return v3_dot(d, d);
+}
+
+/* a world solid within `radius` of p */
+static int near_solid(const R2Renderer *r, const float p[3], float radius)
+{
+    if (!r->solidStart) return 0;
+    int i = (int)((p[0] - r->groundX0) / GROUND_CELL), j = (int)((p[2] - r->groundZ0) / GROUND_CELL);
+    if (i < 0 || j < 0 || i >= r->groundW || j >= r->groundH) return 0;
+    size_t cell = (size_t)j * r->groundW + i;
+    const R2Model *m = &r->world.model;
+    for (uint32_t k = r->solidStart[cell]; k < r->solidStart[cell + 1]; k++) {
+        uint32_t t = r->solidTris[k];
+        if (tri_dist2(p, m->vertices[m->indices[3 * t]].position, m->vertices[m->indices[3 * t + 1]].position,
+                      m->vertices[m->indices[3 * t + 2]].position) < radius * radius) return 1;
+    }
+    return 0;
+}
+
+/* the eye, and the car nearest it (the player's: its body's middle and its four corners at half height), against the solids */
+static void clip_check(R2Renderer *r)
+{
+    r->clipEye = r->clipCar = 0;
+    if (!r->solidBuilt && r->groundBuilt) solid_build(r);
+    if (!r->solidStart) return;
+    float eye[3] = { r->invView[12], r->invView[13], r->invView[14] };
+    if (near_solid(r, eye, 0.25f)) { r->clipEye = 1; memcpy(r->clipEyeAt, eye, sizeof eye); }
+    int best = -1;
+    float bd = 30.0f * 30.0f;
+    for (int i = 0; i < r->ncars; i++) {
+        const R2Car *c = &r->carState[i];
+        if (c->model < 0 || c->model >= r->ncarModels || !r->cars[c->model].ready || !strstr(r->cars[c->model].path, "FRAME1")) continue;
+        float dx = c->world[12] - eye[0], dy = c->world[13] - eye[1], dz = c->world[14] - eye[2], d = dx * dx + dy * dy + dz * dz;
+        if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return;
+    const R2Car *c = &r->carState[best];
+    const R2Model *bm = &r->cars[c->model].model;
+    float my = (bm->lo[1] + bm->hi[1]) * 0.5f;
+    const float pts[5][3] = { { (bm->lo[0] + bm->hi[0]) * 0.5f, my, (bm->lo[2] + bm->hi[2]) * 0.5f }, { bm->lo[0], my, bm->lo[2] }, { bm->hi[0], my, bm->lo[2] },
+                              { bm->lo[0], my, bm->hi[2] }, { bm->hi[0], my, bm->hi[2] } };
+    for (int k = 0; k < 5; k++) {
+        float q[3];
+        m4_point(c->world, pts[k], q);
+        if (near_solid(r, q, 0.15f)) { r->clipCar = 1; memcpy(r->clipCarAt, q, sizeof q); return; }
+    }
+}
+
+int render2_clips(const R2Renderer *r, float eyeAt[3], float carAt[3])
+{
+    if (r->clipEye) memcpy(eyeAt, r->clipEyeAt, 12);
+    if (r->clipCar) memcpy(carAt, r->clipCarAt, 12);
+    return (r->clipEye ? 1 : 0) | (r->clipCar ? 2 : 0);
+}
+
 void r2_cars_frame(R2Renderer *r)
 {
     cars_to_ground(r);
+    clip_check(r);
     r->nlights = r->nstaticLights;
     int cards = 0;
     float prevCards[R2_MAX_CARS * R2_CAR_CARDS][16];
