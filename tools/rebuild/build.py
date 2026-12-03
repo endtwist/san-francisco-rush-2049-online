@@ -201,7 +201,7 @@ TILE = {   # a rainy night: dark cool albedos (the light's colour carries the wa
     'fabric_teal': (None, 1.0, (0.01, 0.17, 0.18), 0.9, 0.0),
     'fabric_maroon': (None, 1.0, (0.16, 0.02, 0.07), 0.9, 0.0),
     'fabric_black': (None, 1.0, (0.015, 0.015, 0.018), 0.85, 0.0),
-    'paint_yellow': (None, 1.0, (0.85, 0.6, 0.06), 0.5, 0.0),
+    'paint_yellow': (None, 1.0, (0.78, 0.52, 0.05), 0.35, 0.0),   # the road's lines: solid paint, clean edges (no cut-out flecks)
     'paint_white': (None, 1.0, (0.8, 0.8, 0.78), 0.5, 0.0),
     'rail_steel': (None, 1.0, (0.16, 0.16, 0.17), 0.3, 1.0),
     'slot_dark': (None, 1.0, (0.02, 0.02, 0.02), 0.6, 0.0),
@@ -709,8 +709,9 @@ def collision_ground():
             continue   # over the course: the course's own surface is drawn there
         if 0 <= i < k.nx and 0 <= j < k.nz and np.isfinite(k.hi[j, i]) and c[1] - k.hi[j, i] > 6.0:
             continue   # floating over the course: not ground
-        if any(Hc(q[0], q[2], q[1]) is not None for q in list(v) + [c]):
-            continue   # over the game's drivable surface (its own polys are drawn there, at its heights)
+        hy = Hc(c[0], c[2], c[1])
+        if hy is not None and abs(hy - c[1]) < 3.3:
+            continue   # its middle over the game's drivable surface at its height (the game's polys are drawn there)
         pieces.append(([tuple(q) for q in v], cls, list(us) if us else None, [tuple(q) for q in uvs] if uvs else None))
     return pieces
 
@@ -741,7 +742,7 @@ def clip_poly_u(poly, u0, u1):
 
 # the road texture's markings by texel u (layout.py: 256 texels across, centre 128; the N64 strip mirrors at the centre)
 MARKS = [(1.0, 9.5, 'gutter', 0.002), (246.5, 255.0, 'gutter', 0.002),
-         (124.6, 126.6, 'cut_paint_yellow', 0.004), (129.4, 131.4, 'cut_paint_yellow', 0.004),
+         (125.0, 127.0, 'paint_yellow', 0.004), (129.0, 131.0, 'paint_yellow', 0.004),
          (96.6, 98.4, 'rail_steel', 0.006), (110.6, 112.4, 'rail_steel', 0.006), (102.6, 103.8, 'slot_dark', 0.003),
          (143.6, 145.4, 'rail_steel', 0.006), (157.6, 159.4, 'rail_steel', 0.006), (152.2, 153.4, 'slot_dark', 0.003)]
 
@@ -781,14 +782,44 @@ def road_grid():
     return rows, miss, H
 
 
+GAME_PAINT = []
+
+
+def game_paint():
+    """the original's road paint (n64_remaster.GamePaint over the local dump), or None without it"""
+    if not GAME_PAINT:
+        path = opt('--n64', '/tmp/online-rebuild/work/layout.npz')
+        if os.path.exists(path):
+            import n64_remaster as NR
+            GAME_PAINT.append(NR.GamePaint(np.load(path, allow_pickle=True)))
+        else:
+            GAME_PAINT.append(None)
+    return GAME_PAINT[0]
+
+
 def build_road(marks, rows, H):
-    """the markings as continuous strips along the road grid's rows, every vertex on the game's surface"""
+    """the markings as strips along the road grid's rows, every vertex on the game's surface; the yellow lines only where the
+    original's road has them painted (its own texture's yellow under the band's middle: the line stops where the original's does)"""
+    gp = game_paint()
     for u0, u1, m, lift in MARKS:
+        if m == 'paint_yellow' and gp is not None:
+            on = []
+            for row in rows:
+                w = (u0 + u1) / 2 / 256.0
+                x = row[0][0] + (row[-1][0] - row[0][0]) * w
+                z = row[0][2] + (row[-1][2] - row[0][2]) * w
+                on.append(gp.yellow(x, z) is True)
+        else:
+            on = [True] * len(rows)
         strip = []
         for row in rows:
             pts = []
             for u in (u0, u1):   # the band's edges on the grid row, at the surface (the row is straight across: lerp its ends)
                 w = u / 256.0
+                if m == 'paint_yellow' and gp is not None:   # exactly where the original's road texture has that u
+                    Lg = (row[0][0], row[0][1], row[0][2])
+                    Rg = (row[-1][0], row[-1][1], row[-1][2])
+                    w = gp.w_of_u(Lg, Rg, u, w)
                 x = row[0][0] + (row[-1][0] - row[0][0]) * w
                 z = row[0][2] + (row[-1][2] - row[0][2]) * w
                 yh = np.interp(u, ROAD_U, [q[1] for q in row])
@@ -796,7 +827,8 @@ def build_road(marks, rows, H):
                 pts.append(Vector(S.b((x, yh if y is None else y, z))) + Vector((0, 0, lift + 0.003)))
             strip.append(pts)
         for r in range(len(strip) - 1):
-            marks.quad([strip[r][0], strip[r + 1][0], strip[r + 1][1], strip[r][1]], m)
+            if on[r] and on[r + 1]:
+                marks.quad([strip[r][0], strip[r + 1][0], strip[r + 1][1], strip[r][1]], m)
 
 
 def road_continuity_check(rows, fmat):
@@ -986,6 +1018,63 @@ def build_terrain(col):
 
 
 CRACKS = []   # course cells no poly of the game's covers (cracks between its polys, wider than the rasterisation's slack)
+
+
+YELLOW_BANDS = [(u0, u1) for u0, u1, m, _ in MARKS if m == 'paint_yellow']
+
+
+def marking_check():
+    """the road's painted lines from above against the original's: on a grid over the road strip (four rows between stations, every
+    texel across), the original's yellow paint (n64_remaster.GamePaint) against ours (our yellow strips: the bands we lay, on the rows
+    where we lay them). Fails under IoU 0.9. Writes OUT/marking_map.png (red the original's, green ours)"""
+    gp = game_paint()
+    if gp is None:
+        return None
+    st = L['stations']
+    rows = []
+    for a, b in zip(st, st[1:]):
+        for t_ in (0.0, 0.25, 0.5, 0.75):
+            rows.append(([a['left'][k] + (b['left'][k] - a['left'][k]) * t_ for k in range(3)],
+                         [a['right'][k] + (b['right'][k] - a['right'][k]) * t_ for k in range(3)]))
+    us = np.arange(0.5, 256.0, 1.0)
+    game = np.zeros((len(rows), len(us)), bool)
+    known = np.zeros((len(rows), len(us)), bool)
+    band_on = {bb: np.zeros(len(rows), bool) for bb in YELLOW_BANDS}
+    for r, (Lp, Rp) in enumerate(rows):
+        for bb in YELLOW_BANDS:
+            w = (bb[0] + bb[1]) / 2 / 256.0
+            band_on[bb][r] = gp.yellow(Lp[0] + (Rp[0] - Lp[0]) * w, Lp[2] + (Rp[2] - Lp[2]) * w) is True
+        for c, u in enumerate(us):
+            if not (100 < u < 156):   # the centre lines' neighbourhood (the rest of the strip is asphalt in both)
+                continue
+            w = u / 256.0
+            g_ = gp.yellow(Lp[0] + (Rp[0] - Lp[0]) * w, Lp[2] + (Rp[2] - Lp[2]) * w)
+            if g_ is None:
+                continue
+            game[r, c] = g_
+            known[r, c] = True
+    ours = np.zeros_like(game)
+    for r, (Lp, Rp) in enumerate(rows):   # ours: the bands laid where the original's u is the band's (as build_road lays them)
+        for (u0, u1), on in band_on.items():
+            if not on[r]:
+                continue
+            wa, wb = gp.w_of_u(Lp, Rp, u0, u0 / 256.0), gp.w_of_u(Lp, Rp, u1, u1 / 256.0)
+            for c, u in enumerate(us):
+                if not (100 < u < 156):
+                    continue
+                w = u / 256.0
+                ours[r, c] = ours[r, c] or min(wa, wb) <= w <= max(wa, wb)
+    inter = (game & ours & known).sum()
+    union = ((game | ours) & known).sum()
+    iou = float(inter / max(union, 1))
+    img = bpy.data.images.new('marking_map', len(us), len(rows), alpha=False)
+    px_ = np.stack([(game & known).astype(float), (ours & known).astype(float), (~known).astype(float) * 0.3, np.ones(game.shape)], -1)
+    img.pixels.foreach_set(px_.astype(np.float32).ravel())
+    img.filepath_raw = os.path.join(OUT, 'marking_map.png')
+    img.file_format = 'PNG'
+    img.save()
+    print('markings: IoU %.3f against the original\'s painted lines' % iou)
+    return iou
 
 
 def coverage_check(vs, fs, step_ft=1.0):
@@ -1981,11 +2070,15 @@ def build_walls(col, fac):
             continue
         nrm = np.array([-d[1], d[0]]) / ln
         side = None
-        for sg in (1, -1):   # which side is the course
-            qx, qz = mx + nrm[0] * sg * 2.0, mz + nrm[1] * sg * 2.0
-            i, j = int((qx - k.x0) / keepout.CELL), int((qz - k.z0) / keepout.CELL)
-            if 0 <= i < k.nx and 0 <= j < k.nz and k.course[j, i]:
-                side = sg
+        P_ = pk()
+        for sg in (1, -1):   # which side is the course (the judge's course)
+            for dd_ in (1.5, 3.0):
+                qx, qz = mx + nrm[0] * sg * dd_, mz + nrm[1] * sg * dd_
+                i, j = int((qx - P_.x0) / P_.cell), int((qz - P_.z0) / P_.cell)
+                if 0 <= i < P_.course.shape[1] and 0 <= j < P_.course.shape[0] and P_.course[j, i]:
+                    side = sg
+                    break
+            if side is not None:
                 break
         if side is None:
             continue
@@ -2274,6 +2367,30 @@ def build_street(col, bvh, fac):
         TREES_MATCHED.append(f'trees[{k}] at {[round(v, 1) for v in t["base"]]}')
         trunks.quad([on_ground(base + Vector(d_), 0.006) for d_ in ((-0.6, -0.6, 0), (0.6, -0.6, 0), (0.6, 0.6, 0), (-0.6, 0.6, 0))],
                     'grate', [(0, 0), (1, 0), (1, 1), (0, 1)])
+    # the original's tree walls (its forest cards, kind 2 in the dump): rows of our trees along their feet, at their heights
+    dump = opt('--n64', '/tmp/online-rebuild/work/layout.npz')
+    if os.path.exists(dump):
+        d_ = np.load(dump, allow_pickle=True)
+        cs_ = np.array([[x['centre'][0], x['centre'][2]] for x in L['stations']])
+        placed = [Vector(S.b(t['base'])) for t in L['trees']]
+        nrow = 0
+        for t in d_['tris'][d_['meta'][:, 3] == 2]:
+            c_ = t.mean(0)
+            if np.min(np.hypot(cs_[:, 0] - c_[0], cs_[:, 1] - c_[2])) > L['stretch']['half_width']:
+                continue
+            lo = t[np.argsort(t[:, 1])[:2]]
+            h_ = (t[:, 1].max() - t[:, 1].min()) * FT
+            a_, b_ = Vector(S.b(tuple(lo[0]))), Vector(S.b(tuple(lo[1])))
+            nn = max(1, int((a_ - b_).to_2d().length / 7.0))
+            for q in range(nn):
+                p_ = a_.lerp(b_, (q + 0.5) / nn)
+                if any((p_ - o_).to_2d().length < 5.0 for o_ in placed):
+                    continue
+                base = p_   # (the card's foot is on the original's hillside)
+                tree(trunks, base, float(np.clip(h_, 6.0, 14.0)), 1000 + nrow)
+                placed.append(p_)
+                nrow += 1
+        print('trees: %d along the original\'s tree walls' % nrow)
     # the start: floodlights on the facades over the grid (the race's own lighting), cool white, aimed down at the road
     for sv in (0, 10, 70, 130, 190, 250):
         x = C.station_at(L, sv)
@@ -3134,9 +3251,17 @@ def scene():
     build_world()
     json.dump({'signs': SIGNS, 'lamps': len(LAMPS), 'shops_lit': len(SPILL)}, open(os.path.join(OUT, 'placed.json'), 'w'), indent=1)
     bad = keepout_check()
+    missing = sorted({f'{m.name}: {n.image.name if n.image else "(no image)"}' for m in bpy.data.materials if m.use_nodes for n in m.node_tree.nodes
+                      if n.type == 'TEX_IMAGE' and (n.image is None or not n.image.has_data and not (n.image.filepath and os.path.exists(bpy.path.abspath(n.image.filepath))) and n.image.source == 'FILE')})
+    if missing:
+        bad['missing textures (magenta)'] = {'points': len(missing), 'materials': {}, 'list': missing[:40]}
+    print('textures: %d missing' % len(missing))
     mis = opening_check()
     if mis:
         bad['misplaced door / window / interior'] = {'points': len(mis), 'materials': {}, 'list': mis[:40]}
+    iou = marking_check()
+    if iou is not None and iou < 0.9:
+        bad['road markings unlike the original\'s (IoU %.3f < 0.9)' % iou] = {'points': 1, 'materials': {}}
     if GROUND.get('road_seams'):
         bad['road seams (not road, off the game\'s height, or a step, seen from above on the road grid)'] = {'points': len(GROUND['road_seams']), 'materials': {}, 'list': GROUND['road_seams']}
     if GROUND.get('holes'):
@@ -3221,6 +3346,11 @@ def review_cameras():
     n.z = hd.z = 0
     eye = c - n.normalized() * 8.0 - hd.normalized() * 5.0 + Vector((0, 0, 2.6))
     cams['owner_f340_left_shops'] = (eye, hd.normalized() * 1.0 + n.normalized() * 0.12 + Vector((0, 0, -0.1)), C.CAMERA_FOV_Y)
+    # the owner's race-time frames from the game's own camera (the dump's eye path; race time t s ~ look frame 205 + 60 t):
+    # 4.41 s at the first corner (73_road_f441.png), 5.58 s (68.png), 12.25 s the jump (69.png)
+    for name, lf in (('f441_corner', 470), ('owner_f558', 540), ('jump_f1225', 940)):
+        e_, f_ = C.camera_at(L, lf)
+        cams[name] = (Vector(S.b(e_)), Vector(C.look_dir_blender(f_)), C.CAMERA_FOV_Y)
     for name, eye, d in high_cameras():
         if name.startswith('crest'):
             cams[name] = (eye, d, C.CAMERA_FOV_Y)

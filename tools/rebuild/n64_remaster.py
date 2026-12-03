@@ -245,3 +245,76 @@ def towers(d, info, L, near_ft=300.0, far_ft=4000.0, cell_ft=60.0, min_h_m=30.0)
                     'width_ft': float(pu.max() - pu.min()), 'depth_ft': float(pv.max() - pv.min()), 'height_m': float((y1 - y0) * FT),
                     'family': fam})
     return out
+
+
+class GamePaint:
+    """the original's road paint at a point (game feet x, z): its road triangles (the layout's road texture keys) with their uvs, the
+    texture mirrored as the N64 strip mirrors it; yellow(x, z) -> True / False, None where no road triangle of the original lies"""
+    ROAD = (0xfcf42347fee8b9d9, 0x53ab51a762c94273, 0xad6e4008eb97e856)
+
+    def __init__(self, d, cell=8.0):
+        sel = np.isin(d['meta'][:, 0], np.array(self.ROAD, np.uint64))
+        self.T, self.U, self.K = d['tris'][sel], d['uvs'][sel], d['meta'][sel, 0]
+        self.tex = {int(k): np.frombuffer(bytes.fromhex(str(hx)), np.uint8).reshape(int(h), int(w), 4)
+                    for k, w, h, hx in zip(d['texkeys'], d['texw'], d['texh'], d['texhex']) if int(k) in self.ROAD}
+        self.cell = cell
+        self.grid = {}
+        for i, t in enumerate(self.T):
+            for gx in range(int(t[:, 0].min() // cell), int(t[:, 0].max() // cell) + 1):
+                for gz in range(int(t[:, 2].min() // cell), int(t[:, 2].max() // cell) + 1):
+                    self.grid.setdefault((gx, gz), []).append(i)
+
+    def u_at(self, x, z):
+        """the original's road texture u at (x, z) (texels, unmirrored), None off its road"""
+        for i in self.grid.get((int(x // self.cell), int(z // self.cell)), []):
+            (x0, z0), (x1, z1), (x2, z2) = [(q[0], q[2]) for q in self.T[i]]
+            dd = (z1 - z2) * (x0 - x2) + (x2 - x1) * (z0 - z2)
+            if abs(dd) < 1e-12:
+                continue
+            a = ((z1 - z2) * (x - x2) + (x2 - x1) * (z - z2)) / dd
+            b = ((z2 - z0) * (x - x2) + (x0 - x2) * (z - z2)) / dd
+            c = 1 - a - b
+            if min(a, b, c) < -1e-6:
+                continue
+            return a * self.U[i][0][0] + b * self.U[i][1][0] + c * self.U[i][2][0]
+        return None
+
+    def w_of_u(self, Lp, Rp, u, w0):
+        """where across a row (Lp..Rp, game feet) the original's road has texture u: bisection near w0 (0..1 across), or w0"""
+        f = lambda w: self.u_at(Lp[0] + (Rp[0] - Lp[0]) * w, Lp[2] + (Rp[2] - Lp[2]) * w)
+        a, b = max(0.0, w0 - 0.06), min(1.0, w0 + 0.06)
+        fa, fb = f(a), f(b)
+        if fa is None or fb is None or (fa - u) * (fb - u) > 0:
+            return w0
+        for _ in range(24):
+            m = (a + b) / 2
+            fm = f(m)
+            if fm is None:
+                return w0
+            if (fa - u) * (fm - u) <= 0:
+                b, fb = m, fm
+            else:
+                a, fa = m, fm
+        return (a + b) / 2
+
+    def yellow(self, x, z):
+        for i in self.grid.get((int(x // self.cell), int(z // self.cell)), []):
+            (x0, z0), (x1, z1), (x2, z2) = [(q[0], q[2]) for q in self.T[i]]
+            dd = (z1 - z2) * (x0 - x2) + (x2 - x1) * (z0 - z2)
+            if abs(dd) < 1e-12:
+                continue
+            a = ((z1 - z2) * (x - x2) + (x2 - x1) * (z - z2)) / dd
+            b = ((z2 - z0) * (x - x2) + (x0 - x2) * (z - z2)) / dd
+            c = 1 - a - b
+            if min(a, b, c) < -1e-6:
+                continue
+            u = a * self.U[i][0][0] + b * self.U[i][1][0] + c * self.U[i][2][0]
+            v = a * self.U[i][0][1] + b * self.U[i][1][1] + c * self.U[i][2][1]
+            px = self.tex.get(int(self.K[i]))
+            if px is None:
+                return None
+            h, w = px.shape[:2]
+            mir = lambda q, n: (int(np.floor(q)) % (2 * n)) if (int(np.floor(q)) % (2 * n)) < n else 2 * n - 1 - (int(np.floor(q)) % (2 * n))
+            p = px[mir(v, h), mir(u, w)].astype(float) / 255
+            return bool(p[3] > 0.5 and p[0] > 0.45 and p[1] > 0.3 and p[2] < 0.6 * p[0] and p[0] - p[2] > 0.2)
+        return None

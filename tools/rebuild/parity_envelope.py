@@ -31,15 +31,20 @@ import common as C  # noqa: E402
 from keepout import KeepOut  # noqa: E402  (the judge's one keep-out definition)
 
 
+def stretch_seeds():
+    """the stretch's centre line every 0.5 m (as the judge seeds its course: geom.py seeds=Samples.c)"""
+    return C.stations(C.layout(), 0.5)[0]
+
+
 def main():
     if '--test' in argv:   # the build's check: the judge's own test on the scene's points (POINTS.npy, game feet) -> OUT.npy masks
         pts = np.load(argv[argv.index('--test') + 1])
-        ko = KeepOut()
+        ko = KeepOut(seeds=stretch_seeds())
         car, eye = ko.test(pts)
         np.save(OUT, np.stack([car, eye], 1))
         print('parity keep-out test', len(pts), 'points:', int(car.sum()), 'car,', int((eye & ~car).sum()), 'eye')
         return
-    ko = KeepOut()
+    ko = KeepOut(seeds=stretch_seeds())
     course = ko.course
     E = ko.eyes
     # the ground under every course cell (every 2 ft, spread to its 1 ft cells; the nearest found where the query finds none)
