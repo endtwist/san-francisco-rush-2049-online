@@ -11,6 +11,10 @@
 //   u0 v0 u1 v1                its cell in the replacement image, in N64 texel units (image texels / scale, end exclusive)
 //   left top right bottom      how far the cell runs past the box on each side (N64 texels)
 //
+// A page with "msdf": 1 or 2 is a distance field (tools/remaster/font_vectors.py) standing for an I4 or IA8 page: every texel
+// holds the multi-channel signed distance to the glyph outlines, and the shader (sample_tile, told by tsize.w = 1 + msdf)
+// makes the texel the page's format would hold for the coverage at each screen pixel.
+//
 // A texture rectangle whose texture has glyph cells and that samples exactly one glyph box (s from x0 to x1 + 1, t from
 // y0 to y1 + 1, not mirrored or rotated) is drawn from the cell instead: its texture rectangle becomes the cell and its
 // screen rectangle grows by the same amount on each side, so the glyph keeps the replacement's size and may overhang its
@@ -31,6 +35,8 @@ public struct RHLEGlyphPage {
     /// Replacement texels per N64 texel.
     public let scale: Float
     let cells: [UInt64: RHLEGlyphCell]
+    /// 0: a coverage page; 1 / 2: a distance-field page standing for an I4 / IA8 page.
+    public var msdf: Int = 0
 
     static func boxKey(_ x0: Int, _ y0: Int, _ x1: Int, _ y1: Int) -> UInt64 {
         UInt64(UInt16(truncatingIfNeeded: x0)) | UInt64(UInt16(truncatingIfNeeded: y0)) << 16
@@ -57,7 +63,8 @@ public struct RHLEGlyphPage {
                 cells[boxKey(g[0].intValue, g[1].intValue, g[2].intValue, g[3].intValue)] =
                     RHLEGlyphCell(u0: f[4], v0: f[5], u1: f[6], v1: f[7], left: f[8], top: f[9], right: f[10], bottom: f[11])
             }
-            pages[key] = RHLEGlyphPage(scale: scale, cells: cells)
+            let msdf = (page["msdf"] as? NSNumber)?.intValue ?? 0
+            pages[key] = RHLEGlyphPage(scale: scale, cells: cells, msdf: msdf == 1 || msdf == 2 ? msdf : 0)
         }
         return pages
     }

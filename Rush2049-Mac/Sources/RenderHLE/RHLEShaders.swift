@@ -35,7 +35,7 @@ enum RHLEShaders {
         int4 a0; int4 a1;     // alpha combiner                                 [uber only]
         float4 prim, env, fogc, blendc, fill;
         float4 tile[8];       // per tile: shift factor s,t ; uls, ult (texels)
-        float4 tsize[8];      // per tile: W, H, bilinear, sampled
+        float4 tsize[8];      // per tile: W, H, bilinear, sampled (2 / 3: a distance-field I4 / IA8 font page)
         int4 mode;            // cycle type, kind, alpha compare, cycle-0 blender in shader
         int4 bl0;             // blender cycle 0: P, A, M, B
         int4 bl1;             // final blender:   P, A, M, B
@@ -101,10 +101,28 @@ enum RHLEShaders {
     // hardware's own (the derivatives of the interpolated coordinate; single-sample targets, output unchanged).
     struct RHLEGrad { float2 dx, dy; bool use; };
 
+    // A distance-field font page (RHLEGlyphPage.msdf; tools/remaster/font_vectors.py): the median of the three distances at
+    // level 0 (bilinear, whatever the draw's filter), made coverage over one screen pixel (MSDF_RANGE N64 texels span 0..1),
+    // then the texel an I4 page (intensity in grey and alpha) or an IA8 page (grey and alpha) holds for that coverage; 13/15:
+    // the N64 fonts' brightest intensity. tsize.w is the draw's, so the branch and the derivatives are in uniform control flow.
+    constant float MSDF_RANGE = 1.0;
+    static float4 sample_msdf(texture2d<float> t, float2 st, float2 tc, float4 tile, float4 tsize, RHLEGrad g) {
+        constexpr sampler bilinear(filter::linear, mip_filter::none, address::clamp_to_edge);
+        float3 m = t.sample(bilinear, tc / tsize.xy, level(0)).rgb;
+        float sd = max(min(m.r, m.g), min(max(m.r, m.g), m.b)) - 0.5;
+        float2 dx = g.use ? g.dx : dfdx(st), dy = g.use ? g.dy : dfdy(st);
+        float2 fw = abs(dx * tile.xy) + abs(dy * tile.xy);   // N64 texels per screen pixel
+        float px = max(0.5 * (MSDF_RANGE / max(fw.x, 1e-6) + MSDF_RANGE / max(fw.y, 1e-6)), 1.0);
+        float cov = clamp(sd * px + 0.5, 0.0, 1.0);
+        float i = cov * (13.0 / 15.0);
+        return tsize.w < 2.5 ? float4(i) : float4(float3(13.0 / 15.0), cov);
+    }
+
     static float4 sample_tile(texture2d<float> t, sampler s, float2 st, float4 tile, float4 tsize, RHLEGrad g) {
         if (tsize.w < 0.5) return float4(0.0);
         float2 tc = st * tile.xy - tile.zw;            // shifted, minus uls/ult
         if (tsize.z > 0.5) tc += 0.5;                  // bilinear: N64 texel centres at integers
+        if (tsize.w > 1.5) return sample_msdf(t, st, tc, tile, tsize, g);
         if (g.use) {
             float2 scale = tile.xy / tsize.xy;          // d(uv)/d(st)
             return t.sample(s, tc / tsize.xy, gradient2d(g.dx * scale, g.dy * scale));

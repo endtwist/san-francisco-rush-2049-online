@@ -868,6 +868,8 @@ public final class RHLERenderer {
                 if e.substituted, let glyphs = textures.glyphPage(info.key) {
                     let (w, h) = glyphs.sampleSize(width: e.texture.width, height: e.texture.height)
                     tsize.x = w; tsize.y = h
+                    // a distance-field page: the shader reads coverage from it (tsize.w = 1 + format)
+                    if glyphs.msdf != 0 { tsize.w = 1 + Float(glyphs.msdf) }
                 }
                 modeS = info.modeS; modeT = info.modeT
             }

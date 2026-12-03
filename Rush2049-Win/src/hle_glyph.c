@@ -3,6 +3,7 @@
  *
  * textures/glyph_boxes.json (tools/remaster/fonts.py):
  *   {"<KEY>": {"scale": 8, "glyphs": [[x0, y0, x1, y1, u0, v0, u1, v1, left, top, right, bottom], ...]}, ...}
+ * and "msdf": 1 or 2 on a page that is a distance field (tools/remaster/font_vectors.py; hle_internal.h HLE_MSDF_*).
  * A texture rectangle whose texture has glyph cells and that samples exactly one glyph box (s from x0 to x1 + 1, t from
  * y0 to y1 + 1, not mirrored or rotated) is drawn from the cell instead: its texture rectangle becomes the cell and its
  * screen rectangle grows by the same amount on each side. View only: the frame's vertices are copied, never changed. */
@@ -59,6 +60,8 @@ int hle_glyph_pages_parse(const char *text, HleGlyphPage **pages)
         HleGlyphPage *p = &out[n];
         p->key = key;
         p->scale = (float)scale;
+        int msdf = (int)json_num(json_get(m, "msdf"), 0);
+        p->msdf = msdf == HLE_MSDF_I4 || msdf == HLE_MSDF_IA8 ? msdf : 0;
         p->cells = calloc((size_t)(glyphs->n > 0 ? glyphs->n : 1), sizeof *p->cells);
         if (!p->cells) continue;
         for (int g = 0; g < glyphs->n; g++) {
