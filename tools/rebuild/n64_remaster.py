@@ -133,3 +133,115 @@ def clusters(d, L, hw_ft=300.0, far_ft=0.0, min_height_m=4.0):
         out.append({'tris': t, 'keys': M[g, 0].astype(np.uint64), 'uvs': U[g], 'height_m': hgt, 'centre': t.reshape(-1, 3).mean(0),
                     'near_ft': float(dist[g].min())})
     return out
+
+
+def lot_params(d, info, L):
+    """the original's building at each rebuilt lot (layout lots: the N64 building line), measured from its own faces: those standing
+    on the lot's stretch of street, its facade line to 25 ft behind it, upright. Per lot index: height (m above the street), the
+    material family by face area (and its colour), the window density (the texture's windows per square metre of facade), and how
+    its height varies along the street (a step: the upper part set back or a lower wing). Only measurements: nothing of the original
+    is kept"""
+    T, M, U = d['tris'], d['meta'], d['uvs']
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    area = np.linalg.norm(n, axis=1) / 2
+    up = np.abs(n[:, 1]) / (np.linalg.norm(n, axis=1) + 1e-9) < 0.3
+    c = T.mean(1)
+    st = L['stations']
+    S_ = np.array([s['s'] for s in st])
+    cs = np.array([[s['centre'][0], s['centre'][2]] for s in st])
+    nr = np.array([s['normal'] for s in st])
+    k = np.argmin(np.hypot(c[:, None, 0] - cs[None, :, 0], c[:, None, 2] - cs[None, :, 1]), axis=1)
+    sv = S_[k]
+    lat = ((c[:, 0] - cs[k, 0]) * nr[k, 0] + (c[:, 2] - cs[k, 1]) * nr[k, 1])
+    gy = np.array([s['centre'][1] for s in st])[k]
+    out = {}
+    for li, lot in enumerate(L['lots']):
+        sg = 1 if lot['side'] == 'left' else -1
+        sel = up & (sv >= lot['s0'] - 2) & (sv <= lot['s1'] + 2) & (lat * sg > lot['offset'] - 4) & (lat * sg < lot['offset'] + 25) \
+            & (M[:, 2] == 0) & (M[:, 3] == 0)
+        if not sel.any():
+            continue
+        tops = T[sel][..., 1].max(1) - gy[sel]
+        h = float(np.percentile(tops, 95)) * FT
+        fam_area = {}
+        wins, warea = 0.0, 0.0
+        for i in np.flatnonzero(sel):
+            inf = info.get(int(M[i, 0]))
+            if not inf or inf['family'] in ('sign', 'grass'):
+                continue
+            fam_area.setdefault(inf['family'], [0.0, np.zeros(3)])
+            fam_area[inf['family']][0] += area[i]
+            fam_area[inf['family']][1] += area[i] * np.array(inf['colour'])
+            e1, e2 = U[i][1] - U[i][0], U[i][2] - U[i][0]
+            uvA = abs(e1[0] * e2[1] - e1[1] * e2[0]) / 2
+            wins += len(inf['windows']) * uvA / max(inf['w'] * inf['h'], 1)
+            warea += area[i] * FT * FT
+        if not fam_area:
+            continue
+        fam = max(fam_area, key=lambda f: fam_area[f][0])
+        col = fam_area[fam][1] / max(fam_area[fam][0], 1e-9)
+        # the roofline along the street: the top in thirds of the lot
+        thirds = []
+        for a, b in ((0, 1 / 3), (1 / 3, 2 / 3), (2 / 3, 1)):
+            s0, s1 = lot['s0'] + (lot['s1'] - lot['s0']) * a, lot['s0'] + (lot['s1'] - lot['s0']) * b
+            m_ = sel & (sv >= s0) & (sv <= s1)
+            thirds.append(float(np.percentile(T[m_][..., 1].max(1) - gy[m_], 95)) * FT if m_.any() else h)
+        out[li] = {'height_m': h, 'family': fam, 'colour': tuple(float(v) for v in col), 'win_density': wins / max(warea, 1e-9),
+                   'roofline_m': thirds}
+    return out
+
+
+def towers(d, info, L, near_ft=300.0, far_ft=4000.0, cell_ft=60.0, min_h_m=30.0):
+    """the original's skyline beyond the corridor: its tall upright faces gathered in cells and joined into towers (neighbouring cells
+    of a like height): per tower its footprint (centre, the dominant facade direction, width, depth: game feet), height (m over its
+    foot), material family and colour. Measurements only"""
+    T, M = d['tris'], d['meta']
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    up = np.abs(n[:, 1]) / (np.linalg.norm(n, axis=1) + 1e-9) < 0.3
+    c = T.mean(1)
+    cs = np.array([[s['centre'][0], s['centre'][2]] for s in L['stations']])
+    dist = np.min(np.hypot(c[:, None, 0] - cs[None, :, 0], c[:, None, 2] - cs[None, :, 1]), axis=1)
+    sel = np.flatnonzero(up & (dist > near_ft) & (dist < far_ft) & (M[:, 3] == 0))
+    cells = {}
+    for i in sel:
+        key = (int(c[i, 0] // cell_ft), int(c[i, 2] // cell_ft))
+        cells.setdefault(key, []).append(i)
+    tall = {k_: v for k_, v in cells.items() if (T[v][..., 1].max() - T[v][..., 1].min()) * FT > min_h_m}
+    seen, out = set(), []
+    for k_ in tall:
+        if k_ in seen:
+            continue
+        st_, grp = [k_], []
+        seen.add(k_)
+        while st_:
+            a = st_.pop()
+            grp.append(a)
+            for dx in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    b = (a[0] + dx, a[1] + dz)
+                    if b in tall and b not in seen:
+                        seen.add(b)
+                        st_.append(b)
+        idx = np.concatenate([tall[g] for g in grp])
+        P = T[idx].reshape(-1, 3)
+        y0, y1 = P[:, 1].min(), P[:, 1].max()
+        xz = P[:, [0, 2]]
+        cen = xz.mean(0)
+        # the dominant facade direction: the area-weighted normal angle (mod 90 degrees)
+        nn = n[idx][:, [0, 2]]
+        ang = np.arctan2(nn[:, 1], nn[:, 0]) % (np.pi / 2)
+        wgt = np.linalg.norm(n[idx], axis=1)
+        a0 = float(np.angle(np.sum(wgt * np.exp(4j * ang))) / 4)
+        ax_ = np.array([np.cos(a0), np.sin(a0)])
+        ay_ = np.array([-ax_[1], ax_[0]])
+        pu, pv = (xz - cen) @ ax_, (xz - cen) @ ay_
+        fams = {}
+        for i in idx:
+            inf = info.get(int(M[i, 0]))
+            if inf and inf['family'] not in ('sign', 'grass'):
+                fams[inf['family']] = fams.get(inf['family'], 0) + 1
+        fam = max(fams, key=fams.get) if fams else 'concrete'
+        out.append({'centre': (float(cen[0]), float(y0), float(cen[1])), 'axis': (float(ax_[0]), float(ax_[1])),
+                    'width_ft': float(pu.max() - pu.min()), 'depth_ft': float(pv.max() - pv.min()), 'height_m': float((y1 - y0) * FT),
+                    'family': fam})
+    return out

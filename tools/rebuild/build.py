@@ -1181,6 +1181,16 @@ class Frame:
             hit = bvh.ray_cast(Vector((p.x, p.y, 400)) - self.y * 0.8, Vector((0, 0, -1)))
             return hit[0].z if hit[0] else S.b(a['centre'])[2]
         self.ga, self.gb = g(A), g(B)
+        # where the game's course runs right up to this line (no wall of its own here), the facade steps back until nothing at its
+        # foot is in the car's or the camera's way
+        for _ in range(14):
+            pts = [A.lerp(B, t) + self.y * yy + Vector((0, 0, self.ga + (self.gb - self.ga) * t + dz))
+                   for t in np.linspace(0, 1, 30) for yy in (-0.25, 0.0, 0.4, 0.8, 1.2) for dz in np.arange(0.2, 6.5, 0.4)]
+            if not on_course(*pts):
+                break
+            self.o = self.o + self.y * 0.3
+            A, B = A + self.y * 0.3, B + self.y * 0.3
+            self.ga, self.gb = g(A), g(B)
         self.lot = lot
 
     def p(self, x, y, z):
@@ -1562,8 +1572,34 @@ def side_walls(G, E, F, W, D, zb, z_upper, top, fh, wall):
             E.quad(back if sgn > 0 else [back[1], back[0], back[3], back[2]], 'emit_rooms', atlas_uv(R.randrange(16)))
 
 
-def building(G, E, F, lot, feature=None, depth=None):
+FAMILY_TYPE = {'brick': 'brick', 'brick_brown': 'brick', 'stucco': 'plaster', 'stucco_warm': 'plaster', 'stucco_colour': 'plaster',
+               'concrete': 'tiled', 'glass': 'tower'}
+
+
+def lot_wall(li, t, P):
+    """the facade material for a lot from the original's: its family's PBR set in the original's colour (a little deeper for the
+    night): our own textures, the original's colour family"""
+    fam, col = P['family'], np.array(P['colour'])
+    base = {'brick': 'brick_red' if col[0] > col[2] * 1.25 else 'brick_brown', 'plaster': 'stucco' if col.mean() > 0.55 else 'painted',
+            'tiled': 'stone', 'tower': 'concrete_panels'}[t]
+    tid, tile = {'brick_red': ('brick_wall_10', 2.2), 'brick_brown': ('dark_brick_wall', 2.4), 'stucco': ('beige_wall_001', 2.4),
+                 'painted': ('painted_plaster_wall', 2.5), 'stone': ('concrete_wall_003', 2.6), 'concrete_panels': ('concrete_tile_facade', 3.0)}[base]
+    name = 'wall_lot%02d' % li
+    if name not in TILE:
+        tint = np.clip(col / max(col.max(), 1e-3) * min(0.9, 0.35 + col.max()), 0.12, 0.92) * (1.6 if base == 'concrete_panels' else 1.0)
+        TILE[name] = (tid, tile, tuple(float(v) for v in np.clip(tint, 0.05, 1.6)), 0.85, 0.0)
+    return name
+
+
+def building(G, E, F, lot, feature=None, depth=None, P=None, li=0):
+    """a lot's building; with P (the original's building there, measured: n64_remaster.lot_params) its type from the original's
+    material family, its height and storeys from the original's, its wall in the original's colour family, its bays from the
+    original's window density"""
     t = lot['type']
+    if P:
+        t = FAMILY_TYPE.get(P['family'], t)
+        if P['family'] == 'glass' and P['height_m'] < 25:   # a dark facade low down: dark masonry, not a curtain wall
+            t = 'tiled'
     W = F.width
     ga, gb = F.ga, F.gb
     zf = max(ga, gb) + 0.05
@@ -1571,7 +1607,9 @@ def building(G, E, F, lot, feature=None, depth=None):
     h64 = max(lot['n64_height'], 30) * FT
     gfh = 4.6
     fh = {'brick': 3.3, 'plaster': 3.3, 'tower': 3.7, 'tiled': 3.5}[t]
-    if t == 'tower':
+    if P:   # the original's height: its storeys at ours
+        nf = max(1, int(round((P['height_m'] - gfh) / fh)))
+    elif t == 'tower':
         nf = max(6, int((h64 + R.uniform(8, 30) - gfh) / fh))
     elif t == 'plaster':
         nf = max(2, min(4, int((h64 - gfh) / fh)))
@@ -1582,6 +1620,8 @@ def building(G, E, F, lot, feature=None, depth=None):
     wall = {'brick': R.choice(['brick', 'brick_dark', 'brick_red', 'brick_brown']), 'plaster': R.choice(['plaster_ochre', 'plaster_teal', 'plaster_rose', 'plaster_grey', 'plaster_slate', 'plaster_weathered',
                                                                          'plaster_weathered', 'stucco', 'stucco']),
             'tower': 'concrete_panels', 'tiled': R.choice(['facade_tiles', 'tile_green', 'stone'])}[t]
+    if P:
+        wall = lot_wall(li, t, P)
     # sides and back (plain), the roof
     for (xa, xb) in ((0, 0), (W, W)):
         pass
@@ -1596,6 +1636,8 @@ def building(G, E, F, lot, feature=None, depth=None):
     grime_band(G, F, W)
     # the upper floors: bays of windows
     bay = {'brick': 2.6, 'plaster': 3.0, 'tower': 3.2, 'tiled': 3.0}[t]
+    if P and P['win_density'] > 0:   # the original's window rhythm: its windows per square metre as our bays
+        bay = float(np.clip(1.0 / math.sqrt(P['win_density'] * 1.4), 2.0, 4.5))
     nb = max(1, int((W - 1.0) / bay))
     bw = (W - 1.0) / nb
     z = zf + gfh
@@ -1729,6 +1771,8 @@ def mat_plain_image(name, img):
 
 
 SKIPPED_LOTS = []
+LOT_PARAMS = {}       # lot index -> the original's building there, measured (n64_remaster.lot_params)
+ORIGINAL_TOWERS = []  # the original's skyline towers, measured (n64_remaster.towers)
 
 
 def build_buildings(col, bvh):
@@ -1755,7 +1799,7 @@ def build_buildings(col, bvh):
         g0 = min(F.ga, F.gb)
         D = None
         for d in ((40.0, 30.0, 22.0, 16.0, 12.0, 9.0, 6.0, 4.0) if lot['type'] == 'tower' else (36.0, 26.0, 16.0, 12.0, 9.0, 6.0, 4.0)):   # the block runs back
-            foot = [F.p(x, y, g0 + z) for x in np.linspace(0.3, F.width - 0.3, 10) for y in np.linspace(0.3, d, 10) for z in (0.5, 3.0, 6.0)]
+            foot = [F.p(x, y, g0 + z) for x in np.linspace(-0.4, F.width + 0.4, 12) for y in np.linspace(0.3, d + 0.4, 10) for z in (0.5, 3.0, 6.0, 9.0)]
             if not on_course(*foot):   # as deep as the block is: the game's course may run behind it (another street)
                 D = d
                 break
@@ -1763,7 +1807,7 @@ def build_buildings(col, bvh):
             SKIPPED_LOTS.append((i, lot['side'], round(lot['s0']), round(lot['s1'])))
             top = building(Gn, En, F, lot, feature='screen' if i == feature else None, depth=6.0)
             continue
-        top = building(G, E, F, lot, feature='screen' if i == feature else None, depth=D)
+        top = building(G, E, F, lot, feature='screen' if i == feature else None, depth=D, P=LOT_PARAMS.get(i), li=i)
         if i == board:
             billboard(G, E, F, top)
         tops.append((i, top))
@@ -2624,12 +2668,12 @@ def emit_colour(name, rgb, strength):
 ACCENTS = [('accent_cyan', (0.25, 0.85, 1.0)), ('accent_magenta', (1.0, 0.25, 0.75)), ('accent_amber', (1.0, 0.62, 0.2)), (None, None)]
 
 
-def tower(G, base, ax, ay, w, dd, h, r):
+def tower(G, base, ax, ay, w, dd, h, r, kind=None):
     """a distant building with its own architecture on its footprint (base centre, axes, width, depth, height): a podium, the shaft
     (set back on a tall one) and a crown; a facade tile per kind at real scale (1.5 m bays, 3.5 m floors: 12 x 28 m a tile), lit rooms
     in clusters; a lit accent band at the crown on some (the scene's cyan, magenta, amber), and on the roof a water tank, plant, an
     antenna with its red aviation light"""
-    kind = r.choice(['glass', 'glass', 'concrete', 'apartment']) if h > 70 else r.choice(['concrete', 'brick', 'apartment', 'brick'])
+    kind = kind or (r.choice(['glass', 'glass', 'concrete', 'apartment']) if h > 70 else r.choice(['concrete', 'brick', 'apartment', 'brick']))
     fac = sky_facade(kind)
     if h > 60:
         parts = [(1.0, 0.0, min(12.0, h * 0.12)), (0.88, min(12.0, h * 0.12), h * 0.82), (0.7, h * 0.82, h)]
@@ -2699,6 +2743,27 @@ def build_skyline(col, bvh=None):
     side = Vector((-hd.y, hd.x, 0))
     r = random.Random(7)
     spots = []
+    if ORIGINAL_TOWERS:   # the original's own towers, where it has them, at their height and footprint, in their material family
+        kinds = {'glass': 'glass', 'concrete': 'concrete', 'brick': 'brick', 'brick_brown': 'brick', 'stucco': 'apartment',
+                 'stucco_warm': 'apartment', 'stucco_colour': 'apartment'}
+        n_ = 0
+        for tw in ORIGINAL_TOWERS:
+            if tw['depth_ft'] < 15 or tw['width_ft'] < 15:
+                continue   # a flat backdrop card, not a tower
+            base = Vector(S.b(tw['centre']))
+            ax = Vector(S.b((tw['centre'][0] + tw['axis'][0], tw['centre'][1], tw['centre'][2] + tw['axis'][1]))) - base
+            ax.z = 0
+            ax.normalize()
+            ay = Vector((-ax.y, ax.x, 0))
+            w = float(np.clip(tw['width_ft'] * FT, 12, 70))
+            dd = float(np.clip(tw['depth_ft'] * FT, 12, 70))
+            h = tw['height_m']
+            if footprint_on_course(base - Vector((0, 0, 40)), ax * w / 2 * 1.05, ay * dd / 2 * 1.05, h + 40):
+                continue
+            tower(E, base - Vector((0, 0, 40.0)), ax, ay, w, dd, h + 40.0, random.Random(n_), kind=kinds.get(tw['family'], 'concrete'))
+            n_ += 1
+        print('skyline: %d of the original\'s towers' % n_)
+        return E.build(col)
     # the vista past the end (the runtime hides the N64 buildings there): three layers, tall enough to clear the hill's crest from
     # the straight (eye ~30 m up at f1600, the crest ~48 m higher 170 m on: a slope of ~0.28)
     for (n_, d0, d1, h0, h1) in ((10, 110, 260, 50, 110), (16, 260, 600, 150, 280), (16, 600, 1400, 260, 480)):
@@ -2963,7 +3028,14 @@ def scene():
     build_ground(col)
     bvh = ground_bvh()
     dump = opt('--n64', '/tmp/online-rebuild/work/layout.npz')
-    REMASTER[0] = os.path.exists(dump) and '--procedural' not in argv
+    REMASTER[0] = os.path.exists(dump) and '--remaster-faces' in argv   # (the face re-skin: kept behind its flag)
+    if os.path.exists(dump) and '--procedural' not in argv:   # the original's buildings and towers, measured, drive ours
+        import n64_remaster as NR
+        d_ = np.load(dump, allow_pickle=True)
+        inf_ = NR.texture_info(d_)
+        LOT_PARAMS.update(NR.lot_params(d_, inf_, L))
+        ORIGINAL_TOWERS.extend(NR.towers(d_, inf_, L))
+        print('the original, measured: %d lots, %d towers' % (len(LOT_PARAMS), len(ORIGINAL_TOWERS)))
     build_terrain(col)
     if REMASTER[0]:   # the original's own buildings, remastered (the dump is local: without it, the procedural blocks)
         bobs = build_n64_city(col, dump)
