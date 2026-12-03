@@ -24,7 +24,7 @@
  * seed bots of online/dev/seed-lobby.ts use it too */
 #define LOBBY_BUILD_HASH "20490001"
 /* the peer protocol's version (online/lib/protocol/types.ts PROTOCOL_VERSION): the lobby lets only its own version into the rooms */
-#define ONLINE_PROTOCOL_VERSION 2
+#define ONLINE_PROTOCOL_VERSION 3   /* 3: spectators (WATCH / SNAPSHOT); this client does not serve or take them */
 
 double lobby_client_now_ms(void)
 {
