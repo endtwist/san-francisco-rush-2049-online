@@ -58,7 +58,13 @@
     const records = M._malloc(30 * 4 * 16), partRecords = M._malloc(17 * 4 * 128);
     const stats = { r2: 0, playerDrawn: 0, playerMissing: 0, noCarNear: 0, noCarCalls: 0, noCarWithin60m: 0, noCarOnGameScreen: 0, game: 0, idleHidden: 0, missingLog: 0 };
     // a display frame without a render2 frame or a game frame of the look (a menu, the results): render2's canvas hides too
-    const watch = () => { if (++state.idle > 2 && canvas.style.visibility !== 'hidden') { canvas.style.visibility = 'hidden'; stats.idleHidden++; } requestAnimationFrame(watch); };
+    const watch = () => {
+      if (++state.idle > 2 && canvas.style.visibility !== 'hidden') { canvas.style.visibility = 'hidden'; gameCanvas.style.opacity = ''; stats.idleHidden++; }
+      requestAnimationFrame(watch);
+    };
+    // the HUD composited by render2 (one canvas; ?RUSH_RENDER2_HUD=gl keeps the game's canvas on top instead)
+    const hud = new URLSearchParams(location.search).get('RUSH_RENDER2_HUD') !== 'gl';
+    M.r2OverlaySource = gameCanvas;
     requestAnimationFrame(watch);
     globalThis.rushRender2 = {
       ready: () => !state.lost && M._r2web_ready() === 1,
@@ -111,11 +117,22 @@
         const now = performance.now(), dt = Math.min((now - state.last) / 1000, 0.1);
         state.last = now;
         const pr = projection || [0, 0, 0];
-        M._r2web_frame(dt, eye[0], eye[1], eye[2], forward[0], forward[1], forward[2], up[0], up[1], up[2], fovY, pr[0], pr[1], pr[2]);
+        // after the game's renderer has drawn the HUD on its (transparent, invisible) canvas in this same task: the HUD into render2's
+        // overlay, then render2's frame: one visible canvas
+        queueMicrotask(() => {
+          if (hud) M._r2web_overlay();
+          M._r2web_frame(dt, eye[0], eye[1], eye[2], forward[0], forward[1], forward[2], up[0], up[1], up[2], fovY, pr[0], pr[1], pr[2]);
+          // the rebuilt street's solids in the game's open space (the scene lane's list): the eye, the player's car
+          M._r2web_clips(clipBuf);
+          const cf = M.HEAPF32.subarray(clipBuf >> 2, (clipBuf >> 2) + 7);
+          if (cf[0] & 1) { stats.clipEye++; stats.clipEyeAt = [cf[1], cf[2], cf[3]].map((v) => +v.toFixed(1)); }
+          if (cf[0] & 2) { stats.clipCar++; stats.clipCarAt = [cf[4], cf[5], cf[6]].map((v) => +v.toFixed(1)); }
+        });
+        if (hud && gameCanvas.style.opacity !== '0') gameCanvas.style.opacity = '0';
         return 1;
       },
       // the game drew this frame itself (outside the stretch): render2's canvas, last frame's picture, hides
-      gameFrame: () => { stats.game++; if (canvas.style.visibility !== 'hidden') canvas.style.visibility = 'hidden'; },
+      gameFrame: () => { stats.game++; if (canvas.style.visibility !== 'hidden') canvas.style.visibility = 'hidden'; if (gameCanvas.style.opacity === '0') gameCanvas.style.opacity = ''; },
       stats: () => ({ ...stats }),
       resetStats: () => { for (const k in stats) stats[k] = typeof stats[k] === 'number' ? 0 : null; },
       // the game's own track (Rush2049-Win/src/hle_render2.c send_track): textures once, then each frame's triangles

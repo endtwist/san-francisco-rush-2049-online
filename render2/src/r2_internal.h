@@ -212,6 +212,13 @@ struct R2Renderer {
     int groundBuilt, groundW, groundH; float groundX0, groundZ0;
     uint32_t *groundStart, *groundTris;
     float carLift[R2_MAX_CARS];                       /* each body's lift onto the rebuilt ground (metres), smoothed */
+    uint32_t *solidStart, *solidTris; int solidBuilt;    /* every world triangle but the level ground, same cells as the ground's */
+    int clipEye, clipCar; float clipEyeAt[3], clipCarAt[3];   /* this frame: the eye / the player's car inside the rebuilt street's solids */
+    R2Texture2 overlay; int overlayOn;                 /* the host's 2D layer (render2_overlay_texture), this frame */
+    R2TrackTexture trackTextures[R2_MAX_TRACK_TEXTURES]; int ntrackTextures;
+    WGPUBuffer trackUniforms[4]; WGPUBindGroup trackUntextured[4];
+    WGPUBuffer trackVertices; R2Vertex *trackCpu; int trackVertexCap, trackVertexCount;
+    R2TrackBatch trackBatches[R2_MAX_TRACK_BATCHES]; int ntrackBatches;
     float objectModel[R2_MAX_OBJECTS][16], objectPrevModel[R2_MAX_OBJECTS][16];
     char sceneFolder[512];
     int pendingLoads, totalLoads;

@@ -35,5 +35,16 @@ addToLibrary({
       });
   },
 
+  // the page's 2D layer (r2_game.js: the game's WebGL canvas, HUD only) into render2's overlay texture: premultiplied, as displayed
+  r2js_copy_overlay__deps: ['$WebGPU'],
+  r2js_copy_overlay: (texture, w, h) => {
+    const source = Module['r2OverlaySource'];
+    if (!source || !texture) return 0;
+    const device = Module['preinitializedWebGPUDevice'];
+    const cw = Math.min(w, source.width), ch = Math.min(h, source.height);
+    device.queue.copyExternalImageToTexture({ source, flipY: false }, { texture: WebGPU.getJsObject(texture), premultipliedAlpha: true }, [cw, ch]);
+    return 1;
+  },
+
   r2js_now: () => performance.now(),
 });

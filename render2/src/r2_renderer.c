@@ -187,4 +187,12 @@ void render2_frame(R2Renderer *r, const R2Camera *camera, WGPUTextureView target
     for (int i = 0; i < 1 + r->ncars; i++) memcpy(r->objectPrevModel[i], r->objectModel[i], sizeof(float) * 16);
     r->historyValid = 1;
     r->frameIndex++;
+    r->overlayOn = 0;   /* the host's 2D layer: set again for each frame that has one */
+}
+
+WGPUTexture render2_overlay_texture(R2Renderer *r)
+{
+    if (!r->overlay.texture) return NULL;
+    r->overlayOn = 1;
+    return r->overlay.texture;
 }

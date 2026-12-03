@@ -96,6 +96,23 @@ EMSCRIPTEN_KEEPALIVE void r2web_parts(const float *records, int count)
     render2_set_parts(g_renderer, parts, count);
 }
 
+extern int r2js_copy_overlay(WGPUTexture texture, int w, int h);
+/* the page's 2D layer (Module.r2OverlaySource) over the next frame: 1 when copied */
+EMSCRIPTEN_KEEPALIVE int r2web_overlay(void)
+{
+    WGPUTexture t = render2_overlay_texture(g_renderer);
+    return t ? r2js_copy_overlay(t, g_width, g_height) : 0;
+}
+
+/* the last frame's clips (render2_clips) as 7 floats at out: flags, eye xyz, car xyz */
+EMSCRIPTEN_KEEPALIVE void r2web_clips(float *out)
+{
+    out[0] = (float)render2_clips(g_renderer, out + 1, out + 4);
+}
+
+EMSCRIPTEN_KEEPALIVE int r2web_track_texture(const uint8_t *rgba, int w, int h) { return render2_track_texture(g_renderer, rgba, w, h); }
+EMSCRIPTEN_KEEPALIVE void r2web_track(const float *verts, int nverts, const int32_t *batches, int nbatches) { render2_track(g_renderer, verts, nverts, batches, nbatches); }
+
 EMSCRIPTEN_KEEPALIVE void r2web_frame(double dt, float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY,
                                        float aspect, float centreX, float centreY)
 {

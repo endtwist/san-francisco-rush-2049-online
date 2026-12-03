@@ -409,7 +409,7 @@ void r2_passes_init(R2Renderer *r)
     r->reflResolveParams = r2_buffer(r->device, "reflection resolve params", 16, u);
     r->fogParams = r2_buffer(r->device, "fog params", 16, u);
     r->taaParams = r2_buffer(r->device, "taa params", 16, u);
-    r->toneParams = r2_buffer(r->device, "tone params", 32, u);
+    r->toneParams = r2_buffer(r->device, "tone params", 48, u);
     float fp[4] = { FOG_NEAR, FOG_FAR, (float)R2_FROXEL_Z, 0 };
     wgpuQueueWriteBuffer(r->queue, r->fogParams, 0, fp, sizeof fp);
 }
@@ -506,11 +506,17 @@ void r2_passes_bind(R2Renderer *r)
         R2Bind b[4] = { R2_SMP(0, r->linearClamp), R2_TEX(1, r->bloomDownViews[i]), R2_TEX(2, r->bloomUpViews[i]), R2_TEX(3, smaller) };
         r->bloomUpGroups[i] = compute_group(r, r->bloomUpPipeline, b, 4);
     }
+    if (r->overlay.width != r->out.width || r->overlay.height != r->out.height) {   /* the host's 2D layer: the output's size */
+        r2_texture_free(&r->overlay);
+        r->overlay = r2_texture(r->device, "overlay", r->out.width, r->out.height, 1, 1, WGPUTextureFormat_RGBA8Unorm,
+                                WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | WGPUTextureUsage_RenderAttachment,
+                                WGPUTextureDimension_2D, WGPUTextureViewDimension_2D);
+    }
     for (int parity = 0; parity < 2; parity++) {
         WGPUBindGroupLayout l = wgpuRenderPipelineGetBindGroupLayout(r->tonemapPipeline, 0);
-        R2Bind b[6] = { R2_BUF(0, r->frameUniforms), R2_TEX(1, R2_RES(r, r->resTaa[parity])->view), R2_TEX(2, r->bloomUpViews[0]),
-                        R2_TEX(3, r->lut3d.view), R2_SMP(4, r->linearClamp), R2_BUF(5, r->toneParams) };
-        r->passGroups[r->passTonemap][parity] = r2_bind_group(r->device, l, b, 6);
+        R2Bind b[7] = { R2_BUF(0, r->frameUniforms), R2_TEX(1, R2_RES(r, r->resTaa[parity])->view), R2_TEX(2, r->bloomUpViews[0]),
+                        R2_TEX(3, r->lut3d.view), R2_SMP(4, r->linearClamp), R2_BUF(5, r->toneParams), R2_TEX(6, r->overlay.view) };
+        r->passGroups[r->passTonemap][parity] = r2_bind_group(r->device, l, b, 7);
         wgpuBindGroupLayoutRelease(l);
     }
 }
@@ -526,7 +532,8 @@ void r2_pass_params(R2Renderer *r)
     wgpuQueueWriteBuffer(r->queue, r->reflResolveParams, 0, rr, sizeof rr);
     float taa[4] = { r->taaBlend, r->historyValid ? 1.0f : 0.0f, 0, 0 };
     wgpuQueueWriteBuffer(r->queue, r->taaParams, 0, taa, sizeof taa);
-    float tone[8] = { r->bloomIntensity, r->lutLogMin, r->lutLogMax, (float)r->lutSize, r->contrast, r->saturation, r->lutSize ? 0.0f : 1.0f, (float)r->bloomLevels };
+    float tone[12] = { r->bloomIntensity, r->lutLogMin, r->lutLogMax, (float)r->lutSize, r->contrast, r->saturation, r->lutSize ? 0.0f : 1.0f,
+                       (float)r->bloomLevels, r->overlayOn ? 1.0f : 0.0f, 0, 0, 0 };
     wgpuQueueWriteBuffer(r->queue, r->toneParams, 0, tone, sizeof tone);
     static ObjectUniforms o[R2_MAX_OBJECTS];
     memset(o, 0, sizeof o);
