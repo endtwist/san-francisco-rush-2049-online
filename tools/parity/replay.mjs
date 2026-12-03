@@ -30,38 +30,68 @@ await page.addInitScript((s) => { window.rushBootScriptLines = s; }, lines);
 const log = [];
 page.on('console', (m) => { log.push(m.text()); if (/error|abort|PAGEERROR/i.test(m.text())) console.log('page: ' + m.text().slice(0, 300)); });
 page.on('pageerror', (e) => { log.push('PAGEERROR ' + e.message); console.log('page error: ' + e.message); });
+page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log('[replay] navigated: ' + f.url().slice(0, 120)); });
+page.on('crash', () => console.log('[replay] page crashed'));
 await page.goto(args.url + '?' + q);
-let gl = 0, r2 = 0;
+if (mode === 'r2') {
+  // render2 loads its scene (~200 MB) while the game boots: the game is held (the quick start's P: its fields stop, the race is the
+  // same) until render2 is ready, so render2 draws from the race's first frame
+  await page.waitForFunction(() => window.rushReady && window.rushModule, null, { timeout: 300000 });
+  const field = () => page.evaluate(() => window.rushModule._web_field());
+  await page.focus('canvas').catch(() => {});
+  await page.keyboard.press('KeyP');
+  const f0 = await field();
+  await page.waitForTimeout(1500);
+  const f1 = await field();
+  console.log(`[replay] game held at field ${f1} (${f1 === f0 ? 'paused' : 'NOT paused: ' + f0 + ' -> ' + f1})`);
+  await page.waitForFunction(() => globalThis.rushRender2 && globalThis.rushRender2.ready(), null, { timeout: 600000, polling: 500 });
+  console.log(`[replay] render2 ready at field ${await field()}; the game goes on`);
+  if (args.r2set) {   // render2 settings for this run (the coverage pass: no sky, no fog, a bright exposure: the void reads black)
+    for (const kv of args.r2set.split(',')) {
+      const [k, v] = kv.split(':');
+      const ok = await page.evaluate(([k, v]) => globalThis.rushRender2.set(k, Number(v)), [k, v]);
+      console.log(`[replay] render2 ${k} = ${v} (${ok})`);
+    }
+  }
+  await page.keyboard.press('KeyP');
+}
+let gl = 0, r2 = 0, errors = 0;
 const t0 = Date.now(), deadline = t0 + Number(args.timeout || 2400) * 1000;
 while (Date.now() < deadline) {
   let got;
   try {
-    got = await page.evaluate(() => {
-      const a = (window.rushShots || []).splice(0).map((s) => ({ name: s.name, field: s.field, png: Array.from(s.png) }));
-      const b = (globalThis.rushR2Shots || []).splice(0).map((s) => ({ ...s, png: Array.from(s.png) }));
+    got = await page.evaluate(() => {   // two at a time, as base64 (a PNG as a JSON array of numbers is ~4x its size)
+      const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+      const a = (window.rushShots || []).splice(0, 2).map((s) => ({ name: s.name, field: s.field, png: b64(s.png) }));
+      const b = (globalThis.rushR2Shots || []).splice(0, 2).map((s) => ({ ...s, png: b64(s.png) }));
       return { a, b };
     });
-  } catch (e) { console.log('page gone: ' + e.message); break; }
+  } catch (e) {   // a context swap (the page's own instance restart) can interrupt one read: retry a few times
+    if (++errors > 20) { console.log('page gone: ' + e.message); break; }
+    console.log('[replay] read failed (' + e.message.slice(0, 80) + '), retrying');
+    await page.waitForTimeout(500);
+    continue;
+  }
   for (const s of got.a) {
     if (!/^f\d+\.png$/.test(s.name)) continue;
     // the game's canvas: the whole picture in gl mode; in r2 mode the picture wherever render2 does not draw (outside the stretch,
     // unless RUSH_RENDER2_TRACK=1), the HUD alone where it does
-    fs.writeFileSync(path.join(out, (mode === 'gl' ? 'gl_' : 'r2gl_') + s.name), Buffer.from(s.png));
+    if (!args.prefix) fs.writeFileSync(path.join(out, (mode === 'gl' ? 'gl_' : 'r2gl_') + s.name), Buffer.from(s.png, 'base64'));
     gl++;
   }
   for (const s of got.b) {
-    const base = 'r2_' + s.name.replace(/\.png$/, '');
-    fs.writeFileSync(path.join(out, base + '.png'), Buffer.from(s.png));
+    const base = (args.prefix || 'r2_') + s.name.replace(/\.png$/, '');
+    fs.writeFileSync(path.join(out, base + '.png'), Buffer.from(s.png, 'base64'));
     const { png, ...info } = s;
     fs.writeFileSync(path.join(out, base + '.json'), JSON.stringify(info));
     r2++;
   }
   if (gl >= count) { if (mode === 'gl') break; await page.waitForTimeout(1500); if (!got.b.length) break; }
-  await page.waitForTimeout(250);
+  if (!got.a.length && !got.b.length) await page.waitForTimeout(250);
 }
 const stats = await page.evaluate(() => (globalThis.rushRender2 ? globalThis.rushRender2.stats() : null)).catch(() => null);
-fs.writeFileSync(path.join(out, `stats_${mode}.json`), JSON.stringify({ mode, captured: gl, render2_frames: r2, wanted: count, seconds: (Date.now() - t0) / 1000, stats }, null, 1));
-fs.writeFileSync(path.join(out, `console_${mode}.log`), log.join('\n') + '\n');
+fs.writeFileSync(path.join(out, `stats_${args.prefix ? args.prefix.replace(/_$/, '') : mode}.json`), JSON.stringify({ mode, captured: gl, render2_frames: r2, wanted: count, seconds: (Date.now() - t0) / 1000, stats }, null, 1));
+fs.writeFileSync(path.join(out, `console_${args.prefix ? args.prefix.replace(/_$/, '') : mode}.log`), log.join('\n') + '\n');
 console.log(`[replay] ${mode}: ${gl} of ${count} frames (render2 drew ${r2}) in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 await browser.close();
 process.exit(gl >= count ? 0 : 1);

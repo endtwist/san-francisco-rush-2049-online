@@ -240,9 +240,12 @@ def main():
     ap.add_argument('--kind', default='r2')
     ap.add_argument('--info', help='the r2 run (r2_f*.json): the camera and cars of each frame')
     ap.add_argument('--trace')
+    ap.add_argument('--export', help='the export render2 draws: the rebuilt road under each car against the game\'s')
     ap.add_argument('--out', required=True)
     ap.add_argument('--config', default=C.CONFIG)
     ap.add_argument('--frames', type=int, default=0, help='at most this many frames (evenly spread)')
+    ap.add_argument('--whole-track', action='store_true', help='render2 draws every race frame (RUSH_RENDER2_TRACK=1): judged everywhere as in the stretch')
+    ap.add_argument('--crops', action='store_true', help='save each measured car window, reference | test (car_f<field>_<car>.png)')
     a = ap.parse_args()
     cfg = C.config(a.config)['frames']
     os.makedirs(a.out, exist_ok=True)
@@ -261,6 +264,13 @@ def main():
         pairs = [pairs[int(k)] for k in np.linspace(0, len(pairs) - 1, a.frames)]
     L = C.layout()
     S = C.Space(L['origin'])
+    ground = None
+    if a.export and os.path.exists(os.path.join(a.export, 'track4_stretch.gltf')):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import geom as G
+        scn = C.Scene(a.export)
+        grid = C.TriGrid(scn.tris, 2.0)
+        ground = {'visible': lambda xz, ceil: G.visible_ground(scn, grid, xz, ceil)}
     st = json.load(open(C.STRETCH))
     cen = np.array(st['centre'], float)
     from scipy.spatial import cKDTree
@@ -303,6 +313,8 @@ def main():
             row['stretch'] = None
         # 5 cars
         cars = []
+        Hh = ref.shape[0]
+        wbal = {id(im): np.maximum(im[int(0.16 * Hh):int(0.86 * Hh)].reshape(-1, 3).mean(0), 1e-3) for im in (ref, img)}
         if info:
             cam = Camera(info)
             H, W = ref.shape[:2]
@@ -316,7 +328,7 @@ def main():
                 if (zg <= 0.5).any():
                     continue
                 x0, y0 = pg.min(0); x1, y1 = pg.max(0)
-                if x1 < 0 or y1 < 0 or x0 > W or y0 > H or (y1 - y0) < 24:
+                if x0 < 0 or y0 < 0 or x1 > W or y1 > H or (y1 - y0) < cfg.get('car_min_px', 40):   # whole on screen and big enough to judge
                     continue
                 pt, _ = cam.project(car_box(car, 0.0))  # where render2 drew it
                 zc = float(np.mean(zg))
@@ -324,38 +336,60 @@ def main():
                 c['lift_cm'] = round(lift * 100, 1)
                 c['lift_px'] = round(float(np.abs(pt - pg)[:, 1].max()), 1)
                 if a.kind == 'r2' and car.get('gap') is not None:
-                    # after the lift: a car lifted out of the ground sits on it (0); one left hovering keeps its gap
-                    c['gap_before_cm'] = round(car['gap'] * 100, 1)
-                    c['gap_cm'] = round((car['gap'] + lift) * 100, 1)
-                    c['gap_px'] = round(c['gap_cm'] / 100 * cam.px_per_m(zc), 1)
+                    c['gap_before_cm'] = round(car['gap'] * 100, 1)   # render2's own: its wheels over the rebuilt ground (info)
+                if ground is not None:
+                    # the visible road under the car against the game's: the rebuilt ground (the export) and the game's ground (its wheel
+                    # ground query) under the car's middle; in a jump as on the road
+                    mid = wg.mean(0)
+                    rb, _ = ground['visible'](np.array([[mid[0], mid[2]]]), np.array([mid[1] + 0.5]))
+                    gq = C.game_ground(S.game(mid[None]) + [0, 1.0, 0])
+                    if np.isfinite(rb[0]) and gq['hit'][0]:
+                        gy = (gq['y'][0] - S.o[1]) * C.FT   # glTF y of the game's ground
+                        c['road_dh_cm'] = round(float((rb[0] - gy) * 100), 1)
+                        c['road_dh_px'] = round(c['road_dh_cm'] / 100 * cam.px_per_m(zc), 1)
                 sh = shift_between(ref, img, (x0 - 10, y0 - 10, x1 + 10, y1 + 10))
                 if sh:
                     c['shift_px'] = [sh[0], sh[1]]
                     c['shift_corr'] = round(sh[2], 2)
-                # colour: the inner half of the projected box (where the car is drawn in each)
-                def inner(box, im):
+                # colour: the body's paint only, the same window of the car in both frames (the game's place: the box without the
+                # lift, the lift being a few pixels): its upper middle (roof, hood, flanks: x 25..75 %, y 15..55 % of the box), no
+                # shadow (value under 0.10), no lights or glints (value over 0.92, or red-orange and bright: tail and brake lights)
+                def body(box, im):
                     bx0, by0, bx1, by1 = box
-                    cx, cy, hw, hh = (bx0 + bx1) / 2, (by0 + by1) / 2, (bx1 - bx0) / 4, (by1 - by0) / 4
-                    ys, xs = slice(int(max(cy - hh, 0)), int(min(cy + hh, H))), slice(int(max(cx - hw, 0)), int(min(cx + hw, W)))
-                    return im[ys, xs].reshape(-1, 3)
-                hr, sr = hsv_mean(inner((x0, y0, x1, y1), ref))
-                tb = (pt[:, 0].min(), pt[:, 1].min(), pt[:, 0].max(), pt[:, 1].max())
-                ht, stt = hsv_mean(inner(tb, img))
+                    w_, h_ = bx1 - bx0, by1 - by0
+                    ys = slice(int(max(by0 + 0.20 * h_, 0)), int(min(by0 + 0.50 * h_, H)))
+                    xs = slice(int(max(bx0 + 0.30 * w_, 0)), int(min(bx0 + 0.70 * w_, W)))
+                    px = im[ys, xs].reshape(-1, 3)
+                    # the frame's own white balance (grey world over the picture less the HUD bands): a renderer's night tint is
+                    # the look, not the car's paint
+                    wb = wbal[id(im)]
+                    px = np.clip(px / wb * wb.mean(), 0, 1)
+                    v = px.max(1)
+                    light = (px[:, 0] > 0.6) & (px[:, 0] > 1.6 * px[:, 2]) & (px[:, 0] > 1.3 * px[:, 1]) & (v > 0.7)
+                    return px[(v > 0.10) & (v < 0.92) & ~light]
+                win = (x0, y0, x1, y1)
+                hr, sr = hsv_mean(body(win, ref)) if len(body(win, ref)) > 20 else (None, 0.0)
+                ht, stt = hsv_mean(body(win, img)) if len(body(win, img)) > 20 else (None, 0.0)
+                if a.crops:
+                    bx0, by0, bx1, by1 = [int(v) for v in win]
+                    crop = np.concatenate([ref[max(by0, 0):by1, max(bx0, 0):bx1], img[max(by0, 0):by1, max(bx0, 0):bx1]], 1)
+                    if crop.size:
+                        Image.fromarray((np.clip(crop, 0, 1) * 255).astype(np.uint8)).save(os.path.join(a.out, f'car_f{f:06d}_{i}.png'))
                 c['hue_ref'], c['sat_ref'], c['hue'], c['sat'] = (None if hr is None else round(hr)), round(sr, 2), (None if ht is None else round(ht)), round(stt, 2)
                 why = []
                 if a.kind == 'r2' and abs(c['lift_cm']) > cfg['contact_cm']:
                     why.append(f"car {i} lifted {c['lift_cm']:+.0f} cm ({c['lift_px']:.0f} px) off the game's place")
-                if 'gap_cm' in c and abs(c['gap_cm']) > cfg['contact_cm']:
-                    why.append(f"car {i} {'floats' if c['gap_cm'] > 0 else 'sinks'} {abs(c['gap_cm']):.0f} cm ({abs(c['gap_px']):.0f} px)")
+                if 'road_dh_cm' in c and abs(c['road_dh_cm']) > cfg['contact_cm']:
+                    why.append(f"car {i}: the rebuilt road under it {c['road_dh_cm']:+.0f} cm ({abs(c['road_dh_px']):.0f} px) off the game's")
                 if sh and sh[2] > 0.3 and max(abs(sh[0]), abs(sh[1])) > cfg['car_px']:
                     why.append(f"car {i} drawn {sh[0]:+d},{sh[1]:+d} px from the reference")
-                if hr is not None and sr > 0.2:
-                    dh = abs((ht if ht is not None else hr + 180) - hr) % 360
+                if hr is not None and ht is not None and sr > 0.2 and stt > 0.12:
+                    dh = abs(ht - hr) % 360
                     dh = min(dh, 360 - dh)
                     if dh > cfg['hue_deg']:
-                        why.append(f"car {i} hue {ht if ht is None else round(ht)} vs {round(hr)} deg")
-                if abs(stt - sr) > cfg['sat']:
-                    why.append(f"car {i} saturation {stt:.2f} vs {sr:.2f}")
+                        why.append(f"car {i} hue {round(ht)} vs {round(hr)} deg")
+                if sr - stt > cfg['sat']:
+                    why.append(f"car {i} paint lost: saturation {stt:.2f} vs {sr:.2f}")
                 c['fail'] = why
                 fail += ['5 ' + w for w in why]
                 cars.append(c)
@@ -368,11 +402,30 @@ def main():
         sky = float(np.median(np.abs(sa[both] - sb[both]))) if both.sum() > 50 else None
         row['edge_f1'] = round(f1, 3)
         row['skyline_px'] = None if sky is None else round(sky, 1)
-        if f1 < cfg['layout_edge_f1']:
+        # render2's frames are a rebuilt street (other detail, other edges): gross differences only; frames the game's own look drew
+        # are the same track and renderer as the reference: close
+        lim_f1, lim_sky = (cfg['layout_edge_f1'], cfg['skyline_px']) if info is not None or a.kind != 'r2' else (cfg['layout_edge_f1_game'], cfg['skyline_px_game'])
+        if f1 < lim_f1:
             fail.append(f'6 edges F1 {f1:.2f}')
-        if sky is not None and sky > cfg['skyline_px']:
+        if sky is not None and sky > lim_sky:
             fail.append(f'6 skyline {sky:.0f} px')
+        # style (sharpness, smear, blots) is judged on render2's frames; a frame the game's own high-quality look drew (outside the
+        # corridor, the shipping default) is judged on track feel only: layout, void, black
+        style = a.kind != 'r2' or info is not None or a.whole_track
         # 9 void: sky or the clear colour below the horizon where the original shows solid ground
+        if not info:
+            # no render2 camera (the game drew it): no horizon; sky-coloured smooth pixels in the lower two thirds where the
+            # reference's same pixels are not
+            H_ = ref.shape[0]
+            hz = np.full(ref.shape[1], H_ * 0.33)
+            vt = void_mask(img, hz, img[int(0.17 * H_):int(0.25 * H_)].reshape(-1, 3).mean(0), cfg)
+            vr = void_mask(ref, hz, ref[int(0.17 * H_):int(0.25 * H_)].reshape(-1, 3).mean(0), cfg)
+            excess = vt & ~ndimage.binary_dilation(vr, iterations=4)
+            lab, n = ndimage.label(excess)
+            big = int(ndimage.sum(np.ones_like(lab), lab, range(1, n + 1)).max()) if n else 0
+            row['void_px'] = [int(vt.sum()), int(vr.sum()), int(excess.sum()), big]
+            if big >= cfg.get('void_blob_px', 300) or excess.mean() > cfg.get('void_frac', 0.003):
+                fail.append(f'9 void: {excess.sum()} px of sky colour where the original has ground (largest {big} px)')
         if info:
             camv = Camera(info)
             hz = horizon_rows(camv, ref.shape[1])
@@ -381,7 +434,17 @@ def main():
                 sky_t_run = sk_t
             if sk_r is not None:
                 sky_r_run = sk_r
-            vt = void_mask(img, hz, sk_t if sk_t is not None else sky_t_run, cfg)
+            cov = os.path.join(a.test, f'r2cov_f{f:06d}.png')
+            if os.path.exists(cov):
+                # render2's coverage pass (the same frame with no sky and no fog, exposed bright): whatever is black has no geometry
+                cv = load(cov)
+                Hc = cv.shape[0]
+                vt = (cv.max(2) <= 3 / 255) & (np.arange(Hc)[:, None] > (np.nan_to_num(hz, nan=-1e9)[None, :] + cfg.get('void_margin_px', 8)))
+                for a0, b0 in HUD_BANDS:
+                    vt[int(a0 * Hc):int(b0 * Hc)] = False
+                row['void_source'] = 'coverage'
+            else:
+                vt = void_mask(img, hz, sk_t if sk_t is not None else sky_t_run, cfg)
             vr = void_mask(ref, hz, sk_r if sk_r is not None else sky_r_run, cfg)
             excess = vt & ~ndimage.binary_dilation(vr, iterations=4)
             lab, n = ndimage.label(excess)
@@ -394,6 +457,13 @@ def main():
                 ys, xs = np.nonzero(lab == (np.argmax(sizes) + 1)) if n else ([0], [0])
                 fail.append(f'9 void: {excess.sum()} px of sky / clear colour where the original has ground (largest {big} px at {int(np.mean(xs))},{int(np.mean(ys))})')
                 row['void_at'] = [int(np.mean(xs)), int(np.mean(ys))]
+                ov = (np.clip(img, 0, 1) * 255).astype(np.uint8).copy()
+                ov[excess] = (255, 0, 255)
+                hzi = np.clip(np.nan_to_num(hz, nan=-1), -1, ov.shape[0] - 1).astype(int)
+                ok_ = hzi >= 0
+                ov[hzi[ok_], np.flatnonzero(ok_)] = (0, 255, 0)
+                Image.fromarray(np.concatenate([(np.clip(ref, 0, 1) * 255).astype(np.uint8), ov], 1)).save(os.path.join(a.out, f'void_f{f:06d}.jpg'))
+                row['void_image'] = f'void_f{f:06d}.jpg'
         # 7 visibility (per frame)
         if info is not None and a.kind == 'r2':
             if info.get('player') != 1:
@@ -411,7 +481,7 @@ def main():
         row['black_extra'] = round(black, 3)
         if black > cfg['black_frac'] * 0.6 or not np.isfinite(img).all():
             fail.append(f'8 black {black:.0%} more than the reference')
-        blots = white_blots(img, ref, cfg['white_blot_px'])
+        blots = white_blots(img, ref, cfg['white_blot_px']) if style else []
         row['white_blots'] = blots
         if blots:
             fail.append(f"8 white blot {blots[0]['px']} px at {blots[0]['at']}")
@@ -419,10 +489,10 @@ def main():
             dt = float(np.abs(lum(img) - lum(prev[1])).mean())
             dr = float(np.abs(lum(ref) - lum(prev[0])).mean())
             row['motion'] = [round(dt, 4), round(dr, 4)]
-            if dr > 0.01 and (dt / dr > cfg['smear_ratio'] or dr / max(dt, 1e-6) > cfg['smear_ratio'] * 1.5):
+            if style and dr > 0.01 and (dt / dr > cfg['smear_ratio'] or dr / max(dt, 1e-6) > cfg['smear_ratio'] * 1.5):
                 fail.append(f'8 frame-to-frame change {dt:.3f} vs reference {dr:.3f}')
         prev = (ref, img)
-        if row['stretch'] is False:
+        if row['stretch'] is False and style:
             H = ref.shape[0]
             m = np.zeros(ref.shape[:2], bool)
             m[int(0.16 * H):int(0.86 * H)] = True
@@ -445,7 +515,7 @@ def main():
             vis.append(f"eye inside a rebuilt solid in {stats['clipEye']} frames (last at {stats.get('clipEyeAt')})")
         if stats.get('clipCar', 0):
             vis.append(f"car inside a rebuilt solid in {stats['clipCar']} frames (last at {stats.get('clipCarAt')})")
-        if stats.get('game', 0):
+        if stats.get('game', 0) and a.whole_track:
             vis.append(f"{stats['game']} race frames drawn by the game's renderer instead of render2")
     # contact sheets
     sheets = []
