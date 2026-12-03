@@ -1,0 +1,423 @@
+"""tools/parity/frames.py -- part B of the parity judge: the recorded drive's sampled frames, the reference (the game's renderer, high
+quality, the original track: gl_f<field>.png) against the frames under test (render2: r2_f<field>.png with r2_f<field>.json, render2's
+camera, cars and their contact; or a second reference run, to check the judge itself).
+
+  python3.13 -I tools/parity/frames.py --ref GL_DIR --test DIR --kind r2|gl --info R2_DIR --trace TRACE.json --out OUT [--frames N]
+
+  5 cars        per car on screen (render2's records: its world transform, the pack model's bounds, render2's camera): where the game
+                puts it against where render2 drew it (render2's lift onto the rebuilt ground, in px and cm); the car's contact with the
+                rebuilt ground (render2's lowest point after the lift against the ground under it, cm); the image shift that best lines up
+                the test frame's car with the reference's (gradient correlation around the car, px); the car's colour (mean hue and
+                saturation over the inner part of its projected box) against the reference's
+  6 layout      structure, not pixels: edge maps (the strongest tenth of the blurred luminance gradient) of the two frames, the share of
+                edges with a counterpart within 6 px both ways (F1), and the skyline (per column the first strong edge from the top,
+                its median difference)
+  7 visibility  render2's own counts (r2_game.js stats): the player's car drawn every render2 frame, no frame left to the game's renderer
+                in the race, no eye inside a rebuilt solid (clipEye), no car in one (clipCar); per sampled frame the player car drawn
+  8 sanity      no frame much blacker than the reference, no white blot (a near-white, unsaturated blob the reference has not), no smear
+                or flicker (the change from one sampled frame to the next against the reference's), and outside the rebuilt stretch
+                render2 at least as sharp as the reference (variance of the Laplacian)
+Writes OUT/frames.json and OUT/contact_<k>.jpg (reference | test per frame, failing checks marked).
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import struct
+import sys
+
+import numpy as np
+from PIL import Image, ImageDraw
+from scipy import ndimage
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common as C  # noqa: E402
+
+PACK = os.path.join(C.RES, 'pack', 'models')
+HUD_BANDS = ((0.0, 0.16), (0.86, 1.0))   # rows (fractions of the height) the HUD covers: left out of the structure measures
+
+
+def load(path):
+    return np.asarray(Image.open(path).convert('RGB'), np.float32) / 255.0
+
+
+def lum(img):
+    return img @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+
+
+def hsv_mean(px):
+    """mean hue (degrees, circular, weighted by saturation) and mean saturation of an (n, 3) set of pixels"""
+    mx, mn = px.max(1), px.min(1)
+    s = np.where(mx > 1e-4, (mx - mn) / np.maximum(mx, 1e-4), 0)
+    d = np.maximum(mx - mn, 1e-6)
+    r, g, b = px[:, 0], px[:, 1], px[:, 2]
+    h = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) * 60
+    w = s * (mx > 0.06)
+    if w.sum() < 1e-6:
+        return None, float(s.mean())
+    a = np.radians(h)
+    hue = np.degrees(np.arctan2((np.sin(a) * w).sum(), (np.cos(a) * w).sum())) % 360
+    return float(hue), float(s.mean())
+
+
+_bounds = {}
+
+
+def model_bounds(name):
+    """the pack model's position bounds (its accessors' min / max), metres"""
+    if name in _bounds:
+        return _bounds[name]
+    lo, hi = np.array([-1.0, 0.0, -2.3]), np.array([1.0, 1.3, 2.3])
+    path = os.path.join(PACK, f'{name}@paint.glb')
+    if os.path.exists(path):
+        d = open(path, 'rb').read()
+        n, = struct.unpack_from('<I', d, 12)
+        g = json.loads(d[20:20 + n])
+        mins, maxs = [], []
+        for m in g.get('meshes', []):
+            for p in m['primitives']:
+                a = g['accessors'][p['attributes']['POSITION']]
+                if 'min' in a:
+                    mins.append(a['min']); maxs.append(a['max'])
+        if mins:
+            lo, hi = np.min(mins, 0), np.max(maxs, 0)
+    _bounds[name] = (lo, hi)
+    return lo, hi
+
+
+class Camera:
+    def __init__(self, info):
+        self.e = np.array(info['eye'], float)
+        f = np.array(info['forward'], float); f /= np.linalg.norm(f)
+        u = np.array(info['up'], float)
+        r = np.cross(f, u); r /= np.linalg.norm(r)
+        self.f, self.r, self.u = f, r, np.cross(r, f)
+        fov = float(info['fovY'])
+        self.t = np.tan((np.radians(fov) if fov > 3.2 else fov) / 2)
+        self.W, self.H = info['width'], info['height']
+        pr = info.get('projection') or [0, 0, 0]
+        self.off = (pr[1] or 0, pr[2] or 0)
+
+    def project(self, p):
+        d = np.atleast_2d(p) - self.e
+        z = d @ self.f
+        x = (d @ self.r) / np.maximum(z, 1e-3) / (self.t * self.W / self.H) + self.off[0]
+        y = (d @ self.u) / np.maximum(z, 1e-3) / self.t + self.off[1]
+        return np.stack([(x + 1) / 2 * self.W, (1 - y) / 2 * self.H], 1), z
+
+    def px_per_m(self, z):
+        return self.H / (2 * self.t * max(z, 1e-3))
+
+
+def car_box(car, lift=0.0):
+    """the car body's bounds as drawn by render2 (its transform has the lift in it), moved down by `lift` (the game's own place)"""
+    lo, hi = np.array(car['lo'], float), np.array(car['hi'], float)
+    M = np.array(car['world'], float).reshape(4, 4).T   # column-major
+    corners = np.array([[(hi if k & 1 else lo)[0], (hi if k & 2 else lo)[1], (hi if k & 4 else lo)[2], 1] for k in range(8)])
+    w = (corners @ M.T)[:, :3]
+    w[:, 1] -= lift
+    return w
+
+
+def edges(img):
+    l = ndimage.gaussian_filter(lum(img), 2.0)
+    g = np.hypot(ndimage.sobel(l, 0), ndimage.sobel(l, 1))
+    H = g.shape[0]
+    for a, b in HUD_BANDS:
+        g[int(a * H):int(b * H)] = 0
+    t = np.percentile(g[g > 0], 90) if (g > 0).any() else 1
+    return g > max(t, 1e-3)
+
+
+def edge_f1(a, b, tol=6):
+    if a.sum() == 0 or b.sum() == 0:
+        return 0.0
+    da, db = ndimage.distance_transform_edt(~a), ndimage.distance_transform_edt(~b)
+    p = (da[b] <= tol).mean()
+    r = (db[a] <= tol).mean()
+    return float(2 * p * r / max(p + r, 1e-9))
+
+
+def skyline(e):
+    """per column the first edge row from the top (below the HUD's top band); NaN where none"""
+    H = e.shape[0]
+    top = int(HUD_BANDS[0][1] * H)
+    sub = e[top:]
+    has = sub.any(0)
+    return np.where(has, np.argmax(sub, 0) + top, np.nan)
+
+
+def shift_between(a, b, box, search=24):
+    """the (dx, dy) that best lines up b's gradient with a's inside box (x0, y0, x1, y1)"""
+    x0, y0, x1, y1 = [int(v) for v in box]
+    H, W = a.shape[:2]
+    x0, y0, x1, y1 = max(x0, search), max(y0, search), min(x1, W - search), min(y1, H - search)
+    if x1 - x0 < 12 or y1 - y0 < 12:
+        return None
+    ga = np.hypot(*np.gradient(ndimage.gaussian_filter(lum(a), 1.0)))
+    gb = np.hypot(*np.gradient(ndimage.gaussian_filter(lum(b), 1.0)))
+    A = ga[y0:y1, x0:x1]
+    A = (A - A.mean()) / (A.std() + 1e-6)
+    best, arg = -1e9, (0, 0)
+    for dy in range(-search, search + 1, 2):
+        for dx in range(-search, search + 1, 2):
+            B = gb[y0 + dy:y1 + dy, x0 + dx:x1 + dx]
+            B = (B - B.mean()) / (B.std() + 1e-6)
+            c = (A * B).mean()
+            if c > best:
+                best, arg = c, (dx, dy)
+    return arg[0], arg[1], float(best)
+
+
+def white_blots(img, ref, min_px):
+    m = (img.min(2) > 0.93) & ((img.max(2) - img.min(2)) < 0.08)
+    mr = ndimage.binary_dilation((ref.min(2) > 0.85), iterations=6)
+    lab, n = ndimage.label(m & ~mr)
+    if n == 0:
+        return []
+    sizes = ndimage.sum(np.ones_like(lab), lab, range(1, n + 1))
+    out = []
+    for k in np.flatnonzero(sizes >= min_px):
+        ys, xs = np.nonzero(lab == k + 1)
+        out.append({'px': int(sizes[k]), 'at': [int(xs.mean()), int(ys.mean())]})
+    return out
+
+
+def lap_var(img, mask):
+    l = lum(img)
+    v = ndimage.laplace(l)
+    return float(v[mask].var())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--ref', required=True)
+    ap.add_argument('--test', required=True)
+    ap.add_argument('--kind', default='r2')
+    ap.add_argument('--info', help='the r2 run (r2_f*.json): the camera and cars of each frame')
+    ap.add_argument('--trace')
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--config', default=C.CONFIG)
+    ap.add_argument('--frames', type=int, default=0, help='at most this many frames (evenly spread)')
+    a = ap.parse_args()
+    cfg = C.config(a.config)['frames']
+    os.makedirs(a.out, exist_ok=True)
+    info_dir = a.info or (a.test if a.kind == 'r2' else None)
+    refs = sorted(glob.glob(os.path.join(a.ref, 'gl_f*.png')))
+    fields = [int(re.search(r'f(\d+)', os.path.basename(p)).group(1)) for p in refs]
+    tpre = 'r2_' if a.kind == 'r2' else 'gl_'
+    pairs = []
+    for f, r in zip(fields, refs):
+        t = os.path.join(a.test, f'{tpre}f{f:06d}.png')
+        if not os.path.exists(t) and a.kind == 'r2':
+            t = os.path.join(a.test, f'r2gl_f{f:06d}.png')   # a frame render2 did not draw: the game's own picture of it
+        if os.path.exists(t):
+            pairs.append((f, r, t))
+    if a.frames and len(pairs) > a.frames:
+        pairs = [pairs[int(k)] for k in np.linspace(0, len(pairs) - 1, a.frames)]
+    L = C.layout()
+    S = C.Space(L['origin'])
+    st = json.load(open(C.STRETCH))
+    cen = np.array(st['centre'], float)
+    from scipy.spatial import cKDTree
+    ctree = cKDTree(cen[:, [0, 2]])
+
+    def in_stretch(eye_gltf):
+        g = S.game(np.asarray(eye_gltf, float))
+        d, k = ctree.query(g[[0, 2]])
+        return bool(d < 60 and st['s0'] <= cen[k, 3] <= st['s1'])   # the eye within ~18 m of the stretch's centre line
+    trace = None
+    if a.trace and os.path.exists(a.trace):
+        trace = {f['field']: f for f in json.load(open(a.trace))['fields']}
+    rows = []
+    prev = None
+    for f, rp, tp in pairs:
+        ref, img = load(rp), load(tp)
+        if ref.shape != img.shape:
+            img = np.asarray(Image.fromarray((img * 255).astype(np.uint8)).resize((ref.shape[1], ref.shape[0])), np.float32) / 255
+        info = None
+        ip = os.path.join(info_dir, f'r2_f{f:06d}.json') if info_dir else None
+        if ip and os.path.exists(ip):
+            info = json.load(open(ip))
+        fail = []
+        row = {'field': f, 'ref': rp, 'test': tp}
+        # where the eye is
+        if info:
+            row['stretch'] = in_stretch(info['eye'])
+        elif trace and f in trace:
+            row['stretch'] = in_stretch(S.gltf(np.array(trace[f]['eye'])))
+        else:
+            row['stretch'] = None
+        # 5 cars
+        cars = []
+        if info:
+            cam = Camera(info)
+            H, W = ref.shape[:2]
+            for car in info['cars']:
+                i = car['index']
+                if car.get('world') is None or None in car['world'] or None in car['lo']:
+                    continue
+                lift = (car.get('lift') or 0.0) if a.kind == 'r2' else 0.0
+                wg = car_box(car, lift)                 # where the game has it
+                pg, zg = cam.project(wg)
+                if (zg <= 0.5).any():
+                    continue
+                x0, y0 = pg.min(0); x1, y1 = pg.max(0)
+                if x1 < 0 or y1 < 0 or x0 > W or y0 > H or (y1 - y0) < 24:
+                    continue
+                pt, _ = cam.project(car_box(car, 0.0))  # where render2 drew it
+                zc = float(np.mean(zg))
+                c = {'car': i, 'box_px': [round(float(v)) for v in (x0, y0, x1, y1)], 'depth_m': round(zc, 1)}
+                c['lift_cm'] = round(lift * 100, 1)
+                c['lift_px'] = round(float(np.abs(pt - pg)[:, 1].max()), 1)
+                if a.kind == 'r2' and car.get('gap') is not None:
+                    # after the lift: a car lifted out of the ground sits on it (0); one left hovering keeps its gap
+                    c['gap_before_cm'] = round(car['gap'] * 100, 1)
+                    c['gap_cm'] = round((car['gap'] + lift) * 100, 1)
+                    c['gap_px'] = round(c['gap_cm'] / 100 * cam.px_per_m(zc), 1)
+                sh = shift_between(ref, img, (x0 - 10, y0 - 10, x1 + 10, y1 + 10))
+                if sh:
+                    c['shift_px'] = [sh[0], sh[1]]
+                    c['shift_corr'] = round(sh[2], 2)
+                # colour: the inner half of the projected box (where the car is drawn in each)
+                def inner(box, im):
+                    bx0, by0, bx1, by1 = box
+                    cx, cy, hw, hh = (bx0 + bx1) / 2, (by0 + by1) / 2, (bx1 - bx0) / 4, (by1 - by0) / 4
+                    ys, xs = slice(int(max(cy - hh, 0)), int(min(cy + hh, H))), slice(int(max(cx - hw, 0)), int(min(cx + hw, W)))
+                    return im[ys, xs].reshape(-1, 3)
+                hr, sr = hsv_mean(inner((x0, y0, x1, y1), ref))
+                tb = (pt[:, 0].min(), pt[:, 1].min(), pt[:, 0].max(), pt[:, 1].max())
+                ht, stt = hsv_mean(inner(tb, img))
+                c['hue_ref'], c['sat_ref'], c['hue'], c['sat'] = (None if hr is None else round(hr)), round(sr, 2), (None if ht is None else round(ht)), round(stt, 2)
+                why = []
+                if a.kind == 'r2' and abs(c['lift_cm']) > cfg['contact_cm']:
+                    why.append(f"car {i} lifted {c['lift_cm']:+.0f} cm ({c['lift_px']:.0f} px) off the game's place")
+                if 'gap_cm' in c and abs(c['gap_cm']) > cfg['contact_cm']:
+                    why.append(f"car {i} {'floats' if c['gap_cm'] > 0 else 'sinks'} {abs(c['gap_cm']):.0f} cm ({abs(c['gap_px']):.0f} px)")
+                if sh and sh[2] > 0.3 and max(abs(sh[0]), abs(sh[1])) > cfg['car_px']:
+                    why.append(f"car {i} drawn {sh[0]:+d},{sh[1]:+d} px from the reference")
+                if hr is not None and sr > 0.2:
+                    dh = abs((ht if ht is not None else hr + 180) - hr) % 360
+                    dh = min(dh, 360 - dh)
+                    if dh > cfg['hue_deg']:
+                        why.append(f"car {i} hue {ht if ht is None else round(ht)} vs {round(hr)} deg")
+                if abs(stt - sr) > cfg['sat']:
+                    why.append(f"car {i} saturation {stt:.2f} vs {sr:.2f}")
+                c['fail'] = why
+                fail += ['5 ' + w for w in why]
+                cars.append(c)
+        row['cars'] = cars
+        # 6 layout
+        ea, eb = edges(ref), edges(img)
+        f1 = edge_f1(ea, eb)
+        sa, sb = skyline(ea), skyline(eb)
+        both = np.isfinite(sa) & np.isfinite(sb)
+        sky = float(np.median(np.abs(sa[both] - sb[both]))) if both.sum() > 50 else None
+        row['edge_f1'] = round(f1, 3)
+        row['skyline_px'] = None if sky is None else round(sky, 1)
+        if f1 < cfg['layout_edge_f1']:
+            fail.append(f'6 edges F1 {f1:.2f}')
+        if sky is not None and sky > cfg['skyline_px']:
+            fail.append(f'6 skyline {sky:.0f} px')
+        # 7 visibility (per frame)
+        if info is not None and a.kind == 'r2':
+            if info.get('player') != 1:
+                fail.append(f"7 player car not drawn (player {info.get('player')})")
+            clip = info.get('clip') or [0]
+            if int(clip[0]) & 1:
+                fail.append('7 eye in a rebuilt solid')
+            if int(clip[0]) & 2:
+                fail.append('7 car in a rebuilt solid')
+        elif a.kind == 'r2' and row['stretch']:
+            fail.append('7 inside the stretch, no render2 frame')
+        row['renderer'] = 'render2' if info is not None else ('game' if a.kind == 'r2' else 'reference')
+        # 8 sanity
+        black = float((img.max(2) < 0.02).mean()) - float((ref.max(2) < 0.02).mean())
+        row['black_extra'] = round(black, 3)
+        if black > cfg['black_frac'] * 0.6 or not np.isfinite(img).all():
+            fail.append(f'8 black {black:.0%} more than the reference')
+        blots = white_blots(img, ref, cfg['white_blot_px'])
+        row['white_blots'] = blots
+        if blots:
+            fail.append(f"8 white blot {blots[0]['px']} px at {blots[0]['at']}")
+        if prev is not None:
+            dt = float(np.abs(lum(img) - lum(prev[1])).mean())
+            dr = float(np.abs(lum(ref) - lum(prev[0])).mean())
+            row['motion'] = [round(dt, 4), round(dr, 4)]
+            if dr > 0.01 and (dt / dr > cfg['smear_ratio'] or dr / max(dt, 1e-6) > cfg['smear_ratio'] * 1.5):
+                fail.append(f'8 frame-to-frame change {dt:.3f} vs reference {dr:.3f}')
+        prev = (ref, img)
+        if row['stretch'] is False:
+            H = ref.shape[0]
+            m = np.zeros(ref.shape[:2], bool)
+            m[int(0.16 * H):int(0.86 * H)] = True
+            sr_, st_ = lap_var(ref, m), lap_var(img, m)
+            row['sharpness'] = [round(st_, 6), round(sr_, 6)]
+            if st_ < sr_ * cfg['sharp_ratio']:
+                fail.append(f'8 softer than the reference outside the stretch ({st_ / max(sr_, 1e-9):.2f}x)')
+        row['fail'] = fail
+        rows.append(row)
+        print(f"[frames] f{f}: {'ok' if not fail else '; '.join(fail)[:160]}", flush=True)
+    # 7 visibility (the run's counts)
+    vis = []
+    sp = os.path.join(a.test, 'stats_r2.json')
+    stats = None
+    if a.kind == 'r2' and os.path.exists(sp):
+        stats = json.load(open(sp)).get('stats') or {}
+        if stats.get('playerMissing', 0):
+            vis.append(f"player car missing in {stats['playerMissing']} render2 frames")
+        if stats.get('clipEye', 0):
+            vis.append(f"eye inside a rebuilt solid in {stats['clipEye']} frames (last at {stats.get('clipEyeAt')})")
+        if stats.get('clipCar', 0):
+            vis.append(f"car inside a rebuilt solid in {stats['clipCar']} frames (last at {stats.get('clipCarAt')})")
+        if stats.get('game', 0):
+            vis.append(f"{stats['game']} race frames drawn by the game's renderer instead of render2")
+    # contact sheets
+    sheets = []
+    per = 24
+    tw, th = 400, 225
+    for k in range(0, len(rows), per):
+        chunk = rows[k:k + per]
+        sheet = Image.new('RGB', (2 * tw + 360, th * len(chunk)), (16, 16, 16))
+        d = ImageDraw.Draw(sheet)
+        for n, r in enumerate(chunk):
+            y = n * th
+            sheet.paste(Image.open(r['ref']).convert('RGB').resize((tw, th)), (0, y))
+            sheet.paste(Image.open(r['test']).convert('RGB').resize((tw, th)), (tw, y))
+            for c in r['cars']:
+                sx, sy = tw / ref.shape[1], th / ref.shape[0]
+                bx = c['box_px']
+                col = (255, 60, 60) if c['fail'] else (80, 220, 80)
+                d.rectangle([bx[0] * sx, y + bx[1] * sy, bx[2] * sx, y + bx[3] * sy], outline=col)
+                d.rectangle([tw + bx[0] * sx, y + bx[1] * sy, tw + bx[2] * sx, y + bx[3] * sy], outline=col)
+            col = (255, 80, 80) if r['fail'] else (120, 230, 120)
+            d.text((2 * tw + 8, y + 6), f"field {r['field']}  t {(r['field'] - rows[0]['field']) / 60:.1f} s  "
+                   f"{'stretch' if r['stretch'] else 'outside' if r['stretch'] is False else ''}", fill=(230, 230, 230))
+            d.text((2 * tw + 8, y + 22), f"edges F1 {r['edge_f1']}  skyline {r['skyline_px']} px", fill=(200, 200, 200))
+            for m, t in enumerate((r['fail'] or ['ok'])[:10]):
+                d.text((2 * tw + 8, y + 40 + 14 * m), t[:58], fill=col)
+            if r['fail']:
+                d.rectangle([0, y, 2 * tw - 1, y + th - 1], outline=(255, 40, 40), width=3)
+        name = f'contact_{k // per:02d}.jpg'
+        sheet.save(os.path.join(a.out, name), quality=85)
+        sheets.append(name)
+    by = {}
+    for r in rows:
+        for t in r['fail']:
+            by.setdefault(t[:1], []).append(r['field'])
+    res = {'kind': a.kind, 'frames': len(rows), 'failing_frames': sum(bool(r['fail']) for r in rows), 'by_check': {k: len(v) for k, v in by.items()},
+           'visibility': vis, 'stats': stats, 'rows': rows, 'sheets': sheets}
+    checks = {}
+    for k, name in (('5', '5 cars'), ('6', '6 layout'), ('7', '7 visibility'), ('8', '8 sanity')):
+        n = len(by.get(k, []))
+        checks[name] = {'pass': n == 0 and not (k == '7' and vis), 'frames': n}
+    res['checks'] = checks
+    res['pass'] = all(c['pass'] for c in checks.values())
+    json.dump(res, open(os.path.join(a.out, 'frames.json'), 'w'), indent=1)
+    print(f"[frames] {len(rows)} frames, {res['failing_frames']} failing; " + ', '.join(f"{k} {'pass' if v['pass'] else 'FAIL'}" for k, v in checks.items()))
+    sys.exit(0 if res['pass'] else 1)
+
+
+if __name__ == '__main__':
+    main()

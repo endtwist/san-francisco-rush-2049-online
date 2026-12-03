@@ -1,7 +1,9 @@
 """tools/rebuild/export_v2.py -- the rebuilt stretch for a modern real-time renderer (the remastered world's WebGPU renderer).
 
   Blender --background --disable-autoexec --python-exit-code 1 --python tools/rebuild/export_v2.py -- BLEND OUT_DIR [--steps ...]
-    steps (default all, in this order): gi sky probes fog gltf
+    steps (default all, in this order): gi sky probes fog gltf parity
+    parity: the parity judge's part A on what was written (tools/parity/run.sh --geom-only: the geometry against the game's own track
+            data, report in OUT_DIR/parity/report.md); it reads the export only, and a failure is printed, not raised (the export stays)
     --threads N (default 4)  --gi-size N (default 4096)  --gi-samples N (default 128)
 
 From the scene build.py saved (BLEND), into OUT_DIR:
@@ -40,7 +42,7 @@ def opt(name, default):
     return argv[argv.index(name) + 1] if name in argv else default
 
 
-STEPS = opt('--steps', 'gi,sky,probes,fog,gltf').split(',')
+STEPS = opt('--steps', 'gi,sky,probes,fog,gltf,parity').split(',')
 THREADS = int(opt('--threads', '4'))
 L = C.load_layout()
 S = C.Space(L)
@@ -257,6 +259,13 @@ def step_gltf():
     print('gltf', path, 'meshes', len(j.get('meshes', [])), 'materials', len(j.get('materials', [])), 'lights', n_lights)
 
 
+def step_parity():
+    import subprocess
+    run = os.path.join(C.ROOT, 'tools', 'parity', 'run.sh')
+    r = subprocess.run([run, '--geom-only', '--export', OUT, '--out', os.path.join(OUT, 'parity')])
+    print('parity (part A):', 'pass' if r.returncode == 0 else 'FAIL', '->', os.path.join(OUT, 'parity', 'report.md'))
+
+
 def main():
     bpy.ops.wm.open_mainfile(filepath=BLEND, load_ui=False)
     if 'fog' in STEPS:
@@ -271,6 +280,8 @@ def main():
         step_gi()
     if 'gltf' in STEPS:
         step_gltf()
+    if 'parity' in STEPS:
+        step_parity()
 
 
 main()

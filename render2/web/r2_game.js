@@ -70,6 +70,11 @@
     const shotFields = new Map((new URLSearchParams(location.search).get('RUSH_SHOT') || '').split(',').filter(Boolean)
       .map((e) => { const [f, n] = e.split(':'); return [Number(f), n]; }));
     const r2Shots = globalThis.r2Shots = {};
+    // RUSH_SHOT_FIELDS=first:step:count (the parity judge, tools/parity/replay.mjs): at those game fields render2's picture and what it drew
+    // it from (the camera, each car as drawn and its contact with the rebuilt ground), as globalThis.rushR2Shots
+    const fieldShots = ((q) => { const m = /^(\d+):(\d+):(\d+)$/.exec(q || ''); return m ? { first: +m[1], step: +m[2], count: +m[3], done: 0 } : null; })(
+      new URLSearchParams(location.search).get('RUSH_SHOT_FIELDS'));
+    const contactBuf = M._malloc(16 * 26 * 4);
     requestAnimationFrame(watch);
     globalThis.rushRender2 = {
       ready: () => !state.lost && M._r2web_ready() === 1,
@@ -141,6 +146,26 @@
           if (shotName && !(shotName in r2Shots)) {
             r2Shots[shotName] = null;
             canvas.toBlob((b) => b && b.arrayBuffer().then((a) => { r2Shots[shotName] = new Uint8Array(a); }), 'image/png');
+          }
+          if (fieldShots && fieldShots.done < fieldShots.count && field >= fieldShots.first + fieldShots.step * fieldShots.done) {
+            const want = fieldShots.first + fieldShots.step * fieldShots.done;
+            while (fieldShots.done < fieldShots.count && fieldShots.first + fieldShots.step * fieldShots.done <= field) fieldShots.done++;
+            const nc = M._r2web_car_contacts(contactBuf, 16);
+            const ct = Array.from(M.HEAPF32.subarray(contactBuf >> 2, (contactBuf >> 2) + 26 * nc)).map((v) => (Number.isFinite(v) ? +v.toFixed(4) : null));
+            const cars = [];
+            for (let i = 0; i < nc; i++) {
+              const o = ct.slice(26 * i, 26 * i + 26);
+              if (o[3] !== 1) continue;
+              cars.push({ index: i, lift: o[0], gap: o[1], contacts: o[2], lo: o.slice(4, 7), hi: o.slice(7, 10), world: o.slice(10, 26),
+                          colors: state.cars[i] ? state.cars[i].colors : null });
+            }
+            const c2 = document.createElement('canvas');
+            c2.width = canvas.width; c2.height = canvas.height;
+            c2.getContext('2d').drawImage(canvas, 0, 0);
+            M._r2web_clips(clipBuf);
+            const info = { name: `f${String(want).padStart(6, '0')}.png`, field, want, eye, forward, up, fovY, projection: pr, width: canvas.width,
+                           height: canvas.height, player, cars, clip: Array.from(M.HEAPF32.subarray(clipBuf >> 2, (clipBuf >> 2) + 12)) };
+            c2.toBlob((b) => b && b.arrayBuffer().then((a) => { (globalThis.rushR2Shots ||= []).push({ ...info, png: new Uint8Array(a) }); }), 'image/png');
           }
           M._r2web_clips(clipBuf);
           const cf = M.HEAPF32.subarray(clipBuf >> 2, (clipBuf >> 2) + 12);

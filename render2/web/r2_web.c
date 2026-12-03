@@ -111,6 +111,7 @@ EMSCRIPTEN_KEEPALIVE void r2web_clips(float *out)
     out[7] = (float)render2_ground_gap(g_renderer, out + 8, out + 11);   /* valid, x y z, gap */
 }
 
+EMSCRIPTEN_KEEPALIVE int r2web_car_contacts(float *out, int max) { return render2_car_contacts(g_renderer, out, max); }
 EMSCRIPTEN_KEEPALIVE int r2web_track_texture(const uint8_t *rgba, int w, int h) { return render2_track_texture(g_renderer, rgba, w, h); }
 EMSCRIPTEN_KEEPALIVE void r2web_track(const float *verts, int nverts, const int32_t *batches, int nbatches) { render2_track(g_renderer, verts, nverts, batches, nbatches); }
 

@@ -711,8 +711,10 @@
           m.ENV.RUSH_RESOURCES = '/res';
           for (const k in env) m.ENV[k] = env[k];
           // RUSH_BOOT_SCRIPT_LINES: a pad script (tools/playable/scripts format, lines separated by ';') for unattended runs
-          if (env.RUSH_BOOT_SCRIPT_LINES) {
-            m.FS.writeFile('/boot_script.txt', env.RUSH_BOOT_SCRIPT_LINES.split(';').join('\n') + '\n');
+          // (or window.rushBootScriptLines, set by a test before the page loads: a whole recorded race, tools/parity/replay.mjs)
+          const scriptLines = env.RUSH_BOOT_SCRIPT_LINES || (navigator.webdriver && window.rushBootScriptLines);
+          if (scriptLines) {
+            m.FS.writeFile('/boot_script.txt', scriptLines.split(';').join('\n') + '\n');
             m.ENV.RUSH_BOOT_SCRIPT = '/boot_script.txt';
           }
           installTexturePack(m);   // view only: the same game state on every peer with or without it

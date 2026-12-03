@@ -322,6 +322,7 @@ static void cars_to_ground(R2Renderer *r)
                 if (ground_height(r, q[0], q[2], q[1] + 2.0f, &g)) { gap = fminf(gap, q[1] - g); contacts++; }
             }
         float want = 0;
+        r->carContact[i][0] = 0; r->carContact[i][1] = contacts ? gap : NAN; r->carContact[i][2] = (float)contacts;
         if (contacts) {
             float dx = centre[0] - eye[0], dy = centre[1] - eye[1], dz = centre[2] - eye[2], d2 = dx * dx + dy * dy + dz * dz;
             if (d2 < nearest) { nearest = d2; r->groundValid = 1; memcpy(r->groundAt, centre, sizeof centre); r->groundGap = gap; }
@@ -332,6 +333,7 @@ static void cars_to_ground(R2Renderer *r)
         float lift = r->historyValid ? r->carLift[i] + (want - r->carLift[i]) * 0.35f : want;
         if (want > lift) lift = want;
         r->carLift[i] = lift;
+        r->carContact[i][0] = lift;
         if (lift == 0) continue;
         w[13] += lift; c->world[13] += lift;
         for (int k = 0; k < r->nparts; k++) {   /* its wheels, hood, parts: within 3 m */
@@ -462,6 +464,21 @@ static void clip_check(R2Renderer *r)
         m4_point(c->world, pts[k], q);
         if (near_solid(r, q, 0.15f)) { r->clipCar = 1; memcpy(r->clipCarAt, q, sizeof q); return; }
     }
+}
+
+int render2_car_contacts(const R2Renderer *r, float *out, int max)
+{
+    int n = r->ncars < max ? r->ncars : max;
+    for (int i = 0; i < n; i++) {
+        float *o = out + R2_CONTACT_FLOATS * i;
+        const R2Model *bm = body_of(r, &r->carState[i]);
+        for (int k = 0; k < R2_CONTACT_FLOATS; k++) o[k] = NAN;
+        if (!bm) continue;
+        o[0] = r->carContact[i][0]; o[1] = r->carContact[i][1]; o[2] = r->carContact[i][2]; o[3] = 1;
+        memcpy(o + 4, bm->lo, 12); memcpy(o + 7, bm->hi, 12);
+        memcpy(o + 10, r->objectModel[1 + i], 64);
+    }
+    return n;
 }
 
 int render2_ground_gap(const R2Renderer *r, float at[3], float *gap)

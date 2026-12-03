@@ -99,6 +99,12 @@ int render2_clips(const R2Renderer *r, float eyeAt[3], float carAt[3]);
 /* the player's car (nearest the eye) as of the last frame: where it is and its body's lowest point less the rebuilt ground under it
  * (metres; the game's own car stands on the game's road: the difference of the two roads there, when it is not in the air); 0: none */
 int render2_ground_gap(const R2Renderer *r, float at[3], float *gap);
+/* each car's contact with the rebuilt ground, as of the last frame (the parity judge, tools/parity): per car record R2_CONTACT_FLOATS floats:
+ * its lift onto the rebuilt ground (metres), its gap to that ground before the lift (each wheel's lowest point over the ground under it;
+ * NaN: no ground under it), the contacts measured, 1; its body model's bounds (lo[3], hi[3]); its model -> world transform as drawn (16,
+ * column-major, the lift in it). NaN everywhere for a record that is not a body (a hood). Returns the number of car records. */
+#define R2_CONTACT_FLOATS 26
+int render2_car_contacts(const R2Renderer *r, float *out, int max);
 
 /* one frame into target (the surface's current texture view); dt in seconds (TAA, exposure adaptation) */
 void render2_frame(R2Renderer *r, const R2Camera *camera, WGPUTextureView target, double dt);
