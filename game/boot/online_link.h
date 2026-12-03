@@ -192,13 +192,21 @@ int  online_link_take_action(OnlineAction *out);
 void online_link_set_pump(void (*pump)(void *user), void *user);
 /* 1 when some host has published at least once (else the screens use the demo provider) */
 int  online_link_has_host(void);
+/* NEW: open the ONLINE screens from wherever the front end is (a room link, web/online browser/online-page.ts): the title, the
+ * after-title screen and the attract mode leave for the MAIN MENU as their START does, the MAIN MENU takes its ONLINE row, and the
+ * screens open on the room lobby when the published state has the player in a room, else on ONLINE (its status line says why).
+ * Publish the state first. A request made elsewhere (another menu screen, a race) waits until the MAIN MENU. */
+void online_link_request_open(void);
 
 /* ---- the screen side -------------------------------------------------------------------------------------------- */
 /* run the pump (if any), then copy the latest state: 1 when it changed since `last_serial` */
 int  online_link_read(OnlineState *out, uint32_t last_serial);
 /* queue an action (a full queue drops the oldest); returns the queue length */
 int  online_link_post(const OnlineAction *action);
-/* forget everything (state, queue, pump): a new boot */
+/* NEW: the host's open request (online_link_request_open) is pending; take it (1 once) */
+int  online_link_open_requested(void);
+int  online_link_take_open(void);
+/* forget everything (state, queue, pump, open request): a new boot */
 void online_link_reset(void);
 /* where the ONLINE screens are, for hosts that drive them unattended (the web host's end-to-end test): the screen
  * (0 ONLINE, 1 CREATE ROOM, 2 BROWSE ROOMS, 3 the room lobby, 4 RESULTS) * 16 + the selected row, + 256 while a name

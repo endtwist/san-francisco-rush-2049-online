@@ -16,6 +16,7 @@ export interface ScreensModuleExports {
   _web_online_take_action(outPtr: number): number;
   _web_online_match_pending(outPtr: number): number;
   _web_online_record_size(which: number): number;
+  _web_online_open_screens(): void;
 }
 
 export class LayoutMismatchError extends Error {}
@@ -61,6 +62,10 @@ export class WasmScreensPort implements ScreensPort {
       this.posted++;
     }
     return out;
+  }
+
+  openScreens(): void {
+    this.m._web_online_open_screens();
   }
 
   /** The OnlineMatch bytes of the countdown that just ended (once per request), or null. */

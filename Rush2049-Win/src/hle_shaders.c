@@ -41,7 +41,7 @@
 "    ivec4 a0; ivec4 a1;     // alpha combiner\n" \
 "    vec4 prim; vec4 env; vec4 fogc; vec4 blendc; vec4 fill;\n" \
 "    vec4 tile[8];           // per tile: shift factor s,t ; uls, ult (texels)\n" \
-"    vec4 tsize[8];          // per tile: W, H, bilinear, sampled\n" \
+"    vec4 tsize[8];          // per tile: W, H, bilinear, sampled (2 / 3: a distance-field I4 / IA8 font page)\n" \
 "    ivec4 mode;             // cycle type, kind, alpha compare, cycle-0 blender in shader\n" \
 "    ivec4 bl0;              // blender cycle 0: P, A, M, B\n" \
 "    ivec4 bl1;              // final blender:   P, A, M, B\n" \
@@ -360,10 +360,27 @@ HLE_TREE_MODEL_FS
 "float g_alpha_width;     // fwidth of the combined alpha (alpha to coverage), uniform control flow\n"
 "vec3 g_wpos_dx, g_wpos_dy;   // dFdx/dFdy(world position): the triangle's normal for the reflections, uniform control flow\n"
 "\n"
+"// A distance-field font page (hle_internal.h HLE_MSDF_*; tools/remaster/font_vectors.py): the median of the three distances\n"
+"// at level 0, made coverage over one screen pixel (MSDF_RANGE N64 texels span 0..1), then the texel an I4 page (intensity in\n"
+"// alpha) or an IA8 page (alpha) holds for that coverage; 13/15: the N64 fonts' brightest intensity. The grey is darker in a thin\n"
+"// band inside the outline (MSDF_EDGE N64 texels, at least MSDF_EDGE_PX pixels), as the coverage pages' partly covered texels\n"
+"// are (tools/remaster/fonts.py page_rgba: the letters' edge on a button of their own colour).\n"
+"const float MSDF_RANGE = 1.0, MSDF_EDGE = 0.15, MSDF_EDGE_PX = 1.2;\n"
+"vec4 sample_msdf(sampler2D t, vec2 tc, vec4 tile, vec4 tsize) {\n"
+"    vec3 m = textureLod(t, tc / tsize.xy, 0.0).rgb;\n"
+"    float sd = max(min(m.r, m.g), min(max(m.r, m.g), m.b)) - 0.5;\n"
+"    vec2 fw = abs(g_dsx * tile.xy) + abs(g_dsy * tile.xy);   // N64 texels per screen pixel\n"
+"    float px = max(0.5 * (MSDF_RANGE / max(fw.x, 1e-6) + MSDF_RANGE / max(fw.y, 1e-6)), 1.0);\n"
+"    float cov = clamp(sd * px + 0.5, 0.0, 1.0);\n"
+"    float grey = (13.0 / 15.0) * mix(0.35, 1.0, clamp(sd * MSDF_RANGE / max(MSDF_EDGE, MSDF_EDGE_PX / px), 0.0, 1.0));\n"
+"    return vec4(vec3(grey), tsize.w < 2.5 ? cov * (13.0 / 15.0) : cov);\n"
+"}\n"
+"\n"
 "vec4 sample_tile(sampler2D t, vec2 st, vec4 tile, vec4 tsize) {\n"
 "    if (tsize.w < 0.5) return vec4(0.0);\n"
 "    vec2 tc = st * tile.xy - tile.zw;            // shifted, minus uls/ult\n"
 "    if (tsize.z > 0.5) tc += 0.5;                // bilinear: N64 texel centres at integers\n"
+"    if (tsize.w > 1.5) return sample_msdf(t, tc, tile, tsize);\n"
 "    vec2 k = tile.xy / tsize.xy;\n"
 "    return textureGrad(t, tc / tsize.xy, g_dsx * k, g_dsy * k);\n"
 "}\n"

@@ -129,7 +129,14 @@ typedef struct {
     float scale;                             /* replacement texels per N64 texel */
     HleGlyphCell *cells;                     /* sorted by box (hle_glyph_cell) */
     int ncells;
+    int msdf;                                /* 0: coverage; HLE_MSDF_I4 / HLE_MSDF_IA8: the page is a distance field
+                                                (tools/remaster/font_vectors.py) standing for an I4 / IA8 page */
 } HleGlyphPage;
+
+/* A distance-field font page ("msdf" in glyph_boxes.json): every texel holds the multi-channel signed distance to the glyph
+ * outlines, 0.5 on the outline, spanning HLE_MSDF_RANGE N64 texels from 0 to 1. The shader (sample_tile) is told by the
+ * tile's tsize.w = 1 + msdf and makes the texel the page's format would hold for the coverage at the pixel. */
+enum { HLE_MSDF_I4 = 1, HLE_MSDF_IA8 = 2 };
 
 typedef struct {
     uint64_t key;

@@ -372,14 +372,15 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
   await host.connect(firstName);
   host.startLoop(100);
   page.phase = 'screens';
-  // the room link (room-invite.ts): a page opened with ?room=<code> joins that room; "Copy invite" makes such a link while in a room
+  // the room link (room-invite.ts): a page opened with ?room=<code> joins that room, after the session (connect above; shell.js redeemed the
+  // link's ?invite= before this page started), and the game opens its ONLINE screens wherever it is: the room lobby, or ONLINE with the
+  // reason the join failed. The game takes the request when its front end gets to the title, attract or MAIN MENU (online_link.h).
   const roomFromLink = takeRoomLink();
   if (roomFromLink) {
     console.log(`[online] room link: joining room ${roomFromLink}`);
     void host.joinFromLink(roomFromLink).then(() => {
-      if (host.state.room.in_room)
-        (window as unknown as { RushSite?: { toast(k: string, t: string, x: string, ms: number): void } }).RushSite?.toast(
-          'info', `In room ${host.state.room.code}`, 'Choose ONLINE in the main menu to see the room.', 9000);
+      const r = host.state.room;
+      console.log(r.in_room ? `[online] room link: in room ${r.code}` : `[online] room link: not joined: ${host.state.status}`);
     });
   }
   inviteButton = new RoomInviteButton(host, client, () => page.phase === 'screens' && !match?.onScreen && !boardRuns.active);

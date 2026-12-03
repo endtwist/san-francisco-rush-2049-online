@@ -367,7 +367,7 @@ void hle_bind_tiles(HleRenderer *r, const HleFrame *f, const HleDraw *d, HleDraw
         GLuint tex = r->dummy;
         int modeS = ((t->cms & 2) != 0 || t->masks == 0) ? 2 : (t->cms & 1);
         int modeT = ((t->cmt & 2) != 0 || t->maskt == 0) ? 2 : (t->cmt & 1);
-        int mip = 0;
+        int mip = 0, msdf = 0;
         const HleTexEntry *e = d->tex[k] >= 0 ? hle_tex_get(&r->textures, d->tex[k], f) : NULL;
         if (e) {
             tex = e->tex;
@@ -387,12 +387,14 @@ void hle_bind_tiles(HleRenderer *r, const HleFrame *f, const HleDraw *d, HleDraw
             /* a page with glyph cells: the page layout at the top, the cells below it */
             const HleGlyphPage *glyphs = e->substituted ? hle_tex_glyph_page(&r->textures, info->key) : NULL;
             if (glyphs) { tsize[0] = (float)e->w / glyphs->scale; tsize[1] = (float)e->h / glyphs->scale; }
+            /* a distance-field page: the shader reads coverage from it (tsize.w = 1 + format), always bilinearly */
+            if (glyphs && glyphs->msdf) { tsize[3] = 1.0f + (float)glyphs->msdf; msdf = 1; }
             modeS = info->modeS; modeT = info->modeT;
         }
         memcpy(s->u.tile[k], tile, sizeof tile);
         memcpy(s->u.tsize[k], tsize, sizeof tsize);
         p->tex[k] = tex;
-        p->samp[k] = sampler(r, modeS, modeT, s->linear || mip, mip, hq && mip && d->kind == 0);
+        p->samp[k] = sampler(r, modeS, modeT, s->linear || mip || msdf, mip, hq && mip && d->kind == 0);
     }
     s->u.lod[0] = lodOn ? 1 : 0;
     s->u.lod[1] = d->ntiles - 1 > 0 ? d->ntiles - 1 : 0;

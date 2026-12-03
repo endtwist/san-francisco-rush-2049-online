@@ -289,4 +289,42 @@ describe('LobbyScreensHost', () => {
     expect((await a.poll()).room.humans).toBe(2);
     expect((await second.poll()).room).toMatchObject({ in_room: 1, humans: 2, your_seat: 1 });
   });
+
+  it('a room link joins the room, then opens the screens on its lobby; a bad or closed one opens them with the reason', async () => {
+    const a = await player('ANNA');
+    const room = await a.act(OnlineActionKind.CREATE, (x) => {
+      x.text = 'LINK ROOM';
+      x.is_private = 1;
+      x.settings = defaultSettings();
+    });
+    const friend = await player('FRED');
+    await friend.host.joinFromLink(room.room.code.toLowerCase());
+    expect(friend.port.opened).toHaveLength(1);
+    expect(friend.port.opened[0].room).toMatchObject({ in_room: 1, code: room.room.code, your_seat: 1 });
+    expect(friend.port.opened[0].status).toBe('');
+
+    const lost = await player('LOST');
+    await lost.host.joinFromLink('ZZZZZZ');
+    expect(lost.port.opened).toHaveLength(1);
+    expect(lost.port.opened[0]).toMatchObject({ status: 'NO ROOM WITH THAT CODE', room: { in_room: 0 } });
+
+    // the room closes when its last member leaves: its code goes with it
+    await friend.act(OnlineActionKind.LEAVE);
+    await a.act(OnlineActionKind.LEAVE);
+    const late = await player('LATE');
+    await late.host.joinFromLink(room.room.code);
+    expect(late.port.opened[0]).toMatchObject({ status: 'NO ROOM WITH THAT CODE', room: { in_room: 0 } });
+  });
+
+  it('a room link with no session (no invite) tries no join: the screens open with the connection\'s reason', async () => {
+    const port = new MemoryScreensPort();
+    const host = new LobbyScreensHost(clientFor(lobby, ++ip, false), port, { pollMs: 1000, now: () => 0 });
+    await host.connect('NOPE');
+    expect(port.latest.connection).toBe(OnlineConnection.ERROR);
+    const why = port.latest.status;
+    expect(why).toBe('YOU NEED AN INVITE LINK');
+    await host.joinFromLink('ABCDEF');
+    expect(port.opened).toHaveLength(1);
+    expect(port.opened[0]).toMatchObject({ status: why, room: { in_room: 0 } });
+  });
 });

@@ -26,6 +26,9 @@ EMSCRIPTEN_KEEPALIVE int web_online_take_action(unsigned out) { return gcb_onlin
 /* the match request of the countdown that ended, into the OnlineMatch at out: 1 once per request, else 0 */
 EMSCRIPTEN_KEEPALIVE int web_online_match_pending(unsigned out) { return gcb_online_match_pending((OnlineMatch *)(uintptr_t)out); }
 
+/* open the ONLINE screens from wherever the front end is (gcb_online_request_open): the page's room link, after its join */
+EMSCRIPTEN_KEEPALIVE void web_online_open_screens(void) { gcb_online_request_open(); }
+
 /* where the screens are (online_link.h online_screens_where) */
 EMSCRIPTEN_KEEPALIVE int web_online_screens_where(void) { return online_screens_where(); }
 

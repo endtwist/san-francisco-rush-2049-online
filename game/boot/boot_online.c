@@ -1142,12 +1142,30 @@ int online_screens_where(void)
     return g_sc * 16 + g_sel[g_sc] + (g_entry != ENTRY_NONE ? 256 : 0);
 }
 
+/* NEW: the host's open request (online_link_request_open: a room link the page joined, or failed to): the room lobby when the published
+ * state has the player in a room, else ONLINE, whose status line says why the join failed. Waits while a name entry is open. */
+static void open_on_request(void)
+{
+    if (g_entry != ENTRY_NONE || !online_link_take_open()) return;
+    int in_room = g_state.room.in_room != 0;
+    int want = in_room ? SC_LOBBY : SC_ONLINE;
+    g_wait_room = 0;
+    screens.in_room_seen = in_room;
+    if (g_sc == want || (in_room && g_sc == SC_RESULTS)) return;
+    if (g_built == -1) g_sc = want;            /* just entered (from the MAIN MENU): nothing built yet */
+    else go(want);
+    g_sel[want] = 0;
+    if (in_room) g_lobby_from = SC_ONLINE;
+    fprintf(stderr, "[online] open request: %s (field %u)\n", in_room ? "the room lobby" : "ONLINE", boot_os_field());
+}
+
 /* the online screens' per-frame handler (state 0x10000000) */
 static void online_frame(void)
 {
     if (gstate_latch != 1) gstate_latch = 1;
     if ((u32)gstate_next != 0x10000000u) return;   /* leaving (the main menu, the car select): the screen is already freed */
     if (online_link_read(&g_state, g_state_serial)) { g_state_serial = g_state.serial; screens.state_field = boot_os_field(); }
+    open_on_request();
     if (g_built != g_sc) screen_build();
     input();
     if (g_built != g_sc) {                     /* left the online screens, or changed screen */
@@ -1567,6 +1585,10 @@ static int online_frame_pre(int *menu)
 {
     if (!g_init) host_init();
     u32 s = gstate;
+    /* NEW: the host's open request (online_link_request_open): the title, the after-title screen and the attract mode leave for the
+     * MAIN MENU (boot_menu_request, boot.h), once their state is at rest; the MAIN MENU below takes its ONLINE row */
+    int open = !g_car_select && online_link_open_requested();
+    boot_menu_request = open && (u32)gstate_next == s && (s == 0x40000000u || s == 4u || s == 8u);
     if (s & 0x10000000u) {                     /* the online screens (NEW) */
         online_frame();
         pp_screen_point_lists_scroll();
@@ -1579,6 +1601,13 @@ static int online_frame_pre(int *menu)
         /* START on row 5 is A there: the menu's own START handler picks row 0 and starts a local game (PLAYERS, the
          * mode select, a race), which is not what a player on ONLINE means by it (Return is START on the keyboard) */
         if (menu_sel == 5u && (any_edge & B_START)) any_edge = (any_edge & ~B_START) | B_A;
+        /* NEW: the open request, once the menu is up and at rest: its ONLINE row's confirm (the post hook then opens the screens); the
+         * frame's presses are the request's */
+        if (open && menu_ready != 0 && gstate_latch == 1 && (u32)gstate_next == 0x10u) {
+            any_edge = 0;
+            menu_sel = 5u;
+            menu_action = 1;
+        }
     }
     return 0;
 }

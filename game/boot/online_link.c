@@ -17,6 +17,7 @@ static OnlineAction queue[ACTION_QUEUE];
 static int queue_head, queue_len;
 static void (*pump_fn)(void *user);
 static void *pump_user;
+static int open_requested;   /* NEW: the host asked for the ONLINE screens (online_link_request_open) */
 
 void online_link_publish(const OnlineState *state)
 {
@@ -86,11 +87,36 @@ int online_link_post(const OnlineAction *action)
     return n;
 }
 
+void online_link_request_open(void)
+{
+    pthread_mutex_lock(&link_mutex);
+    open_requested = 1;
+    pthread_mutex_unlock(&link_mutex);
+}
+
+int online_link_open_requested(void)
+{
+    pthread_mutex_lock(&link_mutex);
+    int r = open_requested;
+    pthread_mutex_unlock(&link_mutex);
+    return r;
+}
+
+int online_link_take_open(void)
+{
+    pthread_mutex_lock(&link_mutex);
+    int r = open_requested;
+    open_requested = 0;
+    pthread_mutex_unlock(&link_mutex);
+    return r;
+}
+
 void online_link_reset(void)
 {
     pthread_mutex_lock(&link_mutex);
     memset(&published, 0, sizeof published);
     published_once = 0;
+    open_requested = 0;
     queue_head = queue_len = 0;
     pump_fn = NULL;
     pump_user = NULL;
@@ -137,4 +163,5 @@ void online_link_view_regions(void (*add)(void *user, const void *p, size_t n), 
     add(user, &queue_len, sizeof queue_len);
     add(user, &pump_fn, sizeof pump_fn);
     add(user, &pump_user, sizeof pump_user);
+    add(user, &open_requested, sizeof open_requested);
 }

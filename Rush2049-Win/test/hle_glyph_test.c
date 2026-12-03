@@ -56,6 +56,18 @@ int main(void)
     CHECK(c && NEAR(c->u1, 6.5) && NEAR(c->right, 1) && NEAR(c->bottom, 0.25));
     CHECK(page && !hle_glyph_cell(page, 10, 2, 13, 8));
     CHECK(!hle_glyph_page_find(test_pages, test_npages, 0xABD));
+    CHECK(page && page->msdf == 0);
+
+    /* "msdf": a distance-field page (1: I4, 2: IA8); any other value is a coverage page */
+    {
+        HleGlyphPage *dp = NULL;
+        int n = hle_glyph_pages_parse("{\"A1\": {\"scale\": 8, \"msdf\": 2, \"glyphs\": [[0, 0, 3, 7, 0, 9, 4, 17, 0, 0, 0, 0]]},"
+                                      " \"A2\": {\"scale\": 8, \"msdf\": 7, \"glyphs\": [[0, 0, 3, 7, 0, 9, 4, 17, 0, 0, 0, 0]]}}", &dp);
+        CHECK(n == 2);
+        const HleGlyphPage *a1 = hle_glyph_page_find(dp, n, 0xA1), *a2 = hle_glyph_page_find(dp, n, 0xA2);
+        CHECK(a1 && a1->msdf == HLE_MSDF_IA8 && a2 && a2->msdf == 0);
+        hle_glyph_pages_free(dp, n);
+    }
 
     /* four rectangles at 2 screen pixels per texel: the glyph box (bilinear), the same box mirrored, a part of the box,
      * the second box (point sampled) */
