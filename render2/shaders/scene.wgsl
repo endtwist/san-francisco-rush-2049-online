@@ -1,0 +1,306 @@
+// render2/shaders/scene.wgsl — the scene's geometry passes: the moon's shadow cascades, the depth/normal/motion prepass and the
+// forward PBR pass (after common.wgsl). One vertex layout (r2_gltf.h R2Vertex), one material layout (r2_scene.c).
+
+struct Object {
+    model: mat4x4f,
+    prevModel: mat4x4f,
+    tint: vec4f,            // a car's paint (rgb; w 1 when it replaces the base colour's hue), 0 for the world
+    lights: vec4f,          // a car's brake, head, boost lights 0..1
+};
+
+struct Material {
+    baseColor: vec4f,
+    emissive: vec4f,        // rgb radiance scale; w alpha cutoff
+    params: vec4f,          // metallic, roughness, normal scale, occlusion strength
+    flags: vec4u,           // alpha mode (0 opaque, 1 mask, 2 blend), lightmapped, road, clear coat (car paint)
+};
+
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> lights: array<Light>;
+@group(0) @binding(2) var<storage, read> clusterRanges: array<ClusterRange>;
+@group(0) @binding(3) var<storage, read> clusterLights: array<u32>;
+@group(0) @binding(4) var<storage, read> objects: array<Object>;
+@group(0) @binding(5) var linearRepeat: sampler;
+@group(0) @binding(6) var linearClamp: sampler;
+@group(0) @binding(7) var shadowSampler: sampler_comparison;
+@group(0) @binding(8) var shadowMap: texture_depth_2d_array;
+@group(0) @binding(9) var lightmap: texture_2d<f32>;
+@group(0) @binding(10) var brdfLut: texture_2d<f32>;
+@group(0) @binding(11) var probes: texture_cube_array<f32>;
+@group(0) @binding(12) var sky: texture_2d<f32>;
+@group(0) @binding(13) var ambientOcclusion: texture_2d<f32>;
+@group(0) @binding(14) var<storage, read> lightFaces: array<LightFace>;
+@group(0) @binding(15) var lightShadowAtlas: texture_depth_2d;
+
+@group(1) @binding(0) var<uniform> material: Material;
+@group(1) @binding(1) var baseColorTexture: texture_2d<f32>;
+@group(1) @binding(2) var metallicRoughnessTexture: texture_2d<f32>;
+@group(1) @binding(3) var normalTexture: texture_2d<f32>;
+@group(1) @binding(4) var emissiveTexture: texture_2d<f32>;
+@group(1) @binding(5) var occlusionTexture: texture_2d<f32>;
+
+struct ShadowPass { viewProj: mat4x4f };   // a moon cascade's or a light face's
+@group(2) @binding(0) var<uniform> shadowPass: ShadowPass;
+
+struct VertexIn {
+    @location(0) position: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) tangent: vec4f,
+    @location(3) uv0: vec2f,
+    @location(4) uv1: vec2f,
+    @builtin(instance_index) object: u32,
+};
+
+struct VertexOut {
+    @builtin(position) clip: vec4f,
+    @location(0) world: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) tangent: vec4f,
+    @location(3) uv0: vec2f,
+    @location(4) uv1: vec2f,
+    @location(5) current: vec4f,     // unjittered clip, this frame
+    @location(6) previous: vec4f,    // unjittered clip, last frame
+    @location(7) @interpolate(flat) object: u32,
+};
+
+@vertex
+fn vs_scene(v: VertexIn) -> VertexOut {
+    let o = objects[v.object];
+    var out: VertexOut;
+    let world = o.model * vec4f(v.position, 1.0);
+    let prevWorld = o.prevModel * vec4f(v.position, 1.0);
+    out.world = world.xyz;
+    out.normal = normalize((o.model * vec4f(v.normal, 0.0)).xyz);
+    out.tangent = vec4f(normalize((o.model * vec4f(v.tangent.xyz, 0.0)).xyz + vec3f(1e-6)), v.tangent.w);
+    out.uv0 = v.uv0;
+    out.uv1 = v.uv1;
+    out.clip = frame.viewProj * world;
+    out.current = frame.unjitteredViewProj * world;
+    out.previous = frame.prevViewProj * prevWorld;
+    out.object = v.object;
+    return out;
+}
+
+@vertex
+fn vs_shadow(v: VertexIn) -> VertexOut {
+    let o = objects[v.object];
+    var out: VertexOut;
+    let world = o.model * vec4f(v.position, 1.0);
+    out.world = world.xyz;
+    out.uv0 = v.uv0;
+    out.clip = shadowPass.viewProj * world;
+    out.object = v.object;
+    return out;
+}
+
+fn alpha_test(uv: vec2f) {
+    if (material.flags.x == 1u) {
+        let a = textureSample(baseColorTexture, linearRepeat, uv).a * material.baseColor.a;
+        if (a < material.emissive.w) { discard; }
+    }
+}
+
+@fragment
+fn fs_shadow(in: VertexOut) {
+    alpha_test(in.uv0);
+}
+
+struct MaterialSample {
+    base: vec4f,
+    normal: vec3f,
+    metallic: f32,
+    roughness: f32,
+    occlusion: f32,
+    emission: vec3f,
+};
+
+fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
+    var m: MaterialSample;
+    let base = textureSample(baseColorTexture, linearRepeat, in.uv0) * material.baseColor;
+    let mr = textureSample(metallicRoughnessTexture, linearRepeat, in.uv0);
+    let nt = textureSample(normalTexture, linearRepeat, in.uv0).xyz * 2.0 - 1.0;
+    let em = textureSample(emissiveTexture, linearRepeat, in.uv0).rgb;
+    let occ = textureSample(occlusionTexture, linearRepeat, in.uv0).r;
+    if (material.flags.x == 1u && base.a < material.emissive.w) { discard; }
+    var n = normalize(in.normal);
+    var t = in.tangent.xyz - n * dot(n, in.tangent.xyz);
+    t = select(normalize(t), vec3f(0.0), dot(t, t) < 1e-10);
+    if (!frontFacing) { n = -n; }
+    let b = cross(n, t) * in.tangent.w * select(-1.0, 1.0, frontFacing);
+    let ns = vec3f(nt.xy * material.params.z, nt.z);
+    var mapped = normalize(t * ns.x + b * ns.y + n * max(ns.z, 1e-3));
+    if (dot(t, t) < 0.5) { mapped = n; }
+    m.normal = mapped;
+    var albedo = base.rgb;
+    let tint = objects[in.object].tint;
+    if (tint.w > 0.0) { albedo = mix(albedo, tint.rgb * luminance(albedo) * 4.0, tint.w); }
+    m.base = vec4f(albedo, base.a);
+    m.metallic = clamp(mr.b * material.params.x, 0.0, 1.0);
+    m.roughness = clamp(mr.g * material.params.y, 0.03, 1.0);
+    m.occlusion = mix(1.0, occ, material.params.w);
+    m.emission = em * material.emissive.rgb * frame.settings.z;
+    // the wet road (a global wetness, 0 in the Blender stills: their roads are wet by their own roughness maps): darker, glossier
+    let wet = frame.settings2.w * f32(material.flags.z);
+    m.base = vec4f(m.base.rgb * mix(1.0, 0.6, wet), m.base.a);
+    m.roughness = mix(m.roughness, 0.05, wet * 0.8);
+    return m;
+}
+
+// ---------------------------------------------------------------- prepass: depth, normal + roughness, motion
+
+struct PrepassOut {
+    @location(0) normalRoughness: vec4f,
+    @location(1) motion: vec4f,
+};
+
+@fragment
+fn fs_prepass(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> PrepassOut {
+    let m = sample_material(in, frontFacing);
+    var out: PrepassOut;
+    out.normalRoughness = vec4f(m.normal, m.roughness);
+    let cur = in.current.xy / in.current.w;
+    let prev = in.previous.xy / in.previous.w;
+    out.motion = vec4f((cur - prev) * vec2f(0.5, -0.5), f32(material.flags.w), 0.0);   // uv units: current - previous
+    return out;
+}
+
+// ---------------------------------------------------------------- forward
+
+fn moon_shadow(world: vec3f, normal: vec3f, viewDepth: f32) -> f32 {
+    let count = u32(frame.cascadeSplits.w);
+    var c = 0u;
+    loop {
+        if (c + 1u >= count || viewDepth < frame.cascadeSplits[c]) { break; }
+        c += 1u;
+    }
+    let p = frame.cascade[c] * vec4f(world + normal * (0.05 + 0.05 * f32(c)), 1.0);
+    let uv = p.xy * vec2f(0.5, -0.5) + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || p.z > 1.0) { return 1.0; }
+    let texel = 1.0 / f32(textureDimensions(shadowMap).x);
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(f32(x), f32(y)) * texel * 1.5, i32(c), p.z - 0.0015);
+        }
+    }
+    return sum / 9.0;
+}
+
+fn decode_lightmap(uv: vec2f) -> vec3f {
+    let e = textureSample(lightmap, linearClamp, uv);
+    return e.rgb * e.a * 16.0;    // RGBM, range 16 (tools/rebuild/export_v2.py)
+}
+
+// the probes' radiance along r at a roughness's mip; blended by distance to each probe's centre
+fn probe_radiance(p: vec3f, r: vec3f, roughness: f32) -> vec3f {
+    let count = u32(frame.probeInfo.x);
+    let levels = f32(textureNumLevels(probes));
+    let lod = roughness * (levels - 1.0);
+    var sum = vec3f(0.0);
+    var weight = 0.0;
+    for (var i = 0u; i < count; i++) {
+        let pr = frame.probes[i];
+        let d = distance(p, pr.xyz);
+        let w = clamp(1.0 - d / pr.w, 0.0, 1.0);
+        if (w <= 0.0) { continue; }
+        let ww = w * w + 1e-4;
+        sum += textureSampleLevel(probes, linearClamp, r, i, lod).rgb * ww;
+        weight += ww;
+    }
+    if (weight <= 0.0) {
+        // outside every probe: the sky
+        return textureSampleLevel(sky, linearClamp, equirect_uv(r), 4.0 + roughness * 4.0).rgb * frame.skyAmbient.w;
+    }
+    return sum / weight;
+}
+
+struct ForwardOut {
+    @location(0) color: vec4f,       // HDR radiance (everything but the environment's specular)
+    @location(1) specular: vec4f,    // the environment specular's weight (rgb) and roughness (a): the reflections pass adds it
+};
+
+@fragment
+fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> ForwardOut {
+    let m = sample_material(in, frontFacing);
+    var s: Surface;
+    s.position = in.world;
+    s.normal = m.normal;
+    s.view = normalize(frame.eye.xyz - in.world);
+    s.albedo = m.base.rgb * (1.0 - m.metallic);
+    s.f0 = mix(vec3f(0.04), m.base.rgb, m.metallic);
+    s.roughness = m.roughness;
+    let capture = frame.settings2.z > 0.5;
+    let viewPos = frame.view * vec4f(in.world, 1.0);
+    let viewDepth = -viewPos.z;
+
+    // punctual lights: this cluster's (a probe capture has no clusters: every light)
+    var direct = vec3f(0.0);
+    var lightCount = 0u;
+    if (capture) {
+        let n = frame.clusterGrid.w;
+        for (var i = 0u; i < n; i++) { direct += shade_light(s, lights[i]) * light_shadow(i, in.world, in.normal); }
+        lightCount = n;
+    } else {
+        let range = clusterRanges[cluster_index(in.clip.xy, viewDepth)];
+        for (var i = 0u; i < range.count; i++) {
+            let index = clusterLights[range.offset + i];
+            direct += shade_light(s, lights[index]) * light_shadow(index, in.world, select(-in.normal, in.normal, frontFacing));
+        }
+        lightCount = range.count;
+    }
+    // the moon
+    if (frame.moonDirection.w > 0.0) {
+        let ld = frame.moonDirection.xyz;
+        let nl = dot(s.normal, ld);
+        if (nl > 0.0) {
+            let h = normalize(ld + s.view);
+            let a = max(s.roughness * s.roughness, 0.002);
+            let nv = max(dot(s.normal, s.view), 1e-4);
+            let spec = d_ggx(max(dot(s.normal, h), 0.0), a) * v_smith(nv, nl, a) * f_schlick(s.f0, max(dot(s.view, h), 0.0));
+            direct += frame.moonIrradiance.rgb * nl * (s.albedo / PI + spec) * moon_shadow(in.world, in.normal, viewDepth);
+        }
+    }
+
+    // ambient occlusion: screen-space (not in a capture) times the material's own
+    var ao = m.occlusion;
+    if (!capture) { ao *= textureSampleLevel(ambientOcclusion, linearClamp, in.clip.xy * frame.screen.zw, 0.0).r; }
+
+    // indirect diffuse: the baked GI where the material has it, else the probes' most blurred level
+    var indirect: vec3f;
+    if (material.flags.y == 1u && frame.settings.y > 0.0) {
+        indirect = decode_lightmap(in.uv1) * frame.settings.y;
+    } else if (capture || frame.probeInfo.x < 0.5) {
+        indirect = frame.skyAmbient.rgb * (0.5 + 0.5 * s.normal.y) * PI;
+    } else {
+        indirect = probe_radiance(in.world, s.normal, 1.0) * frame.probeInfo.z * PI;
+    }
+    let diffuseIndirect = s.albedo / PI * indirect * ao;
+
+    // the environment's specular weight (split sum): the reflections pass multiplies its radiance by it
+    let nv = max(dot(s.normal, s.view), 1e-4);
+    let dfg = textureSampleLevel(brdfLut, linearClamp, vec2f(nv, s.roughness), 0.0).rg;
+    let specOcclusion = clamp(pow(nv + ao, exp2(-16.0 * s.roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
+    let specWeight = (s.f0 * dfg.x + dfg.y) * specOcclusion * frame.probeInfo.y;
+
+    var color = direct + diffuseIndirect + m.emission;
+    if (capture) {
+        // no reflections pass in a capture: the sky in the reflection direction
+        let r = reflect(-s.view, s.normal);
+        color += specWeight * textureSampleLevel(sky, linearClamp, equirect_uv(r), s.roughness * 6.0).rgb * frame.skyAmbient.w;
+    }
+
+    // debug views
+    let dv = u32(frame.settings.w);
+    if (dv == 1u) { color = m.base.rgb; }
+    else if (dv == 2u) { color = m.normal * 0.5 + 0.5; }
+    else if (dv == 3u) { color = vec3f(m.roughness); }
+    else if (dv == 4u) { color = direct; }
+    else if (dv == 5u) { color = diffuseIndirect; }
+    else if (dv == 7u) { color = vec3f(ao); }
+    else if (dv == 9u) { color = vec3f(f32(lightCount) / 32.0, f32(lightCount) / 128.0, 0.0); }
+
+    var out: ForwardOut;
+    out.color = vec4f(color, 1.0);
+    out.specular = vec4f(specWeight, m.roughness);
+    return out;
+}

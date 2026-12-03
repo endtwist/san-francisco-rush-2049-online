@@ -1,0 +1,90 @@
+/* render2/src/r2_gltf.h — glTF 2.0 into render2's CPU model: one vertex/index array (node transforms applied: the world is static),
+ * primitives, PBR metallic-roughness materials, textures/images, KHR_lights_punctual lights.
+ * Extensions read: KHR_materials_emissive_strength, KHR_lights_punctual, KHR_mesh_quantization (normalized and integer attributes),
+ * KHR_texture_transform is not (none of our exports use it). Extras read: rhle_lightmap (the material's TEXCOORD_1 is the GI uv),
+ * rhle_emit / emit (emissive strength from older exports), cut / rhle_cut (alpha cut out). */
+#ifndef R2_GLTF_H
+#define R2_GLTF_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    float position[3];
+    float normal[3];
+    float tangent[4];
+    float uv0[2];
+    float uv1[2];
+} R2Vertex;   /* 56 bytes: the vertex buffer's layout (r2_scene.c) */
+
+enum { R2_ALPHA_OPAQUE = 0, R2_ALPHA_MASK = 1, R2_ALPHA_BLEND = 2 };
+
+typedef struct {
+    char name[64];
+    float baseColor[4];
+    float metallic, roughness;
+    float emissive[3];             /* emissiveFactor * KHR_materials_emissive_strength */
+    float normalScale, occlusionStrength, alphaCutoff;
+    int baseColorTexture, metallicRoughnessTexture, normalTexture, occlusionTexture, emissiveTexture;   /* -1: none */
+    int alphaMode, doubleSided;
+    int lightmapped;               /* extras.rhle_lightmap: TEXCOORD_1 samples the scene's GI lightmap */
+    int road;                      /* a road surface (name road_*): the wetness mask applies */
+} R2Material;
+
+typedef struct {
+    int image;                     /* -1: none */
+    int clampU, clampV;            /* sampler wrap modes (repeat unless the glTF sampler says clamp) */
+} R2Texture;
+
+typedef struct {
+    char uri[256];                 /* relative to the glTF file's folder; empty when embedded */
+    const uint8_t *bytes;          /* embedded (a bufferView of the GLB's binary chunk) */
+    size_t length;
+    char mime[32];
+} R2Image;
+
+enum { R2_LIGHT_DIRECTIONAL = 0, R2_LIGHT_POINT = 1, R2_LIGHT_SPOT = 2 };
+
+typedef struct {
+    char name[64];
+    int type;
+    float color[3];
+    float intensity;               /* glTF units: candela (point, spot), lux (directional) */
+    float range;                   /* 0: unlimited */
+    float innerCone, outerCone;    /* spot, radians */
+    float position[3];
+    float direction[3];            /* where the light points (world) */
+} R2Light;
+
+typedef struct {
+    uint32_t firstIndex, indexCount;
+    int material;
+    float lo[3], hi[3];            /* world bounds */
+} R2Primitive;
+
+typedef struct {
+    R2Vertex *vertices; uint32_t nvertices;
+    uint32_t *indices; uint32_t nindices;
+    R2Primitive *primitives; int nprimitives;
+    R2Material *materials; int nmaterials;
+    R2Texture *textures; int ntextures;
+    R2Image *images; int nimages;
+    R2Light *lights; int nlights;
+    float lo[3], hi[3];
+    uint8_t *glbBinary;            /* a GLB's binary chunk (embedded images point into it) */
+} R2Model;
+
+/* a parsed glTF document waiting for its buffers */
+typedef struct R2GltfDoc R2GltfDoc;
+
+/* from a .gltf (JSON) or .glb file's bytes (a GLB holds its buffer: no other files needed); NULL + *error on failure */
+R2GltfDoc *r2_gltf_parse(const uint8_t *bytes, size_t length, const char **error);
+int r2_gltf_buffer_count(const R2GltfDoc *d);
+const char *r2_gltf_buffer_uri(const R2GltfDoc *d, int i);        /* NULL: the GLB's own binary chunk (already present) */
+void r2_gltf_set_buffer(R2GltfDoc *d, int i, uint8_t *bytes, size_t length);   /* takes ownership */
+/* the model, once every buffer is set (the document is freed; 0 on success) */
+int r2_gltf_build(R2GltfDoc *d, R2Model *out, const char **error);
+void r2_gltf_free_doc(R2GltfDoc *d);
+void r2_model_free(R2Model *m);
+
+#endif

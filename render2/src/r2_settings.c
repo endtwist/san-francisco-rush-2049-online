@@ -1,0 +1,62 @@
+/* render2/src/r2_settings.c — the renderer's named tuning values (render2_set / render2_get) and their defaults.
+ * The defaults reproduce the Blender stills: Blender's exposure (+1.2 EV), Cycles' light units, no global wetness (the roads are wet
+ * by their own roughness maps), the stills' fog at its exported density. */
+#include "r2_internal.h"
+
+#include <stddef.h>
+#include <string.h>
+
+typedef struct { const char *name; size_t offset; } Setting;
+
+#define SETTING(n, field) { n, offsetof(R2Renderer, field) }
+static const Setting settings[] = {
+    SETTING("exposure_ev", exposureEv), SETTING("gi", giScale), SETTING("emissive", emissiveScale), SETTING("fog", fogDensity),
+    SETTING("fog_sky", fogSkyShare), SETTING("bloom", bloomIntensity), SETTING("specular", specularIntensity),
+    SETTING("probe_diffuse", probeDiffuse), SETTING("light_radius", lightRadius), SETTING("wetness", wetness), SETTING("taa", taaBlend),
+    SETTING("ssr_roughness", ssrMaxRoughness), SETTING("light_threshold", lightThreshold), SETTING("contrast", contrast),
+    SETTING("saturation", saturation), SETTING("moon", moonScale), SETTING("sky", skyScale), SETTING("lights", lightScale),
+    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength),
+};
+
+void r2_settings_defaults(R2Renderer *r)
+{
+    r->exposureEv = 1.2f;
+    r->giScale = 1.0f;
+    r->emissiveScale = 1.0f;
+    r->fogDensity = 1.0f;
+    r->fogSkyShare = 0.25f;     /* the open sky seen from the street canyon: most of the sky is behind the buildings */
+    r->bloomIntensity = 0.04f;
+    r->specularIntensity = 1.0f;
+    r->probeDiffuse = 1.0f;
+    r->lightRadius = 0.25f;
+    r->wetness = 0.0f;
+    r->taaBlend = 0.9f;
+    r->ssrMaxRoughness = 0.55f;
+    r->lightThreshold = 0.004f;
+    r->contrast = 1.0f;
+    r->saturation = 1.0f;
+    r->moonScale = 1.0f;
+    r->skyScale = 1.0f;
+    r->lightScale = 1.0f;
+    r->aoRadius = 0.6f;
+    r->aoStrength = 1.0f;
+}
+
+int render2_set(R2Renderer *r, const char *name, float value)
+{
+    for (size_t i = 0; i < sizeof settings / sizeof settings[0]; i++)
+        if (!strcmp(settings[i].name, name)) {
+            *(float *)((char *)r + settings[i].offset) = value;
+            if (!strcmp(name, "lights") || !strcmp(name, "light_radius") || !strcmp(name, "light_threshold")) r2_build_lights(r);
+            r->historyValid = 0;
+            return 1;
+        }
+    return 0;
+}
+
+float render2_get(const R2Renderer *r, const char *name)
+{
+    for (size_t i = 0; i < sizeof settings / sizeof settings[0]; i++)
+        if (!strcmp(settings[i].name, name)) return *(const float *)((const char *)r + settings[i].offset);
+    return 0;
+}
