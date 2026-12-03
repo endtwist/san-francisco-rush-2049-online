@@ -42,7 +42,7 @@ void r2_settings_defaults(R2Renderer *r)
     r->aoStrength = 1.0f;
     r->reflectionResolve = 1.0f;   /* the reflections' temporal resolve (reflect_resolve.wgsl); 0: each frame's own rays (A/B) */
     r->trackLight = 1.0f;          /* the game's track: its baked shade as its own light (r2_track.c) */
-    r->carFill = 0.25f;            /* the cars' fill: the game's look lights its cars well above the night street (their colours read) */
+    r->carFill = 0.5f;             /* the cars' fill: the game's look lights its cars well above the night street (their colours read) */
 }
 
 int render2_set(R2Renderer *r, const char *name, float value)

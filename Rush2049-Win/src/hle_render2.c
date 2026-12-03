@@ -266,7 +266,8 @@ static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const 
  * the cars and the draws the look hides (the rebuilt stretch's trees, blob shadows): its triangles (sceneVerts: the stretch's own N64
  * triangles collapsed to nothing, the vista's buildings too) into glTF space, its texture's uv (the renderer's tile mapping, with the
  * tile's wrap, mirror and clamp per axis), the vertex shade (the game's baked light) and the draw's kind: opaque, cut-out (alpha
- * blended or alpha compared: tested at half), a decal. Additive glows and multiply passes are left out (render2 has no blended pass).
+ * blended or alpha compared: tested at half), a decal; additive glows and soft-alpha smoke drawn blended after the opaque (render2's
+ * r2_track_draw_blended); multiply passes (the blob shadows) left out.
  * Textures go to render2 once, by key. Record per vertex: 10 f32 (position, uv, rgba shade 0..1, wrap flags); per batch: 4 i32 (first
  * vertex, count, texture id, kind: 1 cut-out, 2 decal). */
 enum { TRACK_TEX_SLOTS = 8192 };
@@ -326,12 +327,12 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             if (d->call >= 0 && d->call < f->ncalls && carCall[d->call]) continue;
             HleDrawState st;
             hle_draw_state(r, d, 1, &st);
-            if (st.blend >= 2) continue;   /* additive, multiply */
+            if (st.blend == 3) continue;   /* multiply (the blob shadows: render2 has its own) */
             int count = (int)(d->n / 3) * 3;
             if (pass == 0) { nv += count; nb++; continue; }
             int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
             int soft = 0, tex = track_texture(r, f, ti, &soft);
-            if (st.blend == 1 && soft) continue;   /* smoke, glows: a cut-out of them is a blot (no blended pass yet) */
+            int blendKind = st.blend == 2 ? 16 : st.blend == 1 && soft ? 32 : 0;   /* additive glows; smoke and soft glows: drawn blended */
             const HleTile *t = &d->tiles[d->texTile >= 0 && d->texTile < 8 ? d->texTile : 0];
             float fs = shift_factor(t->shifts), ft = shift_factor(t->shiftt), us = (float)t->uls / 4, ut = (float)t->ult / 4;
             float w = tex >= 0 ? (float)f->tex[ti].w : 1, h = tex >= 0 ? (float)f->tex[ti].h : 1;
@@ -354,7 +355,7 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
                 nv++;
             }
             int32_t *b = g_trackBatches + (size_t)nb * 4;
-            b[0] = first; b[1] = count; b[2] = tex; b[3] = (st.blend == 1 ? 1 : 0) | (st.decal ? 2 : 0);
+            b[0] = first; b[1] = count; b[2] = tex; b[3] = blendKind ? blendKind : (st.blend == 1 ? 1 : 0) | (st.decal ? 2 : 0);
             nb++;
         }
         if (pass == 0) {
@@ -475,6 +476,12 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
             if (!finite) { r2stat_bad++; continue; }
             /* a body render2 has the pack's model of (loaded): drawn with its paint and lights, as the game's look draws it (the pack's
              * repaintable body); RUSH_RENDER2_PACKCARS=0: the game's own geometry and texels (below) */
+            if (body && getenv("RUSH_RENDER2_TRACE")) {
+                static int lt;
+                if (lt++ < 6) fprintf(stderr, "[render2] %s lights %d: %.0f %.0f %.0f | %.0f %.0f %.0f | %.0f %.0f %.0f geom %08X\n", name, call->nlights,
+                                      call->lightCol[0][0], call->lightCol[0][1], call->lightCol[0][2], call->lightCol[1][0], call->lightCol[1][1],
+                                      call->lightCol[1][2], call->lightCol[2][0], call->lightCol[2][1], call->lightCol[2][2], call->geom);
+            }
             float bodyTint[3] = { 1, 1, 1 };   /* the combiner tint of the call's first textured draw */
             if (body && call->drawCount > 0 && call->firstDraw >= 0 && call->firstDraw < f->ndraws) combiner_tint(&f->draws[call->firstDraw], bodyTint);
             if (body && packCars && r2bridge_car(name, call->paintColor[0], call->paintColor[1], call->paintColor[2], world[0], world[1], world[2], world[3],

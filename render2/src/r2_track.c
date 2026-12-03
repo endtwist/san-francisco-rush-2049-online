@@ -13,14 +13,14 @@ typedef struct { float baseColor[4]; float emissive[4]; float params[4]; uint32_
 
 static void write_uniforms(R2Renderer *r)
 {
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 6; k++) {
         TrackUniforms u;
         memset(&u, 0, sizeof u);
         for (int c = 0; c < 4; c++) u.baseColor[c] = 1;
         for (int c = 0; c < 3; c++) u.emissive[c] = r->trackLight;
         u.emissive[3] = 0.5f;                          /* the cut-out's alpha threshold */
         u.params[0] = 0; u.params[1] = 0.9f; u.params[2] = 1; u.params[3] = 1;
-        u.flags[0] = (uint32_t)k;                      /* bit 0 cut out, bit 1 decal */
+        u.flags[0] = k < 4 ? (uint32_t)k : 8u;         /* bit 0 cut out, bit 1 decal; 4, 5 blended: the texel's alpha out (bit 3) */
         u.flags[3] = R2_SHADING_TRACK;
         wgpuQueueWriteBuffer(r->queue, r->trackUniforms[k], 0, &u, sizeof u);
     }
@@ -28,7 +28,7 @@ static void write_uniforms(R2Renderer *r)
 
 void r2_track_init(R2Renderer *r)
 {
-    for (int k = 0; k < 4; k++) r->trackUniforms[k] = r2_buffer(r->device, "track material", sizeof(TrackUniforms), WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    for (int k = 0; k < 6; k++) r->trackUniforms[k] = r2_buffer(r->device, "track material", sizeof(TrackUniforms), WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     write_uniforms(r);
 }
 
@@ -64,13 +64,13 @@ int render2_track_texture(R2Renderer *r, const uint8_t *rgba, int w, int h)
         wgpuCommandBufferRelease(cb);
         wgpuCommandEncoderRelease(enc);
     }
-    for (int k = 0; k < 4; k++) t->groups[k] = texture_group(r, t->tex.view, k);
+    for (int k = 0; k < 6; k++) t->groups[k] = texture_group(r, t->tex.view, k);
     return r->ntrackTextures++;
 }
 
 void render2_track(R2Renderer *r, const float *verts, int nverts, const int32_t *batches, int nbatches)
 {
-    if (!r->trackUntextured[0]) for (int k = 0; k < 4; k++) r->trackUntextured[k] = texture_group(r, r->white.view, k);
+    if (!r->trackUntextured[0]) for (int k = 0; k < 6; k++) r->trackUntextured[k] = texture_group(r, r->white.view, k);
     write_uniforms(r);
     if (nverts < 0) nverts = 0;
     if (nbatches > R2_MAX_TRACK_BATCHES) nbatches = R2_MAX_TRACK_BATCHES;
@@ -105,7 +105,8 @@ void render2_track(R2Renderer *r, const float *verts, int nverts, const int32_t 
         const int32_t *q = batches + i * 4;
         if (q[0] < 0 || q[1] <= 0 || q[0] + q[1] > nverts) continue;
         R2TrackBatch *b = &r->trackBatches[r->ntrackBatches++];
-        b->first = (uint32_t)q[0]; b->count = (uint32_t)q[1]; b->texture = q[2]; b->kind = q[3] & 3;
+        b->first = (uint32_t)q[0]; b->count = (uint32_t)q[1]; b->texture = q[2];
+        b->kind = (q[3] & 16) ? 5 : (q[3] & 32) ? 4 : (q[3] & 3);   /* 16 additive, 32 soft alpha: drawn blended */
         for (int k = 0; k < 3; k++) { b->lo[k] = 1e30f; b->hi[k] = -1e30f; }
         for (int v = q[0]; v < q[0] + q[1]; v++)
             for (int k = 0; k < 3; k++) { b->lo[k] = fminf(b->lo[k], out[v].position[k]); b->hi[k] = fmaxf(b->hi[k], out[v].position[k]); }
@@ -132,6 +133,7 @@ void r2_track_draw(R2Renderer *r, WGPURenderPassEncoder pass, const float *cull,
     int bound = -1;
     for (int i = 0; i < r->ntrackBatches; i++) {
         const R2TrackBatch *b = &r->trackBatches[i];
+        if (b->kind >= 4) continue;   /* blended: r2_track_draw_blended */
         if (cull && outside_box(cull, b->lo, b->hi)) continue;
         int decal = (b->kind & 2) != 0;
         if (pipelineSet == 0 && decal) continue;   /* decals cast no shadow */
@@ -139,6 +141,21 @@ void r2_track_draw(R2Renderer *r, WGPURenderPassEncoder pass, const float *cull,
         WGPURenderPipeline pl = pipelineSet == 0 ? r->shadowPipeline[1] : pipelineSet == 1 ? r->prepassPipeline[k] : r->forwardPipeline[k];
         int key = pipelineSet * 4 + k;
         if (bound != key) { wgpuRenderPassEncoderSetPipeline(pass, pl); bound = key; }
+        WGPUBindGroup g = b->texture >= 0 && b->texture < r->ntrackTextures ? r->trackTextures[b->texture].groups[b->kind] : r->trackUntextured[b->kind];
+        wgpuRenderPassEncoderSetBindGroup(pass, 1, g, 0, NULL);
+        wgpuRenderPassEncoderDraw(pass, b->count, 1, b->first, 0);
+    }
+}
+
+void r2_track_draw_blended(R2Renderer *r, WGPURenderPassEncoder pass, const float *cull)
+{
+    if (!r->ntrackBatches || !r->trackVertices) return;
+    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, r->trackVertices, 0, WGPU_WHOLE_SIZE);
+    int bound = -1;
+    for (int i = 0; i < r->ntrackBatches; i++) {   /* in the game's order: its glows and smoke as it laid them */
+        const R2TrackBatch *b = &r->trackBatches[i];
+        if (b->kind < 4 || (cull && outside_box(cull, b->lo, b->hi))) continue;
+        if (bound != b->kind) { wgpuRenderPassEncoderSetPipeline(pass, b->kind == 5 ? r->addPipeline : r->blendPipeline[1]); bound = b->kind; }
         WGPUBindGroup g = b->texture >= 0 && b->texture < r->ntrackTextures ? r->trackTextures[b->texture].groups[b->kind] : r->trackUntextured[b->kind];
         wgpuRenderPassEncoderSetBindGroup(pass, 1, g, 0, NULL);
         wgpuRenderPassEncoderDraw(pass, b->count, 1, b->first, 0);

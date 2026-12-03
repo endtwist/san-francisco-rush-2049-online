@@ -84,7 +84,7 @@ void render2_set_parts(R2Renderer *r, const R2Part *parts, int count);
 /* the game's own track for this frame (drawn with the rebuilt stretch: the host leaves the stretch's own N64 triangles out): a texture
  * (RGBA8, sRGB-encoded; its index), then each frame nverts vertices of 10 floats (world position, uv, the game's vertex shade rgba 0..1,
  * the tile's wrap flags: 1 mirror s, 2 mirror t, 4 clamp s, 8 clamp t), triangles in order, in nbatches batches of 4 ints (first
- * vertex, vertex count, texture index or -1, kind: 1 cut out, 2 decal) */
+ * vertex, vertex count, texture index or -1, kind: 1 cut out, 2 decal, 16 additive, 32 soft alpha: drawn blended after the opaque) */
 int render2_track_texture(R2Renderer *r, const uint8_t *rgba, int width, int height);
 void render2_track(R2Renderer *r, const float *vertices, int nverts, const int32_t *batches, int nbatches);
 

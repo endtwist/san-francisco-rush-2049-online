@@ -254,6 +254,7 @@ static void pass_forward(R2Renderer *r, const R2PassContext *c)
     WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(c->encoder, &rp);
     wgpuRenderPassEncoderSetBindGroup(pass, 0, r->frameGroup, 0, NULL);
     draw_scene(r, pass, r->viewProj, 2);
+    r2_track_draw_blended(r, pass, r->viewProj);   /* the game's glows and smoke, over everything opaque */
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
 }

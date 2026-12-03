@@ -31,6 +31,7 @@ typedef struct {
     int road;                      /* a road surface (name road_*): the wetness mask applies */
     int paintImage;                /* extras.rhle_paint: a car's paint map (image index; -1 none): r, g, b the weights of the car's three paints */
     int shading;                   /* R2_SHADING_*: how the forward pass reads the material (scene.wgsl Material.flags.w) */
+    int vertexColor;               /* its primitives carry COLOR_0 (in the vertices' tangent): the base colour is multiplied by it */
 } R2Material;
 
 /* Material.flags.w: 0 plain PBR, 1 car paint (a clear coat; set from paintImage), 2 a game wheel (metal and rubber by brightness),

@@ -50,7 +50,7 @@ static WGPUBindGroupLayout layout(WGPUDevice d, const char *label, const WGPUBin
     return wgpuDeviceCreateBindGroupLayout(d, &desc);
 }
 
-static int g_blendPipeline;   /* scene_pipeline: a blended surface's pipeline (alpha over the HDR target) */
+static int g_blendPipeline;   /* scene_pipeline: a blended surface's pipeline: 1 alpha over the HDR target, 2 added to it */
 
 static WGPURenderPipeline scene_pipeline(R2Renderer *r, const char *label, WGPUPipelineLayout pl, const char *vs, const char *fs,
                                          const WGPUTextureFormat *targets, int ntargets, WGPUCompareFunction depthCompare, int depthWrite,
@@ -72,7 +72,9 @@ static WGPURenderPipeline scene_pipeline(R2Renderer *r, const char *label, WGPUP
         WGPUColorTargetState t = WGPU_COLOR_TARGET_STATE_INIT;
         t.format = targets[i];
         t.writeMask = WGPUColorWriteMask_All;
-        if (g_blendPipeline) { if (i == 0) t.blend = &over; else t.writeMask = WGPUColorWriteMask_None; }   /* blended: over the radiance only */
+        static const WGPUBlendState add = { { WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_One },
+                                            { WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_One } };
+        if (g_blendPipeline) { if (i == 0) t.blend = g_blendPipeline == 2 ? &add : &over; else t.writeMask = WGPUColorWriteMask_None; }   /* blended: over (1) or added (2) to the radiance only */
         ct[i] = t;
     }
     WGPUFragmentState fst = WGPU_FRAGMENT_STATE_INIT;
@@ -164,6 +166,10 @@ void r2_scene_init(R2Renderer *r)
         /* a blended surface (a car's sheen shell): after everything opaque, depth tested, not written */
         g_blendPipeline = 1;
         r->blendPipeline[doubleSided] = scene_pipeline(r, "blended", r->sceneLayout, "vs_scene", "fs_forward", forwardTargets, 2, WGPUCompareFunction_GreaterEqual, 0, cull, 0);
+        if (doubleSided) {   /* the game's additive glows (r2_track.c), two-sided */
+            g_blendPipeline = 2;
+            r->addPipeline = scene_pipeline(r, "additive", r->sceneLayout, "vs_scene", "fs_forward", forwardTargets, 2, WGPUCompareFunction_GreaterEqual, 0, 0, 0);
+        }
         g_blendPipeline = 0;
         /* a capture mirrors its image (r2_probes.c): its winding is reversed, so it culls nothing */
         r->capturePipeline[doubleSided] = scene_pipeline(r, "capture", r->sceneLayout, "vs_scene", "fs_forward", forwardTargets, 2, WGPUCompareFunction_Greater, 1, 0, 0);
@@ -309,7 +315,8 @@ int r2_model_upload(R2Renderer *r, R2GpuModel *g)
         /* the start line (tools/rebuild/build.py start_check: ShaderNodeTexChecker, scale 2 over the N64 texel uv / 32, colours 0.75 / 0.03):
          * the export carries the material without its chequer */
         if (!strcmp(mt->name, "start_check") && mt->baseColorTexture < 0) u.flags[3] = R2_SHADING_START_CHECK;
-        if (mt->name[0] == 'C' && (strstr(mt->name, "TLGHT") || strstr(mt->name, "TAILIGHT") || strstr(mt->name, "BRAKELIGHT"))) {
+        if (mt->paintImage < 0 && mt->name[0] == 'C' && (strstr(mt->name, "TLGHT") || strstr(mt->name, "TAILIGHT") || strstr(mt->name, "BRAKELIGHT"))) {
+            /* (a repaintable one keeps its paint: CAR1's C1_TLGHT is its rear side panel, painted the car's third colour) */
             u.flags[3] = R2_SHADING_TAIL_LIGHT;
             g->tailLights = 1;
         }
@@ -321,6 +328,7 @@ int r2_model_upload(R2Renderer *r, R2GpuModel *g)
         gm->doubleSided = mt->doubleSided;
         gm->decal = mt->alphaMode == R2_ALPHA_MASK && (!strncmp(mt->name, "cut_", 4) || mt->road) && strcmp(mt->name, "cut_leaves") != 0;
         if (gm->decal) { u.flags[0] |= 2u; wgpuQueueWriteBuffer(r->queue, gm->uniforms, 0, &u, sizeof u); }
+        if (mt->vertexColor) { u.flags[0] |= 16u; wgpuQueueWriteBuffer(r->queue, gm->uniforms, 0, &u, sizeof u); }   /* COLOR_0 in the tangent */
         material_group(r, g, i);
     }
     /* each image once per colour space it is used in (base colour and emissive: sRGB) */

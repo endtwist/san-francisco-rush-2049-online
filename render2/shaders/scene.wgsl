@@ -80,7 +80,7 @@ fn vs_scene(v: VertexIn) -> VertexOut {
     out.world = world.xyz;
     out.normal = normalize((o.model * vec4f(v.normal, 0.0)).xyz);
     out.tangent = vec4f(normalize((o.model * vec4f(v.tangent.xyz, 0.0)).xyz + vec3f(1e-6)), v.tangent.w);
-    if (material.flags.w == 6u) { out.tangent = v.tangent; }   // the game's track: its vertex shade, as it is
+    if (material.flags.w == 6u || (material.flags.x & 16u) != 0u) { out.tangent = v.tangent; }   // the game's track's shade, a model's COLOR_0: as they are
     out.uv0 = v.uv0;
     out.uv1 = v.uv1;
     out.clip = frame.viewProj * world;
@@ -158,6 +158,8 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     if (dot(t, t) < 0.5) { mapped = n; }
     m.normal = mapped;
     var albedo = base.rgb;
+    var vertexColour = vec3f(1.0);
+    if ((material.flags.x & 16u) != 0u) { vertexColour = pow(clamp(in.tangent.rgb, vec3f(0.0), vec3f(1.0)), vec3f(2.2)); }
     if (material.flags.w == 1u) {
         // the pack's repaint (references/remaster-car-models.md): fixed + w1 C1 + w2 C2 + w3 C3, in the texture's own (sRGB) encoding
         let o = objects[in.object];
@@ -165,6 +167,9 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         albedo = pow(clamp(encoded, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
         // the game's combiner tint of the body's draws (paint[k].w: r, g, b), as the look applies it to the pack's body
         albedo *= pow(vec3f(o.paint[0].w, o.paint[1].w, o.paint[2].w), vec3f(2.2));
+    }
+    {
+        albedo *= vertexColour;   // the model's COLOR_0 (the game's shade per vertex on the pack's bodies), as the look multiplies it
     }
     m.base = vec4f(albedo, base.a);
     m.metallic = clamp(mr.b * material.params.x, 0.0, 1.0);
@@ -359,7 +364,11 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
     let dfg = textureSampleLevel(brdfLut, linearClamp, vec2f(nv, s.roughness), 0.0).rg;
     let specOcclusion = clamp(pow(nv + ao, exp2(-16.0 * s.roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
     var specWeight = (s.f0 * dfg.x + dfg.y) * specOcclusion * frame.probeInfo.y;
-    if (material.flags.w == 1u) { specWeight += vec3f(0.04 + 0.96 * pow(1.0 - nv, 5.0)) * specOcclusion * 0.3; }   // the clear coat's reflection (a third: at the chase camera's grazing angle a full coat mirrored the sky white over the paint)
+    if (material.flags.w == 1u) {
+        // car paint: the environment's reflection kept to the game's look's (its cars reflect a dim cube of the N64 street; the rebuilt
+        // street's probes at the chase camera's grazing angle mirrored silver over the paint): the base lobe at a third, the coat at a tenth
+        specWeight = specWeight * 0.35 + vec3f(0.04 + 0.96 * pow(1.0 - nv, 5.0)) * specOcclusion * 0.1;
+    }   // the clear coat's reflection (a third: at the chase camera's grazing angle a full coat mirrored the sky white over the paint)
 
     var color = direct + diffuseIndirect + m.emission;
     if (capture) {

@@ -150,7 +150,7 @@ typedef struct {
 
 /* the game's own track (r2_track.c) */
 enum { R2_MAX_TRACK_TEXTURES = 4096, R2_MAX_TRACK_BATCHES = 8192 };
-typedef struct { R2Texture2 tex; WGPUBindGroup groups[4]; } R2TrackTexture;   /* groups by kind: bit 0 cut out, bit 1 decal */
+typedef struct { R2Texture2 tex; WGPUBindGroup groups[6]; } R2TrackTexture;   /* groups by kind: 0-3 bit 0 cut out, bit 1 decal; 4 blended, 5 additive */
 typedef struct { uint32_t first, count; int texture, kind; float lo[3], hi[3]; } R2TrackBatch;
 
 /* ---------------------------------------------------------------- the renderer */
@@ -168,7 +168,7 @@ struct R2Renderer {
     WGPUPipelineLayout sceneLayout, shadowLayout;
     WGPUShaderModule sceneModule;
     WGPURenderPipeline shadowPipeline[2], capturePipeline[2];          /* [doubleSided] */
-    WGPURenderPipeline prepassPipeline[4], forwardPipeline[4], blendPipeline[2];         /* [doubleSided + 2 * decal]: a decal's depth is biased toward the eye */
+    WGPURenderPipeline prepassPipeline[4], forwardPipeline[4], blendPipeline[2], addPipeline;         /* [doubleSided + 2 * decal]: a decal's depth is biased toward the eye */
     WGPURenderPipeline mipPipelines[4];     /* rgba8unorm, rgba8unorm-srgb, rgba16float, ... (r2_gpu.c) */
     WGPUTextureFormat mipFormats[4];
     WGPUShaderModule mipModule;
@@ -219,7 +219,7 @@ struct R2Renderer {
     int groundValid; float groundAt[3], groundGap;   /* the player's car: its body's bottom against the rebuilt ground under it (before the lift) */   /* this frame: the eye / the player's car inside the rebuilt street's solids */
     R2Texture2 overlay; int overlayOn;                 /* the host's 2D layer (render2_overlay_texture), this frame */
     R2TrackTexture trackTextures[R2_MAX_TRACK_TEXTURES]; int ntrackTextures;
-    WGPUBuffer trackUniforms[4]; WGPUBindGroup trackUntextured[4];
+    WGPUBuffer trackUniforms[6]; WGPUBindGroup trackUntextured[6];
     WGPUBuffer trackVertices; R2Vertex *trackCpu; int trackVertexCap, trackVertexCount;
     R2TrackBatch trackBatches[R2_MAX_TRACK_BATCHES]; int ntrackBatches;
     float objectModel[R2_MAX_OBJECTS][16], objectPrevModel[R2_MAX_OBJECTS][16];
@@ -274,6 +274,8 @@ void r2_cars_frame(R2Renderer *r);
 /* r2_track.c */
 void r2_track_init(R2Renderer *r);
 void r2_track_draw(R2Renderer *r, WGPURenderPassEncoder pass, const float *cullViewProj, int pipelineSet);
+/* the game's blended track draws (soft alpha over, additive glows), after everything opaque in the forward pass */
+void r2_track_draw_blended(R2Renderer *r, WGPURenderPassEncoder pass, const float *cullViewProj);
 
 /* r2_assets.c */
 void r2_assets_load_scene(R2Renderer *r, const char *folder);

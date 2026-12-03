@@ -306,6 +306,13 @@ static void add_primitive(Builder *b, const R2Json *prim, const float world[16])
     int hasT = accessor(b->d, r2_json_int(r2_json_get(attrs, "TANGENT"), -1), &tan);
     int hasUv0 = accessor(b->d, r2_json_int(r2_json_get(attrs, "TEXCOORD_0"), -1), &uv0);
     int hasUv1 = accessor(b->d, r2_json_int(r2_json_get(attrs, "TEXCOORD_1"), -1), &uv1);
+    Accessor col;
+    int material0 = r2_json_int(r2_json_get(prim, "material"), -1);
+    /* COLOR_0 (the pack's car bodies: the game's shade per vertex, which the look multiplies the texel by): kept in the tangent of a
+     * primitive that has none and no normal map (scene.wgsl reads it back, Material.flags.x bit 4) */
+    int hasC = !hasT && material0 >= 0 && material0 < b->m->nmaterials && b->m->materials[material0].normalTexture < 0 &&
+               accessor(b->d, r2_json_int(r2_json_get(attrs, "COLOR_0"), -1), &col);
+    if (hasC) b->m->materials[material0].vertexColor = 1;
     int hasIdx = accessor(b->d, r2_json_int(r2_json_get(prim, "indices"), -1), &idx);
     R2Model *m = b->m;
     uint32_t base = m->nvertices, nv = (uint32_t)pos.count, ni = hasIdx ? (uint32_t)idx.count : nv;
@@ -335,6 +342,7 @@ static void add_primitive(Builder *b, const R2Json *prim, const float world[16])
             v3_normalize(v->tangent);
             v->tangent[3] = (tan.components > 3 ? component(&tan, (int)i, 3) : 1.0f) * (det < 0 ? -1.0f : 1.0f);
         }
+        if (hasC) for (int k = 0; k < 4; k++) v->tangent[k] = k < col.components ? component(&col, (int)i, k) : 1.0f;
         if (hasUv0) { v->uv0[0] = component(&uv0, (int)i, 0); v->uv0[1] = component(&uv0, (int)i, 1); }
         if (hasUv1) { v->uv1[0] = component(&uv1, (int)i, 0); v->uv1[1] = component(&uv1, (int)i, 1); }
     }
