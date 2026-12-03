@@ -25,6 +25,8 @@
 #include "native/array_bounds.h"
 #include "render/rdl_text.h"
 
+extern u8 boot_menu_remaster;   /* boot_online.c: the remastered menus (NEW; 0: the ROM's screens) */
+
 #define MENU_ROWS 10        /* menu rows (the other records of menu_rows are the markers and the scenery) */
 #define ROW_COUNT_MARKER 10 /* menu_rows[10]: the player-count marker of row 0 */
 #define ROW_SCENERY 11      /* menu_rows[11 .. 15]: the scenery text rows (11 title, 12 / 13 / 14 / 15 their pieces) */
@@ -352,7 +354,8 @@ void fe_menu_update(void)
         {   /* the ROM's f26 is the bar's scale constant by now */
             f32 kk = menu_consts.bar_scale;
 
-            mat3_scale_rows((const f32 (*)[3])c_identity[0].m, mat_of(digits), 0.6f, kk, kk);
+            /* NEW: the remastered menus draw the coin round (boot_online.c boot_menu_remaster); the ROM's x is 0.6 */
+            mat3_scale_rows((const f32 (*)[3])c_identity[0].m, mat_of(digits), boot_menu_remaster ? kk : 0.6f, kk, kk);
         }
         mat3_scale(mat_of(digits), mat_of(digits), fe_ovl.main_menu_scale);
         mat3_tilt_x(menu_rows[0].highlight + menu_consts.angle_offset, mat_of(digits));

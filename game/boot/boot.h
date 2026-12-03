@@ -56,6 +56,10 @@ void boot_install(void);
 extern int boot_online_on;
 void boot_online_set(int on);
 void boot_online_install(void);
+/* the remastered menus (boot_online.c; NEW, not original behaviour): labels on their pills' faces, the main menu's player-count coin
+ * round. Off (the ROM's screens) unless the host's high-quality look is on (gcb_set_view_detail, gcb_view_build_settings_set) */
+extern u8 boot_menu_remaster;
+void boot_menu_remaster_set(int on);
 
 /* ---- the boot spine (boot_spine.c: native C on the typed platform objects of game/native/platform.h) ---------------------------
  * The machine's first code (ROM: 0x80000400) starts the idle thread; every thread is started by a function pointer on a static OSThread,

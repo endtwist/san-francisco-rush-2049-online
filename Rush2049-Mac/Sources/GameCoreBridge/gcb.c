@@ -1175,6 +1175,7 @@ void gcb_view_build_settings_set(const GcbBuildSettings *s)
     v.aspect = s->aspect; v.margin = s->margin; v.scenery_force_all = s->scenery_force_all;
     rdl_set_host_view(&v);
     view_detail_set(s->lod_distance_scale, s->draw_distance_scale);
+    boot_menu_remaster_set(s->lod_distance_scale > 1.0f);   /* the drawing instance's high-quality look (gcb_set_view_detail) */
 }
 
 int gcb_paint_index(uint16_t color)
@@ -1234,6 +1235,7 @@ void gcb_set_view_detail(int on)
 {
     float scale = on ? 2.0f : 1.0f;
     view_detail_set(scale, scale);
+    boot_menu_remaster_set(on);
 }
 
 void gcb_frame_blocks_original(int on)

@@ -429,6 +429,21 @@ the N64 walls take the rim's outermost row, a light band under or over a pill. T
 face is t 12 .. 29 (the inner face's rows), so the game's labels sit on it as on the N64 pills (measured on the main menu and
 the room lobby: the face's centre within 1.5 px of the N64's at 1920 x 1080).
 
+With the hosts' high-quality look (on by default with the pack; `gcb_set_view_detail`, and the web's simulation worker through
+`gcb_view_build_settings_set`) `boot_menu_remaster_set(1)` turns on two remaster-only changes to the ROM's screens (off, and in the
+ROM oracle tests, they are the ROM's):
+- Labels on the pills' faces. `title_pos_calc` asks `title_label_face` (boot_online.c) whether the point is a pill's transform
+  (a scene node of BUTTONG1 / BUTTON_S0G1..S8G1): then its y is the projection of the middle of the face the pill shows (model y 35,
+  or -64 for the back face a selected pill shows after its half turn, whichever is nearer the camera), rounded, and is noted
+  (`title_label_y`, `_yf`, `_back`). `pp_text_draw` at that y moves the text so its capitals' middle lands on the face's exact middle:
+  the font's own offset of its capitals (`label_cap_dy`: fonts 10, 11, 13), the whole pixels on y and the quarter pixels on the glyphs'
+  texture rectangles (`draw_rect_y_quarters`, the rectangle's 10.2 fixed point). One mechanism for the main menu, OPTIONS, the players
+  screen, track select and the online screens (`label_y_rec`). Horizontal placement is the game's. Measured at 1920 x 1080 (capitals'
+  centre minus the lit face's centre): -0.5 .. +1.0 px on every pill of those screens (were -7.5 .. +10).
+- The main menu's player-count coin round: `fe_menu_update` scales the CURSORG1 coin behind 1 2 3 4 by 0.6 in x and the bar's scale in
+  y and z, an oval (also on the N64, where the coin's mottled texture hid it; the remaster's ringed coin shows it); the remaster uses the
+  bar's scale in x too.
+
 ## AUDIO (0x800)
 
 `audio_options_input` (0x800D7634): pending flag 0x8011062C, row 0x80110638 (0..4), song number
