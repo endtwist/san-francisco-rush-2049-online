@@ -72,6 +72,7 @@ typedef struct {
     float emissiveGain;      /* an emissive texel's light: its colour times 1 + this (HDR) */
     float scatter;           /* fog in-scattering: the blurred bright lights (the bloom's) added into the fog, times this */
     float reflAmount, reflRoughness, fresnelMax, wetDarken;   /* the wet road: mirror strength, normal jitter, Fresnel cap, darkening */
+    float reflFloor;         /* the wet road's least reflectance (a film of water: the lights mirror even looking down at it) */
     int reflStretch;         /* the reflections' vertical blur step (half-resolution pixels): light streaks on wet asphalt */
     float highlightWhite;    /* how far the HDR highlights roll off toward white per channel (a neon tube's white core) */
     float vignette, grain;
@@ -83,7 +84,7 @@ static Venue venue_preset(int venue)
     Venue v = { { 0.40f, 0.70f, 0.35f }, { 1.0f, 0.92f, 0.78f }, 0, { 0.70f, 0.78f, 0.90f }, 1.0f / 140000, 1.0f / 1800, 0.10f, 0.25f,
                 0.50f, { 0.78f, 0.86f, 1.0f }, 2.0f, 2.0f, 0.6f, 1.0f, 1.07f, 1.10f, { 0.98f, 1.0f, 1.03f }, { 1.03f, 1.0f, 0.96f },
                 0.06f, 0.95f,
-                0.25f, 0.0f, 0.75f, 0.06f, 0.65f, 0.2f, 1, 0.4f, 0.10f, 0.012f, 1 };
+                0.25f, 0.0f, 0.75f, 0.06f, 0.65f, 0.2f, 0.0f, 1, 0.4f, 0.10f, 0.012f, 1 };
     if (venue == 0 || venue == 2 || venue == 4) {   /* DUSK: TRACK 1 (purple), TRACK 3 and TRACK 5 (orange): a low warm sun */
         v.sun[0] = 0.552f; v.sun[1] = 0.276f; v.sun[2] = 0.787f;
         v.sunColor[0] = 1.0f; v.sunColor[1] = 0.62f; v.sunColor[2] = 0.32f;
@@ -109,8 +110,8 @@ static Venue venue_preset(int venue)
         v.shadowGrade[0] = 0.96f; v.shadowGrade[1] = 1.0f; v.shadowGrade[2] = 1.06f;
         v.highlightGrade[0] = 1.04f; v.highlightGrade[1] = 1.0f; v.highlightGrade[2] = 0.95f;
         v.bloomIntensity = 0.14f; v.bloomThreshold = 0.75f;
-        v.emissiveGain = 2.5f; v.scatter = 0.7f;
-        v.reflAmount = 1.0f; v.reflRoughness = 0.03f; v.fresnelMax = 0.85f; v.wetDarken = 0.3f; v.reflStretch = 3;
+        v.emissiveGain = 2.5f; v.scatter = 1.2f;
+        v.reflAmount = 1.0f; v.reflRoughness = 0.03f; v.fresnelMax = 0.85f; v.wetDarken = 0.3f; v.reflStretch = 3; v.reflFloor = 0.3f;
         v.highlightWhite = 0.5f; v.vignette = 0.16f;
         v.sceneryShadows = 0;
     } else if (venue >= 6 && venue <= 13) {   /* DAY: the battle arenas, dry */
@@ -180,7 +181,7 @@ typedef struct {
     float vp[16], invVp[16], lightVp[16];
     float size[4], sunDir[4], sunScreen[4], sunColor[4], fogA[4], fogColor[4], shadowP[4], shadowTint[4], ssrP[4], hdrP[4], bloomP[4];
     float gradeP[4], gradeShadow[4], gradeHigh[4], taaP[4], mbP[4];
-    float emiP[4];      /* emissive gain, Fresnel cap, wet darkening, - */
+    float emiP[4];      /* emissive gain, Fresnel cap, wet darkening, reflectance floor */
     float scatterP[4];  /* fog in-scattering, vignette, grain, highlights to white */
     int32_t flags[4];
     float misc[4];
@@ -361,7 +362,7 @@ static const char *post_main[POST_COUNT] = {
 "            float wet = look_wet(n, sc.rgb, mat);\n"
 "            if (wet > 0.01) {\n"
 "                vec3 v = normalize(p);\n"
-"                float f = min(0.04 + 0.96 * pow(1.0 - clamp(-dot(n, v), 0.0, 1.0), 5.0), u.emiP.y);\n"
+"                float f = clamp(0.04 + 0.96 * pow(1.0 - clamp(-dot(n, v), 0.0, 1.0), 5.0), u.emiP.w, u.emiP.y);\n"
 "                float amount = f * wet * u.ssrP.x * clamp(r.a / max(wet, 1e-3), 0.0, 1.0);\n"
 "                c *= 1.0 - u.emiP.z * wet;\n"
 "                c = mix(c, r.rgb, amount);\n"
@@ -1117,7 +1118,7 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     u.fogA[0] = v.fogDensity; u.fogA[1] = v.fogHeightFalloff; u.fogA[3] = v.fogMax;
     u.shadowP[0] = v.shadowStrength; u.shadowP[1] = sceneryShadows ? 10 : 6; u.shadowP[2] = 0.75f / SHADOW_SIZE;
     u.ssrP[0] = v.reflAmount; u.ssrP[1] = v.reflRoughness; u.ssrP[2] = 9000; u.ssrP[3] = v.wetness;
-    u.emiP[0] = v.emissiveGain; u.emiP[1] = v.fresnelMax; u.emiP[2] = v.wetDarken;
+    u.emiP[0] = v.emissiveGain; u.emiP[1] = v.fresnelMax; u.emiP[2] = v.wetDarken; u.emiP[3] = v.reflFloor;
     u.scatterP[0] = v.scatter; u.scatterP[1] = v.vignette; u.scatterP[2] = v.grain; u.scatterP[3] = v.highlightWhite;
     u.hdrP[0] = v.skyExpand; u.hdrP[2] = v.surfaceExpand;
     u.bloomP[0] = v.bloomThreshold; u.bloomP[1] = 0.5f; u.bloomP[2] = v.bloomIntensity;
