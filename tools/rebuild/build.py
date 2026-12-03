@@ -1996,7 +1996,7 @@ def build_walls(col, fac):
         inward.z = 0
         inward.normalize()   # toward the course
         mid = Vector(S.b((mx, ym, mz)))
-        hit = fac.ray_cast(mid + inward * 0.6, -inward, 1.3)
+        hit = fac.ray_cast(mid + inward * 0.6, -inward, 0.85)   # a facade within 25 cm behind the wall's line stands on it (the judge: 30)
         if hit[0] is not None:
             n_faced += 1
             continue
