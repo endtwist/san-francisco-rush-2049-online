@@ -1141,9 +1141,9 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
         const uint8_t *hv = hle_rebuild_hide(L->rebuild, f, cur, L->scene, L->carCall, L->hidden, &rbSpace);
         if (hv) sceneVerts = hv;
     }
-    /* render2 (RUSH_RENDER=wgpu, inside the rebuilt stretch): it draws the world and the cars on its own canvas; this one keeps only the
-     * HUD, over a transparent clear (hle_render2.c) */
-    if (rebuild && hle_render2_enabled() && hle_render2_frame(L->rebuild, f, cur, L->carCall, &rbSpace, n64VP, in->venue)) {
+    /* render2 (RUSH_RENDER=wgpu, a venue with a rebuilt stretch): it draws the world (the stretch and the game's own track around it), the
+     * cars on its own canvas; this one keeps only the HUD, over a transparent clear (hle_render2.c) */
+    if (rebuild && hle_render2_enabled() && hle_render2_frame(L->rebuild, r, f, cur, sceneVerts, L->scene, L->hidden, L->carCall, &rbSpace, n64VP, in->venue)) {
         glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)outFbo);
         glViewport(vp0[0], vp0[1], vp0[2], vp0[3]);
         glDisable(GL_SCISSOR_TEST);

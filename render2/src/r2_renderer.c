@@ -67,6 +67,7 @@ R2Renderer *render2_create(WGPUInstance instance, WGPUDevice device, const R2Out
     m4_identity(r->objectPrevModel[0]);
     r2_scene_init(r);
     r2_cars_init(r);
+    r2_track_init(r);
     R2Bind sb[1] = { R2_BUF_SIZED(0, r->shadowPassUniforms, 64) };
     r->shadowPassGroup = r2_bind_group(device, r->shadowPassLayout, sb, 1);
     r2_brdf_lut(r);

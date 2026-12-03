@@ -80,6 +80,7 @@ fn vs_scene(v: VertexIn) -> VertexOut {
     out.world = world.xyz;
     out.normal = normalize((o.model * vec4f(v.normal, 0.0)).xyz);
     out.tangent = vec4f(normalize((o.model * vec4f(v.tangent.xyz, 0.0)).xyz + vec3f(1e-6)), v.tangent.w);
+    if (material.flags.w == 6u) { out.tangent = v.tangent; }   // the game's track: its vertex shade, as it is
     out.uv0 = v.uv0;
     out.uv1 = v.uv1;
     out.clip = frame.viewProj * world;
@@ -124,7 +125,17 @@ struct MaterialSample {
 
 fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     var m: MaterialSample;
-    let base = textureSample(baseColorTexture, linearRepeat, in.uv0) * material.baseColor;
+    // the game's track: the tile's own wrap per axis (mirror, clamp) applied here, sampled with the unwrapped uv's derivatives
+    var uvb = in.uv0;
+    let wrapFlags = u32(in.uv1.x + 0.5);
+    if (material.flags.w == 6u) {
+        let m2 = vec2<bool>((wrapFlags & 1u) != 0u, (wrapFlags & 2u) != 0u);
+        let c2 = vec2<bool>((wrapFlags & 4u) != 0u, (wrapFlags & 8u) != 0u);
+        let mirrored = 1.0 - abs(fract(uvb * 0.5) * 2.0 - 1.0);
+        uvb = select(uvb, mirrored, m2);
+        uvb = select(uvb, clamp(uvb, vec2f(0.0), vec2f(1.0)), c2);
+    }
+    let base = textureSampleGrad(baseColorTexture, linearRepeat, uvb, dpdx(in.uv0), dpdy(in.uv0)) * material.baseColor;
     let mr = textureSample(metallicRoughnessTexture, linearRepeat, in.uv0);
     let nt = textureSample(normalTexture, linearRepeat, in.uv0).xyz * 2.0 - 1.0;
     let em = textureSample(emissiveTexture, linearRepeat, in.uv0).rgb;
@@ -159,6 +170,13 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     m.occlusion = mix(1.0, occ, material.params.w);
     m.emission = em * material.emissive.rgb * frame.settings.z;
     let shading = material.flags.w;
+    if (shading == 6u) {
+        // the game's track: the texel times the game's baked shade (sRGB-encoded) is its colour, and its own light (track_light)
+        let shade = pow(clamp(in.tangent.rgb, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
+        m.base = vec4f(m.base.rgb * shade, m.base.a);
+        m.metallic = 0.0;
+        m.emission = m.base.rgb * material.emissive.rgb;
+    }
     if (shading == 5u) {
         // the start line's chequer: two squares per uv unit, Blender's checker colours (linear)
         let cell = vec2i(floor(in.uv0 * 2.0));

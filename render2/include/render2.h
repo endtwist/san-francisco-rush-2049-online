@@ -77,6 +77,22 @@ typedef struct { int mesh; float world[16]; } R2Part;
 enum { R2_MAX_PARTS = 128, R2_MAX_MESHES = 128 };
 void render2_set_parts(R2Renderer *r, const R2Part *parts, int count);
 
+/* the game's own track for this frame (drawn with the rebuilt stretch: the host leaves the stretch's own N64 triangles out): a texture
+ * (RGBA8, sRGB-encoded; its index), then each frame nverts vertices of 10 floats (world position, uv, the game's vertex shade rgba 0..1,
+ * the tile's wrap flags: 1 mirror s, 2 mirror t, 4 clamp s, 8 clamp t), triangles in order, in nbatches batches of 4 ints (first
+ * vertex, vertex count, texture index or -1, kind: 1 cut out, 2 decal) */
+int render2_track_texture(R2Renderer *r, const uint8_t *rgba, int width, int height);
+void render2_track(R2Renderer *r, const float *vertices, int nverts, const int32_t *batches, int nbatches);
+
+/* the host's 2D layer for the next frame (a HUD): an RGBA8 texture of the output's size (COPY_DST, RENDER_ATTACHMENT) the host fills with
+ * premultiplied, display-encoded pixels before render2_frame; the tone map lays it over the picture pixel for pixel. NULL before the
+ * first frame. A frame without this call has no layer. */
+WGPUTexture render2_overlay_texture(R2Renderer *r);
+
+/* where the rebuilt street's solids (walls, stairs, trees: not its level ground) stand in the game's open space, as of the last frame: bit 0
+ * the eye within 0.25 m of one (eyeAt: where), bit 1 the player's car (the car nearest the eye) touching one (carAt) */
+int render2_clips(const R2Renderer *r, float eyeAt[3], float carAt[3]);
+
 /* one frame into target (the surface's current texture view); dt in seconds (TAA, exposure adaptation) */
 void render2_frame(R2Renderer *r, const R2Camera *camera, WGPUTextureView target, double dt);
 

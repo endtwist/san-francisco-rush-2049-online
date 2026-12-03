@@ -550,11 +550,6 @@ int hle_rebuild_in_corridor(const HleRebuild *b, float gx, float gz);   /* insid
 /* render2, the remastered world's WebGPU renderer (hle_render2.c): RUSH_RENDER=wgpu and render2 ready */
 int hle_render2_enabled(void);
 void hle_render2_game_frame(void);   /* the look drew a race frame itself (render2 on, outside the stretch): render2's canvas hides */
-/* hands render2 this frame's camera, cars (their lights) and wheels when the eye is inside the rebuilt stretch (cur: this refresh's
- * vertex records, the space the view-projection vp was fitted in; venue: gcb_view_look's);
- * 1 when render2 drew the frame */
-int hle_render2_frame(HleRebuild *rebuild, const HleFrame *f, const uint8_t *cur, const unsigned char *carCall, const HleFrameSpace *space,
-                      const float vp[16], int venue);
 /* a column's trees and ends where they were planted, and that view's space (the frame's positions move with the eye) */
 typedef struct { uint64_t key; HleWallTree *trees; int n, cap; int inView; float a[2], b[2]; HleFrameSpace space; } HleWallTreeColumn;
 enum { HLE_WALL_TREE_LIFE = 180 };
@@ -940,5 +935,13 @@ int  hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts
                    const HleLookInputs *in);
 /* the interpreter's clip margin while the look is on (gcb_hle_set_view_margin) */
 float hle_look_view_margin(void);
+
+/* hands render2 this frame's camera, cars (their lights, wheels) and the game's own track (the scene draws of sceneVerts: the stretch's
+ * N64 triangles collapsed; scene, hidden: the look's analysis) on a venue with a rebuilt stretch (cur: this refresh's vertex records,
+ * the space the view-projection vp was fitted in; venue: gcb_view_look's);
+ * 1 when render2 drew the frame */
+int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame *f, const uint8_t *cur, const uint8_t *sceneVerts,
+                      const unsigned char *scene, const unsigned char *hidden, const unsigned char *carCall, const HleFrameSpace *space,
+                      const float vp[16], int venue);
 
 #endif

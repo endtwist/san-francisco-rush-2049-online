@@ -15,7 +15,7 @@ static const Setting settings[] = {
     SETTING("probe_diffuse", probeDiffuse), SETTING("light_radius", lightRadius), SETTING("wetness", wetness), SETTING("taa", taaBlend),
     SETTING("ssr_roughness", ssrMaxRoughness), SETTING("light_threshold", lightThreshold), SETTING("contrast", contrast),
     SETTING("saturation", saturation), SETTING("moon", moonScale), SETTING("sky", skyScale), SETTING("lights", lightScale),
-    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength), SETTING("reflection_resolve", reflectionResolve),
+    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength), SETTING("reflection_resolve", reflectionResolve), SETTING("track_light", trackLight),
 };
 
 void r2_settings_defaults(R2Renderer *r)
@@ -40,7 +40,8 @@ void r2_settings_defaults(R2Renderer *r)
     r->lightScale = 1.0f;
     r->aoRadius = 0.6f;
     r->aoStrength = 1.0f;
-    r->reflectionResolve = 1.0f;   /* the reflections' temporal resolve (reflect_resolve.wgsl); 0: each frame's own rays (A/B) */
+    r->reflectionResolve = 1.0f;
+    r->trackLight = 1.0f;          /* the game's track: its baked shade as its own light (r2_track.c) */   /* the reflections' temporal resolve (reflect_resolve.wgsl); 0: each frame's own rays (A/B) */
 }
 
 int render2_set(R2Renderer *r, const char *name, float value)

@@ -147,6 +147,11 @@ typedef struct {
     float spotOffset; float radius; float pad0, pad1;
 } R2GpuLight;   /* = common.wgsl Light (64 bytes) */
 
+/* the game's own track (r2_track.c) */
+enum { R2_MAX_TRACK_TEXTURES = 4096, R2_MAX_TRACK_BATCHES = 8192 };
+typedef struct { R2Texture2 tex; WGPUBindGroup groups[4]; } R2TrackTexture;   /* groups by kind: bit 0 cut out, bit 1 decal */
+typedef struct { uint32_t first, count; int texture, kind; float lo[3], hi[3]; } R2TrackBatch;
+
 /* ---------------------------------------------------------------- the renderer */
 struct R2Renderer {
     WGPUInstance instance;
@@ -241,7 +246,7 @@ struct R2Renderer {
     /* settings (r2_settings.c) */
     float exposureEv, giScale, emissiveScale, fogDensity, fogSkyShare, bloomIntensity, specularIntensity, probeDiffuse,
           lightRadius, wetness, taaBlend, ssrMaxRoughness, lightThreshold, contrast, saturation, moonScale, skyScale, lightScale,
-          aoRadius, aoStrength, reflectionResolve;
+          aoRadius, aoStrength, reflectionResolve, trackLight;
     int debugView;
 };
 
@@ -263,6 +268,10 @@ void r2_build_lights(R2Renderer *r);
 
 /* r2_passes.c */
 /* the frame uniforms (common.wgsl Frame) for a view: the main camera (capture 0) or a probe face (capture 1) */
+/* r2_track.c */
+void r2_track_init(R2Renderer *r);
+void r2_track_draw(R2Renderer *r, WGPURenderPassEncoder pass, const float *cullViewProj, int pipelineSet);
+
 void r2_write_frame_uniforms(R2Renderer *r, const float view[16], const float proj[16], const float unjittered[16], int capture, int width, int height);
 void r2_passes_init(R2Renderer *r);
 void r2_passes_bind(R2Renderer *r);           /* after (re)allocation */

@@ -54,7 +54,7 @@
     const format = navigator.gpu.getPreferredCanvasFormat() === 'rgba8unorm' ? 1 : 0;
     if (!M.ccall('r2web_init', 'number', ['string', 'number', 'number', 'number'], ['#render2', canvas.width, canvas.height, format])) return false;
     M.ccall('r2web_load', null, ['string'], [base + 'scene/track4']);
-    const state = { lost: false, models: new Map(), cars: [], meshes: new Map(), parts: [], idle: 0, last: performance.now() };
+    const state = { lost: false, models: new Map(), cars: [], meshes: new Map(), parts: [], idle: 0, trackCap: 0, trackV: 0, trackB: 0, last: performance.now() };
     const records = M._malloc(30 * 4 * 16), partRecords = M._malloc(17 * 4 * 128);
     const stats = { r2: 0, playerDrawn: 0, playerMissing: 0, noCarNear: 0, noCarCalls: 0, noCarWithin60m: 0, noCarOnGameScreen: 0, game: 0, idleHidden: 0, missingLog: 0 };
     // a display frame without a render2 frame or a game frame of the look (a menu, the results): render2's canvas hides too
@@ -117,7 +117,23 @@
       // the game drew this frame itself (outside the stretch): render2's canvas, last frame's picture, hides
       gameFrame: () => { stats.game++; if (canvas.style.visibility !== 'hidden') canvas.style.visibility = 'hidden'; },
       stats: () => ({ ...stats }),
-      resetStats: () => { for (const k in stats) stats[k] = 0; },
+      resetStats: () => { for (const k in stats) stats[k] = typeof stats[k] === 'number' ? 0 : null; },
+      // the game's own track (Rush2049-Win/src/hle_render2.c send_track): textures once, then each frame's triangles
+      trackTexture: (w, h, texels) => {
+        const p = M._malloc(texels.length);
+        M.HEAPU8.set(texels, p);
+        const id = M._r2web_track_texture(p, w, h);
+        M._free(p);
+        return id;
+      },
+      track: (verts, nverts, batches, nbatches) => {
+        if (verts.length > state.trackCap) { if (state.trackV) { M._free(state.trackV); M._free(state.trackB); } state.trackCap = verts.length * 1.5 | 0;
+          state.trackV = M._malloc(state.trackCap * 4); state.trackB = M._malloc(state.trackCap * 4); }
+        if (batches.length > state.trackCap) return;
+        M.HEAPF32.set(verts, state.trackV >> 2);
+        new Int32Array(M.HEAPU8.buffer, state.trackB, batches.length).set(batches);
+        M._r2web_track(state.trackV, nverts, state.trackB, nbatches);
+      },
       passTimes: () => M.UTF8ToString(M._r2web_pass_times()),
       set: (name, value) => M.ccall('r2web_set', 'number', ['string', 'number'], [name, value]),
     };

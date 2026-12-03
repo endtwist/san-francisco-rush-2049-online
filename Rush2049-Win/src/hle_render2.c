@@ -215,12 +215,109 @@ static unsigned char *wheel_mesh(const HleFrame *f, const HleCall *call, const f
 }
 #endif
 
-int hle_render2_frame(HleRebuild *rebuild, const HleFrame *f, const uint8_t *cur, const unsigned char *carCall, const HleFrameSpace *space,
+#ifdef __EMSCRIPTEN__
+/* ---- the game's own track through render2 ----
+ * Every scene draw of the frame after the sky and backdrop (the draws before the first depth-writing one: render2 has its own sky), less
+ * the cars and the draws the look hides (the rebuilt stretch's trees, blob shadows): its triangles (sceneVerts: the stretch's own N64
+ * triangles collapsed to nothing, the vista's buildings too) into glTF space, its texture's uv (the renderer's tile mapping, with the
+ * tile's wrap, mirror and clamp per axis), the vertex shade (the game's baked light) and the draw's kind: opaque, cut-out (alpha
+ * blended or alpha compared: tested at half), a decal. Additive glows and multiply passes are left out (render2 has no blended pass).
+ * Textures go to render2 once, by key. Record per vertex: 10 f32 (position, uv, rgba shade 0..1, wrap flags); per batch: 4 i32 (first
+ * vertex, count, texture id, kind: 1 cut-out, 2 decal). */
+enum { TRACK_TEX_SLOTS = 8192 };
+static struct { uint64_t key[TRACK_TEX_SLOTS]; int id[TRACK_TEX_SLOTS]; int used[TRACK_TEX_SLOTS]; } g_trackTex;
+static float *g_trackVerts; static int g_trackVertCap;
+static int32_t *g_trackBatches; static int g_trackBatchCap;
+
+EM_JS(int, r2bridge_track_texture, (int w, int h, const unsigned char *rgba), {
+    return globalThis.rushRender2 ? globalThis.rushRender2.trackTexture(w, h, HEAPU8.subarray(Number(rgba), Number(rgba) + w * h * 4)) | 0 : -1;
+});
+EM_JS(void, r2bridge_track, (const float *verts, int nverts, const int *batches, int nbatches), {
+    if (globalThis.rushRender2)
+        globalThis.rushRender2.track(HEAPF32.subarray(Number(verts) >> 2, (Number(verts) >> 2) + nverts * 10), nverts,
+                                     HEAP32.subarray(Number(batches) >> 2, (Number(batches) >> 2) + nbatches * 4), nbatches);
+});
+
+static int track_texture(const HleFrame *f, int ti)
+{
+    if (ti < 0 || ti >= f->ntex) return -1;
+    uint64_t key = f->tex[ti].key;
+    uint32_t k = (uint32_t)(key ^ (key >> 29) ^ (key >> 41)) & (TRACK_TEX_SLOTS - 1);
+    for (int n = 0; n < TRACK_TEX_SLOTS && g_trackTex.used[k]; n++, k = (k + 1) & (TRACK_TEX_SLOTS - 1))
+        if (g_trackTex.key[k] == key) return g_trackTex.id[k];
+    uint32_t bytes = 0;
+    const uint8_t *px = hle_frame_pixels(f, ti, &bytes);
+    if (!px || bytes != (uint32_t)(f->tex[ti].w * f->tex[ti].h * 4)) return -1;   /* no texels this frame: untextured, tried again later */
+    if (g_trackTex.used[k]) return -1;   /* the table is full */
+    int id = r2bridge_track_texture(f->tex[ti].w, f->tex[ti].h, px);
+    g_trackTex.used[k] = 1; g_trackTex.key[k] = key; g_trackTex.id[k] = id;
+    return id;
+}
+
+static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *verts, const unsigned char *scene, const unsigned char *hidden,
+                       const unsigned char *carCall, float sx, float s, const float eye[3])
+{
+    int split = f->ndraws, nv = 0, nb = 0;
+    for (int i = 0; i < f->ndraws; i++) {
+        const HleDraw *d = &f->draws[i];
+        if (!scene[i] || d->kind != 0 || (d->call >= 0 && d->call < f->ncalls && carCall[d->call])) continue;
+        HleDrawState st;
+        hle_draw_state(r, d, 1, &st);
+        if (st.zupd) { split = i; break; }
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        nv = nb = 0;
+        for (int i = split; i < f->ndraws; i++) {
+            const HleDraw *d = &f->draws[i];
+            if (!scene[i] || hidden[i] || d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
+            if (d->call >= 0 && d->call < f->ncalls && carCall[d->call]) continue;
+            HleDrawState st;
+            hle_draw_state(r, d, 1, &st);
+            if (st.blend >= 2) continue;   /* additive, multiply */
+            int count = (int)(d->n / 3) * 3;
+            if (pass == 0) { nv += count; nb++; continue; }
+            int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
+            int tex = track_texture(f, ti);
+            const HleTile *t = &d->tiles[d->texTile >= 0 && d->texTile < 8 ? d->texTile : 0];
+            float fs = shift_factor(t->shifts), ft = shift_factor(t->shiftt), us = (float)t->uls / 4, ut = (float)t->ult / 4;
+            float w = tex >= 0 ? (float)f->tex[ti].w : 1, h = tex >= 0 ? (float)f->tex[ti].h : 1;
+            int clampS = (t->cms & 2) != 0 || t->masks == 0, clampT = (t->cmt & 2) != 0 || t->maskt == 0;
+            int mirrorS = !clampS && (t->cms & 1), mirrorT = !clampT && (t->cmt & 1);
+            float wrap = (float)(mirrorS | mirrorT << 1 | clampS << 2 | clampT << 3);
+            int first = nv;
+            for (int v = 0; v < count; v++) {
+                const uint8_t *src = verts + (size_t)(d->first + (uint32_t)v) * HLE_VERTEX_STRIDE;
+                float st2[2], p[3];
+                memcpy(st2, src + 16, 8); memcpy(p, src + 24, 12);
+                float *o = g_trackVerts + (size_t)nv * 10;
+                o[0] = sx * p[0] + eye[0]; o[1] = s * p[1] + eye[1]; o[2] = s * p[2] + eye[2];
+                o[3] = tex >= 0 ? (st2[0] * fs - us + 0.5f) / w : 0.5f; o[4] = tex >= 0 ? (st2[1] * ft - ut + 0.5f) / h : 0.5f;
+                for (int c = 0; c < 4; c++) o[5 + c] = src[36 + c] / 255.0f;
+                if (tex < 0) for (int c = 0; c < 3; c++) o[5 + c] *= d->prim[c] / 255.0f;
+                o[9] = wrap;
+                nv++;
+            }
+            int32_t *b = g_trackBatches + (size_t)nb * 4;
+            b[0] = first; b[1] = count; b[2] = tex; b[3] = (st.blend == 1 ? 1 : 0) | (st.decal ? 2 : 0);
+            nb++;
+        }
+        if (pass == 0) {
+            if (nv > g_trackVertCap) { free(g_trackVerts); g_trackVertCap = nv + nv / 2; g_trackVerts = malloc(sizeof(float) * 10 * (size_t)g_trackVertCap); }
+            if (nb > g_trackBatchCap) { free(g_trackBatches); g_trackBatchCap = nb + nb / 2; g_trackBatches = malloc(sizeof(int32_t) * 4 * (size_t)g_trackBatchCap); }
+            if (!g_trackVerts || !g_trackBatches) { g_trackVertCap = g_trackBatchCap = 0; return; }
+        }
+    }
+    r2bridge_track(g_trackVerts, nv, g_trackBatches, nb);
+}
+#endif
+
+int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame *f, const uint8_t *cur, const uint8_t *sceneVerts,
+                      const unsigned char *scene, const unsigned char *hidden, const unsigned char *carCall, const HleFrameSpace *space,
                       const float vp[16], int venue)
 {
 #ifdef __EMSCRIPTEN__
     float origin[3];
-    if (!rebuild || !space || !hle_rebuild_origin(rebuild, origin) || !hle_rebuild_in_corridor(rebuild, space->eye[0], space->eye[2])) return 0;
+    if (!rebuild || !space || !hle_rebuild_origin(rebuild, origin) || !scene || !hidden) return 0;
     /* frame space (16 units a foot, x by xSign) -> glTF metres: a scale per axis and the eye's place */
     const float sx = -space->xSign * FT / HLE_FRAME_SPACE_SCALE, s = FT / HLE_FRAME_SPACE_SCALE;
     const float eye[3] = { -(space->eye[0] - origin[0]) * FT, (space->eye[1] - origin[1]) * FT, (space->eye[2] - origin[2]) * FT };
@@ -252,6 +349,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleFrame *f, const uint8_t *cur
                 fovY * 57.29578f, aspect, offX, offY, eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2]);
         logged = 1;
     }
+    send_track(r, f, sceneVerts ? sceneVerts : (cur ? cur : f->verts), scene, hidden, carCall, sx, s, eye);
     /* the cars: model -> frame = inverse(vp) * proj * mv; frame -> glTF = scale and the eye */
     float ivp[16];
     float carPos[16][3];
@@ -374,7 +472,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleFrame *f, const uint8_t *cur
     }
     return r2bridge_frame(eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY, player, 0.0f, offX, offY);
 #else
-    (void)rebuild; (void)f; (void)cur; (void)carCall; (void)space; (void)vp; (void)venue;
+    (void)rebuild; (void)r; (void)f; (void)cur; (void)sceneVerts; (void)scene; (void)hidden; (void)carCall; (void)space; (void)vp; (void)venue;
     return 0;
 #endif
 }

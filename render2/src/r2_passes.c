@@ -142,6 +142,7 @@ static uint32_t groups(int n, int size) { return (uint32_t)((n + size - 1) / siz
 static void draw_scene(R2Renderer *r, WGPURenderPassEncoder pass, const float *cull, int pipelineSet)
 {
     r2_draw_model(r, pass, &r->world, 0, cull, pipelineSet);
+    r2_track_draw(r, pass, cull, pipelineSet);   /* the game's own track around the stretch */
     for (int i = 0; i < r->ncars; i++) {
         int m = r->carState[i].model;
         if (m < 0 || m >= r->ncarModels || !r->cars[m].ready) continue;
