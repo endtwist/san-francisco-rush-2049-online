@@ -55,7 +55,7 @@
     if (!M.ccall('r2web_init', 'number', ['string', 'number', 'number', 'number'], ['#render2', canvas.width, canvas.height, format])) return false;
     M.ccall('r2web_load', null, ['string'], [base + 'scene/track4']);
     const state = { lost: false, models: new Map(), cars: [], meshes: new Map(), parts: [], idle: 0, trackCap: 0, trackV: 0, trackB: 0, last: performance.now() };
-    const records = M._malloc(30 * 4 * 16), partRecords = M._malloc(17 * 4 * 128);
+    const records = M._malloc(33 * 4 * 16), partRecords = M._malloc(17 * 4 * 128);
     const stats = { r2: 0, playerDrawn: 0, playerMissing: 0, noCarNear: 0, noCarCalls: 0, noCarWithin60m: 0, noCarOnGameScreen: 0, game: 0, idleHidden: 0, missingLog: 0, clipEye: 0, clipCar: 0, clipEyeAt: null, clipCarAt: null };
     const clipBuf = M._malloc(12 * 4);
     const groundSamples = globalThis.r2GroundSamples = [];
@@ -75,12 +75,12 @@
       ready: () => !state.lost && M._r2web_ready() === 1,
       carsBegin: () => { state.cars.length = 0; state.parts.length = 0; },
       // a body of the pack's (true: render2 draws it; false: its model is not loaded, or there is none: the game sends its geometry)
-      car: (name, colors, world) => {
+      car: (name, colors, world, tint) => {
         if (!state.models.has(name)) state.models.set(name, M.ccall('r2web_car_model', 'number', ['string'], [base + 'cars/' + name + '@paint.glb']));
         const model = state.models.get(name);
         if ((state.paintLogged = (state.paintLogged || 0) + 1) <= 12) console.log('[render2] car ' + name + ' paints ' + colors.map((c) => paint5551(c).map((v) => v.toFixed(2)).join(' ')).join(' | ') + ' raw ' + colors.join(','));
         if (model < 0 || !M._r2web_car_ready(model) || state.cars.length >= 16) return false;
-        state.cars.push({ model, colors, world, brake: 0, headlights: 0 });
+        state.cars.push({ model, colors, world, tint, brake: 0, headlights: 0 });
         return true;
       },
       // the last car's lights: the game's brake lights (0 / 1), the headlights (night)
@@ -113,12 +113,13 @@
           canvas.width = gameCanvas.width; canvas.height = gameCanvas.height;
           M._r2web_resize(canvas.width, canvas.height);
         }
-        const n = Math.min(state.cars.length, 16), f = new Float32Array(30 * n);
+        const n = Math.min(state.cars.length, 16), f = new Float32Array(33 * n);
         state.cars.slice(0, n).forEach((c, i) => {
-          f[i * 30] = c.model;
-          f.set(c.world, i * 30 + 1);
-          c.colors.forEach((col, k) => f.set(paint5551(col), i * 30 + 17 + k * 3));
-          f[i * 30 + 26] = c.brake; f[i * 30 + 27] = c.headlights; f[i * 30 + 29] = c.mesh === undefined ? -1 : c.mesh;
+          f[i * 33] = c.model;
+          f.set(c.world, i * 33 + 1);
+          c.colors.forEach((col, k) => f.set(paint5551(col), i * 33 + 17 + k * 3));
+          f[i * 33 + 26] = c.brake; f[i * 33 + 27] = c.headlights; f[i * 33 + 29] = c.mesh === undefined ? -1 : c.mesh;
+          f.set(c.tint || [1, 1, 1], i * 33 + 30);
         });
         M.HEAPF32.set(f, records >> 2);
         M._r2web_cars(records, n);

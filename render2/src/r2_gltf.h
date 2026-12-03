@@ -35,9 +35,9 @@ typedef struct {
 
 /* Material.flags.w: 0 plain PBR, 1 car paint (a clear coat; set from paintImage), 2 a game wheel (metal and rubber by brightness),
  * 3 a car's light card (emission from its object), 4 a car body's tail-light material (lit by its object's brake and running lights),
- * 6 the game's own track (r2_track.c: the shade in the tangent, the tile's wrap modes in uv1.x), 5 the start line's chequer (the export's start_check: a Blender checker node, which glTF cannot carry; drawn from its uv here) */
+ * 7 a blended host mesh (a car's sheen shell: alpha over what is behind), 6 the game's own track (r2_track.c: the shade in the tangent, the tile's wrap modes in uv1.x), 5 the start line's chequer (the export's start_check: a Blender checker node, which glTF cannot carry; drawn from its uv here) */
 enum { R2_SHADING_PLAIN = 0, R2_SHADING_PAINT = 1, R2_SHADING_WHEEL = 2, R2_SHADING_LIGHT_CARD = 3, R2_SHADING_TAIL_LIGHT = 4,
-       R2_SHADING_START_CHECK = 5, R2_SHADING_TRACK = 6 };
+       R2_SHADING_START_CHECK = 5, R2_SHADING_TRACK = 6, R2_SHADING_BLENDED = 7 };
 
 typedef struct {
     int image;                     /* -1: none */

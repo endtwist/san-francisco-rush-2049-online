@@ -15,6 +15,7 @@ typedef struct {
     uint32_t clusterGrid[4];
     float clusterDepth[4], fog[4], fogBox[4], fogAlbedo[4], skyAmbient[4], settings[4], settings2[4], probeInfo[4];
     float probes[R2_MAX_PROBES][4];
+    float cars[4];
 } FrameUniforms;   /* = common.wgsl Frame */
 
 typedef struct { float model[16], prevModel[16], paint[3][4], lights[4]; } ObjectUniforms;   /* = scene.wgsl Object */
@@ -61,6 +62,7 @@ void r2_write_frame_uniforms(R2Renderer *r, const float view[16], const float pr
     u.probeInfo[0] = r->probesCaptured ? (float)r->nprobes : 0.0f; u.probeInfo[1] = r->specularIntensity; u.probeInfo[2] = r->probeDiffuse;
     u.probeInfo[3] = r->lightRadius;
     memcpy(u.probes, r->probePos, sizeof u.probes);
+    u.cars[0] = r->carFill; u.cars[1] = (float)R2_OBJECT_CARDS;
     wgpuQueueWriteBuffer(r->queue, r->frameUniforms, 0, &u, sizeof u);
 }
 
@@ -155,6 +157,12 @@ static void draw_scene(R2Renderer *r, WGPURenderPassEncoder pass, const float *c
     }
     if (pipelineSet != 0)   /* the light cards cast no shadow */
         for (int i = 0; i < r->ncards; i++) r2_draw_model(r, pass, &r->cardModel, (uint32_t)(R2_OBJECT_CARDS + i), cull, pipelineSet);
+    if (pipelineSet == 2)   /* then the blended parts (the cars' sheen shells), over everything opaque */
+        for (int i = 0; i < r->nparts; i++) {
+            int m = r->partState[i].mesh;
+            if (m < 0 || m >= r->nmeshes || !r->meshes[m].ready) continue;
+            r2_draw_model(r, pass, &r->meshes[m], (uint32_t)(R2_OBJECT_PARTS + i), cull, 4);
+        }
 }
 
 static void pass_shadow(R2Renderer *r, const R2PassContext *c)
@@ -545,7 +553,7 @@ void r2_pass_params(R2Renderer *r)
         memcpy(o[i].prevModel, r->historyValid ? r->objectPrevModel[i] : r->objectModel[i], sizeof o[i].prevModel);
         if (car) {
             const R2Car *c = &r->carState[i - 1];
-            for (int k = 0; k < 3; k++) memcpy(o[i].paint[k], c->paints[k], 3 * sizeof(float));
+            for (int k = 0; k < 3; k++) { memcpy(o[i].paint[k], c->paints[k], 3 * sizeof(float)); o[i].paint[k][3] = c->tint[k] > 0 ? c->tint[k] : 1.0f; }
             o[i].lights[0] = c->brake; o[i].lights[1] = c->headlights; o[i].lights[2] = c->boost;
         }
         if (card) {   /* a light card: its colour and emission */

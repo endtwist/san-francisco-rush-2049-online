@@ -32,6 +32,7 @@ struct Frame {
     settings2: vec4f,               // time (s), frame index, capture mode (1: probe capture: no screen-space inputs), road wetness
     probeInfo: vec4f,               // probe count, specular intensity, diffuse from probes, light radius (m)
     probes: array<vec4f, 8>,        // probe position xyz, influence radius w
+    cars: vec4f,                    // x: the cars' fill (their albedo's own light, as the game's look lights its cars); y: first object of the cards
 };
 
 struct Light {

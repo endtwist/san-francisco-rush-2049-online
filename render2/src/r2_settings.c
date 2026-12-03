@@ -15,7 +15,7 @@ static const Setting settings[] = {
     SETTING("probe_diffuse", probeDiffuse), SETTING("light_radius", lightRadius), SETTING("wetness", wetness), SETTING("taa", taaBlend),
     SETTING("ssr_roughness", ssrMaxRoughness), SETTING("light_threshold", lightThreshold), SETTING("contrast", contrast),
     SETTING("saturation", saturation), SETTING("moon", moonScale), SETTING("sky", skyScale), SETTING("lights", lightScale),
-    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength), SETTING("reflection_resolve", reflectionResolve), SETTING("track_light", trackLight),
+    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength), SETTING("reflection_resolve", reflectionResolve), SETTING("track_light", trackLight), SETTING("car_fill", carFill),
 };
 
 void r2_settings_defaults(R2Renderer *r)
@@ -40,8 +40,9 @@ void r2_settings_defaults(R2Renderer *r)
     r->lightScale = 1.0f;
     r->aoRadius = 0.6f;
     r->aoStrength = 1.0f;
-    r->reflectionResolve = 1.0f;
-    r->trackLight = 1.0f;          /* the game's track: its baked shade as its own light (r2_track.c) */   /* the reflections' temporal resolve (reflect_resolve.wgsl); 0: each frame's own rays (A/B) */
+    r->reflectionResolve = 1.0f;   /* the reflections' temporal resolve (reflect_resolve.wgsl); 0: each frame's own rays (A/B) */
+    r->trackLight = 1.0f;          /* the game's track: its baked shade as its own light (r2_track.c) */
+    r->carFill = 0.25f;            /* the cars' fill: the game's look lights its cars well above the night street (their colours read) */
 }
 
 int render2_set(R2Renderer *r, const char *name, float value)

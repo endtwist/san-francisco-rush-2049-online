@@ -119,6 +119,7 @@ typedef struct {
     WGPUBindGroup group;
     WGPUBuffer uniforms;
     int alphaMode, doubleSided;
+    int blended;                  /* drawn alpha-blended after the opaque (R2_SHADING_BLENDED) */
     int decal;                    /* a cut-out laid on another surface (cut_*, road paint, puddles): depth biased */
     int pendingTextures;          /* images still loading: rebuilt (bind group) when they land */
 } R2GpuMaterial;
@@ -167,7 +168,7 @@ struct R2Renderer {
     WGPUPipelineLayout sceneLayout, shadowLayout;
     WGPUShaderModule sceneModule;
     WGPURenderPipeline shadowPipeline[2], capturePipeline[2];          /* [doubleSided] */
-    WGPURenderPipeline prepassPipeline[4], forwardPipeline[4];         /* [doubleSided + 2 * decal]: a decal's depth is biased toward the eye */
+    WGPURenderPipeline prepassPipeline[4], forwardPipeline[4], blendPipeline[2];         /* [doubleSided + 2 * decal]: a decal's depth is biased toward the eye */
     WGPURenderPipeline mipPipelines[4];     /* rgba8unorm, rgba8unorm-srgb, rgba16float, ... (r2_gpu.c) */
     WGPUTextureFormat mipFormats[4];
     WGPUShaderModule mipModule;
@@ -254,7 +255,7 @@ struct R2Renderer {
     /* settings (r2_settings.c) */
     float exposureEv, giScale, emissiveScale, fogDensity, fogSkyShare, bloomIntensity, specularIntensity, probeDiffuse,
           lightRadius, wetness, taaBlend, ssrMaxRoughness, lightThreshold, contrast, saturation, moonScale, skyScale, lightScale,
-          aoRadius, aoStrength, reflectionResolve, trackLight;
+          aoRadius, aoStrength, reflectionResolve, trackLight, carFill;
     int debugView;
 };
 

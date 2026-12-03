@@ -50,6 +50,8 @@ static WGPUBindGroupLayout layout(WGPUDevice d, const char *label, const WGPUBin
     return wgpuDeviceCreateBindGroupLayout(d, &desc);
 }
 
+static int g_blendPipeline;   /* scene_pipeline: a blended surface's pipeline (alpha over the HDR target) */
+
 static WGPURenderPipeline scene_pipeline(R2Renderer *r, const char *label, WGPUPipelineLayout pl, const char *vs, const char *fs,
                                          const WGPUTextureFormat *targets, int ntargets, WGPUCompareFunction depthCompare, int depthWrite,
                                          int cull, int depthBias)
@@ -64,10 +66,13 @@ static WGPURenderPipeline scene_pipeline(R2Renderer *r, const char *label, WGPUP
     vbl.attributeCount = 5;
     vbl.attributes = attrs;
     WGPUColorTargetState ct[4];
+    static const WGPUBlendState over = { { WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha },
+                                         { WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_One } };
     for (int i = 0; i < ntargets; i++) {
         WGPUColorTargetState t = WGPU_COLOR_TARGET_STATE_INIT;
         t.format = targets[i];
         t.writeMask = WGPUColorWriteMask_All;
+        if (g_blendPipeline) { if (i == 0) t.blend = &over; else t.writeMask = WGPUColorWriteMask_None; }   /* blended: over the radiance only */
         ct[i] = t;
     }
     WGPUFragmentState fst = WGPU_FRAGMENT_STATE_INIT;
@@ -156,6 +161,10 @@ void r2_scene_init(R2Renderer *r)
             r->prepassPipeline[k] = scene_pipeline(r, "prepass", r->sceneLayout, "vs_scene", "fs_prepass", prepassTargets, 2, WGPUCompareFunction_GreaterEqual, 1, cull, 0);
             r->forwardPipeline[k] = scene_pipeline(r, "forward", r->sceneLayout, "vs_scene", "fs_forward", forwardTargets, 2, WGPUCompareFunction_Equal, 0, cull, 0);
         }
+        /* a blended surface (a car's sheen shell): after everything opaque, depth tested, not written */
+        g_blendPipeline = 1;
+        r->blendPipeline[doubleSided] = scene_pipeline(r, "blended", r->sceneLayout, "vs_scene", "fs_forward", forwardTargets, 2, WGPUCompareFunction_GreaterEqual, 0, cull, 0);
+        g_blendPipeline = 0;
         /* a capture mirrors its image (r2_probes.c): its winding is reversed, so it culls nothing */
         r->capturePipeline[doubleSided] = scene_pipeline(r, "capture", r->sceneLayout, "vs_scene", "fs_forward", forwardTargets, 2, WGPUCompareFunction_Greater, 1, 0, 0);
     }
@@ -291,7 +300,7 @@ int r2_model_upload(R2Renderer *r, R2GpuModel *g)
         u.emissive[3] = mt->alphaCutoff;
         u.params[0] = mt->metallic; u.params[1] = mt->roughness; u.params[2] = mt->normalScale; u.params[3] = mt->occlusionStrength;
         /* BLEND is drawn as a cut-out (no sorted transparency yet: the exports' blended materials are opaque in practice) */
-        u.flags[0] = mt->alphaMode == R2_ALPHA_OPAQUE ? 0 : 1;   /* bit 0: alpha cut out; bit 1: a decal (set below) */
+        u.flags[0] = mt->alphaMode == R2_ALPHA_OPAQUE ? 0 : mt->alphaMode == R2_ALPHA_BLEND && mt->shading == R2_SHADING_BLENDED ? 8 : 1;   /* bit 0: alpha cut out; bit 1: a decal (set below); bit 3: blended */
         u.flags[1] = (uint32_t)mt->lightmapped;
         u.flags[2] = (uint32_t)mt->road;
         u.flags[3] = mt->paintImage >= 0 ? R2_SHADING_PAINT : (uint32_t)mt->shading;   /* car paint: the clear coat; r2_gltf.h R2_SHADING_* */
@@ -308,6 +317,7 @@ int r2_model_upload(R2Renderer *r, R2GpuModel *g)
         gm->uniforms = r2_buffer(r->device, "material", sizeof u, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
         wgpuQueueWriteBuffer(r->queue, gm->uniforms, 0, &u, sizeof u);
         gm->alphaMode = mt->alphaMode;
+        gm->blended = mt->alphaMode == R2_ALPHA_BLEND && mt->shading == R2_SHADING_BLENDED;
         gm->doubleSided = mt->doubleSided;
         gm->decal = mt->alphaMode == R2_ALPHA_MASK && (!strncmp(mt->name, "cut_", 4) || mt->road) && strcmp(mt->name, "cut_leaves") != 0;
         if (gm->decal) { u.flags[0] |= 2u; wgpuQueueWriteBuffer(r->queue, gm->uniforms, 0, &u, sizeof u); }
@@ -388,8 +398,10 @@ void r2_draw_model(R2Renderer *r, WGPURenderPassEncoder pass, const R2GpuModel *
         }
         const R2GpuMaterial *gm = &g->materials[p->material];
         int ds = gm->doubleSided ? 1 : 0, k = ds + 2 * (gm->decal ? 1 : 0);
+        if (gm->blended != (pipelineSet == 4)) continue;   /* blended surfaces: only in the blended set (4), after the opaque */
         WGPURenderPipeline pl = pipelineSet == 0 ? r->shadowPipeline[ds] : pipelineSet == 1 ? r->prepassPipeline[k] :
-                                pipelineSet == 2 ? r->forwardPipeline[k] : r->capturePipeline[ds];
+                                pipelineSet == 2 ? r->forwardPipeline[k] : pipelineSet == 4 ? r->blendPipeline[ds] : r->capturePipeline[ds];
+        k += pipelineSet == 4 ? 8 : 0;
         if (bound != k) { wgpuRenderPassEncoderSetPipeline(pass, pl); bound = k; }
         wgpuRenderPassEncoderSetBindGroup(pass, 1, gm->group, 0, NULL);
         wgpuRenderPassEncoderDrawIndexed(pass, p->indexCount, 1, p->firstIndex, 0, object);

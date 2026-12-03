@@ -89,7 +89,7 @@ int render2_mesh(R2Renderer *r, const uint8_t *blob, size_t length, int kind)
         R2Material *mt = &m->materials[p];
         default_material(mt, "host mesh");
         mt->baseColorTexture = (int)p;
-        mt->alphaMode = cutout ? R2_ALPHA_MASK : R2_ALPHA_OPAQUE;
+        mt->alphaMode = kind == R2_MESH_BLENDED ? R2_ALPHA_BLEND : cutout ? R2_ALPHA_MASK : R2_ALPHA_OPAQUE;
         mt->shading = kind;
     }
     if (r2_model_upload(r, g) != 0) { r2_model_release(g); return -1; }

@@ -28,8 +28,9 @@
 EM_JS(int, r2bridge_ready, (void), { return globalThis.rushRender2 && globalThis.rushRender2.ready() ? 1 : 0; });
 EM_JS(void, r2bridge_cars_begin, (void), { if (globalThis.rushRender2) globalThis.rushRender2.carsBegin(); });
 EM_JS(int, r2bridge_car, (const char *name, int c1, int c2, int c3, float m0, float m1, float m2, float m3, float m4, float m5,
-                          float m6, float m7, float m8, float m9, float m10, float m11, float m12, float m13, float m14, float m15), {
-    return globalThis.rushRender2 && globalThis.rushRender2.car(UTF8ToString(Number(name)), [c1, c2, c3], [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15]) ? 1 : 0;
+                          float m6, float m7, float m8, float m9, float m10, float m11, float m12, float m13, float m14, float m15,
+                          float tr, float tg, float tb), {
+    return globalThis.rushRender2 && globalThis.rushRender2.car(UTF8ToString(Number(name)), [c1, c2, c3], [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15], [tr, tg, tb]) ? 1 : 0;
 });
 EM_JS(void, r2bridge_car_lights, (float brake, float headlights), {
     if (globalThis.rushRender2) globalThis.rushRender2.carLights(brake, headlights);
@@ -123,21 +124,59 @@ static void m4_point_cm(const float m[16], const float p[3], float out[3])
 
 static void put32(unsigned char *p, uint32_t v) { memcpy(p, &v, 4); }
 
+/* the colour the draw's combiner multiplies its texels by besides the shade (the game's light, which render2 does itself): the primitive
+ * or environment colour where either cycle's C input is one (a car's tint: TEXEL0 x SHADE, then x PRIMITIVE), else white */
+static void combiner_tint(const HleDraw *d, float out[3])
+{
+    unsigned c0 = (d->combW0 >> 15) & 31, c1 = d->combW0 & 31;
+    out[0] = out[1] = out[2] = 1;
+    for (int k = 0; k < 2; k++) {
+        unsigned c = k ? c1 : c0;
+        const uint8_t *col = c == 3 ? d->prim : c == 5 ? d->env : NULL;
+        if (col) for (int i = 0; i < 3; i++) out[i] *= col[i] / 255.0f;
+        if (k == 0 && c1 == c0) break;   /* one cycle: the same input twice */
+    }
+}
+
 /* A wheel call's triangles as render2's mesh blob (render2.h render2_mesh): positions in the call's model space (frameToModel), welded
  * normals pointing away from the wheel's centre, uv from each draw's tile (the renderer's: st times the tile's shift, less uls / ult,
  * over the texture's size), one part per draw with its texture's RGBA8 texels. Returns the blob (malloc'd) and its triangle count. */
-static unsigned char *wheel_mesh(const HleFrame *f, const HleCall *call, const float frameToModel[16], size_t *length, int *triangles)
+/* a car draw render2 leaves out: an additive glow or multiply pass, or an alpha-blended one whose texels have graded alpha (smoke, a
+ * flame): render2 has no blended pass, and a cut-out of them is a white blot */
+static int car_draw_skipped(const HleRenderer *r, const HleFrame *f, const HleDraw *d, int blended)
+{
+    HleDrawState st;
+    hle_draw_state(r, d, 1, &st);
+    if (st.blend >= 2) return 1;
+    if (st.blend != 1 || blended) return 0;   /* a blended mesh (the sheen shell) keeps its graded alpha */
+    int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
+    uint32_t bytes = 0;
+    const uint8_t *px = ti >= 0 && ti < f->ntex ? hle_frame_pixels(f, ti, &bytes) : NULL;
+    if (!px) return 0;
+    uint32_t graded = 0, n = bytes / 4;
+    for (uint32_t i = 0; i < n; i++) graded += px[i * 4 + 3] > 24 && px[i * 4 + 3] < 232;
+    return graded * 5 > n;
+}
+
+static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const HleCall *call, const float frameToModel[16], int blended,
+                                 size_t *length, int *triangles)
 {
     int nv = 0, nparts = 0;
     size_t pixelBytes = 0;
-    for (int k = call->firstDraw; k < call->firstDraw + call->drawCount && k < f->ndraws; k++) {
+    /* each draw's image as the game's look samples it: the pack's (or resources') replacement for its key, else its texels
+     * (hle_tex_image; a replacement covers the same uv) */
+    enum { MAX_DRAWS = 256 };
+    unsigned char *imgs[MAX_DRAWS];
+    int iw[MAX_DRAWS], ih[MAX_DRAWS];
+    memset(imgs, 0, sizeof imgs);
+    for (int k = call->firstDraw; k < call->firstDraw + call->drawCount && k < f->ndraws && k - call->firstDraw < MAX_DRAWS; k++) {
         const HleDraw *d = &f->draws[k];
-        if (d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
-        int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
-        uint32_t bytes = 0;
-        int w = 1, h = 1;
-        if (ti >= 0 && ti < f->ntex && hle_frame_pixels(f, ti, &bytes) && bytes == (uint32_t)(f->tex[ti].w * f->tex[ti].h * 4)) { w = f->tex[ti].w; h = f->tex[ti].h; }
-        nv += (int)(d->n / 3) * 3; nparts++; pixelBytes += (size_t)w * h * 4;
+        if (d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts || car_draw_skipped(r, f, d, blended)) continue;
+        int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1, j = k - call->firstDraw;
+        iw[j] = ih[j] = 1;
+        if (ti >= 0 && ti < f->ntex) imgs[j] = hle_tex_image((HleTexCache *)&r->textures, ti, f, &iw[j], &ih[j]);
+        if (!imgs[j]) iw[j] = ih[j] = 1;
+        nv += (int)(d->n / 3) * 3; nparts++; pixelBytes += (size_t)iw[j] * ih[j] * 4;
     }
     if (nv == 0) return NULL;
     size_t len = 12 + (size_t)nv * 32 + (size_t)nparts * 20 + pixelBytes;
@@ -148,16 +187,19 @@ static unsigned char *wheel_mesh(const HleFrame *f, const HleCall *call, const f
     unsigned char *vb = blob + 12, *pb = vb + (size_t)nv * 32, *px = pb + (size_t)nparts * 20;
     int at = 0, part = 0;
     float centre[3] = { 0, 0, 0 };
-    for (int k = call->firstDraw; k < call->firstDraw + call->drawCount && k < f->ndraws; k++) {
+    for (int k = call->firstDraw; k < call->firstDraw + call->drawCount && k < f->ndraws && k - call->firstDraw < MAX_DRAWS; k++) {
         const HleDraw *d = &f->draws[k];
-        if (d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
-        int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
-        uint32_t bytes = 0;
-        const uint8_t *texels = ti >= 0 && ti < f->ntex ? hle_frame_pixels(f, ti, &bytes) : NULL;
+        if (d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts || car_draw_skipped(r, f, d, blended)) continue;
+        int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1, j = k - call->firstDraw;
+        const uint8_t *texels = imgs[j];
         int w = 1, h = 1, clampS = 0, clampT = 0;
-        if (texels && bytes == (uint32_t)(f->tex[ti].w * f->tex[ti].h * 4)) {
-            w = f->tex[ti].w; h = f->tex[ti].h;
+        float tint[3];
+        combiner_tint(d, tint);
+        if (texels) {
+            w = iw[j]; h = ih[j];
             memcpy(px, texels, (size_t)w * h * 4);
+            for (int i = 0; i < w * h; i++)
+                for (int c = 0; c < 3; c++) px[i * 4 + c] = (unsigned char)(px[i * 4 + c] * tint[c] + 0.5f);
         } else {
             texels = NULL;
             px[0] = d->prim[0]; px[1] = d->prim[1]; px[2] = d->prim[2]; px[3] = 255;
@@ -174,7 +216,9 @@ static unsigned char *wheel_mesh(const HleFrame *f, const HleCall *call, const f
             m4_point_cm(frameToModel, world, p);
             memcpy(pos + 3 * at, p, 12);
             for (int c = 0; c < 3; c++) centre[c] += p[c] / (float)nv;
-            float uv[2] = { texels ? (st[0] * fs - us + 0.5f) / (float)w : 0.5f, texels ? (st[1] * ft - ut + 0.5f) / (float)h : 0.5f };
+            /* the uv in the game's texel space (a replacement covers the same uv at its own size) */
+            float ow = ti >= 0 ? (float)f->tex[ti].w : 1, oh = ti >= 0 ? (float)f->tex[ti].h : 1;
+            float uv[2] = { texels ? (st[0] * fs - us + 0.5f) / ow : 0.5f, texels ? (st[1] * ft - ut + 0.5f) / oh : 0.5f };
             memcpy(vb + (size_t)at * 32 + 24, uv, 8);
             at++;
         }
@@ -183,6 +227,7 @@ static unsigned char *wheel_mesh(const HleFrame *f, const HleCall *call, const f
         px += (size_t)w * h * 4;
         part++;
     }
+    for (int j = 0; j < MAX_DRAWS; j++) free(imgs[j]);
     /* face normals (away from the wheel's centre), summed over the faces that share a position and lie within 60 degrees */
     float *face = malloc(sizeof(float) * 3 * (size_t)(nv / 3));
     for (int tri = 0; face && tri < nv / 3; tri++) {
@@ -293,6 +338,8 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             int clampS = (t->cms & 2) != 0 || t->masks == 0, clampT = (t->cmt & 2) != 0 || t->maskt == 0;
             int mirrorS = !clampS && (t->cms & 1), mirrorT = !clampT && (t->cmt & 1);
             float wrap = (float)(mirrorS | mirrorT << 1 | clampS << 2 | clampT << 3);
+            float tint[3];
+            combiner_tint(d, tint);
             int first = nv;
             for (int v = 0; v < count; v++) {
                 const uint8_t *src = verts + (size_t)(d->first + (uint32_t)v) * HLE_VERTEX_STRIDE;
@@ -302,7 +349,7 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
                 o[0] = sx * p[0] + eye[0]; o[1] = s * p[1] + eye[1]; o[2] = s * p[2] + eye[2];
                 o[3] = tex >= 0 ? (st2[0] * fs - us + 0.5f) / w : 0.5f; o[4] = tex >= 0 ? (st2[1] * ft - ut + 0.5f) / h : 0.5f;
                 for (int c = 0; c < 4; c++) o[5 + c] = src[36 + c] / 255.0f;
-                if (tex < 0) for (int c = 0; c < 3; c++) o[5 + c] *= d->prim[c] / 255.0f;
+                for (int c = 0; c < 3; c++) o[5 + c] *= tex < 0 ? d->prim[c] / 255.0f : tint[c];
                 o[9] = wrap;
                 nv++;
             }
@@ -393,7 +440,12 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
             const HleCall *call = &f->calls[c];
             if (call->objectIndex < 0 || call->objectIndex >= f->nobjs) continue;
             const char *name = f->objects[call->objectIndex].name;
-            if (strstr(name, "SHEEN")) continue;   /* the bodies' translucent sheen shell: render2's paint has its own */
+            static int packCars = -1;
+            if (packCars < 0) { const char *e = getenv("RUSH_RENDER2_PACKCARS"); packCars = !(e && *e == '0'); }   /* the look draws the pack's bodies */
+            /* the bodies' translucent sheen shell (the paint's colour and gloss over the body, as the game's look blends it): with the
+             * game's own bodies drawn blended over them; the pack's bodies have their own paint */
+            int sheen = strstr(name, "SHEEN") != NULL;
+            if (sheen && packCars) continue;
             int body = !strncmp(name, "CAR", 3) && (strstr(name, "FRAME1") || strstr(name, "HOOD"));
             int wheel = !strncmp(name, "WHEEL", 5) || !strncmp(name, "TIRE", 4);
             /* model -> the refresh's space: the call's model-view (model -> the frame's space: its vertices' positions are the model's
@@ -421,14 +473,13 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
             int finite = 1;
             for (int k = 0; k < 16; k++) finite &= isfinite(world[k]) != 0;
             if (!finite) { r2stat_bad++; continue; }
-            /* a body render2 has the pack's model of (loaded): drawn with its paint and lights. Only with RUSH_RENDER2_PACKCARS=1: the
-             * game's look draws the cars from the game's own geometry and texels (their paint in the texels' palette), and render2 matches
-             * it by default (below) */
-            static int packCars = -1;
-            if (packCars < 0) { const char *e = getenv("RUSH_RENDER2_PACKCARS"); packCars = e && *e == '1'; }
+            /* a body render2 has the pack's model of (loaded): drawn with its paint and lights, as the game's look draws it (the pack's
+             * repaintable body); RUSH_RENDER2_PACKCARS=0: the game's own geometry and texels (below) */
+            float bodyTint[3] = { 1, 1, 1 };   /* the combiner tint of the call's first textured draw */
+            if (body && call->drawCount > 0 && call->firstDraw >= 0 && call->firstDraw < f->ndraws) combiner_tint(&f->draws[call->firstDraw], bodyTint);
             if (body && packCars && r2bridge_car(name, call->paintColor[0], call->paintColor[1], call->paintColor[2], world[0], world[1], world[2], world[3],
                                      world[4], world[5], world[6], world[7], world[8], world[9], world[10], world[11], world[12], world[13],
-                                     world[14], world[15])) {
+                                     world[14], world[15], bodyTint[0], bodyTint[1], bodyTint[2])) {
                 float brake = 0, best = 16.0f;   /* the body's car: the nearest shown car (within 4 m) */
                 for (int i = 0; i < ncars; i++) {
                     float dx = carPos[i][0] - world[12], dy = carPos[i][1] - world[13], dz = carPos[i][2] - world[14], d2 = dx * dx + dy * dy + dz * dz;
@@ -448,8 +499,8 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
                 if (!r2bridge_has_mesh(key, tris) && m4_invert(call->mv, toModel)) {   /* the frame's positions are the model's times mv */
                     size_t len = 0;
                     int triangles = 0;
-                    unsigned char *blob = wheel_mesh(f, call, toModel, &len, &triangles);
-                    if (blob) { r2bridge_mesh(key, triangles, blob, (int)len, wheel ? 2 : 0); free(blob); }
+                    unsigned char *blob = wheel_mesh(r, f, call, toModel, sheen, &len, &triangles);
+                    if (blob) { r2bridge_mesh(key, tris, blob, (int)len, wheel ? 2 : sheen ? 7 : 0); free(blob); }
                 }
                 r2bridge_part(key, world[0], world[1], world[2], world[3], world[4], world[5], world[6], world[7], world[8], world[9], world[10],
                               world[11], world[12], world[13], world[14], world[15]);

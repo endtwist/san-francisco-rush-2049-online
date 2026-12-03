@@ -163,6 +163,8 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         let o = objects[in.object];
         let encoded = pow(albedo, vec3f(1.0 / 2.2)) + paintWeights.r * o.paint[0].rgb + paintWeights.g * o.paint[1].rgb + paintWeights.b * o.paint[2].rgb;
         albedo = pow(clamp(encoded, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
+        // the game's combiner tint of the body's draws (paint[k].w: r, g, b), as the look applies it to the pack's body
+        albedo *= pow(vec3f(o.paint[0].w, o.paint[1].w, o.paint[2].w), vec3f(2.2));
     }
     m.base = vec4f(albedo, base.a);
     m.metallic = clamp(mr.b * material.params.x, 0.0, 1.0);
@@ -170,6 +172,8 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     m.occlusion = mix(1.0, occ, material.params.w);
     m.emission = em * material.emissive.rgb * frame.settings.z;
     let shading = material.flags.w;
+    // the cars (bodies and their parts, not the light cards): a fill of their own colour, as the game's look lights them
+    if (in.object >= 1u && f32(in.object) < frame.cars.y && shading != 3u) { m.emission += m.base.rgb * frame.cars.x; }
     if (shading == 6u) {
         // the game's track: the texel times the game's baked shade (sRGB-encoded) is its colour, and its own light (track_light)
         let shade = pow(clamp(in.tangent.rgb, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
@@ -198,7 +202,7 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     } else if (shading == 4u) {
         // a car body's tail lights: running at night (the headlights' state), bright with the brake
         let o = objects[in.object];
-        let glow = 1.5 * o.lights.y + 10.0 * o.lights.x;
+        let glow = 0.3 * o.lights.y + 6.0 * o.lights.x;   // running dim (the look's tail lights are small red spots), bright on the brake
         m.emission += vec3f(1.0, 0.04, 0.02) * glow * max(luminance(m.base.rgb), 0.15) * 2.0;
     }
     // the wet road (a global wetness, 0 in the Blender stills: their roads are wet by their own roughness maps): darker, glossier
@@ -319,7 +323,7 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
         coat.roughness = 0.06;
         for (var i = 0u; i < range.count; i++) {
             let index = clusterLights[range.offset + i];
-            direct += shade_light(coat, lights[index]);
+            direct += shade_light(coat, lights[index]) * 0.5;
         }
     }
     // the moon
@@ -355,7 +359,7 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
     let dfg = textureSampleLevel(brdfLut, linearClamp, vec2f(nv, s.roughness), 0.0).rg;
     let specOcclusion = clamp(pow(nv + ao, exp2(-16.0 * s.roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
     var specWeight = (s.f0 * dfg.x + dfg.y) * specOcclusion * frame.probeInfo.y;
-    if (material.flags.w == 1u) { specWeight += vec3f(0.04 + 0.96 * pow(1.0 - nv, 5.0)) * specOcclusion; }   // the clear coat's reflection
+    if (material.flags.w == 1u) { specWeight += vec3f(0.04 + 0.96 * pow(1.0 - nv, 5.0)) * specOcclusion * 0.3; }   // the clear coat's reflection (a third: at the chase camera's grazing angle a full coat mirrored the sky white over the paint)
 
     var color = direct + diffuseIndirect + m.emission;
     if (capture) {
@@ -375,7 +379,7 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
     else if (dv == 9u) { color = vec3f(f32(lightCount) / 32.0, f32(lightCount) / 128.0, 0.0); }
 
     var out: ForwardOut;
-    out.color = vec4f(color, 1.0);
+    out.color = vec4f(color, select(1.0, m.base.a, (material.flags.x & 8u) != 0u));   // blended: the texel's alpha
     out.specular = vec4f(specWeight, m.roughness);
     return out;
 }

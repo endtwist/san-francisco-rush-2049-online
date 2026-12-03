@@ -41,6 +41,8 @@ typedef struct {
     float brake;           /* 0..1: brake lights */
     float headlights;      /* 0..1 */
     float boost;           /* 0..1: the boost flame's light */
+    float tint[3];         /* the game's combiner tint of the body's draws (its primitive colour, 0..1; 1 1 1 none): the look multiplies the
+                            * pack's body by it too */
     int mesh;              /* model -1: the body drawn as this host mesh (render2_mesh: the game's own geometry), placed as a part; its
                             * bounds place the lights; -1 none */
 } R2Car;
@@ -71,7 +73,7 @@ void render2_set_cars(R2Renderer *r, const R2Car *cars, int count);
  * vertex count, texture width, height, flags: 1 clamp s, 2 clamp t); then each part's texels (RGBA8, sRGB-encoded) in turn. Drawn as
  * triangles in vertex order, two-sided; a part whose texels have cut-out alpha is alpha tested. kind: R2_MESH_WHEEL (rubber and metal
  * told apart by the texel's brightness). Returns the mesh's index, -1 on failure. */
-enum { R2_MESH_PLAIN = 0, R2_MESH_WHEEL = 2 };
+enum { R2_MESH_PLAIN = 0, R2_MESH_WHEEL = 2, R2_MESH_BLENDED = 7 };   /* blended: drawn alpha over the opaque (a car's sheen shell) */
 int render2_mesh(R2Renderer *r, const uint8_t *blob, size_t length, int kind);
 
 /* the meshes' placements for this frame (the wheels): mesh index and model -> world (column major) */
