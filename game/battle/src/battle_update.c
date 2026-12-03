@@ -12,12 +12,25 @@
  * ROM: 0x8038FCE0 (3056 bytes)  battle_frame
  */
 #include "battle.h"
+#include "race/race_seats.h"
 
 #define HOST_POOL(p) ((HostPool *)&(p))
 #define ROWS(m) ((f32 (*)[3])(m))
 
 /* the sound of each weapon kind (the mine's, 88, is the arming sound) */
 static const s32 weapon_sound[9] = { 92, 87, 90, 88, 91, 93, 94, 95, 89 };
+
+/* a weapon's sound for the car that fires it: this machine's own car's at the speakers (the original's), NEW (online) another player's where
+ * that car is, as a positioned voice (race_seats.h race_car_sounds_own) */
+static void weapon_fire_sound(s32 sound, s32 car)
+{
+    if (race_car_sounds_own(car)) {
+        sfx_play(sound, car, 1, 1);
+        return;
+    }
+    if (sfx_enable.enabled != 0)
+        (void)voice_play_3d_checked(ARRAY_AT(game_car, car).pos, 0, 400.0f, 0.0f, 1.0f, 0.0f, sound, car, 0, 0x80);
+}
 
 static void free_record(WeaponRec *rec)
 {
@@ -182,7 +195,7 @@ void battle_weapons_update(void)
                     if (am > 0)
                         pl->pl_ammo = (s8)(am - 1);
                     pl->pl_fire_flash = 6;
-                    sfx_play(weapon_sound[3], rec->owner, 1, 1);
+                    weapon_fire_sound(weapon_sound[3], rec->owner);
                     pl->pl_refire_time = 1.0f;
                     rec->vel[0] = rec->mat[3] * 15.0f + pl->vel[0];
                     rec->vel[1] = rec->mat[4] * 15.0f + pl->vel[1];
@@ -566,7 +579,7 @@ void battle_frame(void)
         rec->prev[0] = pl->pos[0]; rec->prev[1] = pl->pos[1]; rec->prev[2] = pl->pos[2];
         mat3_copy(pl->matrix, rec->mat);
         if (rec->kind != 3)
-            sfx_play(ARRAY_AT(weapon_sound, pl->pl_weapon), pl->pl_car, 1, 1);
+            weapon_fire_sound(ARRAY_AT(weapon_sound, pl->pl_weapon), pl->pl_car);
         switch ((u32)rec->kind) {
         case 0:
             pl->pl_refire_time = 0.1666667f;

@@ -198,7 +198,7 @@ PY
   local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
   EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_set_high_quality,_web_render_car_bodies,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending,_web_online_open_screens"
   EXPORTS="$EXPORTS,_web_records_publish,_web_records_take_action,_web_records_record_size,_web_records_where"
-  EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_online_create_track,_web_game_state,_web_instance_release,_web_capture_next,_web_match_set_present_tick,_web_view_frame_clock,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
+  EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_online_create_track,_web_online_create_max,_web_game_state,_web_instance_release,_web_capture_next,_web_match_set_present_tick,_web_view_frame_clock,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
   # an online match split over a Worker that simulates and the page that draws (web/src/web_frame_transfer.c)
   EXPORTS="$EXPORTS,_web_sim_take_frame,_web_sim_frame_bytes,_web_sim_build_bench,_web_view_put_frame,_web_view_keep_texels,_web_view_take_frame,_web_frame_header_words,_web_view_build_settings,_web_sim_set_build_settings"
   EXPORTS="$EXPORTS,_web_track_paths_max_bytes,_web_sim_track_paths,_web_view_set_track_paths,_web_sim_paint_colors,_web_view_set_paint_colors"
@@ -247,7 +247,7 @@ PY
 MATCH_EXPORTS="_web_match_result,_web_match_begin,_web_match_advance,_web_match_rollback_to,_web_match_reset_to_start,_web_match_forget_shown,_web_match_state_hash"
 MATCH_EXPORTS="$MATCH_EXPORTS,_web_match_simulated_tick,_web_match_over,_web_malloc,_web_free,_gcb_web_snapshot_ranges"
 # the match from the ONLINE screens' request, and its results (web_match.c)
-ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_online_record_size,_web_autopilot_stick,_web_match_frame_recording,_web_view_counts"
+ONLINE_MATCH_EXPORTS="_web_match_begin_online,_web_match_results,_web_match_set_sound_rate,_web_online_record_size,_web_autopilot_stick,_web_match_frame_recording,_web_view_counts"
 # desync diagnosis: the live hash, what the hash leaves out, what a byte of the state is (web_match.c)
 ONLINE_MATCH_EXPORTS="$ONLINE_MATCH_EXPORTS,_web_match_live_hash,_web_hash_holes,_web_describe_address,_web_view_car_state,_web_car_body_state,_web_car_bodies,_web_frame_cars"
 # leaderboard runs: the solo start, its result, the car's pose and the ghost car (web_match.c "leaderboard runs")

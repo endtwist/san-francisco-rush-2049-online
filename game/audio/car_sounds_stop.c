@@ -16,6 +16,7 @@
 #include "native/layout.h"
 #include "native/array_bounds.h"
 #include "audio/snd_layer.h"
+#include "race/race_seats.h"
 void snd_free(s32 h);
 void voice_release(s32 h);
 
@@ -42,7 +43,7 @@ void car_sounds_stop(Car *car)
     ARRAY_AT(sfx_ready, slot) = 0;
     ARRAY_AT(car_sound_skip_next, slot) = (s8)((slot & 1) == 0);
     set = &ARRAY_AT(car_sound_sets, slot);
-    positioned = car->kind != 2;
+    positioned = car->kind != 2 || !race_car_sounds_own(slot);   /* NEW (online): another player's car has a drone's voices (race_seats.h) */
     for (i = 0; i < 2; i++) {
         if (set->handle[i] != -1)
             layer_stop(set->handle[i], snd_layer_engine(set, i), positioned);

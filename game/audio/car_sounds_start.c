@@ -7,6 +7,9 @@
  * slots below 4, the three impact layers, the impact, horn and bog handles (set to -1) and the impact state (impact_state_reset) are cleared.
  * Finally the slot's sfx_ready flag is set.
  *
+ * NEW (the online version): which kind of sound a human's car gets is latched here (race_seats.h race_car_sounds_latch): the car this machine
+ * watches keeps the two-dimensional layers, another player's car gets a drone's positioned voices. Every local game: the original's choice.
+ *
  * ROM: 0x800D5E64 (584 bytes)
  */
 #include "pp_rt.h"
@@ -14,6 +17,7 @@
 #include "native/layout.h"
 #include "native/array_bounds.h"
 #include "audio/snd_layer.h"
+#include "race/race_seats.h"
 
 void pp_impact_state_reset(s16 slot);
 u32 snd_start_cmd(u32 index, u32 other, u32 value, u8 mode, f32 x, f32 y, f32 z);
@@ -26,6 +30,7 @@ void car_sounds_start(Car *vehicle)
     s32 i;
     if (!sfx_enable.enabled || vehicle->enabled)
         return;
+    race_car_sounds_latch(player);
     set = &ARRAY_AT(car_sound_sets, player);
     set->definition = &ARRAY_AT(car_snd_defs, vehicle->category);
     for (i = 0; i < 2; i++) {
@@ -33,7 +38,7 @@ void car_sounds_start(Car *vehicle)
         snd_layer_reset(snd_layer_engine(set, i));
         object = set->definition->object[i];
         if (object != -1) {
-            if (vehicle->kind == 2)
+            if (vehicle->kind == 2 && race_car_sounds_own(player))
                 set->handle[i] = (s32)snd_start_cmd(object, player, 0, 0, 0.0f, 0.0f, 0.0f);
             else
                 set->handle[i] = (s32)voice_play_3d(&c_identity[0].pos_x, 0, 4.0e2f, 0.0f, 1.0f, 0.0f, object,

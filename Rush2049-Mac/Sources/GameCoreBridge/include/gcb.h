@@ -357,6 +357,9 @@ typedef struct {
 } GcbMatchConfig;
 int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1; -1 (stderr says why) for a match the game cannot run: a mode on another mode's venue, more than 4 local views, more than 16 seats */
 long gcb_match_simulated_tick(void);
+/* the match clock's rate (TimelineClock.rate; 1 the full rate): while it is below 1 the sound side runs ahead of the simulation's fields so that
+ * the sound keeps its pitch and tempo at real time (gcb_match.c "the sound at real time") */
+void gcb_match_set_sound_rate(double rate);
 int  gcb_match_advance(const GcbTickInputs *ti);          /* 0, or -1 when ti->tick is not simulated_tick + 1 */
 int  gcb_match_rollback_to(long tick);                    /* 0, or -1 when the state before tick was not kept */
 int  gcb_match_state_hash(long tick, uint64_t *out);      /* 1 when the hash after tick is held */

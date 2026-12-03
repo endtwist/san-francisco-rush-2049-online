@@ -41,12 +41,18 @@
  *                runs' dumps compared)
  *   --diagnose   runs the first field twice from the start snapshot (the second time with the view off when RB_DIAG_RESIM is set) and prints
  *                the bytes that differ (DIFF lines: image addresses for lldb "image lookup -a", zone offsets for PROGRAM_HEAP_TRACE)
+ *   --sound-rate R  the peer runs' match clock at rate R for the sound (gcb_match_set_sound_rate: the sound side runs ahead of the fields);
+ *                its hashes must still equal the reference's, and with --view a SOUND line gives the mixer's frames per new field (800 / R)
+ *   --ref-sound-rate R  the same for the reference; --audio-out FILE (with --view) writes the reference's sound, float stereo at 48 kHz
+ *   --sfx-off   the game's sound effects off from the reference's start: the sounds that follow the simulation stop moving, so the music alone
+ *                tells the sound's pitch and tempo (a measurement: the hashes are not the game's)
  *   RB_RESIM_VIEW=1  re-simulates with the view on (debugging: tells a view pass that writes simulation state from a missed byte)
  * Prints SIZES, COSTS and one ROLLBACK line per peer run; exit 0 when every check holds. */
 #include "gcb.h"
 #include "native/program_heap.h"
 #include "rb_snapshot.h"
 #include "rb_state.h"
+extern struct sfx_enable_t { signed char enabled; } sfx_enable;   /* game/native/types.h (--sfx-off; the header's `clock` meets <time.h>'s) */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -110,6 +116,10 @@ typedef struct Options {
     int direct;                                   /* --direct: the direct start (game/race/match_start.h) instead of the menu presses */
     int mode;                                     /* --mode race|circuit|battle|stunt|obstacle (default: from the venue) */
     int circuit, laps, battle_win, points, minutes, mirror, backward;
+    double sound_rate;                            /* --sound-rate R: the peer runs' match clock rate for the sound (gcb_match_set_sound_rate) */
+    double ref_sound_rate;                        /* --ref-sound-rate R: the reference's (two references' --hash-out and --dump-dir compared) */
+    const char *audio_out;                        /* --audio-out FILE: with --view, the reference's sound (float stereo 48 kHz, raw) */
+    int sfx_off;                                  /* --sfx-off: the game's sound effects off from the reference's start (the music alone moves) */
 } Options;
 
 /* the test's own state lives outside the zones and the data sections: a restore never touches it */
@@ -127,6 +137,7 @@ typedef struct TestState {
     long ticks_highest;                           /* the highest tick a peer run simulated (a step at or below it is a re-simulation) */
     GcbRegion view_state_regions[4096];   /* view_state_swap's list: here, outside the statics the hash covers */
     uint64_t scramble_state;              /* sound_handles_scramble's generator */
+    long sound_frames, sound_fields;      /* --view: the mixer's frames a peer run made in its new fields, and those fields */
 } TestState;
 static TestState *T;
 
@@ -326,6 +337,7 @@ static int peer_run(uint32_t remote, long *rollbacks, long *rolled_fields, long 
     long end = T->start + o->fields;
     if (gcb_match_reset_to_start() != 0) { fprintf(stderr, "rollback_test: no start snapshot\n"); return -1; }
     if (sim_hash() != T->start_hash) { fprintf(stderr, "rollback_test: the restored start differs from the saved one\n"); return -1; }
+    if (o->sound_rate > 0) gcb_match_forget_shown();   /* --sound-rate: the peer's fields are new ones (drawn, mixed, their lead taken), its rollbacks re-simulations */
     memset(T->event_known, 0, sizeof T->event_known);
     T->ticks_highest = -1;
     int bad = 0;
@@ -350,6 +362,13 @@ static int peer_run(uint32_t remote, long *rollbacks, long *rolled_fields, long 
             Pad pads[MAX_SEATS];
             peer_pads(now, remote, known, pads);
             if (peer_field(now, pads) != 0) return -1;
+            if (o->view) {   /* the speakers take everything the field made: the sound of a new field (a re-simulated one makes none) */
+                float buf[2 * 4096];
+                int n = gcb_audio_buffered();
+                gcb_audio_render(buf, n < 4096 ? n : 4096);
+                T->sound_frames += n;
+                T->sound_fields++;
+            }
             if (known >= now) peer_check(now, &bad, &first_bad);   /* no delay */
         }
     }
@@ -401,6 +420,7 @@ static int parse(int argc, char **argv, Options *o)
         if (!strcmp(a, "--diagnose")) { o->diagnose = 1; continue; }
         if (!strcmp(a, "--direct")) { o->direct = 1; continue; }
         if (!strcmp(a, "--unlock-all")) { o->unlock_all = 1; continue; }
+        if (!strcmp(a, "--sfx-off")) { o->sfx_off = 1; continue; }
         if (!v) return -1;
         if (!strcmp(a, "--venue")) { o->venue = atoi(v); o->venue_given = 1; }
         else if (!strcmp(a, "--car")) o->car = atoi(v);
@@ -438,6 +458,9 @@ static int parse(int argc, char **argv, Options *o)
         else if (!strcmp(a, "--minutes")) o->minutes = atoi(v);
         else if (!strcmp(a, "--mirror")) o->mirror = atoi(v);
         else if (!strcmp(a, "--backward")) o->backward = atoi(v);
+        else if (!strcmp(a, "--sound-rate")) o->sound_rate = atof(v);
+        else if (!strcmp(a, "--ref-sound-rate")) o->ref_sound_rate = atof(v);
+        else if (!strcmp(a, "--audio-out")) o->audio_out = v;
         else return -1;
         i++;
     }
@@ -609,8 +632,11 @@ int main(int argc, char **argv)
     }
     /* the reference: every input and event on time */
     T->ref_hash[0] = T->start_hash;
+    if (o->ref_sound_rate > 0) gcb_match_set_sound_rate(o->ref_sound_rate);
+    if (o->sfx_off) sfx_enable.enabled = 0;   /* a measurement of the music: no new sound effect, none changes (the sim hashes differ) */
     FILE *hout = o->hash_out ? fopen(o->hash_out, "w") : NULL;
     FILE *sout = o->state_out ? fopen(o->state_out, "w") : NULL;
+    FILE *aout = o->audio_out ? fopen(o->audio_out, "wb") : NULL;
     if (sout) race_state_write(sout, -1, 1);
     for (long i = 1; i <= o->fields; i++) {
         Pad pads[MAX_SEATS];
@@ -632,12 +658,17 @@ int main(int argc, char **argv)
             snprintf(path, sizeof path, "%s/%ld.bin", o->dump_dir, T->start + i);
             machine_sim_dump(path);
         }
-        if (o->view) gcb_audio_render(audio_sink, 800);   /* the speakers' pull, as the app's audio thread */
+        if (o->view && aout) {   /* --audio-out: everything the field made */
+            int n = gcb_audio_buffered();
+            n = gcb_audio_render(audio_sink, n < 4096 ? n : 4096);
+            fwrite(audio_sink, sizeof(float) * 2, (size_t)n, aout);
+        } else if (o->view) gcb_audio_render(audio_sink, 800);   /* the speakers' pull, as the app's audio thread */
         if (o->trace_seat >= 0 && i % 60 == 0) trace_seat(i);
         if (sout && i % 60 == 0) race_state_write(sout, i - 1, 0);
     }
     if (hout) fclose(hout);
     if (sout) fclose(sout);
+    if (aout) fclose(aout);
     GcbViewCounts vc;
     gcb_view_counts(&vc);
     int humans = 0, cars = gcb_num_cars();
@@ -666,6 +697,9 @@ int main(int argc, char **argv)
         long rollbacks, rolled, forced;
         GcbViewCounts before;
         gcb_view_counts(&before);
+        if (o->sound_rate > 0) gcb_match_set_sound_rate(o->sound_rate);
+        if (o->view) { float buf[2 * 4096]; while (gcb_audio_buffered() > 0) gcb_audio_render(buf, 4096); }
+        T->sound_frames = T->sound_fields = 0;
         int bad = peer_run(remote, &rollbacks, &rolled, &forced);
         GcbViewCounts after;
         gcb_view_counts(&after);
@@ -673,6 +707,10 @@ int main(int argc, char **argv)
                "audio_mixed=%ld audio_skipped=%ld | mismatches=%d %s\n", remote, o->delay, rollbacks, forced, rolled,
                after.frames_recorded - before.frames_recorded, after.frames_skipped - before.frames_skipped,
                after.audio_mixed - before.audio_mixed, after.audio_skipped - before.audio_skipped, bad, bad == 0 ? "ok" : "FAIL");
+        if (o->view)   /* at the full rate a field makes 800 frames at 48 kHz; at rate r the sound side runs ahead: 800 / r */
+            printf("SOUND remote_seats=%04x sound_rate=%.3f frames=%ld new_fields=%ld frames_per_field=%.2f\n", remote,
+                   o->sound_rate > 0 ? o->sound_rate : 1.0, T->sound_frames, T->sound_fields,
+                   T->sound_fields ? (double)T->sound_frames / (double)T->sound_fields : 0.0);
         if (bad != 0) failures++;
     }
     printf("COSTS snapshot_save_ms avg=%.3f max=%.3f restore_ms avg=%.3f max=%.3f sim_hash_ms avg=%.3f field_ms=%.3f resim_field_ms=%.3f "

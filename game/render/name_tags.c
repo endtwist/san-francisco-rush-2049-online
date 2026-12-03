@@ -34,7 +34,8 @@ s16 pp_text_line_height(void);
 #define NAME_TAG_LIFT 3.0f            /* the anchor above the car's root position, world units: a little above the roof */
 #define NAME_TAG_GAP_PX 2             /* screen pixels between the anchor and the text's bottom */
 #define NAME_TAG_FULL_DISTANCE 90.0f  /* fully opaque up to this distance from the camera, world units */
-#define NAME_TAG_GONE_DISTANCE 330.0f /* faded out from here on */
+#define NAME_TAG_GONE_DISTANCE 330.0f /* faded to NAME_TAG_FAR_ALPHA from here on */
+#define NAME_TAG_FAR_ALPHA 110        /* a far player's tag stays, faint: the online match has no player arrows (race/rf_quad.c) */
 #define NAME_TAG_DEPTH_TOWARD 10.0f   /* the depth compared is this much nearer the camera than the anchor: the car's own body never hides it */
 #define NAME_TAG_DEPTH_MAX 32767.0f   /* primitive depth: window depth (0 near .. 1 far) in 15 bits, as the renderers compare it */
 #define NAME_TAG_OUTLINE_ALPHA 0.75f  /* the outline's alpha relative to the text's */
@@ -101,7 +102,7 @@ static s32 view_project(s32 view, const f32 point[3], f32 clip[4])
     return clip[3] > cam->near * 16.0f;
 }
 
-/* the alpha of a tag at `distance` from the camera: 255 near, 0 from NAME_TAG_GONE_DISTANCE on */
+/* the alpha of a tag at `distance` from the camera: 255 near, NAME_TAG_FAR_ALPHA from NAME_TAG_GONE_DISTANCE on */
 static u8 distance_alpha(f32 distance)
 {
     f32 a;
@@ -109,16 +110,16 @@ static u8 distance_alpha(f32 distance)
     if (distance <= NAME_TAG_FULL_DISTANCE)
         return 255;
     if (distance >= NAME_TAG_GONE_DISTANCE)
-        return 0;
+        return NAME_TAG_FAR_ALPHA;
     a = 1.0f - (distance - NAME_TAG_FULL_DISTANCE) / (NAME_TAG_GONE_DISTANCE - NAME_TAG_FULL_DISTANCE);
-    return (u8)(a * a * 255.0f);   /* eased: it stays readable longer, then goes */
+    return (u8)(NAME_TAG_FAR_ALPHA + a * a * (255.0f - NAME_TAG_FAR_ALPHA));   /* eased: it stays readable longer, then settles */
 }
 
 void name_tags_view_collect(int view)
 {
     const ViewDesc *cam;
     const View *camera;
-    s32 viewer, car, cars;
+    s32 viewer, car, car_count;
 
     if (view < 0 || view >= NAME_TAG_VIEWS)
         return;
@@ -132,8 +133,8 @@ void name_tags_view_collect(int view)
     viewer = race_view_car(view);
     if (viewer >= 0 && viewer < RACE_SEATS && ARRAY_AT(finished, viewer).controller != 0)
         return;   /* the view's car finished: the finish camera circles it */
-    cars = race_car_slots();
-    for (car = 0; car < cars && car < RACE_SEATS; car++) {
+    car_count = race_car_slots();
+    for (car = 0; car < car_count && car < RACE_SEATS; car++) {
         s32 player = race_player_of_car(car);
         s32 root;
         const Xform *pose;
@@ -144,14 +145,19 @@ void name_tags_view_collect(int view)
         if (car == viewer || (player < 0 && !name_tags.every_car))
             continue;
         root = car_body_drawn_root(car, view);
-        if (root < 0)
+        pose = root >= 0 ? SCENE_NODE(root).obj : NULL;
+        if (pose != NULL) {
+            anchor[0] = pose->pos_x;
+            anchor[1] = pose->pos_y + NAME_TAG_LIFT;
+            anchor[2] = pose->pos_z;
+        } else if (player >= 0 && ARRAY_AT(game_car, car).clear == 0 && ARRAY_AT(cars, car).respawn < 0) {
+            /* a racing player's car this view does not draw (past the draw distance, a grace period's blink step): the tag stays where
+             * the car is, as the player arrow it replaces online did (race/rf_quad.c) */
+            anchor[0] = ARRAY_AT(game_car, car).pos[0];
+            anchor[1] = ARRAY_AT(game_car, car).pos[1] + NAME_TAG_LIFT;
+            anchor[2] = ARRAY_AT(game_car, car).pos[2];
+        } else
             continue;
-        pose = SCENE_NODE(root).obj;
-        if (pose == NULL)
-            continue;
-        anchor[0] = pose->pos_x;
-        anchor[1] = pose->pos_y + NAME_TAG_LIFT;
-        anchor[2] = pose->pos_z;
         dx = anchor[0] - camera->eye[0];
         dy = anchor[1] - camera->eye[1];
         dz = anchor[2] - camera->eye[2];
@@ -171,7 +177,9 @@ void name_tags_view_collect(int view)
         tag->alpha = alpha;
         tag->distance = distance;
         tag->depth = 0;
-        if (view_detail()->draw_distance_scale > 1.0f && distance > NAME_TAG_DEPTH_TOWARD) {   /* the high-quality view: depth tested */
+        /* the high-quality view: a near tag is depth tested; past NAME_TAG_FULL_DISTANCE it shows through the scenery, as the player arrow
+         * it replaces online did (race/rf_quad.c), so a player out of sight is still found */
+        if (view_detail()->draw_distance_scale > 1.0f && distance > NAME_TAG_DEPTH_TOWARD && distance <= NAME_TAG_FULL_DISTANCE) {
             f32 k = NAME_TAG_DEPTH_TOWARD / distance, z;
 
             toward[0] = anchor[0] - dx * k;

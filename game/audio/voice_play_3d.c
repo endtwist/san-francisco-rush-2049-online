@@ -17,6 +17,7 @@
 #include "native/host.h"
 #include "native/array_bounds.h"
 #include "native/sndnode.h"
+#include "native/snd.h"
 #include <string.h>
 
 VoiceEntity *voice_entity_alloc(void);   /* audio/voice_entity_alloc.c */
@@ -31,6 +32,8 @@ s32 voice_play_3d(const f32 *pos, u32 a1, f32 volume, f32 a3, f32 x, f32 y, u32 
 
     (void)a1;
     (void)a3;
+    if (snd_start_trace != NULL)
+        snd_start_trace(index, other, SND_TRACE_VOICE);
     if (snd_buffers.voice_manager == 0)
         return -1;
     snd_mutex_take();

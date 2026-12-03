@@ -17,7 +17,9 @@
  *
  * NEW (the online version): whether the extra voice still plays is the sound side's (it follows the listener), which the simulation must not
  * read. In an online match (view_pass_isolation) the draws are made every countdown frame whatever the voice does, and a voice that still
- * plays is left alone; every local game keeps the original's condition.
+ * plays is left alone; every local game keeps the original's condition. Only the car this machine watches has a human's two-dimensional
+ * layers (race_seats.h race_car_sounds_own); another player's car updates its positioned voices as a drone's, without the countdown's revs
+ * (their draws stay the drones' own), and the pitch of the watched car counts this machine's views, not every human of the match.
  */
 #include "pp_rt.h"
 #include "native/types.h"
@@ -27,6 +29,7 @@
 #include "audio/snd_layer.h"
 #include <string.h>
 #include "native/view_pass.h"
+#include "race/race_seats.h"
 void snd_params_set(s32 h, f32 x, f32 y, f32 z, f32 w);
 void snd_volume_set(s32 h, f32 opacity);
 void pp_player_conditional_check(SndLayerRef layer, s32 arg1);
@@ -42,6 +45,13 @@ static s32 extra_voice_free(const CarSoundSet *set)
 }
 
 #define GSTATE_RACE_RUNNING 0x400000u
+
+/* the human players whose engines share this machine's speakers: the humans of the race (the original's split screen), or online the views
+ * of this machine (NEW: every peer simulates every human, and the pitch would fall with each one; race_seats.h) */
+static s32 engine_pitch_humans(void)
+{
+    return race_view_is_set() ? race_local_views(num_humans) : num_humans;
+}
 
 /* Sets the volume of a sound handle under the sound command lock. */
 static void eng_volume(s32 handle, f32 value)
@@ -91,8 +101,8 @@ void car_engine_sound_update(Car *vehicle)
             pitch = def->pitch2[i];
         }
         pitch = pitch * (0.85f + ((load + 2.0e2f) / 9.0e2f) * 0.15f);
-        if (vehicle->kind == 2) {
-            pitch = pitch * (0.8f - 0.05f * (f32)(game_mode == 2 ? 1 : (s32)num_humans));
+        if (vehicle->kind == 2 && race_car_sounds_own(player)) {
+            pitch = pitch * (0.8f - 0.05f * (f32)(game_mode == 2 ? 1 : (s32)engine_pitch_humans()));
             if (vol != set->style[i]) {
                 set->style[i] = vol;
                 eng_volume(set->handle[i], vol);
@@ -101,6 +111,15 @@ void car_engine_sound_update(Car *vehicle)
                 set->level[i] = pitch;
                 snd_volume_set(set->handle[i], pitch);
             }
+        } else if (vehicle->kind == 2) {
+            /* NEW (online): another player's car sounds as a drone's, from its positioned voices (car_sounds_start); the drone's revs at the
+             * countdown are left out: their draws are the game's random numbers, which the simulation must make the same on every peer */
+            pitch = pitch * 0.75f;
+            if (vol != set->style[i])
+                set->style[i] = vol;
+            else
+                vol = -2.0f;
+            voice_position_set(set->handle[i], vehicle->RWR, 0, pitch, vol);
         } else {
             pitch = pitch * 0.75f;
             if (gstate & GSTATE_RACE_RUNNING) {

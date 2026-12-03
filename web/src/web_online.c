@@ -46,6 +46,14 @@ EMSCRIPTEN_KEEPALIVE int web_online_create_laps(void)
     return settings.laps;
 }
 
+/* the MAX PLAYERS the CREATE ROOM screen shows now (OnlineSettings.max_seats, 2-16) */
+EMSCRIPTEN_KEEPALIVE int web_online_create_max(void)
+{
+    OnlineSettings settings;
+    online_screens_create_settings(&settings);
+    return settings.max_seats;
+}
+
 /* the track the CREATE ROOM screen shows now (OnlineSettings.track: race 0-5, circuit 0-3, battle 0-7, stunt 0-3) */
 EMSCRIPTEN_KEEPALIVE int web_online_create_track(void)
 {

@@ -229,7 +229,10 @@ export class WorkerMatch {
     const seat = this.log.seat;
     console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat} (simulated in a worker)`);
     this.log.cpuBenchMs = await deviceBench(app, this.ctx.slowDeviceBenchMs);
-    const ghosting: Record<string, string> = settings.RUSH_GHOSTING ? { RUSH_GHOSTING: settings.RUSH_GHOSTING } : {};
+    // the page's settings the instances take: RUSH_GHOSTING, and RUSH_SOUND_TRACE=1 (development: the worker's game logs every sound it
+    // starts, gcb_match.c sound_trace)
+    const passed: Record<string, string> = {};
+    for (const key of ['RUSH_GHOSTING', 'RUSH_SOUND_TRACE']) if (settings[key]) passed[key] = settings[key];
     // the worker's instance and the drawing instance load side by side
     this.worker = new Worker('sim-worker.js');
     this.worker.onmessage = (e: MessageEvent<FromSim>) => this.onMessage(e.data);
@@ -238,12 +241,12 @@ export class WorkerMatch {
     const ready = this.next('ready');
     this.post({
       type: 'init', wasm, base: new URL('.', document.baseURI).href,
-      env: { RUSH_MATCH_INSTANCE: 'sim', ...ghosting },
+      env: { RUSH_MATCH_INSTANCE: 'sim', ...passed },
       hostStatics: this.ctx.hostStatics, onlineMatch: this.onlineMatch, request, seat, serverOffsetMs: host.localMinusServerMs,
       settings: this.runSettings(),
     });
     const m = (await app.createInstance({
-      canvas: this.canvas, env: { RUSH_MATCH_INSTANCE: 'view', ...ghosting }, label: 'match', pak: false, inheritSettings: false,
+      canvas: this.canvas, env: { RUSH_MATCH_INSTANCE: 'view', ...passed }, label: 'match', pak: false, inheritSettings: false,
     })) as ViewModule;
     this.module = m;
     await ready;
@@ -540,6 +543,9 @@ export class WorkerMatch {
         break;
       case 'venue':
         this.setVenue(msg.tables);
+        break;
+      case 'print':
+        console.log(msg.text);
         break;
       case 'log': {
         const page = new Set(['notices', 'linkStates', 'frames', 'pixelHashes', 'hostChanges', 'connectionLost', 'netStats', 'lateMs',

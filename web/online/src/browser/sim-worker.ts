@@ -55,6 +55,7 @@ interface SimModule extends OnlineMatchModule, SpectatorModule {
   _web_audio_buffered(): number;
   _web_audio_pull(frames: number): number;
   _web_set_audio_interp(sinc: number): void;
+  _web_match_set_sound_rate(millionths: number): void;
 }
 
 const post = (m: FromSim, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
@@ -86,7 +87,10 @@ class WorkerInstance {
   protected venue = -1;
   protected audioPort: MessagePort | null = null;
   protected readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0, slowdownMs: 0,
-                                framesPosted: 0, frameBytesPosted: 0, frameMsPosted: 0 };
+                                framesPosted: 0, frameBytesPosted: 0, frameMsPosted: 0,
+                                // while the match clock ran slower than real time: the wall time, the new ticks and the sound frames posted
+                                // (the sound keeps real time: about the AudioContext's rate a second; the ticks 60 x the rate)
+                                slowClockMs: 0, slowClockTicks: 0, slowClockSoundFrames: 0 };
 
   /** The app's instance of this worker (RUSH_MATCH_INSTANCE=sim: no window, no renderer), with the host statics left out of snapshots. */
   protected async loadInstance(msg: Extract<ToSim, { type: 'init' }>) {
@@ -110,7 +114,8 @@ class WorkerInstance {
         },
       ],
       print: (text: string) => console.log(text),
-      printErr: (text: string) => console.log('[sim] ' + text),
+      // the development sound trace (RUSH_SOUND_TRACE, gcb_match.c) goes to the page's console, where the tests read a page's lines
+      printErr: (text: string) => (text.startsWith('[sound]') ? post({ type: 'print', text }) : console.log('[sim] ' + text)),
       onAbort: (what: unknown) => post({ type: 'error', message: `abort: ${what instanceof Error ? what.stack : String(what)}` }),
       webRumble: (on: number) => post({ type: 'rumble', on }),
       webReady: () => ready(),
@@ -209,16 +214,18 @@ class WorkerInstance {
     if (this.audioPort) this.m._web_set_audio_interp(sinc ? 1 : 0);
   }
 
-  /** The match clock's rate the sound plays at: the worklet plays the mixer's samples this much slower (the game makes that many fewer
-   *  a second), so its queue neither runs dry nor grows. */
+  /** The match clock's rate, for the sound: while the clock runs slower the game's sound side runs ahead of its fields by the time left out
+   *  (gcb_match.c "the sound at real time"), so the mixer makes the samples of real time and the worklet plays them at their own pitch and
+   *  tempo. */
   protected soundRate = 1;
   protected followRate(rate: number) {
-    if (rate === this.soundRate || !this.audioPort) return;
+    if (rate === this.soundRate) return;
     this.soundRate = rate;
-    this.audioPort.postMessage({ speed: rate });
+    this.m._web_match_set_sound_rate(Math.round(rate * 1e6));
   }
 
   /** The mixer's ring to the page's AudioWorklet (shell.js audioPump, from here). */
+  protected soundFramesPosted = 0;
   protected pumpAudio() {
     const port = this.audioPort;
     if (!port) return;
@@ -231,7 +238,25 @@ class WorkerInstance {
       avail -= n;
       const samples = new Float32Array(m.HEAPU8.buffer, base * 4, 2 * n).slice();
       port.postMessage(samples, [samples.buffer]);
+      this.soundFramesPosted += n;
     }
+  }
+
+  /** The slow clock's share of the timing (slowClock*): from the previous step to this one, when the clock ran slower than real time. */
+  private slowClockAt = -1;
+  private slowClockTick = -1;
+  private slowClockSoundMark = 0;
+  protected trackSlowClock(rate: number, tick: number) {
+    const t = performance.now();
+    const soundFrames = this.soundFramesPosted - this.slowClockSoundMark;
+    this.slowClockSoundMark = this.soundFramesPosted;
+    if (rate < 1 && this.slowClockAt >= 0 && tick >= this.slowClockTick) {
+      this.timing.slowClockMs += t - this.slowClockAt;
+      this.timing.slowClockTicks += tick - this.slowClockTick;
+      this.timing.slowClockSoundFrames += soundFrames;
+    }
+    this.slowClockAt = t;
+    this.slowClockTick = Math.max(this.slowClockTick, tick);
   }
 
   setBuildSettings(words: Uint32Array) {
@@ -435,6 +460,7 @@ class SimCore extends WorkerInstance {
     if (!this.networkCut) this.spectators.serve(this.run, (to, bytes) => this.sendRaw(to, bytes));
     this.followRate(session.timeline.rate);
     this.pumpAudio();
+    this.trackSlowClock(session.timeline.rate, run.timeline.simulatedTick);
     this.benchBuild();
     const depth = r.rollback !== null && run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : null;
     const cost = run.stepCost;

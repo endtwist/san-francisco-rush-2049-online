@@ -17,6 +17,12 @@
  * the critical section.
  *
  * ROM: 0x80013DEC (780 bytes)
+ *
+ * NEW (the online version): the frame builds up to snd_frame_lead AI buffers past the play position (the lead counts buffers since the match
+ * began, so only its residue in the ring matters). The sequencer, the synth and the voices step per subframe built, so a frame that builds more
+ * subframes makes more sound at the same pitch and tempo: the host raises the lead while an online match's clock runs slower than the wall
+ * clock (web/online: the host slows it for a lagging peer), and the music and every voice stay at real time. The lead is the machine's
+ * own (a view region, race/view_state.c; the sound driver's state is the view's); 0 in every local game, the original's frame.
  */
 #include "native/types.h"
 #include "musyx_native.h"
@@ -26,6 +32,14 @@
 /* snd_audio_frame. The two optional hooks of the hw block (hw.pre_frame_hook, hw.frame_hook) are written only with 0, so
  * their calls are gone; hw.last_built_index is the ring index built up to, hw.ai_playing_index / hw.ai_ring_24 the AI position, hw.ai_buffer_count the ring
  * size, hw.sfd_block_count the subframes one frame holds, hw.frame_callback_drain the buffers still to play. */
+u32 snd_frame_lead;
+
+void snd_frame_lead_region(const void **p, size_t *n)
+{
+    *p = &snd_frame_lead;
+    *n = sizeof snd_frame_lead;
+}
+
 void snd_audio_frame(void)
 {
     u16 index;
@@ -37,6 +51,8 @@ void snd_audio_frame(void)
         target = (u16)(hw.ai_buffer_count - 1);
     else
         target = (u16)(hw.ai_playing_index - 1);
+    if (snd_frame_lead != 0 && hw.ai_buffer_count != 0)   /* NEW (online): ahead of the play position by the lead */
+        target = (u16)((target + snd_frame_lead % hw.ai_buffer_count) % hw.ai_buffer_count);
     if (snd_engine.initialized != 0)
         s3dHandle();
     if (hw.last_built_index != 0xFFFF) {

@@ -4,7 +4,7 @@
  * rf_car_quad draws one car's ground quad. The physics object list calls it once
  * per view. It is hidden unless the player-arrows flag is set and bit 22 of the
  * game state is set, and in battle mode only under the car's record
- * test. The colour comes from the car kind and the player colour table. In battle
+ * test. NEW (online): a human player's car has none (its name tag marks it). The colour comes from the car kind and the player colour table. In battle
  * the corners come from the view's band table; otherwise they scale with the
  * distance to the car.
  *
@@ -66,6 +66,8 @@ static void car_quad(const CarSlot *task)
         hide = 1;
     else if (race_view_seat() >= 0 && index == race_view_car(view_index))
         hide = 1;   /* NEW (online): the car the view watches carries no marker (car_models_quads_create gives it one per view) */
+    else if (race_view_is_set() && car->kind == PLAYER_KIND)
+        hide = 1;   /* NEW (online): another player's car shows its name tag (render/name_tags.h) instead of the player arrow */
     else if (rec->clear == 0 && car->respawn < 0)
         hide = 0;
     else

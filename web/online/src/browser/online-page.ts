@@ -70,6 +70,7 @@ export type AppModule = ScreensModuleExports &
     _web_online_your_place(): number;
     _web_online_create_laps(): number;
     _web_online_create_track(): number;
+    _web_online_create_max(): number;
     _web_snapshot_exclude(pairsPtr: number, count: number): number;
     _web_heap_zone(zone: number, outPtr: number): void;
     _web_view_counts(outPtr: number): void;
@@ -141,6 +142,8 @@ export interface PageState {
   createLaps: number;
   /** The track the CREATE ROOM screen shows (race 0-5, circuit 0-3, battle 0-7, stunt 0-3). */
   createTrack: number;
+  /** The MAX PLAYERS the CREATE ROOM screen shows (2-16). */
+  createMax: number;
   /** The game's state word (0x10: the MAIN MENU). */
   gameState: number;
   /** The screens' instance's field counter (a test holds a key until the game has run fields with it down, and up). */
@@ -292,6 +295,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     yourPlace: -1,
     createLaps: 0,
     createTrack: 0,
+    createMax: 0,
     matches: [],
     captureNext: (name) => pendingCaptures.push(name),
     shotCar: (name) => shotCars[name] ?? null,
@@ -446,6 +450,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       page.yourPlace = screens._web_online_your_place();
       page.createLaps = screens._web_online_create_laps();
       page.createTrack = screens._web_online_create_track();
+      page.createMax = screens._web_online_create_max();
       page.name = host.state.player_name;
       records.pump();
       page.recordsWhere = recordsPort.where();
@@ -647,9 +652,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.cpuBenchMs = await deviceBench(app, Number(settings.RUSH_SLOW_DEVICE_BENCH_MS || SLOW_DEVICE_BENCH_MS));
       const m = await app.createInstance({
         canvas: this.canvas,
-        // RUSH_GHOSTING (view only: how a car in its grace period after a re-placement is drawn, render/ghost_car.h) is the one page
-        // setting it takes
-        env: { RUSH_MATCH_INSTANCE: '1', ...(settings.RUSH_GHOSTING ? { RUSH_GHOSTING: settings.RUSH_GHOSTING } : {}) },
+        // the page settings it takes: RUSH_GHOSTING (view only: how a car in its grace period after a re-placement is drawn,
+        // render/ghost_car.h) and RUSH_SOUND_TRACE=1 (development: every sound the game starts on the console, gcb_match.c sound_trace)
+        env: { RUSH_MATCH_INSTANCE: '1',
+               ...Object.fromEntries(['RUSH_GHOSTING', 'RUSH_SOUND_TRACE'].filter((k) => settings[k]).map((k) => [k, settings[k]])) },
         label: 'match',
         pak: false,
         inheritSettings: false,

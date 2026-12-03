@@ -146,6 +146,8 @@ export type FromSim =
     }
   /** The race's log fields the worker keeps (MatchLog's: hashes, rollbacks, ticks, stats, costs, desyncs...), every so often. */
   | { type: 'log'; log: Record<string, unknown> }
+  /** A line of the game's for the page's console (the development sound trace: a worker's own console is not the page's). */
+  | { type: 'print'; text: string }
   | { type: 'desync'; record: DesyncRecord; phase: 'found' | 'recovered' }
   /** A transferred channel's state (StarTransport.channelState). */
   | { type: 'link'; seat: number; linkId: number; state: 'open' | 'closed' }
