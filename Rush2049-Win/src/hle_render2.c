@@ -323,7 +323,12 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
 {
 #ifdef __EMSCRIPTEN__
     float origin[3];
+    /* RUSH_RENDER2_TRACK=1: render2 draws the whole track (the game's own track through it, send_track); otherwise only inside the
+     * rebuilt corridor, the game's look everywhere else (the default until render2's track matches the look) */
+    static int wholeTrack = -1;
+    if (wholeTrack < 0) { const char *e = getenv("RUSH_RENDER2_TRACK"); wholeTrack = e && *e == '1'; }
     if (!rebuild || !space || !hle_rebuild_origin(rebuild, origin) || !scene || !hidden) return 0;
+    if (!wholeTrack && !hle_rebuild_in_corridor(rebuild, space->eye[0], space->eye[2])) return 0;
     /* frame space (16 units a foot, x by xSign) -> glTF metres: a scale per axis and the eye's place */
     const float sx = -space->xSign * FT / HLE_FRAME_SPACE_SCALE, s = FT / HLE_FRAME_SPACE_SCALE;
     const float eye[3] = { -(space->eye[0] - origin[0]) * FT, (space->eye[1] - origin[1]) * FT, (space->eye[2] - origin[2]) * FT };
@@ -355,7 +360,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
                 fovY * 57.29578f, aspect, offX, offY, eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2]);
         logged = 1;
     }
-    send_track(r, f, sceneVerts ? sceneVerts : (cur ? cur : f->verts), scene, hidden, carCall, sx, s, eye);
+    if (wholeTrack) send_track(r, f, sceneVerts ? sceneVerts : (cur ? cur : f->verts), scene, hidden, carCall, sx, s, eye);
     /* the cars: model -> frame = inverse(vp) * proj * mv; frame -> glTF = scale and the eye */
     float ivp[16];
     float carPos[16][3];
