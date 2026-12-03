@@ -5,8 +5,21 @@
  *  - each side: the picture's edge band stretched across it, blurred (a coarse mip level, a 9 x 9 Gaussian of taps over it) and
  *    darkened toward the target's edge (the title and the menus alike).
  * Drawn before the frame's draws, which cover the 4:3 picture as before. Off (config.backdrop 0, high quality off, a 4:3 target,
- * the race layout, no full-screen background): nothing is drawn. */
+ * the race layout, no full-screen background): nothing is drawn.
+ * NEW: when the pack's local/ folder has a wide picture of the background, <pack>/local/wide/<KEY>.png (KEY: the texture key of one
+ * of the background's own textures, the first that has one; tools/remaster/ui_blender/ui_bg.py), the sides show that picture
+ * instead, sharp and whole: its height the target's, its middle on the 4:3 picture's middle (its centre 4:3 is the art the
+ * background's own textures carry, so the two meet without a seam); the 4:3 picture is then not encoded.
+ * NEW: with a <KEY>.cover file beside it ("picture X Y W H rows R": the game's picture's rectangle in the wide picture, in its pixels,
+ * and the share of that picture's height kept on the target, from its top; tools/remaster/title_hd.py --wide, the title screen), the
+ * wide picture covers the whole target instead, at its own aspect (the page's loading screen: web/shell/site.css .loader-art; with "look 1" its vignette, bottom fade,
+ * brightness and saturation too, in the target's terms, so the page's screen and the game's meet without a jump): the
+ * picture as wide as the target unless that would show less than R of its height, then as high as R of it; never less than the
+ * target's height; its top on the target's top, its middle on the target's middle (the wide picture's sides past the picture fill a
+ * wider target). The background's own draws are not drawn (hle_renderer_encode), the rest of the frame is, as before. A 4:3 target
+ * too. */
 #include "hle_internal.h"
+#include "util.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,8 +41,33 @@ static const char *backdrop_fs =
 "uniform vec4 u_picture;   // the picture's left edge and width on the target, the target's height and width (px)\n"
 "uniform vec4 u_blur;      // the blur's mip level, the edge band stretched across a side (picture widths)\n"
 "uniform vec4 u_shade;     // the sides' brightness at the picture's edge, at the target's edge\n"
+"uniform vec4 u_wide;      // a wide picture: x its width / height, y 1 when it is drawn\n"
+"uniform sampler2D u_wideArt;\n"
+"uniform vec4 u_cover;     // the cover: the picture's left edge on the target (px), its scale, the wide picture's width and height\n"
+"uniform vec4 u_coverPic;  // the picture's rectangle in the wide picture (x, y, width, height; its pixels)\n"
 "layout(location = 0) out vec4 o_color;\n"
 "void main() {\n"
+"    if (u_wide.y > 1.5) {   // the cover: the wide picture over the whole target (its rows top down)\n"
+"        vec2 q = vec2(u_coverPic.x + (gl_FragCoord.x - u_cover.x) / u_cover.y, u_coverPic.y + (u_picture.z - gl_FragCoord.y) / u_cover.y);\n"
+"        vec3 c = texture(u_wideArt, q / u_cover.zw).rgb;\n"
+"        if (u_wide.z > 0.5) {   // the page's look (site.css .loader-art), in the target's terms\n"
+"            float ty = (u_picture.z - gl_FragCoord.y) / u_picture.z;\n"
+"            vec2 e = vec2((gl_FragCoord.x - 0.5 * u_picture.w) / (0.70711 * u_picture.w), (ty - 0.35) / (0.91924));\n"
+"            c *= 1.0 - 0.55 * clamp((length(e) - 0.55) / 0.45, 0.0, 1.0);\n"
+"            float a = ty < 0.72 ? 0.78 * clamp((ty - 0.45) / 0.27, 0.0, 1.0) : mix(0.78, 1.0, clamp((ty - 0.72) / 0.20, 0.0, 1.0));\n"
+"            c = mix(c, vec3(5.0, 7.0, 12.0) / 255.0, a) * 0.94;\n"
+"            c = clamp(mat3(0.213 + 0.787 * 1.05, 0.213 - 0.213 * 1.05, 0.213 - 0.213 * 1.05,\n"
+"                           0.715 - 0.715 * 1.05, 0.715 + 0.285 * 1.05, 0.715 - 0.715 * 1.05,\n"
+"                           0.072 - 0.072 * 1.05, 0.072 - 0.072 * 1.05, 0.072 + 0.928 * 1.05) * c, 0.0, 1.0);\n"
+"        }\n"
+"        o_color = vec4(c, 1.0);\n"
+"        return;\n"
+"    }\n"
+"    if (u_wide.y > 0.5) {   // the wide picture: the target's height, centred on the target (its rows top down)\n"
+"        float wu = 0.5 + (gl_FragCoord.x - u_picture.w * 0.5) / (u_picture.z * u_wide.x);\n"
+"        o_color = vec4(texture(u_wideArt, vec2(wu, 1.0 - gl_FragCoord.y / u_picture.z)).rgb, 1.0);\n"
+"        return;\n"
+"    }\n"
 "    float p = (gl_FragCoord.x - u_picture.x) / u_picture.y;\n"
 "    float v = gl_FragCoord.y / u_picture.z;\n"
 "    bool left = p < 0.0;\n"
@@ -108,11 +146,66 @@ static int program_ready(HleBackdrop *b)
     b->locPicture = glGetUniformLocation(b->prog, "u_picture");
     b->locBlur = glGetUniformLocation(b->prog, "u_blur");
     b->locShade = glGetUniformLocation(b->prog, "u_shade");
+    b->locWide = glGetUniformLocation(b->prog, "u_wide");
+    b->locCover = glGetUniformLocation(b->prog, "u_cover");
+    b->locCoverPic = glGetUniformLocation(b->prog, "u_coverPic");
     glUseProgram(b->prog);
     glUniform1i(glGetUniformLocation(b->prog, "u_art"), 0);
+    glUniform1i(glGetUniformLocation(b->prog, "u_wideArt"), 1);
     glUseProgram(0);
     glGenVertexArrays(1, &b->vao);
     return 1;
+}
+
+/* the wide picture of the background whose draws are b->keep: <pack>/local/wide/<KEY>.png for the first of their textures' keys
+ * that has one, loaded once per key (0: none) */
+static void wide_lookup(HleRenderer *r, const HleFrame *f, HleBackdrop *b)
+{
+    const char *root = r->textures.local.root;
+    uint64_t first = 0;
+    for (int i = 0; i < f->ndraws && !first; i++)
+        if (b->keep[i] && f->draws[i].tex[0] >= 0 && f->draws[i].tex[0] < f->ntex) first = f->tex[f->draws[i].tex[0]].key;
+    if (b->wideLooked && b->wideKey == first) return;
+    if (b->wide) { glDeleteTextures(1, &b->wide); b->wide = 0; }
+    b->cover = 0;
+    b->wideLooked = 1; b->wideKey = first;
+    if (!root || !first) return;
+    for (int i = 0; i < f->ndraws; i++) {
+        if (!b->keep[i] || f->draws[i].tex[0] < 0 || f->draws[i].tex[0] >= f->ntex) continue;
+        char path[1200];
+        snprintf(path, sizeof path, "%s/wide/%016llX.png", root, (unsigned long long)f->tex[f->draws[i].tex[0]].key);
+        int w = 0, h = 0;
+        unsigned char *px = png_load(path, &w, &h);
+        if (!px) continue;
+        glGenTextures(1, &b->wide);
+        glBindTexture(GL_TEXTURE_2D, b->wide);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        free(px);
+        b->wideAspect = (float)w / (float)h;
+        b->wideW = w; b->wideH = h;
+        b->cover = 0;
+        snprintf(path, sizeof path, "%s/wide/%016llX.cover", root, (unsigned long long)f->tex[f->draws[i].tex[0]].key);
+        FILE *cf = fopen(path, "r");
+        if (cf) {
+            float x, y, pw, ph, rows;
+            int look = 0;
+            if (fscanf(cf, " picture %f %f %f %f rows %f look %d", &x, &y, &pw, &ph, &rows, &look) >= 5 && pw > 0 && ph > 0 && rows > 0) {
+                b->cover = 1;
+                b->coverLook = look;
+                b->coverPic[0] = x; b->coverPic[1] = y; b->coverPic[2] = pw; b->coverPic[3] = ph; b->coverRows = rows;
+            }
+            fclose(cf);
+        }
+        fprintf(stderr, "[hle] front-end backdrop: wide picture %s (%dx%d)%s\n", path, w, h, b->cover ? ", covering" : "");
+        return;
+    }
 }
 
 void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts)
@@ -120,7 +213,8 @@ void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, co
     HleBackdrop *b = &r->backdrop;
     b->ready = 0;
     if (b->encoding || !r->config.highQuality || !r->config.backdrop || r->config.raceLayout ||
-        r->pass.pass != HLE_PASS_NORMAL || (float)width <= (float)height * 4.0f / 3.0f + 1) return;
+        r->pass.pass != HLE_PASS_NORMAL) return;
+    int wider = (float)width > (float)height * 4.0f / 3.0f + 1;
     if (b->keepFrame != f->serial || !b->keepValid) {   /* the frame's background draws, once per frame */
         if (b->keepCap < f->ndraws) {
             unsigned char *k = realloc(b->keep, (size_t)f->ndraws);
@@ -131,6 +225,14 @@ void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, co
         b->keepFrame = f->serial; b->keepValid = 1;
     }
     if (!b->keepFound || !program_ready(b)) return;
+    wide_lookup(r, f, b);
+    b->useWide = b->wide != 0;
+    if (!wider && !(b->useWide && b->cover)) return;   /* a 4:3 target: only a covering picture */
+    if (b->useWide) {   /* the wide picture covers the sides: no 4:3 picture to encode */
+        b->ready = 1;
+        b->readyFrame = f->serial; b->readyW = width; b->readyH = height;
+        return;
+    }
     float x0, pwf;
     picture_span(width, height, &x0, &pwf);
     int pw = (int)lroundf(pwf);
@@ -174,6 +276,26 @@ void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, co
     b->readyFrame = f->serial; b->readyW = width; b->readyH = height;
 }
 
+/* the covering picture's place on a width x height target: the game's picture's left edge (px) and its scale (target px per wide
+ * picture px); its top is the target's top */
+void hle_backdrop_cover_place(const HleBackdrop *b, int width, int height, float *x0, float *scale)
+{
+    float pw = b->coverPic[2], ph = b->coverPic[3];
+    float s = (float)width / pw, byRows = (float)height / (b->coverRows * ph), byHeight = (float)height / ph;
+    if (s > byRows) s = byRows;
+    if (s < byHeight) s = byHeight;
+    *scale = s;
+    *x0 = ((float)width - s * pw) / 2;
+}
+
+/* this frame's background is covered by the wide picture: its own draws are not drawn (hle_renderer_encode) */
+int hle_backdrop_covers(const HleRenderer *r, const HleFrame *f, int width, int height)
+{
+    const HleBackdrop *b = &r->backdrop;
+    return !b->encoding && b->ready && b->readyFrame == f->serial && b->readyW == width && b->readyH == height && b->useWide &&
+           b->cover && r->config.backdrop;
+}
+
 void hle_backdrop_draw_sides(HleRenderer *r, const HleFrame *f, int width, int height)
 {
     HleBackdrop *b = &r->backdrop;
@@ -188,6 +310,17 @@ void hle_backdrop_draw_sides(HleRenderer *r, const HleFrame *f, int width, int h
     glUniform4f(b->locPicture, x0, pw, (float)height, (float)width);
     glUniform4f(b->locBlur, lv, BLUR_BAND, 0, 0);
     glUniform4f(b->locShade, SHADE_NEAR, SHADE_FAR, 0, 0);
+    int cover = b->useWide && b->cover;
+    glUniform4f(b->locWide, b->wideAspect, cover ? 2.0f : b->useWide ? 1.0f : 0.0f, cover && b->coverLook ? 1.0f : 0.0f, 0);
+    if (cover) {
+        float cx, cs;
+        hle_backdrop_cover_place(b, width, height, &cx, &cs);
+        glUniform4f(b->locCover, cx, cs, (float)b->wideW, (float)b->wideH);
+        glUniform4f(b->locCoverPic, b->coverPic[0], b->coverPic[1], b->coverPic[2], b->coverPic[3]);
+    }
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, b->useWide ? b->wide : 0);
+    glBindSampler(1, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, b->art);
     glBindSampler(0, 0);
@@ -196,11 +329,17 @@ void hle_backdrop_draw_sides(HleRenderer *r, const HleFrame *f, int width, int h
     glDisable(GL_BLEND);
     glEnable(GL_SCISSOR_TEST);
     int left = (int)ceilf(x0), right = (int)floorf(x0 + pw);
-    if (left > 0) { glScissor(0, 0, left, height); glDrawArrays(GL_TRIANGLES, 0, 3); }
-    if (right < width) { glScissor(right, 0, width - right, height); glDrawArrays(GL_TRIANGLES, 0, 3); }
+    if (cover) { glScissor(0, 0, width, height); glDrawArrays(GL_TRIANGLES, 0, 3); }   /* the whole target */
+    else {
+        if (left > 0) { glScissor(0, 0, left, height); glDrawArrays(GL_TRIANGLES, 0, 3); }
+        if (right < width) { glScissor(right, 0, width - right, height); glDrawArrays(GL_TRIANGLES, 0, 3); }
+    }
     glDisable(GL_SCISSOR_TEST);
     glBindVertexArray(0);
     glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
     glUseProgram(0);
 }
 
@@ -210,6 +349,7 @@ void hle_backdrop_free(HleRenderer *r)
     targets_free(b);
     if (b->prog) glDeleteProgram(b->prog);
     if (b->vao) glDeleteVertexArrays(1, &b->vao);
+    if (b->wide) glDeleteTextures(1, &b->wide);
     free(b->keep);
     memset(b, 0, sizeof *b);
 }

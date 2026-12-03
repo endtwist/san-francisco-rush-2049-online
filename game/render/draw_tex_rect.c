@@ -7,6 +7,9 @@
  * horizontally, bit 8 vertically, bit 0x8000 doubles the height and halves the vertical step. When `ui` is nonzero the rectangle is drawn one pixel
  * larger on the right and bottom with the step in 1024ths or 512ths (copy mode). Used for HUD, menu and font rectangles.
  *
+ * NEW (the remastered menus): draw_rect_y_quarters (0 in the game) moves the rectangle down by that many quarter pixels (text_draw.c: a
+ * label on its pill's face to the quarter pixel; the texture rectangle's coordinates are 10.2 fixed point).
+ *
  * ROM: 0x80087110 (1780 bytes)
  */
 #include "native/types.h"
@@ -16,13 +19,15 @@
 #define DRAW_FLIP_T 8u          /* mirror vertically */
 #define DRAW_DOUBLE_HEIGHT 0x8000u
 
+s32 draw_rect_y_quarters;
+
 /* texture rectangle (0xE4) with its two follow-up words (0xE1: s, t as 10.5 fixed point, 0xF1: the s and t steps) */
 static void tex_rect_emit(s32 x, s32 y, s32 right, s32 bottom, s32 s, s32 t_fixed, s32 dsdx, s32 dtdy)
 {
     if (!gfx2d_room(3))   /* the three words go in together or not at all (gfx2d.h) */
         return;
-    gfx2d_emit(0xE4000000u | (((u32)(right << 2) & 0xFFFu) << 12) | (((u32)(bottom << 2) & 0xFFFu) << 0),
-               (((u32)(x << 2) & 0xFFFu) << 12) | (((u32)(y << 2) & 0xFFFu) << 0));
+    gfx2d_emit(0xE4000000u | (((u32)(right << 2) & 0xFFFu) << 12) | (((u32)((bottom << 2) + draw_rect_y_quarters) & 0xFFFu) << 0),
+               (((u32)(x << 2) & 0xFFFu) << 12) | (((u32)((y << 2) + draw_rect_y_quarters) & 0xFFFu) << 0));
     gfx2d_emit(0xE1000000u, (((u32)(s << 5) & 0xFFFFu) << 16) | ((u32)t_fixed & 0xFFFFu));
     gfx2d_emit(0xF1000000u, (((u32)dsdx & 0xFFFFu) << 16) | ((u32)dtdy & 0xFFFFu));
 }

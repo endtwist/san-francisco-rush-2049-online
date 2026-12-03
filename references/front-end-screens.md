@@ -404,6 +404,54 @@ pills), shown and hidden with `scene_node_show` / `scene_node_hide`.
 `options_defaults_init` (0x800DE45C) resets the four player records (port 5, inactive), the control
 mapping and the 41 option bytes, and switches the cheats off.
 
+### The UI models (resource 54) and the remaster pack
+
+Resource 54 (`fe_menu_art`) holds 16 models, one level each, all unlit (vertex colours white; combiner TEXEL0 x SHADE): AB_BUTTONG1
+(the A / B ball: a dome 218 units in radius and 45 high, 15 sides, 75 triangles), ARROW_FGG1 / ARROW_BGG1 (flat quads),
+BUTTONG1 and BUTTON_S0G1..S8G1 (the pills, half widths 1279..3839: a stadium plate, rim of radius 272 at y -80..50 standing
+above an inner face of radius 210 at y -64..35 on both sides, ends of 8 straight sides from 0 to 81 degrees, 156 triangles),
+CURSORG1 (the coin: faces at y 87 / -35 out to radius 243, chamfered to a rim of radius 320, 18 sides, 140 triangles) and BAR_*.
+None binds a texture: the screen sets it on the node (A1, B1, BUTTON, BUTTON_SELECT, BUTTON_TITLE, CURSOR, CURSOR_B,
+ARROW_LRG_LR_FG). Every one maps its texture as a plane: s, t are linear in x and z (largest error 0.09 texel); the pills' s is
+a function of |x| (the left half, mirrored), stretched in the middle of the wider pills. With the node's -pi/2 tilt the picture
+shows the texture's rows bottom up (A1 and B1 are stored upside down for that); a selected pill after its half turn shows its
+back, rows top down. The title pill's stud at each end is in the pack's 2x BUTTON_TITLE art, not in the N64 texture.
+
+`tools/remaster/ui_blender/build.sh` remakes them for the pack (view only, in the pack's `local/` folder, not committed):
+`ui_meshes.py` writes smooth models of the same size, pivot and texture map (the ball and coin with 128 sides, pill ends as
+semicircles of 64) as `<pack>/local/models/<NAME>.glb`, game-textured (`extras.rhle_n64_tile` 0), so the screen's texture and
+the pills' BUTTON / BUTTON_SELECT switch work as before, and both renderers draw them in place of the game's triangles
+(`hle_models.c`, `RHLEModels.swift`: `<pack>/local/models` is searched after the pack's `models`). `ui_render.py` (Blender,
+Cycles) renders each texture as a picture of the piece modelled and lit, seen straight on and framed on the texture's
+rectangle; `ui_pieces.py` and `menu_hd.py` install them at 8x. Without the pack the game's models and textures are drawn.
+The pills' walls take one texel of the rows above the pill (t < 9, never on the face), which `ui_pieces.py` makes near black;
+the N64 walls take the rim's outermost row, a light band under or over a pill. The pills' bands follow the N64 art's: the
+face is t 12 .. 29 (the inner face's rows), so the game's labels sit on it as on the N64 pills (measured on the main menu and
+the room lobby: the face's centre within 1.5 px of the N64's at 1920 x 1080).
+
+With the hosts' high-quality look (on by default with the pack; `gcb_set_view_detail`, and the web's simulation worker through
+`gcb_view_build_settings_set`) `boot_menu_remaster_set(1)` turns on two remaster-only changes to the ROM's screens (off, and in the
+ROM oracle tests, they are the ROM's):
+- Labels on the pills' faces. `title_pos_calc` asks `title_label_face` (boot_online.c) whether the point is a pill's transform
+  (a scene node of BUTTONG1 / BUTTON_S0G1..S8G1): then its y is the projection of the middle of the face the pill shows (model y 35,
+  or -64 for the back face a selected pill shows after its half turn, whichever is nearer the camera), rounded, and is noted
+  (`title_label_y`, `_yf`, `_back`). `pp_text_draw` at that y moves the text so its capitals' middle lands on the face's exact middle:
+  the font's own offset of its capitals (`label_cap_dy`: fonts 10, 11, 13), the whole pixels on y and the quarter pixels on the glyphs'
+  texture rectangles (`draw_rect_y_quarters`, the rectangle's 10.2 fixed point). One mechanism for the main menu, OPTIONS, the players
+  screen, track select and the online screens (`label_y_rec`). Horizontal placement is the game's. Measured at 1920 x 1080 (capitals'
+  centre minus the lit face's centre): -0.5 .. +1.0 px on every pill of those screens (were -7.5 .. +10).
+- The main menu's player-count coin round: `fe_menu_update` scales the CURSORG1 coin behind 1 2 3 4 by 0.6 in x and the bar's scale in
+  y and z, an oval (also on the N64, where the coin's mottled texture hid it; the remaster's ringed coin shows it); the remaster uses the
+  bar's scale in x too.
+
+The title screen on any window (high quality, the pack's `local/wide/<KEY>.png` + `<KEY>.cover` from `tools/remaster/title_wide.py`):
+the backdrop (`hle_backdrop.c`, `RHLEBackdrop.swift`) draws the wide title picture over the whole target at its own aspect, as the
+page's loading screen does (`web/shell/site.css` `.loader-art`: as wide as the window, top on top; its vignette, bottom fade,
+brightness and saturation in window terms), and the title's own strips are not drawn; PRESS START and the copyright line are the
+game's, as before. Wider than 16:9 the picture stays as high as at 16:9 (9/11 of it shown: the logo and the cars), its sides
+extended (mirrored, blurred and darkened outward). 4:3 shows the whole height. Measured against the page at 1920 x 1080: mean
+difference 2.7 / 255 outside the text, no offset. Without the files, or with high quality off, the title is the ROM's 4:3 picture.
+
 ## AUDIO (0x800)
 
 `audio_options_input` (0x800D7634): pending flag 0x8011062C, row 0x80110638 (0..4), song number

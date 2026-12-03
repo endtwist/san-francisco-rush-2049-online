@@ -728,6 +728,16 @@ typedef struct {
     int readyW, readyH;
     int encoding;               /* the background is being encoded into the picture */
     int failed;
+    /* NEW: a wide picture of the background (<pack>/local/wide/<KEY>.png, hle_backdrop.c): drawn across the sides instead */
+    GLint locWide;
+    GLuint wide;                /* the wide picture's texture (0: none for wideKey) */
+    float wideAspect;           /* its width / height */
+    uint64_t wideKey;           /* the background texture key it was looked up for */
+    int wideLooked, useWide;    /* looked up for wideKey; this frame draws it */
+    int wideW, wideH;           /* its size (px) */
+    int cover, coverLook;       /* <KEY>.cover: it covers the whole target (the title screen); with the page's look */
+    float coverPic[4], coverRows;   /* the game's picture's rectangle in it (px); the share of its height kept on the target */
+    GLint locCover, locCoverPic;
 } HleBackdrop;
 
 /* sampler key bits: modeS (2) | modeT (2) | linear | mip | anisotropic */
@@ -794,6 +804,8 @@ typedef struct HleRenderer {
  * (hle_renderer_encode, before its pass); then the sides of the target from it (before the frame's draws). */
 void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts);
 void hle_backdrop_draw_sides(HleRenderer *r, const HleFrame *f, int width, int height);
+void hle_backdrop_cover_place(const HleBackdrop *b, int width, int height, float *x0, float *scale);
+int hle_backdrop_covers(const HleRenderer *r, const HleFrame *f, int width, int height);
 void hle_backdrop_free(HleRenderer *r);
 
 int  hle_renderer_init(HleRenderer *r, const char *resources, const char *texture_pack);

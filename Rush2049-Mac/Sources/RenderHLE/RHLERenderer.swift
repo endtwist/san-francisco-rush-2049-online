@@ -596,6 +596,19 @@ public final class RHLERenderer {
     /// draw-time interpolation (gcb_hle_blend_verts, references/display-lists-and-textures.md).
     public func encode(_ frame: RHLEFrame, into enc: MTLRenderCommandEncoder, width: Int, height: Int, onlyDraw: Int? = nil,
                        vertices: Data? = nil) {
+        // NEW: a covering wide picture (the title screen, RHLEBackdrop) stands for the background's own draws
+        if drawFilter == nil, pass == .normal, !backdrop.encoding, let keep = backdrop.coverKeep, let r = backdrop.ready, r.frame === frame,
+           r.width == width, r.height == height {
+            drawFilter = { $0 >= keep.count || !keep[$0] }
+            defer { drawFilter = nil }
+            encodeFrame(frame, into: enc, width: width, height: height, onlyDraw: onlyDraw, vertices: vertices)
+            return
+        }
+        encodeFrame(frame, into: enc, width: width, height: height, onlyDraw: onlyDraw, vertices: vertices)
+    }
+
+    private func encodeFrame(_ frame: RHLEFrame, into enc: MTLRenderCommandEncoder, width: Int, height: Int, onlyDraw: Int?,
+                             vertices: Data?) {
         textures.beginFrame()
         textureArea?.beginFrame()
         var vdata = (vertices?.count == frame.vertexData.count) ? vertices! : frame.vertexData

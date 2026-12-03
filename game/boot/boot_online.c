@@ -168,6 +168,41 @@ static void proj(const f32 *pos, s32 *x, s32 *y)
     title_pos_calc(0, pos, (const f32 *)&views[0], NULL, xy);
     *x = xy[0]; *y = xy[1];
 }
+/* NEW: the screen y of a 3D point as title_pos_calc computes it, before it truncates (the first view's camera) */
+void mat3_mul_vec3(const f32 *vec, f32 *out, const f32 *mat);
+static f32 proj_yf(const f32 *pos)
+{
+    const f32 *g = (const f32 *)&views[0];
+    const f32 d[3] = { pos[0] - g[9], pos[1] - g[10], pos[2] - g[11] };
+    f32 p[3];
+    mat3_mul_vec3(d, p, g);
+    if (p[2] < 2.5f) p[2] = 2.5f;
+    return view_projections[0].farz - p[1] / p[2] * view_projections[0].invy * view_projections[0].h;
+}
+/* NEW: a pill's label centred on the pill. A label drawn at text y = Y + LABEL_DY (Y: the pill centre's projected y) has its letters'
+ * middle on the pill face's middle; title_pos_calc truncates Y, which put the labels up to a pixel off, and the font's letters sit
+ * LABEL_DY above the y they are drawn at. label_y rounds instead; snap_rec moves a pill by under half a pixel so that Y + LABEL_DY is
+ * a whole pixel, so the label lands on the face's middle exactly (measured on the web build at 1920 x 1080: within 1.5 px). */
+#define LABEL_DY       0.8f              /* font 11, the rows */
+#define LABEL_DY_BACK  0.2f              /* ... on a selected pill's back face (measured: its face shows 0.6 px higher than its plane's) */
+extern s16 title_label_y;   /* title_pos_calc.c: the remastered menus' label y (text_draw.c) */
+extern f32 title_label_yf;
+extern u8 title_label_back;
+extern u8 boot_menu_remaster;
+static s32 label_y(const f32 *pos, f32 dy) { return (s32)floorf(proj_yf(pos) + dy + 0.5f); }
+/* the remastered menus (boot_menu_remaster): the y of pill r's label, the face's middle as title_pos_calc gives it for the ROM's screens
+ * (label_face), noted for text_draw.c, which centres the label's capitals on it */
+static int label_face(const f32 *node, const f32 *gfx, f32 out[3]);
+static s32 label_y_rec(const OnlineRec *r)
+{
+    f32 face[3];
+    int shown = label_face(&r->xf.pos_x, (const f32 *)&views[0], face);
+    if (!shown) memcpy(face, &r->xf.pos_x, sizeof face);
+    title_label_back = shown == 2;
+    title_label_yf = proj_yf(face);
+    title_label_y = (s16)floorf(title_label_yf + 0.5f);
+    return title_label_y;
+}
 static void snd_ok(u32 b) { pp_menu_input_sound_play(b); }
 static void snd_move(u32 b) { menu_input_sound_updown(b); }
 static void snd_side(u32 b) { menu_input_sound_leftright((s32)b); }
@@ -229,6 +264,34 @@ static void obj_orient2(int i, f32 tilt, f32 turn, f32 scale, int turn_first)
     if (scale != 1.0f) mat3_scale((const f32 (*)[3])m, m, scale);
 }
 static void obj_orient(int i, f32 tilt, f32 turn, f32 scale) { obj_orient2(i, tilt, turn, scale, 0); }
+/* NEW: the middle of the face a pill shows: its front face (model y 35) or, past the half turn, its back face (y -64), through the
+ * node's matrix (rows applied to model units / 16, the matrix holding the scale; the sign as measured on the screen: a selected
+ * pill's face shows above its node's projection). A selected pill's label is placed on it. */
+static void face_point(const OnlineRec *r, f32 out[3])
+{
+    f32 yf = (r->angle > HALF_PI ? -64.0f : 35.0f) / 16.0f;
+    for (int k = 0; k < 3; k++) out[k] = (&r->xf.pos_x)[k] - r->xf.m[3 + k] * yf;
+}
+/* NEW: moves pill i up or down by under half a pixel so that its face's projected middle plus dy is a whole pixel: the label drawn
+ * there (label_y) sits on the face's middle to the pixel */
+static f32 row_dy(const OnlineRec *r) { return r->angle > HALF_PI ? LABEL_DY_BACK : LABEL_DY; }
+static void snap_rec(int i, f32 dy)
+{
+    OnlineRec *r = REC(i);
+    if (dy == LABEL_DY) dy = row_dy(r);
+    f32 a[3], b[3];
+    face_point(r, a);
+    memcpy(b, a, sizeof b);
+    b[1] += 1.0f;
+    f32 ya = proj_yf(a), slope = proj_yf(b) - ya;
+    if (slope != 0.0f) r->xf.pos_y += (floorf(ya + dy + 0.5f) - (ya + dy)) / slope;
+}
+/* NEW: as obj_orient (no turn), the model's z (a pill's height on the screen) scaled by vscale more: the compact rows' shorter pills */
+static void obj_orient_v(int i, f32 tilt, f32 scale, f32 vscale)
+{
+    obj_orient2(i, tilt, 0.0f, scale, 0);
+    if (vscale != 1.0f) { Mat3 m = mat_of(REC(i)); for (int k = 0; k < 3; k++) m[2][k] *= vscale; }
+}
 static void obj_free_all(void)
 {
     for (int i = 0; i < NREC; i++) {
@@ -633,11 +696,11 @@ static void ease_flip(int i, int lit)
     else { if (a > 0.0f) a -= rate * dt; if (a < 0.0f || g_snap) a = 0.0f; }
     r->angle = a;
 }
-static void row_pill(int i, f32 x, f32 y, f32 z, f32 scale, f32 ang, u32 alpha)
+static void row_pill(int i, f32 x, f32 y, f32 z, f32 scale, f32 vscale, f32 ang, u32 alpha)
 {
     if (REC(i)->handle == -1) return;
     REC(i)->angle = ang;
-    obj_orient(i, ang - HALF_PI, 0, scale);
+    obj_orient_v(i, ang - HALF_PI, scale, vscale);
     obj_pos(i, x, y, z);
     texture(REC(i), ang > HALF_PI ? S_BUTTON_SELECT : S_BUTTON);
     obj_alpha(i, alpha);
@@ -659,11 +722,19 @@ static u32 edge_alpha(f32 y)
 #define PILL_CURSOR_INSET  17.5f
 #define PILL_TEXT_LEFT     32.0f
 #define PILL_TEXT_RIGHT    10.0f
-/* the lobby's and the results' rows under the table: the MAIN MENU's pill at full size, 40 apart as every menu's rows */
+/* the lobby's and the results' rows under the table: the MAIN MENU's pill, a little wider (HROW_PILL_SCALE), 38.4 units high at
+ * full height (the pill model is 544 units high, 1/16 unit each). Every count of rows keeps a gap between the pills (at least 6 px
+ * at 1080 lines; NEW: the N64 layout's pills touched at four rows and overlapped at five): fewer rows keep the full height, more
+ * are made shorter (HROW_VSCALE_*: the pill's height only, its width and label as they were) and start a little higher. The last
+ * pill ends above the foot of the 4:3 picture (y -207 at depth 300). */
 #define HROW_TOP     -76.0f
 #define HROW_SPACING 40.0f
-#define HROW_SPACING_4 36.0f               /* four rows (the host's room lobby, with ROOM SETTINGS): closer, down to the foot of the screen */
-#define HROW_SPACING_5 29.0f               /* five (a host who joined during the race, with WATCH RACE): closer still */
+#define HROW_VSCALE  0.93f                 /* up to three rows (the results, a guest's lobby): 35.7 high, 4.3 apart */
+#define HROW_SPACING_4 37.5f               /* four rows (the host's room lobby, with ROOM SETTINGS) */
+#define HROW_VSCALE_4  0.88f               /* 33.8 high, 3.7 apart */
+#define HROW_TOP_5     -66.0f
+#define HROW_SPACING_5 30.3f               /* five (a host who joined during the race, with WATCH RACE) */
+#define HROW_VSCALE_5  0.68f               /* 26.1 high, 4.2 apart */
 #define LOBBY_ROWS_FULL 4                  /* the room lobby with this many rows has no ROOM CODE line: the code is on the info line */
 /* ... a little wider than the MAIN MENU's, so their longest label (ROOM SETTINGS) centred on the pill clears the cursor */
 #define HROW_PILL_SCALE 1.13f
@@ -699,8 +770,12 @@ static void update_pills(void)
             int row_off = off || !g_rowon[i];                    /* a row that is off on its own (START RACE while racing): dimmed too */
             if (row_off) REC(R_ROW + i)->angle = 0.0f;       /* unlit at once: no pill edge-on mid-flip while the rows are off */
             else ease_flip(R_ROW + i, i == sel && !g_pick);
-            g_rowx[i] = 0.0f; g_rowy[i] = HROW_TOP - (g_nrows > LOBBY_ROWS_FULL ? HROW_SPACING_5 : g_nrows == LOBBY_ROWS_FULL ? HROW_SPACING_4 : HROW_SPACING) * (f32)i; g_rowa[i] = row_off ? ROW_OFF_ALPHA : 255;
-            row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, HROW_PILL_SCALE, REC(R_ROW + i)->angle, g_rowa[i]);
+            int five = g_nrows > LOBBY_ROWS_FULL, four = g_nrows == LOBBY_ROWS_FULL;
+            f32 top = five ? HROW_TOP_5 : HROW_TOP, step = five ? HROW_SPACING_5 : four ? HROW_SPACING_4 : HROW_SPACING;
+            f32 vs = five ? HROW_VSCALE_5 : four ? HROW_VSCALE_4 : HROW_VSCALE;
+            g_rowx[i] = 0.0f; g_rowy[i] = top - step * (f32)i; g_rowa[i] = row_off ? ROW_OFF_ALPHA : 255;
+            row_pill(R_ROW + i, g_rowx[i], g_rowy[i], 300.0f, HROW_PILL_SCALE, vs, REC(R_ROW + i)->angle, g_rowa[i]);
+            snap_rec(R_ROW + i, LABEL_DY);
         }
         OnlineRec *r = REC(R_CURSOR);
         f32 ty = g_rowy[sel] * 0.75f, cy = r->xf.pos_y;
@@ -732,12 +807,14 @@ static void update_pills(void)
         u32 al = edge_alpha(ny);
         f32 ang = REC(lab)->angle;
         if (g_rows[i].kind == 1) {
-            row_pill(lab, -90.0f, ny, 300.0f, 1.0f, ang, al);
+            row_pill(lab, -90.0f, ny, 300.0f, 1.0f, 1.0f, ang, al);
             REC(val)->angle = ang;
-            row_pill(val, 150.0f, ny * 31.0f / 30.0f, 310.0f, 1.0f, ang, al);
+            row_pill(val, 150.0f, ny * 31.0f / 30.0f, 310.0f, 1.0f, 1.0f, ang, al);
+            snap_rec(lab, LABEL_DY);
             g_rowx[i] = -90.0f;
         } else {
-            row_pill(lab, 0.0f, ny, 300.0f, 1.0f, ang, al);
+            row_pill(lab, 0.0f, ny, 300.0f, 1.0f, 1.0f, ang, al);
+            snap_rec(lab, LABEL_DY);
             g_rowx[i] = 0.0f;
         }
         g_rowy[i] = ny; g_rowa[i] = al;
@@ -1139,7 +1216,10 @@ static void draw_row_value(int i, s32 x, s32 y)
     char text[sizeof g_rows[i].value];
     s32 right, ry, n;
 
+    s16 ly = title_label_y;
+    f32 lyf = title_label_yf;
     proj(end, &right, &ry);
+    title_label_y = ly; title_label_yf = lyf;   /* the value is drawn on the label's y */
     n = snprintf(text, sizeof text, "%s", g_rows[i].value);
     if (n > (s32)sizeof text - 1) n = (s32)sizeof text - 1;
     if (text_w(hstr(text)) > right - x) {
@@ -1166,10 +1246,16 @@ static void draw_rows(void)
         s32 x, y;
         if (g_hrow || g_rows[i].kind == 0) {          /* centred on the pill */
             const f32 at[3] = { pill_text_x(r->xf.pos_x), r->xf.pos_y, r->xf.pos_z };
+            f32 face[3];
             proj(at, &x, &y);
+            face_point(r, face);
+            y = boot_menu_remaster ? label_y_rec(r) : label_y(face, row_dy(r));
             text_c(x, y, hstr(g_rows[i].label));
         } else {
+            f32 face[3];
             proj(&r->xf.pos_x, &x, &y);
+            face_point(r, face);
+            y = boot_menu_remaster ? label_y_rec(r) : label_y(face, row_dy(r));
             text_at(x - 55, y, hstr(g_rows[i].label));
             draw_row_value(i, x + 90, y);
         }
@@ -1564,6 +1650,57 @@ void boot_online_install(void)
     fe_online_frame_pre = online_frame_pre;
     fe_online_frame_post = online_frame_post;
     fprintf(stderr, "[boot] online screens on (NEW, not original behaviour): MAIN MENU row 5 ONLINE, state 0x10000000\n");
+}
+
+/* ---- the remastered menus (NEW, not original behaviour) ------------------------------------------------------------------------
+ * The hosts' high-quality look (gcb_set_view_detail; on by default with the remaster pack) turns this on; off it is the ROM's screens.
+ * Every screen's labels (the ROM's and the online ones) are drawn at a pill's projected position; title_pos_calc then takes the label's
+ * y from the middle of the face the pill shows (label_face) and text_draw.c centres the label's capitals on it to the quarter pixel
+ * (the ROM's truncated projection of the pill's centre and the fonts' own offsets put the labels -1.5 .. +2 N64 pixels off the faces of
+ * the remaster's pills, depending on the row and the screen). And the main menu's player-count coin is drawn round (boot_menu.c
+ * fe_menu_update: the ROM scales its x by 0.6 and its y, z by the bar's scale, an oval the N64 coin's mottled texture hid and the
+ * remaster's ringed one shows; round at the oval's height). */
+#include "render/scene_native.h"
+u8 boot_menu_remaster;
+extern int (*title_label_face)(const f32 *node, const f32 *gfx, f32 out[3]);
+static int is_pill_record(u16 id)
+{
+    static const char *const names[] = { "BUTTONG1", "BUTTON_S0G1", "BUTTON_S1G1", "BUTTON_S2G1", "BUTTON_S3G1", "BUTTON_S4G1",
+                                         "BUTTON_S5G1", "BUTTON_S6G1", "BUTTON_S7G1", "BUTTON_S8G1" };
+    for (u32 k = 0; k < sizeof names / sizeof names[0]; k++) {
+        s32 r = pp_res_record_find_by_name((const u8 *)names[k], (s8)(id >> 10), (s8)(id >> 10), 0);   /* the node's bank */
+        if (r >= 0 && (u16)r == id) return 1;
+    }
+    return 0;
+}
+/* NEW: when `node` is the position of a pill's transform, the middle of the face the pill shows: model y 35 (the front face, 1) or -64
+ * (the back face a selected pill shows after its half turn, 2), whichever is nearer the camera (the matrix's second row is the model's y,
+ * in model units / 16); 0 for any other point */
+static int label_face(const f32 *node, const f32 *gfx, f32 out[3])
+{
+    s32 i;
+    SCENE_NODE_SEARCH(i) {
+        const ModelRec *n = &SCENE_NODE(i);
+        if (n->id == 0xFFFF || n->obj == NULL || &n->obj->pos_x != node) continue;
+        if (!is_pill_record(n->id)) return 0;
+        const f32 *m = n->obj->m;
+        f32 best = 0.0f;
+        int shown = 1;
+        for (int side = 0; side < 2; side++) {
+            f32 yf = (side ? -64.0f : 35.0f) / 16.0f, pt[3], d[3], p[3];
+            for (int k = 0; k < 3; k++) pt[k] = node[k] + m[3 + k] * yf;
+            for (int k = 0; k < 3; k++) d[k] = pt[k] - gfx[9 + k];
+            mat3_mul_vec3(d, p, gfx);
+            if (side == 0 || p[2] < best) { best = p[2]; memcpy(out, pt, sizeof pt); shown = side + 1; }
+        }
+        return shown;
+    }
+    return 0;
+}
+void boot_menu_remaster_set(int on)
+{
+    boot_menu_remaster = on != 0;
+    title_label_face = boot_menu_remaster ? label_face : NULL;
 }
 
 /* NEW (the online version): every static of the screens, this machine's own (gcb_view_regions): the screens' state, its player's name and room,

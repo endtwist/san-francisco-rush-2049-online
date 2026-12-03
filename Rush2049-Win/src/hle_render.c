@@ -787,6 +787,7 @@ static int smoke_near_fade(const HleRenderer *r, const HleFrame *f, const HleDra
     return k < 1 ? -1 : k;
 }
 
+static void encode_frame(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts);
 void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts)
 {
     if (!f || width <= 0 || height <= 0 || f->fbW <= 0 || f->fbH <= 0) return;
@@ -794,6 +795,20 @@ void hle_renderer_encode(HleRenderer *r, HleFrame *f, int width, int height, con
      * its draws, hle_backdrop.c), then the sides, before the frame's draws */
     hle_backdrop_prepare(r, f, width, height, verts);
     hle_backdrop_draw_sides(r, f, width, height);
+    /* NEW: a covering wide picture (the title screen) stands for the background's own draws */
+    if (r->pass.filter == NULL && hle_backdrop_covers(r, f, width, height)) {
+        r->pass.filter = r->backdrop.keep;
+        r->pass.filterKeep = 0;
+        encode_frame(r, f, width, height, verts);
+        r->pass.filter = NULL;
+        r->pass.filterKeep = 0;
+        return;
+    }
+    encode_frame(r, f, width, height, verts);
+}
+
+static void encode_frame(HleRenderer *r, HleFrame *f, int width, int height, const uint8_t *verts)
+{
     hle_tex_begin_frame(&r->textures);
     if (!r->backdrop.encoding) hle_models_pump(&r->models, HLE_MODEL_BUILD_MS);
     const uint8_t *vdata = verts ? verts : f->verts;
