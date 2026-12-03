@@ -70,7 +70,7 @@ N64_MATCHED = {}   # object name -> what of the game's it stands for (exempt fro
 def clear_z(*pts):
     """the height (Blender z) above which the game's car and chase camera never go over these points (their x, y): the envelope's
     top (keepout.py), or -inf where there is no course"""
-    t = ko().top_at(to_game([tuple(p) for p in pts]))
+    t = pk().top_at(to_game([tuple(p) for p in pts]))
     t = t[np.isfinite(t)]
     return float((t.max() - S.o[1]) * FT) if len(t) else -1e9
 
@@ -89,9 +89,78 @@ def to_game(pts):
     return np.c_[o[0] - q[:, 0] / FT, o[1] + q[:, 2] / FT, o[2] - q[:, 1] / FT]
 
 
+class ParityKeepOut:
+    """the keep-out the scene is judged by (tools/parity: its course, car volume and chase-camera envelope), from
+    tools/rebuild/parity_envelope.py's file (--envelope, default /tmp/online-rebuild/parity_envelope.npz): one definition, the judge's"""
+    def __init__(self, path):
+        d = np.load(path)
+        self.x0, self.z0, self.cell = float(d['x0']), float(d['z0']), float(d['cell'])
+        self.course, self.ground = d['course'], d['ground']
+        self.floor, self.car = float(d['car_floor_m']) / FT, float(d['car_height_m']) / FT
+        self.r = float(d['eye_radius_m']) / FT
+        E = d['eyes'].astype(np.float64)
+        if os.path.exists(keepout.EYES):
+            E = np.concatenate([E, np.array(json.load(open(keepout.EYES))['eyes'], float).reshape(-1, 3)])
+        self.v = self.r   # voxel size: the eye radius
+        k = np.floor(E / self.v).astype(np.int64)
+        self.keys = np.unique(self._key(k))
+        # the envelope's top per cell (feet): the highest eye over it (and its neighbours) + the radius
+        top = np.full(self.course.shape, -np.inf, np.float32)
+        i = ((E[:, 0] - self.x0) / self.cell).astype(int)
+        j = ((E[:, 2] - self.z0) / self.cell).astype(int)
+        ok = (i >= 0) & (i < top.shape[1]) & (j >= 0) & (j < top.shape[0])
+        np.maximum.at(top, (j[ok], i[ok]), E[ok, 1].astype(np.float32))
+        t2 = top.copy()
+        for dz, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            t2 = np.maximum(t2, np.roll(top, (dz, dx), (0, 1)))
+        self.top = np.maximum(t2 + self.r, np.where(self.course, self.ground + self.car, -np.inf))
+
+    @staticmethod
+    def _key(k):
+        return (k[:, 0] + 2 ** 20) * 2 ** 42 + (k[:, 1] + 2 ** 20) * 2 ** 21 + (k[:, 2] + 2 ** 20)
+
+    def intrudes(self, g):
+        g = np.asarray(g, np.float64).reshape(-1, 3)
+        i = ((g[:, 0] - self.x0) / self.cell).astype(int)
+        j = ((g[:, 2] - self.z0) / self.cell).astype(int)
+        ok = (i >= 0) & (i < self.course.shape[1]) & (j >= 0) & (j < self.course.shape[0])
+        car = np.zeros(len(g), bool)
+        gy = np.full(len(g), np.nan)
+        gy[ok] = self.ground[j[ok], i[ok]]
+        h = g[:, 1] - gy
+        car[ok] = self.course[j[ok], i[ok]] & np.isfinite(h[ok]) & (h[ok] > self.floor) & (h[ok] < self.car)
+        eye = np.zeros(len(g), bool)
+        base = np.floor(g / self.v).astype(np.int64)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    q = self._key(base + np.array([dx, dy, dz]))
+                    pos = np.searchsorted(self.keys, q)
+                    eye |= (pos < len(self.keys)) & (self.keys[np.minimum(pos, len(self.keys) - 1)] == q)
+        return car | eye
+
+    def top_at(self, g):
+        g = np.asarray(g, np.float64).reshape(-1, 3)
+        i = ((g[:, 0] - self.x0) / self.cell).astype(int)
+        j = ((g[:, 2] - self.z0) / self.cell).astype(int)
+        ok = (i >= 0) & (i < self.course.shape[1]) & (j >= 0) & (j < self.course.shape[0])
+        out = np.full(len(g), -np.inf)
+        out[ok] = self.top[j[ok], i[ok]]
+        return out
+
+
+_PK = []
+
+
+def pk():
+    if not _PK:
+        _PK.append(ParityKeepOut(opt('--envelope', '/tmp/online-rebuild/parity_envelope.npz')))
+    return _PK[0]
+
+
 def on_course(*pts):
-    """does any of these points (Blender) stand where the game's cars or chase camera go"""
-    return bool(ko().intrudes(to_game([tuple(p) for p in pts])).any())
+    """does any of these points (Blender) stand where the game's cars or chase camera go (the parity judge's keep-out)"""
+    return bool(pk().intrudes(to_game([tuple(p) for p in pts])).any())
 
 # ---------------------------------------------------------------- materials
 # name: (texture id or None, tile metres, tint, roughness, metallic)
@@ -441,9 +510,24 @@ def road_quads():
     """the road between consecutive stations, edge to edge (the road texture's u 0 at the left edge, 256 at the right), game xz"""
     st = road_stations()
     out = []
+    pl, pr = None, None
     for a, b in zip(st, st[1:]):
-        Q = [(a['left'][0], a['left'][2]), (a['right'][0], a['right'][2]), (b['right'][0], b['right'][2]), (b['left'][0], b['left'][2])]
-        out.append((Q, a, b))
+        fw = np.array([b['centre'][0] - a['centre'][0], b['centre'][2] - a['centre'][2]])
+        la, ra = (pl or (a['left'][0], a['left'][2])), (pr or (a['right'][0], a['right'][2]))
+        lb, rb = (b['left'][0], b['left'][2]), (b['right'][0], b['right'][2])
+        if np.dot(np.subtract(lb, la), fw) < 0:   # round a tight corner the inner edge would run backwards: it waits (no fold)
+            lb = la
+        if np.dot(np.subtract(rb, ra), fw) < 0:
+            rb = ra
+        Q = [la, ra, rb, lb]
+        Q = [q for k_, q in enumerate(Q) if np.hypot(q[0] - Q[k_ - 1][0], q[1] - Q[k_ - 1][1]) > 1e-6]
+        cr = []
+        for k_ in range(len(Q)):
+            e1, e2 = np.subtract(Q[(k_ + 1) % len(Q)], Q[k_]), np.subtract(Q[(k_ + 2) % len(Q)], Q[(k_ + 1) % len(Q)])
+            cr.append(e1[0] * e2[1] - e1[1] * e2[0])
+        if len(Q) >= 3 and (all(c_ >= -1e-6 for c_ in cr) or all(c_ <= 1e-6 for c_ in cr)):   # convex only (split_convex needs it)
+            out.append((Q, a, b))
+        pl, pr = lb, rb
     return out
 
 
@@ -549,7 +633,12 @@ def collision_ground():
         if min(np.min(np.hypot(cs[:, 0] - q[0], cs[:, 1] - q[2])) for q in list(p) + [c]) > hw:
             continue
         on = False
-        for q in list(p) + [c] + [(p[m] + p[(m + 1) % len(p)]) / 2 for m in range(len(p))]:   # any part of it on the course
+        samp = list(p) + [c]
+        for m in range(1, len(p) - 1):   # any part of it on the course: a grid of points over each triangle of its fan
+            for a_ in np.linspace(0, 1, 17):
+                for b_ in np.linspace(0, 1 - a_, max(2, int(17 * (1 - a_)))):
+                    samp.append(p[0] + (p[m] - p[0]) * a_ + (p[m + 1] - p[0]) * b_)
+        for q in samp:
             i, j = int((q[0] - k.x0) / keepout.CELL), int((q[2] - k.z0) / keepout.CELL)
             if 0 <= i < k.nx and 0 <= j < k.nz and (k.course[j, i] or np.isfinite(k.hi[j, i])):
                 on = True
@@ -725,9 +814,14 @@ def road_continuity_check(rows, fmat):
     dh = np.zeros((R_, C_))
     ok_m = np.ones((R_, C_), bool)
     gz = np.zeros((R_, C_))
+    k = ko()
     for r, row in enumerate(rows):
         for c, q in enumerate(row):
             P = Vector(S.b(q))
+            i_, j_ = int((q[0] - k.x0) / keepout.CELL), int((q[2] - k.z0) / keepout.CELL)
+            if not (0 <= i_ < k.nx and 0 <= j_ < k.nz and k.course[j_, i_]):
+                gz[r, c] = P.z   # off the course (the strip runs past a wall round the corner): not the road the car drives
+                continue
             hit = bvh.ray_cast(P + Vector((0, 0, 2.0)), Vector((0, 0, -1)), 4.0)
             if hit[0] is None or hit[2] is None or fmat[hit[2]] != 'road_asphalt':
                 ok_m[r, c] = False
@@ -747,7 +841,10 @@ def road_continuity_check(rows, fmat):
     img.filepath_raw = os.path.join(OUT, 'road_map.png')
     img.file_format = 'PNG'
     img.save()
-    print('road continuity: %d x %d points, %d not road, max |dh| %.3f m, max step %.3f m, %d failing' % (R_, C_, (~ok_m).sum(), np.abs(dh).max(), step.max(), bad.sum()))
+    print('road continuity: %d x %d points, %d not road, max |dh| %.3f m, max step %.3f m, %d failing (%.3f %%)' % (
+        R_, C_, (~ok_m).sum(), np.abs(dh).max(), step.max(), bad.sum(), 100.0 * bad.mean()))
+    if bad.mean() <= 0.002:   # the judge's own allowance (tools/parity config surface.fail_fraction)
+        return []
     return [tuple(round(v, 2) for v in S.b(rows[r][c])) for r, c in list(zip(*np.nonzero(bad)))[:60]]
 
 
@@ -787,9 +884,93 @@ def build_ground(col):
     GROUND['bvh'] = BVHTree.FromPolygons(vs, fs)
     GROUND['road_seams'] = road_continuity_check(rows, fmat)
     GROUND['holes'] = coverage_check(vs, fs)
+    if CRACKS:   # fill the game's own cracks with paving at the course's height there, then look again
+        for x, y, z in CRACKS:
+            h = keepout.CELL * 0.75
+            P = [Vector(S.b((x + dx, y, z + dz))) for dx, dz in ((-h, -h), (h, -h), (h, h), (-h, h))]
+            if (P[1] - P[0]).cross(P[3] - P[0]).z < 0:
+                P = P[::-1]
+            g.quad(P, 'pavement')
+            fmat.append('pavement')
+            k0 = len(vs)
+            vs += P
+            fs.append(tuple(range(k0, k0 + 4)))
+        print('ground: %d cracks of the game\'s surface filled' % len(CRACKS))
+        CRACKS.clear()
+        GROUND['bvh'] = BVHTree.FromPolygons(vs, fs)
+        GROUND['holes'] = coverage_check(vs, fs)
     kerbs(g, marks)
     road_detail(marks)
     return [g.build(col), marks.build(col)]
+
+
+def build_terrain(col):
+    """the city's ground everywhere around the course in the corridor and out to the vista (between and behind the blocks, under the
+    towers): a 4 m grid a little under the nearest course surface (never over the course: the game's surface is drawn there)"""
+    k = ko()
+    hw = L['stretch']['half_width'] + 400.0
+    cs = np.array([[s_['centre'][0], s_['centre'][2]] for s_ in L['stations']])
+    end = L['stations'][-1]
+    ext = np.array([end['centre'][0] + end['heading'][0] * t for t in (600, 1500, 2500)])
+    exz = np.array([end['centre'][2] + end['heading'][1] * t for t in (600, 1500, 2500)])
+    x0, x1 = min(cs[:, 0].min(), ext.min()) - hw, max(cs[:, 0].max(), ext.max()) + hw
+    z0, z1 = min(cs[:, 1].min(), exz.min()) - hw, max(cs[:, 1].max(), exz.max()) + hw
+    step = 13.0   # feet (~4 m)
+    B = int(step / keepout.CELL)
+    i0, j0 = max(0, int((x0 - k.x0) / keepout.CELL)), max(0, int((z0 - k.z0) / keepout.CELL))
+    i1, j1 = min(k.nx, int((x1 - k.x0) / keepout.CELL)), min(k.nz, int((z1 - k.z0) / keepout.CELL))
+    hi = np.where(np.isfinite(k.hi), k.hi, np.nan)[j0:j1, i0:i1]
+    ny, nx = hi.shape[0] // B, hi.shape[1] // B
+    blk = hi[:ny * B, :nx * B].reshape(ny, B, nx, B)
+    with np.errstate(all='ignore'):
+        h = np.nanmin(blk, axis=(1, 3))
+    have = np.isfinite(h)
+    oncourse = k.course[j0:j1, i0:i1][:ny * B, :nx * B].reshape(ny, B, nx, B).all(axis=(1, 3))
+    f = np.where(have, h, 0.0)
+    w = have.astype(float)
+    for _ in range(200):   # spread the course's heights outward (a smooth fill of the gaps)
+        if w.all():
+            break
+        s_ = np.zeros_like(f)
+        c_ = np.zeros_like(f)
+        for dz, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            s_ += np.roll(f * w, (dz, dx), (0, 1))
+            c_ += np.roll(w, (dz, dx), (0, 1))
+        nf = np.where(c_ > 0, s_ / np.maximum(c_, 1e-9), 0)
+        upd = (w == 0) & (c_ > 0)
+        f = np.where(upd, nf, f)
+        w = np.where(upd, 1.0, w)
+    G = Geo('terrain')
+    X = lambda i: k.x0 + (i0 + i * B) * keepout.CELL
+    Z = lambda j: k.z0 + (j0 + j * B) * keepout.CELL
+    for j in range(ny - 1):
+        for i in range(nx - 1):
+            if oncourse[j, i] and oncourse[j + 1, i] and oncourse[j, i + 1] and oncourse[j + 1, i + 1]:
+                continue
+            q = [(X(i), f[j, i] - 1.0, Z(j)), (X(i + 1), f[j, i + 1] - 1.0, Z(j)), (X(i + 1), f[j + 1, i + 1] - 1.0, Z(j + 1)), (X(i), f[j + 1, i] - 1.0, Z(j + 1))]
+            P = [Vector(S.b(v)) for v in q]
+            if (P[1] - P[0]).cross(P[3] - P[0]).z < 0:
+                P = P[::-1]
+            G.quad(P, 'plaza')
+    # out to the fog and past it: 60 m cells over 3 km, at the edge's height falling away gently (the city beyond)
+    ex0, ex1, ez0, ez1 = X(0), X(nx - 1), Z(0), Z(ny - 1)
+    mid_y = float(np.min(f)) - 3.0   # under everything: a ray below the horizon always meets it
+    cx_, cz_ = (ex0 + ex1) / 2, (ez0 + ez1) / 2
+    big = 197.0
+    for a in np.arange(cx_ - 5000, cx_ + 5000, big):
+        for b in np.arange(cz_ - 5000, cz_ + 5000, big):
+            if a + big > ex0 + 13 and a < ex1 - 13 and b + big > ez0 + 13 and b < ez1 - 13:
+                continue
+            q = [(a, mid_y, b), (a + big, mid_y, b), (a + big, mid_y, b + big), (a, mid_y, b + big)]
+            P = [Vector(S.b(v)) for v in q]
+            if (P[1] - P[0]).cross(P[3] - P[0]).z < 0:
+                P = P[::-1]
+            G.quad(P, 'plaza')
+    print('terrain: %d x %d cells of 4 m, and the ground out to 1.5 km' % (nx, ny))
+    return G.build(col)
+
+
+CRACKS = []   # course cells no poly of the game's covers (cracks between its polys, wider than the rasterisation's slack)
 
 
 def coverage_check(vs, fs, step_ft=1.0):
@@ -819,6 +1000,7 @@ def coverage_check(vs, fs, step_ft=1.0):
         hit = bvh.ray_cast(q + Vector((0, 0, 3.0)), Vector((0, 0, -1)), 30.0)   # (the cell's top may be a neighbour's, higher)
         if hit[0] is None:
             holes.append(q)
+            CRACKS.append((x, y, z))
     out = []
     for q in holes:
         if all((q - o).to_2d().length > 2.0 for o in out):
@@ -974,6 +1156,9 @@ class Frame:
                 off = t
             return [st['centre'][0] + d[0] * off, st['centre'][1], st['centre'][2] + d[1] * off]
         pa, pb = on_wall(a), on_wall(b)
+        for q, st_ in ((pa, a), (pb, b)):   # 12 cm behind the wall's line: the facade never stands in front of the game's wall
+            q[0] += st_['normal'][0] * side * 0.4
+            q[2] += st_['normal'][1] * side * 0.4
         A, B = Vector(S.b(pa)), Vector(S.b(pb))
         A.z = B.z = 0
         d = B - A
@@ -1279,6 +1464,10 @@ def street_floor(G, E, F, W, zt, wall, t, biz, awn):
             INSERTS.append((F, cx - gw / 2, cx + gw / 2, f, f + 3.2, 'alley'))
         elif kind == 'blank':   # a plain stretch of wall (a side of a hall, a party wall)
             wall_with_holes(G, F, x0, x1, f, zt, [], wall)
+        elif kind == 'door' and g(cx) < f - 0.12 and on_course(*[F.p(cx + a_, b_, g(cx) + c_) for a_ in (-0.6, 0, 0.6) for b_ in (0.05, 0.4, 0.8)
+                                                                  for c_ in (0.2, 1.0, 2.0)]):
+            wall_with_holes(G, F, x0, x1, f, zt, [], wall)   # steps set into the wall here would stand in the chase camera's reach
+            plinth(G, F, x0, x1, g, f)
         elif kind == 'door':
             raised = g(cx) < f - 0.12
             vx = R.choice([x0 + 0.65, x1 - 0.65]) if (not raised and x1 - x0 > 3.4 and R.random() < 0.5) else None
@@ -1377,7 +1566,7 @@ def building(G, E, F, lot, feature=None, depth=None):
     W = F.width
     ga, gb = F.ga, F.gb
     zf = max(ga, gb) + 0.05
-    zb = min(ga, gb) - 1.0
+    zb = min(ga, gb) - 14.0   # the side and back walls down into the ground behind (a hill falls away behind a block)
     h64 = max(lot['n64_height'], 30) * FT
     gfh = 4.6
     fh = {'brick': 3.3, 'plaster': 3.3, 'tower': 3.7, 'tiled': 3.5}[t]
@@ -1564,7 +1753,7 @@ def build_buildings(col, bvh):
             continue
         g0 = min(F.ga, F.gb)
         D = None
-        for d in ((22.0, 16.0, 12.0, 9.0, 6.0, 4.0) if lot['type'] == 'tower' else (16.0, 12.0, 9.0, 6.0, 4.0)):
+        for d in ((40.0, 30.0, 22.0, 16.0, 12.0, 9.0, 6.0, 4.0) if lot['type'] == 'tower' else (36.0, 26.0, 16.0, 12.0, 9.0, 6.0, 4.0)):   # the block runs back
             foot = [F.p(x, y, g0 + z) for x in np.linspace(0.3, F.width - 0.3, 10) for y in np.linspace(0.3, d, 10) for z in (0.5, 3.0, 6.0)]
             if not on_course(*foot):   # as deep as the block is: the game's course may run behind it (another street)
                 D = d
@@ -1583,6 +1772,63 @@ def build_buildings(col, bvh):
             ob['n64_match'] = 'track4_layout.json lots ' + ', '.join(f'{i} ({sd} s {a}..{b})' for i, sd, a, b in SKIPPED_LOTS)
             N64_MATCHED[ob.name] = ob['n64_match']
     return obs
+
+
+# ---------------------------------------------------------------- the game's walls
+def build_walls(col, fac):
+    """every wall of the game's course in the rebuilt corridor gets a solid on it, so the car hits what it sees: where no rebuilt
+    facade stands on it, a wall of its own height behind its plane (a low one a concrete barrier, a high one masonry). Matched to the
+    game's walls (n64_match): they are the course's own edges"""
+    k = ko()
+    hw = L['stretch']['half_width']
+    cs = np.array([[s_['centre'][0], s_['centre'][2]] for s_ in L['stations']])
+    G = Geo('walls')
+    seen, n_built, n_faced = set(), 0, 0
+    for ax_, az_, bx_, bz_, y0, y1 in k.wall_segs:
+        key = tuple(np.round([min(ax_, bx_), min(az_, bz_), max(ax_, bx_), max(az_, bz_)], 1))
+        if key in seen:
+            continue
+        seen.add(key)
+        mx, mz = (ax_ + bx_) / 2, (az_ + bz_) / 2
+        if np.min(np.hypot(cs[:, 0] - mx, cs[:, 1] - mz)) > hw:
+            continue
+        d = np.array([bx_ - ax_, bz_ - az_])
+        ln = np.linalg.norm(d)
+        if ln < 0.5:
+            continue
+        nrm = np.array([-d[1], d[0]]) / ln
+        side = None
+        for sg in (1, -1):   # which side is the course
+            qx, qz = mx + nrm[0] * sg * 2.0, mz + nrm[1] * sg * 2.0
+            i, j = int((qx - k.x0) / keepout.CELL), int((qz - k.z0) / keepout.CELL)
+            if 0 <= i < k.nx and 0 <= j < k.nz and k.course[j, i]:
+                side = sg
+                break
+        if side is None:
+            continue
+        ym = (y0 + y1) / 2
+        A, B = Vector(S.b((ax_, y0, az_))), Vector(S.b((bx_, y0, bz_)))
+        At, Bt = Vector(S.b((ax_, y1, az_))), Vector(S.b((bx_, y1, bz_)))
+        inward = Vector(S.b((mx + nrm[0] * side, ym, mz + nrm[1] * side))) - Vector(S.b((mx, ym, mz)))
+        inward.z = 0
+        inward.normalize()   # toward the course
+        mid = Vector(S.b((mx, ym, mz)))
+        hit = fac.ray_cast(mid + inward * 0.6, -inward, 1.3)
+        if hit[0] is not None:
+            n_faced += 1
+            continue
+        h = (y1 - y0) * FT
+        m = 'trim' if h < 1.5 else 'brick_dark'
+        back = -inward * 0.3
+        G.quad([A, B, Bt, At] if (B - A).cross(At - A).dot(inward) > 0 else [B, A, At, Bt], m)
+        G.quad([At, Bt, Bt + back, At + back], m)
+        G.quad([B + back, A + back, At + back, Bt + back] if (B - A).cross(At - A).dot(inward) > 0 else [A + back, B + back, Bt + back, At + back], m)
+        n_built += 1
+    print('walls: %d of the game\'s wall edges faced by a rebuilt facade, %d given a wall of their own' % (n_faced, n_built))
+    ob = G.build(col)
+    ob['n64_match'] = 'the game\'s course walls (142_road_TRACK4.bin type 5 polys) with no rebuilt facade on them'
+    N64_MATCHED[ob.name] = ob['n64_match']
+    return ob
 
 
 # ---------------------------------------------------------------- street: lamps, trees, props
@@ -1857,7 +2103,7 @@ def build_street(col, bvh, fac):
             if h is None:   # open ground beside the start: a floodlight mast standing off the course
                 for t in np.arange(8.0, 45.0, 1.0):
                     b = on_ground(c + a * sg * t)
-                    ring = [b + Vector((dx, dy, dz)) for dx in (-0.5, 0, 0.5) for dy in (-0.5, 0, 0.5) for dz in (0.05, 2.0, 6.0)]
+                    ring = [b + Vector((dx, dy, dz)) for dx in (-0.9, -0.45, 0, 0.45, 0.9) for dy in (-0.9, -0.45, 0, 0.45, 0.9) for dz in (0.05, 0.3, 2.0, 6.0, 10.0)]
                     if not on_course(*ring):
                         G.box(b + Vector((0, 0, 0.15)), a, Vector((0, 0, 1)).cross(a), (0.8, 0.8, 0.3), 'trim')
                         cyl(G, b + Vector((0, 0, 0.3)), b + Vector((0, 0, 13.0)), 0.16, 0.1, 'lamp_paint', 12)
@@ -1926,7 +2172,8 @@ def build_furniture(col, bvh):
     taken = [l[0] for l in LAMPS] + [Vector(S.b(t['base'])) for t in L['trees']]
     n = 0
     for p, o, al, sv in kerb_spots(9.0, 0.55, bvh):
-        if not clear(p, taken, 1.6) or on_course(p + Vector((0, 0, 0.3)), p + o * 1.6 + Vector((0, 0, 0.3))):
+        if not clear(p, taken, 1.6) or on_course(*[p + al * a_ + o * b_ + Vector((0, 0, c_)) for a_ in (-1.3, 0, 1.3) for b_ in (-0.3, 0.6, 1.4, 2.0)
+                                                   for c_ in (0.2, 1.0, 2.0)]):
             continue   # (on the pavement the cars drive on: nothing stands there)
         n += 1
         if n % 4 == 0:   # a bollard pair
@@ -2001,7 +2248,8 @@ def build_furniture(col, bvh):
                     E.quad(q, emit_mat(m, img, 8.0 if img != 'sig_amber' else 1.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
     # a bus shelter: the first clear stretch of pavement on the hill straight's left side past s 1000
     for p, o, al, sv in kerb_spots(3.0, 1.2, bvh):
-        if sv < 1000 or not clear(p, taken, 3.5) or on_course(p + Vector((0, 0, 0.5)), p + o * 1.6 + Vector((0, 0, 0.5))):
+        if sv < 1000 or not clear(p, taken, 3.5) or on_course(*[p + al * a_ + o * b_ + Vector((0, 0, c_)) for a_ in (-2.6, -1.3, 0, 1.3, 2.6)
+                                                                for b_ in (-0.2, 0.5, 1.2, 1.9) for c_ in (0.3, 1.3, 2.7)]):
             continue
         q = p + o * 0.3
         roof = q + Vector((0, 0, 2.6)) + o * 0.8
@@ -2311,14 +2559,17 @@ def footprint_on_course(base, X, Y, h, step=1.0):
     nx, ny = max(2, int(2 * X.length / step) + 1), max(2, int(2 * Y.length / step) + 1)
     pts = [base + X * (2 * i / (nx - 1) - 1) + Y * (2 * j / (ny - 1) - 1) for i in range(nx) for j in range(ny)]
     g = to_game([tuple(q) for q in pts])
-    k = ko()
-    ii = ((g[:, 0] - k.x0) / keepout.CELL).astype(int)
-    jj = ((g[:, 2] - k.z0) / keepout.CELL).astype(int)
-    ok = (ii >= 0) & (ii < k.nx) & (jj >= 0) & (jj < k.nz)
-    lo, hi = k.lo[jj[ok], ii[ok]], k.hi[jj[ok], ii[ok]]
+    P = pk()   # the judge's: a column of the box over a course cell up to the envelope's top, or down to the ground
+    ii = ((g[:, 0] - P.x0) / P.cell).astype(int)
+    jj = ((g[:, 2] - P.z0) / P.cell).astype(int)
+    ok = (ii >= 0) & (ii < P.course.shape[1]) & (jj >= 0) & (jj < P.course.shape[0])
+    top = P.top[jj[ok], ii[ok]]
+    gr = P.ground[jj[ok], ii[ok]]
+    on = P.course[jj[ok], ii[ok]]
     y0 = g[ok, 1]
     y1 = y0 + h / FT
-    return bool((np.isfinite(hi) & (y0 < hi + k.clear) & (y1 > lo - 1.0)).any())
+    gr = np.where(np.isfinite(gr), gr, top - 12.0)
+    return bool((on & np.isfinite(top) & (y0 < top) & (y1 > gr - 1.0)).any())
 
 
 def build_skyline(col, bvh=None):
@@ -2383,7 +2634,7 @@ def build_skyline(col, bvh=None):
         X, Y, Z = ax * w / 2, ay * dd / 2, Vector((0, 0, h / 2))
         if footprint_on_course(Vector((p.x, p.y, z0)), X * (1 + 0.8 / w), Y * (1 + 0.8 / dd), h):
             continue   # the game's course runs there (the track beyond the stretch)
-        tower(E, Vector((p.x, p.y, z0)), ax, ay, w, dd, h, r)
+        tower(E, Vector((p.x, p.y, z0 - 40.0)), ax, ay, w, dd, h + 40.0, r)   # its base down into the ground (never floating)
     # the landmark: on the vista's axis, far
     z0 = S.b([0, end['centre'][1] - 200, 0])[2]
     for dist in range(950, 2000, 60):   # on the vista's axis, past wherever the game's course runs
@@ -2536,7 +2787,7 @@ def build_world(fog=True):
 
 
 # ---------------------------------------------------------------- the course check
-GROUND_OBJECTS = ('ground', 'road_marks')   # the N64 surface itself and the decals on it
+GROUND_OBJECTS = ('ground', 'road_marks', 'terrain')   # the N64 surface itself and the decals on it
 
 
 def keepout_check():
@@ -2574,7 +2825,7 @@ def keepout_check():
         M = np.concatenate(mat)
         W = np.asarray(ob.matrix_world)
         P = P @ W[:3, :3].T + W[:3, 3]
-        hit = ko().intrudes(to_game(P))
+        hit = pk().intrudes(to_game(P))
         if hit.any():
             per = {}
             for m in sorted(set(M[hit].tolist())):
@@ -2597,8 +2848,10 @@ def scene():
     sc.collection.children.link(col)
     build_ground(col)
     bvh = ground_bvh()
+    build_terrain(col)
     bobs = build_buildings(col, bvh)
     fac = BVHTree.FromObject(bobs[0], bpy.context.evaluated_depsgraph_get())
+    build_walls(col, fac)
     build_street(col, bvh, fac)
     build_props(col, bvh)
     build_furniture(col, bvh)
@@ -2688,14 +2941,18 @@ def review_cameras():
             hd.z = 0
             eye = c - d * 4.0 - hd.normalized() * 2.0 + Vector((0, 0, 1.6))
             cams['shopfront_close' + ('_b' if k else '')] = (eye, p - Vector((0, 0, 1.8)) - eye, 45.0)
-    # the owner's view in the game at field ~340 (5.6 s into the race): from the right-hand pavement up the left-hand shops
-    a = C.station_at(L, 230)
+    # the owner's frame in the game at 5.58 s (~/Downloads/rush-owner-notes/68.png): the chase camera behind a car on the right-hand
+    # pavement, looking up the street with the left-hand shops beyond the road
+    a = C.station_at(L, 420)
     c = Vector(S.b(a['centre']))
     n = Vector(S.b([a['centre'][0] + a['normal'][0], a['centre'][1], a['centre'][2] + a['normal'][1]])) - c
     hd = Vector(S.b([a['centre'][0] + a['heading'][0], a['centre'][1], a['centre'][2] + a['heading'][1]])) - c
     n.z = hd.z = 0
-    eye = on_ground(c - n.normalized() * 9.0) + Vector((0, 0, 1.7)) if GROUND.get('bvh') else c - n.normalized() * 9.0 + Vector((0, 0, 1.7))
-    cams['owner_f340_left_shops'] = (eye, hd.normalized() * 1.0 + n.normalized() * 0.55 + Vector((0, 0, 0.08)), 60.0)
+    eye = c - n.normalized() * 8.0 - hd.normalized() * 5.0 + Vector((0, 0, 2.6))
+    cams['owner_f340_left_shops'] = (eye, hd.normalized() * 1.0 + n.normalized() * 0.12 + Vector((0, 0, -0.1)), C.CAMERA_FOV_Y)
+    for name, eye, d in high_cameras():
+        if name.startswith('crest'):
+            cams[name] = (eye, d, C.CAMERA_FOV_Y)
     # a street tree and a street light, close, from the road
     def across(target, s_min):
         st = min((x for x in L['stations'] if x['s'] > s_min), key=lambda x: (Vector(S.b(x['centre'])) - target).to_2d().length)
@@ -2733,6 +2990,90 @@ def review_cameras():
             eye = c - f * 9.0 + Vector((0, 0, 1.5))
             cams['start_checker'] = (eye, c - eye, 55.0)
     return cams
+
+
+def high_cameras():
+    """cameras high over the stretch, where the car flies a crest or the camera rides up: one every ~45 m, 14 m over the road and 10 m
+    back, looking along and down it; one at each recorded eye (tools/rebuild/camera_eyes.json); the owner's jump at 12.25 s
+    (~/Downloads/rush-owner-notes/69.png: over the crest at the stretch's end, high, looking down the next street)"""
+    out = []
+    S1 = L['stations'][-1]['s']
+    for sv in np.arange(0.0, S1, 150.0):
+        a = C.station_at(L, sv)
+        c = Vector(S.b(a['centre']))
+        hd = Vector(S.b([a['centre'][0] + a['heading'][0], a['centre'][1], a['centre'][2] + a['heading'][1]])) - c
+        hd.z = 0
+        hd.normalize()
+        out.append((f'high_{int(sv):04d}', c + Vector((0, 0, 14.0)) - hd * 10.0, hd + Vector((0, 0, -0.45))))
+    if os.path.exists(keepout.EYES):
+        for k, e in enumerate(json.load(open(keepout.EYES))['eyes']):
+            p = Vector(S.b(e))
+            st = min(L['stations'], key=lambda x: (Vector(S.b(x['centre'])) - p).to_2d().length)
+            if (Vector(S.b(st['centre'])) - p).to_2d().length > 40.0:
+                continue   # an eye out on the rest of the track (the game's own scenery there, not the rebuild)
+            c = Vector(S.b(st['centre']))
+            hd = Vector(S.b([st['centre'][0] + st['heading'][0], st['centre'][1], st['centre'][2] + st['heading'][1]])) - c
+            hd.z = 0
+            out.append((f'eye_{k}', p, hd.normalized() + Vector((0, 0, -0.3))))
+    a = C.station_at(L, S1 - 30)
+    c = Vector(S.b(a['centre']))
+    hd = Vector(S.b([a['centre'][0] + a['heading'][0], a['centre'][1], a['centre'][2] + a['heading'][1]])) - c
+    hd.z = 0
+    hd.normalize()
+    out.append(('crest_1225', c + Vector((0, 0, 16.0)) - hd * 6.0, hd + Vector((0, 0, -0.42))))
+    return out
+
+
+def voidcheck():
+    """renders the stretch from the high cameras (Workbench, flat, the sky transparent) and counts the void: pixels with nothing
+    drawn that look below the horizon (the ground missing, a building standing on nothing). Writes OUT/void_<camera>.png (the void in
+    magenta) and OUT/void_report.json; fails past 0.2 % of a frame"""
+    bpy.ops.wm.open_mainfile(filepath=BLEND, load_ui=False)
+    sc = bpy.context.scene
+    for o in bpy.data.objects:
+        if o.get('still_only'):
+            o.hide_render = True
+    sc.render.engine = 'BLENDER_WORKBENCH'
+    sc.render.film_transparent = True
+    sc.display.shading.light = 'FLAT'
+    sc.display.shading.color_type = 'SINGLE'
+    W_, H_ = 320, 180
+    sc.render.resolution_x, sc.render.resolution_y = W_, H_
+    sc.render.resolution_percentage = 100
+    rep_, worst = {}, 0.0
+    for name, eye, d in high_cameras():
+        cd = bpy.data.cameras.new(name)
+        cd.sensor_fit = 'VERTICAL'
+        cd.angle_y = math.radians(C.CAMERA_FOV_Y)
+        cd.clip_start, cd.clip_end = 0.3, 4000
+        ob = bpy.data.objects.new(name, cd)
+        sc.collection.objects.link(ob)
+        ob.location = eye
+        ob.rotation_euler = Vector(d).to_track_quat('-Z', 'Y').to_euler()
+        sc.camera = ob
+        bpy.context.view_layer.update()
+        path = os.path.join(OUT, f'void_{name}.png')
+        sc.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        im = bpy.data.images.load(path)
+        px = np.array(im.pixels[:], np.float32).reshape(H_, W_, 4)
+        fr = [ob.matrix_world.to_3x3() @ v for v in cd.view_frame(scene=sc)]   # top-right, bottom-right, bottom-left, top-left
+        u = np.linspace(0, 1, W_)[None, :, None]
+        v = np.linspace(0, 1, H_)[:, None, None]   # row 0 the bottom
+        tr, br, bl, tl = [np.array(q) for q in fr]
+        dirs = (bl * (1 - u) + br * u) * (1 - v) + (tl * (1 - u) + tr * u) * v
+        below = dirs[..., 2] / np.linalg.norm(dirs, axis=2) < -0.03
+        void = (px[..., 3] < 0.5) & below
+        frac = float(void.mean())
+        worst = max(worst, frac)
+        px[void] = (1, 0, 1, 1)
+        im.pixels.foreach_set(px.ravel())
+        im.save()
+        rep_[name] = round(frac * 100, 3)
+    json.dump({'void_percent': rep_, 'worst_percent': round(worst * 100, 3)}, open(os.path.join(OUT, 'void_report.json'), 'w'), indent=1)
+    print('void check: worst %.3f %% (%s)' % (worst * 100, ', '.join(f'{k} {v}' for k, v in rep_.items() if v > 0.2)))
+    if worst > 0.002 and '--void-warn' not in argv:
+        raise SystemExit('void below the horizon from the high cameras: %.3f %% (void_report.json)' % (worst * 100))
 
 
 def shoot_all(prefix):
@@ -2790,6 +3131,8 @@ if STAGE == 'scene':
     scene()
 elif STAGE == 'still':
     still()
+elif STAGE == 'voidcheck':
+    voidcheck()
 elif STAGE == 'clay':
     clay()
 else:
