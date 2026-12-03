@@ -947,7 +947,8 @@ def build_terrain(col):
         for i in range(nx - 1):
             if oncourse[j, i] and oncourse[j + 1, i] and oncourse[j, i + 1] and oncourse[j + 1, i + 1]:
                 continue
-            q = [(X(i), f[j, i] - 1.0, Z(j)), (X(i + 1), f[j, i + 1] - 1.0, Z(j)), (X(i + 1), f[j + 1, i + 1] - 1.0, Z(j + 1)), (X(i), f[j + 1, i] - 1.0, Z(j + 1))]
+            dz_ = 26.0 if REMASTER[0] else 1.0   # under the original's own hillsides and yards when they are there
+            q = [(X(i), f[j, i] - dz_, Z(j)), (X(i + 1), f[j, i + 1] - dz_, Z(j)), (X(i + 1), f[j + 1, i + 1] - dz_, Z(j + 1)), (X(i), f[j + 1, i] - dz_, Z(j + 1))]
             P = [Vector(S.b(v)) for v in q]
             if (P[1] - P[0]).cross(P[3] - P[0]).z < 0:
                 P = P[::-1]
@@ -1771,6 +1772,116 @@ def build_buildings(col, bvh):
         for ob in (Gn.build(col), En.build(col)):
             ob['n64_match'] = 'track4_layout.json lots ' + ', '.join(f'{i} ({sd} s {a}..{b})' for i, sd, a, b in SKIPPED_LOTS)
             N64_MATCHED[ob.name] = ob['n64_match']
+    return obs
+
+
+# ---------------------------------------------------------------- the original's buildings, remastered
+N64_FAMILY = {   # the original texture's family -> (the rebuild's PBR set, tile metres, roughness, metallic)
+    'brick': ('brick_wall_10', 2.2, 0.85, 0.0), 'brick_brown': ('dark_brick_wall', 2.4, 0.85, 0.0),
+    'stucco': ('beige_wall_001', 2.4, 0.85, 0.0), 'stucco_warm': ('painted_plaster_wall', 2.5, 0.85, 0.0),
+    'stucco_colour': ('painted_plaster_wall', 2.5, 0.85, 0.0), 'concrete': ('concrete_wall_003', 2.6, 0.8, 0.0),
+    'glass': (None, 1.0, 0.08, 0.6), 'grass': ('leafy_grass', 2.0, 0.9, 0.0), 'sign': (None, 1.0, 0.5, 0.0)}
+
+
+def n64_material(key, info):
+    """the remaster's material for an original texture: its family's PBR set, tinted to the original's wall colour (a little deeper)"""
+    name = 'n64m_%x' % key
+    if name in MATS:
+        return name
+    fam = info['family'] if info else 'concrete'
+    tid, tile, rough, metal = N64_FAMILY.get(fam, N64_FAMILY['concrete'])
+    col = np.array(info['colour']) if info else np.array([0.4, 0.4, 0.42])
+    tint = tuple(float(v) for v in np.clip(col * (1.15 if tid else 0.6), 0.02, 0.95))
+    TILE[name] = (tid, tile, tint, rough, metal)
+    MATS[name] = make_pbr(name, tid, tint, rough, metal)
+    return name
+
+
+def window_unit(G, E, P, n, up, w, h, lit, near=True):
+    """a window on a remastered facade: the glass and the room behind it (lit or dark as the original's), a frame 6 cm proud, a sill"""
+    right = up.cross(n).normalized()
+    c = P + n * 0.03
+    q = [c - right * w / 2 - up * h / 2, c + right * w / 2 - up * h / 2, c + right * w / 2 + up * h / 2, c - right * w / 2 + up * h / 2]
+    E.quad(q, 'emit_rooms', atlas_uv(R.choice([0, 1, 2, 4, 6, 9]) if lit else R.choice([3, 5, 7, 11])))
+    if not near:   # far off: the lit or dark glass alone (the frame would be under a pixel)
+        return
+    for (a, b, sz) in ((q[0], q[1], (w + 0.12, 0.06, 0.06)), (q[3], q[2], (w + 0.12, 0.06, 0.06))):
+        G.box((a + b) / 2 + n * 0.03, right, n, sz, 'metal_dark')
+    for (a, b) in ((q[0], q[3]), (q[1], q[2])):
+        G.box((a + b) / 2 + n * 0.03, right, n, (0.06, 0.06, h), 'metal_dark')
+    G.box((q[0] + q[1]) / 2 + n * 0.06 - up * 0.05, right, n, (w + 0.2, 0.12, 0.06), 'trim')
+
+
+def build_n64_city(col, path):
+    """every building, wall and hillside the original draws in and around the stretch (its scenery triangles from the dump: not its
+    ground, trees, decals or race furniture), with its own massing, re-skinned in the PBR set of its texture's family and colour; its
+    windows where its texture has them, each a real unit, lit as the original's; its signs and billboards with the rebuild's own
+    designs over the same panels"""
+    import n64_remaster as NR
+    d = np.load(path, allow_pickle=True)
+    info = NR.texture_info(d)
+    T, M, U = d['tris'], d['meta'], d['uvs']
+    cs = np.array([[s_['centre'][0], s_['centre'][2]] for s_ in L['stations']])
+    c = T.mean(1)
+    dist = np.min(np.hypot(c[:, None, 0] - cs[None, :, 0], c[:, None, 2] - cs[None, :, 1]), axis=1)
+    furn = {tuple(np.round(np.array(q) * 4).astype(int)) for q in L.get('furniture', [])}
+    keep = (dist < float(opt('--n64-far', '3000'))) & ~np.isin(M[:, 0], np.array(sorted(NR.GROUND_KEYS), np.uint64)) & (M[:, 2] == 0) & (M[:, 3] == 0)
+    G, E = Geo('n64_city'), Geo('n64_city_lit')
+    emit_mat('emit_rooms', 'rooms', 1.4)
+    emit_mat('emit_shops', 'shops', 1.7)
+    emit_mat('emit_fanlight', 'lamp_lens', 0.9)
+    emit_mat('emit_lamp', 'lamp_lens', 9.0)
+    nwin, nsign, signs = 0, 0, {}
+    for i in np.flatnonzero(keep):
+        t = T[i]
+        if any(tuple(np.round(v * 4).astype(int)) in furn for v in t):
+            continue   # the start's race furniture: the game's own (render2 draws it)
+        key = int(M[i, 0])
+        inf = info.get(key)
+        P = [Vector(S.b(tuple(v))) for v in t]
+        nrm = (P[1] - P[0]).cross(P[2] - P[0])
+        if nrm.length < 1e-6:
+            continue
+        nrm.normalize()
+        if inf and inf['family'] == 'sign':   # the rebuild's own sign over the original's panel (no brand, no copied art)
+            b = signs.setdefault(key, next_business('box'))
+            w_, h_ = inf['w'], inf['h']
+            E.quad(P, emit_mat('emit_' + b['name'], b['name'], 6.0).name, [(q[0] / w_, 1 - q[1] / h_) for q in U[i]])
+            nsign += 1
+            continue
+        G.quad(P, n64_material(key, inf))
+        if not inf or not inf['windows'] or abs(nrm.z) > 0.3:
+            continue
+        # the windows: the texture's window rectangles, as often as the texture repeats over this triangle
+        uv = U[i]
+        A = np.array([[uv[1][0] - uv[0][0], uv[2][0] - uv[0][0]], [uv[1][1] - uv[0][1], uv[2][1] - uv[0][1]]])
+        if abs(np.linalg.det(A)) < 1e-6:
+            continue
+        Ai = np.linalg.inv(A)
+        w_, h_ = inf['w'], inf['h']
+        u_lo, u_hi = uv[:, 0].min(), uv[:, 0].max()
+        v_lo, v_hi = uv[:, 1].min(), uv[:, 1].max()
+        for tx in range(int(np.floor(u_lo / w_)), int(np.ceil(u_hi / w_)) + 1):
+            for ty in range(int(np.floor(v_lo / h_)), int(np.ceil(v_hi / h_)) + 1):
+                for (x0, y0, x1, y1, lit) in inf['windows']:
+                    um, vm = tx * w_ + (x0 + x1) / 2, ty * h_ + (y0 + y1) / 2
+                    ab = Ai @ np.array([um - uv[0][0], vm - uv[0][1]])
+                    if ab[0] < -1e-6 or ab[1] < -1e-6 or ab.sum() > 1 + 1e-6:
+                        continue
+                    world = lambda u_, v_: P[0] + (P[1] - P[0]) * float((Ai @ np.array([u_ - uv[0][0], v_ - uv[0][1]]))[0]) + \
+                        (P[2] - P[0]) * float((Ai @ np.array([u_ - uv[0][0], v_ - uv[0][1]]))[1])
+                    pc = world(um, vm)
+                    pw = (world(tx * w_ + x1, vm) - world(tx * w_ + x0, vm)).length
+                    ph = (world(um, ty * h_ + y1) - world(um, ty * h_ + y0)).length
+                    if pw < 0.3 or ph < 0.4 or pw > 6 or ph > 6:
+                        continue
+                    window_unit(G, E, pc, nrm, Vector((0, 0, 1)), pw * 0.92, ph * 0.92, lit, near=dist[i] < 400)
+                    nwin += 1
+    print('n64 city: %d faces, %d windows, %d sign panels (%d signs)' % (int(keep.sum()), nwin, nsign, len(signs)))
+    obs = [G.build(col), E.build(col)]
+    for ob in obs:
+        ob['n64_match'] = 'the original\'s buildings, walls and hillsides at their own places (remastered from the dump, which is not in git)'
+        N64_MATCHED[ob.name] = ob['n64_match']
     return obs
 
 
@@ -2841,6 +2952,9 @@ def keepout_check():
 
 
 # ---------------------------------------------------------------- stages
+REMASTER = [False]
+
+
 def scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
@@ -2848,15 +2962,21 @@ def scene():
     sc.collection.children.link(col)
     build_ground(col)
     bvh = ground_bvh()
+    dump = opt('--n64', '/tmp/online-rebuild/work/layout.npz')
+    REMASTER[0] = os.path.exists(dump) and '--procedural' not in argv
     build_terrain(col)
-    bobs = build_buildings(col, bvh)
+    if REMASTER[0]:   # the original's own buildings, remastered (the dump is local: without it, the procedural blocks)
+        bobs = build_n64_city(col, dump)
+    else:
+        bobs = build_buildings(col, bvh)
     fac = BVHTree.FromObject(bobs[0], bpy.context.evaluated_depsgraph_get())
     build_walls(col, fac)
     build_street(col, bvh, fac)
     build_props(col, bvh)
     build_furniture(col, bvh)
     build_overhead(col, fac)
-    build_skyline(col, bvh)
+    if not REMASTER[0]:
+        build_skyline(col, bvh)   # (remastered: the original's own towers are in the city)
     lights = bpy.data.collections.new('lights')
     sc.collection.children.link(lights)
     build_lights(lights)

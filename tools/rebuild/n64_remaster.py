@@ -1,0 +1,135 @@
+"""tools/rebuild/n64_remaster.py -- the stretch's buildings as remasters of the original's own: each N64 building the game draws there,
+its massing exactly (footprint, height, setbacks, roofline: its own faces), re-skinned with the rebuild's PBR sets in the colour family of
+its original texture, and its windows where the original has them (found in its texture, repeated as the texture repeats), each a real
+unit (frame, sill, glass, a room behind it lit or dark as the original's window is).
+
+Input: tools/rebuild/extract.py's dump (layout.npz: the triangles, their texture keys and uvs, the texels), local only: it is the
+game's data and never goes into git, nor does anything taken from it but the geometry built here from its measurements.
+
+  clusters(npz, layout, S)  -> the N64 buildings: [{'tris': (n, 3, 3) game ft, 'keys', 'uvs', 'height_m', 'centre'}]
+  texture_info(npz)         -> key -> {'family', 'colour', 'windows': [(u0, v0, u1, v1, lit), ...] in texels, 'w', 'h'}
+"""
+import colorsys
+
+import numpy as np
+
+FT = 0.3048
+# the layout's ground and road texture keys (layout.py): not buildings
+GROUND_KEYS = {0xfcf42347fee8b9d9, 0x53ab51a762c94273, 0xad6e4008eb97e856, 0xd9cdd6c7882e5d82, 0xd94461d5d70a356f, 0xeee5f209c51829b8,
+               0x2602d4e774b9758d, 0xef430f485292ece9, 0x20ff6d241a65871c, 0x5c07b56ad05c8a36, 0x9d23a7c879f00371, 0x3c5a401bc051ffc4}
+
+
+def texture_info(d):
+    out = {}
+    for k, w, h, hx in zip(d['texkeys'], d['texw'], d['texh'], d['texhex']):
+        a = np.frombuffer(bytes.fromhex(str(hx)), np.uint8).reshape(int(h), int(w), 4).astype(np.float32) / 255
+        rgb, al = a[..., :3], a[..., 3]
+        solid = al > 0.5
+        if not solid.any():
+            continue
+        lum = rgb @ np.array([0.3, 0.59, 0.11])
+        med = float(np.median(lum[solid]))
+        wall = solid & (np.abs(lum - med) < 0.12)
+        col = rgb[wall].mean(0) if wall.any() else rgb[solid].mean(0)
+        hh, ss, vv = colorsys.rgb_to_hsv(*col)
+        spread = float(rgb[solid].std(0).mean())
+        if ss > 0.2 and 0.17 < hh < 0.45 and vv < 0.7:
+            fam = 'grass'
+        elif spread > 0.22 and w >= 32:
+            fam = 'sign'   # lettering, pictures: a sign or a billboard (the rebuild puts its own design there)
+        elif vv < 0.22 and (col[2] >= col[0] or ss < 0.25):
+            fam = 'glass'
+        elif ss > 0.3 and (hh < 0.08 or hh > 0.92):
+            fam = 'brick'
+        elif ss > 0.25 and 0.05 <= hh < 0.14:
+            fam = 'brick_brown' if vv < 0.5 else 'stucco_warm'
+        elif ss < 0.15 and vv > 0.6:
+            fam = 'stucco'
+        elif ss < 0.15:
+            fam = 'concrete'
+        else:
+            fam = 'stucco_colour'
+        # the windows: rectangles of texels off the wall's light (brighter: lit; darker: dark glass)
+        mask = solid & (np.abs(lum - med) > 0.16)
+        seen = np.zeros_like(mask)
+        wins = []
+        H, W = mask.shape
+        for y in range(H):
+            for x in range(W):
+                if mask[y, x] and not seen[y, x]:
+                    st, pts = [(y, x)], []
+                    seen[y, x] = True
+                    while st:
+                        cy, cx = st.pop()
+                        pts.append((cy, cx))
+                        for ny_, nx_ in ((cy + 1, cx), (cy - 1, cx), (cy, cx + 1), (cy, cx - 1)):
+                            if 0 <= ny_ < H and 0 <= nx_ < W and mask[ny_, nx_] and not seen[ny_, nx_]:
+                                seen[ny_, nx_] = True
+                                st.append((ny_, nx_))
+                    ys, xs = [p[0] for p in pts], [p[1] for p in pts]
+                    bw, bh = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+                    if len(pts) >= 3 and bw >= 2 and bh >= 2 and len(pts) >= 0.45 * bw * bh and bw < W and bh < H:
+                        lit = float(np.mean([lum[p] for p in pts])) > med
+                        wins.append((min(xs), min(ys), max(xs) + 1, max(ys) + 1, lit))
+        out[int(k)] = {'family': fam, 'colour': tuple(float(c) for c in col), 'windows': wins, 'w': int(w), 'h': int(h)}
+    return out
+
+
+def clusters(d, L, hw_ft=300.0, far_ft=0.0, min_height_m=4.0):
+    """the N64 buildings in the corridor (within hw_ft of the stretch; out to far_ft too if given): the scenery's triangles (not the
+    ground, the trees, the decals), joined where they share a vertex, then where their footprints touch"""
+    T, M, U = d['tris'], d['meta'], d['uvs']
+    cs = np.array([[s['centre'][0], s['centre'][2]] for s in L['stations']])
+    c = T.mean(1)
+    dist = np.min(np.hypot(c[:, None, 0] - cs[None, :, 0], c[:, None, 2] - cs[None, :, 1]), axis=1)
+    keep = (dist < max(hw_ft, far_ft)) & ~np.isin(M[:, 0].astype(np.uint64), np.array(sorted(GROUND_KEYS), np.uint64)) \
+        & (M[:, 2] == 0) & (M[:, 3] == 0)
+    idx = np.flatnonzero(keep)
+    parent = {i: i for i in idx}
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    vmap = {}
+    for i in idx:
+        for v in T[i]:
+            key = tuple(np.round(v * 4).astype(int))
+            j = vmap.setdefault(key, i)
+            if j != i:
+                ra, rb = find(i), find(j)
+                if ra != rb:
+                    parent[ra] = rb
+    groups = {}
+    for i in idx:
+        groups.setdefault(find(i), []).append(i)
+    gl = list(groups.values())
+    # join groups whose footprints overlap (a facade and its roof drawn apart)
+    bb = [(T[g][..., 0].min(), T[g][..., 2].min(), T[g][..., 0].max(), T[g][..., 2].max()) for g in gl]
+    par = list(range(len(gl)))
+
+    def f2(a):
+        while par[a] != a:
+            par[a] = par[par[a]]
+            a = par[a]
+        return a
+    for a in range(len(gl)):
+        for b in range(a + 1, len(gl)):
+            A, B = bb[a], bb[b]
+            if A[0] <= B[2] + 1 and B[0] <= A[2] + 1 and A[1] <= B[3] + 1 and B[1] <= A[3] + 1:
+                ia, ib = f2(a), f2(b)
+                if ia != ib:
+                    par[ia] = ib
+    merged = {}
+    for a, g in enumerate(gl):
+        merged.setdefault(f2(a), []).extend(g)
+    out = []
+    for g in merged.values():
+        t = T[g]
+        hgt = (t[..., 1].max() - t[..., 1].min()) * FT
+        if hgt < min_height_m:
+            continue
+        out.append({'tris': t, 'keys': M[g, 0].astype(np.uint64), 'uvs': U[g], 'height_m': hgt, 'centre': t.reshape(-1, 3).mean(0),
+                    'near_ft': float(dist[g].min())})
+    return out
