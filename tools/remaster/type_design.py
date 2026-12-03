@@ -429,8 +429,12 @@ def g_5(m, g):
 
 
 def g_3(m, g):
-    return union(frame(m, g.x0, m.top, g.x1, m.base, closed='trb', corners='tr br'),
-                 hbar(m, g.x0 + g.width * 0.15, g.x1, m.mid))
+    """Two bowls open on the left, stacked as the B's (the upper a little narrower), the middle bar from a fifth in."""
+    y = m.mid
+    up = frame(m, g.x0, m.top, g.x1 - g.width * 0.05, y + m.bar / 2, closed='trb', corners='tr br',
+               radius=bowl_radius(m, m.top, y + m.bar / 2))
+    low = frame(m, g.x0, y - m.bar / 2, g.x1, m.base, closed='trb', corners='tr br', radius=bowl_radius(m, y - m.bar / 2, m.base))
+    return diff(union(up, low), rect(g.x0 - 1, y - m.bar / 2 - 0.01, g.x0 + g.width * 0.2, y + m.bar / 2 + 0.01))
 
 
 def g_6(m, g):
