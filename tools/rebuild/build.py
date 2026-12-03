@@ -35,11 +35,13 @@ import sys
 
 import bpy
 import bmesh
+import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
+import keepout  # noqa: E402
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 STAGE = argv[0] if argv else 'scene'
@@ -61,13 +63,34 @@ L = C.load_layout()
 S = C.Space(L)
 R = random.Random(2049)
 FT = C.FT
+_KO = []
+CLEAR_M = keepout.CLEAR_FT * FT + 0.3   # what overhangs the course stays this high above it (the chase camera, a car over a crest)
+
+
+def ko():
+    """the game's course and its chase camera's space (keepout.py: from the track's road / collision resource)"""
+    if not _KO:
+        _KO.append(keepout.KeepOut())
+    return _KO[0]
+
+
+def to_game(pts):
+    """Blender metres (n, 3) -> the game's world (feet; S.game, vectorised)"""
+    q = np.asarray(pts, np.float64).reshape(-1, 3)
+    o = S.o
+    return np.c_[o[0] - q[:, 0] / FT, o[1] + q[:, 2] / FT, o[2] - q[:, 1] / FT]
+
+
+def on_course(*pts):
+    """does any of these points (Blender) stand where the game's cars or chase camera go"""
+    return bool(ko().intrudes(to_game([tuple(p) for p in pts])).any())
 
 # ---------------------------------------------------------------- materials
 # name: (texture id or None, tile metres, tint, roughness, metallic)
 TILE = {   # a rainy night: dark cool albedos (the light's colour carries the warmth), the road and pavements wet (low roughness)
     'road_asphalt': ('asphalt_02', 4.0, (0.25, 0.26, 0.29), 0.1, 0.0),
     'gutter': ('brushed_concrete', 1.5, (0.33, 0.34, 0.38), 0.25, 0.0),
-    'pavement': ('concrete_pavement', 2.4, (0.42, 0.44, 0.5), 0.4, 0.0),
+    'pavement': ('concrete_pavement', 2.4, (0.36, 0.4, 0.5), 0.4, 0.0),
     'kerb': ('brushed_concrete', 1.5, (0.45, 0.46, 0.5), 0.4, 0.0),
     'plaza': ('rectangular_facade_tiles', 2.0, (0.38, 0.38, 0.43), 0.4, 0.0),
     'grass': ('leafy_grass', 2.0, (0.32, 0.42, 0.34), 0.9, 0.0),
@@ -106,8 +129,8 @@ TILE = {   # a rainy night: dark cool albedos (the light's colour carries the wa
     'road_wear': ('asphalt_02', 4.0, (0.17, 0.17, 0.19), 0.06, 0.0),
     'road_patch_dark': ('asphalt_02', 2.6, (0.16, 0.16, 0.18), 0.14, 0.0),
     'road_patch_light': ('asphalt_02', 3.3, (0.34, 0.34, 0.37), 0.35, 0.0),
-    'pavement_b': ('herringbone_pavement_02', 1.6, (0.42, 0.41, 0.46), 0.4, 0.0),
-    'pavement_c': ('pavement_03', 2.4, (0.45, 0.46, 0.5), 0.4, 0.0),
+    'pavement_b': ('herringbone_pavement_02', 1.6, (0.36, 0.37, 0.47), 0.4, 0.0),
+    'pavement_c': ('pavement_03', 2.4, (0.38, 0.41, 0.5), 0.4, 0.0),
     'kerb_stone': ('brushed_concrete', 1.2, (0.52, 0.53, 0.58), 0.4, 0.0),
     'glass_dark': (None, 1.0, (0.02, 0.025, 0.03), 0.08, 0.0),
 }
@@ -296,25 +319,128 @@ class Geo:
 
 
 # ---------------------------------------------------------------- ground
-PAVE = 0.12   # the pavements raised above the road (m): the N64 pavement is flush; a kerb needs its step (view only: a car on the
-              # pavement sits PAVE low in the rebuilt view)
+# The ground is the game's own drivable surface (the track's road / collision resource, keepout.py): its polys at their exact heights,
+# camber and edges, so the cars sit on what is drawn. The drawn N64 ground (track4_layout.json 'ground', from a dump of what the game
+# drew) only tells each part of it what it is: road (with the road texture's u, which places the markings), pavement, plaza, grass,
+# the start line's chequer (with its texel uv): every collision poly is cut by the drawn triangles over it, seen from above.
+GROUND = {}
 
 
-def lifted(g, p):
-    q = Vector(S.b(p))
-    if g['class'] in ('pavement', 'plaza'):
-        q.z += PAVE
-    return q
+def newell(p):
+    n = np.zeros(3)
+    for a, b in zip(p, np.roll(p, -1, 0)):
+        n += np.array([(a[1] - b[1]) * (a[2] + b[2]), (a[2] - b[2]) * (a[0] + b[0]), (a[0] - b[0]) * (a[1] + b[1])])
+    return n
 
 
-def ground_bvh(classes=('road', 'pavement', 'plaza', 'grass', 'start_line')):
-    vs, fs = [], []
-    for g in L['ground']:
-        if g['class'] in classes:
-            k = len(vs)
-            vs += [lifted(g, p) for p in g['v']]
-            fs.append((k, k + 1, k + 2))
-    return BVHTree.FromPolygons(vs, fs)
+def clip_convex(poly, clipper):
+    """Sutherland-Hodgman: poly (list of (x, z)) clipped by a convex polygon (either winding)"""
+    cw = sum((clipper[i][0] * clipper[(i + 1) % len(clipper)][1] - clipper[(i + 1) % len(clipper)][0] * clipper[i][1]) for i in range(len(clipper))) < 0
+    out = list(poly)
+    for i in range(len(clipper)):
+        a, b = clipper[i], clipper[(i + 1) % len(clipper)]
+        side = lambda p: ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) * (-1 if cw else 1)
+        inp, out = out, []
+        for j in range(len(inp)):
+            p, q = inp[j], inp[(j + 1) % len(inp)]
+            sp, sq = side(p), side(q)
+            if sp >= 0:
+                out.append(p)
+            if (sp >= 0) != (sq >= 0):
+                t = sp / (sp - sq)
+                out.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+        if len(out) < 3:
+            return None
+    return out
+
+
+def area2(p):
+    return abs(sum(p[i][0] * p[(i + 1) % len(p)][1] - p[(i + 1) % len(p)][0] * p[i][1] for i in range(len(p)))) / 2
+
+
+def bary(tri, x, z):
+    (x0, z0), (x1, z1), (x2, z2) = tri
+    d = (z1 - z2) * (x0 - x2) + (x2 - x1) * (z0 - z2)
+    if abs(d) < 1e-12:
+        return (1 / 3, 1 / 3, 1 / 3)
+    a = ((z1 - z2) * (x - x2) + (x2 - x1) * (z - z2)) / d
+    b = ((z2 - z0) * (x - x2) + (x0 - x2) * (z - z2)) / d
+    return (a, b, 1 - a - b)
+
+
+def collision_ground():
+    """the pieces of the game's drivable surface in the rebuilt corridor: (points in game feet, class, per-point road u or None,
+    per-point texel uv or None); then the drawn N64 ground that is not over the course (raised plazas, verges behind the walls): as
+    drawn"""
+    k = ko()
+    hw = L['stretch']['half_width']
+    cs = np.array([[s['centre'][0], s['centre'][2]] for s in L['stations']])
+    tris = []
+    for t in L['ground']:
+        v = np.array(t['v'], np.float64)
+        if t['class'] == 'start_line' and abs(newell(v)[1]) < 0.7 * np.linalg.norm(newell(v)):
+            continue
+        tris.append((v, t['class'], t.get('u'), t.get('uv')))
+    bb = np.array([[v[:, 0].min(), v[:, 2].min(), v[:, 0].max(), v[:, 2].max()] for v, *_ in tris])
+    pieces = []
+    used = set()
+    for p in k.polys:
+        c = p.mean(0)
+        if np.min(np.hypot(cs[:, 0] - c[0], cs[:, 1] - c[2])) > hw:
+            continue
+        i, j = int((c[0] - k.x0) / keepout.CELL), int((c[2] - k.z0) / keepout.CELL)
+        if not k.course[j, i]:
+            continue
+        n = newell(p)
+        if abs(n[1]) < 0.05 * np.linalg.norm(n):
+            continue
+        Y = lambda x, z: p[0][1] - (n[0] * (x - p[0][0]) + n[2] * (z - p[0][2])) / n[1]
+        poly = [(q[0], q[2]) for q in p]
+        full = area2(poly)
+        if full < 1e-4:
+            continue
+        cand = np.flatnonzero((bb[:, 0] <= p[:, 0].max()) & (bb[:, 2] >= p[:, 0].min()) & (bb[:, 1] <= p[:, 2].max()) & (bb[:, 3] >= p[:, 2].min()))
+        covered, near = 0.0, None
+        for ti in cand:
+            v, cls, us, uvs = tris[ti]
+            tri = [(q[0], q[2]) for q in v]
+            piece = clip_convex(poly, tri)
+            if not piece or area2(piece) < 1e-3:
+                continue
+            mx = sum(q[0] for q in piece) / len(piece)
+            mz = sum(q[1] for q in piece) / len(piece)
+            w = bary(tri, mx, mz)
+            if abs(sum(w[m] * v[m][1] for m in range(3)) - Y(mx, mz)) > 3.3:
+                continue   # a drawn triangle over this one (a banner, an overpass), not its own surface
+            pts, pu, puv = [], [], []
+            for x, z in piece:
+                w = bary(tri, x, z)
+                pts.append((x, Y(x, z), z))
+                pu.append(sum(w[m] * us[m] for m in range(3)) if us else None)
+                puv.append(tuple(sum(w[m] * uvs[m][e] for m in range(3)) for e in range(2)) if uvs else None)
+            pieces.append((pts, cls, pu if us else None, puv if uvs else None))
+            used.add(int(ti))
+            covered += area2(piece)
+            near = cls
+        if covered < 0.98 * full:   # what the drawn ground leaves bare: the poly itself, under the pieces
+            if near is None:
+                d = [np.hypot(*(tris[ti][0].mean(0)[[0, 2]] - c[[0, 2]])) for ti in cand] if len(cand) else []
+                near = tris[cand[int(np.argmin(d))]][1] if d else 'pavement'
+            pieces.append(([(q[0], q[1] - 0.008, q[2]) for q in p], near if near != 'start_line' else 'road', None, None))
+    for ti, (v, cls, us, uvs) in enumerate(tris):
+        if ti in used:
+            continue
+        c = v.mean(0)
+        i, j = int((c[0] - k.x0) / keepout.CELL), int((c[2] - k.z0) / keepout.CELL)
+        if 0 <= i < k.nx and 0 <= j < k.nz and k.course[j, i] and abs(c[1] - k.hi[j, i]) < 3.3:
+            continue   # over the course: the course's own surface is drawn there
+        pieces.append(([tuple(q) for q in v], cls, list(us) if us else None, [tuple(q) for q in uvs] if uvs else None))
+    return pieces
+
+
+def ground_bvh(classes=None):
+    """the ground (the game's drivable surface) as a BVH in Blender metres: what everything stands on"""
+    return GROUND['bvh']
 
 
 def clip_poly_u(poly, u0, u1):
@@ -347,52 +473,56 @@ MARKS = [(1.0, 9.5, 'gutter', 0.002), (246.5, 255.0, 'gutter', 0.002), (16.0, 34
 def build_ground(col):
     g = Geo('ground')
     marks = Geo('road_marks')
-    for t in L['ground']:
-        cls = t['class']
-        pts = [Vector(S.b(p)) for p in t['v']]
-        n = (pts[1] - pts[0]).cross(pts[2] - pts[0])
-        if n.length < 1e-6:
-            continue
-        if cls == 'start_line':
-            if abs(n.normalized().z) < 0.7 or max(p[1] for p in t['v']) > min(p[1] for p in t['v']) + 3:
-                continue   # the start gantry's banners: not ground
-            uv = [(q[0] / 32, q[1] / 32) for q in t['uv']]
-            g.quad(pts, 'start_check', uv)
-            continue
-        if cls == 'road':
-            g.quad(pts, 'road_asphalt')
-            us = t['u']
-            for u0, u1, m, lift in MARKS:
-                poly = clip_poly_u([(p, u) for p, u in zip(pts, us)], u0, u1)
-                if poly:
-                    up = Vector((0, 0, lift + 0.003))
-                    marks.quad([p + up for p, _ in poly], m)
-            continue
-        nz = abs(n.normalized().z)
-        m = {'pavement': 'pavement', 'plaza': 'plaza', 'grass': 'grass'}.get(cls, 'pavement')
-        if m == 'pavement':   # each block its own paving
-            c = sum((Vector(S.b(p)) for p in t['v']), Vector()) / 3
-            near = min(L['stations'][::3], key=lambda x: (Vector(S.b(x['centre'])) - c).to_2d().length)
-            m = ('pavement', 'pavement_b', 'pavement_c')[int(near['s'] // 260) % 3]
-        if nz < 0.6:
-            m = 'kerb'
-        g.quad([lifted(t, p) for p in t['v']], m)
-    # the start line's chequer (the N64 texel uv: 32 texels a square pair): an image of 2 x 2 squares, worn white paint on asphalt (an
-    # image, not a procedural checker: the glTF export carries it)
-    if 'start_check' not in MATS:
+    if 'start_check' not in MATS:   # the start line's chequer: an image (the glTF export carries it), on the N64 texel uv
         m = mat_plain_image('start_check', 'start_check')
         m.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.25
+    vs, fs = [], []
+    for pts, cls, us, uvs in collision_ground():
+        P = [Vector(S.b(q)) for q in pts]
+        vs += P
+        fs.append(tuple(range(len(vs) - len(P), len(vs))))
+        n = (P[1] - P[0]).cross(P[2] - P[0]) if len(P) >= 3 else Vector((0, 0, 1))
+        if n.length < 1e-9:
+            continue
+        if n.z < 0:   # face up
+            P, us, uvs = P[::-1], us[::-1] if us else us, uvs[::-1] if uvs else uvs
+        if cls == 'start_line':
+            g.quad(P, 'start_check', [(q[0] / 32, q[1] / 32) for q in uvs])
+            continue
+        if cls == 'road':
+            g.quad(P, 'road_asphalt')
+            if us:
+                for u0, u1, m, lift in MARKS:
+                    poly = clip_poly_u(list(zip(P, us)), u0, u1)
+                    if poly:
+                        up = Vector((0, 0, lift + 0.003))
+                        marks.quad([p + up for p, _ in poly], m)
+            continue
+        m = {'pavement': 'pavement', 'plaza': 'plaza', 'grass': 'grass'}.get(cls, 'pavement')
+        if m == 'pavement':   # each block its own paving
+            c = sum(P, Vector()) / len(P)
+            near = min(L['stations'][::3], key=lambda x: (Vector(S.b(x['centre'])) - c).to_2d().length)
+            m = ('pavement', 'pavement_b', 'pavement_c')[int(near['s'] // 260) % 3]
+        if abs(n.normalized().z) < 0.6:
+            m = 'kerb'
+        g.quad(P, m)
+    GROUND['bvh'] = BVHTree.FromPolygons(vs, fs)
     kerbs(g, marks)
     road_detail(marks)
     return [g.build(col), marks.build(col)]
+
+
+def on_ground(p, lift=0.0):
+    """p dropped onto the ground (the game's drivable surface), lifted by `lift`"""
+    hit = GROUND['bvh'].ray_cast(Vector((p.x, p.y, p.z + 6.0)), Vector((0, 0, -1)), 30.0)
+    return (hit[0] + Vector((0, 0, lift))) if hit[0] is not None else p + Vector((0, 0, lift))
 
 
 def road_point(sv, u, lift=0.005):
     """a point on the road surface at arc length sv and road texel u (0 left edge .. 256 right edge)"""
     x = C.station_at(L, sv)
     a, b = Vector(S.b(x['left'])), Vector(S.b(x['right']))
-    p = a.lerp(b, u / 256.0)
-    return p + Vector((0, 0, lift))
+    return on_ground(a.lerp(b, u / 256.0), lift)
 
 
 def road_quad(G, s0, s1, u0, u1, m, lift, uv=None, rot=0.0):
@@ -454,41 +584,39 @@ GAPS = []   # the road edges with no pavement beside them (the cross streets): (
 
 
 def kerbs(g, marks):
-    """the kerb along each road edge where a pavement is beside it: its face (road to PAVE), a stone top 0.3 m wide; a drain (a grate
-    in the gutter, an inlet in the kerb) every 30 m"""
-    pav = ground_bvh(('pavement', 'plaza'))
+    """the kerb along each road edge where a pavement is beside it (the drawn N64 ground says where): a stone strip 0.3 m wide laid on
+    the game's surface (flush: the game's pavement is level with its road); a drain (a grate in the gutter, an inlet slot) every 30 m"""
+    vs, fs = [], []
+    for t in L['ground']:
+        if t['class'] in ('pavement', 'plaza'):
+            vs += [Vector(S.b(p)) for p in t['v']]
+            fs.append((len(vs) - 3, len(vs) - 2, len(vs) - 1))
+    pav = BVHTree.FromPolygons(vs, fs)
     st = L['stations']
     for side in ('left', 'right'):
         prev = None
         n = 0
         for k, x in enumerate(st):
-            e = Vector(S.b(x[side]))
+            e0 = Vector(S.b(x[side]))
             c = Vector(S.b(x['centre']))
-            out = Vector((e.x - c.x, e.y - c.y, 0)).normalized()
-            hit = pav.ray_cast(Vector((e.x, e.y, e.z + 5)) + out * 0.6, Vector((0, 0, -1)))
-            ok = hit[0] is not None and abs(hit[0].z - (e.z + PAVE)) < 0.6
+            out = Vector((e0.x - c.x, e0.y - c.y, 0)).normalized()
+            hit = pav.ray_cast(Vector((e0.x, e0.y, e0.z + 5)) + out * 0.6, Vector((0, 0, -1)))
+            ok = hit[0] is not None and abs(hit[0].z - e0.z) < 0.6
             if not ok:
                 GAPS.append((x['s'], side))
+            e = on_ground(e0)
             if ok and prev is not None:
                 a, ao = prev
-                up = Vector((0, 0, PAVE))
-                face = [a + Vector((0, 0, -0.02)), e + Vector((0, 0, -0.02)), e + up, a + up]
-                if side == 'left':
-                    face = [face[1], face[0], face[3], face[2]]
-                g.quad(face, 'kerb_stone')
-                top = [a + up, e + up, e + up + out * 0.3, a + up + ao * 0.3]
-                g.quad(top if side == 'right' else [top[1], top[0], top[3], top[2]], 'kerb_stone')
+                up = Vector((0, 0, 0.004))
+                top = [a + up, e + up, on_ground(e + out * 0.3, 0.004), on_ground(a + ao * 0.3, 0.004)]
+                marks.quad(top if side == 'right' else [top[1], top[0], top[3], top[2]], 'kerb_stone')
                 n += 1
                 if n % 12 == 6:   # a drain
                     mid = (a + e) / 2
                     along = (e - a).normalized()
                     inn = -out
-                    gz = Vector((0, 0, 0.008))
-                    gr = [mid - along * 0.45 + gz, mid + along * 0.45 + gz, mid + along * 0.45 + inn * 0.45 + gz, mid - along * 0.45 + inn * 0.45 + gz]
+                    gr = [on_ground(q, 0.008) for q in (mid - along * 0.45, mid + along * 0.45, mid + along * 0.45 + inn * 0.45, mid - along * 0.45 + inn * 0.45)]
                     marks.quad(gr if side == 'right' else [gr[1], gr[0], gr[3], gr[2]], 'metal_dark')
-                    sl = [mid - along * 0.5 - out * 0.005, mid + along * 0.5 - out * 0.005, mid + along * 0.5 - out * 0.005 + Vector((0, 0, 0.08)),
-                          mid - along * 0.5 - out * 0.005 + Vector((0, 0, 0.08))]
-                    marks.quad(sl if side == 'left' else [sl[1], sl[0], sl[3], sl[2]], 'slot_dark')
             prev = (e, out) if ok else None
 
 
@@ -512,8 +640,15 @@ class Frame:
     def __init__(self, lot, bvh):
         side = 1 if lot['side'] == 'left' else -1
         a, b = C.station_at(L, lot['s0']), C.station_at(L, lot['s1'])
-        pa = [a['centre'][0] + a['normal'][0] * lot['offset'] * side, a['centre'][1], a['centre'][2] + a['normal'][1] * lot['offset'] * side]
-        pb = [b['centre'][0] + b['normal'][0] * lot['offset'] * side, b['centre'][1], b['centre'][2] + b['normal'][1] * lot['offset'] * side]
+
+        def on_wall(st):   # the facade on the game's own wall where it has one there (the building line, exactly), else the lot's line
+            off = lot['offset']
+            d = np.array([st['normal'][0] * side, st['normal'][1] * side])
+            t = ko().wall_hit((st['centre'][0], st['centre'][2]), d, off + 15.0, st['centre'][1])
+            if t is not None and abs(t - off) < 6.0:
+                off = t
+            return [st['centre'][0] + d[0] * off, st['centre'][1], st['centre'][2] + d[1] * off]
+        pa, pb = on_wall(a), on_wall(b)
         A, B = Vector(S.b(pa)), Vector(S.b(pb))
         A.z = B.z = 0
         d = B - A
@@ -534,16 +669,6 @@ class Frame:
         def g(p):   # the pavement's height in front of the facade
             hit = bvh.ray_cast(Vector((p.x, p.y, 400)) - self.y * 0.8, Vector((0, 0, -1)))
             return hit[0].z if hit[0] else S.b(a['centre'])[2]
-        # the N64 race furniture the rebuild keeps (the start's barrier, boards, banners): the facade stands behind it
-        need = 0.0
-        for q in L.get('furniture', []):
-            v = Vector(S.b(q)) - self.o
-            lx, ly = v.dot(self.x), v.dot(self.y)
-            if 0 < lx < self.width and -3.0 < ly < 6.0 and v.z < 15:
-                need = max(need, ly + 0.8)
-        if need > 0:
-            self.o = self.o + self.y * need
-            A, B = A + self.y * need, B + self.y * need
         self.ga, self.gb = g(A), g(B)
         self.lot = lot
 
@@ -632,7 +757,8 @@ def storefront(G, E, F, x0, x1, zf, wall_m, lit=True, awning=None, business=None
     G.box(F.p((x0 + x1) / 2, depth - 0.12, gz0 + (gz1 - gz0) * 0.78), F.x, F.y, (x1 - x0, 0.08, 0.07), 'metal_dark', faces=('front', 'top', 'bottom'))
     if lit:
         col = business['glow'] if business else (1.0, 0.7, 0.4)
-        tint = [0.25 + 0.75 * c for c in col]   # the shop's light on the wet pavement: its colour, a little whiter
+        tint = [0.15 + 0.7 * col[0], 0.2 + 0.7 * col[1], 0.32 + 0.7 * col[2]]   # the shop's light on the wet pavement: its colour, cooled
+        tint = [c / max(tint) for c in tint]
         SPILL.append((F.p((x0 + x1) / 2, 1.4, gz1 - 0.3), (-F.y + Vector((0, 0, -0.6))).normalized(), tint, 75.0 * (x1 - x0)))
         if x1 - x0 > 2.2 and R.random() < 0.45:   # a small neon in the window (OPEN, hours), hung just behind the glass
             nw = 0.9
@@ -641,6 +767,8 @@ def storefront(G, E, F, x0, x1, zf, wall_m, lit=True, awning=None, business=None
             img = R.choice(WINDOW_NEON)
             E.quad([F.p(nx, depth + 0.12, nz), F.p(nx + nw, depth + 0.12, nz), F.p(nx + nw, depth + 0.12, nz + nw * 0.375),
                     F.p(nx, depth + 0.12, nz + nw * 0.375)], emit_mat('emit_' + img, img, 6.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
+    if awning and on_course(F.p(x0, -1.4, gz1 - 0.15), F.p(x1, -1.4, gz1 - 0.15), F.p((x0 + x1) / 2, -1.4, gz1 - 0.15)):
+        awning = None   # it would hang over the pavement the cars drive on, under the chase camera's height
     if awning:
         za = gz1 + 0.15
         out = 1.4
@@ -680,14 +808,22 @@ def blade_sign(G, E, F, x, z, business):
 PROPS = []   # (kind, matrix) of placed props: 'ac', 'fire_escape'
 
 
-def steps(G, F, cx, w, g, top, out=-1):
-    """a flight of steps from the pavement (g) up to top against the facade at cx, w wide (0.17 m risers, 0.3 m treads)"""
+def steps(G, F, cx, w, g, top):
+    """a flight of steps from the pavement (g) up to top, set into the building behind the facade at cx (a recessed entrance: the
+    pavement in front of it is the game's course), w wide (0.17 m risers, 0.3 m treads); returns its run"""
     n = max(1, int(math.ceil((top - g) / 0.17)))
     rise = (top - g) / n
     for i in range(n):
-        h = top - i * rise
-        G.box(F.p(cx, -(i + 0.5) * 0.3, (g - 0.15 + h) / 2), F.x, F.y, (w, 0.3, h - (g - 0.15)), 'trim', faces=('front', 'top', 'left', 'right'))
+        h = g + (i + 1) * rise
+        G.box(F.p(cx, (i + 0.5) * 0.3, (g - 0.15 + h) / 2), F.x, F.y, (w, 0.3, h - (g - 0.15)), 'trim', faces=('front', 'top'))
     return n * 0.3
+
+
+def plinth(G, F, x0, x1, gf, f, gap=None):
+    """the plinth under a street floor, from the pavement (gf(x)) to the floor f, flush with the facade; a gap for recessed steps"""
+    for a, b in ([(x0, x1)] if not gap else [(x0, gap[0]), (gap[1], x1)]):
+        if b - a > 0.01:
+            G.quad([F.p(a, 0, gf(a) - 0.3), F.p(b, 0, gf(b) - 0.3), F.p(b, 0, f), F.p(a, 0, f)], 'trim')
 
 
 def railing(G, F, x0, x1, y, z0, h=0.95):
@@ -713,7 +849,7 @@ def street_floor(G, E, F, W, zt, wall, t, biz, awn):
         if t == 'tower' or t == 'tiled':
             kinds.append('shop' if w > 2.8 else 'door')
         else:
-            kinds.append(R.choice(['shop', 'shop', 'shop', 'door', 'stoop', 'garage'] if w > 3.4 else ['door', 'stoop', 'shop']))
+            kinds.append(R.choice(['shop', 'shop', 'shop', 'door', 'door', 'garage'] if w > 3.4 else ['door', 'shop']))
     if biz and 'shop' not in kinds:
         kinds[max(range(nseg), key=lambda k: xs[k + 1] - xs[k])] = 'shop'
     signed = False
@@ -721,8 +857,9 @@ def street_floor(G, E, F, W, zt, wall, t, biz, awn):
         x0, x1 = xs[k], xs[k + 1]
         f = max(g(x0), g(x1)) + 0.05
         cx = (x0 + x1) / 2
-        G.quad([F.p(x0, 0, g(x0) - 0.3), F.p(x1, 0, g(x1) - 0.3), F.p(x1, 0, f), F.p(x0, 0, f)], 'trim')
         kind = kinds[k]
+        if kind != 'door' or g(cx) >= f - 0.12:
+            plinth(G, F, x0, x1, g, f)
         if kind == 'shop':
             top = min(f + 3.2, zt - 0.9)
             hx0, hx1 = x0 + 0.35, x1 - 0.35
@@ -733,30 +870,21 @@ def street_floor(G, E, F, W, zt, wall, t, biz, awn):
             if zt - top < 1.35:   # no room for an awning under the sign
                 a = None
             storefront(G, E, F, hx0, hx1, f, wall, lit=True, awning=a, business=sb, top=top)
-            if g(cx) < f - 0.12:
-                steps(G, F, cx, min(1.4, hx1 - hx0), g(cx), f)
         elif kind == 'door':
-            wall_with_holes(G, F, x0, x1, f, zt, [(cx - 0.6, cx + 0.6, f, f + 2.3), (cx - 0.6, cx + 0.6, f + 2.45, f + 2.95)], wall)
-            door(G, E, F, cx, f)
-            if g(cx) < f - 0.12:
-                steps(G, F, cx, 1.5, g(cx), f)
-            elif x1 - x0 > 3.4 and R.random() < 0.5:   # a drinks machine against the wall beside the door
-                vending(G, E, F, R.choice([x0 + 0.65, x1 - 0.65]), g(cx))
-        elif kind == 'stoop':
-            rf = f + 1.1
-            bx0, bx1 = x0 + 0.35, cx - 0.95
-            holes = [(cx - 0.6, cx + 0.6, rf, rf + 2.3), (cx - 0.6, cx + 0.6, rf + 2.45, rf + 2.95)]
-            if bx1 - bx0 > 0.6:
-                holes.append((bx0, bx1, f + 0.12, rf - 0.3))
+            raised = g(cx) < f - 0.12
+            vx = R.choice([x0 + 0.65, x1 - 0.65]) if (not raised and x1 - x0 > 3.4 and R.random() < 0.5) else None
+            holes = [(cx - 0.6, cx + 0.6, f, f + 2.3), (cx - 0.6, cx + 0.6, f + 2.45, f + 2.95)]
+            if vx is not None:
+                holes.append((vx - 0.5, vx + 0.5, f, f + 2.0))
             wall_with_holes(G, F, x0, x1, f, zt, holes, wall)
-            door(G, E, F, cx, rf)
-            run = steps(G, F, cx, 1.4, g(cx), rf)
-            railing(G, F, cx - 0.75, cx - 0.72, -run / 2, rf - 0.5)
-            for side in (-0.72, 0.72):
-                G.box(F.p(cx + side, -run / 2, (g(cx) + rf) / 2 + 0.5), F.x, F.y, (0.05, run, 0.05), 'metal_dark')
-            if bx1 - bx0 > 0.6:   # the basement window behind its railing
-                window(G, E, F, bx0, bx1, f + 0.12, rf - 0.3, 0.2, wall)
-                railing(G, F, bx0, bx1, -0.45, g((bx0 + bx1) / 2), 0.9)
+            if raised:   # steps up to it, set into the building
+                plinth(G, F, x0, x1, g, f, (cx - 0.6, cx + 0.6))
+                run = steps(G, F, cx, 1.2, g(cx), f)
+                door(G, E, F, cx, f, run + 0.4, g(cx))
+            else:
+                door(G, E, F, cx, f)
+                if vx is not None:   # a drinks machine in a niche in the wall beside the door
+                    vending(G, E, F, vx, f)
         else:   # a garage door
             gw = min(2.8, x1 - x0 - 0.7)
             wall_with_holes(G, F, x0, x1, f, zt, [(cx - gw / 2, cx + gw / 2, f, f + 2.6)], wall)
@@ -767,22 +895,28 @@ def street_floor(G, E, F, W, zt, wall, t, biz, awn):
 
 
 def vending(G, E, F, x, g):
-    """a drinks vending machine on the pavement against the facade: a dark cabinet, its lit front, its cool light on the pavement"""
-    G.box(F.p(x, -0.42, g + 0.95), F.x, F.y, (0.95, 0.8, 1.9), 'metal_dark', faces=('left', 'right', 'top'))
+    """a drinks vending machine in a niche in the facade (its front flush with the wall: the pavement is the game's course): the
+    niche's reveals, the lit front, its cool light on the pavement"""
+    for (a, b) in (((x - 0.5, g), (x - 0.5, g + 2.0)), ((x + 0.5, g + 2.0), (x + 0.5, g)), ((x - 0.5, g + 2.0), (x + 0.5, g + 2.0))):
+        G.quad([F.p(a[0], 0, a[1]), F.p(b[0], 0, b[1]), F.p(b[0], 0.06, b[1]), F.p(a[0], 0.06, a[1])], 'metal_dark')
     img = R.choice(['vending_a', 'vending_b'])
-    E.quad([F.p(x - 0.45, -0.821, g + 0.05), F.p(x + 0.45, -0.821, g + 0.05), F.p(x + 0.45, -0.821, g + 1.85), F.p(x - 0.45, -0.821, g + 1.85)],
+    E.quad([F.p(x - 0.45, 0.06, g + 0.05), F.p(x + 0.45, 0.06, g + 0.05), F.p(x + 0.45, 0.06, g + 1.85), F.p(x - 0.45, 0.06, g + 1.85)],
            emit_mat('emit_' + img, img, 3.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
     SPILL.append((F.p(x, -1.1, g + 1.2), (-F.y + Vector((0, 0, -0.5))).normalized(), (0.75, 0.9, 1.0), 30.0, 'point'))
 
 
-def door(G, E, F, cx, f):
-    """a recessed entrance door: reveals, the door, a lit transom above it, a wall lamp"""
-    for (a, b) in (((cx - 0.6, f), (cx - 0.6, f + 2.3)), ((cx + 0.6, f + 2.3), (cx + 0.6, f)), ((cx - 0.6, f + 2.3), (cx + 0.6, f + 2.3))):
-        G.quad([F.p(a[0], 0, a[1]), F.p(b[0], 0, b[1]), F.p(b[0], 0.4, b[1]), F.p(a[0], 0.4, a[1])], 'trim')
-    G.quad([F.p(cx - 0.6, 0.4, f), F.p(cx + 0.6, 0.4, f), F.p(cx + 0.6, 0.4, f + 2.3), F.p(cx - 0.6, 0.4, f + 2.3)], R.choice(['door_wood', 'door_dark']))
-    G.box(F.p(cx, 0.39, f + 0.15), F.x, F.y, (1.1, 0.02, 0.25), 'metal_grey', faces=('front', 'top'))
-    G.box(F.p(cx, 0.39, f + 1.6), F.x, F.y, (0.7, 0.02, 0.5), 'glass_dark', faces=('front',))
-    G.box(F.p(cx + 0.35, 0.36, f + 1.05), F.x, F.y, (0.05, 0.05, 0.3), 'metal_grey')
+def door(G, E, F, cx, f, depth=0.4, bottom=None):
+    """a recessed entrance door (depth behind the facade; its reveals down to `bottom` where steps lead up to it): reveals, the door,
+    a lit transom above it, a wall lamp"""
+    zb = f if bottom is None else bottom
+    for (a, b) in (((cx - 0.6, zb), (cx - 0.6, f + 2.3)), ((cx + 0.6, f + 2.3), (cx + 0.6, zb)), ((cx - 0.6, f + 2.3), (cx + 0.6, f + 2.3))):
+        G.quad([F.p(a[0], 0, a[1]), F.p(b[0], 0, b[1]), F.p(b[0], depth, b[1]), F.p(a[0], depth, a[1])], 'trim')
+    if depth > 0.45:   # the landing
+        G.box(F.p(cx, depth - 0.2, f - 0.1), F.x, F.y, (1.2, 0.4, 0.2), 'trim', faces=('top',))
+    G.quad([F.p(cx - 0.6, depth, f), F.p(cx + 0.6, depth, f), F.p(cx + 0.6, depth, f + 2.3), F.p(cx - 0.6, depth, f + 2.3)], R.choice(['door_wood', 'door_dark']))
+    G.box(F.p(cx, depth - 0.01, f + 0.15), F.x, F.y, (1.1, 0.02, 0.25), 'metal_grey', faces=('front', 'top'))
+    G.box(F.p(cx, depth - 0.01, f + 1.6), F.x, F.y, (0.7, 0.02, 0.5), 'glass_dark', faces=('front',))
+    G.box(F.p(cx + 0.35, depth - 0.04, f + 1.05), F.x, F.y, (0.05, 0.05, 0.3), 'metal_grey')
     E.quad([F.p(cx - 0.6, 0.15, f + 2.45), F.p(cx + 0.6, 0.15, f + 2.45), F.p(cx + 0.6, 0.15, f + 2.95), F.p(cx - 0.6, 0.15, f + 2.95)], 'emit_shops', atlas_uv(R.randrange(16)))
     G.box(F.p(cx + 0.95, -0.08, f + 2.5), F.x, F.y, (0.18, 0.16, 0.28), 'metal_dark')
     E.quad([F.p(cx + 0.87, -0.161, f + 2.4), F.p(cx + 1.03, -0.161, f + 2.4), F.p(cx + 1.03, -0.161, f + 2.6), F.p(cx + 0.87, -0.161, f + 2.6)], 'emit_lamp', [(0, 0), (1, 0), (1, 1), (0, 1)])
@@ -820,7 +954,7 @@ def side_walls(G, E, F, W, D, zb, z_upper, top, fh, wall):
             E.quad(back if sgn > 0 else [back[1], back[0], back[3], back[2]], 'emit_rooms', atlas_uv(R.randrange(16)))
 
 
-def building(G, E, F, lot, feature=None):
+def building(G, E, F, lot, feature=None, depth=None):
     t = lot['type']
     W = F.width
     ga, gb = F.ga, F.gb
@@ -836,7 +970,7 @@ def building(G, E, F, lot, feature=None):
     else:
         nf = max(3, min(7, int((h64 - gfh) / fh)))
     top = zf + gfh + nf * fh
-    D = 22.0 if t == 'tower' else 16.0
+    D = depth or (22.0 if t == 'tower' else 16.0)
     wall = {'brick': R.choice(['brick', 'brick', 'brick_dark']), 'plaster': R.choice(['plaster_ochre', 'plaster_teal', 'plaster_rose', 'plaster_grey', 'plaster_slate', 'plaster_weathered',
                                                                          'plaster_weathered', 'stucco', 'stucco']),
             'tower': 'concrete_panels', 'tiled': 'facade_tiles'}[t]
@@ -869,13 +1003,13 @@ def building(G, E, F, lot, feature=None):
                 E.quad([F.p(0.5 + k * bw, 0.3, h0), F.p(0.5 + (k + 1) * bw, 0.3, h0), F.p(0.5 + (k + 1) * bw, 0.3, h1), F.p(0.5 + k * bw, 0.3, h1)],
                        'emit_rooms', atlas_uv(R.randrange(16)))
             for k in range(nb + 1):
-                G.box(F.p(0.5 + k * bw, -0.2, zz + fh / 2), F.x, F.y, (0.18, 0.45, fh), 'metal_grey', faces=('front', 'left', 'right'))
+                G.box(F.p(0.5 + k * bw, -0.11, zz + fh / 2), F.x, F.y, (0.18, 0.22 if zz < zf + CLEAR_M else 0.45, fh), 'metal_grey', faces=('front', 'left', 'right'))
         # the crown: a setback and a lit band
         G.box(F.p(W / 2, -0.15, top + 0.5), F.x, F.y, (W + 0.3, 0.6, 1.0), 'metal_grey', faces=('front', 'top', 'left', 'right', 'bottom'))
         if feature == 'screen':
             sw = min(W - 2, 12.0)
             sh = sw * 9 / 16
-            cz = zf + gfh + min(nf * fh - sh - 2, 9) + sh / 2
+            cz = max(zf + gfh + min(nf * fh - sh - 2, 9), zf + CLEAR_M + 0.2) + sh / 2   # its frame clear of the chase camera
             G.box(F.p(W / 2, -0.35, cz), F.x, F.y, (sw + 0.6, 0.5, sh + 0.6), 'metal_dark', faces=('left', 'right', 'top', 'bottom', 'front'))
             E.quad([F.p(W / 2 - sw / 2, -0.61, cz - sh / 2), F.p(W / 2 + sw / 2, -0.61, cz - sh / 2), F.p(W / 2 + sw / 2, -0.61, cz + sh / 2),
                     F.p(W / 2 - sw / 2, -0.61, cz + sh / 2)], emit_mat('emit_screen', 'screen_nightfall', 5.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
@@ -901,7 +1035,7 @@ def building(G, E, F, lot, feature=None):
                             F.p(hx0 + 0.05, -0.008, hz0 - 0.1)], 'cut_streaks', [(u0, 0), (u0 + (hx1 - hx0) / 1.2, 0), (u0 + (hx1 - hx0) / 1.2, 1), (u0, 1)])
                 if t != 'tiled' and R.random() < 0.12:
                     PROPS.append(('ac', F.p((hx0 + hx1) / 2, -0.22, hz0 - 0.55), F.x))
-            if t == 'tiled' and f % 2 == 1:   # balconies: a slab and a rail
+            if t == 'tiled' and f % 2 == 1 and zz > zf + CLEAR_M:   # balconies (clear of the chase camera): a slab and a rail
                 G.box(F.p(W / 2, -0.6, zz + 0.1), F.x, F.y, (W - 1.2, 1.2, 0.2), 'trim')
                 G.box(F.p(W / 2, -1.17, zz + 0.65), F.x, F.y, (W - 1.2, 0.04, 0.9), 'metal_dark', faces=('front', 'back', 'top'))
             rows.append(zz)
@@ -910,17 +1044,17 @@ def building(G, E, F, lot, feature=None):
                 G.box(F.p(W / 2, -0.05, zz + 0.05), F.x, F.y, (W, 0.1, 0.1), 'trim', faces=('front', 'top', 'bottom', 'left', 'right'))
         if t == 'tiled':
             for k in range(nb + 1):
-                G.box(F.p(0.5 + k * bw, -0.15, z + nf * fh / 2), F.x, F.y, (0.12, 0.3, nf * fh), 'metal_dark', faces=('front', 'left', 'right'))
+                G.box(F.p(0.5 + k * bw, -0.1, z + nf * fh / 2), F.x, F.y, (0.12, 0.2, nf * fh), 'metal_dark', faces=('front', 'left', 'right'))
         # the cornice: a projecting band and a dentil course
         if t in ('brick', 'plaster'):
             G.box(F.p(W / 2, -0.2, top - 0.25), F.x, F.y, (W + 0.4, 0.5, 0.5), 'trim', faces=('front', 'top', 'bottom', 'left', 'right'))
             G.box(F.p(W / 2, -0.1, top - 0.62), F.x, F.y, (W + 0.1, 0.22, 0.22), 'trim', faces=('front', 'bottom', 'left', 'right'))
         if t == 'brick' and nf >= 3 and W > 7 and R.random() < 0.7:
-            PROPS.append(('fire_escape', F.p(W / 2, -0.75, z), F.x, nf))
+            PROPS.append(('fire_escape', F.p(W / 2, -0.75, max(z, zf + CLEAR_M)), F.x, nf))   # its drop ladder raised, as they are
     # a blade sign on some fronts
     if t in ('brick', 'plaster', 'tiled', 'tower') and R.random() < 0.8 and nf >= 2:
         b = next_business('blade')
-        blade_sign(G, E, F, R.choice([0.6, W - 0.6]), zf + gfh + 2.9, b)
+        blade_sign(G, E, F, R.choice([0.6, W - 0.6]), max(zf + gfh + 2.9, zf + CLEAR_M + 0.1 + 2.7), b)   # its foot clear of the chase camera
     # signs higher up: a wall box sign on the upper floors of most fronts, rooftop letters on some
     if nf >= 2 and W > 5 and R.random() < 0.75:
         b = next_business('box')
@@ -983,6 +1117,9 @@ def mat_plain_image(name, img):
     return m
 
 
+SKIPPED_LOTS = []
+
+
 def build_buildings(col, bvh):
     G, E = Geo('buildings'), Geo('lit')
     emit_mat('emit_rooms', 'rooms', 1.4)
@@ -999,7 +1136,17 @@ def build_buildings(col, bvh):
         F = Frame(lot, bvh)
         if F.width < 4:
             continue
-        top = building(G, E, F, lot, feature='screen' if i == feature else None)
+        g0 = min(F.ga, F.gb)
+        D = None
+        for d in ((22.0, 16.0, 12.0, 9.0, 6.0, 4.0) if lot['type'] == 'tower' else (16.0, 12.0, 9.0, 6.0, 4.0)):
+            foot = [F.p(x, y, g0 + z) for x in np.linspace(0.3, F.width - 0.3, 10) for y in np.linspace(0.3, d, 10) for z in (0.5, 3.0, 6.0)]
+            if not on_course(*foot):   # as deep as the block is: the game's course may run behind it (another street)
+                D = d
+                break
+        if D is None:
+            SKIPPED_LOTS.append((i, lot['side'], round(lot['s0']), round(lot['s1'])))   # the game's course runs through it: no building
+            continue
+        top = building(G, E, F, lot, feature='screen' if i == feature else None, depth=D)
         if i == board:
             billboard(G, E, F, top)
         tops.append((i, top))
@@ -1010,7 +1157,7 @@ def build_buildings(col, bvh):
 LAMPS = []
 
 
-def build_overhead(col):
+def build_overhead(col, fac):
     """what spans the street, as a real one has it: wires between the facades every ~120 m, most of them carrying string lights (the
     bulbs on the wire itself), the rest bare; and over the hill straight a steel gantry with the district's banner, lit by its own
     lamps. No shop signs across the road and nothing hung off a wire."""
@@ -1025,8 +1172,14 @@ def build_overhead(col):
         a, b = Vector(S.b(x['left'])), Vector(S.b(x['right']))
         across = (a - c).normalized()
         across.z = 0
-        z = c.z + r.uniform(7.5, 10.0)
+        z = c.z + CLEAR_M + 1.4 + r.uniform(0.0, 1.8)   # the wire's sag (1.1 m) still clear of the chase camera
         pa, pb = c + across * ((a - c).length + 4.2), c - across * ((b - c).length + 4.2)
+        pa.z = pb.z = z
+        ha, hb = facade_behind(fac, Vector((c.x, c.y, z)), across, 40), facade_behind(fac, Vector((c.x, c.y, z)), -across, 40)
+        if ha is not None and hb is not None:   # the wire runs facade to facade
+            pa, pb = ha, hb
+        top = max(on_ground(pa.lerp(pb, t)).z for t in np.linspace(0, 1, 13))   # the highest ground under it
+        z = max(z, top + CLEAR_M + 1.3)
         pa.z = pb.z = z
         lit = r.random() < 0.7
         n = 36
@@ -1051,12 +1204,17 @@ def build_overhead(col):
     across.z = 0
     across.normalize()
     fwd = across.cross(Vector((0, 0, -1)))
-    la, lb = (a - c).length + 1.2, (b - c).length + 1.2
-    for p in (c + across * la, c - across * lb):
-        G.box(Vector((p.x, p.y, c.z + 3.6)), across, fwd, (0.35, 0.35, 7.4), 'metal_grey')
-        G.box(Vector((p.x, p.y, c.z + 0.1)), across, fwd, (0.7, 0.7, 0.25), 'trim')
+    # the truss spans facade to facade (its feet would stand on the pavement, the game's course), held by wall brackets
+    ha = facade_behind(fac, c + Vector((0, 0, CLEAR_M + 1.0)), across, 40)
+    hb = facade_behind(fac, c + Vector((0, 0, CLEAR_M + 1.0)), -across, 40)
+    if ha is None or hb is None:
+        return [G.build(col), E.build(col)]
+    la, lb = (ha - c).to_2d().length, (hb - c).to_2d().length
+    for p, sg in ((c + across * la, -1), (c - across * lb, 1)):
+        for dz in (CLEAR_M + 0.2, CLEAR_M + 1.9):
+            G.box(Vector((p.x, p.y, c.z + dz)) + across * sg * 0.04, across, fwd, (0.08, 0.6, 0.6), 'metal_grey')
     span = la + lb
-    mid = c + across * (la - lb) / 2 + Vector((0, 0, 7.2))
+    mid = c + across * (la - lb) / 2 + Vector((0, 0, CLEAR_M + 0.5))
     for dz in (0, 1.1):
         G.box(mid + Vector((0, 0, dz)), across, fwd, (span, 0.18, 0.18), 'metal_grey')
     for k in range(int(span / 1.1)):   # the truss's diagonals
@@ -1107,7 +1265,7 @@ def loft(G, sections, m):
     G.quad(sections[-1], m)
 
 
-def lamp_post(G, base, hz, toward):
+def lamp_post(G, base, hz, toward, reach=1.8):
     """a street light as made: a concrete footing, a cast base plate held by four anchor bolts and nuts, a fluted base shroud with its
     access door, a tapered round pole with collars, a curved arm on a clamped bracket, and a cobra head luminaire (a shaped housing,
     the flat lens under it, a photocell on top)"""
@@ -1138,21 +1296,27 @@ def lamp_post(G, base, hz, toward):
     for k in range(1, 9):   # the arm: a quarter circle up and out, then nearly level to the head
         a = math.pi / 2 * k / 8
         pts.append(P(za + 0.6 * math.sin(a), 0.07 + 0.6 * (1 - math.cos(a))))
-    pts.append(P(za + 0.66, 1.45))
+    s0 = max(1.4, reach - 0.4)   # a longer mast arm where the pole stands back from the kerb
+    pts.append(P(za + 0.66, s0 + 0.05))
     for a, b in zip(pts, pts[1:]):
         tube(G, a, b, 0.045, 0.045, 'lamp_paint', 10)
-    hzc = za + 0.68
+    lamp_head(G, P, to, side, za + 0.68, s0)
+
+
+def lamp_head(G, P, to, side, hzc, s0):
+    """the cobra head luminaire from s0 (metres along `to` from P's origin) to s0 + 0.8, its centre line at hzc: the shaped
+    housing, the flat lens under it, a photocell on top; its light"""
     secs = []
-    for s, hw, top, bot in ((1.4, 0.05, 0.05, 0.05), (1.5, 0.12, 0.085, 0.06), (1.68, 0.17, 0.115, 0.07), (1.92, 0.175, 0.105, 0.07),
-                            (2.1, 0.13, 0.07, 0.06), (2.2, 0.06, 0.035, 0.04)):
+    for s, hw, top, bot in ((0.0, 0.05, 0.05, 0.05), (0.1, 0.12, 0.085, 0.06), (0.28, 0.17, 0.115, 0.07), (0.52, 0.175, 0.105, 0.07),
+                            (0.7, 0.13, 0.07, 0.06), (0.8, 0.06, 0.035, 0.04)):
         ring = []
         for k in range(14):
             t = 2 * math.pi * k / 14
             zz = math.sin(t) * (top if math.sin(t) > 0 else bot * 0.45)
-            ring.append(P(hzc + zz - (s - 1.4) * 0.04, s, math.cos(t) * hw))
+            ring.append(P(hzc + zz - s * 0.04, s0 + s, math.cos(t) * hw))
         secs.append(ring)
     loft(G, secs, 'lamp_paint')
-    lc = P(hzc - 0.032 - 0.016, 1.8)
+    lc = P(hzc - 0.032 - 0.016, s0 + 0.4)
     lens = []
     uvs = []
     for k in range(16):
@@ -1160,22 +1324,74 @@ def lamp_post(G, base, hz, toward):
         lens.append(lc + to * math.cos(t) * 0.24 + side * math.sin(t) * 0.12)
         uvs.append((0.5 + 0.5 * math.cos(t), 0.5 + 0.5 * math.sin(t)))
     G.quad(lens[::-1], emit_mat('emit_lamp', 'lamp_lens', 9.0).name, uvs[::-1])
-    cyl(G, P(hzc + 0.1, 2.0), P(hzc + 0.15, 2.0), 0.035, 0.03, 'metal_grey', 10)
+    cyl(G, P(hzc + 0.1, s0 + 0.6), P(hzc + 0.15, s0 + 0.6), 0.035, 0.03, 'metal_grey', 10)
     LAMPS.append((lc + Vector((0, 0, -0.2)), (1.0, 0.52, 0.2)))   # sodium amber, ~2100 K
 
 
-def build_street(col, bvh):
+def lamp_wall(G, wall, head, hz):
+    """a street light on a facade (the pavement under it is the game's course: no pole there): a cast wall plate with four bolts,
+    a braced arm out over the pavement, the cobra head at the game's lamp head"""
+    to = Vector((head.x - wall.x, head.y - wall.y, 0))
+    reach = to.length
+    to.normalize()
+    side = Vector((-to.y, to.x, 0))
+    Z = Vector((0, 0, 1))
+    o = Vector((wall.x, wall.y, 0))
+    P = lambda z, out=0.0, sd=0.0: o + Z * z + to * out + side * sd
+    s0 = max(0.6, reach - 0.4)
+    G.box(P(hz - 0.5, 0.03), to, side, (0.06, 0.32, 0.95), 'lamp_paint')
+    for dz in (-0.35, 0.35):
+        for sd in (-0.1, 0.1):
+            q = P(hz - 0.5 + dz, 0.06, sd)
+            cyl(G, q, q + to * 0.04, 0.025, 0.025, 'metal_grey', 6)
+    for a, b in zip([P(hz - 0.08, 0.06)], [P(hz - 0.08, s0 + 0.02)]):
+        tube(G, a, b, 0.045, 0.045, 'lamp_paint', 10)
+    n = 8   # the brace: a curve from the plate's foot up to the arm
+    pts = [P(hz - 0.9 + 0.82 * math.sin(math.pi / 2 * k / n), 0.06 + min(1.4, s0 * 0.6) * (1 - math.cos(math.pi / 2 * k / n))) for k in range(n + 1)]
+    for a, b in zip(pts, pts[1:]):
+        tube(G, a, b, 0.028, 0.028, 'lamp_paint', 8)
+    lamp_head(G, P, to, side, hz, s0)
+
+
+def facade_behind(fac, p, away, maxd=14.0):
+    """the facade the ray from p (horizontal, along away) meets first, within maxd: the point on it, or None"""
+    d = Vector((away.x, away.y, 0)).normalized()
+    hit = fac.ray_cast(p, d, maxd)
+    return hit[0]
+
+
+def street_light(G, bvh, fac, head, ground_z, toward_road):
+    """a street light with its head at `head`: on a pole where its foot is off the course, else on the facade behind it (the
+    pavement is the game's course), else none"""
+    hz = max(head.z, ground_z + CLEAR_M + 1.0)   # the head, arm and brace clear of the chase camera
+    away = Vector((head.x - toward_road.x, head.y - toward_road.y, 0))
+    w = facade_behind(fac, Vector((head.x, head.y, hz - 0.5)), away)
+    if w is not None:
+        lamp_wall(G, w, Vector((head.x, head.y, hz)), hz)
+        return True
+    for t in np.arange(1.8, 16.01, 0.4):   # no facade: a pole standing back off the course, its mast arm (up to 16 m) reaching out to the head
+        base = on_ground(Vector((head.x, head.y, ground_z)) - away.normalized() * t)
+        ring = [base + Vector((dx, dy, dz)) for dx in (-0.45, 0, 0.45) for dy in (-0.45, 0, 0.45) for dz in (0.05, 0.3, 2.0, 5.0)]
+        if not on_course(*ring):
+            lamp_post(G, base, hz, toward_road, t)
+            return True
+    return False
+
+
+def build_street(col, bvh, fac):
     G = Geo('street')
+    skipped = {'lamps': 0, 'trees': 0}
     for lp in L['lamps']:
         head = Vector(S.b(lp['head']))
         hit = bvh.ray_cast(head + Vector((0, 0, 1)), Vector((0, 0, -1)))
-        base = hit[0] if hit[0] else Vector((head.x, head.y, S.b([0, lp['ground'], 0])[2]))
+        gz = hit[0].z if hit[0] else S.b([0, lp['ground'], 0])[2]
         st = min(L['stations'], key=lambda s: (s['centre'][0] - lp['head'][0]) ** 2 + (s['centre'][2] - lp['head'][2]) ** 2)
-        lamp_post(G, base, head.z, Vector(S.b(st['centre'])))
+        if not street_light(G, bvh, fac, head, gz, Vector(S.b(st['centre']))):
+            skipped['lamps'] += 1
     # fill lamps: where the game's lamps leave more than ~24 m of a pavement unlit
     for p, o, al, sv in kerb_spots(6.0, 0.6, bvh):
         if all((p - l[0]).to_2d().length > 24 for l in LAMPS):
-            lamp_post(G, p, p.z + 7.0, p - o * 10)
+            street_light(G, bvh, fac, p + Vector((0, 0, 7.0)) - o * 0.0, p.z, p - o * 10)
     trunks = Geo('trees')
     for k, t in enumerate(L['trees']):
         p = Vector(S.b(t['base']))
@@ -1183,9 +1399,37 @@ def build_street(col, bvh):
         if not hit[0]:
             continue
         base = hit[0]
+        if on_course(base + Vector((0, 0, 0.5)), base + Vector((0.5, 0, 2.0)), base + Vector((-0.5, 0, 2.0)), base + Vector((0, 0.5, 2.0)), base + Vector((0, -0.5, 2.0))):
+            skipped['trees'] += 1   # on the pavement the cars drive on: its trunk would stand in their way
+            continue
         tree(trunks, base, R.uniform(8.0, 10.0), k)
         trunks.quad([base + Vector((-0.6, -0.6, 0.006)), base + Vector((0.6, -0.6, 0.006)), base + Vector((0.6, 0.6, 0.006)), base + Vector((-0.6, 0.6, 0.006))],
                     'grate', [(0, 0), (1, 0), (1, 1), (0, 1)])
+    # the start: floodlights on the facades over the grid (the race's own lighting), cool white, aimed down at the road
+    for sv in (10, 70, 130, 190, 250):
+        x = C.station_at(L, sv)
+        c = Vector(S.b(x['centre']))
+        a = Vector(S.b(x['left'])) - c
+        a.z = 0
+        a.normalize()
+        for sg in (1, -1):
+            h = facade_behind(fac, c + Vector((0, 0, 8.5)), a * sg, 40)
+            if h is None:   # open ground beside the start: a floodlight mast standing off the course
+                for t in np.arange(8.0, 45.0, 1.0):
+                    b = on_ground(c + a * sg * t)
+                    ring = [b + Vector((dx, dy, dz)) for dx in (-0.5, 0, 0.5) for dy in (-0.5, 0, 0.5) for dz in (0.05, 2.0, 6.0)]
+                    if not on_course(*ring):
+                        G.box(b + Vector((0, 0, 0.15)), a, Vector((0, 0, 1)).cross(a), (0.8, 0.8, 0.3), 'trim')
+                        cyl(G, b + Vector((0, 0, 0.3)), b + Vector((0, 0, 13.0)), 0.16, 0.1, 'lamp_paint', 12)
+                        h = b + Vector((0, 0, 13.2)) + a * sg * 0.25
+                        break
+                if h is None:
+                    continue
+            q = h - a * sg * 0.25
+            q.z = max(q.z, max(on_ground(q.lerp(c, t)).z for t in np.linspace(0, 1, 6)) + CLEAR_M + 0.5)
+            G.box(q, a, Vector((0, 0, 1)).cross(a), (0.3, 0.6, 0.35), 'lamp_paint')
+            SPILL.append((q - a * sg * 0.2, (c - q).normalized(), (0.78, 0.84, 1.0), 1400.0, 'spot'))
+    print('street: not placed (on the course)', skipped)
     obs = [G.build(col), trunks.build(col)]
     for ob in obs:   # round things smooth, edges sharper than 35 degrees kept
         ob.data.shade_smooth()
@@ -1228,8 +1472,8 @@ def build_furniture(col, bvh):
     taken = [l[0] for l in LAMPS] + [Vector(S.b(t['base'])) for t in L['trees']]
     n = 0
     for p, o, al, sv in kerb_spots(9.0, 0.55, bvh):
-        if not clear(p, taken, 1.6):
-            continue
+        if not clear(p, taken, 1.6) or on_course(p + Vector((0, 0, 0.3)), p + o * 1.6 + Vector((0, 0, 0.3))):
+            continue   # (on the pavement the cars drive on: nothing stands there)
         n += 1
         if n % 4 == 0:   # a bollard pair
             for d in (-0.6, 0.6):
@@ -1284,6 +1528,8 @@ def build_furniture(col, bvh):
                 continue
             p = hit[0]
             al = Vector((-o.y, o.x, 0))
+            if on_course(p + Vector((0, 0, 0.5)), p + Vector((0, 0, 5.6)) - o * 2.6):
+                continue
             G.box(p + Vector((0, 0, 3.0)), al, o, (0.2, 0.2, 6.0), 'metal_grey')
             arm = p + Vector((0, 0, 5.6)) - o * 2.6
             G.box(arm, o, al, (5.2, 0.12, 0.12), 'metal_grey')
@@ -1301,7 +1547,7 @@ def build_furniture(col, bvh):
                     E.quad(q, emit_mat(m, img, 8.0 if img != 'sig_amber' else 1.0).name, [(0, 0), (1, 0), (1, 1), (0, 1)])
     # a bus shelter: the first clear stretch of pavement on the hill straight's left side past s 1000
     for p, o, al, sv in kerb_spots(3.0, 1.2, bvh):
-        if sv < 1000 or not clear(p, taken, 3.5):
+        if sv < 1000 or not clear(p, taken, 3.5) or on_course(p + Vector((0, 0, 0.5)), p + o * 1.6 + Vector((0, 0, 0.5))):
             continue
         q = p + o * 0.3
         roof = q + Vector((0, 0, 2.6)) + o * 0.8
@@ -1486,10 +1732,23 @@ def build_props(col, bvh):
     hyd = import_prop('fire_hydrant', ratio=0.06)
     out = []
     for k, pr in enumerate(PROPS):
+        side = Vector((0, 0, 1)).cross(Vector(pr[2]))
+        if on_course(pr[1], pr[1] + side * 0.6, pr[1] - side * 0.6):
+            continue   # it would hang where the chase camera goes
+        ob = None
         if pr[0] == 'ac' and ac:
-            out.append(place(ac, pr[1], pr[2], col, f'ac_{k:03d}', 0.5))
+            ob = place(ac, pr[1], pr[2], col, f'ac_{k:03d}', 0.5)
         elif pr[0] == 'fire_escape' and fe:
-            out.append(place(fe, pr[1], pr[2], col, f'fire_escape_{k:03d}', 0.62))
+            ob = place(fe, pr[1], pr[2], col, f'fire_escape_{k:03d}', 0.62)
+        if ob is not None:
+            bb = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
+            lo_, hi_ = Vector([min(q[i] for q in bb) for i in range(3)]), Vector([max(q[i] for q in bb) for i in range(3)])
+            grid = [Vector((lo_.x + (hi_.x - lo_.x) * a, lo_.y + (hi_.y - lo_.y) * b, lo_.z + (hi_.z - lo_.z) * c))
+                    for a in np.linspace(0, 1, 5) for b in np.linspace(0, 1, 5) for c in np.linspace(0, 1, 6)]
+            if on_course(*grid):   # its box reaches over the pavement under the chase camera's height
+                bpy.data.objects.remove(ob)
+                continue
+            out.append(ob)
     # bins and hydrants along the pavements: every few lamps, on the building side of the lamp
     for k, lp in enumerate(L['lamps']):
         head = Vector(S.b(lp['head']))
@@ -1502,7 +1761,7 @@ def build_props(col, bvh):
         along = Vector((-away.y, away.x, 0))
         p = hit[0] + away * 0.9 + along * 2.5
         h2 = bvh.ray_cast(p + Vector((0, 0, 2)), Vector((0, 0, -1)))
-        if not h2[0]:
+        if not h2[0] or on_course(h2[0] + Vector((0, 0, 0.3))):
             continue
         if k % 3 == 0 and bin_:
             out.append(place(bin_, h2[0], along, col, f'bin_{k:02d}', 0.5))
@@ -1512,6 +1771,22 @@ def build_props(col, bvh):
 
 
 # ---------------------------------------------------------------- skyline
+def footprint_on_course(base, X, Y, h, step=1.0):
+    """does a box (its base centre, half axes X, Y, height h, Blender metres) reach into the game's course anywhere over its
+    footprint (sampled every `step` metres): the course's surface there, up its clearance, against the box's foot and top"""
+    nx, ny = max(2, int(2 * X.length / step) + 1), max(2, int(2 * Y.length / step) + 1)
+    pts = [base + X * (2 * i / (nx - 1) - 1) + Y * (2 * j / (ny - 1) - 1) for i in range(nx) for j in range(ny)]
+    g = to_game([tuple(q) for q in pts])
+    k = ko()
+    ii = ((g[:, 0] - k.x0) / keepout.CELL).astype(int)
+    jj = ((g[:, 2] - k.z0) / keepout.CELL).astype(int)
+    ok = (ii >= 0) & (ii < k.nx) & (jj >= 0) & (jj < k.nz)
+    lo, hi = k.lo[jj[ok], ii[ok]], k.hi[jj[ok], ii[ok]]
+    y0 = g[ok, 1]
+    y1 = y0 + h / FT
+    return bool((np.isfinite(hi) & (y0 < hi + k.clear) & (y1 > lo - 1.0)).any())
+
+
 def build_skyline(col, bvh=None):
     """the city beyond the stretch: towers with lit window grids (skyline_windows: 16 px a floor of 3.5 m, 12 px a 3 m bay) beyond
     the corridor (never inside it: the N64 scenery there is not hidden), most of them in the hill straight's vista, and a landmark: a
@@ -1572,6 +1847,8 @@ def build_skyline(col, bvh=None):
             h += 3
         c = Vector((p.x, p.y, z0 + h / 2))
         X, Y, Z = ax * w / 2, ay * dd / 2, Vector((0, 0, h / 2))
+        if footprint_on_course(Vector((p.x, p.y, z0)), X, Y, h):
+            continue   # the game's course runs there (the track beyond the stretch)
         u0 = r.random()
         for (q, length) in (((c - X - Y, c + X - Y), w), ((c + X - Y, c + X + Y), dd), ((c + X + Y, c - X + Y), w), ((c - X + Y, c - X - Y), dd)):
             a0, b0 = q
@@ -1580,8 +1857,11 @@ def build_skyline(col, bvh=None):
             u0 += length / 128
         E.quad([c - X - Y + Z, c + X - Y + Z, c + X + Y + Z, c - X + Y + Z], 'metal_dark')
     # the landmark: on the vista's axis, far
-    p = e + hd * 950
     z0 = S.b([0, end['centre'][1] - 200, 0])[2]
+    for dist in range(950, 2000, 60):   # on the vista's axis, past wherever the game's course runs
+        p = e + hd * dist
+        if not footprint_on_course(Vector((p.x, p.y, z0)), hd * 36, side * 36, 620):
+            break
     for (w, h0, h1) in ((70, 0, 420), (50, 420, 540), (34, 540, 600)):
         c = Vector((p.x, p.y, z0 + (h0 + h1) / 2))
         X, Y, Z = hd * w / 2, side * w / 2, Vector((0, 0, (h1 - h0) / 2))
@@ -1645,7 +1925,7 @@ def build_lights(col):
         col.objects.link(ob)
     # the moon: a faint cool key from high behind the corner
     sun = bpy.data.lights.new('moon', 'SUN')
-    sun.energy = 0.3
+    sun.energy = 0.42
     sun.color = (0.45, 0.55, 1.0)
     sun.angle = math.radians(1.5)
     ob = bpy.data.objects.new('moon', sun)
@@ -1727,27 +2007,90 @@ def build_world(fog=True):
     box['still_only'] = 1
 
 
+# ---------------------------------------------------------------- the course check
+GROUND_OBJECTS = ('ground', 'road_marks')   # the N64 surface itself and the decals on it
+
+
+def keepout_check():
+    """every solid of the scene (every mesh but the ground and its decals) against the game's course and its chase camera's space
+    (keepout.py): the vertices, the face centres, and big faces sampled every ~1.5 m. Writes OUT/keepout_report.json; returns the
+    intruding objects (name -> count, the materials, a point in Blender metres)"""
+    dg = bpy.context.evaluated_depsgraph_get()
+    bad = {}
+    for ob in bpy.data.objects:
+        if ob.type != 'MESH' or ob.hide_render or ob.name in GROUND_OBJECTS or ob.get('still_only'):
+            continue
+        me = ob.evaluated_get(dg).to_mesh()
+        nv, nf = len(me.vertices), len(me.polygons)
+        co = np.zeros(nv * 3)
+        me.vertices.foreach_get('co', co)
+        co = co.reshape(-1, 3)
+        cen = np.zeros(nf * 3)
+        me.polygons.foreach_get('center', cen)
+        cen = cen.reshape(-1, 3)
+        area = np.zeros(nf)
+        me.polygons.foreach_get('area', area)
+        mi = np.zeros(nf, np.int64)
+        me.polygons.foreach_get('material_index', mi)
+        pts, mat = [co, cen], [np.full(nv, -1), mi]
+        for k in np.flatnonzero(area > 2.0):   # big faces: a grid over them (fans from the centre)
+            vs = co[list(me.polygons[k].vertices)]
+            n = int(min(40, max(2, math.sqrt(area[k]) / 1.5)))
+            u = np.linspace(0, 1, n + 1)[1:, None, None, None]
+            v = np.linspace(0, 1, n + 1)[None, :, None, None]
+            a, b = vs[None, None], np.roll(vs, -1, 0)[None, None]
+            g = (cen[k] + (a + (b - a) * v - cen[k]) * u).reshape(-1, 3)
+            pts.append(g)
+            mat.append(np.full(len(g), mi[k]))
+        P = np.concatenate(pts)
+        M = np.concatenate(mat)
+        W = np.asarray(ob.matrix_world)
+        P = P @ W[:3, :3].T + W[:3, 3]
+        hit = ko().intrudes(to_game(P))
+        if hit.any():
+            per = {}
+            for m in sorted(set(M[hit].tolist())):
+                sel = hit & (M == m)
+                nm = me.materials[m].name if 0 <= m < len(me.materials) and me.materials[m] else '(vertex)'
+                per[nm] = {'points': int(sel.sum()), 'at_blender_m': [round(v, 2) for v in P[sel][0]]}
+            bad[ob.name] = {'points': int(hit.sum()), 'materials': per}
+        ob.evaluated_get(dg).to_mesh_clear()
+    json.dump({'keepout': 'tools/rebuild/keepout.py (track 4 road resource; margin %.1f ft, clearance %.1f ft)' % (keepout.MARGIN_FT, keepout.CLEAR_FT),
+               'intruding': bad}, open(os.path.join(OUT, 'keepout_report.json'), 'w'), indent=1)
+    return bad
+
+
 # ---------------------------------------------------------------- stages
 def scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     col = bpy.data.collections.new('rebuild')
     sc.collection.children.link(col)
-    bvh = ground_bvh()
     build_ground(col)
-    build_buildings(col, bvh)
-    build_street(col, bvh)
+    bvh = ground_bvh()
+    bobs = build_buildings(col, bvh)
+    fac = BVHTree.FromObject(bobs[0], bpy.context.evaluated_depsgraph_get())
+    build_street(col, bvh, fac)
     build_props(col, bvh)
     build_furniture(col, bvh)
-    build_overhead(col)
+    build_overhead(col, fac)
     build_skyline(col, bvh)
     lights = bpy.data.collections.new('lights')
     sc.collection.children.link(lights)
     build_lights(lights)
     build_world()
     json.dump({'signs': SIGNS, 'lamps': len(LAMPS), 'shops_lit': len(SPILL)}, open(os.path.join(OUT, 'placed.json'), 'w'), indent=1)
+    bad = keepout_check()
     bpy.ops.wm.save_as_mainfile(filepath=BLEND)
+    print('lots not built (the game\'s course runs through them):', SKIPPED_LOTS)
     print('scene saved', BLEND, 'signs', len(SIGNS), 'lamps', len(LAMPS), 'spill', len(SPILL))
+    if bad:
+        for k, v in bad.items():
+            print('KEEPOUT', k, v)
+        if '--keepout-warn' not in argv:
+            raise SystemExit('the rebuilt scene stands on the game\'s course or in its chase camera\'s space: %d objects (keepout_report.json)' % len(bad))
+    else:
+        print('keepout: clear')
 
 
 def cycles(samples):
