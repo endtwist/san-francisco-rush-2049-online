@@ -36,7 +36,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2) { fprintf(stderr, "usage: record OUT_PREFIX [max_seconds]\n"); return 2; }
     const char *res = getenv("RUSH_RESOURCES");
-    int maxFields = (argc > 2 ? atoi(argv[2]) : 330) * 60;
+    int maxFields = (argc > 2 ? atoi(argv[2]) : 600) * 60;
     if (gd_open(res, 3, 0) != 0) { fprintf(stderr, "start failed\n"); return 2; }
     if (gd_run_until_state(GD_STATE_RACE_FRAME, 4000) < 0) { fprintf(stderr, "no race frame\n"); return 2; }
     char path[1024];
@@ -46,25 +46,29 @@ int main(int argc, char **argv)
     int pc = gcb_player_car();
     GcbBootInfo bi;
     int goField = -1, held = 0, cur = 0, lastLap = -1, lapStart = 0, stuck = 0, reverseUntil = -1, finished = 0, crashes = 0, respawns = 0;
-    int prevRespawn = 0;
+    int prevRespawn = 0, prevCrash = 0;
     for (int t = 0; t < maxFields; t++) {
         gcb_boot_info(&bi);
         long f = bi.granted;
         uint32_t gs = gcb_game_state();
         GcbCar c; gcb_car(pc, &c);
         GcbWreck w; gcb_car_wreck(pc, &w);
-        if (goField < 0 && (gs & GD_STATE_GO)) { goField = (int)f; lapStart = (int)f; }
+        if (goField < 0 && gs != 0xFFFFFFFFu && (gs & GD_STATE_GO)) { goField = (int)f; lapStart = (int)f; }   /* the race's GO (not the boot's unset state) */
         unsigned buttons = 0; int sx = 0;
         if (goField >= 0) {
             if (c.lap != lastLap) { lastLap = c.lap; lapStart = (int)f; }
             double ts = (f - lapStart) / 60.0;   /* seconds into this lap */
+            /* the first lap's opening: flat out on the line from the start over the stretch's end crest and its jump (~12 s), as a
+             * player does; the plan below starts after it */
+            if (c.lap == 0) ts -= 16.0;
             int lap = c.lap;
             int pilot = gcb_autopilot_stick(4);
             int want = quantise(pilot);
             buttons = A_GAS;
             /* the plan, per lap (each lap its own mirror image) */
             int mir = (lap % 2) ? -1 : 1;
-            if (ts >= 6 && ts < 9) want = ((int)((ts - 6) * 60) / 20 % 2) ? 80 : -80;              /* weave */
+            if (ts < 0) { /* the opening: the pilot's line only */ }
+            else if (ts >= 6 && ts < 9) want = ((int)((ts - 6) * 60) / 20 % 2) ? 80 : -80;              /* weave */
             else if (ts >= 12 && ts < 14) want = quantise(pilot + 50 * mir);                         /* off the line toward a wall */
             else if (ts >= 14 && ts < 15.2) want = 80 * mir;                                          /* into it */
             else if (ts >= 22 && ts < 24) want = quantise(pilot - 50 * mir);                         /* the other side */
@@ -74,14 +78,15 @@ int main(int argc, char **argv)
             else if (lap == 1 && ts >= 40 && ts < 44) want = -80 * mir;                               /* the crash: into the scenery at speed */
             else if (lap == 1 && ts >= 44 && ts < 46) { buttons = 0; want = 0; }
             /* stuck against something: reverse out as a player would */
-            if (c.speed < 6 && ts > 3 && reverseUntil < f) stuck++; else stuck = 0;
+            if (c.speed < 6 && (f - goField) > 180 && reverseUntil < f) stuck++; else stuck = 0;
             if (stuck > 90) { reverseUntil = (int)f + 70; stuck = 0; }
             if (reverseUntil >= f) { buttons = B_BRAKE; want = -quantise(pilot); }
             /* keys: a change of steering is held at least 4 fields */
             if (want != cur && held >= 4) { cur = want; held = 0; }
             held++;
             sx = cur;
-            if (w.crash && !prevRespawn) crashes++;
+            if (w.crash && !prevCrash) crashes++;
+            prevCrash = w.crash != 0;
             if (w.respawn >= 0 && !prevRespawn) respawns++;
             prevRespawn = w.respawn >= 0;
             if (c.finished) finished++;

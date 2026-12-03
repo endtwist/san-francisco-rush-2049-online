@@ -7,7 +7,7 @@
 #   B (not with --geom-only)  the recorded drive (tools/parity/record.sh; recorded once into $PARITY_CACHE, again with --record) played
 #                back by the web build at URL (tools/parity/replay.mjs): the reference (the game's renderer, high quality, the original
 #                track; cached per build and drive, again with --fresh-ref) and render2, then tools/parity/frames.py
-#   --quick      A at the same density, B on 12 frames of the first lap (about 90 s of race)
+#   --quick      A at the same density, B on the race's first 20 s (40 frames: the start, the stretch, the jump over its end crest)
 #   --selfcheck  B with a second reference run as the frames under test: the judge must pass the game against itself
 # Writes DIR/report.md with its images (default /tmp/parity-report/<time>). nice 19; one browser at a time.
 set -uo pipefail
@@ -45,7 +45,8 @@ if [ $GEOM_ONLY = 0 ]; then
   fi
   GO=$("$PY" -c "import json;print(json.load(open('$DRIVE.json'))['go_field'])")
   END=$("$PY" -c "import json;print(json.load(open('$DRIVE.json'))['end_field'])")
-  if [ $QUICK = 1 ]; then FIELDS="$((GO + 60)):450:12"; else FIELDS="$GO:30:$(( (END - GO) / 30 ))"; fi
+  # quick: every 0.5 s of the race's first 20 s (the start, the stretch, the jump over its end crest at ~12 s); full: every 0.5 s of all 3 laps
+if [ $QUICK = 1 ]; then FIELDS="$((GO + 30)):30:40"; else FIELDS="$GO:30:$(( (END - GO) / 30 ))"; fi
   KEY=$(printf '%s %s %s' "$URL" "$FIELDS" "$(shasum "$DRIVE.script" | cut -c1-12)" | shasum | cut -c1-12)
   REF="$PARITY_CACHE/ref_$KEY"
   if [ $FRESH = 1 ] || [ ! -f "$REF/stats_gl.json" ]; then

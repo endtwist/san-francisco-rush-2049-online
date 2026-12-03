@@ -20,7 +20,7 @@ const lines = fs.readFileSync(args.script, 'utf8').split('\n').filter((l) => l.t
 const w = Number(args.w || 1280), h = Number(args.h || 720);
 const q = new URLSearchParams({ RUSH_VENUE: 'track4', RUSH_HQ: '1', RUSH_FIXEDSTEP: '1', RUSH_PAK: 'none', RUSH_AUTO_QUALITY: '0', RUSH_AUDIO: '0',
   RUSH_SHOT_FIELDS: `${first}:${step}:${count}`, RUSH_WINDOW_SIZE: `${w}x${h}` });
-if (mode === 'gl') q.set('RUSH_REBUILD', '0'); else q.set('RUSH_RENDER', 'wgpu');
+if (mode === 'gl') { q.set('RUSH_REBUILD', '0'); q.set('RUSH_DRESS', '0'); } else q.set('RUSH_RENDER', 'wgpu');   // the reference: the original track, undressed
 if (args.query) for (const [k, v] of new URLSearchParams(args.query)) q.set(k, v);
 const browser = await chromium.launch({ headless: true, executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=metal', '--enable-features=WebGPU',

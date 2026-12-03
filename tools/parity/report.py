@@ -74,7 +74,8 @@ if g:
         L.append('')
 if fr:
     L.append(f"## B. In game: the recorded drive, reference against {'render2' if fr['kind'] == 'r2' else 'a second reference run'}\n")
-    L.append(f"{fr['frames']} sampled frames, {fr['failing_frames']} with a failing check; by check: {fr['by_check']}.\n")
+    L.append(f"{fr['frames']} sampled frames ({fr.get('airborne_frames', 0)} with the player's car more than 1 m over the game's ground: jumps), "
+             f"{fr['failing_frames']} with a failing check; by check: {fr['by_check']}.\n")
     if fr['visibility']:
         L.append('Visibility over the whole run (render2 counts):\n')
         for v in fr['visibility']:

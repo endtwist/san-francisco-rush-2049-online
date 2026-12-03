@@ -1,13 +1,14 @@
 {
  "note": "tools/parity tolerances. Lengths in metres, angles in degrees. A check fails when its measure is past its limit anywhere it is measured (fail_fraction: the share of samples allowed past the tolerance before the check fails; 0 = none).",
- "sampling": {"along_m": 0.5, "across_m": 0.25, "max_lateral_m": 30.0, "query_above_ft": 10.0},
+ "sampling": {"along_m": 0.5, "across_m": 0.25, "max_lateral_m": 30.0, "query_above_ft": 3.0},
  "surface": {"dh_m": 0.03, "normal_deg": 1.0, "fail_fraction": 0.002, "hard_dh_m": 0.10, "ground_ceiling_m": 0.5, "hole_below_m": 2.0},
  "edges": {"kerb_m": 0.10, "kerb_step_m": 0.06, "wall_in_front_m": 0.10, "wall_behind_m": 0.30, "band_m": [0.3, 1.2], "fail_fraction": 0.0},
  "keepout": {"car_height_m": 1.6, "floor_m": 0.15, "eye_radius_m": 0.25, "point_spacing_m": 0.1,
-             "camera": {"note": "the chase camera's eye relative to the car in the road's frame (back, up, side), from the game's own camera over a recorded drive (tools/parity/record.c trace; refreshed by run.sh when a trace exists)",
-                        "back_m": [5.0, 7.5], "up_m": [1.6, 3.2], "side_m": [-1.5, 1.5], "yaw_deg": 35.0}},
+             "camera": {"note": "the chase camera's eye relative to the car in its heading's frame (back, up over the ground, side): p5 / p50 / p95 of the game's own camera over the recorded drive (tools/parity/record.c trace, 3 laps: back 5.7 / 7.1 / 8.3 m, up 0.1 / 2.2 / 3.9 m over the car's origin, side -0.8 / 0 / 1.5 m), the car's origin taken 0.4 m over the ground; the recorded eyes join the envelope as they are",
+                        "back_m": [5.7, 7.1, 8.3], "up_m": [0.5, 2.6, 4.3], "side_m": [-1.5, 0.0, 1.5], "yaw_deg": 35.0}},
  "landmarks": {"line_m": 1.5, "band_m": [3.0, 8.0], "height_ratio": [0.6, 1.7], "tree_m": 2.0, "lamp_m": 1.5, "matched_footprint_m": 0.5,
                "occlusion": {"ratio": 0.5, "min_open_m": 25.0, "max_m": 150.0, "fail_fraction": 0.01}},
  "frames": {"every_s": 0.5, "car_px": 6, "car_iou": 0.6, "contact_cm": 5, "hue_deg": 20, "sat": 0.15,
-            "layout_edge_f1": 0.55, "skyline_px": 12, "black_frac": 0.5, "white_blot_px": 400, "smear_ratio": 1.6, "sharp_ratio": 1.0}
+            "layout_edge_f1": 0.55, "skyline_px": 12, "black_frac": 0.5, "white_blot_px": 400, "smear_ratio": 1.6, "sharp_ratio": 1.0,
+            "void_margin_px": 8, "void_dist": 0.05, "void_texture": 0.012, "void_blob_px": 300, "void_frac": 0.003, "void_colours": []}
 }

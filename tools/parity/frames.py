@@ -14,6 +14,8 @@ camera, cars and their contact; or a second reference run, to check the judge it
                 its median difference)
   7 visibility  render2's own counts (r2_game.js stats): the player's car drawn every render2 frame, no frame left to the game's renderer
                 in the race, no eye inside a rebuilt solid (clipEye), no car in one (clipCar); per sampled frame the player car drawn
+  9 void        sky or the clear colour below the horizon (render2's camera) where the reference shows solid ground: a jump over a
+                crest with the camera looking down must not show floating bases, voids beside the road or floating towers
   8 sanity      no frame much blacker than the reference, no white blot (a near-white, unsaturated blob the reference has not), no smear
                 or flicker (the change from one sampled frame to the next against the reference's), and outside the rebuilt stretch
                 render2 at least as sharp as the reference (variance of the Laplacian)
@@ -170,6 +172,47 @@ def shift_between(a, b, box, search=24):
     return arg[0], arg[1], float(best)
 
 
+def horizon_rows(cam, W):
+    """per column the image row of the horizon (the view directions level with the ground); NaN where the camera looks straight down"""
+    asp = W / cam.H
+    ndcx = (np.arange(W) + 0.5) / W * 2 - 1 - cam.off[0]
+    num = -(cam.f[1] + cam.r[1] * cam.t * asp * ndcx)
+    den = cam.u[1] * cam.t
+    ndcy = num / den if abs(den) > 1e-6 else np.full(W, np.nan)
+    ndcy = ndcy + cam.off[1]
+    return (1 - ndcy) / 2 * cam.H
+
+
+def void_mask(img, hz, sky_rgb, cfg):
+    """pixels below the horizon (by margin rows) that show the sky or the clear colour: within void_dist of the sky colour (this
+    frame's own band just over its horizon, else the run's) or of a listed clear colour, and smooth (no texture)"""
+    H, W = img.shape[:2]
+    rows = np.arange(H)[:, None]
+    below = rows > (np.nan_to_num(hz, nan=-1e9)[None, :] + cfg.get('void_margin_px', 8))
+    for a, b in HUD_BANDS:
+        below[int(a * H):int(b * H)] = False
+    cols = [np.asarray(c, np.float32) for c in ([sky_rgb] if sky_rgb is not None else []) + cfg.get('void_colours', [])]
+    if not cols:
+        return np.zeros((H, W), bool)
+    d = np.min([np.linalg.norm(img - c, axis=2) for c in cols], axis=0)
+    l = lum(img)
+    smooth = ndimage.uniform_filter(np.abs(l - ndimage.uniform_filter(l, 5)), 5) < cfg.get('void_texture', 0.012)
+    return below & (d < cfg.get('void_dist', 0.05)) & smooth
+
+
+def sky_colour(img, hz):
+    """the median colour of the band 8..30 rows over the horizon, where the horizon is on screen"""
+    H, W = img.shape[:2]
+    px = []
+    for x in range(0, W, 8):
+        h = hz[x]
+        if np.isfinite(h) and 40 <= h <= H:
+            px.append(img[int(h) - 30:int(h) - 8, x])
+    if not px:
+        return None
+    return np.median(np.concatenate(px), 0)
+
+
 def white_blots(img, ref, min_px):
     m = (img.min(2) > 0.93) & ((img.max(2) - img.min(2)) < 0.08)
     mr = ndimage.binary_dilation((ref.min(2) > 0.85), iterations=6)
@@ -230,8 +273,17 @@ def main():
     trace = None
     if a.trace and os.path.exists(a.trace):
         trace = {f['field']: f for f in json.load(open(a.trace))['fields']}
+    air = {}
+    if trace:   # the player's car in the air (a jump): its height over the game's ground at each sampled field
+        fs = [f for f, _, _ in pairs if f in trace]
+        if fs:
+            pos = np.array([trace[f]['pos'] for f in fs], float)
+            q = C.game_ground(pos + [0, 2.0, 0])
+            for f, hit, y, p in zip(fs, q['hit'], q['y'], pos):
+                air[f] = round(float((p[1] - y) * C.FT), 2) if hit else None
     rows = []
     prev = None
+    sky_t_run = sky_r_run = None
     for f, rp, tp in pairs:
         ref, img = load(rp), load(tp)
         if ref.shape != img.shape:
@@ -241,7 +293,7 @@ def main():
         if ip and os.path.exists(ip):
             info = json.load(open(ip))
         fail = []
-        row = {'field': f, 'ref': rp, 'test': tp}
+        row = {'field': f, 'ref': rp, 'test': tp, 'car_over_ground_m': air.get(f)}
         # where the eye is
         if info:
             row['stretch'] = in_stretch(info['eye'])
@@ -320,6 +372,28 @@ def main():
             fail.append(f'6 edges F1 {f1:.2f}')
         if sky is not None and sky > cfg['skyline_px']:
             fail.append(f'6 skyline {sky:.0f} px')
+        # 9 void: sky or the clear colour below the horizon where the original shows solid ground
+        if info:
+            camv = Camera(info)
+            hz = horizon_rows(camv, ref.shape[1])
+            sk_t, sk_r = sky_colour(img, hz), sky_colour(ref, hz)
+            if sk_t is not None:
+                sky_t_run = sk_t
+            if sk_r is not None:
+                sky_r_run = sk_r
+            vt = void_mask(img, hz, sk_t if sk_t is not None else sky_t_run, cfg)
+            vr = void_mask(ref, hz, sk_r if sk_r is not None else sky_r_run, cfg)
+            excess = vt & ~ndimage.binary_dilation(vr, iterations=4)
+            lab, n = ndimage.label(excess)
+            big = 0
+            if n:
+                sizes = ndimage.sum(np.ones_like(lab), lab, range(1, n + 1))
+                big = int(sizes.max())
+            row['void_px'] = [int(vt.sum()), int(vr.sum()), int(excess.sum()), big]
+            if big >= cfg.get('void_blob_px', 300) or excess.mean() > cfg.get('void_frac', 0.003):
+                ys, xs = np.nonzero(lab == (np.argmax(sizes) + 1)) if n else ([0], [0])
+                fail.append(f'9 void: {excess.sum()} px of sky / clear colour where the original has ground (largest {big} px at {int(np.mean(xs))},{int(np.mean(ys))})')
+                row['void_at'] = [int(np.mean(xs)), int(np.mean(ys))]
         # 7 visibility (per frame)
         if info is not None and a.kind == 'r2':
             if info.get('player') != 1:
@@ -406,10 +480,10 @@ def main():
     for r in rows:
         for t in r['fail']:
             by.setdefault(t[:1], []).append(r['field'])
-    res = {'kind': a.kind, 'frames': len(rows), 'failing_frames': sum(bool(r['fail']) for r in rows), 'by_check': {k: len(v) for k, v in by.items()},
+    res = {'kind': a.kind, 'frames': len(rows), 'airborne_frames': sum(1 for r in rows if (r['car_over_ground_m'] or 0) > 1.0), 'failing_frames': sum(bool(r['fail']) for r in rows), 'by_check': {k: len(v) for k, v in by.items()},
            'visibility': vis, 'stats': stats, 'rows': rows, 'sheets': sheets}
     checks = {}
-    for k, name in (('5', '5 cars'), ('6', '6 layout'), ('7', '7 visibility'), ('8', '8 sanity')):
+    for k, name in (('5', '5 cars'), ('6', '6 layout'), ('7', '7 visibility'), ('8', '8 sanity'), ('9', '9 void')):
         n = len(by.get(k, []))
         checks[name] = {'pass': n == 0 and not (k == '7' and vis), 'frames': n}
     res['checks'] = checks

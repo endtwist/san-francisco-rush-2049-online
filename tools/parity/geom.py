@@ -144,7 +144,7 @@ def clusters(pts, vals, cell=2.0, top=15):
 # ------------------------------------------------------------------------------------------------ plan view images
 
 class Plan:
-    def __init__(self, xz, px_per_m=3.0, pad=20.0):
+    def __init__(self, xz, px_per_m=3.0, pad=36.0):
         self.x0, self.z0 = xz.min(0) - pad
         x1, z1 = xz.max(0) + pad
         self.k = px_per_m
@@ -432,7 +432,7 @@ def envelope(sm, course, cfg, trace_eyes):
         # the course's ground: the rebuilt stretch's samples nearby give a start height; elsewhere the segments' heights
         _, k = course._segtree.query(xz)
         y0 = sm.road_y[k]
-        for dy in (8.0, 1.0):
+        for dy in (3.0, 1.0):
             r = C.game_ground(np.c_[xz[:, 0], y0 + dy, xz[:, 1]])
             y0 = np.where(r['hit'], r['y'], y0)
             y = np.where(r['hit'], r['y'], y)
