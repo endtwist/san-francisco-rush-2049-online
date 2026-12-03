@@ -258,6 +258,226 @@
    "licence": "SIL Open Font License 1.1",
    "author": "Astigmatic",
    "use": "lettering of the original signs (rendered into the sign art)"
+  },
+  {
+   "id": "dark_brick_wall",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/dark_brick_wall",
+   "licence": "CC0",
+   "use": "dark brick building type",
+   "res": "2k",
+   "author": "Dario Barresi, Dimitrios Savva"
+  },
+  {
+   "id": "blue_plaster_weathered",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/blue_plaster_weathered",
+   "licence": "CC0",
+   "use": "weathered stucco walls",
+   "res": "2k",
+   "author": "Amal Kumar"
+  },
+  {
+   "id": "beige_wall_001",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/beige_wall_001",
+   "licence": "CC0",
+   "use": "stucco walls",
+   "res": "2k",
+   "author": "Dimitrios Savva, Rico Cilliers"
+  },
+  {
+   "id": "concrete_wall_003",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/concrete_wall_003",
+   "licence": "CC0",
+   "use": "steps, plinths, sills, cornices (dirty concrete)",
+   "res": "2k",
+   "author": "Dimitrios Savva, Rico Cilliers"
+  },
+  {
+   "id": "distressed_painted_planks",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/distressed_painted_planks",
+   "licence": "CC0",
+   "use": "entrance doors (painted wood)",
+   "res": "2k",
+   "author": "Rob Tuytel"
+  },
+  {
+   "id": "black_painted_planks",
+   "source": "polyhaven",
+   "kind": "texture",
+   "url": "https://polyhaven.com/a/black_painted_planks",
+   "licence": "CC0",
+   "use": "entrance doors (dark painted wood)",
+   "res": "2k",
+   "author": "Dimitrios Savva"
+  },
+  {
+   "id": "street_lamp_02",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/street_lamp_02",
+   "licence": "CC0",
+   "use": "reference for the street lamp heads",
+   "res": "1k",
+   "author": "Josh Dean"
+  },
+  {
+   "id": "steel_frame_shelves_01",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/steel_frame_shelves_01",
+   "licence": "CC0",
+   "use": "shop interiors (rendered into the shop interior atlas)",
+   "res": "1k",
+   "author": "James Ray Cock"
+  },
+  {
+   "id": "steel_frame_shelves_03",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/steel_frame_shelves_03",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "Ulan Cabanilla"
+  },
+  {
+   "id": "painted_wooden_shelves",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/painted_wooden_shelves",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "Kirill Sannikov"
+  },
+  {
+   "id": "wine_bottles_01",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/wine_bottles_01",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "Rico Cilliers, Jurita Burger"
+  },
+  {
+   "id": "russian_food_cans_01",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/russian_food_cans_01",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "Kosan Aziz"
+  },
+  {
+   "id": "long_life_food",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/long_life_food",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "Mia Pecina Zorko"
+  },
+  {
+   "id": "cardboard_box_01",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/cardboard_box_01",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "Rahul Chaudhary"
+  },
+  {
+   "id": "food_apple_01",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/food_apple_01",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "Oliver Harries"
+  },
+  {
+   "id": "food_lime_01",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/food_lime_01",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "Oliver Harries"
+  },
+  {
+   "id": "food_avocado_01",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/food_avocado_01",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "Oliver Harries"
+  },
+  {
+   "id": "potted_plant_02",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/potted_plant_02",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "Rico Cilliers"
+  },
+  {
+   "id": "plastic_crate_01",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/plastic_crate_01",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "PierreB3D"
+  },
+  {
+   "id": "multi_cleaner_bottle",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/multi_cleaner_bottle",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "James Ray Cock"
+  },
+  {
+   "id": "bleach_bottle",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/bleach_bottle",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "James Ray Cock"
+  },
+  {
+   "id": "spray_paint_bottles",
+   "source": "polyhaven",
+   "kind": "model",
+   "url": "https://polyhaven.com/a/spray_paint_bottles",
+   "licence": "CC0",
+   "use": "shop interiors",
+   "res": "1k",
+   "author": "James Ray Cock"
   }
  ]
 }

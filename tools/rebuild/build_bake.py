@@ -31,8 +31,18 @@ def select_only(obs):
     bpy.context.view_layer.objects.active = obs[0]
 
 
-def lightmap_uv(ob):
+def lightmap_uv(ob, size=4096):
+    """the lightmap atlas (uv 'lightmap'): coincident vertices merged first (the builder writes every quad with its own corners: unmerged,
+    each quad is its own island and the islands' margins eat the atlas: 1.3 % of it covered), then a smart projection and a pack with a
+    margin of two texels at `size` (~57 % covered)"""
+    import bmesh
     me = ob.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    n0 = len(bm.verts)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0005)
+    bm.to_mesh(me)
+    bm.free()
     if 'lightmap' not in me.uv_layers:
         me.uv_layers.new(name='lightmap')
     me.uv_layers.active = me.uv_layers['lightmap']
@@ -41,9 +51,15 @@ def lightmap_uv(ob):
     bpy.ops.mesh.select_all(action='SELECT')
     t = time.time()
     bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.0, area_weight=0.0, correct_aspect=True, scale_to_bounds=False)
-    bpy.ops.uv.pack_islands(rotate=True, margin=0.0015, shape_method='CONCAVE' if False else 'AABB')
+    bpy.ops.uv.select_all(action='SELECT')
+    bpy.ops.uv.pack_islands(rotate=True, margin_method='FRACTION', margin=2.0 / size, shape_method='AABB', scale=True)
     bpy.ops.object.mode_set(mode='OBJECT')
-    print(f'lightmap uv: {len(me.polygons)} faces in {time.time() - t:.0f} s')
+    uv = me.uv_layers['lightmap'].data
+    cover = 0.0
+    for p in me.polygons:
+        q = [uv[i].uv for i in p.loop_indices]
+        cover += sum(abs((q[k] - q[0]).cross(q[k + 1] - q[0])) / 2 for k in range(1, len(q) - 1))
+    print(f'lightmap uv: {n0} -> {len(me.vertices)} vertices, {len(me.polygons)} faces in {time.time() - t:.0f} s, atlas covered {cover:.1%}')
 
 
 def bake_target(ob, img):
@@ -124,7 +140,7 @@ def bake(sc, out, blend, threads, size, samples):
     bpy.ops.object.join()
     st = bpy.context.view_layer.objects.active
     st.name = 'static'
-    lightmap_uv(st)
+    lightmap_uv(st, size)
     img = bpy.data.images.new('lightmap', size, size, float_buffer=True, alpha=False)
     bake_target(st, img)
     sc.render.engine = 'CYCLES'

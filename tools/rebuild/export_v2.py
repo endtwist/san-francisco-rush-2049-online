@@ -10,8 +10,8 @@ From the scene build.py saved (BLEND), into OUT_DIR:
         and door spill, billboard floods; area lights become spots of the same power and aim; physical units, the exporter's 'SPEC'
         conversion), the alpha cut-out decals as alphaMode MASK. The static meshes carry the GI lightmap uv as TEXCOORD_1, and their
         materials name it in extras.rhle_lightmap {texCoord: 1, rgbm: [...], exr: ...}
-  gi/  the indirect-only light (the bounce: the direct light is the renderer's own from the punctual lights): gi.exr (float) and
-        gi_rgbm_<k>.png (2 x 2 tiles, RGBM: rgb * a * 16, linear)
+  gi/  the diffuse light the renderer does not compute (step_gi): irradiance, less the punctual lights' direct light: gi.exr (float)
+        and gi_rgbm_<k>.png (2 x 2 tiles, RGBM: rgb * a * 16, linear)
   sky/sky.exr  the night sky (its gradient and the low clouds lit from below), equirectangular, 2048 x 1024, HDR
   probes/probe_<n>.exr and probes.json  reflection probes at street level along the stretch, equirectangular HDR (lit scene, no fog)
   fog.json  the height fog of the stills: density at street level and at the top, the height range, colour, anisotropy
@@ -131,9 +131,22 @@ def step_probes():
     json.dump({'probes': probes}, open(os.path.join(OUT, 'probes', 'probes.json'), 'w'), indent=1)
 
 
+def bake_diffuse(st, size, passes, name):
+    img = bpy.data.images.new(name, size, size, float_buffer=True, alpha=False)
+    BB.bake_target(st, img)
+    BB.select_only([st])
+    bpy.ops.object.bake(type='DIFFUSE', pass_filter=passes, margin=6)
+    return img
+
+
 def step_gi():
-    """the indirect light only, baked into the static meshes' lightmap uv"""
+    """the diffuse light the renderer does not compute itself, baked into the static meshes' lightmap uv: everything but the direct
+    light of the punctual lights (the lamps, the shop and door spill, the moon: KHR_lights_punctual, the renderer's own): the night
+    sky's and every lit surface's (signs, shop interiors, windows, bulbs) light, and every bounce of all of it. Two bakes summed: the
+    indirect light with every light on, and the direct light with the light objects off (the sky and the emissive surfaces only).
+    The renderer uses it in place of its sky ambient where a material has it."""
     sc = cycles(int(opt('--gi-samples', '128')))
+    sc.cycles.max_bounces = 4
     f = fog_object()
     if f:
         f.hide_render = True
@@ -142,15 +155,23 @@ def step_gi():
     bpy.ops.object.join()
     st = bpy.context.view_layer.objects.active
     st.name = 'static'
-    BB.lightmap_uv(st)
     size = int(opt('--gi-size', '4096'))
+    BB.lightmap_uv(st, size)
+    ind = bake_diffuse(st, size, {'INDIRECT'}, 'gi_indirect')
+    lights = [o for o in bpy.data.objects if o.type == 'LIGHT' and not o.hide_render]
+    for o in lights:
+        o.hide_render = True
+    sc.cycles.samples = max(16, int(opt('--gi-samples', '128')) // 2)
+    dr = bake_diffuse(st, size, {'DIRECT'}, 'gi_direct_emissive')
+    for o in lights:
+        o.hide_render = False
     img = bpy.data.images.new('gi', size, size, float_buffer=True, alpha=False)
-    BB.bake_target(st, img)
-    b = sc.render.bake
-    b.use_pass_direct, b.use_pass_indirect, b.use_pass_color = False, True, False
-    b.margin = 6
-    BB.select_only([st])
-    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'INDIRECT'}, margin=6)
+    a = np.array(ind.pixels[:], dtype=np.float32).reshape(-1, 4)
+    b = np.array(dr.pixels[:], dtype=np.float32).reshape(-1, 4)
+    a[:, :3] += b[:, :3]
+    a[:, :3] *= math.pi   # Cycles' diffuse light is a white Lambertian surface's radiance (E / pi): stored as the irradiance E, which
+    a[:, 3] = 1.0         # the renderer multiplies by base colour / pi
+    img.pixels.foreach_set(a.ravel())
     try:
         BB.denoise(img, THREADS)
     except Exception as e:
@@ -162,6 +183,9 @@ def step_gi():
     img.save()
     w, h = img.size
     px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1, :, :3]   # row 0 the top (as the PNG tiles)
+    lum = px.max(2)
+    print('gi: texels lit (> 1e-3) %.1f %%, median %.4f, p95 %.4f, p99.9 %.3f, max %.2f (RGBM range 16: %.3f %% clipped)' % (
+        100 * (lum > 1e-3).mean(), np.median(lum), np.percentile(lum, 95), np.percentile(lum, 99.9), lum.max(), 100 * (lum > 16).mean()))
     v = np.clip(px / 16.0, 0, 1)
     m = np.clip(np.ceil(v.max(2) * 255) / 255, 1 / 255, 1)
     rgba = np.concatenate([v / m[..., None], m[..., None]], 2)
@@ -170,10 +194,13 @@ def step_gi():
         tile = rgba[(k // 2) * T:(k // 2 + 1) * T, (k % 2) * T:(k % 2 + 1) * T][::-1]
         o = bpy.data.images.new(f'gi_rgbm_{k}', T, T, alpha=True)
         o.colorspace_settings.name = 'Non-Color'
+        o.alpha_mode = 'STRAIGHT'
         o.pixels.foreach_set(tile.ravel())
         o.filepath_raw = os.path.join(d, f'gi_rgbm_{k}.png')
         o.file_format = 'PNG'
         o.save()
+    for im in (ind, dr):
+        bpy.data.images.remove(im)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'stretch_gi.blend'))
 
 
@@ -242,7 +269,8 @@ def step_gltf():
     j = json.load(open(path))
     gi = {'texCoord': 1, 'rgbm': [f'gi/gi_rgbm_{k}.png' for k in range(4)], 'rgbm_range': 16.0,
           'tiles': '2 x 2, row major, tile 0 at uv (0, 0)..(0.5, 0.5) in glTF uv (v down)', 'exr': 'gi/gi.exr',
-          'meaning': 'indirect diffuse light only (multiply by base colour; direct light comes from the punctual lights)'}
+          'meaning': 'irradiance E (W/m2, linear) less the punctual lights\' direct light: the sky, every emissive surface, every bounce; '
+                     'diffuse radiance = base colour / pi * E (the punctual lights\' direct light is the renderer\'s own)'}
     ph_img = next((i for i, im in enumerate(j.get('images', [])) if 'rhle_lightmap_placeholder' in im.get('uri', '') or im.get('name') == 'rhle_lightmap_placeholder'), None)
     for m in j.get('materials', []):
         occ = m.get('occlusionTexture')

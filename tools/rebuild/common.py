@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 LAYOUT = os.path.join(HERE, 'track4_layout.json')
 # the frames of lane look's review shots (game fields) and the look frame of the dump nearest each (look frame ~ field - 945)
 REVIEW_FRAMES = {'f1150_start_line': 204, 'f1600_straight': 655, 'f1750_wide': 805}
-# the game camera's vertical field of view (degrees), matched against the game's frames (blockout.py --calibrate)
-CAMERA_FOV_Y = 58.0
+# the game camera's vertical field of view (degrees): the game's own projection (69.02; an earlier fit by eye against its frames was 58)
+CAMERA_FOV_Y = 69.02
 
 
 def load_layout(path=LAYOUT):

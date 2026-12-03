@@ -44,7 +44,23 @@ BUSINESSES = [
     ('GRID GARAGE', 'parking garage', 'Anton-Regular.ttf', GREEN, 'blade'),
     ('BAO BAO', 'dumpling shop', 'Righteous-Regular.ttf', AMBER, 'neon'),
     ('OPEN 24H', 'convenience store', 'BebasNeue-Regular.ttf', CYAN, 'box'),
+    ('COBALT NOODLE', 'noodle shop', 'BebasNeue-Regular.ttf', CYAN, 'neon'),
+    ('BLUE HOUR', 'jazz bar', 'Pacifico-Regular.ttf', VIOLET, 'neon'),
+    ('ION REPAIR', 'phone repair', 'Audiowide-Regular.ttf', TEAL, 'box'),
+    ('VELVET TEA', 'tea house', 'Righteous-Regular.ttf', PINK, 'neon'),
+    ('GYOZA 9', 'dumpling bar', 'Anton-Regular.ttf', AMBER, 'neon'),
+    ('CHROME CUTS', 'barber', 'Monoton-Regular.ttf', CYAN, 'blade'),
+    ('MOTH BOOKS', 'bookshop', 'BebasNeue-Regular.ttf', AMBER, 'box'),
+    ('RAINCHECK', 'bar', 'Pacifico-Regular.ttf', PINK, 'blade'),
+    ('TOFU STAND', 'tofu shop', 'Righteous-Regular.ttf', GREEN, 'box'),
+    ('LOTUS PHO', 'pho restaurant', 'Righteous-Regular.ttf', RED, 'neon'),
+    ('HALO WASH', 'coin laundry', 'Audiowide-Regular.ttf', CYAN, 'box'),
+    ('KILN BAKERY', 'bakery', 'BebasNeue-Regular.ttf', AMBER, 'box'),
+    ('SIGNAL ARCADE', 'arcade', 'Audiowide-Regular.ttf', PINK, 'blade'),
+    ('MAGENTA FLORIST', 'florist', 'Pacifico-Regular.ttf', PINK, 'box'),
 ]
+# a shop's interior light by its sign colour: the shops atlas row (0 warm amber, 1 cool fluorescent, 2 magenta / violet, 3 red-orange)
+SHOP_ROW = {PINK: 2, VIOLET: 2, CYAN: 1, TEAL: 1, GREEN: 1, WHITE: 1, AMBER: 0, RED: 3}
 
 
 def font(name, size):
@@ -129,9 +145,9 @@ def interiors(name, kinds, cell=512, n=4, shop=False):
         kind = kinds[k % len(kinds)]
         warm = RNG.uniform(0, 1)
         lit = kind != 'dark'
-        tint = np.array([255, 196, 140]) if warm > 0.4 else np.array([200, 225, 255])
-        if shop:
-            tint = np.array([255, 225, 185]) if warm > 0.3 else np.array([225, 245, 255])
+        tint = np.array([255, 190, 120]) if warm > 0.5 else (np.array([150, 190, 255]) if warm > 0.18 else np.array([110, 140, 255]))
+        if shop:   # each row its light: warm amber, cool fluorescent, magenta / violet, red-orange
+            tint = np.array([[255, 176, 90], [170, 235, 255], [235, 110, 255], [255, 105, 60]][k // n])
         img = Image.new('RGB', (cell, cell))
         d = ImageDraw.Draw(img)
         lvl = RNG.uniform(0.55, 1.0) if lit else RNG.uniform(0.03, 0.08)
@@ -160,6 +176,16 @@ def interiors(name, kinds, cell=512, n=4, shop=False):
                     d.rectangle([x, y - hv * 0.6, x + wv, y - hv * 0.45], fill=tuple(min(255, int(v * 1.4 + 30)) for v in col))
                     x += wv + RNG.uniform(1, 4)
             d.rectangle([cell * 0.2, cell * 0.78, cell * 0.8, cell], fill=tuple(int(c * lvl * 0.18) for c in tint))
+            if k % n in (1, 3):   # a lit menu board / display over the counter
+                mx = RNG.uniform(0.2, 0.45) * cell
+                d.rectangle([mx, m + 14, mx + cell * 0.35, m + 14 + cell * 0.12], fill=tuple(min(255, int(c * 0.9 + 60)) for c in tint))
+                for r in range(4):
+                    yy0 = m + 20 + r * cell * 0.025
+                    d.line([(mx + 8, yy0), (mx + cell * 0.25, yy0)], fill=tuple(int(c * 0.25) for c in tint), width=3)
+            if k % n == 2:   # a person at the counter
+                x = RNG.uniform(cell * 0.3, cell * 0.6)
+                d.ellipse([x, cell * 0.5, x + cell * 0.06, cell * 0.57], fill=(14, 10, 12))
+                d.rectangle([x - cell * 0.012, cell * 0.57, x + cell * 0.072, cell * 0.8], fill=(14, 10, 12))
         else:   # furniture silhouettes, a figure now and then
             for j in range(int(RNG.integers(1, 4))):
                 x = RNG.uniform(0, cell * 0.8)
@@ -178,6 +204,93 @@ def interiors(name, kinds, cell=512, n=4, shop=False):
         atlas[cy:cy + cell, cx:cx + cell, :3] = a
         atlas[cy:cy + cell, cx:cx + cell, 3] = 255 * (lvl if lit else 0)
     Image.fromarray(atlas.clip(0, 255).astype(np.uint8), 'RGBA').save(os.path.join(OUT, name + '.png'))
+
+
+def start_check(name, w=512):
+    """the start line's chequer: 2 x 2 squares (the material repeats it), white road paint worn by tyres on dark asphalt"""
+    yy, xx = np.mgrid[0:w, 0:w]
+    sq = ((xx // (w // 2)) + (yy // (w // 2))) % 2 == 0
+    grain = RNG.normal(0, 1, (w, w))
+    im = np.zeros((w, w, 3), np.float32) + np.array([26, 26, 28]) + grain[..., None] * 3
+    wear = RNG.uniform(0, 1, (w, w)) * 0.5 + np.repeat(RNG.uniform(0, 1, (1, w)), w, 0) * 0.5   # flecks and scuffs along the road
+    paint = sq & (wear > 0.22)
+    im[paint] = (np.array([218, 216, 208]) * (0.85 + 0.15 * RNG.uniform(0, 1, (w, w))[..., None]))[paint]
+    Image.fromarray(im.clip(0, 255).astype(np.uint8)).save(os.path.join(OUT, name + '.png'))
+
+
+def vending(name, w=256, h=512):
+    """a drinks vending machine's lit front: rows of cans and bottles behind glass, their buttons, a dark coin panel (no brand)"""
+    img = Image.new('RGB', (w, h), (205, 225, 240))
+    d = ImageDraw.Draw(img)
+    for r in range(4):
+        y = int(h * (0.08 + r * 0.13))
+        d.rectangle([10, y + 40, w - 10, y + 46], fill=(120, 130, 140))
+        x = 16
+        while x < w - 28:
+            col = tuple(int(v) for v in RNG.integers(30, 255, 3))
+            d.rounded_rectangle([x, y + 6, x + 18, y + 40], radius=5, fill=col)
+            d.rectangle([x + 2, y + 18, x + 16, y + 26], fill=tuple(min(255, int(v * 0.4 + 150)) for v in col))
+            d.rectangle([x + 4, y + 50, x + 14, y + 55], fill=(255, 60, 40) if RNG.uniform() < 0.2 else (60, 255, 120))
+            x += 26
+    d.rectangle([0, int(h * 0.62), w, h], fill=(22, 24, 30))
+    d.rectangle([w * 0.62, h * 0.66, w * 0.9, h * 0.8], fill=(40, 44, 52))
+    d.rectangle([w * 0.1, h * 0.84, w * 0.9, h * 0.94], fill=(8, 8, 10))
+    img.save(os.path.join(OUT, name + '.png'))
+
+
+def window_neon(name, text, fnt, colour, w=512, h=192):
+    """a small neon in a shop window (OPEN, hours): the tube lettering on black (the glass behind it)"""
+    lt = lettering(text, fnt, colour, w, h, pad=0.16)
+    a = np.asarray(lt, np.float32)[..., 3:4] / 255
+    core = np.minimum(np.array(colour, np.float32) * 0.55 + 140, 255)
+    rgb = core * a + glow(lt, colour, 10, 1.0) * (1 - a)
+    Image.fromarray(rgb.clip(0, 255).astype(np.uint8)).save(os.path.join(OUT, name + '.png'))
+
+
+def leaf_fronds(name, src):
+    """the street trees' leaf cards: Poly Haven's jacaranda fronds (CC0; scanned on black), the black keyed out to the alpha, darkened
+    a little toward the stems; FRONDS (below) are their rectangles, stem end first"""
+    a = np.asarray(Image.open(os.path.join(src, 'jacaranda_tree', 'textures', 'jacaranda_tree_leaves_diff_1k.jpg')).convert('RGB'), np.float32)
+    alpha = (a.max(2) > 34).astype(np.float32)
+    rgb = a * np.array([0.82, 0.95, 0.85])   # a deeper, cooler green under a night sky
+    p = np.concatenate([rgb, alpha[..., None] * 255], 2)
+    Image.fromarray(p.clip(0, 255).astype(np.uint8), 'RGBA').save(os.path.join(OUT, name + '.png'))
+
+
+def grime(src):
+    """the facades' wear, as cut-out decals: dirt splashed up the foot of a wall (dense at the bottom, thinning up) and rain streaks
+    running down from the sills"""
+    h, w = 256, 1024
+    yy = np.mgrid[0:h, 0:w][0] / h   # 0 at the top of the band
+    n = np.zeros((h, w))
+    for sc in (4, 16, 64):
+        n += np.asarray(Image.fromarray((RNG.uniform(0, 255, (h // sc + 1, w // sc + 1))).astype(np.uint8)).resize((w, h), Image.BICUBIC), np.float32) / 255 / 3
+    a = (n + yy ** 1.6 * 0.75 > 0.95).astype(np.uint8) * 255
+    p = np.zeros((h, w, 4), np.uint8); p[..., :3] = (20, 18, 17); p[..., 3] = a
+    Image.fromarray(p, 'RGBA').save(os.path.join(OUT, 'grime_base.png'))
+    h, w = 512, 256
+    p = np.zeros((h, w, 4), np.uint8); p[..., :3] = (24, 22, 21)
+    for k in range(26):
+        x = int(RNG.uniform(4, w - 8)); L = int(RNG.uniform(0.25, 1.0) * h); wd = int(RNG.integers(2, 7))
+        fade = (RNG.uniform(0, 1, L) > np.linspace(0.05, 0.9, L))
+        p[:L, x:x + wd, 3] = np.where(fade[:, None], 255, 0)
+    Image.fromarray(p, 'RGBA').save(os.path.join(OUT, 'streaks.png'))
+
+
+def banner(name, text, sub, w=2048, h=512):
+    """the district's banner on a gantry over the road (printed fabric, lit by the gantry's own lamps): no business, the place's name"""
+    yy, xx = np.mgrid[0:h, 0:w] / np.array([h, w])[:, None, None]
+    im = np.array([12, 22, 70]) * (1 - yy[..., None]) + np.array([30, 10, 60]) * yy[..., None]
+    img = Image.fromarray(im.clip(0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(img)
+    d.rectangle([14, 14, w - 15, h - 15], outline=(235, 180, 80), width=6)
+    f = font('BebasNeue-Regular.ttf', int(h * 0.5))
+    bb = d.textbbox((0, 0), text, font=f)
+    d.text(((w - (bb[2] - bb[0])) / 2 - bb[0], h * 0.1), text, font=f, fill=(250, 240, 225))
+    f2 = font('Righteous-Regular.ttf', int(h * 0.13))
+    bb = d.textbbox((0, 0), sub, font=f2)
+    d.text(((w - (bb[2] - bb[0])) / 2 - bb[0], h * 0.68), sub, font=f2, fill=(235, 180, 80))
+    img.save(os.path.join(OUT, name + '.png'))
 
 
 def skyline_windows(name, w=512, h=1024):
@@ -234,7 +347,11 @@ TEXTURES = {   # source id -> (published name, size): albedo (the AO multiplied 
     'asphalt_02': 1024, 'concrete_pavement': 1024, 'brushed_concrete': 1024, 'brick_wall_10': 1024, 'painted_plaster_wall': 1024,
     'concrete_tile_facade': 1024, 'rectangular_facade_tiles': 1024, 'painted_metal_shutter': 512, 'corrugated_iron_02': 512,
     'metal_plate': 512, 'leafy_grass': 512, 'bark_platanus': 512, 'herringbone_pavement_02': 1024, 'pavement_03': 1024,
+    # the facades' large surfaces at twice the density (they stand next to the road at eye level): brick, stucco, dirty concrete
+    'dark_brick_wall': 2048, 'blue_plaster_weathered': 2048, 'beige_wall_001': 2048, 'concrete_wall_003': 2048,
+    'distressed_painted_planks': 1024, 'black_painted_planks': 1024,
 }
+TEXTURES.update({'brick_wall_10': 2048, 'painted_plaster_wall': 2048})
 
 
 def prepare_textures(src):
@@ -372,6 +489,18 @@ def main():
             s = sign(key, text, fnt, col, style, 5.6, 1.1)
         s['business'] = kind
         signs.append(s)
+    for s in signs:
+        s['shop_row'] = SHOP_ROW[tuple(int(round(c * 255)) for c in s['glow'])]
+    start_check('start_check')
+    src = sys.argv[sys.argv.index('--src') + 1] if '--src' in sys.argv else '/tmp/online-rebuild/assets/download'
+    leaf_fronds('leaf_fronds', src)
+    grime(src)
+    banner('banner_lantern_hill', 'LANTERN HILL', 'NIGHT MARKET  -  EST. 1998')
+    vending('vending_a')
+    vending('vending_b')
+    window_neon('neon_open', 'OPEN', 'Pacifico-Regular.ttf', RED)
+    window_neon('neon_open_late', 'OPEN LATE', 'Righteous-Regular.ttf', CYAN)
+    window_neon('neon_hours', '24 HRS', 'Audiowide-Regular.ttf', PINK)
     interiors('rooms', ['lit', 'blinds', 'curtain', 'dark', 'lit', 'dark', 'blinds', 'dark'])
     interiors('shops', ['lit'], shop=True)
     skyline_windows('skyline_windows')
