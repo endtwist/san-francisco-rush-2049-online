@@ -7,8 +7,8 @@
  *
  * The tag is placed from the transform the car's body was drawn with (its root node after the scene walk of the view: render_view), through
  * that view's own camera (render_view's projection and look-at), so it follows whatever pose the view drew. It is left out when the point
- * above the roof is behind the camera or the name would leave the view, when the body is not drawn (a grace period's blink step, a car not
- * racing), and once the view's own car has finished (the finish camera circles it). Its alpha falls with the distance from the camera to a
+ * above the roof is behind the camera or the name would leave the view, when the car is not racing (a player's car the view does not draw,
+ * past the draw distance or in a grace period's blink step, keeps its tag at the car's position), and once the view's own car has finished (the finish camera circles it). Its alpha falls with the distance from the camera to a
  * faint floor, never to nothing, and it keeps the font's size, so it never grows near the camera: the online match draws no player arrows
  * (race/rf_quad.c), and the tag is what finds a player far ahead. With the high-quality view a near tag is drawn at the depth of the point
  * above the roof (the game's own text depth: primitive depth, compared and written), so scenery nearer than the car hides it; the hosts'

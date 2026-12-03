@@ -119,7 +119,7 @@ void name_tags_view_collect(int view)
 {
     const ViewDesc *cam;
     const View *camera;
-    s32 viewer, car, cars;
+    s32 viewer, car, car_count;
 
     if (view < 0 || view >= NAME_TAG_VIEWS)
         return;
@@ -133,8 +133,8 @@ void name_tags_view_collect(int view)
     viewer = race_view_car(view);
     if (viewer >= 0 && viewer < RACE_SEATS && ARRAY_AT(finished, viewer).controller != 0)
         return;   /* the view's car finished: the finish camera circles it */
-    cars = race_car_slots();
-    for (car = 0; car < cars && car < RACE_SEATS; car++) {
+    car_count = race_car_slots();
+    for (car = 0; car < car_count && car < RACE_SEATS; car++) {
         s32 player = race_player_of_car(car);
         s32 root;
         const Xform *pose;
@@ -145,14 +145,19 @@ void name_tags_view_collect(int view)
         if (car == viewer || (player < 0 && !name_tags.every_car))
             continue;
         root = car_body_drawn_root(car, view);
-        if (root < 0)
+        pose = root >= 0 ? SCENE_NODE(root).obj : NULL;
+        if (pose != NULL) {
+            anchor[0] = pose->pos_x;
+            anchor[1] = pose->pos_y + NAME_TAG_LIFT;
+            anchor[2] = pose->pos_z;
+        } else if (player >= 0 && ARRAY_AT(game_car, car).clear == 0 && ARRAY_AT(cars, car).respawn < 0) {
+            /* a racing player's car this view does not draw (past the draw distance, a grace period's blink step): the tag stays where
+             * the car is, as the player arrow it replaces online did (race/rf_quad.c) */
+            anchor[0] = ARRAY_AT(game_car, car).pos[0];
+            anchor[1] = ARRAY_AT(game_car, car).pos[1] + NAME_TAG_LIFT;
+            anchor[2] = ARRAY_AT(game_car, car).pos[2];
+        } else
             continue;
-        pose = SCENE_NODE(root).obj;
-        if (pose == NULL)
-            continue;
-        anchor[0] = pose->pos_x;
-        anchor[1] = pose->pos_y + NAME_TAG_LIFT;
-        anchor[2] = pose->pos_z;
         dx = anchor[0] - camera->eye[0];
         dy = anchor[1] - camera->eye[1];
         dz = anchor[2] - camera->eye[2];
