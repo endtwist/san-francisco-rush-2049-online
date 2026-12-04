@@ -140,6 +140,8 @@ export const RELINK_DELAY_MS = 1000;
  * link ('restart'), at most this often; the host offers one unless its link to that peer is younger than this.
  */
 export const RESTART_MIN_MS = 4000;
+/** The longest one signal may hold the queue of signals (an offer's answer takes a few ms; a closed connection's never settles). */
+export const SIGNAL_STEP_MS = 5000;
 /** ... and a link still connecting is left this long (a starved page takes seconds to signal; replacing it would start ICE over). */
 export const RESTART_CONNECTING_MS = 20000;
 
@@ -464,9 +466,21 @@ export class StarTransport {
 
   private async onSignal(m: SignalMessage) {
     this.signalNow = `${m.kind} from ${m.fromSeat}`;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await this.handleSignal(m);
+      // a peer connection's operation queued while it closes never settles (WebRTC's operations chain): one such signal held every
+      // later one (the next host's offers too) for good, so a signal gets SIGNAL_STEP_MS and the queue goes on
+      await Promise.race([
+        this.handleSignal(m),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            this.errors.push(`${m.kind} from seat ${m.fromSeat}: not done in ${SIGNAL_STEP_MS} ms`);
+            resolve();
+          }, SIGNAL_STEP_MS);
+        }),
+      ]);
     } finally {
+      clearTimeout(timer);
       this.signalNow = '';
       this.signalsHandled++;
     }
@@ -509,7 +523,7 @@ export class StarTransport {
         }
         case 'answer': {
           const link = this.links.get(seat);
-          if (!link || !this.isHost) return;
+          if (!link || link.ending || !this.isHost) return;
           await link.pc.setRemoteDescription(JSON.parse(m.data) as RTCSessionDescriptionInit);
           await this.remoteReady(link);
           break;
@@ -522,6 +536,7 @@ export class StarTransport {
             this.earlyIce.set(seat, [...(this.earlyIce.get(seat) ?? []), c]);
             return;
           }
+          if (link.ending) return;   // a closed link's: its connection takes nothing more
           if (link.remoteSet) await link.pc.addIceCandidate(c);
           else link.pendingIce.push(c);
           break;

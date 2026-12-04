@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { LobbyClient } from '../src/lobby-client.js';
 import { SignalChannel } from '../src/signalling.js';
-import { CHANNEL_INIT, RESTART_CONNECTING_MS, RESTART_MIN_MS, StarTransport, type DataChannelLike, type SeatPlayer } from '../src/star-transport.js';
+import { CHANNEL_INIT, RESTART_CONNECTING_MS, RESTART_MIN_MS, SIGNAL_STEP_MS, StarTransport, type DataChannelLike, type SeatPlayer } from '../src/star-transport.js';
 import { iceServers } from '../src/turn.js';
 import { FakeDataChannel, FakePeerConnection, fakePeerConnection } from './fake-rtc.js';
 import { clientFor, startLobby, type LocalLobby } from './lobby.js';
@@ -248,6 +248,47 @@ describe('StarTransport over the lobby signalling', () => {
     expect(transports.flatMap((t) => t.errors)).toEqual([]);
     await Promise.all(transports.map((t) => t.close()));
   });
+  it('a signal whose connection operation never settles does not hold the signals after it', async () => {
+    const clients: LobbyClient[] = [];
+    for (let i = 0; i < 2; i++) {
+      const c = clientFor(lobby, 340 + i);
+      await c.createSession(`JAM ${i}`);
+      clients.push(c);
+    }
+    const room = await clients[0].createRoom({ name: 'JAM ROOM' });
+    await clients[1].joinRoom(room.id);
+    const members = (await clients[0].getRoom(room.id)).members;
+    const players: SeatPlayer[] = members.map((m) => ({ seat: m.seat, playerId: m.playerId }));
+    const transports = clients.map((c, i) => {
+      const seat = members.find((m) => m.playerId === c.playerId)!.seat;
+      return new StarTransport({
+        signal: new SignalChannel(c, room.id, { waitMs: 300 }),
+        selfSeat: seat,
+        hostSeat: 0,
+        players,
+        iceServers: [],
+        peerConnection: fakePeerConnection,
+        onMessage: () => undefined,
+      });
+    });
+    await transports[1].start();
+    await transports[0].start();
+    const [host, peer] = transports;
+    await until(() => host.linkState(1) === 'open' && peer.linkState(0) === 'open');
+    // the peer's connection takes a candidate and never answers (a closed RTCPeerConnection's queued operation)
+    const peerLink = (peer as unknown as { links: Map<number, { pc: { addIceCandidate: () => Promise<void> } }> }).links.get(0)!;
+    peerLink.pc.addIceCandidate = () => new Promise<void>(() => undefined);
+    await clients[0].sendSignal({ roomId: room.id, to: clients[1].playerId!, kind: 'ice', data: JSON.stringify({ candidate: 'x', sdpMid: '0' }) });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(peer.describe()).toContain('handling ice from 0');
+    // the host offers a new link: the peer takes it once the stuck candidate's time is up
+    const hostLink = (host as unknown as { links: Map<number, { madeAt: number }> }).links.get(1)!;
+    hostLink.madeAt -= RESTART_MIN_MS;
+    (host as unknown as { relinkOnRequest(seat: number): void }).relinkOnRequest(1);
+    await until(() => host.linkState(1) === 'open' && peer.linkState(0) === 'open', SIGNAL_STEP_MS + 3000);
+    expect(peer.errors.some((e) => e.includes(`not done in ${SIGNAL_STEP_MS} ms`))).toBe(true);
+    await Promise.all(transports.map((t) => t.close()));
+  }, SIGNAL_STEP_MS + 8000);
   it('offers a dead link again: a peer whose connection died gets a new one, and datagrams flow again', async () => {
     const clients: LobbyClient[] = [];
     for (let i = 0; i < 2; i++) {
