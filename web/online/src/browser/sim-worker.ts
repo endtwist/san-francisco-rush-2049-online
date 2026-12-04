@@ -12,6 +12,7 @@
  * AudioWorklet (a MessagePort the page hands over).
  */
 import { OnlineMatchRun, type OnlineMatchModule, type StepCost } from '../online-match-run.js';
+import { markLeftSeats } from '../left-seats.js';
 import { autopilotPad } from './local-pad.js';
 import { NEUTRAL_INPUT } from '../../../../online/lib/protocol/types.js';
 import { LinkConditioner } from '../link-conditioner.js';
@@ -488,7 +489,7 @@ class SimCore extends WorkerInstance {
         hostSeat: session.hostSeat,
         finished: run.finished,
         overTick: run.overTick,
-        results: run.results,
+        results: this.racerResults(),
         clockOffsetMs: session.clockOffsetMs,
         inputDelay: session.cfg.inputDelay,
         rttMs: session.rttMs,
@@ -593,6 +594,13 @@ class SimCore extends WorkerInstance {
    * The lobby's host term. One that comes before the start (a page whose start was held up while the lobby moved the term) is kept and
    * given to the session as it starts: it must not begin hosting a term the lobby has already replaced.
    */
+  /** The race's results with the seats that left (taken over or parked) marked DNF, as the match simulated on the page gives them. */
+  private racerResults() {
+    const run = this.run;
+    if (!run.results || run.overTick === null) return run.results;
+    return markLeftSeats(run.results, run.net.session.log.allEvents(), run.overTick);
+  }
+
   lobbyHost(hostSeat: number, term: number, resumeAt: number, now: number) {
     if (this.started) this.run.net.session.lobbyHost(hostSeat, term, now, resumeAt);
     else if (!this.termBeforeStart || term >= this.termBeforeStart.term) this.termBeforeStart = { hostSeat, term, resumeAt };
@@ -685,7 +693,7 @@ class SimCore extends WorkerInstance {
         ticks: run.timeline.simulatedTick,
         ticksSimulated: run.ticksSimulated,
         overTick: run.overTick,
-        results: run.results,
+        results: this.racerResults(),
         hostSeat: run.net.session.hostSeat,
         term: run.net.session.epoch,
         events: run.net.session.log.allEvents(),
