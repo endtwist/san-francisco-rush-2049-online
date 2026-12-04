@@ -1,0 +1,970 @@
+"""tools/rebuild/oneframe.py -- one frame of the corner at race time 4.41 s (field 1429), rebuilt on top of the original track model in
+Blender: the original's geometry around the view as the base (every piece keeps its id), new geometry and new materials over it on
+the same outlines, the look and the light in Cycles, from the game's own camera.
+
+  Blender --background --disable-autoexec --python-exit-code 1 --python tools/rebuild/oneframe.py -- STAGE OUT_DIR [options]
+    base      the original's pieces around the view (from the local dump; never in git): OUT/base.blend, and OUT/base_view.png (its
+              texels, unlit) from the frame's camera, to line up against the game's frame
+    remaster  the rebuilt scene on top of the base: OUT/remaster.blend (every new object tagged with the piece it replaces)
+    render    OUT/remaster_<res>.png (Cycles)      clay  OUT/clay.png (the new geometry, grey, Cycles under an even sky)
+    --camera JSON   render2's capture of the frame (eye, forward, up in its world: game feet x -1 times 0.3048)
+    --dump NPZ      tools/rebuild/extract.py's dump      --radius FT (default 900)   --samples N   --res WxH
+
+A piece: the original's triangles of one texture joined by shared corners (the dump has no draw-list object ids; a piece's id is its
+texture key and its index among that key's pieces, and the road segment of the collision resource nearest it: n64_tex, n64_piece,
+n64_seg). See oneframe_reslice.md.
+"""
+import json
+import math
+import os
+import sys
+
+import bpy
+import bmesh
+import numpy as np
+from mathutils import Vector, Matrix
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import common as C  # noqa: E402
+import n64_remaster as NR  # noqa: E402
+
+argv = sys.argv[sys.argv.index('--') + 1:]
+STAGE, OUT = argv[0], argv[1]
+os.makedirs(OUT, exist_ok=True)
+
+
+def opt(name, default):
+    return argv[argv.index(name) + 1] if name in argv else default
+
+
+FT = C.FT
+L = C.load_layout()
+S = C.Space(L)
+CAM = json.load(open(opt('--camera', '/tmp/online-wgpu/inplace1/try5/r2_f001429.json')))
+DUMP = opt('--dump', '/tmp/online-rebuild/work/layout.npz')
+RADIUS = float(opt('--radius', '900'))
+ART = opt('--art', '/tmp/online-rebuild/art2')
+TEX = os.path.join(OUT, 'tex')
+# the dump's passing effects, not the track: the cars' tyre smoke and dust puffs, the skid streaks (drawn without depth, white)
+EFFECTS = [0xd8f97efb9856d4d9, 0xdedd5ed8cef68dd1, 0x18104563321b19ed]   # smoke, dust, skid marks
+NOT_EFFECTS = []
+LAMP_SPRITE = 0xa304fcba4572ba0e   # the original's street lamp: a sprite of a post with its light   # (+ the lamps' glow sprite: our lamps light)
+os.makedirs(TEX, exist_ok=True)
+
+
+def r2_to_game(p):
+    return (-p[0] / FT, p[1] / FT, p[2] / FT)
+
+
+def camera():
+    """the frame's camera in Blender: render2's capture (its world: x = -game x * FT, y, z = game * FT)"""
+    eye = Vector(S.b(r2_to_game(CAM['eye'])))
+    f, u = CAM['forward'], CAM['up']
+    fwd = Vector((f[0], -f[2], f[1]))   # r2 dir -> game (-x, y, z) -> Blender (-gx, -gz, gy)
+    up = Vector((u[0], -u[2], u[1]))
+    return eye, fwd.normalized(), up.normalized(), CAM['fovY']
+
+
+def add_camera(name='frame'):
+    sc = bpy.context.scene
+    eye, fwd, up, fov = camera()
+    cd = bpy.data.cameras.new(name)
+    cd.sensor_fit = 'VERTICAL'
+    cd.angle_y = fov
+    cd.clip_start, cd.clip_end = 0.2, 6000
+    ob = bpy.data.objects.new(name, cd)
+    sc.collection.objects.link(ob)
+    z = -fwd
+    x = up.cross(z).normalized()
+    y = z.cross(x)
+    ob.matrix_world = Matrix.Translation(eye) @ Matrix((x, y, z)).transposed().to_4x4()
+    sc.camera = ob
+    return ob
+
+
+# ---------------------------------------------------------------- the original's pieces
+def pieces():
+    """the original's triangles around the view, joined into pieces: [{'key', 'idx', 'tris' (game ft), 'uvs', 'kind', 'seg'}]"""
+    d = np.load(DUMP, allow_pickle=True)
+    T, M, U = d['tris'], d['meta'], d['uvs']
+    eye = np.array(r2_to_game(CAM['eye']))
+    f = np.array([-CAM['forward'][0], CAM['forward'][1], CAM['forward'][2]])
+    c = T.mean(1)
+    v = c - eye
+    fx = set(EFFECTS)
+    for k, w, h, hx in zip(d['texkeys'], d['texw'], d['texh'], d['texhex']):   # grey see-through sprites drawn without depth: smoke
+        a = np.frombuffer(bytes.fromhex(str(hx)), np.uint8).reshape(int(h), int(w), 4).astype(np.float32) / 255
+        rgb = a[..., :3][a[..., 3] > 0.5]
+        if int(w) <= 16 and int(h) <= 32 and (a[..., 3] < 0.5).mean() > 0.6 and len(rgb) and float(np.ptp(rgb.mean(0))) < 0.06:
+            if (M[M[:, 0] == k, 1] == 0).all() and int(k) not in NOT_EFFECTS:
+                fx.add(int(k))
+    area = np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1) / 2
+    smoke = np.isin(M[:, 0], np.array(sorted(fx), np.uint64)) & ((area < 60) | np.isin(M[:, 0], np.array(EFFECTS, np.uint64)))   # (a fence panel is big)
+    sel = (np.linalg.norm(v, axis=1) < RADIUS) & ((v @ f) > -80) & (M[:, 2] == 0) & ~smoke
+    out = []
+    for key in sorted(set(M[sel, 0].tolist())):
+        idx = np.flatnonzero(sel & (M[:, 0] == key))
+        parent = {i: i for i in idx}
+
+        def find(a):
+            while parent[a] != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            return a
+        vmap = {}
+        for i in idx:
+            for p in T[i]:
+                kk = tuple(np.round(p * 4).astype(int))
+                j = vmap.setdefault(kk, i)
+                if j != i:
+                    ra, rb = find(i), find(j)
+                    if ra != rb:
+                        parent[ra] = rb
+        groups = {}
+        for i in idx:
+            groups.setdefault(find(i), []).append(i)
+        for n, g in enumerate(sorted(groups.values(), key=lambda g: g[0])):
+            out.append({'key': int(key), 'idx': n, 'tris': T[g], 'uvs': U[g], 'kind': int(M[g[0], 3])})
+    return out, d
+
+
+def piece_props(ob, p, road_segs):
+    c = p['tris'].reshape(-1, 3).mean(0)
+    ob['n64_tex'] = '%016x' % p['key']
+    ob['n64_piece'] = p['idx']
+    ob['n64_seg'] = int(np.argmin(np.hypot(road_segs[:, 0] - c[0], road_segs[:, 2] - c[2])))
+
+
+def road_segments():
+    sys.path.insert(0, os.path.join(C.ROOT, 'tools', 'xtrack'))
+    import n64road
+    return n64road.parse(open(os.path.join(C.ROOT, 'Rush2049-Mac', 'Resources', 'data', 'res', '142_road_TRACK4.bin'), 'rb').read())['segs']
+
+
+def n64_image(d, key):
+    for k, w, h, hx in zip(d['texkeys'], d['texw'], d['texh'], d['texhex']):
+        if int(k) == key:
+            a = np.frombuffer(bytes.fromhex(str(hx)), np.uint8).reshape(int(h), int(w), 4).astype(np.float32) / 255
+            im = bpy.data.images.new('n64tex_%x' % key, int(w), int(h), alpha=True)
+            im.pixels.foreach_set(a[::-1].ravel())
+            return im, int(w), int(h)
+    return None, 1, 1
+
+
+def mesh_from(name, tris, uvs=None, uv_scale=(1, 1), flipv=True):
+    vs, fs = [], []
+    for t in tris:
+        b = len(vs)
+        vs += [S.b(tuple(q)) for q in t]
+        fs.append((b, b + 1, b + 2))
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(vs, [], fs)
+    if uvs is not None:
+        ul = me.uv_layers.new(name='UVMap')
+        for poly, uv in zip(me.polygons, uvs):
+            for li, q in zip(poly.loop_indices, uv):
+                ul.data[li].uv = (q[0] / uv_scale[0], (1 - q[1] / uv_scale[1]) if flipv else q[1] / uv_scale[1])
+    me.update()
+    return me
+
+
+def base():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    ps, d = pieces()
+    segs = road_segments()
+    col = bpy.data.collections.new('n64_base')
+    sc.collection.children.link(col)
+    mats = {}
+    for p in ps:
+        if p['key'] not in mats:
+            im, w, h = n64_image(d, p['key'])
+            m = bpy.data.materials.new('n64_%016x' % p['key'])
+            m.use_nodes = True
+            nt = m.node_tree
+            for n in list(nt.nodes):
+                if n.type != 'OUTPUT_MATERIAL':
+                    nt.nodes.remove(n)
+            out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL')
+            em, tr, mix = nt.nodes.new('ShaderNodeEmission'), nt.nodes.new('ShaderNodeBsdfTransparent'), nt.nodes.new('ShaderNodeMixShader')
+            if im:
+                t = nt.nodes.new('ShaderNodeTexImage')
+                t.image = im
+                t.interpolation = 'Closest'
+                t.extension = 'MIRROR'
+                nt.links.new(t.outputs['Color'], em.inputs['Color'])
+                gt = nt.nodes.new('ShaderNodeMath')
+                gt.operation = 'GREATER_THAN'
+                gt.inputs[1].default_value = 0.5
+                nt.links.new(t.outputs['Alpha'], gt.inputs[0])
+                nt.links.new(gt.outputs[0], mix.inputs['Fac'])
+            else:
+                mix.inputs['Fac'].default_value = 1.0
+            nt.links.new(tr.outputs[0], mix.inputs[1])
+            nt.links.new(em.outputs[0], mix.inputs[2])
+            nt.links.new(mix.outputs[0], out.inputs['Surface'])
+            mats[p['key']] = (m, w, h)
+        m, w, h = mats[p['key']]
+        me = mesh_from('n64_%016x_%03d' % (p['key'], p['idx']), p['tris'], p['uvs'], (w, h))
+        me.materials.append(m)
+        ob = bpy.data.objects.new(me.name, me)
+        piece_props(ob, p, segs)
+        ob['n64_kind'] = p['kind']
+        col.objects.link(ob)
+    add_camera()
+    sc.world = bpy.data.worlds.new('sky')
+    sc.world.color = (0.02, 0.03, 0.12)
+    sc.render.engine = 'CYCLES'
+    sc.cycles.device = 'CPU'
+    sc.render.threads_mode = 'FIXED'
+    sc.render.threads = 4
+    sc.cycles.samples = 4
+    sc.cycles.max_bounces = 0
+    sc.view_settings.view_transform = 'Standard'
+    sc.render.resolution_x, sc.render.resolution_y = 1280, 720
+    sc.render.filepath = os.path.join(OUT, 'base_view.png')
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'base.blend'))
+    bpy.ops.render.render(write_still=True)
+    print('BASE pieces', len(ps), 'objects', len(col.objects))
+
+
+if STAGE == 'base':
+    base()
+
+
+# ---------------------------------------------------------------- the remaster (new geometry and materials on the original's outlines)
+# what each of the original's textures in this view is (read off the base render: reference only)
+ROLE = {
+    0xfcf42347fee8b9d9: 'road', 0x53ab51a762c94273: 'road', 0xad6e4008eb97e856: 'road',
+    0xd9cdd6c7882e5d82: 'pavement', 0x2602d4e774b9758d: 'pavement', 0xd94461d5d70a356f: 'pavement', 0xeee5f209c51829b8: 'plaza',
+    0x9d23a7c879f00371: 'grass', 0x3c5a401bc051ffc4: 'grass', 0x3ff9b9145841e9a5: 'far_ground',
+    0xe7f327177090157a: 'retaining_wall', 0x88860846c4b67f2d: 'fence',
+    0x41711a7a961379d0: 'chevron', 0x49e34e91ae84d792: 'chevron_frame', 0x707571ccecbb7523: 'chevron_frame', 0xe5e55af3a9b651dd: 'chevron_frame',
+    0x751e15adfd210ae3: 'tree', 0x18ba175ba2d14107: 'tree_wall', LAMP_SPRITE: 'lamp',
+}
+POLYHAVEN = os.path.join(ART)   # the CC0 sets prepared by gen_art.py (tools/rebuild/manifest.json: Poly Haven, CC0)
+
+
+def img(path, colour=True):
+    im = bpy.data.images.load(path, check_existing=True)
+    if not colour:
+        im.colorspace_settings.name = 'Non-Color'
+    return im
+
+
+def save_png(name, rgba):
+    h, w = rgba.shape[:2]
+    im = bpy.data.images.new(name, w, h, alpha=True)
+    im.pixels.foreach_set(np.ascontiguousarray(rgba[::-1]).astype(np.float32).ravel())
+    im.filepath_raw = os.path.join(TEX, name + '.png')
+    im.file_format = 'PNG'
+    im.save()
+    return im
+
+
+def make_textures():
+    """the new textures this frame needs, drawn here (ours: no texel of the original's): the road's paint strip (laid out by the
+    original's u: its lines where its lines are), a chain-link panel, the chevron board's light strip"""
+    rng = np.random.default_rng(1429)
+    # chain link: diamond mesh of wire, transparent between; a post and a bottom rail as the original's panel has them
+    W, H = 256, 512
+    yy, xx = np.mgrid[0:H, 0:W] / 20.0
+    wire = (np.abs(((xx + yy) % 1.0) - 0.5) > 0.44) | (np.abs(((xx - yy) % 1.0) - 0.5) > 0.44)
+    a = np.zeros((H, W, 4), np.float32)
+    a[..., :3] = 0.8
+    a[..., 3] = wire.astype(np.float32)
+    a[:, :10, 3] = 1; a[:, :10, :3] = 0.55                                     # the post
+    a[:12, :, 3] = 1; a[:12, :, :3] = 0.55                                     # the top rail
+    a[-12:, :, 3] = 1; a[-12:, :, :3] = 0.55                                    # the bottom rail
+    fence = save_png('of_chainlink', a)
+    # the chevron board, one cell (one chevron, its full height): a dark steel panel framed by seams, a bold "<" of LEDs (a dot
+    # grid, the stroke's edges soft), a thin inner line of the same light
+    N = 256
+    yy, xx = (np.mgrid[0:N, 0:N].astype(np.float32) + 0.5) / N
+    xx = 1.0 - xx   # ("<" as the board reads from the road)
+    xc = 0.28 + 0.9 * np.abs(yy - 0.5)
+    dist = np.abs(xx - xc)
+    stroke = np.clip(1.0 - (dist - 0.17) / 0.02, 0, 1)
+    dots = (((xx * 64) % 1 - 0.5) ** 2 + ((yy * 64) % 1 - 0.5) ** 2) < 0.16
+    led = stroke * (0.55 + 0.45 * dots)
+    seam = (xx < 0.02) | (xx > 0.98) | (yy < 0.03) | (yy > 0.97)
+    a = np.ones((N, N, 4), np.float32)
+    panel = 0.045 + 0.01 * rng.random((N, N))
+    a[..., 0] = panel; a[..., 1] = panel; a[..., 2] = panel * 1.15
+    a[seam, :3] = 0.015
+    col = np.array([1.0, 0.72, 0.0])
+    a[..., :3] = np.maximum(a[..., :3], led[..., None] * col)
+    chev = save_png('of_chevron', a)
+    em = np.ones((N, N, 4), np.float32)
+    em[..., :3] = led[..., None] * col
+    chev_e = save_png('of_chevron_emit', em)
+    return fence, chev, chev_e
+
+
+def sock(sockets, name, kind='RGBA'):
+    """a node's socket by name and type (the Mix node has a float, a vector and a colour socket of each name)"""
+    return next(x for x in sockets if x.name == name and x.type == kind)
+
+
+RAILS = {0xfcf42347fee8b9d9, 0x53ab51a762c94273}   # the road textures the cable car rails run through (at the same u)
+GUTTER = {0xfcf42347fee8b9d9}
+
+
+def road_paint(d, key):
+    """our paint for one of the original's road textures, laid out as its markings are: where its texels are white or yellow
+    (the layout only, read at its texel size, mirrored at u 128 as the game draws it), redrawn as clean paint lines at 8 times its
+    resolution with rounded ends and wear, our colours; the rails, their slots and the gutters as bands at the u the original's
+    have them"""
+    for k, w, h, hx in zip(d['texkeys'], d['texw'], d['texh'], d['texhex']):
+        if int(k) == key:
+            break
+    w, h = int(w), int(h)
+    t = np.frombuffer(bytes.fromhex(str(hx)), np.uint8).reshape(h, w, 4).astype(np.float32) / 255
+    rgb = t[..., :3]
+    mx, mn = rgb.max(-1), rgb.min(-1)
+    white = (mn > 0.62) & (mx - mn < 0.16)
+    if key in RAILS:
+        white[:, 95:114] = False   # (the rail heads' shine is not paint)
+    yellow = (rgb[..., 0] > 0.45) & (rgb[..., 1] > 0.3) & (rgb[..., 2] < 0.3) & (rgb[..., 0] - rgb[..., 2] > 0.3)
+    full = lambda m: np.concatenate([m, m[:, ::-1]], 1)   # mirrored: 2w across
+    white, yellow = full(white), full(yellow)
+    S_ = 8
+    def up(m):
+        u = np.kron(m.astype(np.float32), np.ones((S_, S_), np.float32))
+        k_ = np.exp(-0.5 * (np.arange(-6, 7) / 2.5) ** 2); k_ /= k_.sum()
+        u = np.apply_along_axis(lambda r: np.convolve(np.pad(r, 6, mode='wrap'), k_, 'valid'), 1, u)
+        u = np.apply_along_axis(lambda r: np.convolve(np.pad(r, 6, mode='wrap'), k_, 'valid'), 0, u)
+        return np.clip((u - 0.5) * 4 + 0.5, 0, 1)
+    W, H = 2 * w * S_, h * S_
+    a = np.zeros((H, W, 4), np.float32)
+    x = (np.arange(W) + 0.5) / S_
+    def band(u0, u1, col):
+        m = (x >= u0) & (x < u1)
+        a[:, m, :3] = col
+        a[:, m, 3] = 1.0
+    if key in GUTTER:
+        band(0, 9.5, (0.34, 0.34, 0.36)); band(2 * w - 9.5, 2 * w, (0.34, 0.34, 0.36))
+    if key in RAILS:
+        for u0, u1, col in ((96.0, 98.0, (0.4, 0.4, 0.42)), (98.0, 99.9, (0.005, 0.005, 0.005)), (102.5, 103.7, (0.0, 0.0, 0.0)),
+                            (108.3, 110.4, (0.005, 0.005, 0.005)), (110.4, 112.0, (0.4, 0.4, 0.42)), (112.0, 113.0, (0.01, 0.01, 0.01))):
+            band(u0, u1, col)
+            band(2 * w - u1, 2 * w - u0, col)
+    for m, col in ((up(white), (0.86, 0.86, 0.84)), (up(yellow), (0.95, 0.66, 0.06))):
+        a[..., :3] = a[..., :3] * (1 - m[..., None]) + np.array(col) * m[..., None]
+        a[..., 3] = np.maximum(a[..., 3], m)
+    rng = np.random.default_rng(key & 0xffff)
+    a[..., :3] *= (1 + rng.normal(0, 0.05, (H, W, 1)))
+    a[..., 3] *= np.clip(1 - rng.random((H, W)) ** 6 * 0.6, 0, 1)   # worn
+    return save_png('of_road_paint_%016x' % key, np.clip(a, 0, 1)), w, h
+
+
+def pbr(name, tid, tile, tint=(1, 1, 1), rough=0.7, metal=0.0, world=True):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    b.inputs['Roughness'].default_value = rough
+    b.inputs['Metallic'].default_value = metal
+    if tid:
+        tc = nt.nodes.new('ShaderNodeTexCoord')
+        mp = nt.nodes.new('ShaderNodeMapping')
+        mp.inputs['Scale'].default_value = (1 / tile, 1 / tile, 1 / tile)
+        nt.links.new(tc.outputs['Object' if world else 'UV'], mp.inputs['Vector'])
+        def tex(suffix, colour=True):
+            t = nt.nodes.new('ShaderNodeTexImage')
+            t.image = img(os.path.join(POLYHAVEN, f'{tid}_{suffix}.png'), colour)
+            t.projection = 'BOX'
+            t.projection_blend = 0.25
+            nt.links.new(mp.outputs['Vector'], t.inputs['Vector'])
+            return t
+        a = tex('albedo')
+        mix = nt.nodes.new('ShaderNodeMix'); mix.data_type = 'RGBA'; mix.blend_type = 'MULTIPLY'
+        mix.inputs['Factor'].default_value = 1.0
+        sock(mix.inputs, 'B').default_value = (*tint, 1)
+        nt.links.new(a.outputs['Color'], sock(mix.inputs, 'A'))
+        nt.links.new(sock(mix.outputs, 'Result'), b.inputs['Base Color'])
+        n = tex('normal', False)
+        nm = nt.nodes.new('ShaderNodeNormalMap')
+        nt.links.new(n.outputs['Color'], nm.inputs['Color'])
+        nt.links.new(nm.outputs['Normal'], b.inputs['Normal'])
+        r = tex('rough', False)
+        mr = nt.nodes.new('ShaderNodeMath'); mr.operation = 'MULTIPLY'; mr.inputs[1].default_value = rough / 0.6
+        nt.links.new(r.outputs['Color'], mr.inputs[0])
+        nt.links.new(mr.outputs[0], b.inputs['Roughness'])
+    else:
+        b.inputs['Base Color'].default_value = (*tint, 1)
+    return m
+
+
+def road_material(paint, name='of_road'):
+    """the road: the paint strip on the original's uv (its lines where its lines are) over real asphalt (Poly Haven asphalt_02 in
+    world space: grain, normal), wet: low roughness, puddles where the noise lies low"""
+    m = pbr(name, 'asphalt_02', 4.0, (0.55, 0.56, 0.6), 0.28)
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    mul = next(n for n in nt.nodes if n.type == 'MIX')
+    uv = nt.nodes.new('ShaderNodeUVMap'); uv.uv_map = 'UVMap'
+    t = nt.nodes.new('ShaderNodeTexImage'); t.image = paint; t.extension = 'REPEAT'
+    nt.links.new(uv.outputs['UV'], t.inputs['Vector'])
+    over = nt.nodes.new('ShaderNodeMix'); over.data_type = 'RGBA'
+    nt.links.new(sock(mul.outputs, 'Result'), sock(over.inputs, 'A'))
+    nt.links.new(t.outputs['Color'], sock(over.inputs, 'B'))
+    nt.links.new(t.outputs['Alpha'], sock(over.inputs, 'Factor', 'VALUE'))
+    nt.links.new(sock(over.outputs, 'Result'), b.inputs['Base Color'])
+    # puddles: low places of a noise, glossy and darker
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 0.08; nz.inputs['Detail'].default_value = 4
+    nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
+    rr = nt.nodes.new('ShaderNodeMapRange')
+    rr.inputs['From Min'].default_value, rr.inputs['From Max'].default_value = 0.45, 0.55
+    rr.inputs['To Min'].default_value, rr.inputs['To Max'].default_value = 0.14, 0.42
+    nt.links.new(nz.outputs['Fac'], rr.inputs['Value'])
+    nt.links.new(rr.outputs['Result'], b.inputs['Roughness'])
+    return m
+
+
+def tagged(name, me, mat, src, col, extra=None):
+    me.materials.append(mat)
+    ob = bpy.data.objects.new(name, me)
+    for k in ('n64_tex', 'n64_piece', 'n64_seg'):
+        ob[k] = src[k]
+    ob['replaces'] = src.name
+    if extra:
+        for k, v in extra.items():
+            ob[k] = v
+    col.objects.link(ob)
+    return ob
+
+
+def world_tris(src):
+    mw = src.matrix_world
+    me = src.data
+    return [[mw @ me.vertices[i].co for i in p.vertices] for p in me.polygons], me
+
+
+def copy_mesh(src, name, uv_scale=None):
+    me = src.data.copy()
+    me.name = name
+    me.materials.clear()
+    if uv_scale:
+        ul = me.uv_layers[0]
+        for d in ul.data:
+            d.uv = (d.uv[0] * uv_scale[0], d.uv[1] * uv_scale[1])
+    return me
+
+
+def remaster():
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'base.blend'), load_ui=False)
+    sc = bpy.context.scene
+    base_col = bpy.data.collections['n64_base']
+    col = bpy.data.collections.new('remaster')
+    sc.collection.children.link(col)
+    fence_t, chev_t, chev_e = make_textures()
+    M = {
+        'pavement': pbr('of_pavement', 'concrete_pavement', 2.4, (0.5, 0.5, 0.53), 0.15),
+        'plaza': pbr('of_plaza', 'concrete_pavement', 3.0, (0.32, 0.32, 0.35), 0.1),
+        'grass': pbr('of_grass', 'leafy_grass', 2.0, (0.9, 1.4, 0.6), 0.85),
+        'far_ground': pbr('of_far', 'brushed_concrete', 8.0, (0.25, 0.27, 0.3), 0.8),
+        'retaining_wall': pbr('of_wall', 'concrete_wall_003', 2.6, (0.55, 0.6, 0.55), 0.8),
+        'facade': None,
+    }
+    tw = {}
+    # the original's texture sizes (its uv are in its texels)
+    sizes = {}
+    d = np.load(DUMP, allow_pickle=True)
+    for k, w, h in zip(d['texkeys'], d['texw'], d['texh']):
+        sizes[int(k)] = (int(w), int(h))
+    fam = NR.texture_info(d)
+    trees, lamps, frames, chevrons = [], [], [], []
+    for src in list(base_col.objects):
+        key = int(src['n64_tex'], 16)
+        role = ROLE.get(key)
+        w, h = sizes.get(key, (1, 1))
+        if role == 'chevron_frame':
+            frames.append(src)
+            continue   # (the original animates its chevrons through four textures over one board: ours is one board)
+        if role in ('road',):
+            # the base's uv are the original's normalised by its size (u 0..2 across: mirrored); our paint spans the mirrored 2w
+            if key not in M:
+                img_, w_, h_ = road_paint(d, key)
+                M[key] = road_material(img_, 'of_road_%016x' % key)
+            me = copy_mesh(src, 'of_' + src.name, (0.5, 1.0))
+            tagged(me.name, me, M[key], src, col)
+        elif role in ('pavement', 'plaza', 'grass', 'far_ground', 'retaining_wall'):
+            tagged('of_' + src.name, copy_mesh(src, 'of_' + src.name), M[role], src, col)
+        elif role == 'fence':
+            me = copy_mesh(src, 'of_' + src.name)
+            if 'of_fence' not in M:
+                m = bpy.data.materials.new('of_fence')
+                m.use_nodes = True
+                nt = m.node_tree
+                b = nt.nodes['Principled BSDF']
+                t = nt.nodes.new('ShaderNodeTexImage'); t.image = fence_t
+                nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+                nt.links.new(t.outputs['Alpha'], b.inputs['Alpha'])
+                b.inputs['Metallic'].default_value = 0.9
+                b.inputs['Roughness'].default_value = 0.35
+                M['of_fence'] = m
+            tagged(me.name, me, M['of_fence'], src, col)
+            fence_posts(src, col)
+        elif role == 'chevron':
+            me = copy_mesh(src, 'of_' + src.name)
+            if 'of_chevron' not in M:
+                m = bpy.data.materials.new('of_chevron')
+                m.use_nodes = True
+                nt = m.node_tree
+                b = nt.nodes['Principled BSDF']
+                # the original's uv on this board: u across its height (0..2, the height once), v along it (a chevron each 40 of its
+                # 128 texels)
+                uvn = nt.nodes.new('ShaderNodeUVMap'); uvn.uv_map = 'UVMap'
+                sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+                nt.links.new(uvn.outputs['UV'], sep.inputs[0])
+                mx = nt.nodes.new('ShaderNodeMath'); mx.operation = 'MULTIPLY'; mx.inputs[1].default_value = 128 / 40.0
+                my = nt.nodes.new('ShaderNodeMath'); my.operation = 'MULTIPLY'; my.inputs[1].default_value = 0.5
+                nt.links.new(sep.outputs['Y'], mx.inputs[0])
+                nt.links.new(sep.outputs['X'], my.inputs[0])
+                cb = nt.nodes.new('ShaderNodeCombineXYZ')
+                nt.links.new(mx.outputs[0], cb.inputs['X'])
+                nt.links.new(my.outputs[0], cb.inputs['Y'])
+                t = nt.nodes.new('ShaderNodeTexImage'); t.image = chev_t
+                te = nt.nodes.new('ShaderNodeTexImage'); te.image = chev_e
+                for tt in (t, te):
+                    nt.links.new(cb.outputs[0], tt.inputs['Vector'])
+                nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+                nt.links.new(te.outputs['Color'], b.inputs['Emission Color'])
+                b.inputs['Emission Strength'].default_value = float(opt('--chevron', '1.6'))
+                b.inputs['Roughness'].default_value = 0.35
+                b.inputs['Metallic'].default_value = 0.6
+                M['of_chevron'] = m
+            ob = tagged(me.name, me, M['of_chevron'], src, col)
+            chevrons.append(ob)
+            chevron_light(ob, col)
+        elif role == 'tree' or role == 'tree_wall':
+            trees.append((src, role))
+        elif role == 'lamp':
+            lamps.append(src)
+        else:
+            inf = fam.get(key)
+            f_ = inf['family'] if inf else 'concrete'
+            tagged('of_' + src.name, copy_mesh(src, 'of_' + src.name), facade_material(f_, inf), src, col)
+    centre = lambda o: sum((o.matrix_world @ v.co for v in o.data.vertices), Vector()) / len(o.data.vertices)
+    for ob in chevrons:   # the board's other animation frames: the same faces, replaced by the same board
+        c = centre(bpy.data.objects[ob['replaces']])
+        same = [f.name for f in frames if (centre(f) - c).length < 0.5]
+        ob['replaces_all'] = ','.join([ob['replaces']] + same)
+    build_trees(trees, col)
+    build_lamps(lamps, col)
+    lighting(sc)
+    for o in base_col.objects:
+        o.hide_render = True
+        o.hide_viewport = True
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'remaster.blend'))
+    print('REMASTER objects', len(col.objects))
+
+
+def facade_material(fam, inf):
+    """a building's new facade: our window wall at real scale (gen_art skyline facade tiles: frames, glass with the sky in it, rooms
+    lit in clusters), in the family of the original's texture"""
+    kind = {'glass': 'glass', 'concrete': 'concrete', 'brick': 'brick', 'brick_brown': 'brick', 'stucco': 'apartment',
+            'stucco_warm': 'apartment', 'stucco_colour': 'apartment', 'sign': 'concrete', 'grass': 'concrete'}.get(fam, 'concrete')
+    name = 'of_facade_' + kind
+    m = bpy.data.materials.get(name)
+    if m:
+        return m
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    mp = nt.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (1 / 12.0, 1 / 12.0, 1 / 28.0)
+    nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+    for suffix, sock in (('albedo', 'Base Color'), ('emit', 'Emission Color')):
+        t = nt.nodes.new('ShaderNodeTexImage')
+        t.image = img(os.path.join(ART, f'skyline_{kind}_{suffix}.png'))
+        t.projection = 'BOX'
+        nt.links.new(mp.outputs['Vector'], t.inputs['Vector'])
+        nt.links.new(t.outputs['Color'], b.inputs[sock])
+    b.inputs['Emission Strength'].default_value = 3.0
+    b.inputs['Roughness'].default_value = 0.15 if kind == 'glass' else 0.75
+    return m
+
+
+def fence_posts(src, col):
+    """the fence's posts: a steel tube at every vertical edge of the original's panel strip"""
+    me = src.data
+    mw = src.matrix_world
+    pts = [mw @ v.co for v in me.vertices]
+    cols_ = {}
+    for p in pts:
+        k = (round(p.x, 1), round(p.y, 1))
+        cols_.setdefault(k, []).append(p.z)
+    bm = bmesh.new()
+    for (x, y), zs in cols_.items():
+        if max(zs) - min(zs) < 1.0:
+            continue
+        r = bmesh.ops.create_cone(bm, cap_ends=True, segments=10, radius1=0.04, radius2=0.04, depth=max(zs) - min(zs))
+        bmesh.ops.translate(bm, verts=r['verts'], vec=(x, y, (max(zs) + min(zs)) / 2))
+    pm = bpy.data.meshes.new('of_fenceposts_' + src.name)
+    bm.to_mesh(pm)
+    bm.free()
+    m = bpy.data.materials.get('of_steel') or pbr('of_steel', None, 1, (0.3, 0.31, 0.33), 0.35, 0.9)
+    tagged(pm.name, pm, m, src, col)
+
+
+def chevron_light(ob, col):
+    """the board's light on the wet road: an area light in front of it, its size and colour"""
+    bb = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
+    c = sum(bb, Vector()) / 8
+    me = ob.data
+    n = sum((p.normal * p.area for p in me.polygons), Vector()).normalized()
+    eye, *_ = camera()
+    if (eye - c).dot(n) < 0:
+        n = -n
+    ld = bpy.data.lights.new('of_chevron_light', 'AREA')
+    ld.shape = 'RECTANGLE'
+    ld.size = max(0.5, (max(p.x for p in bb) - min(p.x for p in bb)) * 0.9 + (max(p.y for p in bb) - min(p.y for p in bb)) * 0.9)
+    ld.size_y = max(0.5, max(p.z for p in bb) - min(p.z for p in bb))
+    ld.energy = 15.0 * ld.size
+    ld.color = (1.0, 0.82, 0.15)
+    lo = bpy.data.objects.new('of_chevron_light', ld)
+    lo.location = c + n * 0.4
+    lo.rotation_euler = n.to_track_quat('-Z', 'Y').to_euler()
+    for k in ('n64_tex', 'n64_piece', 'n64_seg', 'replaces'):
+        lo[k] = ob[k]
+    col.objects.link(lo)
+
+
+def conifer(G, base, h, seed):
+    """a tall conifer (the forest walls' trees): a straight tapering trunk; whorls of branches up it, longest low, sloping down
+    and out, each carrying fronds (leaf cards) along it; a dark solid cone inside for the crown's mass"""
+    import random
+    r = random.Random(seed)
+    B = _build()
+    B.tube(G, base, base + Vector((0, 0, h)), 0.025 * h + 0.05, 0.03, 'bark', 7)
+    R0 = 0.2 * h * r.uniform(0.85, 1.15)
+    z1 = h * r.uniform(0.12, 0.22)
+    # the crown's mass: a cone, slightly lumpy
+    seg = 9
+    ring = lambda z, rad: [base + Vector((math.cos(2 * math.pi * j / seg) * rad * r.uniform(0.85, 1.1), math.sin(2 * math.pi * j / seg) * rad * r.uniform(0.85, 1.1), z)) for j in range(seg)]
+    lo_ = ring(z1 + 0.4, R0 * 0.62)
+    top = base + Vector((0, 0, h * 0.97))
+    for j in range(seg):
+        G.quad([lo_[j], lo_[(j + 1) % seg], top], 'foliage')
+    G.quad(list(reversed(lo_)), 'foliage')
+    tiers = max(5, int((h - z1) / 0.75))
+    for i in range(tiers):
+        t = i / tiers
+        z = z1 + (h - z1) * t
+        L = R0 * (1 - t) ** 0.95 + 0.25
+        nb = 7 if t < 0.6 else 5
+        ph = r.uniform(0, math.tau)
+        for j in range(nb):
+            ang = ph + math.tau * j / nb + r.uniform(-0.2, 0.2)
+            d = Vector((math.cos(ang), math.sin(ang), -r.uniform(0.15, 0.45))).normalized()
+            p0 = base + Vector((0, 0, z))
+            for q in range(3):
+                pp = p0 + d * L * (0.15 + 0.3 * q)
+                fd = (d + Vector((r.uniform(-0.4, 0.4), r.uniform(-0.4, 0.4), -0.35))).normalized()
+                B.frond(G, pp, fd, L * r.uniform(0.45, 0.65), r)
+
+
+_B = []
+
+
+def _build():
+    if not _B:
+        sys.argv = [sys.argv[0], '--', 'import', OUT, '--art', ART]   # (build.py reads its argv on import)
+        import importlib
+        _B.append(importlib.import_module('build'))
+    return _B[0]
+
+
+def build_trees(trees, col):
+    """our trees where the original's stand: a grown tree at each billboard's foot at its height; along each tree wall's foot a row
+    of them, close, its height"""
+    import random
+    B = _build()
+    n = 0
+    for src, role in trees:
+        mw = src.matrix_world
+        vs = [mw @ v.co for v in src.data.vertices]
+        z0 = min(v.z for v in vs)
+        h = max(v.z for v in vs) - z0
+        foot = [v for v in vs if v.z < z0 + 0.3]
+        G = B.Geo('of_trees_' + src.name)
+        if role == 'tree':
+            c = sum(foot, Vector()) / len(foot)
+            B.tree(G, Vector((c.x, c.y, z0)), max(5.0, h * 0.95), 4000 + n)
+            n += 1
+        else:
+            # along each face's foot (its lowest edge that runs along the ground, so walls on a slope keep their trees all the
+            # way), a tree every 2.6 m, as tall as the wall stands there; a second row behind (away from the camera), taller
+            eye, *_ = camera()
+            spots = []
+            for poly in src.data.polygons:
+                P = [mw @ src.data.vertices[i].co for i in poly.vertices]
+                top = max(q.z for q in P)
+                edges = [(P[i], P[(i + 1) % len(P)]) for i in range(len(P))]
+                edges = [e for e in edges if (e[0].xy - e[1].xy).length > 0.5]
+                if not edges:
+                    continue
+                e0, e1 = min(edges, key=lambda e: e[0].z + e[1].z)
+                if top - max(e0.z, e1.z) < 3.0:
+                    continue
+                along = (e1 - e0); along.z = 0
+                back = Vector((-along.y, along.x, 0)).normalized()
+                if back.dot((e0 + e1) / 2 - eye) < 0:
+                    back = -back
+                L = along.length
+                for row, (off, hs) in enumerate(((0.0, 1.0), (3.2, 1.12))):
+                    k = max(1, int(L / 2.6))
+                    for i in range(k):
+                        t = (i + 0.5 + 0.5 * row) / k
+                        if t > 1:
+                            continue
+                        q = e0.lerp(e1, t)
+                        if any((q.xy - o_.xy).length < 1.8 and r_ == row for o_, r_, *_ in spots):
+                            continue
+                        spots.append((q, row, back, top - q.z, hs))
+            r = random.Random(n)
+            for q, row, back, hh, hs in spots:
+                p = q + back * (3.2 * row + r.uniform(-0.6, 0.6))
+                conifer(G, Vector((p.x, p.y, q.z)), max(6.0, hh * hs * r.uniform(0.85, 1.05)), 5000 + n)
+                n += 1
+        ob = G.build(col)
+        ob.data.shade_smooth()
+        for k_ in ('n64_tex', 'n64_piece', 'n64_seg'):
+            ob[k_] = src[k_]
+        ob['replaces'] = src.name
+    print('trees', n)
+
+
+def build_lamps(lamps, col):
+    """our street lights where the original's lamp sprites stand (its crossed sprites: one lamp each place): a tapered steel mast
+    to the sprite's height, an arm out over the road with a floodlight head (its warm light down on the road and the grass), and
+    the original's amber glow low on the mast as a lit amber sleeve"""
+    eye, *_ = camera()
+    groups = []
+    for src in lamps:
+        mw = src.matrix_world
+        vs = [mw @ v.co for v in src.data.vertices]
+        c = sum(vs, Vector()) / len(vs)
+        for g in groups:
+            if (g['c'].xy - c.xy).length < 2.0:
+                g['src'].append(src)
+                g['vs'] += vs
+                break
+        else:
+            groups.append({'c': c, 'src': [src], 'vs': vs})
+    print('lamps', len(groups), 'from', len(lamps), 'sprites')
+    for gi, g in enumerate(groups):
+        # the original's sprite (a post with an arm to a floodlight): of the place's crossed sprites, the one facing the camera;
+        # its post, its arm's end and its top at the uv they are drawn at (the post at u 0.3, from its foot to row 28 of 32;
+        # the head at u 0.55, row 27.5), mapped through the face's uv to the world
+        def facing(o):
+            pl = o.data.polygons[0]
+            n = (o.matrix_world.to_3x3() @ pl.normal).normalized()
+            return abs(n.dot((eye - o.matrix_world @ pl.center).normalized()))
+        src = max(g['src'], key=facing)
+        mw = src.matrix_world
+        me_ = src.data
+        pl = me_.polygons[0]
+        li = list(pl.loop_indices)
+        P = [mw @ me_.vertices[me_.loops[i].vertex_index].co for i in li]
+        U = [me_.uv_layers[0].data[i].uv.copy() for i in li]
+        e1, e2, d1, d2 = P[1] - P[0], P[2] - P[0], U[1] - U[0], U[2] - U[0]
+        det = d1.x * d2.y - d1.y * d2.x
+        T, Bv = (e1 * d2.y - e2 * d1.y) / det, (e2 * d1.x - e1 * d2.x) / det
+        at = lambda u, v: P[0] + T * (u - U[0].x) + Bv * (v - U[0].y)
+        rowv = lambda r: 1 - r / 32.0
+        foot, top = at(0.3, rowv(0)), at(0.3, rowv(28.5))
+        if foot.z > top.z:
+            foot, top = at(0.3, rowv(32 - 0)), at(0.3, rowv(32 - 28.5))
+        z0 = min(v.z for v in g['vs'])
+        base = Vector((foot.x, foot.y, z0))
+        h = top.z - z0
+        hd = at(0.55, rowv(27.5)) if foot.z < top.z else at(0.55, rowv(4.5))
+        to = hd - top; to.z = 0
+        arm = max(0.6, to.length)
+        to.normalize()
+        head = base + Vector((0, 0, h)) + to * arm
+        bm = bmesh.new()
+        def cyl(p0, p1, r0, r1, seg=16):
+            d = p1 - p0
+            rr = bmesh.ops.create_cone(bm, cap_ends=True, segments=seg, radius1=r0, radius2=r1, depth=d.length)
+            q = d.normalized().to_track_quat('Z', 'Y')
+            bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=q.to_matrix(), verts=rr['verts'])
+            bmesh.ops.translate(bm, verts=rr['verts'], vec=tuple((p0 + p1) / 2))
+        cyl(base, base + Vector((0, 0, h)), 0.12, 0.065)
+        cyl(base, base + Vector((0, 0, 0.35)), 0.24, 0.2)
+        cyl(base + Vector((0, 0, h - 0.05)), head + Vector((0, 0, 0.08)), 0.045, 0.045, 10)
+        rr = bmesh.ops.create_cube(bm, size=1.0)
+        bmesh.ops.scale(bm, vec=(0.75, 0.38, 0.16), verts=rr['verts'])
+        bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.atan2(to.y, to.x), 3, 'Z'), verts=rr['verts'])
+        bmesh.ops.translate(bm, verts=rr['verts'], vec=tuple(head + Vector((0, 0, 0.1))))
+        me = bpy.data.meshes.new(f'of_lamp_{gi:02d}')
+        bm.to_mesh(me)
+        bm.free()
+        me.shade_smooth()
+        m = bpy.data.materials.get('of_lamp_paint') or pbr('of_lamp_paint', None, 1, (0.05, 0.055, 0.06), 0.35, 0.8)
+        extra = {'replaces_all': ','.join(o.name for o in g['src'])}
+        tagged(me.name, me, m, src, col, extra)
+        # the lens (under the head) and the amber sleeve (emissive)
+        bm = bmesh.new()
+        rr = bmesh.ops.create_cube(bm, size=1.0)
+        bmesh.ops.scale(bm, vec=(0.62, 0.3, 0.03), verts=rr['verts'])
+        bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.atan2(to.y, to.x), 3, 'Z'), verts=rr['verts'])
+        bmesh.ops.translate(bm, verts=rr['verts'], vec=tuple(head + Vector((0, 0, 0.01))))
+        lens = bpy.data.meshes.new(f'of_lamp_lens_{gi:02d}')
+        bm.to_mesh(lens)
+        bm.free()
+        bm = bmesh.new()
+        cyl(base + Vector((0, 0, h * 0.12)), base + Vector((0, 0, h * 0.36)), 0.135, 0.125)
+        sleeve = bpy.data.meshes.new(f'of_lamp_sleeve_{gi:02d}')
+        bm.to_mesh(sleeve)
+        bm.free()
+        for me_, name, colr, strength in ((lens, 'lens', (1.0, 0.86, 0.66), 150.0), (sleeve, 'sleeve', (1.0, 0.33, 0.03), 7.0)):
+            mm = bpy.data.materials.get('of_lamp_' + name)
+            if not mm:
+                mm = bpy.data.materials.new('of_lamp_' + name)
+                mm.use_nodes = True
+                bb_ = mm.node_tree.nodes['Principled BSDF']
+                bb_.inputs['Base Color'].default_value = (*colr, 1)
+                bb_.inputs['Emission Color'].default_value = (*colr, 1)
+                bb_.inputs['Emission Strength'].default_value = strength
+            tagged(me_.name, me_, mm, src, col, extra)
+        for name, kind, pos, energy, colr in (('flood', 'SPOT', head - Vector((0, 0, 0.08)), float(opt('--lamp', '3500')), (1.0, 0.78, 0.52)),
+                                               ('sleeve', 'POINT', base + Vector((0, 0, h * 0.24)) + to * 0.35, 120.0, (1.0, 0.42, 0.06))):
+            ld = bpy.data.lights.new(f'of_lamp_{name}_{gi:02d}', kind)
+            ld.energy, ld.color = energy, colr
+            ld.shadow_soft_size = 0.25
+            if kind == 'SPOT':
+                ld.spot_size = math.radians(125)
+                ld.spot_blend = 0.6
+            lo = bpy.data.objects.new(ld.name, ld)
+            lo.location = pos
+            lo.rotation_euler = (to * 0.35 + Vector((0, 0, -1))).normalized().to_track_quat('-Z', 'Y').to_euler()
+            for k in ('n64_tex', 'n64_piece', 'n64_seg'):
+                lo[k] = src[k]
+            lo['replaces'] = src.name
+            lo['replaces_all'] = extra['replaces_all']
+            col.objects.link(lo)
+
+
+def lighting(sc):
+    """the original's night, enhanced: a deep blue sky (lighter toward the horizon, a city glow low), a faint cool moon; the lamps',
+    the board's and the windows' light are their own"""
+    w = bpy.data.worlds.new('of_night')
+    sc.world = w
+    w.use_nodes = True
+    nt = w.node_tree
+    bg = nt.nodes['Background']
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tc.outputs['Generated'], sep.inputs[0])
+    ramp = nt.nodes.new('ShaderNodeValToRGB')
+    el = ramp.color_ramp.elements
+    el[0].position, el[0].color = 0.48, (0.012, 0.03, 0.32, 1)
+    el[1].position, el[1].color = 0.72, (0.002, 0.004, 0.05, 1)
+    e2 = el.new(0.53); e2.color = (0.008, 0.02, 0.24, 1)
+    nt.links.new(sep.outputs['Z'], ramp.inputs['Fac'])
+    nt.links.new(ramp.outputs['Color'], bg.inputs['Color'])
+    bg.inputs['Strength'].default_value = 1.0
+    sun = bpy.data.lights.new('of_moon', 'SUN')
+    sun.energy = 0.35
+    sun.color = (0.55, 0.65, 1.0)
+    sun.angle = math.radians(2)
+    so = bpy.data.objects.new('of_moon', sun)
+    so.rotation_euler = (math.radians(50), 0, math.radians(140))
+    sc.collection.objects.link(so)
+
+
+def render_stage(clay=False):
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'remaster.blend'), load_ui=False)
+    sc = bpy.context.scene
+    w, h = map(int, opt('--res', '1920x1080').split('x'))
+    sc.render.resolution_x, sc.render.resolution_y = w, h
+    if clay:
+        # clay: every new surface one matte grey (the fence keeps its mesh's see-through), under an even sky and AO; lights off
+        grey = bpy.data.materials.new('of_clay')
+        grey.use_nodes = True
+        grey.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.62, 0.62, 0.6, 1)
+        grey.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.9
+        for ob in sc.objects:
+            if ob.type == 'LIGHT':
+                ob.hide_render = True
+            elif ob.type == 'MESH' and not ob.hide_render:
+                for slot in ob.material_slots:
+                    m = slot.material
+                    if m and m.name == 'of_fence':
+                        g = m.copy()
+                        g.name = 'of_clay_fence'
+                        bb_ = g.node_tree.nodes['Principled BSDF']
+                        for l in list(bb_.inputs['Base Color'].links):
+                            g.node_tree.links.remove(l)
+                        bb_.inputs['Base Color'].default_value = (0.62, 0.62, 0.6, 1)
+                        bb_.inputs['Metallic'].default_value = 0.0
+                        bb_.inputs['Roughness'].default_value = 0.9
+                        slot.material = g
+                    else:
+                        slot.material = grey
+        w_ = bpy.data.worlds.new('of_clay_sky')
+        w_.use_nodes = True
+        w_.node_tree.nodes['Background'].inputs['Color'].default_value = (1, 1, 1, 1)
+        w_.node_tree.nodes['Background'].inputs['Strength'].default_value = 1.0
+        sc.world = w_
+        sc.render.engine = 'CYCLES'
+        sc.cycles.device = 'CPU'
+        sc.render.threads_mode = 'FIXED'
+        sc.render.threads = 4
+        sc.cycles.samples = 32
+        sc.cycles.use_denoising = True
+        sc.cycles.max_bounces = 3
+        sc.view_settings.view_transform = 'Standard'
+        sc.render.film_transparent = True
+        sc.render.filepath = os.path.join(OUT, 'clay.png')
+    else:
+        sc.render.engine = 'CYCLES'
+        sc.cycles.device = 'CPU'
+        sc.render.threads_mode = 'FIXED'
+        sc.render.threads = 4
+        sc.cycles.samples = int(opt('--samples', '128'))
+        sc.cycles.use_denoising = True
+        sc.cycles.max_bounces = 6
+        sc.view_settings.view_transform = 'AgX'
+        try:
+            sc.view_settings.look = 'AgX - Punchy'
+        except TypeError:
+            pass
+        sc.view_settings.exposure = float(opt('--exposure', '0.3'))
+        sc.render.filepath = os.path.join(OUT, f'remaster_{w}x{h}.png')
+    if not clay:
+        glare(sc)
+    bpy.ops.render.render(write_still=True)
+    print('RENDERED', sc.render.filepath)
+
+
+def glare(sc):
+    """the lights' glow: a bloom of what is brighter than the lit scene (the chevrons, the lamp heads, lit windows)"""
+    ng = bpy.data.node_groups.new('of_comp', 'CompositorNodeTree')
+    ng.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+    rl = ng.nodes.new('CompositorNodeRLayers')
+    g = ng.nodes.new('CompositorNodeGlare')
+    g.inputs['Type'].default_value = 'Bloom'
+    g.inputs['Threshold'].default_value = float(opt('--glare-threshold', '0.3'))
+    g.inputs['Strength'].default_value = float(opt('--glare', '1.2'))
+    g.inputs['Size'].default_value = 0.7
+    out = ng.nodes.new('NodeGroupOutput')
+    ng.links.new(rl.outputs['Image'], g.inputs['Image'])
+    ng.links.new(g.outputs['Image'], out.inputs[0])
+    sc.compositing_node_group = ng
+    sc.render.use_compositing = True
+
+
+if STAGE == 'remaster':
+    remaster()
+elif STAGE == 'render':
+    render_stage()
+elif STAGE == 'clay':
+    render_stage(clay=True)

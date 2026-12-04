@@ -3619,6 +3619,8 @@ elif STAGE == 'voidcheck':
     voidcheck()
 elif STAGE == 'clay':
     clay()
+elif STAGE == 'import':
+    pass   # (imported as a library: tools/rebuild/oneframe.py)
 else:
     import build_bake  # noqa: E402  (bake / export: tools/rebuild/build_bake.py)
     build_bake.run(STAGE, OUT, BLEND, THREADS, L, S, opt)
