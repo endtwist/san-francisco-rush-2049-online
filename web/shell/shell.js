@@ -186,9 +186,11 @@
       tx.onerror = () => { db.close(); reject(tx.error); };
     }));
   }
-  // {path: Uint8Array} of the stored pack (paths relative to the pack's folder), or null
+  // {path: Uint8Array} of the stored pack (paths relative to the pack's folder), or null. Only developer pages (?dev=1), where the
+  // Choose / Remove controls are, use a stored pack: elsewhere it is left in IndexedDB and the built-in pack is used, so a pack chosen
+  // once with the old control cannot hide the built-in art of later releases.
   function loadTexturePack() {
-    if (settings.RUSH_PACK === '0' || !window.indexedDB) return Promise.resolve(null);
+    if (!dev || settings.RUSH_PACK === '0' || !window.indexedDB) return Promise.resolve(null);
     return packDb().then((db) => new Promise((resolve) => {
       const files = {};
       const cursor = db.transaction(PACK_STORE, 'readonly').objectStore(PACK_STORE).openCursor();
