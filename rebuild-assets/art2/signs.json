@@ -1,0 +1,514 @@
+{
+ "signs": [
+  {
+   "name": "sign_00",
+   "text": "KUMO RAMEN",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.23529411764705882,
+    0.6666666666666666
+   ],
+   "vertical": false,
+   "business": "noodle bar",
+   "shop_row": 2
+  },
+  {
+   "name": "sign_01",
+   "text": "HOTEL ORBIT",
+   "style": "blade",
+   "size": [
+    1.1,
+    5.2
+   ],
+   "glow": [
+    0.23529411764705882,
+    0.8627450980392157,
+    1.0
+   ],
+   "vertical": true,
+   "business": "hotel",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_02",
+   "text": "VOLT  ARCADE",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    0.6666666666666666,
+    0.35294117647058826,
+    1.0
+   ],
+   "vertical": false,
+   "business": "arcade",
+   "shop_row": 2
+  },
+  {
+   "name": "sign_03",
+   "text": "MIDNIGHT DINER",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.23529411764705882,
+    0.19607843137254902
+   ],
+   "vertical": false,
+   "business": "diner",
+   "shop_row": 3
+  },
+  {
+   "name": "sign_04",
+   "text": "ECHO RECORDS",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.6666666666666666,
+    0.23529411764705882
+   ],
+   "vertical": false,
+   "business": "record shop",
+   "shop_row": 0
+  },
+  {
+   "name": "sign_05",
+   "text": "NOVA PHARMACY",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    0.35294117647058826,
+    1.0,
+    0.47058823529411764
+   ],
+   "vertical": false,
+   "business": "pharmacy",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_06",
+   "text": "LUNA KARAOKE",
+   "style": "blade",
+   "size": [
+    1.1,
+    5.2
+   ],
+   "glow": [
+    0.6666666666666666,
+    0.35294117647058826,
+    1.0
+   ],
+   "vertical": true,
+   "business": "karaoke bar",
+   "shop_row": 2
+  },
+  {
+   "name": "sign_07",
+   "text": "SUSHI 24",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    0.1568627450980392,
+    0.9019607843137255,
+    0.7450980392156863
+   ],
+   "vertical": false,
+   "business": "sushi bar",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_08",
+   "text": "CIRCUIT CAFE",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.6666666666666666,
+    0.23529411764705882
+   ],
+   "vertical": false,
+   "business": "all-night cafe",
+   "shop_row": 0
+  },
+  {
+   "name": "sign_09",
+   "text": "PIXEL BAR",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    0.23529411764705882,
+    0.8627450980392157,
+    1.0
+   ],
+   "vertical": false,
+   "business": "bar",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_10",
+   "text": "HOTPOT HOUSE",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.23529411764705882,
+    0.19607843137254902
+   ],
+   "vertical": false,
+   "business": "hotpot restaurant",
+   "shop_row": 3
+  },
+  {
+   "name": "sign_11",
+   "text": "LAUNDROMAT",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.9411764705882353,
+    0.8627450980392157
+   ],
+   "vertical": false,
+   "business": "laundromat",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_12",
+   "text": "STARLITE",
+   "style": "blade",
+   "size": [
+    1.1,
+    5.2
+   ],
+   "glow": [
+    1.0,
+    0.23529411764705882,
+    0.6666666666666666
+   ],
+   "vertical": true,
+   "business": "cocktail lounge",
+   "shop_row": 2
+  },
+  {
+   "name": "sign_13",
+   "text": "GRID GARAGE",
+   "style": "blade",
+   "size": [
+    1.1,
+    5.2
+   ],
+   "glow": [
+    0.35294117647058826,
+    1.0,
+    0.47058823529411764
+   ],
+   "vertical": true,
+   "business": "parking garage",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_14",
+   "text": "BAO BAO",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.6666666666666666,
+    0.23529411764705882
+   ],
+   "vertical": false,
+   "business": "dumpling shop",
+   "shop_row": 0
+  },
+  {
+   "name": "sign_15",
+   "text": "OPEN 24H",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    0.23529411764705882,
+    0.8627450980392157,
+    1.0
+   ],
+   "vertical": false,
+   "business": "convenience store",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_16",
+   "text": "COBALT NOODLE",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    0.23529411764705882,
+    0.8627450980392157,
+    1.0
+   ],
+   "vertical": false,
+   "business": "noodle shop",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_17",
+   "text": "BLUE HOUR",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    0.6666666666666666,
+    0.35294117647058826,
+    1.0
+   ],
+   "vertical": false,
+   "business": "jazz bar",
+   "shop_row": 2
+  },
+  {
+   "name": "sign_18",
+   "text": "ION REPAIR",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    0.1568627450980392,
+    0.9019607843137255,
+    0.7450980392156863
+   ],
+   "vertical": false,
+   "business": "phone repair",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_19",
+   "text": "VELVET TEA",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.23529411764705882,
+    0.6666666666666666
+   ],
+   "vertical": false,
+   "business": "tea house",
+   "shop_row": 2
+  },
+  {
+   "name": "sign_20",
+   "text": "GYOZA 9",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.6666666666666666,
+    0.23529411764705882
+   ],
+   "vertical": false,
+   "business": "dumpling bar",
+   "shop_row": 0
+  },
+  {
+   "name": "sign_21",
+   "text": "CHROME CUTS",
+   "style": "blade",
+   "size": [
+    1.1,
+    5.2
+   ],
+   "glow": [
+    0.23529411764705882,
+    0.8627450980392157,
+    1.0
+   ],
+   "vertical": true,
+   "business": "barber",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_22",
+   "text": "MOTH BOOKS",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.6666666666666666,
+    0.23529411764705882
+   ],
+   "vertical": false,
+   "business": "bookshop",
+   "shop_row": 0
+  },
+  {
+   "name": "sign_23",
+   "text": "RAINCHECK",
+   "style": "blade",
+   "size": [
+    1.1,
+    5.2
+   ],
+   "glow": [
+    1.0,
+    0.23529411764705882,
+    0.6666666666666666
+   ],
+   "vertical": true,
+   "business": "bar",
+   "shop_row": 2
+  },
+  {
+   "name": "sign_24",
+   "text": "TOFU STAND",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    0.35294117647058826,
+    1.0,
+    0.47058823529411764
+   ],
+   "vertical": false,
+   "business": "tofu shop",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_25",
+   "text": "LOTUS PHO",
+   "style": "neon",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.23529411764705882,
+    0.19607843137254902
+   ],
+   "vertical": false,
+   "business": "pho restaurant",
+   "shop_row": 3
+  },
+  {
+   "name": "sign_26",
+   "text": "HALO WASH",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    0.23529411764705882,
+    0.8627450980392157,
+    1.0
+   ],
+   "vertical": false,
+   "business": "coin laundry",
+   "shop_row": 1
+  },
+  {
+   "name": "sign_27",
+   "text": "KILN BAKERY",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.6666666666666666,
+    0.23529411764705882
+   ],
+   "vertical": false,
+   "business": "bakery",
+   "shop_row": 0
+  },
+  {
+   "name": "sign_28",
+   "text": "SIGNAL ARCADE",
+   "style": "blade",
+   "size": [
+    1.1,
+    5.2
+   ],
+   "glow": [
+    1.0,
+    0.23529411764705882,
+    0.6666666666666666
+   ],
+   "vertical": true,
+   "business": "arcade",
+   "shop_row": 2
+  },
+  {
+   "name": "sign_29",
+   "text": "MAGENTA FLORIST",
+   "style": "box",
+   "size": [
+    5.6,
+    1.1
+   ],
+   "glow": [
+    1.0,
+    0.23529411764705882,
+    0.6666666666666666
+   ],
+   "vertical": false,
+   "business": "florist",
+   "shop_row": 2
+  }
+ ]
+}
