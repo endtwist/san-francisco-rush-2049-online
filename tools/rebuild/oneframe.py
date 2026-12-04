@@ -221,7 +221,7 @@ def base():
     sc.render.engine = 'CYCLES'
     sc.cycles.device = 'CPU'
     sc.render.threads_mode = 'FIXED'
-    sc.render.threads = 4
+    sc.render.threads = int(opt('--threads', '4'))
     sc.cycles.samples = 4
     sc.cycles.max_bounces = 0
     sc.view_settings.view_transform = 'Standard'
@@ -1293,7 +1293,7 @@ def render_stage(clay=False):
         sc.render.engine = 'CYCLES'
         sc.cycles.device = 'CPU'
         sc.render.threads_mode = 'FIXED'
-        sc.render.threads = 4
+        sc.render.threads = int(opt('--threads', '4'))
         sc.cycles.samples = 32
         sc.cycles.use_denoising = True
         sc.cycles.max_bounces = 3
@@ -1304,7 +1304,7 @@ def render_stage(clay=False):
         sc.render.engine = 'CYCLES'
         sc.cycles.device = 'CPU'
         sc.render.threads_mode = 'FIXED'
-        sc.render.threads = 4
+        sc.render.threads = int(opt('--threads', '4'))
         sc.cycles.samples = int(opt('--samples', '128'))
         sc.cycles.use_denoising = True
         sc.cycles.max_bounces = 6
@@ -1389,7 +1389,7 @@ def closeups():
         sc.cycles.samples = int(opt('--samples', '48'))
         sc.cycles.use_denoising = True
         sc.render.threads_mode = 'FIXED'
-        sc.render.threads = 4
+        sc.render.threads = int(opt('--threads', '4'))
         sc.view_settings.view_transform = 'AgX'
         sc.view_settings.exposure = float(opt('--exposure', '0.3'))
         if day:
