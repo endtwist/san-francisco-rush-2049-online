@@ -1482,6 +1482,8 @@ static void draw_results(void)
     const s32 ty = 40, rh = 10;
     const u8 *place = lang_table_string(lang_text.strs, 0x58), *time = lang_table_string(lang_text.strs, 0x340);
     int your_place = -1;
+    /* battle and stunt rank by points (the kills, the stunt score), which the results carry with no time: that column shows the points */
+    const int by_points = room()->settings.mode == ONLINE_MODE_BATTLE || room()->settings.mode == ONLINE_MODE_STUNT;
     /* eight places or fewer: one column, centred on the 320-wide screen; nine to sixteen: two columns of eight */
     const int ncols = res->count > 8 ? 2 : 1;
     for (int c = 0; c < ncols; c++) {
@@ -1500,7 +1502,7 @@ static void draw_results(void)
         colour(C_YELLOW);
         text_at(x + 4, ty + 5, place);
         text_at(x + 40, ty + 5, hstr("DRIVER"));
-        text_r(x + 149, ty + 5, time);
+        text_r(x + 149, ty + 5, by_points ? hstr("POINTS") : time);
         for (int r = 0; r < 8; r++) {
             int p = c * 8 + r;
             if (p >= res->count) break;
@@ -1512,6 +1514,7 @@ static void draw_results(void)
             colour(you ? C_YELLOW : C_WHITE); text_at(x + 6, y, hstr(t));
             colour(you ? C_YELLOW : human ? C_WHITE : C_GREY); text_at(x + 40, y, hstr(res->places[p].name));
             s32 ms = res->places[p].time_ms;
+            if (by_points) { snprintf(b, sizeof b, "%d", (int)res->places[p].score); text_r(x + 149, y, hstr(b)); continue; }
             /* a car still racing when the last human finished has no time: "DNF" is a player's who left or dropped, a drone shows "-" */
             if (ms < 0) snprintf(b, sizeof b, human ? "DNF" : "-");
             else snprintf(b, sizeof b, "%d:%02d.%03d", ms / 60000, (ms / 1000) % 60, ms % 1000);

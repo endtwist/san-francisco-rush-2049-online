@@ -749,7 +749,7 @@ function raceResults(r: Room, body: Record<string, unknown>): RaceResults | null
       p.seat >= seatCount ||
       !Number.isInteger(p.score) ||
       p.score < 0 ||
-      p.score > 1000
+      p.score > 9_999_999 // stunt scores run into the thousands; battle kills and circuit points are small
     )
       throw bad('bad_results', 'a place needs a seat and a score');
   if (
