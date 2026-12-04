@@ -456,6 +456,8 @@ STRUCT = {
                      ('band', 60, 64, 0.2)]},
 }
 WALL, GLASS, LIT0, FRAMEM, TRIM, GARAGE, DOOR = 0, 1, 2, 5, 6, 7, 8
+LIT_MORE = 0.3   # of the original's dark windows, this share lit
+GLOW = 1.8       # the lit rooms' brightness (v2b: the facades read at night)
 LUM = np.array([0.3, 0.59, 0.11])
 
 
@@ -523,7 +525,7 @@ def struct_materials(key, tex, st, pbr, art):
         g_ = tex[..., :3][((tex[..., 2] - tex[..., 0] > 0.08) | (tex[..., 1] - tex[..., 0] > 0.12)) & (lum > 0.25)]
         lits = g_ if len(g_) else lits
     lc = srgb2lin(lits.mean(0)) if len(lits) else np.array([1.0, 0.8, 0.55])
-    for k_, (mul, warm, s) in enumerate(((1.0, 0.0, 3.0), (0.9, 0.2, 2.2), (0.75, -0.05, 1.5))):
+    for k_, (mul, warm, s) in enumerate(((1.0, 0.0, 3.0 * GLOW), (0.9, 0.2, 2.2 * GLOW), (0.75, -0.05, 1.5 * GLOW))):
         m = bpy.data.materials.new(f'of_fac_{key}_lit{k_}')
         m.use_nodes = True
         nt = m.node_tree
@@ -638,6 +640,8 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0):
         on = float(np.mean(region(tex, x0, x1, r0, r1) @ LUM)) > 0.38
         if rnd.random() < 0.15:
             on = not on
+        elif not on and rnd.random() < LIT_MORE:   # (more rooms lit than the original's few: the street reads lived in)
+            on = True
         return (LIT0 + rnd.randrange(3)) if on else None
 
     M = Mesh()

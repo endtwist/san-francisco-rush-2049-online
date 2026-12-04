@@ -495,6 +495,7 @@ def remaster():
     fam = NR.texture_info(d)
     trees, lamps, frames, chevrons = [], [], [], []
     grass_obs = []
+    fac_obs = []
     for src in list(base_col.objects):
         key = int(src['n64_tex'], 16)
         role = ROLE_PIECE.get(src.name, ROLE.get(key))
@@ -578,7 +579,7 @@ def remaster():
                 mats, kind = M[('sfac', key)]
                 res = F.build_struct('of_' + src.name, src, key, tex_array(d, key), camera()[0], mats, seed=seed)
                 if res:
-                    tagged(res[0].name, res[0], None, src, col, {'facade_kind': kind, 'windows': res[1]})
+                    fac_obs.append(tagged(res[0].name, res[0], None, src, col, {'facade_kind': kind, 'windows': res[1]}))
                     continue
             if ('fac', key) not in M:
                 sp = F.spec(tex_array(d, key))
@@ -596,6 +597,7 @@ def remaster():
     for ob in grass_obs:
         grass_blades(ob)
     lighting(sc)
+    facade_lights(fac_obs, col)
     for o in base_col.objects:
         o.hide_render = True
         o.hide_viewport = True
@@ -1227,6 +1229,74 @@ def sign_board(src, role, col):
     sol = ob.modifiers.new('depth', 'SOLIDIFY')
     sol.thickness = 0.12 if role == 'sign' else 0.05
     return ob
+
+def facade_lights(obs, col):
+    """the background facades by night, lit as a street lights them (light-linked to the facades only, so nothing else in the
+    frame changes): the street lamps' warm spill up the lower storeys (spots at the pavement, aimed up the wall, one every 8 m),
+    and a soft cool wash from the street side over the bays and the cornice (an area light the facade's size)"""
+    if '--no-facade-light' in sys.argv or not obs:
+        return
+    eye = camera()[0]
+    rc = bpy.data.collections.new('of_facade_receivers')
+    for o in obs:
+        rc.objects.link(o)
+    up = Vector((0, 0, 1))
+    k = float(opt('--facade-light', '3.5'))   # (v2b: the owner's note, the facades lit a little better)
+    nl = 0
+    for o in obs:
+        src = bpy.data.objects[o['replaces']]
+        mw = src.matrix_world
+        vs = [mw @ v.co for v in src.data.vertices]
+        polys = sorted(src.data.polygons, key=lambda p_: -p_.area)
+        nrm = (mw.to_3x3() @ polys[0].normal).normalized()
+        nrm.z = 0
+        if nrm.length < 1e-6:
+            continue
+        nrm.normalize()
+        c = sum(vs, Vector()) / len(vs)
+        if nrm.dot(eye - c) < 0:
+            nrm = -nrm
+        right = up.cross(nrm).normalized()
+        xs = [(v - c).dot(right) for v in vs]
+        z0, z1 = min(v.z for v in vs), max(v.z for v in vs)
+        w, h = max(xs) - min(xs), z1 - z0
+        if w < 2 or h < 2:
+            continue
+        # the street lamps' spill: warm, from the foot of the wall, fading up it
+        m = max(1, int(w / 8))
+        for i in range(m):
+            x = min(xs) + w * (i + 0.5) / m
+            ld = bpy.data.lights.new(f'of_facade_spill_{nl:03d}', 'SPOT')
+            ld.energy = 900.0 * k
+            ld.color = (1.0, 0.7, 0.42)
+            ld.spot_size = math.radians(110)
+            ld.spot_blend = 0.9
+            ld.shadow_soft_size = 0.6
+            lo = bpy.data.objects.new(ld.name, ld)
+            base = c + right * x
+            lo.location = Vector((base.x, base.y, z0 + 0.4)) + nrm * 3.0
+            lo.rotation_euler = (-nrm * 0.55 + up * 0.85).normalized().to_track_quat('-Z', 'Y').to_euler()
+            lo.light_linking.receiver_collection = rc
+            for t in ('n64_tex', 'n64_piece', 'n64_seg', 'replaces'):
+                lo[t] = o[t]
+            col.objects.link(lo)
+            nl += 1
+        # the wash: soft, cool, from across the street, the facade's size
+        ld = bpy.data.lights.new(f'of_facade_wash_{nl:03d}', 'AREA')
+        ld.shape = 'RECTANGLE'
+        ld.size, ld.size_y = w, h
+        ld.energy = 2.2 * 0.7 * w * h * k
+        ld.color = (0.72, 0.78, 1.0)
+        lo = bpy.data.objects.new(ld.name, ld)
+        lo.location = Vector((c.x, c.y, (z0 + z1) / 2)) + nrm * 9.0
+        lo.rotation_euler = (-nrm).to_track_quat('-Z', 'Y').to_euler()
+        lo.light_linking.receiver_collection = rc
+        for t in ('n64_tex', 'n64_piece', 'n64_seg', 'replaces'):
+            lo[t] = o[t]
+        col.objects.link(lo)
+        nl += 1
+    print('FACADE_LIGHTS', nl, 'on', len(obs), 'facades')
+
 
 def lighting(sc):
     """the original's night, enhanced: a deep blue sky (lighter toward the horizon, a city glow low), a faint cool moon; the lamps',
