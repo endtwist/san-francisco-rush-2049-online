@@ -318,6 +318,21 @@ static void manifest_fetched(void *user, uint8_t *bytes, size_t length)
     char path[1024];
     const char *s;
     if ((s = r2_json_string(r2_json_get(j, "model")))) { join(path, sizeof path, r->sceneFolder, s); load_model(r, &r->world, path); }
+    else {
+        /* no world model (the game's own track remastered in place: its geometry comes every frame, render2_track): an empty world, no
+         * scene lights; the moon from the manifest (direction towards the moon, irradiance W/m2) */
+        r->world.ready = 1;
+        r->nlights = r->nstaticLights = 0;
+        const R2Json *moon = r2_json_get(j, "moon");
+        float dir[3], irr[3];
+        if (moon && r2_json_floats(r2_json_get(moon, "direction"), dir, 3) == 3 && r2_json_floats(r2_json_get(moon, "irradiance"), irr, 3) == 3) {
+            float l = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+            for (int k = 0; k < 3 && l > 0; k++) { r->moonDirection[k] = dir[k] / l; r->moonIrradiance[k] = irr[k]; }
+            r->hasMoon = l > 0;
+        }
+        r->frameGroupsDirty = 1;
+        R2_LOG("scene: no world model (the track comes per frame)%s", r->hasMoon ? ", the moon" : "");
+    }
     if ((s = r2_json_string(r2_json_get(j, "sky")))) { join(path, sizeof path, r->sceneFolder, s); r->pendingLoads++; r->totalLoads++; r2_platform_fetch(path, sky_fetched, r); }
     if ((s = r2_json_string(r2_json_get(j, "lut")))) { join(path, sizeof path, r->sceneFolder, s); r->pendingLoads++; r->totalLoads++; r2_platform_fetch(path, lut_fetched, r); }
     if ((s = r2_json_string(r2_json_get(j, "fog")))) { join(path, sizeof path, r->sceneFolder, s); r->pendingLoads++; r->totalLoads++; r2_platform_fetch(path, fog_fetched, r); }

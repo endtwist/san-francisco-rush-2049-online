@@ -208,6 +208,7 @@ struct R2Renderer {
     R2Part partState[R2_MAX_PARTS]; int nparts;
     R2GpuModel cardModel;                             /* a light card: a unit box, emission from its object (r2_cars.c) */
     int ncards; float cardColor[R2_MAX_CARS * R2_CAR_CARDS][4];   /* rgb, emission */
+    float trackLightRecords[R2_MAX_TRACK_LIGHTS][6]; int ntrackLights;   /* the track's lamp glows' lights (render2_track_lights) */
     int nstaticLights;                                /* the scene's own lights; the cars' follow them each frame */
     /* the world's ground (upward-facing triangles) in 2 m cells over x, z: where the cars sit (r2_cars.c) */
     int groundBuilt, groundW, groundH; float groundX0, groundZ0;
@@ -256,7 +257,7 @@ struct R2Renderer {
     /* settings (r2_settings.c) */
     float exposureEv, giScale, emissiveScale, fogDensity, fogSkyShare, bloomIntensity, specularIntensity, probeDiffuse,
           lightRadius, wetness, taaBlend, ssrMaxRoughness, lightThreshold, contrast, saturation, moonScale, skyScale, lightScale,
-          aoRadius, aoStrength, reflectionResolve, trackLight, carFill, tailCards, carConform;
+          aoRadius, aoStrength, reflectionResolve, trackLight, roadWet, trackGlow, trackLights, carFill, tailCards, carConform;
     int debugView;
 };
 

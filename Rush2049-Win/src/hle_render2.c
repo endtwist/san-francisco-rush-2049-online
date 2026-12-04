@@ -149,7 +149,7 @@ static int car_draw_skipped(const HleRenderer *r, const HleFrame *f, const HleDr
     hle_draw_state(r, d, 1, &st);
     if (st.blend >= 2) return 1;
     if (st.blend != 1 || blended) return 0;   /* a blended mesh (the sheen shell) keeps its graded alpha */
-    for (uint32_t v = d->first; v < d->first + d->n && v < (uint32_t)f->nverts; v++)   /* fading by its vertices: an effect (the track's pass) */
+    for (uint32_t v = d->first; v < d->first + d->n && v < (uint32_t)f->nverts && !(d->geomBits & 0x10000u); v++)   /* fading by its vertices: an effect (the track's pass; G_FOG: the alpha is fog) */
         if (f->verts[(size_t)v * HLE_VERTEX_STRIDE + 39] < 250) return 1;
     int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
     uint32_t bytes = 0;
@@ -278,12 +278,16 @@ static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const 
  * Textures go to render2 once, by key. Record per vertex: 10 f32 (position, uv, rgba shade 0..1, wrap flags); per batch: 4 i32 (first
  * vertex, count, texture id, kind: 1 cut-out, 2 decal). */
 enum { TRACK_TEX_SLOTS = 8192 };
-static struct { uint64_t key[TRACK_TEX_SLOTS]; int id[TRACK_TEX_SLOTS]; int used[TRACK_TEX_SLOTS]; unsigned char soft[TRACK_TEX_SLOTS]; } g_trackTex;
+static struct { uint64_t key[TRACK_TEX_SLOTS]; int id[TRACK_TEX_SLOTS]; int used[TRACK_TEX_SLOTS]; unsigned char soft[TRACK_TEX_SLOTS], mat[TRACK_TEX_SLOTS], mean[TRACK_TEX_SLOTS][3]; } g_trackTex;
+static float g_glowLights[256][6]; static int g_nglowLights;
 static float *g_trackVerts; static int g_trackVertCap;
 static int32_t *g_trackBatches; static int g_trackBatchCap;
 
 EM_JS(int, r2bridge_track_texture, (int w, int h, const unsigned char *rgba), {
     return globalThis.rushRender2 ? globalThis.rushRender2.trackTexture(w, h, HEAPU8.subarray(Number(rgba), Number(rgba) + w * h * 4)) | 0 : -1;
+});
+EM_JS(void, r2bridge_track_lights, (const float *records, int count), {
+    if (globalThis.rushRender2 && globalThis.rushRender2.trackLights) globalThis.rushRender2.trackLights(HEAPF32.subarray(Number(records) >> 2, (Number(records) >> 2) + count * 6), count);
 });
 EM_JS(void, r2bridge_track, (const float *verts, int nverts, const int *batches, int nbatches), {
     if (globalThis.rushRender2)
@@ -291,15 +295,17 @@ EM_JS(void, r2bridge_track, (const float *verts, int nverts, const int *batches,
                                      HEAP32.subarray(Number(batches) >> 2, (Number(batches) >> 2) + nbatches * 4), nbatches);
 });
 
-/* a texture's id in render2 (-1: none); *soft: its alpha is graded (smoke, glows), not a cut-out's 0 / 1 */
-static int track_texture(const HleRenderer *r, const HleFrame *f, int ti, int *soft)
+/* a texture's id in render2 (-1: none); *soft: its alpha is graded (smoke, glows), not a cut-out's 0 / 1; *mat: the look's surface class
+ * from the game's own texels (hle_material.c): 0 plain, 1 road, 2 + 15 x strength emissive */
+static int track_texture(const HleRenderer *r, const HleFrame *f, int ti, int *soft, int *mat, const unsigned char **mean)
 {
-    *soft = 0;
+    static const unsigned char white[3] = { 255, 255, 255 };
+    *soft = 0; *mat = 0; *mean = white;
     if (ti < 0 || ti >= f->ntex) return -1;
     uint64_t key = f->tex[ti].key;
     uint32_t k = (uint32_t)(key ^ (key >> 29) ^ (key >> 41)) & (TRACK_TEX_SLOTS - 1);
     for (int n = 0; n < TRACK_TEX_SLOTS && g_trackTex.used[k]; n++, k = (k + 1) & (TRACK_TEX_SLOTS - 1))
-        if (g_trackTex.key[k] == key) { *soft = g_trackTex.soft[k]; return g_trackTex.id[k]; }
+        if (g_trackTex.key[k] == key) { *soft = g_trackTex.soft[k]; *mat = g_trackTex.mat[k]; *mean = g_trackTex.mean[k]; return g_trackTex.id[k]; }
     if (g_trackTex.used[k]) return -1;   /* the table is full */
     /* the texture the game's look samples: the pack's (or resources') replacement for the key, else the frame's texels (hle_tex_image;
      * a replacement is sampled in the original texel space, so the uv stays the same) */
@@ -308,16 +314,32 @@ static int track_texture(const HleRenderer *r, const HleFrame *f, int ti, int *s
     if (!px) return -1;   /* no texels this frame: untextured, tried again later */
     int id = r2bridge_track_texture(w, h, px);
     uint32_t graded = 0, n = (uint32_t)(w * h);
-    for (uint32_t i = 0; i < n; i++) graded += px[i * 4 + 3] > 24 && px[i * 4 + 3] < 232;
-    free(px);
+    double sum[4] = { 0, 0, 0, 0 };   /* the texels' mean colour, by alpha (a glow's light colour) */
+    for (uint32_t i = 0; i < n; i++) {
+        graded += px[i * 4 + 3] > 24 && px[i * 4 + 3] < 232;
+        double a = px[i * 4 + 3] / 255.0;
+        for (int c = 0; c < 3; c++) sum[c] += px[i * 4 + c] * a;
+        sum[3] += a;
+    }
+    for (int c = 0; c < 3; c++) g_trackTex.mean[k][c] = (unsigned char)(sum[3] > 0 ? sum[c] / sum[3] + 0.5 : 255);
     g_trackTex.used[k] = 1; g_trackTex.key[k] = key; g_trackTex.id[k] = id; g_trackTex.soft[k] = graded * 5 > n;   /* over a fifth graded */
-    *soft = g_trackTex.soft[k];
+    uint32_t nb = 0;
+    const uint8_t *own = hle_frame_pixels(f, ti, &nb);
+    const int ow = f->tex[ti].w, oh = f->tex[ti].h;
+    /* from the game's own texels (as the GL look classifies), else the replacement's */
+    const int haveOwn = own && ow > 0 && oh > 0 && nb >= (uint32_t)ow * (uint32_t)oh * 4u;
+    float m = hle_material_classify(key, haveOwn ? own : px, haveOwn ? ow : w, haveOwn ? oh : h);
+    free(px);
+    if (getenv("RUSH_RENDER2_TRACE")) fprintf(stderr, "[render2] track texture %016llx: class %.2f (%s texels)\n", (unsigned long long)key, m, haveOwn ? "own" : "replacement");
+    g_trackTex.mat[k] = (unsigned char)(m >= HLE_MATERIAL_EMISSIVE ? 2 + (int)lroundf(fminf(m - HLE_MATERIAL_EMISSIVE, 1.0f) * 15.0f) : m >= HLE_MATERIAL_ROAD ? 1 : 0);
+    *soft = g_trackTex.soft[k]; *mat = g_trackTex.mat[k]; *mean = g_trackTex.mean[k];
     return id;
 }
 
 /* a blended draw that fades by its vertices' alpha (a fireball, a puff of smoke): any vertex under 250 */
 static int draw_fades(const HleFrame *f, const HleDraw *d)
 {
+    if (d->geomBits & 0x10000u) return 0;   /* G_FOG: the vertex alpha is the fog amount */
     for (uint32_t v = d->first; v < d->first + d->n && v < (uint32_t)f->nverts; v++)
         if (f->verts[(size_t)v * HLE_VERTEX_STRIDE + 39] < 250) return 1;
     return 0;
@@ -338,21 +360,26 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
                        const unsigned char *hidden, const unsigned char *carCall, float sx, float s, const float eye[3])
 {
     int split = f->ndraws, nv = 0, nb = 0;
-    for (int i = 0; i < f->ndraws; i++) {
+    /* RUSH_RENDER2_KEEP (a diagnostic bit mask): 1 the draws before the first depth-writing one, 2 the draws the look hides, 4 multiply */
+    static int keep = -1;
+    if (keep < 0) { const char *e = getenv("RUSH_RENDER2_KEEP"); keep = e ? atoi(e) : 0; }
+    for (int i = 0; i < f->ndraws && !(keep & 1); i++) {
         const HleDraw *d = &f->draws[i];
         if (!scene[i] || d->kind != 0 || (d->call >= 0 && d->call < f->ncalls && carCall[d->call])) continue;
         HleDrawState st;
         hle_draw_state(r, d, 1, &st);
         if (st.zupd) { split = i; break; }
     }
+    if (keep & 1) split = 0;
+    g_nglowLights = 0;
     for (int pass = 0; pass < 2; pass++) {
         nv = nb = 0;
         for (int i = split; i < f->ndraws; i++) {
             const HleDraw *d = &f->draws[i];
-            if (!scene[i] || hidden[i] || d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
+            if (!scene[i] || (hidden[i] && !(keep & 2)) || d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
             HleDrawState st;
             hle_draw_state(r, d, 1, &st);
-            if (st.blend == 3) continue;   /* multiply (the blob shadows: render2 has its own) */
+            if (st.blend == 3 && !(keep & 4)) continue;   /* multiply (the blob shadows: render2 has its own) */
             int ti = d->texTile >= 0 && d->texTile < 8 ? d->tex[d->texTile] : -1;
             int fading = st.blend == 1 && draw_fades(f, d);
             /* a car's own draws are its meshes, but for its effects: a crash's fireball, its smoke, a flame (blended: they change every
@@ -361,7 +388,9 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             if (carDraw && st.blend != 2 && !fading && !(st.blend == 1 && texture_soft(f, ti))) continue;
             int count = (int)(d->n / 3) * 3;
             if (pass == 0) { nv += count; nb++; continue; }
-            int soft = 0, tex = track_texture(r, f, ti, &soft);
+            int soft = 0, mat = 0;
+            const unsigned char *texMean;
+            int tex = track_texture(r, f, ti, &soft, &mat, &texMean);
             if (ti >= 0 && tex < 0) {
                 /* its texture has no texels this frame (nor a replacement): left out, tried again next frame. Drawn in its primitive colour
                  * it came out as magenta patches and a green line across the screen */
@@ -379,10 +408,11 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             float w = tex >= 0 ? (float)f->tex[ti].w : 1, h = tex >= 0 ? (float)f->tex[ti].h : 1;
             int clampS = (t->cms & 2) != 0 || t->masks == 0, clampT = (t->cmt & 2) != 0 || t->maskt == 0;
             int mirrorS = !clampS && (t->cms & 1), mirrorT = !clampT && (t->cmt & 1);
-            float wrap = (float)(mirrorS | mirrorT << 1 | clampS << 2 | clampT << 3);
+            float wrap = (float)(mirrorS | mirrorT << 1 | clampS << 2 | clampT << 3 | mat << 4);   /* and the surface class above */
             float tint[3];
             combiner_tint(d, tint);
             int first = nv;
+            const int fogged = (d->geomBits & 0x10000u) != 0;   /* G_FOG */
             /* the effects (blended: a crash's fireball, smoke, glows) from all the frame's vertices: the stretch's hiding collapses
              * the N64 triangles inside its corridor, effects included */
             const uint8_t *vsrc = blendKind && allVerts ? allVerts : verts;
@@ -395,9 +425,35 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
                 o[3] = tex >= 0 ? (st2[0] * fs - us + 0.5f) / w : 0.5f; o[4] = tex >= 0 ? (st2[1] * ft - ut + 0.5f) / h : 0.5f;
                 for (int c = 0; c < 4; c++) o[5 + c] = src[36 + c] / 255.0f;
                 for (int c = 0; c < 3; c++) o[5 + c] *= tint[c];   /* untextured: the shade times the combiner's tint */
+                if (fogged) o[8] = 1.0f;   /* a fogged draw's shade alpha is its fog amount, not an alpha (it cut lamp posts, fences, trees) */
                 o[9] = wrap;
                 nv++;
             }
+            /* a glow of the track (additive: a lamp head's flare, a light's halo): a point light at its middle, of its colour (the
+             * texture's mean times the shade); glows within 1.5 m are one lamp */
+            if ((blendKind == 16 || mat >= 2) && !carDraw && count >= 3) {
+                float c[3] = { 0, 0, 0 }, col[3] = { 0, 0, 0 }, extent = 0;
+                for (int v = first; v < nv; v++)
+                    for (int k = 0; k < 3; k++) { c[k] += g_trackVerts[(size_t)v * 10 + k] / (float)count; col[k] += g_trackVerts[(size_t)v * 10 + 5 + k] / (float)count; }
+                for (int v = first; v < nv; v++) {
+                    float dx = g_trackVerts[(size_t)v * 10] - c[0], dy = g_trackVerts[(size_t)v * 10 + 1] - c[1], dz = g_trackVerts[(size_t)v * 10 + 2] - c[2];
+                    extent = fmaxf(extent, sqrtf(dx * dx + dy * dy + dz * dz));
+                }
+                /* an emissive texture's draw is a lamp when it is small (a lamp head, a lit pole band; not a window wall, not a sign) */
+                if (blendKind != 16 && extent > 2.5f) goto no_light;
+                float lin[3], peak = 0;
+                for (int k = 0; k < 3; k++) { lin[k] = powf(fminf(col[k] * texMean[k] / 255.0f, 1.0f), 2.2f); peak = fmaxf(peak, lin[k]); }
+                int merged = 0;
+                for (int g = 0; g < g_nglowLights && !merged; g++) {
+                    float dx = g_glowLights[g][0] - c[0], dy = g_glowLights[g][1] - c[1], dz = g_glowLights[g][2] - c[2];
+                    merged = dx * dx + dy * dy + dz * dz < 1.5f * 1.5f;
+                }
+                if (!merged && peak > 0.02f && g_nglowLights < 256) {
+                    float *L = g_glowLights[g_nglowLights++];
+                    for (int k = 0; k < 3; k++) { L[k] = c[k]; L[3 + k] = 30.0f * lin[k] / peak * fminf(1.0f, peak * 3.0f); }
+                }
+            }
+        no_light:;
             int32_t *b = g_trackBatches + (size_t)nb * 4;
             b[0] = first; b[1] = count; b[2] = tex; b[3] = blendKind ? blendKind : (st.blend == 1 || (d->omL & 3) != 0 ? 1 : 0) | (st.decal ? 2 : 0);   /* cut out: alpha blended, or alpha compared (a road line's stripe, a fence) */
             nb++;
@@ -409,6 +465,8 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
         }
     }
     r2bridge_track(g_trackVerts, nv, g_trackBatches, nb);
+    r2bridge_track_lights(&g_glowLights[0][0], g_nglowLights);
+    if (getenv("RUSH_RENDER2_TRACE") && f->serial % 30 == 0) fprintf(stderr, "[render2] track lights: %d from the game's glows\n", g_nglowLights);
 }
 #endif
 
@@ -422,8 +480,12 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
      * rebuilt corridor, the game's look everywhere else (the default until render2's track matches the look) */
     static int wholeTrack = -1;
     if (wholeTrack < 0) { const char *e = getenv("RUSH_RENDER2_TRACK"); wholeTrack = e && *e == '1'; }
-    if (!rebuild || !space || !hle_rebuild_origin(rebuild, origin) || !scene || !hidden) return 0;
-    if (!wholeTrack && !hle_rebuild_in_corridor(rebuild, space->eye[0], space->eye[2])) return 0;
+    /* no rebuild (RUSH_REBUILD=0): the game's own track in place, the whole track, game space about the origin */
+    if (!space || !scene || !hidden) return 0;
+    if (rebuild) { if (!hle_rebuild_origin(rebuild, origin)) return 0; }
+    else { origin[0] = origin[1] = origin[2] = 0; }
+    const int whole = wholeTrack || !rebuild;
+    if (!whole && !hle_rebuild_in_corridor(rebuild, space->eye[0], space->eye[2])) return 0;
     /* frame space (16 units a foot, x by xSign) -> glTF metres: a scale per axis and the eye's place */
     const float sx = -space->xSign * FT / HLE_FRAME_SPACE_SCALE, s = FT / HLE_FRAME_SPACE_SCALE;
     const float eye[3] = { -(space->eye[0] - origin[0]) * FT, (space->eye[1] - origin[1]) * FT, (space->eye[2] - origin[2]) * FT };
@@ -455,7 +517,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
         fprintf(stderr, "[render2] eyes: space %.1f %.1f %.1f, frame %.1f %.1f %.1f (%d views), camera offset %.2f %.2f %.2f m\n", space->eye[0], space->eye[1],
                 space->eye[2], f->viewEyes[0][0], f->viewEyes[0][1], f->viewEyes[0][2], f->nviewEyes, cam[0] - eye[0], cam[1] - eye[1], cam[2] - eye[2]);
     /* the camera itself inside the corridor (outside it the game's look draws, render2 has no world there) */
-    if (!wholeTrack && !hle_rebuild_in_corridor(rebuild, origin[0] - cam[0] / FT, origin[2] + cam[2] / FT)) return 0;
+    if (!whole && !hle_rebuild_in_corridor(rebuild, origin[0] - cam[0] / FT, origin[2] + cam[2] / FT)) return 0;
     float row1[3] = { vp[1], vp[5], vp[9] }, row3[3] = { vp[3], vp[7], vp[11] };
     float fwd[3] = { row3[0] * (sx < 0 ? -1.0f : 1.0f), row3[1], row3[2] };
     float up[3] = { row1[0] * (sx < 0 ? -1.0f : 1.0f), row1[1], row1[2] };
@@ -557,6 +619,8 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
             }
             float bodyTint[3] = { 1, 1, 1 };   /* the combiner tint of the call's first textured draw */
             if (body && call->drawCount > 0 && call->firstDraw >= 0 && call->firstDraw < f->ndraws) combiner_tint(&f->draws[call->firstDraw], bodyTint);
+            if (body && getenv("RUSH_RENDER2_TRACE") && f->serial % 30 == 0)
+                fprintf(stderr, "[render2] %s tint %.2f %.2f %.2f paint %04x %04x %04x\n", name, bodyTint[0], bodyTint[1], bodyTint[2], call->paintColor[0], call->paintColor[1], call->paintColor[2]);
             if (body && packCars && r2bridge_car(name, call->paintColor[0], call->paintColor[1], call->paintColor[2], world[0], world[1], world[2], world[3],
                                      world[4], world[5], world[6], world[7], world[8], world[9], world[10], world[11], world[12], world[13],
                                      world[14], world[15], bodyTint[0], bodyTint[1], bodyTint[2])) {

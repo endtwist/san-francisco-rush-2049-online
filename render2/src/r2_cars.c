@@ -562,6 +562,19 @@ void r2_cars_frame(R2Renderer *r)
                 cards++;
             }
     }
+    /* the track's lamps (the game's own glows, render2_track_lights): point lights, no shadow map */
+    for (int i = 0; i < r->ntrackLights && r->trackLights > 0 && r->nlights < R2_MAX_LIGHTS; i++) {
+        const float *q = r->trackLightRecords[i];
+        R2GpuLight *l = &r->lights[r->nlights++];
+        memset(l, 0, sizeof *l);
+        memcpy(l->position, q, 12);
+        l->direction[1] = -1;
+        for (int k = 0; k < 3; k++) l->radiance[k] = q[3 + k] * r->trackLights;
+        l->kind = 0;
+        float peak = fmaxf(l->radiance[0], fmaxf(l->radiance[1], l->radiance[2]));
+        l->range = sqrtf(peak / fmaxf(r->lightThreshold, 1e-6f));
+        l->radius = 0.15f;
+    }
     /* last frame's card places by order (the same cars in the same order, frame to frame) */
     for (int i = 0; i < r->ncards; i++)
         if (i < nprevCards && r->historyValid) memcpy(r->objectPrevModel[R2_OBJECT_CARDS + i], prevCards[i], sizeof(float) * 16);

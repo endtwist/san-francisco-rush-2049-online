@@ -1143,7 +1143,15 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     }
     /* render2 (RUSH_RENDER=wgpu, a venue with a rebuilt stretch): it draws the world (the stretch and the game's own track around it), the
      * cars on its own canvas; this one keeps only the HUD, over a transparent clear (hle_render2.c) */
-    if (rebuild && hle_render2_enabled() && hle_render2_frame(L->rebuild, r, f, cur, sceneVerts, L->scene, L->hidden, L->carCall, &rbSpace, n64VP, in->venue)) {
+    /* without the rebuild (RUSH_REBUILD=0): render2 remasters the game's own track in place, its frame space taken here */
+    HleFrameSpace r2Space;
+    int r2 = 0;
+    if (hle_render2_enabled() && oneView) {
+        if (rebuild) r2 = hle_render2_frame(L->rebuild, r, f, cur, sceneVerts, L->scene, L->hidden, L->carCall, &rbSpace, n64VP, in->venue);
+        else if (!L->rebuild && hle_frame_space(f, 0, r->forest.nshownEyes ? (const float (*)[3])r->forest.shownEyes : NULL, r->forest.nshownEyes, &r2Space))
+            r2 = hle_render2_frame(NULL, r, f, cur, cur, L->scene, L->hidden, L->carCall, &r2Space, n64VP, in->venue);
+    }
+    if (r2) {
         glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)outFbo);
         glViewport(vp0[0], vp0[1], vp0[2], vp0[3]);
         glDisable(GL_SCISSOR_TEST);

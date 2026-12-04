@@ -53,7 +53,9 @@
     canvas.width = gameCanvas.width; canvas.height = gameCanvas.height;
     const format = navigator.gpu.getPreferredCanvasFormat() === 'rgba8unorm' ? 1 : 0;
     if (!M.ccall('r2web_init', 'number', ['string', 'number', 'number', 'number'], ['#render2', canvas.width, canvas.height, format])) return false;
-    M.ccall('r2web_load', null, ['string'], [base + 'scene/track4']);
+    // RUSH_REBUILD=0: the game's own track remastered in place (no world model: scene/inplace), else the rebuilt stretch's scene
+    const inPlace = new URLSearchParams(location.search).get('RUSH_REBUILD') === '0';
+    M.ccall('r2web_load', null, ['string'], [base + (inPlace ? 'scene/inplace' : 'scene/track4')]);
     const state = { lost: false, models: new Map(), cars: [], meshes: new Map(), parts: [], idle: 0, trackCap: 0, trackV: 0, trackB: 0, last: performance.now() };
     const records = M._malloc(33 * 4 * 16), partRecords = M._malloc(17 * 4 * 128);
     const stats = { r2: 0, playerDrawn: 0, playerMissing: 0, noCarNear: 0, noCarCalls: 0, noCarWithin60m: 0, noCarOnGameScreen: 0, game: 0, idleHidden: 0, missingLog: 0, clipEye: 0, clipCar: 0, clipEyeAt: null, clipCarAt: null, clipLog: [] };
@@ -195,6 +197,11 @@
         M.HEAPF32.set(verts, state.trackV >> 2);
         new Int32Array(M.HEAPU8.buffer, state.trackB, batches.length).set(batches);
         M._r2web_track(state.trackV, nverts, state.trackB, nbatches);
+      },
+      trackLights: (records, count) => {
+        if (!state.lightRecords) state.lightRecords = M._malloc(256 * 6 * 4);
+        M.HEAPF32.set(records.subarray(0, Math.min(count, 256) * 6), state.lightRecords >> 2);
+        M._r2web_track_lights(state.lightRecords, Math.min(count, 256));
       },
       passTimes: () => M.UTF8ToString(M._r2web_pass_times()),
       set: (name, value) => M.ccall('r2web_set', 'number', ['string', 'number'], [name, value]),

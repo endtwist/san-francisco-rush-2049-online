@@ -165,8 +165,8 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         let o = objects[in.object];
         let encoded = pow(albedo, vec3f(1.0 / 2.2)) + paintWeights.r * o.paint[0].rgb + paintWeights.g * o.paint[1].rgb + paintWeights.b * o.paint[2].rgb;
         albedo = pow(clamp(encoded, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
-        // the game's combiner tint of the body's draws (paint[k].w: r, g, b), as the look applies it to the pack's body
-        albedo *= pow(vec3f(o.paint[0].w, o.paint[1].w, o.paint[2].w), vec3f(2.2));
+        // the game's combiner tint of the body's draws (paint[k].w: r, g, b) is the game's light at the car (0.39 grey in the dark,
+        // 0.67 0.50 0.32 under the sodium lamps): render2's own lights light the albedo; the tint colours the cars' fill (below)
     }
     {
         albedo *= vertexColour;   // the model's COLOR_0 (the game's shade per vertex on the pack's bodies), as the look multiplies it
@@ -178,13 +178,33 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     m.emission = em * material.emissive.rgb * frame.settings.z;
     let shading = material.flags.w;
     // the cars (bodies and their parts, not the light cards): a fill of their own colour, as the game's look lights them
-    if (in.object >= 1u && f32(in.object) < frame.cars.y && shading != 3u) { m.emission += m.base.rgb * frame.cars.x; }
+    if (in.object >= 1u && f32(in.object) < frame.cars.y && shading != 3u) {
+        let o = objects[in.object];
+        let tint = select(vec3f(1.0), vec3f(o.paint[0].w, o.paint[1].w, o.paint[2].w), o.paint[0].w + o.paint[1].w + o.paint[2].w > 0.0);
+        m.emission += m.base.rgb * tint * frame.cars.x;
+    }
     if (shading == 6u) {
         // the game's track: the texel times the game's baked shade (sRGB-encoded) is its colour, and its own light (track_light)
         let shade = pow(clamp(in.tangent.rgb, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
         m.base = vec4f(m.base.rgb * shade, m.base.a * clamp(in.tangent.a, 0.0, 1.0));   // the shade's alpha: a fireball's, a puff's fade
         m.metallic = 0.0;
+        // wet road (params.x: road_wet): a level surface whose texel is grey and darkish (asphalt, kerb, pavement; not grass, not the
+        // chequer's white) gets a low roughness and darkens a little, as wet asphalt does; the reflections do the rest
+        // the surface class (uv1.y, the GL look's hle_material.c from the game's own texels): 1 road, 2 + 15 x strength emissive
+        let cls = u32(in.uv1.y + 0.5);
+        let mx = max(base.r, max(base.g, base.b));
+        let sat = (mx - min(base.r, min(base.g, base.b))) / max(mx, 1e-3);
+        let asphaltish = (1.0 - smoothstep(0.12, 0.3, sat)) * (1.0 - smoothstep(0.45, 0.7, mx)) * 0.6;
+        let wet = material.params.x * smoothstep(0.8, 0.95, abs(n.y)) * select(asphaltish, 1.0, cls == 1u);
+        m.roughness = mix(0.9, 0.18, wet);
+        m.base = vec4f(m.base.rgb * (1.0 - 0.3 * wet), m.base.a);
         m.emission = m.base.rgb * material.emissive.rgb;
+        if (cls >= 2u) {
+            // emissive (lit windows, signs, neon): its bright texels give their own light, lifted into HDR for the bloom
+            let glow = f32(cls - 2u) / 15.0;
+            // (its colour saturated once more: the tone map's highlights desaturate, the game's lights are coloured)
+            m.emission += base.rgb * base.rgb / max(mx, 1e-3) * smoothstep(0.25, 0.8, mx) * glow * material.params.w;
+        }
     }
     if (shading == 5u) {
         // the start line's chequer, Blender's checker colours (linear)

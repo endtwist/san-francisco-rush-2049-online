@@ -19,7 +19,8 @@ static void write_uniforms(R2Renderer *r)
         for (int c = 0; c < 4; c++) u.baseColor[c] = 1;
         for (int c = 0; c < 3; c++) u.emissive[c] = r->trackLight;
         u.emissive[3] = 0.5f;                          /* the cut-out's alpha threshold */
-        u.params[0] = 0; u.params[1] = 0.9f; u.params[2] = 1; u.params[3] = 1;
+        u.params[0] = r->roadWet; u.params[1] = 0.9f;   /* params.x: the road's wetness, params.w: the emissive textures' glow (scene.wgsl) */
+        u.params[2] = 1; u.params[3] = r->trackGlow;
         u.flags[0] = k < 4 ? (uint32_t)k : 8u;         /* bit 0 cut out, bit 1 decal; 4, 5 blended: the texel's alpha out (bit 3) */
         u.flags[3] = R2_SHADING_TRACK;
         wgpuQueueWriteBuffer(r->queue, r->trackUniforms[k], 0, &u, sizeof u);
@@ -68,6 +69,13 @@ int render2_track_texture(R2Renderer *r, const uint8_t *rgba, int w, int h)
     return r->ntrackTextures++;
 }
 
+void render2_track_lights(R2Renderer *r, const float *records, int count)
+{
+    if (count > R2_MAX_TRACK_LIGHTS) count = R2_MAX_TRACK_LIGHTS;
+    r->ntrackLights = count > 0 ? count : 0;
+    if (r->ntrackLights) memcpy(r->trackLightRecords, records, sizeof(float) * 6 * (size_t)r->ntrackLights);
+}
+
 void render2_track(R2Renderer *r, const float *verts, int nverts, const int32_t *batches, int nbatches)
 {
     if (!r->trackUntextured[0]) for (int k = 0; k < 6; k++) r->trackUntextured[k] = texture_group(r, r->white.view, k);
@@ -96,7 +104,8 @@ void render2_track(R2Renderer *r, const float *verts, int nverts, const int32_t 
             memcpy(o->normal, n, 12);
             memcpy(o->tangent, q + 5, 16);   /* the shade (scene.wgsl reads it back for R2_SHADING_TRACK) */
             o->uv0[0] = q[3]; o->uv0[1] = q[4];
-            o->uv1[0] = q[9]; o->uv1[1] = 0;
+            uint32_t packed = (uint32_t)(q[9] + 0.5f);
+            o->uv1[0] = (float)(packed & 15u); o->uv1[1] = (float)(packed >> 4);   /* the tile's wrap flags; the surface class (scene.wgsl) */
         }
     }
     if (nverts) wgpuQueueWriteBuffer(r->queue, r->trackVertices, 0, out, sizeof(R2Vertex) * (size_t)nverts);

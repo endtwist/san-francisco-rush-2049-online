@@ -87,6 +87,10 @@ void render2_set_parts(R2Renderer *r, const R2Part *parts, int count);
  * vertex, vertex count, texture index or -1, kind: 1 cut out, 2 decal, 16 additive, 32 soft alpha: drawn blended after the opaque) */
 int render2_track_texture(R2Renderer *r, const uint8_t *rgba, int width, int height);
 void render2_track(R2Renderer *r, const float *vertices, int nverts, const int32_t *batches, int nbatches);
+/* the track's own lights this frame (the game's lamp glows, hle_render2.c): count records of 6 floats, world position and radiance (W/sr,
+ * linear); point lights, scaled by the setting track_lights (0: none) */
+enum { R2_MAX_TRACK_LIGHTS = 256 };
+void render2_track_lights(R2Renderer *r, const float *records, int count);
 
 /* the host's 2D layer for the next frame (a HUD): an RGBA8 texture of the output's size (COPY_DST, RENDER_ATTACHMENT) the host fills with
  * premultiplied, display-encoded pixels before render2_frame; the tone map lays it over the picture pixel for pixel. NULL before the

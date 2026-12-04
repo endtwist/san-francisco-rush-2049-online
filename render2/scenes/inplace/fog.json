@@ -1,0 +1,11 @@
+{
+ "note": "the in-place track's haze: even density over the whole track (game space has no stretch box)",
+ "density_per_m_at_bottom": 0.0015,
+ "density_per_m_at_top": 0.0015,
+ "bottom_height_m": -10000,
+ "top_height_m": 10000,
+ "box_min_z_m": -100000,
+ "box_max_z_m": 100000,
+ "colour_linear": [0.5, 0.55, 0.8],
+ "anisotropy": 0.55
+}

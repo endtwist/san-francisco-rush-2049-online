@@ -57,6 +57,7 @@ if (mode === 'r2') {
 }
 let gl = 0, r2 = 0, errors = 0;
 const t0 = Date.now(), deadline = t0 + Number(args.timeout || 2400) * 1000;
+let lastWait = 0;
 while (Date.now() < deadline) {
   let got;
   try {
@@ -86,7 +87,8 @@ while (Date.now() < deadline) {
     fs.writeFileSync(path.join(out, base + '.json'), JSON.stringify(info));
     r2++;
   }
-  if (gl >= count) { if (mode === 'gl') break; await page.waitForTimeout(1500); if (!got.b.length) break; }
+  // r2: render2's picture is read back after the game's (async, slower under load): wait for it up to 15 s past the game's last
+  if (gl >= count) { if (mode === 'gl' || r2 >= count) break; lastWait = lastWait || Date.now(); if (Date.now() - lastWait > 15000) break; await page.waitForTimeout(250); continue; }
   if (!got.a.length && !got.b.length) await page.waitForTimeout(250);
 }
 const stats = await page.evaluate(() => (globalThis.rushRender2 ? globalThis.rushRender2.stats() : null)).catch(() => null);

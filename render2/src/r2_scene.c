@@ -389,7 +389,7 @@ static int outside(const float m[16], const float lo[3], const float hi[3])
 
 void r2_draw_model(R2Renderer *r, WGPURenderPassEncoder pass, const R2GpuModel *g, uint32_t object, const float *cullViewProj, int pipelineSet)
 {
-    if (!g->ready) return;
+    if (!g->ready || !g->vertices || !g->indices) return;
     const R2Model *m = &g->model;
     wgpuRenderPassEncoderSetVertexBuffer(pass, 0, g->vertices, 0, WGPU_WHOLE_SIZE);
     wgpuRenderPassEncoderSetIndexBuffer(pass, g->indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
