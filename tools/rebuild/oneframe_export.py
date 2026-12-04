@@ -1,0 +1,611 @@
+"""tools/rebuild/oneframe_export.py -- the one-frame scene (oneframe.py's remaster.blend, v2b) cut back into the game's pieces and
+written as a render2 scene (render2/src/r2_assets.c), as oneframe_reslice.md describes.
+
+  Blender --background --disable-autoexec --python-exit-code 1 --python tools/rebuild/oneframe_export.py -- REMASTER.blend OUT_DIR
+          [--grass-cards N] [--exposure-ev EV]
+
+OUT_DIR (Rush2049-Mac/Resources/render2/track4: render2/web/stage.sh stages it as the game's scene/track4):
+  track4_stretch.gltf, .bin, textures/   the scene: glTF 2.0 in render2's world (metres, y up, about the stretch's origin:
+                                         x = -(gx - ox) * ft, y = (gy - oy) * ft, z = (gz - oz) * ft; Blender's own glTF exporter,
+                                         its 'SPEC' light units, as tools/rebuild/export_v2.py)
+  render2.json                           the manifest: the model, the sky (sky.r2hdr: the scene's night gradient), the moon, the look
+  sky.r2hdr                              'R2HF', width, height, 0, RGBA half floats, row 0 the top
+
+The re-slicing (oneframe_reslice.md):
+  1. grouped by segment: the scene's root nodes are seg_<n> (n: the collision resource's segment), each holding the objects whose
+     n64_seg is n; every node keeps its tags (n64_tex, n64_piece, n64_seg, replaces, replaces_all) in its extras
+  2. same-face objects (road, pavement, grass bank, walls, fence, board, facades) export as they are, one primitive per material
+  3. grown objects that are one mesh across segments (the cable car tracks, the kerb, the fence's posts and rails, the grass cards)
+     are cut: each triangle goes to the segment nearest its centroid; trees and lamps go whole with the segment of their foot
+  4. lights: KHR_lights_punctual on their nodes under their segment, and each seg_<n> node's extras.lights lists them; the area
+     lights become spots of the same power and aim (export_v2.py); the facades' cool wash (light-linked to the facades in Cycles,
+     which glTF cannot say) is left out, their warm spill kept
+  5. materials: the new PBR sets in place of the original's textures. World-projected sets (Cycles' box projection on object
+     coordinates) get real uvs of the same projection and scale; procedural ones are made textures or constants: the chain link's
+     wire (its alpha), the lit rooms' glow (its mean), the wet road's puddle roughness (its mean). The road's paint is a decal layer
+     over the asphalt (the same triangles, 3 mm up, alpha cut out). The grass blades (Geometry Nodes tufts, millions of them)
+     become crossed cards at a real-time budget, densest near the frame's eye
+"""
+import json
+import math
+import os
+import random
+import struct
+import sys
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import common as C  # noqa: E402
+
+argv = sys.argv[sys.argv.index('--') + 1:]
+BLEND, OUT = argv[0], argv[1]
+
+
+def opt(name, default):
+    return argv[argv.index(name) + 1] if name in argv else default
+
+
+GRASS_CARDS = int(opt('--grass-cards', '60000'))
+TEXDIR = os.path.join(OUT, 'textures')
+os.makedirs(TEXDIR, exist_ok=True)
+GEN = os.path.join(OUT, 'textures', 'generated')
+os.makedirs(GEN, exist_ok=True)
+
+
+def lin2srgb(c):
+    c = np.clip(np.asarray(c, np.float64), 0, 1)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
+
+
+def new_image(name, rgba, colour=True):
+    """an image from an (h, w, 4) array (row 0 the top), saved as PNG under textures/generated"""
+    h, w = rgba.shape[:2]
+    im = bpy.data.images.new(name, w, h, alpha=True)
+    im.pixels.foreach_set(np.ascontiguousarray(rgba[::-1]).astype(np.float32).ravel())
+    im.filepath_raw = os.path.join(GEN, name + '.png')
+    im.file_format = 'PNG'
+    if not colour:
+        im.colorspace_settings.name = 'Non-Color'
+    im.save()
+    return im
+
+
+# ---------------------------------------------------------------- reading the scene's materials
+def bsdf_of(m):
+    return next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if m and m.node_tree else None
+
+
+def src_node(sock_):
+    return sock_.links[0].from_node if sock_.is_linked else None
+
+
+def tex_mode(t):
+    """how an image node is placed: ('box', scale xyz) on object coordinates, ('chevron',) the board's uv swizzle, ('uv',)"""
+    v = t.inputs['Vector']
+    n = src_node(v)
+    if n is None or n.type == 'UVMAP':
+        return ('uv',)
+    if n.type == 'MAPPING':
+        return ('box', tuple(n.inputs['Scale'].default_value))
+    if n.type == 'COMBXYZ':
+        return ('chevron',)
+    return ('uv',)
+
+
+def read_material(m):
+    """a material's export spec: base (image, mode, tint or colour), normal, roughness (image + factor or constant), metallic,
+    alpha (None, 'tex': the base image's alpha, 'opacity': a separate image, 'wire': the chain link's procedural wire), emission"""
+    b = bsdf_of(m)
+    sp = {'name': m.name, 'base_img': None, 'mode': ('uv',), 'tint': (1, 1, 1), 'colour': (0.5, 0.5, 0.5), 'normal_img': None,
+          'rough_img': None, 'rough': 0.5, 'metal': 0.0, 'alpha': None, 'opacity_img': None, 'emit_img': None,
+          'emit': (0, 0, 0), 'emit_strength': 0.0}
+    if b is None:
+        return sp
+    sp['metal'] = b.inputs['Metallic'].default_value
+    sp['rough'] = b.inputs['Roughness'].default_value
+    c = b.inputs['Base Color']
+    n = src_node(c)
+    if n is None:
+        sp['colour'] = tuple(c.default_value[:3])
+    else:
+        if n.type == 'MIX' and n.blend_type == 'MULTIPLY':
+            a_ = next(x for x in n.inputs if x.name == 'A' and x.type == 'RGBA')
+            b_ = next(x for x in n.inputs if x.name == 'B' and x.type == 'RGBA')
+            sp['tint'] = tuple(b_.default_value[:3]) if not b_.is_linked else (1, 1, 1)
+            n = src_node(a_)
+        elif n.type == 'MIX':   # the road: asphalt (multiplied) under the paint (over): the asphalt
+            a_ = next(x for x in n.inputs if x.name == 'A' and x.type == 'RGBA')
+            n2 = src_node(a_)
+            if n2 is not None and n2.type == 'MIX':
+                b_ = next(x for x in n2.inputs if x.name == 'B' and x.type == 'RGBA')
+                sp['tint'] = tuple(b_.default_value[:3])
+                n = src_node(next(x for x in n2.inputs if x.name == 'A' and x.type == 'RGBA'))
+        if n is not None and n.type == 'TEX_IMAGE' and n.image:
+            sp['base_img'] = n.image
+            sp['mode'] = tex_mode(n)
+        elif n is not None and n.type == 'VALTORGB':   # (a ramp: its middle colour)
+            els = n.color_ramp.elements
+            sp['colour'] = tuple(sum(e.color[k] for e in els) / len(els) for k in range(3))
+    nn = src_node(b.inputs['Normal'])
+    if nn is not None and nn.type == 'NORMAL_MAP':
+        t = src_node(nn.inputs['Color'])
+        if t is not None and t.type == 'TEX_IMAGE':
+            sp['normal_img'] = t.image
+    r = src_node(b.inputs['Roughness'])
+    if r is not None and r.type == 'MATH' and r.operation == 'MULTIPLY':
+        t = src_node(r.inputs[0])
+        if t is not None and t.type == 'TEX_IMAGE':
+            sp['rough_img'] = t.image
+            sp['rough'] = r.inputs[1].default_value
+    elif r is not None and r.type == 'MAP_RANGE':
+        sp['rough'] = (r.inputs['To Min'].default_value + r.inputs['To Max'].default_value) / 2
+    al = b.inputs['Alpha']
+    a = src_node(al)
+    if a is not None:
+        if a.type == 'TEX_IMAGE':
+            out = al.links[0].from_socket.name
+            if out == 'Alpha' and a.image == sp['base_img']:
+                sp['alpha'] = 'tex'
+            else:
+                sp['alpha'] = 'opacity'
+                sp['opacity_img'] = a.image
+                sp['opacity_channel'] = out
+        else:
+            sp['alpha'] = 'wire'
+    e = src_node(b.inputs['Emission Color'])
+    if e is not None and e.type == 'TEX_IMAGE':
+        sp['emit_img'] = e.image
+        sp['emit_mode'] = tex_mode(e)
+    else:
+        sp['emit'] = tuple(b.inputs['Emission Color'].default_value[:3])
+    s = b.inputs['Emission Strength']
+    sn = src_node(s)
+    sp['emit_strength'] = (sn.inputs['To Min'].default_value + sn.inputs['To Max'].default_value) / 2 if sn is not None and sn.type == 'MAP_RANGE' else s.default_value
+    return sp
+
+
+# ---------------------------------------------------------------- uvs for the exporter
+def box_uv(co, normal, scale):
+    """Cycles' box projection (blend aside) of an object-space point: the axis the normal faces most, the other two axes"""
+    ax = max(range(3), key=lambda k: abs(normal[k]))
+    p = (co[0] * scale[0], co[1] * scale[1], co[2] * scale[2])
+    if ax == 0:
+        return (p[1] if normal[0] > 0 else -p[1], p[2])
+    if ax == 1:
+        return (-p[0] if normal[1] > 0 else p[0], p[2])
+    return (p[0], p[1] if normal[2] > 0 else -p[1])
+
+
+def make_uvx(ob, specs):
+    """one uv layer 'UVX' on the mesh: per face its material's placement (box projection, the board's swizzle, or the mesh's uv)"""
+    me = ob.data
+    src = me.uv_layers.get('UVMap') or (me.uv_layers[0] if me.uv_layers else None)
+    ux = me.uv_layers.get('UVX') or me.uv_layers.new(name='UVX')
+    for p in me.polygons:
+        m = ob.material_slots[p.material_index].material if p.material_index < len(ob.material_slots) else None
+        sp = specs.get(m.name) if m else None
+        mode = sp['mode'] if sp else ('uv',)
+        if sp and sp['base_img'] is None and sp.get('emit_img') is not None:
+            mode = sp['emit_mode']
+        for li in p.loop_indices:
+            if mode[0] == 'box':
+                ux.data[li].uv = box_uv(me.vertices[me.loops[li].vertex_index].co, p.normal, mode[1])
+            elif mode[0] == 'chevron' and src is not None:
+                u, v = src.data[li].uv
+                ux.data[li].uv = (v * 128 / 40.0, u * 0.5)
+            elif src is not None:
+                ux.data[li].uv = src.data[li].uv
+            else:
+                ux.data[li].uv = (0, 0)
+    me.uv_layers.active = ux
+
+
+# ---------------------------------------------------------------- the exporter's materials
+def rgba_with_alpha(img, opa, channel):
+    """the base image with a separate opacity image as its alpha (the tree packs): a new PNG"""
+    key = 'rgba_' + os.path.splitext(img.name)[0] + '__' + os.path.splitext(opa.name)[0]
+    if key in bpy.data.images:
+        return bpy.data.images[key]
+    w, h = img.size
+    a = np.empty(w * h * 4, np.float32)
+    img.pixels.foreach_get(a)
+    a = a.reshape(h, w, 4)[::-1].copy()
+    ow, oh = opa.size
+    o = np.empty(ow * oh * 4, np.float32)
+    opa.pixels.foreach_get(o)
+    o = o.reshape(oh, ow, 4)[::-1]
+    if (ow, oh) != (w, h):
+        ys = (np.arange(h) * oh // h)
+        xs = (np.arange(w) * ow // w)
+        o = o[ys][:, xs]
+    a[..., 3] = o[..., 3] if channel == 'Alpha' else o[..., 0]
+    return new_image(key, a)
+
+
+def wire_image():
+    """the chain link's wire as oneframe.py's shader draws it: 8 diamonds across a uv unit, 16 up it; alpha where the wire is"""
+    if 'of_chainlink_wire' in bpy.data.images:
+        return bpy.data.images['of_chainlink_wire']
+    W, H = 512, 1024
+    yy, xx = (np.mgrid[0:H, 0:W] + 0.5)
+    u, v = xx / W, 1 - yy / H
+    x, y = u * 8, v * 16
+    wire = np.zeros((H, W))
+    for s in (x + y, x - y):
+        d = np.abs((s % 1.0) - 0.5)
+        wire = np.maximum(wire, np.clip((d - 0.445) / (0.462 - 0.445), 0, 1))
+    a = np.zeros((H, W, 4))
+    a[..., :3] = lin2srgb(0.42)
+    a[..., 3] = wire
+    return new_image('of_chainlink_wire', a)
+
+
+def grass_card_image():
+    """a tuft of grass blades for the cards: 40 tapered, bent blades from the foot, green to straw, darker at the root"""
+    if 'of_grass_card' in bpy.data.images:
+        return bpy.data.images['of_grass_card']
+    W = H = 256
+    r = np.random.default_rng(5)
+    a = np.zeros((H, W, 4))
+    yy, xx = np.mgrid[0:H, 0:W] + 0.5
+    for k in range(40):
+        x0 = W * r.uniform(0.25, 0.75)
+        lean = r.uniform(-0.45, 0.45)
+        L = H * r.uniform(0.55, 0.98)
+        w0 = r.uniform(2.0, 4.5)
+        col = np.array([0.045, 0.12, 0.022]) * (1 - r.uniform(0, 1)) + np.array([0.2, 0.24, 0.07]) * r.uniform(0, 1)
+        t = (H - yy) / L
+        inside = (t >= 0) & (t <= 1)
+        cx = x0 + lean * L * t ** 2
+        half = w0 * (1 - t) + 0.3
+        m = inside & (np.abs(xx - cx) < half)
+        shade = (0.35 + 0.65 * np.clip(t, 0, 1))[..., None]
+        a[m, :3] = lin2srgb(col * shade[m])
+        a[m, 3] = 1.0
+    return new_image('of_grass_card', a)
+
+
+def export_material(sp):
+    """a plain node tree the glTF exporter reads: images on the 'UVX' uv, factors patched in the JSON afterwards"""
+    m = bpy.data.materials.new('x_' + sp['name'])
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    uv = nt.nodes.new('ShaderNodeUVMap')
+    uv.uv_map = 'UVX'
+
+    def tex(img, colour=True):
+        t = nt.nodes.new('ShaderNodeTexImage')
+        t.image = img
+        if not colour:
+            img.colorspace_settings.name = 'Non-Color'
+        nt.links.new(uv.outputs['UV'], t.inputs['Vector'])
+        return t
+    base = sp['base_img']
+    if sp['alpha'] == 'opacity' and base is not None and sp.get('opacity_img') is not None:
+        base = rgba_with_alpha(base, sp['opacity_img'], sp.get('opacity_channel', 'Color'))
+    if sp['alpha'] == 'wire':
+        base = wire_image()
+    if base is not None:
+        t = tex(base)
+        nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+        if sp['alpha']:
+            nt.links.new(t.outputs['Alpha'], b.inputs['Alpha'])
+    else:
+        b.inputs['Base Color'].default_value = (*sp['colour'], 1)
+    if sp['normal_img'] is not None:
+        t = tex(sp['normal_img'], False)
+        nm = nt.nodes.new('ShaderNodeNormalMap')
+        nt.links.new(t.outputs['Color'], nm.inputs['Color'])
+        nt.links.new(nm.outputs['Normal'], b.inputs['Normal'])
+    if sp['rough_img'] is not None:
+        t = tex(sp['rough_img'], False)
+        sc = nt.nodes.new('ShaderNodeSeparateColor')
+        nt.links.new(t.outputs['Color'], sc.inputs['Color'])
+        nt.links.new(sc.outputs['Green'], b.inputs['Roughness'])
+    b.inputs['Metallic'].default_value = sp['metal']
+    if sp['emit_img'] is not None:
+        t = tex(sp['emit_img'])
+        nt.links.new(t.outputs['Color'], b.inputs['Emission Color'])
+        b.inputs['Emission Strength'].default_value = sp['emit_strength']
+    elif sp['emit_strength'] > 0 and sum(sp['emit']) > 0:
+        b.inputs['Emission Color'].default_value = (*sp['emit'], 1)
+        b.inputs['Emission Strength'].default_value = sp['emit_strength']
+    m['x_spec'] = json.dumps({'tint': list(sp['tint']) if base is not None else None, 'rough': sp['rough'] if sp['rough_img'] is not None else None,
+                              'rough_const': sp['rough'], 'metal': sp['metal'], 'mask': bool(sp['alpha'])})
+    return m
+
+
+# ---------------------------------------------------------------- the scene, made exportable
+def segments():
+    sys.path.insert(0, os.path.join(C.ROOT, 'tools', 'xtrack'))
+    import n64road
+    segs = n64road.parse(open(os.path.join(C.ROOT, 'Rush2049-Mac', 'Resources', 'data', 'res', '142_road_TRACK4.bin'), 'rb').read())['segs']
+    return np.asarray(segs, np.float64)
+
+
+def grass_cards(col, eye):
+    """the Geometry Nodes tufts as crossed cards: every tuft instance is a candidate, kept with a chance that falls with its
+    distance from the frame's eye so that about GRASS_CARDS stay (all of them within ~10 m)"""
+    dg = bpy.context.evaluated_depsgraph_get()
+    pts = []
+    for inst in dg.object_instances:
+        if inst.is_instance and inst.parent and inst.parent.original.modifiers.get('grass'):   # (a Geometry Nodes instance names its owner)
+            mw = inst.matrix_world.copy()
+            pts.append((mw, inst.parent.original))
+    if not pts:
+        return []
+    d = np.array([(mw.translation - eye).length for mw, _ in pts])
+    w = 1.0 / np.maximum(d, 10.0) ** 2
+    keep_p = np.minimum(1.0, w * GRASS_CARDS / w.sum())
+    rnd = np.random.default_rng(7).random(len(pts))
+    mat = None
+    by_parent = {}
+    for (mw, parent), k_, r_ in zip(pts, keep_p, rnd):
+        if r_ < k_:
+            by_parent.setdefault(parent.name, []).append(mw)
+    obs = []
+    for pname, mws in by_parent.items():
+        parent = bpy.data.objects[pname]
+        vs, fs, uvs = [], [], []
+        for mw in mws:
+            loc, rot, scl = mw.decompose()
+            h = 0.36 * scl.z
+            hw = 0.17 * max(scl.x, 0.3)
+            ang = rot.to_euler().z
+            for a in (ang, ang + math.pi / 2):
+                ex = Vector((math.cos(a), math.sin(a), 0)) * hw
+                k = len(vs)
+                vs += [loc - ex, loc + ex, loc + ex + Vector((0, 0, h)), loc - ex + Vector((0, 0, h))]
+                fs.append((k, k + 1, k + 2, k + 3))
+                uvs += [(0, 0), (1, 0), (1, 1), (0, 1)]
+        me = bpy.data.meshes.new('of_grasscards_' + pname)
+        me.from_pydata([tuple(v) for v in vs], [], fs)
+        ul = me.uv_layers.new(name='UVMap')
+        for li, l in enumerate(me.loops):
+            ul.data[li].uv = uvs[l.vertex_index]
+        if mat is None:
+            mat = bpy.data.materials.new('of_grass_cards')
+            mat.use_nodes = True
+            bb = mat.node_tree.nodes['Principled BSDF']
+            t = mat.node_tree.nodes.new('ShaderNodeTexImage')
+            t.image = grass_card_image()
+            mat.node_tree.links.new(t.outputs['Color'], bb.inputs['Base Color'])
+            mat.node_tree.links.new(t.outputs['Alpha'], bb.inputs['Alpha'])
+            bb.inputs['Roughness'].default_value = 0.55
+        me.materials.append(mat)
+        ob = bpy.data.objects.new(me.name, me)
+        for k in ('n64_tex', 'n64_piece', 'n64_seg', 'replaces'):
+            if k in parent:
+                ob[k] = parent[k]
+        col.objects.link(ob)
+        obs.append(ob)
+    print('GRASS cards', sum(len(m) for m in by_parent.values()) * 2, 'of', len(pts), 'tufts')
+    return obs
+
+
+def cut_by_segment(ob, segs, col):
+    """a grown mesh across segments cut: each face to the segment nearest its centroid (game x, z); one object per segment"""
+    S = C.Space(C.load_layout())
+    me = ob.data
+    seg_of = []
+    for p in me.polygons:
+        g = S.game(tuple(ob.matrix_world @ p.center))
+        seg_of.append(int(np.argmin(np.hypot(segs[:, 0] - g[0], segs[:, 2] - g[2]))))
+    ids = sorted(set(seg_of))
+    if len(ids) < 2:
+        if ids:
+            ob['n64_seg'] = ids[0]
+        return [ob]
+    out = []
+    for sid in ids:
+        m2 = me.copy()
+        bm = bmesh.new()
+        bm.from_mesh(m2)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if seg_of[f.index] != sid], context='FACES')
+        bm.to_mesh(m2)
+        bm.free()
+        o2 = bpy.data.objects.new(f'{ob.name}_s{sid}', m2)
+        o2.matrix_world = ob.matrix_world
+        for k in ob.keys():
+            o2[k] = ob[k]
+        o2['n64_seg'] = sid
+        for mod in ob.modifiers:
+            if mod.type == 'BEVEL':
+                nm = o2.modifiers.new(mod.name, 'BEVEL')
+                nm.width, nm.segments = mod.width, mod.segments
+        col.objects.link(o2)
+        out.append(o2)
+    bpy.data.objects.remove(ob, do_unlink=True)
+    return out
+
+
+def road_decals(ob, paint_mat, col):
+    """the road's paint as a decal: the road's own triangles 3 mm up its normals, the paint on the original's uv, cut out"""
+    me = ob.data.copy()
+    me.name = 'of_paint_' + ob.name[3:]
+    for v in me.vertices:
+        v.co += v.normal * 0.003
+    me.materials.clear()
+    me.materials.append(paint_mat)
+    o2 = bpy.data.objects.new(me.name, me)
+    o2.matrix_world = ob.matrix_world
+    for k in ob.keys():
+        o2[k] = ob[k]
+    col.objects.link(o2)
+    return o2
+
+
+def area_to_spot(o):
+    """an area light as a spot of the same power and aim (export_v2.py)"""
+    sp = bpy.data.lights.new(o.name + '_spot', 'SPOT')
+    sp.energy, sp.color = o.data.energy, o.data.color
+    sp.spot_size = math.radians(150)
+    sp.spot_blend = 0.8
+    o.data = sp
+
+
+def main():
+    bpy.ops.wm.open_mainfile(filepath=BLEND, load_ui=False)
+    sc = bpy.context.scene
+    col = bpy.data.collections['remaster']
+    eye = sc.camera.matrix_world.translation.copy()
+    segs = segments()
+    # the grass blades -> cards; their Geometry Nodes off
+    cards = grass_cards(col, eye)
+    for o in list(col.objects):
+        for mod in list(o.modifiers):
+            if mod.type == 'NODES':
+                o.modifiers.remove(mod)
+    # the road's paint layer, before the road's material becomes asphalt only
+    paint_mats = {}
+    for o in list(col.objects):
+        if o.type != 'MESH' or not o.data.materials or not o.data.materials[0] or not o.data.materials[0].name.startswith('of_road_'):
+            continue
+        rm = o.data.materials[0]
+        t = next((n for n in rm.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image and n.image.name.startswith('of_road_paint')), None)
+        if t is None:
+            continue
+        if rm.name not in paint_mats:
+            pm = bpy.data.materials.new('of_paint_' + rm.name[8:])
+            pm.use_nodes = True
+            bb = pm.node_tree.nodes['Principled BSDF']
+            tt = pm.node_tree.nodes.new('ShaderNodeTexImage')
+            tt.image = t.image
+            pm.node_tree.links.new(tt.outputs['Color'], bb.inputs['Base Color'])
+            pm.node_tree.links.new(tt.outputs['Alpha'], bb.inputs['Alpha'])
+            bb.inputs['Roughness'].default_value = 0.45
+            paint_mats[rm.name] = pm
+        road_decals(o, paint_mats[rm.name], col)
+    # the grown meshes across segments, cut
+    for o in list(col.objects):
+        if o.type == 'MESH' and o.name.startswith(('of_tracks_', 'of_kerb_', 'of_fenceposts_', 'of_grasscards_')):
+            cut_by_segment(o, segs, col)
+    # lights: the facades' wash out (light-linked in Cycles: glTF cannot), areas to spots
+    for o in list(col.objects):
+        if o.type == 'LIGHT':
+            if o.name.startswith('of_facade_wash'):
+                bpy.data.objects.remove(o, do_unlink=True)
+            elif o.data.type == 'AREA':
+                area_to_spot(o)
+    # materials -> the exporter's, uvs -> UVX
+    obs = [o for o in col.objects if o.type == 'MESH' and not o.hide_render]
+    specs = {}
+    for o in obs:
+        for s in o.material_slots:
+            if s.material and s.material.name not in specs:
+                specs[s.material.name] = read_material(s.material)
+    xmats = {n: export_material(sp) for n, sp in specs.items()}
+    done = set()
+    for o in obs:
+        if o.data.name in done:
+            continue
+        done.add(o.data.name)
+        make_uvx(o, specs)
+        for i, s in enumerate(o.data.materials):
+            if s and s.name in xmats:
+                o.data.materials[i] = xmats[s.name]
+    # export: the remaster's meshes and lights (not the hidden original pieces, not the moon: render2.json has it)
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in col.objects:
+        if (o.type == 'MESH' and not o.hide_render) or (o.type == 'LIGHT' and not o.name.startswith('of_moon')):
+            o.select_set(True)
+    path = os.path.join(OUT, 'track4_stretch.gltf')
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLTF_SEPARATE', export_texture_dir='textures', use_selection=True,
+                              export_apply=True, export_yup=True, export_texcoords=True, export_normals=True, export_tangents=False,
+                              export_materials='EXPORT', export_image_format='AUTO', export_cameras=False, export_extras=True,
+                              export_lights=True, export_import_convert_lighting_mode='SPEC', export_vertex_color='NONE')
+    postprocess(path, segs)
+    manifest(sc)
+
+
+def postprocess(path, segs):
+    """factors the exporter cannot read off the node trees (tints, roughness scales, constants, cut-outs), and the segments"""
+    j = json.load(open(path))
+    xs = {m.name: json.loads(m['x_spec']) for m in bpy.data.materials if 'x_spec' in m}
+    for m in j.get('materials', []):
+        x = xs.get(m.get('name'))
+        if not x:
+            continue
+        pbr = m.setdefault('pbrMetallicRoughness', {})
+        if x['tint'] is not None:
+            pbr['baseColorFactor'] = [float(c) for c in x['tint']] + [1.0]
+        pbr['roughnessFactor'] = float(x['rough'] if x['rough'] is not None else x['rough_const'])
+        if x['rough'] is not None and 'metallicRoughnessTexture' not in pbr:
+            pbr['roughnessFactor'] = float(x['rough_const'])
+        pbr['metallicFactor'] = float(x['metal'])
+        if x['mask']:
+            m['alphaMode'] = 'MASK'
+            m['alphaCutoff'] = 0.5
+            m['doubleSided'] = True
+        elif m.get('alphaMode') == 'BLEND':
+            m.pop('alphaMode')
+    # the segments: the scene's root nodes regrouped under seg_<n> by their n64_seg
+    nodes = j['nodes']
+    scene = j['scenes'][j.get('scene', 0)]
+    groups = {}
+    for ni in scene['nodes']:
+        seg = nodes[ni].get('extras', {}).get('n64_seg', -1)
+        groups.setdefault(int(seg), []).append(ni)
+    roots = []
+    for seg, kids in sorted(groups.items()):
+        lights = [nodes[k]['name'] for k in kids if 'KHR_lights_punctual' in nodes[k].get('extensions', {})]
+        nodes.append({'name': f'seg_{seg}', 'children': kids, 'extras': {'n64_seg': seg, 'lights': lights,
+                      'replaces': sorted({nodes[k].get('extras', {}).get('replaces', '') for k in kids} - {''})}})
+        roots.append(len(nodes) - 1)
+    scene['nodes'] = roots
+    j.setdefault('asset', {})['extras'] = {'source': 'tools/rebuild/oneframe_export.py', 'reslice': 'tools/rebuild/oneframe_reslice.md',
+                                           'origin_game_feet': C.load_layout()['origin']}
+    json.dump(j, open(path, 'w'), indent=1)
+    nl = len(j.get('extensions', {}).get('KHR_lights_punctual', {}).get('lights', []))
+    print('GLTF', path, 'nodes', len(nodes), 'segments', len(roots), 'meshes', len(j.get('meshes', [])), 'materials',
+          len(j.get('materials', [])), 'images', len(j.get('images', [])), 'lights', nl)
+
+
+def manifest(sc):
+    """render2.json and the sky: the scene's own night (oneframe.py lighting(): a gradient on the view direction's height) and
+    moon (its sun: direction towards it in glTF space, irradiance its strength times its colour)"""
+    w = sc.world
+    ramp = next(n for n in w.node_tree.nodes if n.type == 'VALTORGB')
+    els = sorted(((e.position, tuple(e.color[:3])) for e in ramp.color_ramp.elements))
+    W, H = 1024, 512
+    y = np.cos((np.arange(H) + 0.5) / H * math.pi)      # row 0 the top: y = 1
+    def at(f):
+        if f <= els[0][0]:
+            return np.array(els[0][1])
+        for (p0, c0), (p1, c1) in zip(els, els[1:]):
+            if f <= p1:
+                t = (f - p0) / max(p1 - p0, 1e-6)
+                return np.array(c0) * (1 - t) + np.array(c1) * t
+        return np.array(els[-1][1])
+    rows = np.array([at(f) for f in y])
+    px = np.ones((H, W, 4), np.float32)
+    px[..., :3] = rows[:, None, :]
+    with open(os.path.join(OUT, 'sky.r2hdr'), 'wb') as f:
+        f.write(b'R2HF' + struct.pack('<III', W, H, 0))
+        f.write(px.astype(np.float16).tobytes())
+    moon = bpy.data.objects.get('of_moon')
+    d = moon.matrix_world.to_3x3() @ Vector((0, 0, 1))
+    man = {
+        'note': 'tools/rebuild/oneframe_export.py: the one-frame scene v2b (field 1429) cut back into the game\'s segments',
+        'model': 'track4_stretch.gltf',
+        'sky': 'sky.r2hdr', 'sky_intensity': 1.0,
+        'lut': 'agx_punchy.r2lut',
+        'exposure_ev': float(opt('--exposure-ev', '0.3')),
+        'light_radius': 0.25,
+        'moon': {'direction': [round(d.x, 4), round(d.z, 4), round(-d.y, 4)],
+                 'irradiance': [round(moon.data.energy * c, 4) for c in moon.data.color]},
+    }
+    if os.path.exists(os.path.join(OUT, 'fog.json')):
+        man['fog'] = 'fog.json'
+    json.dump(man, open(os.path.join(OUT, 'render2.json'), 'w'), indent=1)
+    print('MANIFEST', man)
+
+
+main()
