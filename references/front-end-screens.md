@@ -417,7 +417,7 @@ a function of |x| (the left half, mirrored), stretched in the middle of the wide
 shows the texture's rows bottom up (A1 and B1 are stored upside down for that); a selected pill after its half turn shows its
 back, rows top down. The title pill's stud at each end is in the pack's 2x BUTTON_TITLE art, not in the N64 texture.
 
-`tools/remaster/ui_blender/build.sh` remakes them for the pack (view only, in the pack's `local/` folder, not committed):
+`tools/remaster/ui_blender/build.sh` remakes them for the pack (view only, in the pack's `local/` folder, committed):
 `ui_meshes.py` writes smooth models of the same size, pivot and texture map (the ball and coin with 128 sides, pill ends as
 semicircles of 64) as `<pack>/local/models/<NAME>.glb`, game-textured (`extras.rhle_n64_tile` 0), so the screen's texture and
 the pills' BUTTON / BUTTON_SELECT switch work as before, and both renderers draw them in place of the game's triangles

@@ -27,7 +27,7 @@ places them), so the size, pivot and orientation are the N64's and the cursor's 
 The pills' walls (the band between their two rims) take one dark texel of the rows above the pill instead (WALL_ST).
 
 --json DIR also writes DIR/<NAME>.json ({"name", "parts": [{"part", "positions", "st", "normals", "indices"}]}) for the Blender
-scripts. The models are made from measurements of the game's; they go to the pack's local/ folder (not committed).
+scripts. The models are made from measurements of the game's; they go to the pack's local/ folder (committed).
 """
 import argparse
 import json

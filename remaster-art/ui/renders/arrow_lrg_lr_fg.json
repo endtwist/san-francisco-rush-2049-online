@@ -1,0 +1,19 @@
+{
+ "record": "ARROW_LRG_LR_FG",
+ "texture_size": [
+  16,
+  16
+ ],
+ "render_rect": [
+  -73.12500000000024,
+  82.87500000000031,
+  -73.12500000000026,
+  82.8750000000003
+ ],
+ "render_size": [
+  256,
+  256
+ ],
+ "flip_rows": true,
+ "alpha": true
+}

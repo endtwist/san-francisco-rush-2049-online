@@ -110,9 +110,9 @@ RUSH_PACK="$HOME/Library/Application Support/Rush2049/Pack" Rush2049-Mac/.build/
   `--out`. It is a folder of `textures/<KEY>.png` and `textures/aliases.json`, the same layout as
   `Rush2049-Mac/Resources/textures`; a key in the pack is drawn from the pack instead.
 - A high-resolution copy of the title screen's picture (the whole 320 x 220 picture without PRESS START and the copyright
-  line, at any multiple; your own copy, kept out of git in `remaster-art/title.jpg` or given with `--title FILE`) adds the
+  line, at any multiple; the owner's copy, committed in `remaster-art/title.jpg` or given with `--title FILE`) adds the
   title screen at 8x: `tools/remaster/title_hd.py` fits its framing to the N64 picture and cuts the title's strips from it
-  into the pack's `local/textures/`, which the renderers search before the pack's own textures and which is not committed.
+  into the pack's `local/textures/`, which the renderers search before the pack's own textures and which is committed.
   `tools/remaster/menu_hd.py` does the same for the menus' art (`remaster-art/menu/`: the two backgrounds' strips and the menu
   pieces, each cut into the textures of its record at 8x).
   `tools/remaster/title_wide.py` then writes the title picture for wide windows (`local/wide/`): with the remaster look the
@@ -124,7 +124,7 @@ RUSH_PACK="$HOME/Library/Application Support/Rush2049/Pack" Rush2049-Mac/.build/
   diagonals, fitted to the fonts' own glyphs and the game's metrics) into the pack's
   `local/fonts/<FONT>.otf`, and drawn again as multi-channel signed distance fields into `local/textures/`: the renderers
   then draw text sharp at any resolution, in the game's layout. Run it alone for the repository's pack:
-  `tools/remaster/font_vectors.py` (writes `Rush2049-Mac/Resources/pack/local/`, not committed).
+  `tools/remaster/font_vectors.py` (writes `Rush2049-Mac/Resources/pack/local/`, committed).
 - It is off by default. Turn it on with `RUSH_PACK=<folder>` (Mac and Windows apps) or
   `defaults write Rush2049 Pack <folder>` (Mac). On the web page, **Choose folder…** under the game stores the pack in the
   browser (IndexedDB) and **Remove** takes it out. It only changes the drawing; the game runs the same with or without it.
