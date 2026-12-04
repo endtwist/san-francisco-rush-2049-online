@@ -24,6 +24,7 @@
  *                  same key whose centroid is within 0.25 ft of one of them; a tree draw with any of them as a whole) instead of
  *                  everything in the corridor, and the stretch is active without its GL meshes (render2 draws the rebuilt world; the
  *                  corridor still says where the camera is inside it)
+ *                  "replaced_any_key": keys whose replaced faces go whatever texture draws them (an animated piece: the chevron board)
  * RUSH_REBUILD=0 turns it off; RUSH_REBUILD_EXPOSURE scales its light (default 1). High quality only; Original is untouched. */
 #include "hle_internal.h"
 #include "hle_glb.h"
@@ -94,6 +95,7 @@ struct HleRebuild {
     uint8_t *verts; size_t vertsCap;    /* the frame's vertices with the stretch's triangles collapsed */
     struct { uint64_t key; float c[3]; } *rep; int nrep;   /* the replaced triangles (optional) */
     int *repHead, *repNext; int repBuckets;                 /* their hash on (key, 1 ft cell) */
+    uint64_t anyKey[MAX_KEYS]; int nanyKey;                 /* replaced keys whose faces go whatever texture draws them (animated) */
     float exposure;
 };
 
@@ -448,18 +450,22 @@ static void load_replaced(HleRebuild *b, const char *path)
 
 static int replaced(const HleRebuild *b, uint64_t key, float x, float y, float z)
 {
-    for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
-        unsigned h = rep_hash(key, REP_CELL(x) + dx, REP_CELL(y) + dy, REP_CELL(z) + dz) & (unsigned)(b->repBuckets - 1);
-        for (int i = b->repHead[h]; i >= 0; i = b->repNext[i])
-            if (b->rep[i].key == key && fabsf(b->rep[i].c[0] - x) < 0.25f && fabsf(b->rep[i].c[1] - y) < 0.25f && fabsf(b->rep[i].c[2] - z) < 0.25f)
-                return 1;
+    /* the same key; or, for an animated piece (its faces drawn with each frame's texture in turn: the chevron board), any key */
+    for (int a = -1; a < b->nanyKey; a++) {
+        uint64_t k = a < 0 ? key : b->anyKey[a];
+        for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
+            unsigned h = rep_hash(k, REP_CELL(x) + dx, REP_CELL(y) + dy, REP_CELL(z) + dz) & (unsigned)(b->repBuckets - 1);
+            for (int i = b->repHead[h]; i >= 0; i = b->repNext[i])
+                if (b->rep[i].key == k && fabsf(b->rep[i].c[0] - x) < 0.25f && fabsf(b->rep[i].c[1] - y) < 0.25f && fabsf(b->rep[i].c[2] - z) < 0.25f)
+                    return 1;
+        }
     }
     return 0;
 }
 
 static void unload(HleRebuild *b)
 {
-    free(b->rep); b->rep = NULL; free(b->repHead); b->repHead = NULL; free(b->repNext); b->repNext = NULL; b->nrep = b->repBuckets = 0;
+    free(b->rep); b->rep = NULL; free(b->repHead); b->repHead = NULL; free(b->repNext); b->repNext = NULL; b->nrep = b->repBuckets = b->nanyKey = 0;
     for (int i = 0; i < b->nprims; i++) {
         glDeleteVertexArrays(1, &b->prims[i].vao);
         glDeleteBuffers(1, &b->prims[i].vbo); glDeleteBuffers(1, &b->prims[i].ibo);
@@ -487,7 +493,9 @@ static void load(HleRebuild *b, int venue, float aniso)
     free(text);
     if (!j) { fprintf(stderr, "[rebuild] %s: not JSON\n", path); return; }
     const Js *o = json_get(j, "origin"), *c = json_get(j, "centre"), *g = json_get(j, "rebuilt_ground_keys"), *k = json_get(j, "keep_keys");
-    const Js *rp = json_get(j, "replaced");
+    const Js *rp = json_get(j, "replaced"), *ak = json_get(j, "replaced_any_key");
+    for (int i = 0; ak && ak->type == JS_ARR && i < ak->n && b->nanyKey < MAX_KEYS; i++)
+        if (ak->kids[i].type == JS_STR) b->anyKey[b->nanyKey++] = parse_key(ak->kids[i].str);
     if (rp && rp->type == JS_STR) {
         char rpath[1200];
         snprintf(rpath, sizeof rpath, "%s/rebuild/%s", b->resources, rp->str);

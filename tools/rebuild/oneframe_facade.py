@@ -18,6 +18,8 @@ import numpy as np
 from mathutils import Vector
 
 DEPTH = 0.22      # window recess, m
+PROJ = 0.28       # the most anything stands out of the wall (bays, cornices, ledges); each face is set back by it, so that nothing
+                  # stands in front of the original's wall plane (where the game's own wall is: tools/parity's keep-out and edges)
 FRAME = 0.06      # frame width, m
 LEDGE_OUT = 0.12  # ledges stand out of the wall, m
 
@@ -183,6 +185,14 @@ class Mesh:
             self.poly([p(*t) for t in q], mi)
 
 
+def set_back(M, spans):
+    """each face's new geometry moved PROJ back along its outward normal: its bays' fronts and cornices end at the original's plane"""
+    for k, (v0, n) in enumerate(spans):
+        v1 = spans[k + 1][0] if k + 1 < len(spans) else len(M.v)
+        for i in range(v0, v1):
+            M.v[i] = tuple(Vector(M.v[i]) - n * PROJ)
+
+
 def build(name, ob, sp, eye, mats, seed=0, mirror=True):
     """the new face(s) for the piece ob from its facade spec sp: one mesh, material slots per mats (wall, glass, lit_a, lit_b,
     lit_c, frame, ledge)"""
@@ -190,7 +200,9 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True):
     rnd = random.Random(seed)
     M = Mesh()
     WALL, GLASS, LIT0, FRAMEM, LEDGE = 0, 1, 2, 5, 6
+    spans = []   # (first vertex, outward normal) per face: each face set back after (set_back)
     for g in face_groups(ob):
+        v_start = len(M.v)
         O, T, B, n = g['O'], g['T'], g['B'], g['n']
         hull = convex_hull(g['uv'])
         if len(hull) < 3:
@@ -200,6 +212,7 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True):
         cw = world(*c_uv)
         if n.dot(eye - cw) < 0:
             n = -n                                   # out: toward the street (the camera's side)
+        spans.append((v_start, n.copy()))
         umin, umax = min(p[0] for p in hull), max(p[0] for p in hull)
         vmin, vmax = min(p[1] for p in hull), max(p[1] for p in hull)
         # the windows in this face's uv: the texture's rectangles in every tile (mirrored every other tile across), joined
@@ -323,6 +336,7 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True):
                 if up.z < 0:
                     up = -up
                 M.box((pa + pb) / 2 + n * 0.14 - up * 0.2, ex, up, n, (pb - pa).length + 0.3, 0.4, 0.28, LEDGE)
+    set_back(M, spans)
     me = bpy.data.meshes.new(name)
     me.from_pydata(M.v, [], M.f)
     for m in mats:
@@ -646,7 +660,9 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0):
 
     M = Mesh()
     nwin = 0
+    spans = []   # (first vertex, outward normal) per face: each face set back after (set_back)
     for g in face_groups(ob):
+        v_start = len(M.v)
         O, T, B, n = g['O'], g['T'], g['B'], g['n']
         hull = convex_hull(g['uv'])
         if len(hull) < 3:
@@ -655,6 +671,7 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0):
         cw = world(sum(p[0] for p in hull) / len(hull), sum(p[1] for p in hull) / len(hull))
         if n.dot(eye - cw) < 0:
             n = -n
+        spans.append((v_start, n.copy()))
         umin, umax = min(p[0] for p in hull), max(p[0] for p in hull)
         vmin, vmax = min(p[1] for p in hull), max(p[1] for p in hull)
         up = Vector((0, 0, 1))
@@ -665,7 +682,7 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0):
             vr = lambda r, j=j: j + 1 - r / H
             for el in els:
                 if el[0] in ('cornice', 'band'):
-                    strips.append((el[0], vr(el[2]), vr(el[1]), el[3]))
+                    strips.append((el[0], vr(el[2]), vr(el[1]), min(el[3], PROJ)))
                     continue
             for i in range(math.floor(umin / 2) - 1, math.ceil(umax / 2) + 1):
                 ux = lambda x, i=i: 2 * i + x / W
@@ -678,6 +695,7 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0):
                     for a0, a1, mir in copies:
                         if kind == 'bay':
                             _, bx0, bf0, bf1, bx1, r0, r1, depth, storeys, bbands = el
+                            depth = min(depth, PROJ)
                             rect = (ux(bx0), vr(r1), ux(bx1), vr(r0))
                             item = ('bay', rect, (ux(bf0), ux(bf1)), depth, storeys, bbands, (bx0, bf0, bf1, bx1), vr)
                         elif kind == 'ribbon':
@@ -738,7 +756,7 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0):
             nwin += _unit(M, world(u0, lo_v), world(u1, lo_v), world(u1, hi_v), world(u0, hi_v), n, kind, lm, rnd)
         for kind, rect, el in boxes:
             u0, v0, u1, v1 = rect
-            depth = el[5]
+            depth = min(el[5], PROJ)
             pa, pb = world(u0, v0), world(u1, v0)
             hgt = (world(u0, v1) - pa).length
             ex = (pb - pa).normalized()
@@ -816,6 +834,7 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0):
                     M.box(q + n * depth * 0.4, ex, up, n, 0.12, hgt * 0.4, depth * 0.8, TRIM)
     if not M.f:
         return None
+    set_back(M, spans)
     me = bpy.data.meshes.new(name)
     me.from_pydata(M.v, [], M.f)
     for m in mats:

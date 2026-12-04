@@ -203,6 +203,9 @@ def make_uvx(ob, specs):
             else:
                 ux.data[li].uv = (0, 0)
     me.uv_layers.active = ux
+    # UVX the only set: render2 samples every texture on TEXCOORD_0 (TEXCOORD_1 is its lightmap's), whatever texCoord says
+    for l in [l for l in me.uv_layers if l.name != 'UVX']:
+        me.uv_layers.remove(l)
 
 
 # ---------------------------------------------------------------- the exporter's materials
@@ -321,6 +324,27 @@ def export_material(sp):
     return m
 
 
+# ---------------------------------------------------------------- the game's keep-out (tools/parity/keepout.py, through a Python with
+# numpy and scipy: Blender's has no scipy)
+PY = os.environ.get('REBUILD_PYTHON', 'python3')
+S_ = C.Space(C.load_layout())
+
+
+def keepout(points_blender):
+    """(car, eye) flags for Blender points: the game's cars' volume, its chase camera's eye (tools/rebuild/keepout_flags.py)"""
+    import subprocess
+    pts = np.array([S_.game(tuple(p)) for p in points_blender], np.float64).reshape(-1, 3)
+    if not len(pts):
+        return np.zeros((0, 2), bool)
+    src, dst = os.path.join(GEN, '_ko_in.npy'), os.path.join(GEN, '_ko_out.npy')
+    np.save(src, pts)
+    r = subprocess.run([PY, '-I', os.path.join(HERE, 'keepout_flags.py'), src, dst], capture_output=True, text=True)
+    print(r.stdout.strip() or r.stderr[-500:])
+    out = np.load(dst)
+    os.remove(src); os.remove(dst)
+    return out
+
+
 # ---------------------------------------------------------------- the scene, made exportable
 def segments():
     sys.path.insert(0, os.path.join(C.ROOT, 'tools', 'xtrack'))
@@ -349,13 +373,18 @@ def grass_cards(col, eye):
     for (mw, parent), k_, r_ in zip(pts, keep_p, rnd):
         if r_ < k_:
             by_parent.setdefault(parent.name, []).append(mw)
+    # where a card stands on the course (the game's cars' volume begins 0.15 m over its ground), it is cut to lawn height: nothing of
+    # it in a car's way
+    allm = [mw for mws in by_parent.values() for mw in mws]
+    flags = keepout([mw.translation + Vector((0, 0, 0.2)) for mw in allm])
+    on_course = {id(mw): bool(f[0]) for mw, f in zip(allm, flags)}
     obs = []
     for pname, mws in by_parent.items():
         parent = bpy.data.objects[pname]
         vs, fs, uvs = [], [], []
         for mw in mws:
             loc, rot, scl = mw.decompose()
-            h = 0.36 * scl.z
+            h = 0.36 * scl.z if not on_course[id(mw)] else min(0.13, 0.36 * scl.z)
             hw = 0.17 * max(scl.x, 0.3)
             ang = rot.to_euler().z
             for a in (ang, ang + math.pi / 2):
@@ -385,7 +414,7 @@ def grass_cards(col, eye):
                 ob[k] = parent[k]
         col.objects.link(ob)
         obs.append(ob)
-    print('GRASS cards', sum(len(m) for m in by_parent.values()) * 2, 'of', len(pts), 'tufts')
+    print('GRASS cards', sum(len(m) for m in by_parent.values()) * 2, 'of', len(pts), 'tufts;', sum(on_course.values()), 'on the course cut to 0.13 m')
     return obs
 
 
@@ -487,6 +516,21 @@ def main():
     for o in list(col.objects):
         if o.type == 'MESH' and o.name.startswith(('of_tracks_', 'of_kerb_', 'of_fenceposts_', 'of_grasscards_')):
             cut_by_segment(o, segs, col)
+    # the grown trees off the N64's tree places (the forest walls' rows) that would stand in a car's or the chase camera's way: out
+    trees = [o for o in col.objects if o.name.startswith('of_tree_') and not o.get('model', '').startswith('broad_')]
+    samples, owner = [], []
+    for o in trees:
+        vs = o.data.vertices
+        step = max(1, len(vs) // 80)
+        for v in list(vs)[::step]:
+            samples.append(o.matrix_world @ v.co)
+            owner.append(o.name)
+    flags = keepout(samples)
+    bad = {n for n, f in zip(owner, flags) if f[0] or f[1]}
+    for n in bad:
+        bpy.data.objects.remove(bpy.data.objects[n], do_unlink=True)
+    print('TREES', len(trees) - len(bad), 'kept,', len(bad), 'left out (in the game\'s open space)')
+    label(col)
     # lights: the facades' wash out (light-linked in Cycles: glTF cannot), areas to spots
     for o in list(col.objects):
         if o.type == 'LIGHT':
@@ -525,12 +569,60 @@ def main():
     manifest(sc)
 
 
+# the parity judge's classes (tools/parity/geom.py GROUND_MATS: the street's ground; 'bark': trees; nodes lamp_*: lamps) and render2's
+# (road_*: the wet road; cut_* with MASK: a decal)
+CLASS = [('x_of_road_', 'road_asphalt'), ('x_of_paint_', 'cut_paint_yellow'), ('x_of_pavement', 'pavement'), ('x_of_sidewalk', 'pavement_b'),
+         ('x_of_plaza', 'plaza'), ('x_of_grass_cards', None), ('x_of_grass', 'grass'), ('x_of_far', 'pavement_c'), ('x_of_kerb', 'kerb_stone'),
+         ('x_of_rail_steel', 'rail_steel'), ('x_of_rail_groove', 'slot_dark')]
+SAME_FACE = ('of_wall', 'of_chevron', 'of_sign', 'of_hazard_band', 'of_chainlink', 'of_steel')
+
+
+def label(col):
+    """node extras n64_match (tools/parity: an object standing where the N64 has the same object): the lamps and street trees at
+    the original's lamp and tree places (track4_layout.json lamps[k], trees[k]); the original's own faces that are not ground (its
+    walls, the board, the sign and its band, the fence); and the lamps' nodes named lamp_NN (their glowing parts lamp_NN_glow)"""
+    L = C.load_layout()
+    lamps = np.array([[l['head'][0], l['head'][2]] for l in L['lamps']])
+    trees = np.array([[t['base'][0], t['base'][2]] for t in L['trees']])
+    near = lambda arr, p, lim: (int(np.argmin(np.hypot(arr[:, 0] - p[0], arr[:, 1] - p[2]))) if np.hypot(arr[:, 0] - p[0], arr[:, 1] - p[2]).min() < lim else None)
+    nm = {'lamps': 0, 'trees': 0, 'faces': 0}
+    for o in list(col.objects):
+        g = S_.game(tuple(o.matrix_world.translation)) if o.type == 'LIGHT' or o.name.startswith('of_tree_') else None
+        if o.name.startswith(('of_lamp_', 'of_lamp_lens_', 'of_lamp_sleeve_')) and o.type == 'MESH':
+            vs = [o.matrix_world @ v.co for v in o.data.vertices]
+            lo = min(vs, key=lambda v: v.z)
+            k = near(lamps, S_.game(tuple(lo)), 2.0 / C.FT)
+            num = o.name.split('_')[-1]
+            o.name = f'lamp_{num}' if not ('lens' in o.name or 'sleeve' in o.name) else f'lamp_{num}_{"lens" if "lens" in o.name else "sleeve"}_glow'
+            if k is not None:
+                o['n64_match'] = f'lamps[{k}]'
+                nm['lamps'] += 1
+        elif o.name.startswith('of_tree_') and o.get('model', '').startswith('broad_'):
+            k = near(trees, g, 2.0 / C.FT)
+            if k is not None:
+                o['n64_match'] = f'trees[{k}]'
+                nm['trees'] += 1
+        elif o.type == 'MESH' and o.material_slots and all(s.material and s.material.name in SAME_FACE for s in o.material_slots):
+            o['n64_match'] = 'faces of ' + str(o.get('replaces', o.name))
+            nm['faces'] += 1
+    print('LABELS n64_match', nm)
+
+
 def postprocess(path, segs):
     """factors the exporter cannot read off the node trees (tints, roughness scales, constants, cut-outs), and the segments"""
     j = json.load(open(path))
     xs = {m.name: json.loads(m['x_spec']) for m in bpy.data.materials if 'x_spec' in m}
     for m in j.get('materials', []):
         x = xs.get(m.get('name'))
+        nm_ = m.get('name', '')
+        for pre, cls in CLASS:
+            if nm_.startswith(pre):
+                if cls:
+                    m['name'] = cls
+                break
+        else:
+            if any(t in nm_ for t in ('Trunk', 'bark', 'tree-wood', 'tree-04')):
+                m['name'] = 'bark'
         if not x:
             continue
         pbr = m.setdefault('pbrMetallicRoughness', {})
