@@ -17,6 +17,7 @@ n64_seg). See oneframe_reslice.md.
 """
 import json
 import math
+import zlib
 import os
 import sys
 
@@ -568,12 +569,22 @@ def remaster():
         elif role in ('sign', 'hazard_band'):
             sign_board(src, role, col)
         else:
-            # a building face: the original's facade at this spot, remastered (oneframe_facade.py)
+            # a building face: the original's facade at this spot, remastered (oneframe_facade.py): from its structural spec
+            # where it has one (storeys, bays, openings, cornices read off the original), else from its windows found in it
+            seed = zlib.crc32(src.name.encode()) & 0xffff
+            if key in F.STRUCT:
+                if ('sfac', key) not in M:
+                    M[('sfac', key)] = F.struct_materials('%016x' % key, tex_array(d, key), F.STRUCT[key], pbr, ART)[:2]
+                mats, kind = M[('sfac', key)]
+                res = F.build_struct('of_' + src.name, src, key, tex_array(d, key), camera()[0], mats, seed=seed)
+                if res:
+                    tagged(res[0].name, res[0], None, src, col, {'facade_kind': kind, 'windows': res[1]})
+                    continue
             if ('fac', key) not in M:
                 sp = F.spec(tex_array(d, key))
                 M[('fac', key)] = (sp,) + F.materials('%016x' % key, sp, pbr, ART)
             sp, mats, kind = M[('fac', key)]
-            me, nwin = F.build('of_' + src.name, src, sp, camera()[0], mats, seed=hash(src.name) & 0xffff)
+            me, nwin = F.build('of_' + src.name, src, sp, camera()[0], mats, seed=seed)
             ob = tagged(me.name, me, None, src, col, {'facade_kind': kind, 'windows': nwin})
     centre = lambda o: sum((o.matrix_world @ v.co for v in o.data.vertices), Vector()) / len(o.data.vertices)
     for ob in chevrons:   # the board's other animation frames: the same faces, replaced by the same board
@@ -1108,7 +1119,7 @@ def grass_blades(ob):
     dist = N.new('GeometryNodeDistributePointsOnFaces')
     dist.distribute_method = 'RANDOM'
     dist.inputs['Density'].default_value = float(opt('--grass-density', '160'))
-    dist.inputs['Seed'].default_value = hash(ob.name) & 0xffff
+    dist.inputs['Seed'].default_value = zlib.crc32(ob.name.encode()) & 0xffff
     L(gi.outputs[0], dist.inputs['Mesh'])
     pos = N.new('GeometryNodeInputPosition')
     vd = N.new('ShaderNodeVectorMath'); vd.operation = 'DISTANCE'
@@ -1191,7 +1202,7 @@ def sign_board(src, role, col):
                 "for x in range(16, W, 32):\n    dr.ellipse((x - 7, 57, x + 7, 71), fill=(255, 236, 170))\n"
                 "for x in range(0, W, 128):\n    dr.rectangle((x, 0, x + 3, H), fill=(12, 12, 14))\n"
                 "    for y in (14, 114):\n        dr.ellipse((x + 8, y - 4, x + 16, y + 4), fill=(90, 92, 96))\n"
-                f"im.save({path!r})\n")
+                f"im.transpose(Image.FLIP_TOP_BOTTOM).save({path!r})\n")   # (the original's uv run up its texel rows, which the dump stores bottom-up)
         b.inputs['Roughness'].default_value = 0.45
     else:
         path = os.path.join(TEX, 'of_sign.png')
@@ -1201,7 +1212,7 @@ def sign_board(src, role, col):
                 f"fnt = ImageFont.truetype({font!r}, 210)\n"
                 "dr.text((60, 120), 'GAS + GO', fill=(245, 196, 30), font=fnt)\n"
                 "dr.rectangle((40, H - 90, W - 40, H - 70), fill=(200, 30, 24))\n"
-                f"im.save({path!r})\n")
+                f"im.transpose(Image.FLIP_TOP_BOTTOM).save({path!r})\n")
     subprocess.run([PIL_PY, '-I', '-c', code], check=True)
     if role == 'sign':
         te = nt.nodes.new('ShaderNodeTexImage')
