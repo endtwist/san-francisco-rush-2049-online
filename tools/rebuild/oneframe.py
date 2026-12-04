@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import common as C  # noqa: E402
 import n64_remaster as NR  # noqa: E402
+import oneframe_facade as F  # noqa: E402
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 STAGE, OUT = argv[0], argv[1]
@@ -238,11 +239,12 @@ if STAGE == 'base':
 # what each of the original's textures in this view is (read off the base render: reference only)
 ROLE = {
     0xfcf42347fee8b9d9: 'road', 0x53ab51a762c94273: 'road', 0xad6e4008eb97e856: 'road',
-    0xd9cdd6c7882e5d82: 'pavement', 0x2602d4e774b9758d: 'pavement', 0xd94461d5d70a356f: 'pavement', 0xeee5f209c51829b8: 'plaza',
-    0x9d23a7c879f00371: 'grass', 0x3c5a401bc051ffc4: 'grass', 0x3ff9b9145841e9a5: 'far_ground',
+    0xd9cdd6c7882e5d82: 'pavement', 0x2602d4e774b9758d: 'road', 0x3c5a401bc051ffc4: 'road', 0xd94461d5d70a356f: 'pavement', 0xeee5f209c51829b8: 'plaza',
+    0x9d23a7c879f00371: 'grass', 0x3ff9b9145841e9a5: 'far_ground',
     0xe7f327177090157a: 'retaining_wall', 0x88860846c4b67f2d: 'fence',
     0x41711a7a961379d0: 'chevron', 0x49e34e91ae84d792: 'chevron_frame', 0x707571ccecbb7523: 'chevron_frame', 0xe5e55af3a9b651dd: 'chevron_frame',
     0x751e15adfd210ae3: 'tree', 0x18ba175ba2d14107: 'tree_wall', LAMP_SPRITE: 'lamp',
+    0x12496cbe854befb4: 'hazard_band', 0xce0daf2ec2ad2ba1: 'sign',
 }
 POLYHAVEN = os.path.join(ART)   # the CC0 sets prepared by gen_art.py (tools/rebuild/manifest.json: Poly Haven, CC0)
 
@@ -310,6 +312,9 @@ def sock(sockets, name, kind='RGBA'):
 
 RAILS = {0xfcf42347fee8b9d9, 0x53ab51a762c94273}   # the road textures the cable car rails run through (at the same u)
 GUTTER = {0xfcf42347fee8b9d9}
+KERB = {0x3c5a401bc051ffc4, 0x2602d4e774b9758d}   # (their light edges are kerbs: concrete, not paint)
+TRACKS = (104.0, 152.0)   # the cable car tracks' centre lines, in the road texture's mirrored texels (the original's rails at 97/111 and 145/159)
+GAUGE = 1.067             # 3 ft 6 in
 
 
 def road_paint(d, key):
@@ -325,10 +330,11 @@ def road_paint(d, key):
     rgb = t[..., :3]
     mx, mn = rgb.max(-1), rgb.min(-1)
     white = (mn > 0.62) & (mx - mn < 0.16)
-    if key in RAILS:
-        white[:, 95:114] = False   # (the rail heads' shine is not paint)
     yellow = (rgb[..., 0] > 0.45) & (rgb[..., 1] > 0.3) & (rgb[..., 2] < 0.3) & (rgb[..., 0] - rgb[..., 2] > 0.3)
     full = lambda m: np.concatenate([m, m[:, ::-1]], 1)   # mirrored: 2w across
+    if key in RAILS:   # (the rails' shine is not paint)
+        white[:, 88:120] = False
+        yellow[:, 88:120] = False
     white, yellow = full(white), full(yellow)
     S_ = 8
     def up(m):
@@ -347,11 +353,13 @@ def road_paint(d, key):
     if key in GUTTER:
         band(0, 9.5, (0.34, 0.34, 0.36)); band(2 * w - 9.5, 2 * w, (0.34, 0.34, 0.36))
     if key in RAILS:
-        for u0, u1, col in ((96.0, 98.0, (0.4, 0.4, 0.42)), (98.0, 99.9, (0.005, 0.005, 0.005)), (102.5, 103.7, (0.0, 0.0, 0.0)),
-                            (108.3, 110.4, (0.005, 0.005, 0.005)), (110.4, 112.0, (0.4, 0.4, 0.42)), (112.0, 113.0, (0.01, 0.01, 0.01))):
-            band(u0, u1, col)
-            band(2 * w - u1, 2 * w - u0, col)
-    for m, col in ((up(white), (0.86, 0.86, 0.84)), (up(yellow), (0.95, 0.66, 0.06))):
+        # the tracks' bed: a concrete strip either side of each track (the rails, the grooves and the slot are geometry: see
+        # cable_tracks), with a darker joint at its edges
+        for c in TRACKS:
+            band(c - 13, c + 13, (0.40, 0.39, 0.37))
+            band(c - 13.4, c - 13, (0.12, 0.12, 0.12)); band(c + 13, c + 13.4, (0.12, 0.12, 0.12))
+    wcol = (0.45, 0.45, 0.43) if key in KERB else (0.86, 0.86, 0.84)
+    for m, col in ((up(white), wcol), (up(yellow), (0.95, 0.66, 0.06))):
         a[..., :3] = a[..., :3] * (1 - m[..., None]) + np.array(col) * m[..., None]
         a[..., 3] = np.maximum(a[..., 3], m)
     rng = np.random.default_rng(key & 0xffff)
@@ -426,7 +434,8 @@ def road_material(paint, name='of_road'):
 
 
 def tagged(name, me, mat, src, col, extra=None):
-    me.materials.append(mat)
+    if mat is not None:
+        me.materials.append(mat)
     ob = bpy.data.objects.new(name, me)
     for k in ('n64_tex', 'n64_piece', 'n64_seg'):
         ob[k] = src[k]
@@ -492,8 +501,12 @@ def remaster():
                 M[key] = road_material(img_, 'of_road_%016x' % key)
             me = copy_mesh(src, 'of_' + src.name, (0.5, 1.0))
             tagged(me.name, me, M[key], src, col)
+            if key in RAILS:
+                cable_tracks(src, w, col)
         elif role in ('pavement', 'plaza', 'grass', 'far_ground', 'retaining_wall'):
-            tagged('of_' + src.name, copy_mesh(src, 'of_' + src.name), M[role], src, col)
+            ob = tagged('of_' + src.name, copy_mesh(src, 'of_' + src.name), M[role], src, col)
+            if role == 'grass':
+                grass_blades(ob)
         elif role == 'fence':
             me = copy_mesh(src, 'of_' + src.name)
             if 'of_fence' not in M:
@@ -545,10 +558,16 @@ def remaster():
             trees.append((src, role))
         elif role == 'lamp':
             lamps.append(src)
+        elif role in ('sign', 'hazard_band'):
+            sign_board(src, role, col)
         else:
-            inf = fam.get(key)
-            f_ = inf['family'] if inf else 'concrete'
-            tagged('of_' + src.name, copy_mesh(src, 'of_' + src.name), facade_material(f_, inf), src, col)
+            # a building face: the original's facade at this spot, remastered (oneframe_facade.py)
+            if ('fac', key) not in M:
+                sp = F.spec(tex_array(d, key))
+                M[('fac', key)] = (sp,) + F.materials('%016x' % key, sp, pbr, ART)
+            sp, mats, kind = M[('fac', key)]
+            me, nwin = F.build('of_' + src.name, src, sp, camera()[0], mats, seed=hash(src.name) & 0xffff)
+            ob = tagged(me.name, me, None, src, col, {'facade_kind': kind, 'windows': nwin})
     centre = lambda o: sum((o.matrix_world @ v.co for v in o.data.vertices), Vector()) / len(o.data.vertices)
     for ob in chevrons:   # the board's other animation frames: the same faces, replaced by the same board
         c = centre(bpy.data.objects[ob['replaces']])
@@ -681,63 +700,88 @@ def _build():
     return _B[0]
 
 
+FOREST = [('forest_tall', 3), ('forest_mid', 3), ('forest_small', 1)]   # the forest walls' front row: the pack's conifers
+FAR = [('forest_far_1', 1), ('forest_far_3', 1), ('forest_far_4', 1), ('forest_far_6', 1), ('forest_far_7', 1), ('forest_far_8', 1)]
+STREET = [('broad_green04', 2), ('broad_stylized01', 1)]            # the tree sprites: street broadleaves
+
+
 def build_trees(trees, col):
-    """our trees where the original's stand: a grown tree at each billboard's foot at its height; along each tree wall's foot a row
-    of them, close, its height"""
+    """our trees where the original's stand, from the owner's tree packs (tools/rebuild/tree_assets.py: obj and fbx only; the
+    choice is tools/remaster/tree_models.py's for these tree textures): a street tree at each tree sprite's foot at its height;
+    along each forest wall's foot (each face's lowest edge, so walls on the slope keep theirs all the way) conifers every 3.4 m as
+    tall as the wall stands there, and behind them two rows of the pack's far trees, taller. Each tree an instance of its model
+    (shared mesh), turned and sized at random about the original's height."""
     import random
-    B = _build()
+    import tree_assets as TA
+    tcol = bpy.data.collections.new('tree_templates')
+    bpy.context.scene.collection.children.link(tcol)
+    tpl = TA.load([n for n, _ in FOREST + FAR + STREET])
+    for o in tpl.values():
+        for c in o.users_collection:
+            c.objects.unlink(o)
+        tcol.objects.link(o)
+        o.hide_render = True
+        o.hide_viewport = True
+    eye, *_ = camera()
+    r = random.Random(1429)
+    pick = lambda lst: r.choices([n for n, _ in lst], [w_ for _, w_ in lst])[0]
     n = 0
+
+    def place(src, name, p, h):
+        nonlocal n
+        t = tpl[name]
+        ob = bpy.data.objects.new(f'of_tree_{n:03d}_{name}', t.data)
+        s_ = h / t['height']
+        ob.scale = (s_ * r.uniform(0.9, 1.1), s_ * r.uniform(0.9, 1.1), s_)
+        ob.rotation_euler = (0, 0, r.uniform(0, math.tau))
+        ob.location = p
+        for k in ('n64_tex', 'n64_piece', 'n64_seg'):
+            ob[k] = src[k]
+        ob['replaces'] = src.name
+        ob['model'] = name
+        col.objects.link(ob)
+        n += 1
+
     for src, role in trees:
         mw = src.matrix_world
         vs = [mw @ v.co for v in src.data.vertices]
         z0 = min(v.z for v in vs)
         h = max(v.z for v in vs) - z0
-        foot = [v for v in vs if v.z < z0 + 0.3]
-        G = B.Geo('of_trees_' + src.name)
         if role == 'tree':
+            foot = [v for v in vs if v.z < z0 + 0.3]
             c = sum(foot, Vector()) / len(foot)
-            B.tree(G, Vector((c.x, c.y, z0)), max(5.0, h * 0.95), 4000 + n)
-            n += 1
-        else:
-            # along each face's foot (its lowest edge that runs along the ground, so walls on a slope keep their trees all the
-            # way), a tree every 2.6 m, as tall as the wall stands there; a second row behind (away from the camera), taller
-            eye, *_ = camera()
-            spots = []
-            for poly in src.data.polygons:
-                P = [mw @ src.data.vertices[i].co for i in poly.vertices]
-                top = max(q.z for q in P)
-                edges = [(P[i], P[(i + 1) % len(P)]) for i in range(len(P))]
-                edges = [e for e in edges if (e[0].xy - e[1].xy).length > 0.5]
-                if not edges:
-                    continue
-                e0, e1 = min(edges, key=lambda e: e[0].z + e[1].z)
-                if top - max(e0.z, e1.z) < 3.0:
-                    continue
-                along = (e1 - e0); along.z = 0
-                back = Vector((-along.y, along.x, 0)).normalized()
-                if back.dot((e0 + e1) / 2 - eye) < 0:
-                    back = -back
-                L = along.length
-                for row, (off, hs) in enumerate(((0.0, 1.0), (3.2, 1.12))):
-                    k = max(1, int(L / 2.6))
-                    for i in range(k):
-                        t = (i + 0.5 + 0.5 * row) / k
-                        if t > 1:
-                            continue
-                        q = e0.lerp(e1, t)
-                        if any((q.xy - o_.xy).length < 1.8 and r_ == row for o_, r_, *_ in spots):
-                            continue
-                        spots.append((q, row, back, top - q.z, hs))
-            r = random.Random(n)
-            for q, row, back, hh, hs in spots:
-                p = q + back * (3.2 * row + r.uniform(-0.6, 0.6))
-                conifer(G, Vector((p.x, p.y, q.z)), max(6.0, hh * hs * r.uniform(0.85, 1.05)), 5000 + n)
-                n += 1
-        ob = G.build(col)
-        ob.data.shade_smooth()
-        for k_ in ('n64_tex', 'n64_piece', 'n64_seg'):
-            ob[k_] = src[k_]
-        ob['replaces'] = src.name
+            place(src, pick(STREET), Vector((c.x, c.y, z0)), max(5.0, h * r.uniform(0.92, 1.02)))
+            continue
+        spots = []
+        for poly in src.data.polygons:
+            P = [mw @ src.data.vertices[i].co for i in poly.vertices]
+            top = max(q.z for q in P)
+            edges = [(P[i], P[(i + 1) % len(P)]) for i in range(len(P))]
+            edges = [e for e in edges if (e[0].xy - e[1].xy).length > 0.5]
+            if not edges:
+                continue
+            e0, e1 = min(edges, key=lambda e: e[0].z + e[1].z)
+            if top - max(e0.z, e1.z) < 3.0:
+                continue
+            along = (e1 - e0); along.z = 0
+            back = Vector((-along.y, along.x, 0)).normalized()
+            if back.dot((e0 + e1) / 2 - eye) < 0:
+                back = -back
+            L = along.length
+            for row, (off, step) in enumerate(((0.0, 3.4), (4.5, 4.2), (9.0, 4.6))):
+                k = max(1, int(L / step))
+                for i in range(k):
+                    t = (i + 0.5 + 0.37 * row) / k
+                    if t > 1:
+                        continue
+                    q = e0.lerp(e1, t)
+                    if any((q.xy - o_.xy).length < step * 0.75 and r_ == row for o_, r_, *_ in spots):
+                        continue
+                    spots.append((q, row, back, top - q.z, off))
+        for q, row, back, hh, off in spots:
+            p = q + back * (off + r.uniform(-0.8, 0.8)) + Vector((-back.y, back.x, 0)) * r.uniform(-0.6, 0.6)
+            name = pick(FOREST) if row == 0 else pick(FAR)
+            place(src, name, Vector((p.x, p.y, q.z - 0.2)), max(6.0, hh * (1.0 + 0.12 * row) * r.uniform(0.85, 1.08)))
     print('trees', n)
 
 
@@ -853,6 +897,242 @@ def build_lamps(lamps, col):
             col.objects.link(lo)
 
 
+
+def tex_array(d, key):
+    """the original's texels (as a reference for structure and colour only)"""
+    for k, w, h, hx in zip(d['texkeys'], d['texw'], d['texh'], d['texhex']):
+        if int(k) == key:
+            return np.frombuffer(bytes.fromhex(str(hx)), np.uint8).reshape(int(h), int(w), 4).astype(np.float32) / 255
+    a = np.ones((16, 16, 4), np.float32)   # (an untextured piece: a plain wall)
+    a[..., :3] = 0.3
+    return a
+
+
+def iso_u(src, texel, w):
+    """the line where the road's texture coordinate across (in the original's texels, mirrored: 0..2w) equals texel: segments
+    [(p0, p1, across unit, normal)] through the piece's triangles"""
+    me = src.data
+    mw = src.matrix_world
+    ul = me.uv_layers[0].data
+    segs = []
+    for p in me.polygons:
+        li = list(p.loop_indices)
+        P = [mw @ me.vertices[me.loops[i].vertex_index].co for i in li]
+        U = [ul[i].uv[0] * w for i in li]
+        hits = []
+        for a in range(len(P)):
+            b = (a + 1) % len(P)
+            if (U[a] - texel) * (U[b] - texel) < 0:
+                t = (texel - U[a]) / (U[b] - U[a])
+                hits.append(P[a].lerp(P[b], t))
+        if len(hits) == 2:
+            n = (P[1] - P[0]).cross(P[2] - P[0]).normalized()
+            if n.z < 0:
+                n = -n
+            # across: in the surface, perpendicular to the line, toward growing u (the gradient of u on the triangle)
+            e1, e2 = P[1] - P[0], P[2] - P[0]
+            du1, du2 = U[1] - U[0], U[2] - U[0]
+            a11, a12, a22 = e1.dot(e1), e1.dot(e2), e2.dot(e2)
+            det = a11 * a22 - a12 * a12
+            G = e1 * ((du1 * a22 - du2 * a12) / det) + e2 * ((du2 * a11 - du1 * a12) / det)
+            along = (hits[1] - hits[0]).normalized()
+            across = n.cross(along).normalized()
+            if across.dot(G) < 0:
+                across = -across
+            segs.append((hits[0], hits[1], across, n))
+    return segs
+
+
+def cable_tracks(src, w, col):
+    """the cable car tracks at the original's positions, as San Francisco's are: per track two steel rails set flush in the road
+    at 3 ft 6 in gauge, each with its flangeway groove on the inside, the cable slot between them (two steel lips and the dark slot);
+    worn polished steel. Strips laid along the lines of constant texture-u through the road's own triangles (so they follow its
+    curve and grade exactly), 4 mm proud of the surface."""
+    m_steel = bpy.data.materials.get('of_rail_steel')
+    if not m_steel:
+        m_steel = bpy.data.materials.new('of_rail_steel')
+        m_steel.use_nodes = True
+        nt = m_steel.node_tree
+        b = nt.nodes['Principled BSDF']
+        b.inputs['Base Color'].default_value = (0.56, 0.55, 0.53, 1)
+        b.inputs['Metallic'].default_value = 1.0
+        tc = nt.nodes.new('ShaderNodeTexCoord')
+        nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 3.0; nz.inputs['Detail'].default_value = 6
+        nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
+        mr = nt.nodes.new('ShaderNodeMapRange')
+        mr.inputs['To Min'].default_value, mr.inputs['To Max'].default_value = 0.12, 0.42
+        nt.links.new(nz.outputs['Fac'], mr.inputs['Value'])
+        nt.links.new(mr.outputs['Result'], b.inputs['Roughness'])
+        m_dark = bpy.data.materials.new('of_rail_groove')
+        m_dark.use_nodes = True
+        bd = m_dark.node_tree.nodes['Principled BSDF']
+        bd.inputs['Base Color'].default_value = (0.008, 0.008, 0.008, 1)
+        bd.inputs['Roughness'].default_value = 0.6
+    m_dark = bpy.data.materials['of_rail_groove']
+    # metres per texel across, from the piece (its first triangle)
+    me = src.data
+    ul = me.uv_layers[0].data
+    p0 = me.polygons[0]
+    li = list(p0.loop_indices)
+    P = [src.matrix_world @ me.vertices[me.loops[i].vertex_index].co for i in li]
+    U = [Vector(ul[i].uv) * 1.0 for i in li]
+    e1, e2, d1, d2 = P[1] - P[0], P[2] - P[0], U[1] - U[0], U[2] - U[0]
+    det = d1.x * d2.y - d1.y * d2.x
+    T = (e1 * d2.y - e2 * d1.y) / det
+    mpt = T.length / w     # metres per texel
+    strips = []   # (texel centre, width m, offset m from that line along +across, material)
+    for c in TRACKS:
+        for side in (-1, 1):
+            rail = c + side * (GAUGE / 2) / mpt
+            strips.append((rail, 0.065, 0.0, 0))
+            strips.append((rail, 0.035, -side * 0.05, 1))          # the flangeway, inside the rail
+        strips += [(c, 0.05, -0.0375, 0), (c, 0.05, 0.0375, 0), (c, 0.025, 0.0, 1)]   # the slot's lips and the slot
+    verts, faces, mats = [], [], []
+    for texel, wid, off, mi in strips:
+        for a, b, ac, n in iso_u(src, texel, w):
+            lift = n * (0.004 if mi == 0 else 0.0035)
+            o = ac * off
+            q = [a + o - ac * wid / 2 + lift, b + o - ac * wid / 2 + lift, b + o + ac * wid / 2 + lift, a + o + ac * wid / 2 + lift]
+            if (q[1] - q[0]).cross(q[3] - q[0]).dot(n) < 0:
+                q = q[::-1]
+            k = len(verts)
+            verts += [tuple(x) for x in q]
+            faces.append((k, k + 1, k + 2, k + 3))
+            mats.append(mi)
+    if not faces:
+        return None
+    me2 = bpy.data.meshes.new('of_tracks_' + src.name)
+    me2.from_pydata(verts, [], faces)
+    me2.materials.append(m_steel)
+    me2.materials.append(m_dark)
+    for poly, mi in zip(me2.polygons, mats):
+        poly.material_index = mi
+    me2.update()
+    return tagged(me2.name, me2, None, src, col)
+
+
+def grass_blades(ob):
+    """real grass on the bank: hair strands (Cycles curves) from its faces, ~1500 a square metre, in clumps, their length varying
+    over the bank (a noise: taller tufts, shorter worn patches) and blade to blade; coloured green to straw by strand, darker at
+    the root"""
+    area = sum(p.area for p in ob.data.polygons)
+    mod = ob.modifiers.new('grass', 'PARTICLE_SYSTEM')
+    ps = mod.particle_system.settings
+    ps.name = 'of_grass_blades'
+    ps.type = 'HAIR'
+    ps.use_advanced_hair = True
+    ps.emit_from = 'FACE'
+    ps.use_emit_random = True
+    ps.use_even_distribution = True
+    dens = float(opt('--grass-density', '110'))
+    ps.count = int(area * dens)
+    ps.hair_length = 0.16
+    ps.length_random = 0.6
+    ps.normal_factor = 1.0
+    ps.factor_random = 0.08
+    ps.child_type = 'INTERPOLATED'
+    ps.child_percent = 2
+    ps.rendered_child_count = int(opt('--grass-children', '12'))
+    ps.child_radius = 0.06
+    ps.clump_factor = 0.25
+    ps.roughness_1 = 0.02
+    ps.roughness_endpoint = 0.04
+    ps.child_length = 1.0
+    ps.child_length_threshold = 0.35
+    ps.display_step = 2
+    ps.render_step = 3
+    ps.root_radius = 1.0
+    ps.tip_radius = 0.0
+    ps.radius_scale = 0.0035
+    ps.use_close_tip = True
+    # length over the bank: a noise texture
+    tx = bpy.data.textures.new('of_grass_len', 'CLOUDS')
+    tx.noise_scale = 1.2
+    slot = ps.texture_slots.add()
+    slot.texture = tx
+    slot.texture_coords = 'GLOBAL'
+    slot.use_map_time = False
+    slot.use_map_length = True
+    slot.length_factor = 0.8
+    slot.use_map_density = True
+    slot.density_factor = 0.35
+    m = bpy.data.materials.new('of_grass_blade')
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    hi = nt.nodes.new('ShaderNodeHairInfo')
+    ramp = nt.nodes.new('ShaderNodeValToRGB')
+    el = ramp.color_ramp.elements
+    el[0].position, el[0].color = 0.0, (0.035, 0.08, 0.018, 1)
+    el[1].position, el[1].color = 1.0, (0.16, 0.2, 0.05, 1)
+    e = el.new(0.75); e.color = (0.07, 0.15, 0.03, 1)
+    nt.links.new(hi.outputs['Random'], ramp.inputs['Fac'])
+    root = nt.nodes.new('ShaderNodeMix'); root.data_type = 'RGBA'; root.blend_type = 'MULTIPLY'
+    nt.links.new(ramp.outputs['Color'], sock(root.inputs, 'A'))
+    gr = nt.nodes.new('ShaderNodeMapRange')
+    gr.inputs['To Min'].default_value, gr.inputs['To Max'].default_value = 0.35, 1.0
+    nt.links.new(hi.outputs['Intercept'], gr.inputs['Value'])
+    cr = nt.nodes.new('ShaderNodeCombineXYZ')
+    for i in range(3):
+        nt.links.new(gr.outputs['Result'], cr.inputs[i])
+    nt.links.new(cr.outputs[0], sock(root.inputs, 'B'))
+    sock(root.inputs, 'Factor', 'VALUE').default_value = 1.0
+    nt.links.new(sock(root.outputs, 'Result'), b.inputs['Base Color'])
+    b.inputs['Roughness'].default_value = 0.55
+    b.inputs['Subsurface Weight'].default_value = 0.0
+    ob.data.materials.append(m)
+    ps.material = len(ob.data.materials)
+    # the ground under the blades: darker (soil between them)
+    print('GRASS', ob.name, 'area', round(area), 'strands', ps.count * (1 + ps.rendered_child_count))
+
+
+PIL_PY = opt('--pil-python', os.path.join(C.LANE, 'tools', 'venv', 'bin', 'python'))   # a Python with Pillow (Blender's has none)
+FONTS = os.path.join(C.LANE, 'assets', 'download', 'fonts')   # (OFL fonts: tools/rebuild/manifest.json)
+
+
+def sign_board(src, role, col):
+    """the original's sign and its band at their places and sizes, every graphic our own design: the band a dark steel kick panel
+    with an amber reflector strip, the sign a box sign with our own wording and layout in the original's colour family (yellow
+    letters, a red sweep, a dark ground), lit from within"""
+    import subprocess
+    me = copy_mesh(src, 'of_' + src.name)
+    m = bpy.data.materials.new('of_' + role)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    if role == 'hazard_band':
+        path = os.path.join(TEX, 'of_hazard.png')
+        code = ("from PIL import Image, ImageDraw\nW, H = 512, 128\nim = Image.new('RGB', (W, H), (30, 31, 34))\n"
+                "dr = ImageDraw.Draw(im)\ndr.rectangle((0, 44, W, 84), fill=(214, 150, 20))\n"
+                "for x in range(16, W, 32):\n    dr.ellipse((x - 7, 57, x + 7, 71), fill=(255, 236, 170))\n"
+                "for x in range(0, W, 128):\n    dr.rectangle((x, 0, x + 3, H), fill=(12, 12, 14))\n"
+                "    for y in (14, 114):\n        dr.ellipse((x + 8, y - 4, x + 16, y + 4), fill=(90, 92, 96))\n"
+                f"im.save({path!r})\n")
+        b.inputs['Roughness'].default_value = 0.45
+    else:
+        path = os.path.join(TEX, 'of_sign.png')
+        font = os.path.join(FONTS, 'BebasNeue-Regular.ttf')
+        code = ("from PIL import Image, ImageDraw, ImageFont\nW, H = 1024, 512\nim = Image.new('RGB', (W, H), (14, 10, 12))\n"
+                "dr = ImageDraw.Draw(im)\ndr.arc((W * 0.55, -H * 0.2, W * 1.15, H * 0.95), 250, 110, fill=(200, 30, 24), width=36)\n"
+                f"fnt = ImageFont.truetype({font!r}, 210)\n"
+                "dr.text((60, 120), 'GAS + GO', fill=(245, 196, 30), font=fnt)\n"
+                "dr.rectangle((40, H - 90, W - 40, H - 70), fill=(200, 30, 24))\n"
+                f"im.save({path!r})\n")
+    subprocess.run([PIL_PY, '-I', '-c', code], check=True)
+    if role == 'sign':
+        te = nt.nodes.new('ShaderNodeTexImage')
+        te.image = img(path)
+        nt.links.new(te.outputs['Color'], b.inputs['Emission Color'])
+        b.inputs['Emission Strength'].default_value = 1.5
+    t = nt.nodes.new('ShaderNodeTexImage')
+    t.image = img(path)
+    nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+    ob = tagged(me.name, me, m, src, col)
+    # depth: a back box behind the face (the sign's body)
+    sol = ob.modifiers.new('depth', 'SOLIDIFY')
+    sol.thickness = 0.12 if role == 'sign' else 0.05
+    return ob
+
 def lighting(sc):
     """the original's night, enhanced: a deep blue sky (lighter toward the horizon, a city glow low), a faint cool moon; the lamps',
     the board's and the windows' light are their own"""
@@ -866,9 +1146,9 @@ def lighting(sc):
     nt.links.new(tc.outputs['Generated'], sep.inputs[0])
     ramp = nt.nodes.new('ShaderNodeValToRGB')
     el = ramp.color_ramp.elements
-    el[0].position, el[0].color = 0.48, (0.012, 0.03, 0.32, 1)
-    el[1].position, el[1].color = 0.72, (0.002, 0.004, 0.05, 1)
-    e2 = el.new(0.53); e2.color = (0.008, 0.02, 0.24, 1)
+    el[0].position, el[0].color = 0.48, (0.05, 0.025, 0.30, 1)
+    el[1].position, el[1].color = 0.72, (0.006, 0.003, 0.05, 1)
+    e2 = el.new(0.53); e2.color = (0.03, 0.014, 0.23, 1)
     nt.links.new(sep.outputs['Z'], ramp.inputs['Fac'])
     nt.links.new(ramp.outputs['Color'], bg.inputs['Color'])
     bg.inputs['Strength'].default_value = 1.0
@@ -940,6 +1220,9 @@ def render_stage(clay=False):
             pass
         sc.view_settings.exposure = float(opt('--exposure', '0.3'))
         sc.render.filepath = os.path.join(OUT, f'remaster_{w}x{h}.png')
+        if '--daylight' in sys.argv:
+            daylight(sc)
+            sc.render.filepath = os.path.join(OUT, f'remaster_day_{w}x{h}.png')
     if not clay:
         glare(sc)
     bpy.ops.render.render(write_still=True)
@@ -963,9 +1246,84 @@ def glare(sc):
     sc.render.use_compositing = True
 
 
+
+def daylight(sc):
+    """the same frame by day (a check that the far trees and the facades hold up in daylight): a clear sky and a sun, the night's
+    lights off"""
+    w_ = bpy.data.worlds.new('of_day')
+    w_.use_nodes = True
+    nt = w_.node_tree
+    sky = nt.nodes.new('ShaderNodeTexSky')
+    for t in ('MULTIPLE_SCATTERING', 'NISHITA', 'HOSEK_WILKIE'):
+        try:
+            sky.sky_type = t
+            break
+        except TypeError:
+            continue
+    try:
+        sky.sun_elevation = math.radians(38)
+        sky.sun_rotation = math.radians(200)
+    except AttributeError:
+        pass
+    nt.links.new(sky.outputs['Color'], nt.nodes['Background'].inputs['Color'])
+    nt.nodes['Background'].inputs['Strength'].default_value = 0.35
+    sc.world = w_
+    for ob in sc.objects:
+        if ob.type == 'LIGHT':
+            ob.hide_render = True
+    sun = bpy.data.lights.new('of_day_sun', 'SUN')
+    sun.energy = 4.0
+    sun.angle = math.radians(0.6)
+    so = bpy.data.objects.new('of_day_sun', sun)
+    so.rotation_euler = (math.radians(52), 0, math.radians(200))
+    sc.collection.objects.link(so)
+    sc.view_settings.exposure = 0.0
+
+
+def closeups():
+    """facade by facade: for each building piece in view, a camera at the frame's eye aimed at the piece, its field fitted to it;
+    the original (base.blend: its texels, unlit) and the remaster (by night and by day) rendered from it"""
+    names = opt('--pieces', '').split(',')
+    which = opt('--blend', 'remaster')
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, which + '.blend'), load_ui=False)
+    sc = bpy.context.scene
+    day = '--daylight' in sys.argv
+    if which == 'remaster':
+        sc.render.engine = 'CYCLES'
+        sc.cycles.samples = int(opt('--samples', '48'))
+        sc.cycles.use_denoising = True
+        sc.render.threads_mode = 'FIXED'
+        sc.render.threads = 4
+        sc.view_settings.view_transform = 'AgX'
+        sc.view_settings.exposure = float(opt('--exposure', '0.3'))
+        if day:
+            daylight(sc)
+    sc.render.resolution_x = sc.render.resolution_y = int(opt('--size', '640'))
+    eye, fwd, up, fov = camera()
+    cam = sc.camera
+    for nm in names:
+        src = bpy.data.objects.get(nm) or bpy.data.objects.get(nm.replace('of_', ''))
+        if src is None:
+            print('CLOSEUP missing', nm)
+            continue
+        vs = [src.matrix_world @ v.co for v in src.data.vertices]
+        c = sum(vs, Vector()) / len(vs)
+        d = (c - eye).normalized()
+        ang = max(math.acos(max(-1, min(1, (v - eye).normalized().dot(d)))) for v in vs)
+        cam.matrix_world = Matrix.Translation(eye) @ d.to_track_quat('-Z', 'Y').to_matrix().to_4x4()
+        cam.data.sensor_fit = 'VERTICAL'
+        cam.data.angle_y = min(math.radians(60), max(math.radians(4), ang * 2.3))
+        tag = 'base' if which == 'base' else ('day' if day else 'night')
+        sc.render.filepath = os.path.join(OUT, 'closeups', f'{nm}_{tag}.png')
+        bpy.ops.render.render(write_still=True)
+        print('CLOSEUP', nm, tag)
+
+
 if STAGE == 'remaster':
     remaster()
 elif STAGE == 'render':
     render_stage()
 elif STAGE == 'clay':
     render_stage(clay=True)
+elif STAGE == 'closeups':
+    closeups()

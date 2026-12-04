@@ -97,7 +97,8 @@
    "kind": "texture",
    "url": "https://polyhaven.com/a/leafy_grass",
    "licence": "CC0",
-   "use": "park lawns"
+   "use": "park lawns",
+   "author": "Charlotte Baglioni"
   },
   {
    "id": "bark_platanus",
@@ -105,7 +106,8 @@
    "kind": "texture",
    "url": "https://polyhaven.com/a/bark_platanus",
    "licence": "CC0",
-   "use": "tree trunks (fallback)"
+   "use": "tree trunks (fallback)",
+   "author": "Dimitrios Savva"
   },
   {
    "id": "pavement_03",
@@ -478,6 +480,39 @@
    "use": "shop interiors",
    "res": "1k",
    "author": "James Ray Cock"
+  }
+ ],
+ "tree_packs": [
+  {
+   "id": "low-poly-forest-tree-pack",
+   "file": "~/Downloads/trees/low-poly-forest-tree-pack.zip",
+   "read": "source/LOW POLY FOREST TREE PACK.rar -> FOREST_TREE_PACK/SOURCE/Tree_Pack.fbx and its TEXTURES (the .blend in the .rar not unpacked)",
+   "licence_file": "none: no licence or readme file in the zip",
+   "source": "not identified (a Sketchfab-style download: source/, textures/); licence to be confirmed by the owner",
+   "used": "forest_tall, forest_mid, forest_small (the forest walls' front row); forest_far_1, 3, 4, 6, 7, 8 (the walls' back rows)"
+  },
+  {
+   "id": "low-poly-trees-flowers-and-grass1",
+   "file": "~/Downloads/trees/low-poly-trees-flowers-and-grass(1).zip",
+   "read": "source/mmc-trees-flowers-grass.fbx and textures/",
+   "licence_file": "none: no licence or readme file in the zip",
+   "source": "https://sketchfab.com/3d-models/low-poly-trees-flowers-and-grass-442904f26b87407d98871b50b49c4169 (MMC Works; the listing says CC Attribution: credit required)",
+   "used": "broad_green04, broad_stylized01 (the street trees at the original's tree sprites)"
+  },
+  {
+   "id": "4m7qrzwizbnk-fir",
+   "file": "~/Downloads/trees/4m7qrzwizbnk-fir.zip",
+   "read": "fir.obj, branch.png, bark.jpg",
+   "licence_file": "none: no licence or readme file in the zip",
+   "source": "not identified",
+   "used": "not in this frame (a 5 m young fir: too small for the walls)"
+  },
+  {
+   "id": "not used",
+   "file": "pine-tree-trio-free-download.zip, stylized_pinetree.zip, trees-and-bush-pack-lowpoly.zip, palm-tree-pack-lowpoly.zip, low-poly-trees-free.zip, christmass_trees_pack.blend, oak_tree.blend",
+   "licence_file": "none: no licence or readme file in the zip",
+   "source": "not identified",
+   "used": "none (stylised, crossed cards or palms; the .blend files and the .blend inside low-poly-trees-free.zip never opened)"
   }
  ]
 }
