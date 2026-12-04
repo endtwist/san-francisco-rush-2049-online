@@ -27,8 +27,12 @@
     M.ccall('r2web_set', 'number', ['string', 'number'], [k, Number(v)]);
   }
   if (q.get('debug')) M.ccall('r2web_debug', null, ['number'], [Number(q.get('debug'))]);
-  const cams = (await (await fetch(scene + '/cameras.json')).json()).cameras;
-  let cam = cams[q.get('cam') || 'f1600_straight'];
+  // ?eye=x,y,z&fwd=x,y,z&up=x,y,z&fovy=deg: a camera given in the page's address (the match test: v2b's Blender camera at field 1429)
+  const vec = (k) => q.get(k).split(',').map(Number);
+  const cams = q.get('eye') ? {} : (await (await fetch(scene + '/cameras.json')).json()).cameras;
+  let cam = q.get('eye') ? { eye: vec('eye'), forward: vec('fwd'), up: q.get('up') ? vec('up') : [0, 1, 0], fov_y_deg: Number(q.get('fovy') || 58) }
+                         : cams[q.get('cam') || 'f1600_straight'];
+  const up = cam.up || [0, 1, 0];
   const free = { eye: cam.eye.slice(), yaw: Math.atan2(cam.forward[0], -cam.forward[2]), pitch: Math.asin(cam.forward[1]) };
   let freeMode = false;
   const keys = new Set();
@@ -48,7 +52,7 @@
     }
     const fov = (cam.fov_y_deg || 58) * Math.PI / 180;
     const t0 = performance.now();
-    M._r2web_frame(dt, eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], 0, 1, 0, fov, 0, 0, 0);
+    M._r2web_frame(dt, eye[0], eye[1], eye[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fov, 0, 0, 0);
     cpuMs = cpuMs * 0.9 + (performance.now() - t0) * 0.1;
     const ready = M._r2web_ready();
     if (ready) rendered++;

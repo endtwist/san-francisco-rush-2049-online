@@ -49,7 +49,18 @@ def gpu():
 
 
 def lightmap_uvs(obs):
-    """'LM' on every object (after its 'UVX'): Smart UV Project, the islands' scale averaged and packed into one atlas together"""
+    """'LM' on every object (after its 'UVX'): its coincident corners welded first (the pieces are triangle soups and the facades'
+    wall cells quads of their own: unwelded, every one an island, thousands of slivers), Smart UV Project, the islands' scale averaged
+    and packed into one atlas together"""
+    vl = bpy.context.view_layer
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in obs:
+        o.select_set(True)
+    vl.objects.active = obs[0]
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.mesh.remove_doubles(threshold=0.0005)
+    bpy.ops.object.mode_set(mode='OBJECT')
     for o in obs:
         me = o.data
         lm = me.uv_layers.get('LM') or me.uv_layers.new(name='LM')
@@ -58,7 +69,6 @@ def lightmap_uvs(obs):
         for p in me.polygons:
             m = o.material_slots[p.material_index].material if p.material_index < len(o.material_slots) else None
             p.select = not detail(m)
-    vl = bpy.context.view_layer
     bpy.ops.object.select_all(action='DESELECT')
     for o in obs:
         o.select_set(True)
@@ -116,6 +126,7 @@ def bake(col, out_dir, size=4096, samples=512, margin=8, keep=None):
             seen.add(o.data.name)
             uniq.append(o)
     lightmap_uvs(uniq)
+    obs = [o for o in obs if len(o.data.polygons) > 0]   # (a piece welded to nothing)
     for d in decals:
         road = bpy.data.objects.get('of_' + d.name[len('of_paint_'):])
         if road is None or not copy_lm(d, road):

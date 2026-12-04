@@ -4,12 +4,12 @@
  "sky": "sky.r2hdr",
  "sky_intensity": 1.0,
  "lut": "agx_punchy.r2lut",
- "exposure_ev": 1.1,
+ "exposure_ev": 0.3,
  "light_radius": 0.25,
  "settings": {
   "track_lights": 0,
-  "bloom": 0.12,
-  "emissive": 1.5
+  "bloom": 0.04,
+  "emissive": 1.0
  },
  "moon": {
   "direction": [
@@ -22,5 +22,11 @@
    0.2275,
    0.35
   ]
- }
+ },
+ "lightmap": [
+  "lightmap_0.png",
+  "lightmap_1.png",
+  "lightmap_2.png",
+  "lightmap_3.png"
+ ]
 }

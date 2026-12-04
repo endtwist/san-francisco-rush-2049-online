@@ -14,7 +14,7 @@ set -o pipefail
 for st in "$@"; do
   case $st in
     scene)
-      bash $WT/rebuild-assets/scripts/of_run.sh $WT $R/oneframe/ingame base remaster -- --eyes $WT/tools/rebuild/ingame_eyes.json --radius 600 || exit 1;;
+      bash $WT/rebuild-assets/scripts/of_run.sh $WT $R/oneframe/ingame base remaster -- --eyes $WT/tools/rebuild/ingame_eyes.json --radius 600 ${SCENE_ARGS:-} || exit 1;;
     export)
       nice -n 19 $B --background --disable-autoexec --python-exit-code 1 --python $WT/tools/rebuild/oneframe_export.py -- \
         $R/oneframe/ingame/remaster.blend $WT/Rush2049-Mac/Resources/render2/track4 --bake --bake-keep $R/oneframe/ingame/lightmap_linear.npy ${EXPORT_ARGS:-} > $R/logs/export.log 2>&1 || { echo EXPORT_FAIL; tail -30 $R/logs/export.log; exit 1; }

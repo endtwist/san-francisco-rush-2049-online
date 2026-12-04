@@ -321,6 +321,8 @@ def sock(sockets, name, kind='RGBA'):
     return next(x for x in sockets if x.name == name and x.type == kind)
 
 
+# --paint-rails: the rails also in the road's paint layer and brighter steel (the in-game round of 2026-12-04); off: v2's road and rails
+PAINT_RAILS = '--paint-rails' in argv
 RAILS = {0xfcf42347fee8b9d9, 0x53ab51a762c94273}   # the road textures the cable car rails run through (at the same u)
 GUTTER = {0xfcf42347fee8b9d9}
 KERB = {0x3c5a401bc051ffc4, 0x2602d4e774b9758d}   # (their light edges are kerbs: concrete, not paint)
@@ -375,12 +377,13 @@ def road_paint(d, key):
             # the rails as the paint layer carries them too (the original's read from far off as its texels' bright lines; a 6.5 cm
             # strip of geometry alone thins to nothing past 15 m): each rail's polished head, its flangeway groove inside it, the
             # cable slot's lips and slot; at the gauge (14 of the original's texels: 3 ft 6 in)
-            for side in (-1, 1):
+            for side in ((-1, 1) if PAINT_RAILS else ()):
                 r_ = c + side * 7.0
                 band(r_ - 0.45, r_ + 0.45, (0.74, 0.74, 0.76))
                 g0 = r_ - side * 0.45
                 band(min(g0, g0 - side * 0.5), max(g0, g0 - side * 0.5), (0.03, 0.03, 0.03))
-            band(c - 0.75, c - 0.2, (0.6, 0.6, 0.62)); band(c + 0.2, c + 0.75, (0.6, 0.6, 0.62)); band(c - 0.2, c + 0.2, (0.02, 0.02, 0.02))
+            if PAINT_RAILS:
+                band(c - 0.75, c - 0.2, (0.6, 0.6, 0.62)); band(c + 0.2, c + 0.75, (0.6, 0.6, 0.62)); band(c - 0.2, c + 0.2, (0.02, 0.02, 0.02))
     wcol = (0.45, 0.45, 0.43) if key in KERB else (0.86, 0.86, 0.84)
     for m, col in ((up(white), wcol), (up(yellow), (0.95, 0.66, 0.06))):
         a[..., :3] = a[..., :3] * (1 - m[..., None]) + np.array(col) * m[..., None]
@@ -1093,13 +1096,13 @@ def cable_tracks(src, w, col):
         m_steel.use_nodes = True
         nt = m_steel.node_tree
         b = nt.nodes['Principled BSDF']
-        b.inputs['Base Color'].default_value = (0.78, 0.77, 0.75, 1)   # (polished by the wheels: bright steel that takes the lamps)
+        b.inputs['Base Color'].default_value = (0.78, 0.77, 0.75, 1) if PAINT_RAILS else (0.56, 0.55, 0.53, 1)   # (--paint-rails: brighter)
         b.inputs['Metallic'].default_value = 1.0
         tc = nt.nodes.new('ShaderNodeTexCoord')
         nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 3.0; nz.inputs['Detail'].default_value = 6
         nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
         mr = nt.nodes.new('ShaderNodeMapRange')
-        mr.inputs['To Min'].default_value, mr.inputs['To Max'].default_value = 0.1, 0.3
+        mr.inputs['To Min'].default_value, mr.inputs['To Max'].default_value = (0.1, 0.3) if PAINT_RAILS else (0.12, 0.42)
         nt.links.new(nz.outputs['Fac'], mr.inputs['Value'])
         nt.links.new(mr.outputs['Result'], b.inputs['Roughness'])
         m_dark = bpy.data.materials.new('of_rail_groove')
