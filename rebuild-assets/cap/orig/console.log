@@ -1,0 +1,16 @@
+[gl] WebKit / WebKit WebGL / OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))
+[gl] EXT_depth_clamp on
+[resources] /res
+[resources] data/: 6 cartridge ranges mapped (boot.bin + raw resources)
+[font] ROM font loaded: big 68 glyphs, small 68 glyphs
+[boot] quick start: TRACK 4, car 0: the game's own menus driven by pad presses
+[boot] option Unlock all on (NEW, not original behaviour): every track, arena, car and car part available (the game's ALL CARS / ALL TRACKS / ALL PARTS); nothing of it is saved
+[pak] RUSH_PAK=none: no accessories
+[boot] gcb_boot_start(/res) = 0; script steps 0
+[.WebGL-0x1340044b000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+[audio] running
+[.WebGL-0x1340044b000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+[audio] running at 48000 Hz (gamecore mixer -> AudioWorklet)
+[.WebGL-0x1340044b000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+[.WebGL-0x1340044b000]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)
+[shot] /shots/orig_1429.png frame 1429 game field 1429
