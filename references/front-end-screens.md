@@ -647,3 +647,10 @@ lobby's leaderboards, the Mac app's RUSH_RECORDS_DEMO=1 a development one with m
   run): "ONLINE <board>", the posting (POSTING, POSTED with the rank and NEW BEST, NOT POSTED with why, RUN NOT FINISHED), the
   board's top 5 and the player's line. R switches to the pak's table and back (results_screen_step, before its left / right).
 - The view's statics and the mailbox are view regions (gcb_view_regions), as the ONLINE screens' are.
+
+- **TIME TRIAL** (NEW): MAIN MENU row 8, the ROM's hidden PATH EDITOR (an empty jump-table case like WEB SITE's), is enabled and
+  labelled TIME TRIAL while the online option is on and a records host publishes `trials` (boot_online.c main_menu_row5,
+  boot_online_row_label). A on it opens the online screens' TIME TRIAL screen (state 0x10000000, OPTIONS-style label / value rows):
+  TRACK, DIRECTION, CAR (the game's car select, state 0x100, as CHANGE CAR; player 1's car choice is put back after), GHOST, START
+  TRIAL, with the board's lines under them; B goes back to the MAIN MENU. START posts RECORDS_ACT_TRIAL. The post-race table of a
+  board run shows the run against its ghost on a line under the posting.

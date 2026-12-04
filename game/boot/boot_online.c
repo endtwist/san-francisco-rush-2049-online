@@ -1778,7 +1778,7 @@ static void draw_trial(void)
         records_vs_ghost_text(b, sizeof b, p);
         if (b[0]) line_s(y - 15, b, C_GREEN);
     }
-    line_s(y + 26, "LEFT RIGHT CHANGE   A SELECT   B MAIN MENU", 1);
+    line_s(y + 26, "LEFT RIGHT CHANGE   A SELECT   B BACK", 1);
 }
 static void draw_entry(void)
 {

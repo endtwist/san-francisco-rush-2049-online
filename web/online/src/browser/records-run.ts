@@ -13,13 +13,18 @@
  *      into both instances; the match instance plays on through the game's post-race screens until the game leaves them;
  *   5. the match instance goes, the screens' instance carries on at RECORDS, which shows the posting and the board fetched again.
  * A run that did not finish, or was quit, posts nothing (NOT RANKED).
+ *
+ * TIME TRIAL (the MAIN MENU's row, boot_online.c) is the same run from the board the player picked (a race track's race time board in a
+ * direction, or a stunt arena), with the car picked and the ghost picked: a board entry's run, the player's own best, or none. Without
+ * a ghost, or when the ghost's run cannot be had, it is a plain run, posted all the same. Both kinds publish the ghost's name and result
+ * on the board with the posting (RecordsPost.has_ghost), which the post-race table and TIME TRIAL show against the run's.
  */
 import { boardsOfRun, type RunResult, type RunSetup } from '../../../../online/lib/leaderboards/boards.js';
 import { decodeInputLog, encodeInputLog } from '../../../../online/lib/leaderboards/input-log.js';
 import { packInput } from '../../../../online/lib/protocol/types.js';
-import { LeaderboardClient, LeaderboardError, type SubmitResult } from '../leaderboard-client.js';
-import { RecordsHost, type RaceGhostRequest } from '../records-host.js';
-import { RecordsPostState } from '../records-layout.js';
+import { LeaderboardClient, LeaderboardError, type StoredRun, type SubmitResult } from '../leaderboard-client.js';
+import { RecordsHost, boardKeyOf, screenText, type RaceGhostRequest, type TrialRequest } from '../records-host.js';
+import { RecordsMetric, RecordsPostState, type RecordsBoardKey } from '../records-layout.js';
 import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port.js';
 import { runSoloSession, type SoloApp, type SoloModule } from './solo-session.js';
 
@@ -28,8 +33,28 @@ const PAD_A = packInput(0x8000, 0, 0);
 /** The post-race screens: at most this many ticks (about 2 minutes). */
 const POST_RACE_MAX_TICKS = 7200;
 
+/** A board run as the page plays it: RACE GHOST (a run with an entry's ghost) or TIME TRIAL. */
+export interface BoardRunRequest {
+  kind: 'ghost' | 'trial';
+  key: RecordsBoardKey;
+  boardId: string;
+  /** The ghost's run, or null (a trial without one). */
+  runId: string | null;
+  /** The ghost's name as the screens listed it. */
+  ghostName: string | null;
+  car: number;
+  paint: number;
+}
+
+/** A stored run's result on a board of the screens. */
+function resultOn(key: RecordsBoardKey, r: RunResult): number {
+  return key.metric === RecordsMetric.Stunt ? r.stuntScore : key.metric === RecordsMetric.Lap ? r.bestLapMs : r.timeMs;
+}
+
 export interface BoardRunLog {
-  request: RaceGhostRequest;
+  request: BoardRunRequest;
+  /** The ghost raced (its name and result on the board), or null. */
+  ghost: { name: string; value: number } | null;
   setup: RunSetup | null;
   ticks: number;
   result: RunResult | null;
@@ -68,7 +93,16 @@ export class BoardRuns {
   constructor(private readonly opts: BoardRunsOptions) {}
 
   /** RECORDS_ACT_RACE_GHOST from the screens (RecordsHost.raceGhost). */
-  raceGhost(request: RaceGhostRequest): void {
+  raceGhost(r: RaceGhostRequest): void {
+    this.start({ kind: 'ghost', key: r.key, boardId: r.boardId, runId: r.runId, ghostName: null, car: r.car, paint: -1 });
+  }
+
+  /** RECORDS_ACT_TRIAL from the screens (RecordsHost.trial): TIME TRIAL. */
+  trial(r: TrialRequest): void {
+    this.start({ kind: 'trial', key: r.key, boardId: r.boardId, runId: r.runId, ghostName: r.ghost?.name ?? null, car: r.car, paint: r.paint });
+  }
+
+  private start(request: BoardRunRequest): void {
     if (this.active) return;
     this.active = true;
     this.opts.takeScreen();
@@ -78,11 +112,12 @@ export class BoardRuns {
     });
   }
 
-  private async play(request: RaceGhostRequest): Promise<void> {
+  private async play(request: BoardRunRequest): Promise<void> {
     const { client } = this.opts;
     const host = this.opts.host();
     const log: BoardRunLog = {
       request,
+      ghost: null,
       setup: null,
       ticks: 0,
       result: null,
@@ -99,19 +134,39 @@ export class BoardRuns {
     let answeredAt = -1;
     let tableAt = -1;
     try {
-      const { run: stored } = await client.run(request.runId);
+      // the ghost's run (RACE GHOST: always; TIME TRIAL: when one was picked; a trial whose ghost cannot be had runs without one)
+      let stored: StoredRun | null = null;
+      if (request.runId) {
+        try {
+          stored = (await client.run(request.runId)).run;
+        } catch (e) {
+          if (request.kind === 'ghost') throw e;
+          this.opts.log(`[records] TIME TRIAL: the ghost's run ${request.runId} cannot be had (${String(e)}): no ghost`);
+        }
+      }
+      const board = boardKeyOf(request.key);
       const setup: RunSetup = {
-        mode: stored.setup.mode,
-        track: stored.setup.track,
-        direction: stored.setup.direction,
+        mode: stored && request.kind === 'ghost' ? stored.setup.mode : board.metric === 'stunt' ? 'stunt' : 'race',
+        track: stored && request.kind === 'ghost' ? stored.setup.track : board.track,
+        direction: stored && request.kind === 'ghost' ? stored.setup.direction : (board.direction ?? 'forward'),
         car: request.car,
-        paint: -1,
+        paint: request.paint,
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
       };
       log.setup = setup;
-      const ghost = { setup: stored.setup, pads: await decodeInputLog(stored.log) };
-      this.opts.log(`[records] RACE GHOST: ${stored.name}'s run ${stored.runId} on ${request.boardId}, car ${setup.car}`);
-      host.setPost({ state: RecordsPostState.None, key: request.key });
+      const ghost = stored ? { setup: stored.setup, pads: await decodeInputLog(stored.log) } : null;
+      log.ghost = stored ? { name: screenText(request.ghostName ?? stored.name), value: resultOn(request.key, stored.result) } : null;
+      this.opts.log(
+        `[records] ${request.kind === 'trial' ? 'TIME TRIAL' : 'RACE GHOST'} on ${request.boardId}, car ${setup.car}` +
+          (stored ? `, ${stored.name}'s run ${stored.runId} as the ghost` : ', no ghost'),
+      );
+      host.setPost({
+        state: RecordsPostState.None,
+        key: request.key,
+        has_ghost: log.ghost ? 1 : 0,
+        ghost_name: log.ghost?.name ?? '',
+        ghost_value: log.ghost?.value ?? -1,
+      });
       const session = await runSoloSession(this.opts.app, {
         setup,
         ghost,
@@ -167,7 +222,7 @@ export class BoardRuns {
   }
 
   /** Post a finished run (the lobby replays it); the screens see POSTING, then the answer. */
-  private async post(setup: RunSetup, request: RaceGhostRequest, result: RunResult, pads: number[], log: BoardRunLog): Promise<void> {
+  private async post(setup: RunSetup, request: BoardRunRequest, result: RunResult, pads: number[], log: BoardRunLog): Promise<void> {
     const host = this.opts.host();
     const value = setup.mode === 'stunt' ? result.stuntScore : result.timeMs;
     if (result.overTick === null || boardsOfRun(setup, result).length === 0) {

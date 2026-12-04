@@ -80,14 +80,16 @@ describe('the C layout of records_link.h', () => {
       ghost: i % 2,
       run_id: `run${String(i).padStart(16, '0')}`,
     }));
-    s.post = { state: RecordsPostState.Posted, key: s.key, value: 61000, rank: 3, improved: 1, best: 61000, message: 'OK' };
+    s.post = { state: RecordsPostState.Posted, key: s.key, value: 61000, rank: 3, improved: 1, best: 61000, message: 'OK', has_ghost: 1, ghost_name: 'ALPHA', ghost_value: 60500 };
+    s.trials = 1;
     const back = decodeRecordsState(encodeRecordsState(s));
     expect(back.count).toBe(10);
     expect(back.entries).toHaveLength(10);
     expect(back.entries[0].name).toBe('X'.repeat(15));
     expect(back.entries[9]).toMatchObject({ rank: 10, name: 'P9', value: 60009, ghost: 1, run_id: 'run0000000000000009' });
-    expect(back.post).toMatchObject({ state: RecordsPostState.Posted, rank: 3, improved: 1, key: { metric: 1, track: 3, direction: 2 } });
-    const a = { kind: RecordsActionKind.RaceGhost, key: s.key, value: 7, run_id: 'run0123456789abcdef' };
+    expect(back.post).toMatchObject({ state: RecordsPostState.Posted, rank: 3, improved: 1, key: { metric: 1, track: 3, direction: 2 }, has_ghost: 1, ghost_name: 'ALPHA', ghost_value: 60500 });
+    expect(back.trials).toBe(1);
+    const a = { kind: RecordsActionKind.RaceGhost, key: s.key, value: 7, run_id: 'run0123456789abcdef', paint: 1 };
     expect(decodeRecordsAction(encodeRecordsAction(a))).toEqual(a);
   });
 });

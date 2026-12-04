@@ -44,6 +44,8 @@ export enum RecordsActionKind {
   None = 0,
   ShowBoard = 1,
   RaceGhost = 2,
+  /** TIME TRIAL: key (a race time board or a stunt board), value (the car), paint, run_id (the ghost's run; '' none). */
+  Trial = 3,
 }
 
 export interface RecordsBoardKey {
@@ -69,6 +71,10 @@ export interface RecordsPost {
   improved: number;
   best: number;
   message: string;
+  /** The run raced a ghost: its name and its result on `key`. */
+  has_ghost: number;
+  ghost_name: string;
+  ghost_value: number;
 }
 
 export interface RecordsState {
@@ -85,6 +91,8 @@ export interface RecordsState {
   you: RecordsEntry;
   board_run: number;
   post: RecordsPost;
+  /** The host runs TIME TRIAL (RECORDS_ACT_TRIAL): the MAIN MENU offers it. */
+  trials: number;
 }
 
 export interface RecordsAction {
@@ -92,6 +100,8 @@ export interface RecordsAction {
   key: RecordsBoardKey;
   value: number;
   run_id: string;
+  /** TRIAL: -1 the car's own paint, 0-2. */
+  paint: number;
 }
 
 const i32: FieldType = { kind: 'i32' };
@@ -131,6 +141,9 @@ export const POST_DEF: StructDef = {
     ['improved', i32],
     ['best', i32],
     ['message', chars(RECORDS_MESSAGE_LEN)],
+    ['has_ghost', i32],
+    ['ghost_name', chars(RECORDS_NAME_LEN)],
+    ['ghost_value', i32],
   ],
 };
 
@@ -150,6 +163,7 @@ export const RECORDS_STATE_DEF: StructDef = {
     ['you', struct(ENTRY_DEF)],
     ['board_run', i32],
     ['post', struct(POST_DEF)],
+    ['trials', i32],
   ],
 };
 
@@ -160,6 +174,7 @@ export const RECORDS_ACTION_DEF: StructDef = {
     ['key', struct(BOARD_KEY_DEF)],
     ['value', i32],
     ['run_id', chars(RECORDS_RUN_ID_LEN)],
+    ['paint', i32],
   ],
 };
 
@@ -187,7 +202,19 @@ export function emptyRecordsState(): RecordsState {
     has_you: 0,
     you: emptyEntry(),
     board_run: 0,
-    post: { state: RecordsPostState.None, key: { ...key }, value: 0, rank: 0, improved: 0, best: 0, message: '' },
+    post: {
+      state: RecordsPostState.None,
+      key: { ...key },
+      value: 0,
+      rank: 0,
+      improved: 0,
+      best: 0,
+      message: '',
+      has_ghost: 0,
+      ghost_name: '',
+      ghost_value: 0,
+    },
+    trials: 0,
   };
 }
 

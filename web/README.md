@@ -344,7 +344,8 @@ screens' instance over the same lobby's leaderboards:
   TRACK row steps over race tracks 1-6 and stunt arenas 1-4, the BOARD row over race time and best lap forward, mirrored and backward
   (a stunt arena's score). LOADING shows while the host fetches; then the top 10 in the game's fonts, the player's own row, best and
   rank. An entry whose run is not valid on this build reads NO GHOST.
-- **RACE GHOST**: down to an entry, A, and A again. The hand-off follows the ONLINE screens' match: the screens post
+- **RACE GHOST**: down to an entry, A, and A again (the board's foot says so: DOWN: PICK AN ENTRY TO RACE ITS GHOST; an empty board
+  points at TIME TRIAL). The hand-off follows the ONLINE screens' match: the screens post
   `RECORDS_ACT_RACE_GHOST`, the host fetches the entry's run, and the screens' instance stops being stepped, its RECORDS screen as it
   was. A fresh match instance plays the board's direct start (`web/online/src/browser/solo-session.ts`, shared with the leaderboard
   page): the entry's car, a new seed, the player's pad, and the entry's log replayed by a hidden ghost instance (`records-run.ts`).
@@ -353,6 +354,15 @@ screens' instance over the same lobby's leaderboards:
   (NEW BEST) or NOT POSTED with the reason. Meanwhile the match instance plays on through the game's post-race screens, whose top-5
   table shows the posting, the online board and the player's line (R: the pak's table). When the game leaves them, the match instance
   goes and RECORDS carries on with the posting and the board fetched again. A run that did not finish posts nothing.
+- **TIME TRIAL** (MAIN MENU, under ONLINE): the same board run, picked in its own screen (`game/boot/boot_online.c` SC_TRIAL):
+  TRACK (TRACK 1-6, STUNT 1-4), DIRECTION (forward, mirror, backward; race tracks only), CAR (LEFT / RIGHT over the 13 cars, or A for
+  the game's own car select), GHOST (the board's #1 by default, YOUR BEST, any top-10 entry whose ghost replays on this build, or
+  NONE), START TRIAL. Under the rows: the ghost's name, time and rank, or NO TIMES ON THIS BOARD YET (no ghost to race: the run is a
+  plain one, posted all the same), or the board's error (the run still starts, without a ghost). The screens post
+  `RECORDS_ACT_TRIAL`; `RecordsHost` hands it to `BoardRuns.trial` (`records-run.ts`), which plays it as RACE GHOST does, its setup
+  from the board. The posting carries the ghost's name and result (`RecordsPost.has_ghost`): the post-race table and TIME TRIAL show
+  the run against it (GHOST <NAME> <TIME> - YOU BEAT IT BY / IT WON BY). The row is offered only while the host publishes `trials`
+  (the online page; never the Mac app's demo host). Test: `web/test/trials_e2e.mjs`.
 - **The player** is the page's stored identity (`rush2049.leaderboards`: the secret and name the leaderboard page uses too). The
   ONLINE screens start with its name, and their NAME entry renames the player on the boards.
 - With no host installed (the plain game, the Mac and Windows apps) the records screens are the original ones; the single-player

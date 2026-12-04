@@ -366,6 +366,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     buildId,
     playerName: firstName,
     raceGhost: (request) => boardRuns.raceGhost(request),
+    trial: (request) => boardRuns.trial(request),
     log: (line) => console.log(line),
   });
   records.publish();
