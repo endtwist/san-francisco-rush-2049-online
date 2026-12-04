@@ -1,0 +1,23 @@
+# online screens (NEW, references/front-end-screens.md): run with --online, dump at the field below
+# dump 1400
+# BROWSE ROOMS: A on WINGS UP (stunt, 7 players and the one joining), READY; 3 s later the demo ONLINE RESULTS with 8 places and their points
+300 1000 0 0 6
+360 1000 0 0 6
+420 0400 0 0 6
+440 0400 0 0 6
+460 0400 0 0 6
+480 0400 0 0 6
+500 0400 0 0 6
+540 8000 0 0 6
+600 8000 0 0 6
+660 0400 0 0 6
+690 0400 0 0 6
+720 0400 0 0 6
+750 0400 0 0 6
+780 0400 0 0 6
+810 0400 0 0 6
+840 0400 0 0 6
+870 0400 0 0 6
+900 0400 0 0 6
+960 8000 0 0 6
+1050 8000 0 0 6

@@ -407,11 +407,12 @@ async function act(p, key, what, cond, tries = 4, ms = 10000) {
 /** Down until the row is selected on this screen, one press at a time. */
 async function selectRow(p, screen, row) {
   const seen = [];
-  for (let n = 0; n < 20; n++) {
+  for (let n = 0; n < 40; n++) {
     const s = await state(p);
     seen.push(s.where);
     if (screenOf(s.where) === screen && rowOf(s.where) === row) return;
-    await press(p, 'ArrowDown');
+    // toward the row (a loaded page's key repeat can move two rows a press: down past it, then up to it)
+    await press(p, screenOf(s.where) === screen && rowOf(s.where) > row && n >= 10 ? 'ArrowUp' : 'ArrowDown');
     await whereChanges(p, s.where);   // one press at a time: the row has moved before the next
   }
   throw new Error(`page${p.i}: row ${row} of screen ${screen} not reached (where before each press: ${seen.join(' ')})`);
@@ -945,7 +946,7 @@ try {
   const raceEnd = Promise.all(pages.filter((p) => !p.closed).map(async (p) => {
     await waitFor(p, 'the race end', (s) => s.phase !== 'racing' && s.phase !== 'starting', timeoutS * 1000);
     if ((await state(p)).phase !== 'finishing') return say(`page${p.i}: past the race end before its capture`);
-    await sleep(1500);
+    await p.page.screenshot({ path: path.join(out, `page${p.i}_race_end_page.png`) });
     await capture(p, 'race_end');
   })).catch((e) => say(`no race end capture: ${e.message || e}`));
   if (resizeMidRace) {

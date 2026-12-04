@@ -30,10 +30,11 @@ static const DemoRoom demo_rooms[] = {
     { "MIDNIGHT 2049", ONLINE_MODE_RACE,    5, 14,  63, ONLINE_PHASE_RACING, 1, 0 },
     { "DRIFT KINGS",   ONLINE_MODE_CIRCUIT, 2,  7, 120, ONLINE_PHASE_LOBBY,  3, 0 },
     { "FOG RACERS",    ONLINE_MODE_RACE,    3,  5,  38, ONLINE_PHASE_LOBBY,  0, 0 },
-    { "WINGS UP",      ONLINE_MODE_STUNT,   0,  8,  95, ONLINE_PHASE_LOBBY,  2, 0 },
+    { "WINGS UP",      ONLINE_MODE_STUNT,   0,  7,  95, ONLINE_PHASE_LOBBY,  2, 0 },
     { "OVERDRIVE",     ONLINE_MODE_RACE,    1, 16,  44, ONLINE_PHASE_LOBBY,  1, 0 },
     { "LAST LAP",      ONLINE_MODE_BATTLE,  3, 10, 140, ONLINE_PHASE_RACING, 3, 0 },
     { "FRIENDS ONLY",  ONLINE_MODE_RACE,    0,  4,  35, ONLINE_PHASE_LOBBY,  0, 1 },   /* found only by its code */
+    { "STUNT MOB",     ONLINE_MODE_STUNT,   2, 15,  52, ONLINE_PHASE_LOBBY,  0, 0 },   /* the player joins as the 16th: ONLINE RESULTS with 16 */
 };
 #define DEMO_ROOM_COUNT ((int)(sizeof demo_rooms / sizeof demo_rooms[0]))
 #define DEMO_PRIVATE_ROOM 12
@@ -120,7 +121,7 @@ static void enter_demo_room(int index)
     room->settings.mode = r->mode;
     room->settings.track = r->track;
     room->settings.ai_fill = r->mode == ONLINE_MODE_RACE || r->mode == ONLINE_MODE_CIRCUIT;
-    int humans = r->players > 9 ? 9 : r->players;
+    int humans = r->players + 1 > ONLINE_MAX_SEATS ? ONLINE_MAX_SEATS : r->players + 1;   /* the room's players and the one joining */
     for (int s = 0; s < humans; s++) {
         int you = s == 1;
         seat_human(&room->seats[s], you ? demo.player_name : demo_handles[s], you ? 2 : (s * 5 + 3) % 12, !you && s % 3 != 2, you);
@@ -154,7 +155,8 @@ static OnlineSeat *your_seat(void)
     return demo.room.in_room && s >= 0 && s < ONLINE_MAX_SEATS ? &demo.room.seats[s] : NULL;
 }
 
-/* made-up results: a fixed finishing order over the room's seats, times that grow with the place */
+/* made-up results: a fixed finishing order over the room's seats, times that grow with the place; a stunt or battle room's carry a
+ * score that falls with the place and no time, as a match of those modes reports them */
 static void publish_results(void)
 {
     static const int order[ONLINE_MAX_SEATS] = { 2, 0, 1, 5, 3, 7, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15 };
@@ -171,6 +173,10 @@ static void publish_results(void)
         copy_text(res->places[n].name, sizeof res->places[n].name, seat->name);
         float t = 151.372f + (float)n * 1.917f + (float)(n * n) * 0.113f;
         res->places[n].time_ms = (int)(t * 1000.0f);
+        if (demo.room.settings.mode == ONLINE_MODE_STUNT || demo.room.settings.mode == ONLINE_MODE_BATTLE) {
+            res->places[n].time_ms = -1;
+            res->places[n].score = demo.room.settings.mode == ONLINE_MODE_STUNT ? 48250 - n * 2600 - n * n * 40 : 12 - (n < 12 ? n : 11);
+        }
     }
     demo.room.race_no = race_no;
     for (int s = 0; s < ONLINE_MAX_SEATS; s++) demo.room.seats[s].ready = 0;
