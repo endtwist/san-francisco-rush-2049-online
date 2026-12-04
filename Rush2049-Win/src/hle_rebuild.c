@@ -19,6 +19,11 @@
  *                  sampled), decoded and compressed one tile at a time (load_lightmap)
  * The rebuilt road keeps the N64 road's triangles exactly (the cars sit on it as on the original), and it is drawn before the game's
  * scene, so the game's own decals (the cars' shadows, tyre marks) and the cars land on it depth-tested.
+ *   the replaced   (optional, "replaced" in the stretch's JSON: tools/rebuild/oneframe_replaced.py) the exact N64 triangles a rebuilt scene
+ *                  stands in for, as texture key and centroid (game feet): when present, the look hides exactly those (a triangle of the
+ *                  same key whose centroid is within 0.25 ft of one of them; a tree draw with any of them as a whole) instead of
+ *                  everything in the corridor, and the stretch is active without its GL meshes (render2 draws the rebuilt world; the
+ *                  corridor still says where the camera is inside it)
  * RUSH_REBUILD=0 turns it off; RUSH_REBUILD_EXPOSURE scales its light (default 1). High quality only; Original is untouched. */
 #include "hle_internal.h"
 #include "hle_glb.h"
@@ -87,6 +92,8 @@ struct HleRebuild {
     GLuint prog; GLint locCut, locWet, locMvp, locPrev, locJitter, locNormalM, locKind, locLit, locFactor, locEmit, locExposure, locAlb, locLm, locHasTex;
     float prevMvp[16]; int hasPrev;
     uint8_t *verts; size_t vertsCap;    /* the frame's vertices with the stretch's triangles collapsed */
+    struct { uint64_t key; float c[3]; } *rep; int nrep;   /* the replaced triangles (optional) */
+    int *repHead, *repNext; int repBuckets;                 /* their hash on (key, 1 ft cell) */
     float exposure;
 };
 
@@ -406,8 +413,53 @@ static unsigned char *model_image(const HleGlbModel *m, int image, int *w, int *
     return px;
 }
 
+#define REP_CELL(x) ((int)floorf(x))
+static unsigned rep_hash(uint64_t key, int x, int y, int z)
+{
+    uint64_t h = key ^ ((uint64_t)(uint32_t)x * 0x9E3779B97F4A7C15ull) ^ ((uint64_t)(uint32_t)y * 0xC2B2AE3D27D4EB4Full) ^ ((uint64_t)(uint32_t)z * 0x165667B19E3779F9ull);
+    h ^= h >> 29; h *= 0xBF58476D1CE4E5B9ull; h ^= h >> 32;
+    return (unsigned)h;
+}
+
+/* the replaced triangles: 'RPL1', u32 count, count x (u64 key, f32 x, y, z) */
+static void load_replaced(HleRebuild *b, const char *path)
+{
+    size_t len = 0;
+    unsigned char *d = read_file(path, &len);
+    if (!d) { fprintf(stderr, "[rebuild] %s: not found\n", path); return; }
+    uint32_t n = 0;
+    if (len >= 8 && !memcmp(d, "RPL1", 4)) memcpy(&n, d + 4, 4);
+    if (!n || len < 8 + (size_t)n * 20) { fprintf(stderr, "[rebuild] %s: not a replaced list\n", path); free(d); return; }
+    b->rep = malloc((size_t)n * sizeof *b->rep);
+    b->repBuckets = 1; while (b->repBuckets < (int)n * 2) b->repBuckets <<= 1;
+    b->repHead = malloc((size_t)b->repBuckets * sizeof(int)); b->repNext = malloc((size_t)n * sizeof(int));
+    if (!b->rep || !b->repHead || !b->repNext) { free(d); return; }
+    for (int i = 0; i < b->repBuckets; i++) b->repHead[i] = -1;
+    for (uint32_t i = 0; i < n; i++) {
+        memcpy(&b->rep[i].key, d + 8 + (size_t)i * 20, 8);
+        memcpy(b->rep[i].c, d + 8 + (size_t)i * 20 + 8, 12);
+        unsigned h = rep_hash(b->rep[i].key, REP_CELL(b->rep[i].c[0]), REP_CELL(b->rep[i].c[1]), REP_CELL(b->rep[i].c[2])) & (unsigned)(b->repBuckets - 1);
+        b->repNext[i] = b->repHead[h]; b->repHead[h] = (int)i;
+    }
+    b->nrep = (int)n;
+    free(d);
+    fprintf(stderr, "[rebuild] %s: %d replaced triangles\n", path, b->nrep);
+}
+
+static int replaced(const HleRebuild *b, uint64_t key, float x, float y, float z)
+{
+    for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
+        unsigned h = rep_hash(key, REP_CELL(x) + dx, REP_CELL(y) + dy, REP_CELL(z) + dz) & (unsigned)(b->repBuckets - 1);
+        for (int i = b->repHead[h]; i >= 0; i = b->repNext[i])
+            if (b->rep[i].key == key && fabsf(b->rep[i].c[0] - x) < 0.25f && fabsf(b->rep[i].c[1] - y) < 0.25f && fabsf(b->rep[i].c[2] - z) < 0.25f)
+                return 1;
+    }
+    return 0;
+}
+
 static void unload(HleRebuild *b)
 {
+    free(b->rep); b->rep = NULL; free(b->repHead); b->repHead = NULL; free(b->repNext); b->repNext = NULL; b->nrep = b->repBuckets = 0;
     for (int i = 0; i < b->nprims; i++) {
         glDeleteVertexArrays(1, &b->prims[i].vao);
         glDeleteBuffers(1, &b->prims[i].vbo); glDeleteBuffers(1, &b->prims[i].ibo);
@@ -435,6 +487,12 @@ static void load(HleRebuild *b, int venue, float aniso)
     free(text);
     if (!j) { fprintf(stderr, "[rebuild] %s: not JSON\n", path); return; }
     const Js *o = json_get(j, "origin"), *c = json_get(j, "centre"), *g = json_get(j, "rebuilt_ground_keys"), *k = json_get(j, "keep_keys");
+    const Js *rp = json_get(j, "replaced");
+    if (rp && rp->type == JS_STR) {
+        char rpath[1200];
+        snprintf(rpath, sizeof rpath, "%s/rebuild/%s", b->resources, rp->str);
+        load_replaced(b, rpath);
+    }
     for (int i = 0; o && o->type == JS_ARR && i < 3 && i < o->n; i++) b->origin[i] = (float)json_num(&o->kids[i], 0);
     b->s0 = (float)json_num(json_get(j, "s0"), 0); b->s1 = (float)json_num(json_get(j, "s1"), 0);
     b->halfWidth = (float)json_num(json_get(j, "half_width"), 200);
@@ -457,7 +515,11 @@ static void load(HleRebuild *b, int venue, float aniso)
     snprintf(path, sizeof path, "%s/rebuild/track%d_rebuild.glb", b->resources, venue + 1);
     HleGlbModel m;
     const char *err = NULL;
-    if (hle_glb_read(path, &m, &err) != 0) { fprintf(stderr, "[rebuild] %s: %s\n", path, err ? err : "unreadable"); return; }
+    if (hle_glb_read(path, &m, &err) != 0) {
+        fprintf(stderr, "[rebuild] %s: %s\n", path, err ? err : "unreadable");
+        if (b->nrep) { build_mask(b); b->active = b->mask != NULL; fprintf(stderr, "[rebuild] track %d: the replaced list only (render2 draws)\n", venue + 1); }
+        return;
+    }
     b->tex = calloc((size_t)(m.ntextures ? m.ntextures : 1), sizeof(GLuint));
     g_gpuBytes = 0; g_peak = g_live = 0;
     for (int t = 0; b->tex && t < m.ntextures; t++) {
@@ -524,7 +586,7 @@ static void load(HleRebuild *b, int venue, float aniso)
     int w = 0, h = 0;
     b->lightmap = load_lightmap(b->resources, venue, &w, &h);
     build_mask(b);
-    b->active = b->nprims > 0 && b->mask != NULL;
+    b->active = (b->nprims > 0 || b->nrep > 0) && b->mask != NULL;
     fprintf(stderr, "[rebuild] track %d: %d primitives, %ld triangles, %d textures, lightmap %dx%d, texture memory %.1f MB (%s), largest transient decode %.1f MB, corridor %d stations s %.0f..%.0f\n",
             venue + 1, b->nprims, tris, b->ntex, w, h, g_gpuBytes / 1048576.0, has_s3tc() ? "BC1/BC3" : "RGBA8", g_peak / 1048576.0, b->nst, b->s0, b->s1);
 }
@@ -585,8 +647,24 @@ const uint8_t *hle_rebuild_hide(HleRebuild *b, const HleFrame *f, const uint8_t 
         if (!scene[i] || d->kind != 0 || d->n < 3 || (uint64_t)d->first + d->n > (uint64_t)f->nverts) continue;
         if (d->call >= 0 && d->call < f->ncalls && carCall[d->call]) continue;
         uint64_t key = d->ntiles > 0 && d->tex[0] >= 0 && d->tex[0] < f->ntex ? f->tex[d->tex[0]].key : 0;
-        if (key_in(b->keep, b->nkeep, key)) continue;
+        if (!b->nrep && key_in(b->keep, b->nkeep, key)) continue;   /* (a replaced list names exactly what goes, race furniture too) */
         int tree = hle_forest_kind(f, d, NULL) != HLE_FOREST_NONE;
+        if (b->nrep) {   /* exactly the replaced triangles */
+            for (uint32_t v = d->first; v + 2 < d->first + d->n; v += 3) {
+                float c[3] = { 0, 0, 0 };
+                for (int k = 0; k < 3; k++) {
+                    float q[3];
+                    memcpy(q, b->verts + (size_t)(v + k) * HLE_VERTEX_STRIDE + 6 * 4, 12);
+                    for (int a = 0; a < 3; a++) c[a] += q[a] / 3;
+                }
+                float gx = space->eye[0] + c[0] * inv * space->xSign, gy = space->eye[1] + c[1] * inv, gz = space->eye[2] + c[2] * inv;
+                if (!replaced(b, key, gx, gy, gz)) continue;
+                if (tree) { hidden[i] = 1; any = 1; break; }
+                for (int k = 1; k < 3; k++) memcpy(b->verts + (size_t)(v + k) * HLE_VERTEX_STRIDE, b->verts + (size_t)v * HLE_VERTEX_STRIDE, HLE_VERTEX_STRIDE);
+                any = 1;
+            }
+            continue;
+        }
         int rebuiltGround = key_in(b->ground, b->nground, key);
         for (uint32_t v = d->first; v + 2 < d->first + d->n; v += 3) {
             float p[3][3];
