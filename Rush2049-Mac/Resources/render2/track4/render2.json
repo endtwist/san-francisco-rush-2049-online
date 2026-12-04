@@ -1,0 +1,21 @@
+{
+ "note": "tools/rebuild/oneframe_export.py: the one-frame scene v2b (field 1429) cut back into the game's segments",
+ "model": "track4_stretch.gltf",
+ "sky": "sky.r2hdr",
+ "sky_intensity": 1.0,
+ "lut": "agx_punchy.r2lut",
+ "exposure_ev": 0.3,
+ "light_radius": 0.25,
+ "moon": {
+  "direction": [
+   0.4924,
+   0.6428,
+   -0.5868
+  ],
+  "irradiance": [
+   0.1925,
+   0.2275,
+   0.35
+  ]
+ }
+}
