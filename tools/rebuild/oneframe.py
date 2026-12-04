@@ -471,6 +471,42 @@ def copy_mesh(src, name, uv_scale=None):
     return me
 
 
+def street_sides(base_col):
+    """each building piece's faces: which side is the street (the game's own wheel ground query finds drivable ground at the face's
+    foot on that side: tools/rebuild/keepout_flags.py --ground, through a Python with numpy and scipy). The facade builders put windows,
+    set-backs and projections on that side; a face seen from the frame's camera with the street behind it (the lap comes back past it
+    there) is no longer built inside out"""
+    import subprocess
+    pieces = [o for o in base_col.objects if ROLE_PIECE.get(o.name, ROLE.get(int(o['n64_tex'], 16))) is None]
+    asks, where = [], []
+    for o in pieces:
+        for gi, t in enumerate(F.street_sides(o)):
+            if t is None:
+                continue
+            asks += [S.game(tuple(t[0])), S.game(tuple(t[1]))]
+            where.append((o.name, gi, t[2]))
+    if not asks:
+        return {}
+    src, dst = os.path.join(TEX, '_street_in.npy'), os.path.join(TEX, '_street_out.npy')
+    np.save(src, np.array(asks, np.float64))
+    py = opt('--pil-python', os.environ.get('REBUILD_PYTHON', 'python3'))
+    r = subprocess.run([py, '-I', os.path.join(HERE, 'keepout_flags.py'), src, dst, '--ground'], capture_output=True, text=True)
+    print(r.stdout.strip() or r.stderr[-400:])
+    if not os.path.exists(dst):
+        return {}
+    ok = np.load(dst)[:, 0]
+    out = {}
+    for k, (name, gi, n0) in enumerate(where):
+        lst = out.setdefault(name, [])
+        while len(lst) <= gi:
+            lst.append(None)
+        lst[gi] = (bool(ok[2 * k]), bool(ok[2 * k + 1]), n0)
+    os.remove(src); os.remove(dst)
+    flips = sum(1 for v in out.values() for t in v if t and t[0] != t[1])
+    print('STREET sides', len(where), 'faces;', flips, 'with drivable ground on one side only')
+    return out
+
+
 def remaster():
     bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'base.blend'), load_ui=False)
     sc = bpy.context.scene
@@ -493,6 +529,7 @@ def remaster():
     for k, w, h in zip(d['texkeys'], d['texw'], d['texh']):
         sizes[int(k)] = (int(w), int(h))
     fam = NR.texture_info(d)
+    street = street_sides(base_col)
     trees, lamps, frames, chevrons = [], [], [], []
     grass_obs = []
     fac_obs = []
@@ -567,7 +604,7 @@ def remaster():
                 if ('sfac', key) not in M:
                     M[('sfac', key)] = F.struct_materials('%016x' % key, tex_array(d, key), F.STRUCT[key], pbr, ART)[:2]
                 mats, kind = M[('sfac', key)]
-                res = F.build_struct('of_' + src.name, src, key, tex_array(d, key), camera()[0], mats, seed=seed)
+                res = F.build_struct('of_' + src.name, src, key, tex_array(d, key), camera()[0], mats, seed=seed, street=street.get(src.name))
                 if res:
                     fac_obs.append(tagged(res[0].name, res[0], None, src, col, {'facade_kind': kind, 'windows': res[1]}))
                     continue
@@ -575,7 +612,7 @@ def remaster():
                 sp = F.spec(tex_array(d, key))
                 M[('fac', key)] = (sp,) + F.materials('%016x' % key, sp, pbr, ART)
             sp, mats, kind = M[('fac', key)]
-            me, nwin = F.build('of_' + src.name, src, sp, camera()[0], mats, seed=seed)
+            me, nwin = F.build('of_' + src.name, src, sp, camera()[0], mats, seed=seed, street=street.get(src.name))
             ob = tagged(me.name, me, None, src, col, {'facade_kind': kind, 'windows': nwin})
     centre = lambda o: sum((o.matrix_world @ v.co for v in o.data.vertices), Vector()) / len(o.data.vertices)
     for ob in chevrons:   # the board's other animation frames: the same faces, replaced by the same board

@@ -185,6 +185,40 @@ class Mesh:
             self.poly([p(*t) for t in q], mi)
 
 
+def street_sides(ob):
+    """per face of a piece, test points at its foot 2.5 m out on either side (Blender), for the caller to ask the game which side has
+    drivable ground: [(on the +normal side, on the -normal side)] in face_groups order"""
+    out = []
+    for g in face_groups(ob):
+        hull = convex_hull(g['uv'])
+        if len(hull) < 3:
+            out.append(None)
+            continue
+        O, T, B, n = g['O'], g['T'], g['B'], g['n']
+        pts = [O + T * u + B * v for u, v in hull]
+        c = sum(pts, Vector()) / len(pts)
+        foot = min(p.z for p in pts)
+        h = Vector((n.x, n.y, 0))
+        if h.length < 1e-6:
+            out.append(None)
+            continue
+        h.normalize()
+        out.append((Vector((c.x, c.y, foot)) + h * 2.5, Vector((c.x, c.y, foot)) - h * 2.5, n.copy()))
+    return out
+
+
+def street_side(street, gi, n):
+    """the face's outward normal: toward the side where the game has drivable ground at its foot (street: per face (+n drivable,
+    -n drivable, the face's own normal) from the caller); where both or neither side has it, the camera's side as before"""
+    if not street or gi >= len(street) or street[gi] is None:
+        return n
+    plus, minus, n0 = street[gi]
+    if plus == minus:
+        return n
+    out = n0 if plus else -n0
+    return out
+
+
 def set_back(M, spans):
     """each face's new geometry moved PROJ back along its outward normal: its bays' fronts and cornices end at the original's plane"""
     for k, (v0, n) in enumerate(spans):
@@ -195,7 +229,7 @@ def set_back(M, spans):
             M.v[i] = tuple(Vector(M.v[i]) - n * PROJ)
 
 
-def build(name, ob, sp, eye, mats, seed=0, mirror=True):
+def build(name, ob, sp, eye, mats, seed=0, mirror=True, street=None):
     """the new face(s) for the piece ob from its facade spec sp: one mesh, material slots per mats (wall, glass, lit_a, lit_b,
     lit_c, frame, ledge)"""
     W, H = sp['w'], sp['h']
@@ -203,7 +237,7 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True):
     M = Mesh()
     WALL, GLASS, LIT0, FRAMEM, LEDGE = 0, 1, 2, 5, 6
     spans = []   # (first vertex, outward normal) per face: each face set back after (set_back)
-    for g in face_groups(ob):
+    for gi, g in enumerate(face_groups(ob)):
         v_start = len(M.v)
         O, T, B, n = g['O'], g['T'], g['B'], g['n']
         hull = convex_hull(g['uv'])
@@ -214,6 +248,7 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True):
         cw = world(*c_uv)
         if n.dot(eye - cw) < 0:
             n = -n                                   # out: toward the street (the camera's side)
+        n = street_side(street, gi, n)
         spans.append((v_start, n.copy()))
         umin, umax = min(p[0] for p in hull), max(p[0] for p in hull)
         vmin, vmax = min(p[1] for p in hull), max(p[1] for p in hull)
@@ -641,7 +676,7 @@ def _unit(M, p00, p10, p11, p01, n, kind, lit_mat, rnd):
     return 1
 
 
-def build_struct(name, ob, key, tex, eye, mats, seed=0):
+def build_struct(name, ob, key, tex, eye, mats, seed=0, street=None):
     """the new face(s) for the piece ob from its structural spec; None if its texture has none"""
     st = STRUCT.get(key)
     if st is None:
@@ -663,7 +698,7 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0):
     M = Mesh()
     nwin = 0
     spans = []   # (first vertex, outward normal) per face: each face set back after (set_back)
-    for g in face_groups(ob):
+    for gi, g in enumerate(face_groups(ob)):
         v_start = len(M.v)
         O, T, B, n = g['O'], g['T'], g['B'], g['n']
         hull = convex_hull(g['uv'])
@@ -673,6 +708,7 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0):
         cw = world(sum(p[0] for p in hull) / len(hull), sum(p[1] for p in hull) / len(hull))
         if n.dot(eye - cw) < 0:
             n = -n
+        n = street_side(street, gi, n)
         spans.append((v_start, n.copy()))
         umin, umax = min(p[0] for p in hull), max(p[0] for p in hull)
         vmin, vmax = min(p[1] for p in hull), max(p[1] for p in hull)

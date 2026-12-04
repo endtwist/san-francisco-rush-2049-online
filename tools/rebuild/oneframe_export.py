@@ -18,8 +18,10 @@ The re-slicing (oneframe_reslice.md):
   3. grown objects that are one mesh across segments (the cable car tracks, the kerb, the fence's posts and rails, the grass cards)
      are cut: each triangle goes to the segment nearest its centroid; trees and lamps go whole with the segment of their foot
   4. lights: KHR_lights_punctual on their nodes under their segment, and each seg_<n> node's extras.lights lists them; the area
-     lights become spots of the same power and aim (export_v2.py); the facades' cool wash (light-linked to the facades in Cycles,
-     which glTF cannot say) is left out, their warm spill kept
+     lights become spots of the same power and aim (export_v2.py); the facades' lights (their warm spill and cool wash, light-linked to
+     the facades in Cycles, which glTF cannot say: in render2 they would light the cars passing too) are left out, their lit windows
+     carry them; the street lamps' floods, their sleeves and the board's light at LAMP_SCALE, SLEEVE_SCALE, BOARD_SCALE of
+     their Cycles power (at full power they wash out the cars passing them in render2)
   5. materials: the new PBR sets in place of the original's textures. World-projected sets (Cycles' box projection on object
      coordinates) get real uvs of the same projection and scale; procedural ones are made textures or constants: the chain link's
      wire (its alpha), the lit rooms' glow (its mean), the wet road's puddle roughness (its mean). The road's paint is a decal layer
@@ -51,6 +53,11 @@ def opt(name, default):
 
 
 GRASS_CARDS = int(opt('--grass-cards', '60000'))
+LAMP_SCALE = float(opt('--lamp-scale', '0.35'))
+# the lamps' amber sleeves (a point light 1.5 m up beside the road) and the board's light (an area light made a spot aimed at the oncoming
+# cars): their glow is their emission; as lights at their Cycles power they wash out the cars passing them in render2
+SLEEVE_SCALE = float(opt('--sleeve-scale', '0.1'))
+BOARD_SCALE = float(opt('--board-scale', '0.25'))
 TEXDIR = os.path.join(OUT, 'textures')
 os.makedirs(TEXDIR, exist_ok=True)
 GEN = os.path.join(OUT, 'textures', 'generated')
@@ -330,7 +337,7 @@ PY = os.environ.get('REBUILD_PYTHON', 'python3')
 S_ = C.Space(C.load_layout())
 
 
-def keepout(points_blender):
+def keepout(points_blender, ground=False):
     """(car, eye) flags for Blender points: the game's cars' volume, its chase camera's eye (tools/rebuild/keepout_flags.py)"""
     import subprocess
     pts = np.array([S_.game(tuple(p)) for p in points_blender], np.float64).reshape(-1, 3)
@@ -338,7 +345,7 @@ def keepout(points_blender):
         return np.zeros((0, 2), bool)
     src, dst = os.path.join(GEN, '_ko_in.npy'), os.path.join(GEN, '_ko_out.npy')
     np.save(src, pts)
-    r = subprocess.run([PY, '-I', os.path.join(HERE, 'keepout_flags.py'), src, dst], capture_output=True, text=True)
+    r = subprocess.run([PY, '-I', os.path.join(HERE, 'keepout_flags.py'), src, dst] + (['--ground'] if ground else []), capture_output=True, text=True)
     print(r.stdout.strip() or r.stderr[-500:])
     out = np.load(dst)
     os.remove(src); os.remove(dst)
@@ -373,10 +380,10 @@ def grass_cards(col, eye):
     for (mw, parent), k_, r_ in zip(pts, keep_p, rnd):
         if r_ < k_:
             by_parent.setdefault(parent.name, []).append(mw)
-    # where a card stands on the course (the game's cars' volume begins 0.15 m over its ground), it is cut to lawn height: nothing of
-    # it in a car's way
+    # where a card stands on ground a car can reach (the game's own ground query finds a drivable poly under it: the drive runs up
+    # the bank), it is cut to lawn height: the cars' volume begins 0.15 m over the ground, nothing of the grass in a car's way
     allm = [mw for mws in by_parent.values() for mw in mws]
-    flags = keepout([mw.translation + Vector((0, 0, 0.2)) for mw in allm])
+    flags = keepout([mw.translation for mw in allm], ground=True)
     on_course = {id(mw): bool(f[0]) for mw, f in zip(allm, flags)}
     obs = []
     for pname, mws in by_parent.items():
@@ -531,10 +538,15 @@ def main():
         bpy.data.objects.remove(bpy.data.objects[n], do_unlink=True)
     print('TREES', len(trees) - len(bad), 'kept,', len(bad), 'left out (in the game\'s open space)')
     label(col)
-    # lights: the facades' wash out (light-linked in Cycles: glTF cannot), areas to spots
+    # lights: the facades' wash out (light-linked in Cycles: glTF cannot), areas to spots; the street lamps' floods at LAMP_SCALE of
+    # their Cycles power (render2 at full power washes out the cars passing under them)
     for o in list(col.objects):
+        for pre, k in (('of_lamp_flood', LAMP_SCALE), ('of_lamp_sleeve', SLEEVE_SCALE), ('of_chevron_light', BOARD_SCALE)):
+            if o.type == 'LIGHT' and o.name.startswith(pre):
+                o.data = o.data.copy()
+                o.data.energy *= k
         if o.type == 'LIGHT':
-            if o.name.startswith('of_facade_wash'):
+            if o.name.startswith(('of_facade_wash', 'of_facade_spill')):   # (light-linked to the facades in Cycles: here they would light the cars too)
                 bpy.data.objects.remove(o, do_unlink=True)
             elif o.data.type == 'AREA':
                 area_to_spot(o)
@@ -691,6 +703,9 @@ def manifest(sc):
         'lut': 'agx_punchy.r2lut',
         'exposure_ev': float(opt('--exposure-ev', '0.3')),
         'light_radius': 0.25,
+        # the lights render2 makes from the game's own track draws (its in-place heuristics: bright texels, lamp-like posts): this scene
+        # brings its lamps; on the game's buildings left standing beside it those lights wash out the cars passing (fields 1380-1410)
+        'settings': {'track_lights': 0},
         'moon': {'direction': [round(d.x, 4), round(d.z, 4), round(-d.y, 4)],
                  'irradiance': [round(moon.data.energy * c, 4) for c in moon.data.color]},
     }

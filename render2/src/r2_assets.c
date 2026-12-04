@@ -8,6 +8,7 @@
  *   lut            the view transform as a 3D LUT (.r2lut: tools/render2/agx_lut.py)
  *   probes         reflection probe positions and radii [x, y, z, r] (glTF space): captured by the renderer (r2_probes.c)
  *   exposure_ev, light_radius, sky_intensity   the look's defaults
+ *   settings       {name: value}: render2's settings (render2_set) for this scene
  * Every path is relative to the folder. */
 #include "r2_internal.h"
 #include "r2_json.h"
@@ -364,6 +365,10 @@ static void manifest_fetched(void *user, uint8_t *bytes, size_t length)
     r->exposureEv = (float)r2_json_number(r2_json_get(j, "exposure_ev"), r->exposureEv);
     r->lightRadius = (float)r2_json_number(r2_json_get(j, "light_radius"), r->lightRadius);
     r->skyScale = (float)r2_json_number(r2_json_get(j, "sky_intensity"), r->skyScale);
+    /* the scene's own values of render2's settings (r2_settings.c names): a rebuilt scene that brings its own lamps turns the lights
+     * render2 makes from the game's track draws (track_lights) down, for one */
+    const R2Json *set = r2_json_get(j, "settings");
+    for (int i = 0; set && set->keys && i < set->n; i++) render2_set(r, set->keys[i], (float)r2_json_number(&set->kids[i], 0));
     r2_json_free(j);
 }
 
