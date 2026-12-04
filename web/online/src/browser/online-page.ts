@@ -1136,7 +1136,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
 
     /** The host has been silent: tell the lobby (one report at a time; the session repeats them while it stays silent). */
     private reportHostSilent(hostSeat: number, term: number, humans: number[], next: number) {
-      if (this.lobbyAsk) return;
+      if (this.lobbyAsk || this.raceOverAtLobby) return;
       if (this.silentLogged !== `${hostSeat}/${term}`) console.log(`[online] host seat ${hostSeat} silent (term ${term}): reporting it`);
       this.silentLogged = `${hostSeat}/${term}`;
       this.lobbyAsk = client
@@ -1145,10 +1145,16 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           if (t.hostLive) this.hostLiveAtLobby(t.hostSeat, t.term);
           this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'report answer');
         })
-        .catch((e: Error) => console.warn(`[online] host-lost report: ${e.message}`))
+        .catch((e: Error) => {
+          // the lobby's race is over (the host finished it): this page's reports change nothing any more; it says so once
+          const over = (e as { code?: string }).code === 'not_racing';
+          if (!over || !this.raceOverAtLobby) console.warn(`[online] host-lost report: ${e.message}`);
+          if (over) this.raceOverAtLobby = true;
+        })
         .finally(() => (this.lobbyAsk = null));
     }
 
+    private raceOverAtLobby = false;
     private silentLogged = '';
 
     /**

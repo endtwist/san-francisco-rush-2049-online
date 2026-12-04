@@ -909,12 +909,7 @@ export class WorkerMatch {
         // the lobby's race is over (the host finished it): this page's reports change nothing any more; it says so once
         const over = (e as { code?: string }).code === 'not_racing';
         if (!over || !this.raceOverAtLobby) console.warn(`[online] host-lost report: ${e.message}`);
-        if (over && !this.raceOverAtLobby) {
-          // and this page cannot reach the timeline that finished it: it leaves the race as after a lost connection
-          this.raceOverAtLobby = true;
-          console.log('[online] the race is over at the lobby, and this page never reached its timeline: leaving');
-          if (!this.finishedAt && !this.closed) void this.leave('connection lost');
-        }
+        if (over) this.raceOverAtLobby = true;
       })
       .finally(() => (this.lobbyAsk = null));
   }
