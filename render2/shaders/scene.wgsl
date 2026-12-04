@@ -359,6 +359,12 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
     let viewPos = frame.view * vec4f(in.world, 1.0);
     let viewDepth = -viewPos.z;
 
+    // a baked surface (the lightmap holds its diffuse light, direct and bounced: tools/rebuild/oneframe_bake.py): the punctual lights and
+    // the moon add their specular only (the lamps' glints on the wet road, the rails); its albedo goes to the lightmap's term below
+    let baked = material.flags.y == 1u && frame.settings.y > 0.0;
+    let bakedAlbedo = s.albedo;
+    if (baked) { s.albedo = vec3f(0.0); }
+
     // punctual lights: this cluster's (a probe capture has no clusters: every light)
     var direct = vec3f(0.0);
     var lightCount = 0u;
@@ -405,7 +411,8 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
 
     // indirect diffuse: the baked GI where the material has it, else the probes' most blurred level
     var indirect: vec3f;
-    if (material.flags.y == 1u && frame.settings.y > 0.0) {
+    if (baked) {
+        s.albedo = bakedAlbedo;
         indirect = decode_lightmap(in.uv1) * frame.settings.y;
     } else if (capture || frame.probeInfo.x < 0.5) {
         indirect = frame.skyAmbient.rgb * (0.5 + 0.5 * s.normal.y) * PI;

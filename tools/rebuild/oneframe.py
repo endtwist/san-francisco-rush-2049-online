@@ -10,6 +10,7 @@ the same outlines, the look and the light in Cycles, from the game's own camera.
     --camera JSON   render2's capture of the frame (eye, forward, up in its world: game feet x -1 times 0.3048; default
                     tools/rebuild/oneframe_camera_f1429.json)
     --dump NPZ      tools/rebuild/extract.py's dump      --radius FT (default 900)   --samples N   --res WxH
+    --eyes JSON     the whole stretch: pieces within --radius of any of the drive's eyes (tools/rebuild/ingame_eyes.json, radius 600)
 
 A piece: the original's triangles of one texture joined by shared corners (the dump has no draw-list object ids; a piece's id is its
 texture key and its index among that key's pieces, and the road segment of the collision resource nearest it: n64_tex, n64_piece,
@@ -47,6 +48,8 @@ S = C.Space(L)
 CAM = json.load(open(opt('--camera', os.path.join(HERE, 'oneframe_camera_f1429.json'))))
 DUMP = opt('--dump', os.path.join(C.LANE, 'work', 'layout.npz'))
 RADIUS = float(opt('--radius', '900'))
+# --eyes JSON (tools/rebuild/ingame_eyes.json): the drive's cameras in game feet; with it the base is the whole stretch the drive sees
+EYES = np.array([e['eye_game_ft'] for e in json.load(open(opt('--eyes', '')))['eyes']]) if '--eyes' in argv else None
 ART = opt('--art', os.path.join(C.LANE, 'art2'))
 TEX = os.path.join(OUT, 'tex')
 # the dump's passing effects, not the track: the cars' tyre smoke and dust puffs, the skid streaks (drawn without depth, white)
@@ -104,7 +107,11 @@ def pieces():
                 fx.add(int(k))
     area = np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1) / 2
     smoke = np.isin(M[:, 0], np.array(sorted(fx), np.uint64)) & ((area < 60) | np.isin(M[:, 0], np.array(EFFECTS, np.uint64)))   # (a fence panel is big)
-    sel = (np.linalg.norm(v, axis=1) < RADIUS) & ((v @ f) > -80) & (M[:, 2] == 0) & ~smoke
+    if EYES is not None:   # the whole stretch: every piece within RADIUS of any of the drive's eyes (front and back)
+        near = np.min(np.linalg.norm(c[:, None, :] - EYES[None], axis=2), axis=1) < RADIUS
+    else:
+        near = (np.linalg.norm(v, axis=1) < RADIUS) & ((v @ f) > -80)
+    sel = near & (M[:, 2] == 0) & ~smoke
     out = []
     for key in sorted(set(M[sel, 0].tolist())):
         idx = np.flatnonzero(sel & (M[:, 0] == key))
@@ -365,17 +372,30 @@ def road_paint(d, key):
         for c in TRACKS:
             band(c - 13, c + 13, (0.40, 0.39, 0.37))
             band(c - 13.4, c - 13, (0.12, 0.12, 0.12)); band(c + 13, c + 13.4, (0.12, 0.12, 0.12))
+            # the rails as the paint layer carries them too (the original's read from far off as its texels' bright lines; a 6.5 cm
+            # strip of geometry alone thins to nothing past 15 m): each rail's polished head, its flangeway groove inside it, the
+            # cable slot's lips and slot; at the gauge (14 of the original's texels: 3 ft 6 in)
+            for side in (-1, 1):
+                r_ = c + side * 7.0
+                band(r_ - 0.45, r_ + 0.45, (0.74, 0.74, 0.76))
+                g0 = r_ - side * 0.45
+                band(min(g0, g0 - side * 0.5), max(g0, g0 - side * 0.5), (0.03, 0.03, 0.03))
+            band(c - 0.75, c - 0.2, (0.6, 0.6, 0.62)); band(c + 0.2, c + 0.75, (0.6, 0.6, 0.62)); band(c - 0.2, c + 0.2, (0.02, 0.02, 0.02))
     wcol = (0.45, 0.45, 0.43) if key in KERB else (0.86, 0.86, 0.84)
     for m, col in ((up(white), wcol), (up(yellow), (0.95, 0.66, 0.06))):
         a[..., :3] = a[..., :3] * (1 - m[..., None]) + np.array(col) * m[..., None]
         a[..., 3] = np.maximum(a[..., 3], m)
     rng = np.random.default_rng(key & 0xffff)
     a[..., :3] *= (1 + rng.normal(0, 0.05, (H, W, 1)))
-    a[..., 3] *= np.clip(1 - rng.random((H, W)) ** 6 * 0.6, 0, 1)   # worn
+    keep = np.zeros(W, bool)   # (the rails and slots: not worn away)
+    if key in RAILS:
+        for c in TRACKS:
+            keep |= np.abs(x - c) < 7.9
+    a[..., 3] = np.where(keep[None, :], a[..., 3], a[..., 3] * np.clip(1 - rng.random((H, W)) ** 6 * 0.6, 0, 1))   # worn
     return save_png('of_road_paint_%016x' % key, np.clip(a, 0, 1)), w, h
 
 
-def pbr(name, tid, tile, tint=(1, 1, 1), rough=0.7, metal=0.0, world=True):
+def pbr(name, tid, tile, tint=(1, 1, 1), rough=0.7, metal=0.0, world=True, root=None):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -389,7 +409,7 @@ def pbr(name, tid, tile, tint=(1, 1, 1), rough=0.7, metal=0.0, world=True):
         nt.links.new(tc.outputs['Object' if world else 'UV'], mp.inputs['Vector'])
         def tex(suffix, colour=True):
             t = nt.nodes.new('ShaderNodeTexImage')
-            t.image = img(os.path.join(POLYHAVEN, f'{tid}_{suffix}.png'), colour)
+            t.image = img(os.path.join(root or POLYHAVEN, f'{tid}_{suffix}.png'), colour)
             t.projection = 'BOX'
             t.projection_blend = 0.25
             nt.links.new(mp.outputs['Vector'], t.inputs['Vector'])
@@ -411,6 +431,53 @@ def pbr(name, tid, tile, tint=(1, 1, 1), rough=0.7, metal=0.0, world=True):
     else:
         b.inputs['Base Color'].default_value = (*tint, 1)
     return m
+
+
+def slab_material(name, grey, slab):
+    """a city sidewalk (ours, drawn here): light grey concrete slabs `slab` m square in world space, 9 mm joints, a scored line across
+    each slab's middle, each slab its own tone, the grain of a CC0 brushed concrete, wear and old stains; matte (roughness 0.75-0.9,
+    damp patches to 0.55, never a mirror); the joints as grooves in its normal map. grey: the slabs' sRGB grey"""
+    N = 1024
+    P = 2 * slab                       # the tile: 2 x 2 slabs
+    yy, xx = (np.mgrid[0:N, 0:N] + 0.5) / N * P
+    rng = np.random.default_rng(zlib.crc32(name.encode()))
+    im = img(os.path.join(POLYHAVEN, 'brushed_concrete_albedo.png'))
+    dw, dh = im.size
+    det = np.empty(dw * dh * 4, np.float32)
+    im.pixels.foreach_get(det)
+    det = det.reshape(dh, dw, 4)[..., :3].mean(-1)
+    gy = (yy / 1.5 * dh).astype(int) % dh
+    gx = (xx / 1.5 * dw).astype(int) % dw
+    grain = det[gy, gx] / max(float(det.mean()), 1e-4)
+    sx, sy = (xx // slab).astype(int), (yy // slab).astype(int)
+    tone = (1 + rng.normal(0, 0.05, (2, 2)))[sy, sx]
+    fx, fy = xx % slab, yy % slab
+    dj = np.minimum(np.minimum(fx, slab - fx), np.minimum(fy, slab - fy))   # to the joint
+    joint = np.clip(1 - (dj - 0.0045) / 0.003, 0, 1)
+    ds = np.abs(fy - slab / 2)
+    score = np.clip(1 - (ds - 0.0015) / 0.002, 0, 1) * 0.5
+    nz = np.zeros((N, N))
+    for f_, a_ in ((4, 0.5), (9, 0.3), (21, 0.2)):   # (a periodic noise: sums of waves of whole periods)
+        for _ in range(4):
+            kx, ky, ph = rng.integers(1, f_ + 1), rng.integers(-f_, f_ + 1), rng.uniform(0, 6.3)
+            nz += a_ * np.sin(2 * np.pi * (kx * xx + ky * yy) / P + ph) / 4
+    stain = np.clip((nz - 0.25) * 3, 0, 1)
+    srgb2lin = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    lin2srgb = lambda c: np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(np.maximum(c, 0), 1 / 2.4) - 0.055)
+    base = float(srgb2lin(grey)) * tone * (0.65 + 0.35 * grain) * (1 - 0.25 * stain) * (1 - 0.7 * joint) * (1 - 0.3 * score)
+    spots = rng.random((N, N)) > 0.99985   # (old gum)
+    base[spots] *= 0.55
+    alb = np.repeat(lin2srgb(np.clip(base, 0, 1))[..., None], 3, -1) * np.array([1.0, 1.0, 1.02])
+    rough = np.clip(0.85 - 0.3 * np.clip((nz - 0.35) * 4, 0, 1) + 0.05 * (grain - 1), 0.55, 0.95)
+    h = -(joint * 1.0 + score * 0.4) + 0.08 * grain
+    gx_, gy_ = np.gradient(h, axis=1), np.gradient(h, axis=0)
+    nrm = np.stack([-gx_ * 6, gy_ * 6, np.ones_like(h)], -1)
+    nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True)
+    for nm, a, colour in ((name + '_albedo', alb, True), (name + '_normal', nrm * 0.5 + 0.5, False), (name + '_rough', np.repeat(rough[..., None], 3, -1), False)):
+        rgba = np.ones((N, N, 4), np.float32)
+        rgba[..., :3] = a
+        save_png(nm, rgba)
+    return pbr(name, name, P, (1, 1, 1), 0.6, root=TEX)   # (rough 0.6: its roughness map as it is)
 
 
 def road_material(paint, name='of_road'):
@@ -515,8 +582,8 @@ def remaster():
     sc.collection.children.link(col)
     fence_t, chev_t, chev_e = make_textures()
     M = {
-        'pavement': pbr('of_pavement', 'concrete_pavement', 2.4, (0.5, 0.5, 0.53), 0.15),
-        'plaza': pbr('of_plaza', 'concrete_pavement', 3.0, (0.32, 0.32, 0.35), 0.1),
+        'pavement': slab_material('of_pavement', 0.62, 1.35),
+        'plaza': slab_material('of_plaza', 0.5, 1.5),
         'grass': pbr('of_grass', 'leafy_grass', 2.0, (0.9, 1.4, 0.6), 0.85),
         'far_ground': pbr('of_far', 'brushed_concrete', 8.0, (0.25, 0.27, 0.3), 0.8),
         'retaining_wall': pbr('of_wall', 'concrete_wall_003', 2.6, (0.55, 0.6, 0.55), 0.8),
@@ -554,6 +621,8 @@ def remaster():
                 cable_tracks(src, w, col)
         elif role in ('pavement', 'plaza', 'grass', 'far_ground', 'retaining_wall'):
             ob = tagged('of_' + src.name, copy_mesh(src, 'of_' + src.name), M[role], src, col)
+            if role == 'pavement':
+                kerb(ob, src, col)   # (its edges along the road: a kerb, its gutter)
             if role == 'grass':
                 grass_obs.append(ob)   # (the blades last: after every operator, which would re-evaluate them)
         elif role == 'fence':
@@ -610,10 +679,13 @@ def remaster():
                     continue
             if ('fac', key) not in M:
                 sp = F.spec(tex_array(d, key))
-                M[('fac', key)] = (sp,) + F.materials('%016x' % key, sp, pbr, ART)
+                gs = F.face_groups(src)
+                tile_m = (float(np.median([g['T'].length for g in gs])), float(np.median([g['B'].length for g in gs]))) if gs else (4.0, 12.0)
+                M[('fac', key)] = (sp,) + F.materials('%016x' % key, sp, pbr, ART, facade_src(d, key), tile_m, TEX)
             sp, mats, kind = M[('fac', key)]
             me, nwin = F.build('of_' + src.name, src, sp, camera()[0], mats, seed=seed, street=street.get(src.name))
             ob = tagged(me.name, me, None, src, col, {'facade_kind': kind, 'windows': nwin})
+            fac_obs.append(ob)
     centre = lambda o: sum((o.matrix_world @ v.co for v in o.data.vertices), Vector()) / len(o.data.vertices)
     for ob in chevrons:   # the board's other animation frames: the same faces, replaced by the same board
         c = centre(bpy.data.objects[ob['replaces']])
@@ -962,6 +1034,19 @@ def tex_array(d, key):
     return a
 
 
+PACK_TEX = os.path.join(C.ROOT, 'Rush2049-Mac', 'Resources', 'pack', 'textures')
+
+
+def facade_src(d, key):
+    """a facade's texels for its wall's colour: the remaster pack's texture for the key where it has one (the Dreamcast's, as the game
+    draws it with the pack on), else the original's; (h, w, 3) sRGB, row 0 the top"""
+    for nm in ('%016X' % key, '%016x' % key):
+        p = os.path.join(PACK_TEX, nm + '.png')
+        if os.path.exists(p):
+            return F._image_rgb(p)
+    return tex_array(d, key)[..., :3].copy()
+
+
 def iso_u(src, texel, w):
     """the line where the road's texture coordinate across (in the original's texels, mirrored: 0..2w) equals texel: segments
     [(p0, p1, across unit, normal)] through the piece's triangles"""
@@ -1008,13 +1093,13 @@ def cable_tracks(src, w, col):
         m_steel.use_nodes = True
         nt = m_steel.node_tree
         b = nt.nodes['Principled BSDF']
-        b.inputs['Base Color'].default_value = (0.56, 0.55, 0.53, 1)
+        b.inputs['Base Color'].default_value = (0.78, 0.77, 0.75, 1)   # (polished by the wheels: bright steel that takes the lamps)
         b.inputs['Metallic'].default_value = 1.0
         tc = nt.nodes.new('ShaderNodeTexCoord')
         nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 3.0; nz.inputs['Detail'].default_value = 6
         nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
         mr = nt.nodes.new('ShaderNodeMapRange')
-        mr.inputs['To Min'].default_value, mr.inputs['To Max'].default_value = 0.12, 0.42
+        mr.inputs['To Min'].default_value, mr.inputs['To Max'].default_value = 0.1, 0.3
         nt.links.new(nz.outputs['Fac'], mr.inputs['Value'])
         nt.links.new(mr.outputs['Result'], b.inputs['Roughness'])
         m_dark = bpy.data.materials.new('of_rail_groove')
@@ -1333,12 +1418,21 @@ def kerb(sw, src, col):
         ey = ez.cross(ex)
         bmesh.ops.transform(out, matrix=Matrix((ex, ey, ez)).transposed().to_4x4(), verts=r['verts'])
         bmesh.ops.translate(out, vec=tuple((a + b) / 2 + ey * 0.09 + ez * 0.05), verts=r['verts'])
+        # the gutter: a 0.3 m band of smoother, darker concrete on the road at the kerb's foot
+        g = [a + ez * 0.003, b + ez * 0.003, b - ey * 0.3 + ez * 0.003, a - ey * 0.3 + ez * 0.003]
+        gv = [out.verts.new(tuple(q)) for q in g]
+        gf = out.faces.new(gv)
+        if gf.normal.dot(ez) < 0:
+            gf.normal_flip()
+        gf.material_index = 1
     bm.free()
     km = bpy.data.meshes.new('of_kerb_' + src.name)
     out.to_mesh(km)
     out.free()
     m = bpy.data.materials.get('of_kerb') or pbr('of_kerb', 'concrete_wall_003', 1.2, (0.75, 0.74, 0.72), 0.55)
-    ob = tagged(km.name, km, m, src, col)
+    mg = bpy.data.materials.get('of_kerb_gutter') or pbr('of_kerb_gutter', 'brushed_concrete', 1.5, (0.3, 0.3, 0.31), 0.6)
+    km.materials.append(m)
+    ob = tagged(km.name, km, mg, src, col)
     mod = ob.modifiers.new('round', 'BEVEL')
     mod.width = 0.02
     mod.segments = 2
@@ -1491,13 +1585,17 @@ def facade_lights(obs, col):
         vs = [mw @ v.co for v in src.data.vertices]
         polys = sorted(src.data.polygons, key=lambda p_: -p_.area)
         nrm = (mw.to_3x3() @ polys[0].normal).normalized()
+        c = sum(vs, Vector()) / len(vs)
+        if nrm.dot(eye - c) < 0:
+            nrm = -nrm
+        # the facade's street side as its builder chose it (oneframe_facade.street_side): its walls' outward normals, area-weighted
+        out_ = sum((p_.normal * p_.area for p_ in o.data.polygons if p_.material_index == 0), Vector())
+        if out_.length > 1e-6 and abs(out_.normalized().dot(nrm)) > 0.5:
+            nrm = out_.normalized()
         nrm.z = 0
         if nrm.length < 1e-6:
             continue
         nrm.normalize()
-        c = sum(vs, Vector()) / len(vs)
-        if nrm.dot(eye - c) < 0:
-            nrm = -nrm
         right = up.cross(nrm).normalized()
         xs = [(v - c).dot(right) for v in vs]
         z0, z1 = min(v.z for v in vs), max(v.z for v in vs)

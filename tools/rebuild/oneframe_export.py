@@ -59,9 +59,14 @@ LAMP_SCALE = float(opt('--lamp-scale', '1.0'))
 SLEEVE_SCALE = float(opt('--sleeve-scale', '1.0'))
 # the facades' lights (their warm spill from the street and soft wash: light-linked to the facades in Cycles, here lighting what stands near
 # them too): kept, the facades read as in v2b
-FACADE_LIGHTS = '--no-facade-lights' not in argv
-SPILL_SCALE = float(opt('--spill-scale', '3.5'))   # the facades' warm spill from the street (render2 has no bounce light: the walls' fill)
-WASH_SCALE = float(opt('--wash-scale', '0.25'))     # their wash: the street's light over the whole wall (facade_spills; 0: none)
+# --bake: v2b's lighting baked into a lightmap (oneframe_bake.py): the facades' lights are in it (and out of the export), no spills
+BAKE = '--bake' in argv
+BAKE_SIZE = int(opt('--bake-size', '4096'))
+BAKE_SAMPLES = int(opt('--bake-samples', '512'))
+LIGHTMAP = []
+FACADE_LIGHTS = '--no-facade-lights' not in argv and not BAKE
+SPILL_SCALE = float(opt('--spill-scale', '0'))   # the facades' warm spill from the street (render2 has no bounce light: the walls' fill)
+WASH_SCALE = float(opt('--wash-scale', '0'))     # their wash: the street's light over the whole wall (facade_spills; 0: none)
 WASH_RANGE = float(opt('--wash-range', '30.0'))
 WASH_OUT = float(opt('--wash-out', '14.0'))         # metres out from the wall, on its street side
 SPILL_RANGE = float(opt('--spill-range', '12.0'))  # the spills' reach (render2 otherwise derives it from the power: 100 m and more)
@@ -741,21 +746,6 @@ def main():
             bpy.data.objects.remove(o, do_unlink=True)
             gone += 1
     print('KEPT_ORIGINAL', gone, 'rebuilt objects dropped')
-    facade_spills(col, segs)
-    board_lights(col)
-
-    # lights: the facades' wash out (light-linked in Cycles: glTF cannot), areas to spots; the street lamps' floods at LAMP_SCALE of
-    # their Cycles power (render2 at full power washes out the cars passing under them)
-    for o in list(col.objects):
-        for pre, k in (('of_lamp_flood', LAMP_SCALE), ('of_lamp_sleeve', SLEEVE_SCALE), ('of_chevron_light', BOARD_SCALE), ('of_facade_spill', SPILL_SCALE)):
-            if o.type == 'LIGHT' and o.name.startswith(pre):
-                o.data = o.data.copy()
-                o.data.energy *= k
-        if o.type == 'LIGHT':
-            if not FACADE_LIGHTS and o.name.startswith(('of_facade_wash', 'of_facade_spill')):
-                bpy.data.objects.remove(o, do_unlink=True)
-            elif o.data.type == 'AREA':
-                area_to_spot(o)
     # materials -> the exporter's, uvs -> UVX
     obs = [o for o in col.objects if o.type == 'MESH' and not o.hide_render]
     specs = {}
@@ -773,6 +763,27 @@ def main():
         for i, s in enumerate(o.data.materials):
             if s and s.name in xmats:
                 o.data.materials[i] = xmats[s.name]
+    # the light baked (v2b's: its lamps, sleeves, board, the facades' light-linked lights, the lit rooms, the moon and sky, every
+    # bounce) into the static surfaces' lightmap (oneframe_bake.py); then the lights render2 keeps for their specular and the cars
+    if BAKE:
+        import oneframe_bake as BK
+        LIGHTMAP[:], _ = BK.bake(col, OUT, size=BAKE_SIZE, samples=BAKE_SAMPLES, keep=opt('--bake-keep', None))
+    if SPILL_SCALE > 0 or WASH_SCALE > 0:
+        facade_spills(col, segs)
+    board_lights(col)
+
+    # lights: the facades' wash out (light-linked in Cycles: glTF cannot), areas to spots; the street lamps' floods at LAMP_SCALE of
+    # their Cycles power (render2 at full power washes out the cars passing under them)
+    for o in list(col.objects):
+        for pre, k in (('of_lamp_flood', LAMP_SCALE), ('of_lamp_sleeve', SLEEVE_SCALE), ('of_chevron_light', BOARD_SCALE), ('of_facade_spill', SPILL_SCALE)):
+            if o.type == 'LIGHT' and o.name.startswith(pre):
+                o.data = o.data.copy()
+                o.data.energy *= k
+        if o.type == 'LIGHT':
+            if not FACADE_LIGHTS and o.name.startswith(('of_facade_wash', 'of_facade_spill')):
+                bpy.data.objects.remove(o, do_unlink=True)
+            elif o.data.type == 'AREA':
+                area_to_spot(o)
     # export: the remaster's meshes and lights (not the hidden original pieces, not the moon: render2.json has it)
     bpy.ops.object.select_all(action='DESELECT')
     for o in col.objects:
@@ -830,7 +841,7 @@ RANGES = [('of_facade_spill', SPILL_RANGE), ('of_facade_wash', WASH_RANGE), ('of
 
 
 FENCE_FINE = float(opt('--fence-fine', '2.5'))   # the chain link's diamonds, this many times finer than the original's
-WALL_LUM = float(opt('--wall-albedo', '0.08'))   # the facades' least albedo (linear luminance): their tints are the original's night texels
+WALL_LUM = float(opt('--wall-albedo', '0'))   # the facades' least albedo (linear luminance): their tints are the original's night texels
 WINDOW_GLOW = float(opt('--window-glow', '0.7'))   # the facades' lit rooms' strength, of oneframe's
 SLEEVE_GLOW = float(opt('--sleeve-glow', '0.9'))   # the lamps' amber sleeves' emissive strength
 
@@ -951,14 +962,16 @@ def manifest(sc):
         'model': 'track4_stretch.gltf',
         'sky': 'sky.r2hdr', 'sky_intensity': 1.0,
         'lut': 'agx_punchy.r2lut',
-        'exposure_ev': float(opt('--exposure-ev', '1.1')),
+        'exposure_ev': float(opt('--exposure-ev', '0.3')),
         'light_radius': 0.25,
         # the lights render2 makes from the game's own track draws (its in-place heuristics: bright texels, lamp-like posts): this scene
         # brings its lamps; on the game's buildings left standing beside it those lights wash out the cars passing (fields 1380-1410)
-        'settings': {'track_lights': 0, 'bloom': float(opt('--bloom', '0.12')), 'emissive': float(opt('--emissive', '1.5'))},
+        'settings': {'track_lights': 0, 'bloom': float(opt('--bloom', '0.04')), 'emissive': float(opt('--emissive', '1.0'))},
         'moon': {'direction': [round(d.x, 4), round(d.z, 4), round(-d.y, 4)],
                  'irradiance': [round(moon.data.energy * c, 4) for c in moon.data.color]},
     }
+    if LIGHTMAP:
+        man['lightmap'] = list(LIGHTMAP)
     if os.path.exists(os.path.join(OUT, 'fog.json')):
         man['fog'] = 'fog.json'
     json.dump(man, open(os.path.join(OUT, 'render2.json'), 'w'), indent=1)

@@ -17,7 +17,7 @@ if (args.vsync !== '1') flags.push('--disable-gpu-vsync', '--disable-frame-rate-
 const browser = await chromium.launch({ headless: true, executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args: flags });
 const page = await (await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 })).newPage();
 await page.addInitScript((s) => { window.rushBootScriptLines = s; }, lines);
-const q = new URLSearchParams({ RUSH_VENUE: 'track4', RUSH_HQ: '1', RUSH_FIXEDSTEP: '1', RUSH_PAK: 'none', RUSH_AUTO_QUALITY: '0', RUSH_AUDIO: '0',
+const q = new URLSearchParams({ RUSH_VENUE: 'track4', RUSH_HQ: '1', RUSH_FIXEDSTEP: '1', RUSH_PAK: '1:rumble', RUSH_AUTO_QUALITY: '0', RUSH_AUDIO: '0',
   RUSH_RENDER: 'wgpu', RUSH_WINDOW_SIZE: `${w}x${h}` });
 if (args.query) for (const [k, v] of new URLSearchParams(args.query)) q.set(k, v);
 await page.goto(args.url + '?' + q);

@@ -167,13 +167,30 @@ def face_groups(ob):
 
 class Mesh:
     def __init__(self):
-        self.v, self.f, self.m = [], [], []
+        self.v, self.f, self.m, self.uv = [], [], [], []
 
-    def poly(self, pts, mi):
+    def poly(self, pts, mi, uv=None):
+        """a face; uv: its corners' texture coordinates (the wall: the original's own uv; a window's glass: 0..1 across it)"""
         k = len(self.v)
         self.v += [tuple(p) for p in pts]
         self.f.append(tuple(range(k, k + len(pts))))
         self.m.append(mi)
+        self.uv.append(list(uv) if uv is not None else None)
+
+    def to_mesh(self, name, mats):
+        me = bpy.data.meshes.new(name)
+        me.from_pydata(self.v, [], self.f)
+        for m in mats:
+            me.materials.append(m)
+        ul = me.uv_layers.new(name='UVMap')
+        for poly, mi, uv in zip(me.polygons, self.m, self.uv):
+            poly.material_index = mi
+            if uv is not None:
+                for li, q in zip(poly.loop_indices, uv):
+                    ul.data[li].uv = q
+        me.validate()
+        me.update()
+        return me
 
     def box(self, c, ax, ay, az, sx, sy, sz, mi):
         """an oriented box: centre c, unit axes, full sizes"""
@@ -241,7 +258,40 @@ def set_back(M, spans):
             M.v[i] = tuple(v - n * (v - at).dot(n)) if flat else tuple(v - n * PROJ)
 
 
-def build(name, ob, sp, eye, mats, seed=0, mirror=True, street=None):
+def shopfronts(hull, world, T, B, umin, umax, vmin, vmax, rnd):
+    """the street storey of a face whose uv runs up the wall (B near vertical) and that is a storey wide or more: shop bays 2.4-3.2 m
+    wide between 0.45 m piers, 0.5 m stall riser to 3.3 m, a door in every third bay, a fascia 3.4-4.0 m over them all; in uv
+    [(u0, v0, u1, v1, 'shop'|'door'|'fascia')], only where the bay lies inside the face"""
+    tv, tu = B.length, T.length
+    if tv < 1e-6 or tu < 1e-6 or abs(B.normalized().z) < 0.9 or (vmax - vmin) * tv < 7.0 or (umax - umin) * tu < 3.0:
+        return []
+    up = 1 if B.z > 0 else -1
+    # the face's foot can slope (a street on a hill): the storey from its highest foot point
+    foot = max(p[1] for p in hull if abs(p[1] - (vmin if up > 0 else vmax)) * tv < 4.0) if up > 0 else min(p[1] for p in hull if abs(p[1] - vmax) * tv < 4.0)
+    va = lambda m: foot + up * m / tv
+    out = []
+    span = (umax - umin) * tu
+    nb = max(1, int(round((span - 0.45) / 3.2)))
+    bw = (span - 0.45 * (nb + 1)) / nb
+    if bw < 1.6:
+        return []
+    for k in range(nb):
+        a = umin + (0.45 + k * (bw + 0.45)) / tu
+        b = a + bw / tu
+        kind = 'door' if k % 3 == 1 else 'shop'
+        v0, v1 = sorted((va(0.15 if kind == 'door' else 0.55), va(3.3)))
+        if all(inside(hull, p) for p in ((a, v0), (b, v0), (b, v1), (a, v1))):
+            if kind == 'door':
+                c_ = (a + b) / 2
+                a, b = c_ - 0.65 / tu, c_ + 0.65 / tu
+            out.append((a, v0, b, v1, kind))
+    if out:
+        f0, f1 = sorted((va(3.4), va(4.0)))
+        out.append((umin + 0.1 / tu, f0, umax - 0.1 / tu, f1, 'fascia'))
+    return out
+
+
+def build(name, ob, sp, eye, mats, seed=0, mirror=True, street=None, shopfront=True):
     """the new face(s) for the piece ob from its facade spec sp: one mesh, material slots per mats (wall, glass, lit_a, lit_b,
     lit_c, frame, ledge)"""
     W, H = sp['w'], sp['h']
@@ -298,13 +348,18 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True, street=None):
         # only the tiles that touch the face
         rects = [r for r in rects if r[2] > umin and r[0] < umax and r[3] > vmin and r[1] < vmax]
         inner = [r for r in rects if all(inside(hull, p) for p in ((r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])))]
+        shops = shopfronts(hull, world, T, B, umin, umax, vmin, vmax, rnd) if shopfront else []
+        if shops:   # (the storey the shops take: its original windows go)
+            lo, hi = min(s_[1] for s_ in shops), max(s_[3] for s_ in shops)
+            inner = [r for r in inner if r[1] >= hi or r[3] <= lo]
+        holes = inner + [s_[:4] for s_ in shops if s_[4] != 'fascia']
         # the wall: the face minus the windows (a grid of cells on the window edges, each clipped to the face)
-        xs = sorted(set([umin, umax] + [r[0] for r in inner] + [r[2] for r in inner]))
-        ys = sorted(set([vmin, vmax] + [r[1] for r in inner] + [r[3] for r in inner]))
+        xs = sorted(set([umin, umax] + [r[0] for r in holes] + [r[2] for r in holes]))
+        ys = sorted(set([vmin, vmax] + [r[1] for r in holes] + [r[3] for r in holes]))
         xi = {x: i for i, x in enumerate(xs)}
         yi = {y: i for i, y in enumerate(ys)}
         win = set()
-        for r in inner:
+        for r in holes:
             for ia in range(xi[r[0]], xi[r[2]]):
                 for ib in range(yi[r[1]], yi[r[3]]):
                     win.add((ia, ib))
@@ -321,10 +376,52 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True, street=None):
                 pc = clip(hull, (xs[ia], ys[ib], xs[ja + 1], ys[ib + 1]))
                 if len(pc) >= 3:
                     pts = [world(*p) for p in pc]
+                    uvs = [(p[0] / 2, p[1] / 2) for p in pc]
                     if (pts[1] - pts[0]).cross(pts[2] - pts[0]).dot(n) < 0:
                         pts.reverse()
-                    M.poly(pts, WALL)
+                        uvs.reverse()
+                    M.poly(pts, WALL, uvs)
                 ia = ja + 1
+        # the shopfronts: recessed glass with piers, a door in every third, a fascia over them
+        for (u0, v0, u1, v1, kind) in shops:
+            p00, p10, p11, p01 = world(u0, v0), world(u1, v0), world(u1, v1), world(u0, v1)
+            if kind == 'fascia':
+                ex = (p10 - p00).normalized()
+                up = (p01 - p00)
+                M.box((p00 + p11) / 2 + n * 0.09, ex, up.normalized(), n, (p10 - p00).length + 0.2, up.length, 0.18, LEDGE)
+                continue
+            d = -n * 0.3
+            for qa, qb in ((p00, p10), (p10, p11), (p11, p01), (p01, p00)):
+                quad = [qa, qb, qb + d, qa + d]
+                if (quad[1] - quad[0]).cross(quad[2] - quad[0]).dot((p00 + p11) / 2 - (qa + qb) / 2) < 0:
+                    quad.reverse()
+                M.poly(quad, FRAMEM)
+            wu, wv = (p10 - p00).length, (p01 - p00).length
+            ex, ey = (p10 - p00).normalized(), (p01 - p00).normalized()
+            c = (p00 + p11) / 2 + d * 0.85
+            if kind == 'door':
+                split, split1 = p00 + (p01 - p00) * 0.78, p10 + (p11 - p10) * 0.78
+                gl = [split + d, split1 + d, p11 + d, p01 + d]
+                M.poly(gl if (gl[1] - gl[0]).cross(gl[2] - gl[0]).dot(n) > 0 else gl[::-1], GLASS, [(0, 0), (1, 0), (1, 1), (0, 1)] if (gl[1] - gl[0]).cross(gl[2] - gl[0]).dot(n) > 0 else [(0, 1), (1, 1), (1, 0), (0, 0)])
+                dr = [p00 + d, p10 + d, split1 + d, split + d]
+                M.poly(dr if (dr[1] - dr[0]).cross(dr[2] - dr[0]).dot(n) > 0 else dr[::-1], FRAMEM)
+                M.box(c + ey * (wv * 0.28), ex, ey, n, wu, FRAME, 0.08, FRAMEM)
+                continue
+            gl = [p00 + d, p10 + d, p11 + d, p01 + d]
+            uvq = [(0, 0), (1, 0), (1, 1), (0, 1)]
+            if (gl[1] - gl[0]).cross(gl[2] - gl[0]).dot(n) < 0:
+                gl.reverse()
+                uvq.reverse()
+            M.poly(gl, (LIT0 + rnd.randrange(3)) if rnd.random() < 0.55 else GLASS, uvq)
+            fd = 0.09
+            M.box(c - ey * (wv / 2 - 0.05), ex, ey, n, wu, 0.1, fd, FRAMEM)            # the stall riser's top
+            M.box(c + ey * (wv / 2 - 0.04), ex, ey, n, wu, 0.08, fd, FRAMEM)
+            M.box(c - ex * (wu / 2 - 0.04), ex, ey, n, 0.08, wv, fd, FRAMEM)
+            M.box(c + ex * (wu / 2 - 0.04), ex, ey, n, 0.08, wv, fd, FRAMEM)
+            M.box(c + ey * (wv * 0.3), ex, ey, n, wu, 0.05, fd, FRAMEM)                # the transom
+            for k in range(1, int(wu / 1.2) + 1):
+                M.box(c + ex * (wu * (k / (int(wu / 1.2) + 1) - 0.5)), ex, ey, n, 0.05, wv, fd, FRAMEM)
+            M.box((p00 + p10) / 2 - ey * 0.25 + n * 0.02, ex, ey, n, wu, 0.5, 0.06, LEDGE)   # the stall riser
         # the windows: reveals, glass, frame, mullions, sill
         tu, tv = T.length, B.length
         au = T.normalized() * (1 if T.length else 1)
@@ -340,9 +437,11 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True, street=None):
                     quad.reverse()
                 M.poly(quad, FRAMEM)
             gl = [p00 + d, p10 + d, p11 + d, p01 + d]
+            uvq = [(0, 0), (1, 0), (1, 1), (0, 1)]
             if (gl[1] - gl[0]).cross(gl[2] - gl[0]).dot(n) < 0:
                 gl.reverse()
-            M.poly(gl, (LIT0 + rnd.randrange(3)) if lit else GLASS)
+                uvq.reverse()
+            M.poly(gl, (LIT0 + rnd.randrange(3)) if lit else GLASS, uvq)
             wu, wv = (p10 - p00).length, (p01 - p00).length
             ex, ey = (p10 - p00).normalized(), (p01 - p00).normalized()
             c = (p00 + p11) / 2 + d * 0.85
@@ -386,14 +485,7 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True, street=None):
                     up = -up
                 M.box((pa + pb) / 2 + n * 0.14 - up * 0.2, ex, up, n, (pb - pa).length + 0.3, 0.4, 0.28, LEDGE)
     set_back(M, spans)
-    me = bpy.data.meshes.new(name)
-    me.from_pydata(M.v, [], M.f)
-    for m in mats:
-        me.materials.append(m)
-    for poly, mi in zip(me.polygons, M.m):
-        poly.material_index = mi
-    me.validate()
-    me.update()
+    me = M.to_mesh(name, mats)
     return me, len([1 for x in M.m if x in (1, 2, 3, 4)])
 
 
@@ -424,15 +516,134 @@ def wall_kind(sp):
     return 'plaster'
 
 
-def materials(key, sp, pbr, art):
-    """wall, glass, lit a/b/c, frame, ledge for one original facade"""
+def _image_rgb(path):
+    """an image file's texels, (h, w, 3) floats as stored (sRGB), row 0 the top"""
+    im = bpy.data.images.load(path, check_existing=True)
+    w, h = im.size
+    a = np.empty(w * h * 4, np.float32)
+    im.pixels.foreach_get(a)
+    return a.reshape(h, w, 4)[::-1, :, :3].copy()
+
+
+def _cubic_periodic(a, n, axis):
+    """a resampled to n along axis (Catmull-Rom, the period wrapping: the mirrored composite is seamless)"""
+    m = a.shape[axis]
+    x = (np.arange(n) + 0.5) * m / n - 0.5
+    i = np.floor(x).astype(int)
+    t = (x - i)[:, None] if axis == 1 else (x - i)[:, None, None]
+    w = [((-t + 2) * t - 1) * t / 2, ((3 * t - 5) * t * t + 2) / 2, ((-3 * t + 4) * t + 1) * t / 2, (t - 1) * t * t / 2]
+    out = 0
+    for k, wk in zip(range(-1, 3), w):
+        idx = (i + k) % m
+        tk = np.take(a, idx, axis=axis)
+        out = out + (tk * (wk.reshape(1, -1, 1) if axis == 1 else wk))
+    return out
+
+
+def _save(name, rgb, tex_dir, colour=True):
+    h, w = rgb.shape[:2]
+    im = bpy.data.images.new(name, w, h, alpha=True)
+    px = np.ones((h, w, 4), np.float32)
+    px[..., :3] = np.clip(rgb, 0, 1)
+    im.pixels.foreach_set(px[::-1].ravel())
+    im.filepath_raw = f'{tex_dir}/{name}.png'
+    im.file_format = 'PNG'
+    im.save()
+    if not colour:
+        im.colorspace_settings.name = 'Non-Color'
+    return im
+
+
+def wall_composite(key, src, tile_m, kind, art, tex_dir):
+    """the facade's own texture as its wall's colour, at real scale: the original's (or the remaster pack's) texels laid out over the
+    mirrored period the game draws (2 x 2 tiles: the composite repeats where the game mirrors), upsampled (Catmull-Rom) to about
+    PXM texels a metre, times the grain of a CC0 wall of the same character at its real size (its luminance about its mean: the
+    original's colours and painted detail kept, the surface a material's); and that wall's normal map at the same scale.
+    src: (h, w, 3) sRGB, row 0 the top; tile_m: metres per uv unit along u and v. -> (albedo image, normal image)"""
+    row = np.concatenate([src, src[:, ::-1]], 1)
+    per = np.concatenate([row[::-1], row], 0)          # top half: the tiles above (mirrored in v), bottom half: the first row of tiles
+    tw, th = max(tile_m[0], 0.5), max(tile_m[1], 0.5)
+    pxm = min(PXM, 2048.0 / (2 * max(tw, th)))
+    W = int(np.clip(round(2 * tw * pxm / 4) * 4, 64, 2048))
+    H = int(np.clip(round(2 * th * pxm / 4) * 4, 64, 2048))
+    lin = srgb2lin(per)
+    up = _cubic_periodic(_cubic_periodic(lin, H, 0), W, 1)
+    tid, tile = WALLS[kind]
+    det = srgb2lin(_image_rgb(f'{art}/{tid}_albedo.png'))
+    nrm = _image_rgb(f'{art}/{tid}_normal.png')
+    dh, dw = det.shape[:2]
+    ys = ((np.arange(H) + 0.5) / (H / (2 * th)) / tile * dh).astype(int) % dh
+    xs = ((np.arange(W) + 0.5) / (W / (2 * tw)) / tile * dw).astype(int) % dw
+    d = det[ys][:, xs]
+    dl = d @ np.array([0.2126, 0.7152, 0.0722])
+    grain = (dl / max(float(dl.mean()), 1e-4))[..., None] ** 0.75
+    alb = np.clip(up, 0, 1) * grain
+    lin2srgb = lambda c: np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(np.maximum(c, 0), 1 / 2.4) - 0.055)
+    return (_save(f'of_facwall_{key}', lin2srgb(np.clip(alb, 0, 1)), tex_dir),
+            _save(f'of_facwall_{key}_n', nrm[ys][:, xs], tex_dir, colour=False))
+
+
+PXM = 48.0   # the wall composite's texels per metre (at most 2048 across its period)
+
+
+def _interiors(tex_dir):
+    """three lit rooms behind the glass (ours, drawn here): a ceiling light's warm fall-off, blinds half down, curtains drawn to the
+    sides, the dark shapes of furniture at the sill; 0..1 across the glass. -> three images"""
+    if 'of_room_0' in bpy.data.images:
+        return [bpy.data.images[f'of_room_{k}'] for k in range(3)]
+    N = 128
+    yy, xx = (np.mgrid[0:N, 0:N] + 0.5) / N          # row 0 the top
+    out = []
+    rng = np.random.default_rng(7)
+    for k in range(3):
+        g = 0.55 + 0.45 * np.exp(-((xx - 0.5 - 0.2 * (k - 1)) ** 2 / 0.08 + (yy - 0.05) ** 2 / 0.12))
+        g *= 1.0 - 0.45 * yy
+        room = g[..., None] * np.array([1.0, 0.78, 0.5])
+        if k == 0:   # blinds half down: slats
+            bl = (yy < 0.45)
+            sl = 0.75 + 0.25 * ((yy * 40) % 1.0 > 0.25)
+            room[bl] = (np.array([0.95, 0.85, 0.66]) * 0.8 * sl[..., None])[bl]
+        elif k == 1:   # curtains drawn to the sides
+            cu = (xx < 0.18) | (xx > 0.82)
+            fold = 0.7 + 0.3 * np.sin(xx * 90) ** 2
+            room[cu] = (np.array([0.55, 0.22, 0.12]) * fold[..., None])[cu]
+        # furniture's dark shapes at the sill, a shelf
+        for _ in range(3):
+            x0, x1 = sorted(rng.uniform(0.05, 0.95, 2))
+            y0 = rng.uniform(0.62, 0.85)
+            m = (xx > x0) & (xx < x1) & (yy > y0)
+            room[m] *= 0.18
+        out.append(_save(f'of_room_{k}', room, tex_dir))
+    return out
+
+
+def materials(key, sp, pbr, art, src=None, tile_m=None, tex_dir=None):
+    """wall, glass, lit a/b/c, frame, ledge for one original facade. With src (the facade's texels: the remaster pack's where it has
+    them, else the original's), tile_m and tex_dir: the wall is its own texture at real scale (wall_composite) on the original's uv"""
     kind = wall_kind(sp)
     tid, tile = WALLS[kind]
     mean = tex_mean(f'{art}/{tid}_albedo.png')
     srgb2lin = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
     target = srgb2lin(np.array(sp['wall']))
     tint = tuple(float(x) for x in np.clip(target / np.maximum(mean, 1e-3), 0, 4))
-    wall = pbr(f'of_fac_{key}_wall', tid, tile, tint, 0.8)
+    if src is not None:
+        ai, ni = wall_composite(key, src, tile_m, kind, art, tex_dir)
+        wall = bpy.data.materials.new(f'of_fac_{key}_wall')
+        wall.use_nodes = True
+        nt = wall.node_tree
+        bw = nt.nodes['Principled BSDF']
+        uvn = nt.nodes.new('ShaderNodeUVMap'); uvn.uv_map = 'UVMap'
+        ta = nt.nodes.new('ShaderNodeTexImage'); ta.image = ai
+        tn = nt.nodes.new('ShaderNodeTexImage'); tn.image = ni
+        nm_ = nt.nodes.new('ShaderNodeNormalMap')
+        for t_ in (ta, tn):
+            nt.links.new(uvn.outputs['UV'], t_.inputs['Vector'])
+        nt.links.new(ta.outputs['Color'], bw.inputs['Base Color'])
+        nt.links.new(tn.outputs['Color'], nm_.inputs['Color'])
+        nt.links.new(nm_.outputs['Normal'], bw.inputs['Normal'])
+        bw.inputs['Roughness'].default_value = 0.85
+    else:
+        wall = pbr(f'of_fac_{key}_wall', tid, tile, tint, 0.8)
     glass = bpy.data.materials.new(f'of_fac_{key}_glass')
     glass.use_nodes = True
     b = glass.node_tree.nodes['Principled BSDF']
@@ -453,6 +664,16 @@ def materials(key, sp, pbr, art):
         c = np.clip(lc / max(lc.max(), 1e-3) * mul + np.array([warm, warm * 0.3, -warm]), 0, 1)
         bb.inputs['Base Color'].default_value = (*[float(x) * 0.3 for x in c], 1)
         bb.inputs['Emission Color'].default_value = (*[float(x) for x in c], 1)
+        if tex_dir is not None:   # a room behind the glass (_interiors), its light the room's colour
+            rooms = _interiors(tex_dir)
+            uvn = nt.nodes.new('ShaderNodeUVMap'); uvn.uv_map = 'UVMap'
+            tr = nt.nodes.new('ShaderNodeTexImage'); tr.image = rooms[k_]
+            nt.links.new(uvn.outputs['UV'], tr.inputs['Vector'])
+            nt.links.new(tr.outputs['Color'], bb.inputs['Emission Color'])
+            bb.inputs['Emission Strength'].default_value = s * 0.8
+            bb.inputs['Roughness'].default_value = 0.05
+            out.append(m)
+            continue
         # a room behind the glass: brighter toward the ceiling light, a little uneven
         tc = nt.nodes.new('ShaderNodeTexCoord')
         nz = nt.nodes.new('ShaderNodeTexNoise')
