@@ -34,6 +34,8 @@ MODELS = {
 }
 for k in range(8):
     MODELS[f'forest_far_{k + 1}'] = FOREST + (['Background_Tree_Atlas' + ('' if k == 0 else f'.{k:03d}')], 'far')
+# the foliage's colour toward a Bay Area conifer's dark green (the forest pack's needles read frosty blue-grey by day)
+TINT = {'low-poly-forest-tree-pack': (0.55, 0.72, 0.45)}
 # materials whose image has a cut-out but which are bark (tools/remaster/tree_models.py BARK_MATERIALS)
 BARK = {'tree-04', 'tree-wood', 'tree-bark-02', 'tree-bark-03', 'Trunk_bark', 'Tree_Trunk_01', 'Tree_Trunk_02'}
 # the obj without its mtl: its two materials by name
@@ -81,7 +83,7 @@ def find_maps(mat, files):
     return files.get(d), opa, nrm
 
 
-def material(name, diff, opa, nrm, bark):
+def material(name, diff, opa, nrm, bark, tint=None):
     m = bpy.data.materials.get(name)
     if m:
         return m
@@ -91,7 +93,16 @@ def material(name, diff, opa, nrm, bark):
     b = nt.nodes['Principled BSDF']
     t = nt.nodes.new('ShaderNodeTexImage')
     t.image = image(diff)
-    nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+    if tint:
+        mx = nt.nodes.new('ShaderNodeMix')
+        mx.data_type = 'RGBA'
+        mx.blend_type = 'MULTIPLY'
+        mx.inputs['Factor'].default_value = 1.0
+        nt.links.new(t.outputs['Color'], next(x for x in mx.inputs if x.name == 'A' and x.type == 'RGBA'))
+        next(x for x in mx.inputs if x.name == 'B' and x.type == 'RGBA').default_value = (*tint, 1)
+        nt.links.new(next(x for x in mx.outputs if x.name == 'Result' and x.type == 'RGBA'), b.inputs['Base Color'])
+    else:
+        nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
     if not bark:
         if opa:
             o = nt.nodes.new('ShaderNodeTexImage')
@@ -150,7 +161,8 @@ def build_model(name):
             diff, opa, nrm = find_maps(s.material, files)
             if diff:
                 mn = s.material.name.split('.')[0] if s.material else 'm'
-                s.material = material(f'tree_{pack[:12]}_{mn}', diff, opa, nrm, mn in BARK or 'trunk' in mn.lower() or 'bark' in mn.lower())
+                bark = mn in BARK or 'trunk' in mn.lower() or 'bark' in mn.lower()
+                s.material = material(f'tree_{pack[:12]}_{mn}', diff, opa, nrm, bark, None if bark else TINT.get(pack))
         copies.append(c)
     bpy.ops.object.select_all(action='DESELECT')
     for c in copies:

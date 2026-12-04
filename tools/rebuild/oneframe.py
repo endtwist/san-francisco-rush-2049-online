@@ -246,6 +246,9 @@ ROLE = {
     0x751e15adfd210ae3: 'tree', 0x18ba175ba2d14107: 'tree_wall', LAMP_SPRITE: 'lamp',
     0x12496cbe854befb4: 'hazard_band', 0xce0daf2ec2ad2ba1: 'sign',
 }
+# single pieces whose texture serves elsewhere as something else: the concrete strip in front of the chevron board is, in the
+# original's frame, the road running on up to the board (full width, wet, the board's light in it)
+ROLE_PIECE = {'n64_d9cdd6c7882e5d82_002': 'road'}
 POLYHAVEN = os.path.join(ART)   # the CC0 sets prepared by gen_art.py (tools/rebuild/manifest.json: Poly Haven, CC0)
 
 
@@ -332,6 +335,9 @@ def road_paint(d, key):
     white = (mn > 0.62) & (mx - mn < 0.16)
     yellow = (rgb[..., 0] > 0.45) & (rgb[..., 1] > 0.3) & (rgb[..., 2] < 0.3) & (rgb[..., 0] - rgb[..., 2] > 0.3)
     full = lambda m: np.concatenate([m, m[:, ::-1]], 1)   # mirrored: 2w across
+    if key == 0xd9cdd6c7882e5d82:   # (plain concrete used as road: no markings; its light grain is not paint)
+        white[:] = False
+        yellow[:] = False
     if key in RAILS:   # (the rails' shine is not paint)
         white[:, 88:120] = False
         yellow[:, 88:120] = False
@@ -487,9 +493,10 @@ def remaster():
         sizes[int(k)] = (int(w), int(h))
     fam = NR.texture_info(d)
     trees, lamps, frames, chevrons = [], [], [], []
+    grass_obs = []
     for src in list(base_col.objects):
         key = int(src['n64_tex'], 16)
-        role = ROLE.get(key)
+        role = ROLE_PIECE.get(src.name, ROLE.get(key))
         w, h = sizes.get(key, (1, 1))
         if role == 'chevron_frame':
             frames.append(src)
@@ -506,7 +513,7 @@ def remaster():
         elif role in ('pavement', 'plaza', 'grass', 'far_ground', 'retaining_wall'):
             ob = tagged('of_' + src.name, copy_mesh(src, 'of_' + src.name), M[role], src, col)
             if role == 'grass':
-                grass_blades(ob)
+                grass_obs.append(ob)   # (the blades last: after every operator, which would re-evaluate them)
         elif role == 'fence':
             me = copy_mesh(src, 'of_' + src.name)
             if 'of_fence' not in M:
@@ -575,6 +582,8 @@ def remaster():
         ob['replaces_all'] = ','.join([ob['replaces']] + same)
     build_trees(trees, col)
     build_lamps(lamps, col)
+    for ob in grass_obs:
+        grass_blades(ob)
     lighting(sc)
     for o in base_col.objects:
         o.hide_render = True
@@ -1011,79 +1020,154 @@ def cable_tracks(src, w, col):
     return tagged(me2.name, me2, None, src, col)
 
 
-def grass_blades(ob):
-    """real grass on the bank: hair strands (Cycles curves) from its faces, ~1500 a square metre, in clumps, their length varying
-    over the bank (a noise: taller tufts, shorter worn patches) and blade to blade; coloured green to straw by strand, darker at
-    the root"""
-    area = sum(p.area for p in ob.data.polygons)
-    mod = ob.modifiers.new('grass', 'PARTICLE_SYSTEM')
-    ps = mod.particle_system.settings
-    ps.name = 'of_grass_blades'
-    ps.type = 'HAIR'
-    ps.use_advanced_hair = True
-    ps.emit_from = 'FACE'
-    ps.use_emit_random = True
-    ps.use_even_distribution = True
-    dens = float(opt('--grass-density', '110'))
-    ps.count = int(area * dens)
-    ps.hair_length = 0.16
-    ps.length_random = 0.6
-    ps.normal_factor = 1.0
-    ps.factor_random = 0.08
-    ps.child_type = 'INTERPOLATED'
-    ps.child_percent = 2
-    ps.rendered_child_count = int(opt('--grass-children', '12'))
-    ps.child_radius = 0.06
-    ps.clump_factor = 0.25
-    ps.roughness_1 = 0.02
-    ps.roughness_endpoint = 0.04
-    ps.child_length = 1.0
-    ps.child_length_threshold = 0.35
-    ps.display_step = 2
-    ps.render_step = 3
-    ps.root_radius = 1.0
-    ps.tip_radius = 0.0
-    ps.radius_scale = 0.0035
-    ps.use_close_tip = True
-    # length over the bank: a noise texture
-    tx = bpy.data.textures.new('of_grass_len', 'CLOUDS')
-    tx.noise_scale = 1.2
-    slot = ps.texture_slots.add()
-    slot.texture = tx
-    slot.texture_coords = 'GLOBAL'
-    slot.use_map_time = False
-    slot.use_map_length = True
-    slot.length_factor = 0.8
-    slot.use_map_density = True
-    slot.density_factor = 0.35
+def grass_tuft():
+    """one tuft of grass (shared by every instance): 14 blades from a 6 cm patch, each a tapered, bent strip of 4 segments,
+    0.22 to 0.42 m long, leaning out; uv v from root (0) to tip (1)"""
+    import random
+    me = bpy.data.meshes.get('of_grass_tuft')
+    if me:
+        return bpy.data.objects['of_grass_tuft']
+    r = random.Random(7)
+    vs, fs, uvs = [], [], []
+    for k in range(14):
+        a0 = r.uniform(0, math.tau)
+        base = Vector((math.cos(a0), math.sin(a0), 0)) * r.uniform(0, 0.06)
+        lean = Vector((math.cos(a0 + r.uniform(-0.6, 0.6)), math.sin(a0 + r.uniform(-0.6, 0.6)), 0))
+        L, w0 = r.uniform(0.22, 0.42), r.uniform(0.004, 0.007)
+        side = Vector((-lean.y, lean.x, 0)).normalized()
+        bend = r.uniform(0.25, 0.6)
+        idx = []
+        for i in range(5):
+            t = i / 4
+            c = base + Vector((0, 0, L * t)) + lean * (bend * L * t * t)
+            w = w0 * (1 - t) + 0.0004
+            for sgn in (-1, 1):
+                idx.append(len(vs))
+                vs.append(c + side * w * sgn)
+                uvs.append((0.5 + 0.5 * sgn, t))
+        for i in range(4):
+            q = idx[2 * i:2 * i + 4]
+            fs.append((q[0], q[1], q[3], q[2]))
+    me = bpy.data.meshes.new('of_grass_tuft')
+    me.from_pydata([tuple(v) for v in vs], [], fs)
+    ul = me.uv_layers.new(name='UVMap')
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            ul.data[li].uv = uvs[me.loops[li].vertex_index]
+    me.update()
+    # the blades' material: green to straw by tuft, darker toward the root, a little translucent
     m = bpy.data.materials.new('of_grass_blade')
     m.use_nodes = True
     nt = m.node_tree
     b = nt.nodes['Principled BSDF']
-    hi = nt.nodes.new('ShaderNodeHairInfo')
+    oi = nt.nodes.new('ShaderNodeObjectInfo')
     ramp = nt.nodes.new('ShaderNodeValToRGB')
     el = ramp.color_ramp.elements
-    el[0].position, el[0].color = 0.0, (0.035, 0.08, 0.018, 1)
-    el[1].position, el[1].color = 1.0, (0.16, 0.2, 0.05, 1)
-    e = el.new(0.75); e.color = (0.07, 0.15, 0.03, 1)
-    nt.links.new(hi.outputs['Random'], ramp.inputs['Fac'])
-    root = nt.nodes.new('ShaderNodeMix'); root.data_type = 'RGBA'; root.blend_type = 'MULTIPLY'
-    nt.links.new(ramp.outputs['Color'], sock(root.inputs, 'A'))
+    el[0].position, el[0].color = 0.0, (0.03, 0.075, 0.016, 1)
+    el[1].position, el[1].color = 1.0, (0.17, 0.19, 0.06, 1)
+    e = el.new(0.7); e.color = (0.06, 0.14, 0.03, 1)
+    nt.links.new(oi.outputs['Random'], ramp.inputs['Fac'])
+    uvn = nt.nodes.new('ShaderNodeUVMap'); uvn.uv_map = 'UVMap'
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(uvn.outputs['UV'], sep.inputs[0])
     gr = nt.nodes.new('ShaderNodeMapRange')
-    gr.inputs['To Min'].default_value, gr.inputs['To Max'].default_value = 0.35, 1.0
-    nt.links.new(hi.outputs['Intercept'], gr.inputs['Value'])
-    cr = nt.nodes.new('ShaderNodeCombineXYZ')
+    gr.inputs['To Min'].default_value, gr.inputs['To Max'].default_value = 0.3, 1.0
+    nt.links.new(sep.outputs['Y'], gr.inputs['Value'])
+    mul = nt.nodes.new('ShaderNodeMix'); mul.data_type = 'RGBA'; mul.blend_type = 'MULTIPLY'
+    sock(mul.inputs, 'Factor', 'VALUE').default_value = 1.0
+    nt.links.new(ramp.outputs['Color'], sock(mul.inputs, 'A'))
+    cg = nt.nodes.new('ShaderNodeCombineColor')
     for i in range(3):
-        nt.links.new(gr.outputs['Result'], cr.inputs[i])
-    nt.links.new(cr.outputs[0], sock(root.inputs, 'B'))
-    sock(root.inputs, 'Factor', 'VALUE').default_value = 1.0
-    nt.links.new(sock(root.outputs, 'Result'), b.inputs['Base Color'])
-    b.inputs['Roughness'].default_value = 0.55
-    b.inputs['Subsurface Weight'].default_value = 0.0
-    ob.data.materials.append(m)
-    ps.material = len(ob.data.materials)
-    # the ground under the blades: darker (soil between them)
-    print('GRASS', ob.name, 'area', round(area), 'strands', ps.count * (1 + ps.rendered_child_count))
+        nt.links.new(gr.outputs['Result'], cg.inputs[i])
+    nt.links.new(cg.outputs[0], sock(mul.inputs, 'B'))
+    nt.links.new(sock(mul.outputs, 'Result'), b.inputs['Base Color'])
+    b.inputs['Roughness'].default_value = 0.5
+    b.inputs['Transmission Weight'].default_value = 0.15
+    me.materials.append(m)
+    ob = bpy.data.objects.new('of_grass_tuft', me)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.hide_render = True
+    ob.hide_viewport = True
+    return ob
+
+
+def grass_blades(ob):
+    """real grass on the bank (Geometry Nodes): tufts of modelled blades scattered on its faces, ~DENS a square metre within 45 m
+    of the frame's eye, thinning to none by 160 m (beyond, the bank's texture carries it); each tuft turned at random, its height
+    varying over the bank (a noise: taller tussocks, short worn patches) and tuft to tuft"""
+    tuft = grass_tuft()
+    eye = camera()[0]
+    inv = ob.matrix_world.inverted()
+    e = inv @ eye
+    ng = bpy.data.node_groups.new('of_grass_' + ob.name, 'GeometryNodeTree')
+    ng.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')
+    ng.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')
+    N = ng.nodes
+    L = ng.links.new
+    gi, go = N.new('NodeGroupInput'), N.new('NodeGroupOutput')
+    dist = N.new('GeometryNodeDistributePointsOnFaces')
+    dist.distribute_method = 'RANDOM'
+    dist.inputs['Density'].default_value = float(opt('--grass-density', '160'))
+    dist.inputs['Seed'].default_value = hash(ob.name) & 0xffff
+    L(gi.outputs[0], dist.inputs['Mesh'])
+    pos = N.new('GeometryNodeInputPosition')
+    vd = N.new('ShaderNodeVectorMath'); vd.operation = 'DISTANCE'
+    vd.inputs[1].default_value = tuple(e)
+    L(pos.outputs[0], vd.inputs[0])
+    fall = N.new('ShaderNodeMapRange')
+    fall.inputs['From Min'].default_value, fall.inputs['From Max'].default_value = 45.0, 160.0
+    fall.inputs['To Min'].default_value, fall.inputs['To Max'].default_value = 1.0, 0.0
+    L(vd.outputs['Value'], fall.inputs['Value'])
+    rnd = N.new('FunctionNodeRandomValue'); rnd.data_type = 'FLOAT'
+    rnd.inputs['Seed'].default_value = 3
+    gt = N.new('ShaderNodeMath'); gt.operation = 'GREATER_THAN'
+    L(sock(rnd.outputs, 'Value', 'VALUE'), gt.inputs[0])
+    L(fall.outputs['Result'], gt.inputs[1])
+    dele = N.new('GeometryNodeDeleteGeometry'); dele.domain = 'POINT'
+    L(dist.outputs['Points'], dele.inputs['Geometry'])
+    L(gt.outputs[0], dele.inputs['Selection'])
+    info = N.new('GeometryNodeObjectInfo'); info.inputs['Object'].default_value = tuft
+    inst = N.new('GeometryNodeInstanceOnPoints')
+    L(dele.outputs['Geometry'], inst.inputs['Points'])
+    L(info.outputs['Geometry'], inst.inputs['Instance'])
+    # turned at random about the vertical
+    rz = N.new('FunctionNodeRandomValue'); rz.data_type = 'FLOAT'
+    sock(rz.inputs, 'Max', 'VALUE').default_value = math.tau
+    rz.inputs['Seed'].default_value = 11
+    eu = N.new('ShaderNodeCombineXYZ')
+    L(sock(rz.outputs, 'Value', 'VALUE'), eu.inputs['Z'])
+    e2r = N.new('FunctionNodeEulerToRotation')
+    L(eu.outputs[0], e2r.inputs['Euler'])
+    L(e2r.outputs[0], inst.inputs['Rotation'])
+    # height: a noise over the bank (tussocks and worn patches) times a random per tuft; width a little random
+    nz = N.new('ShaderNodeTexNoise')
+    nz.inputs['Scale'].default_value = 0.35
+    nz.inputs['Detail'].default_value = 3.0
+    L(pos.outputs[0], nz.inputs['Vector'])
+    hm = N.new('ShaderNodeMapRange')
+    hm.inputs['From Min'].default_value, hm.inputs['From Max'].default_value = 0.3, 0.7
+    hm.inputs['To Min'].default_value, hm.inputs['To Max'].default_value = 0.35, 1.6
+    L(nz.outputs['Fac'], hm.inputs['Value'])
+    rs = N.new('FunctionNodeRandomValue'); rs.data_type = 'FLOAT'
+    sock(rs.inputs, 'Min', 'VALUE').default_value = 0.7
+    sock(rs.inputs, 'Max', 'VALUE').default_value = 1.3
+    rs.inputs['Seed'].default_value = 5
+    hz = N.new('ShaderNodeMath'); hz.operation = 'MULTIPLY'
+    L(hm.outputs['Result'], hz.inputs[0])
+    L(sock(rs.outputs, 'Value', 'VALUE'), hz.inputs[1])
+    sc_ = N.new('ShaderNodeCombineXYZ')
+    sxy = N.new('ShaderNodeMath'); sxy.operation = 'MULTIPLY_ADD'
+    L(hz.outputs[0], sxy.inputs[0]); sxy.inputs[1].default_value = 0.4; sxy.inputs[2].default_value = 0.6
+    L(sxy.outputs[0], sc_.inputs['X']); L(sxy.outputs[0], sc_.inputs['Y']); L(hz.outputs[0], sc_.inputs['Z'])
+    L(sc_.outputs[0], inst.inputs['Scale'])
+    join = N.new('GeometryNodeJoinGeometry')
+    L(gi.outputs[0], join.inputs[0])
+    L(inst.outputs['Instances'], join.inputs[0])
+    L(join.outputs[0], go.inputs[0])
+    mod = ob.modifiers.new('grass', 'NODES')
+    mod.node_group = ng
+    # the ground under the blades: darker (soil and old growth between them)
+    print('GRASS', ob.name, 'tufts up to', int(sum(p.area for p in ob.data.polygons) * dist.inputs['Density'].default_value))
 
 
 PIL_PY = opt('--pil-python', os.path.join(C.LANE, 'tools', 'venv', 'bin', 'python'))   # a Python with Pillow (Blender's has none)
@@ -1281,8 +1365,9 @@ def daylight(sc):
 
 
 def closeups():
-    """facade by facade: for each building piece in view, a camera at the frame's eye aimed at the piece, its field fitted to it;
-    the original (base.blend: its texels, unlit) and the remaster (by night and by day) rendered from it"""
+    """facade by facade: a camera square-on to each building piece (its main plane, from the street's side), framing it; only
+    that piece shown (the original's piece in base.blend, its texels unlit; the remaster's object(s) replacing it, by night and
+    by day), against the sky"""
     names = opt('--pieces', '').split(',')
     which = opt('--blend', 'remaster')
     bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, which + '.blend'), load_ui=False)
@@ -1298,25 +1383,52 @@ def closeups():
         sc.view_settings.exposure = float(opt('--exposure', '0.3'))
         if day:
             daylight(sc)
+    else:
+        # (the original's texels are not kept in base.blend: back from the dump, for this reference view only)
+        d = np.load(DUMP, allow_pickle=True)
+        for m in bpy.data.materials:
+            if m.name.startswith('n64_') and m.node_tree:
+                for n in m.node_tree.nodes:
+                    if n.type == 'TEX_IMAGE':
+                        im, _, _ = n64_image(d, int(m.name[4:20], 16))
+                        if im:
+                            n.image = im
     sc.render.resolution_x = sc.render.resolution_y = int(opt('--size', '640'))
     eye, fwd, up, fov = camera()
     cam = sc.camera
+    cam.data.clip_start, cam.data.clip_end = 0.1, 8000
     for nm in names:
-        src = bpy.data.objects.get(nm) or bpy.data.objects.get(nm.replace('of_', ''))
+        src = bpy.data.objects.get(nm)
         if src is None:
             print('CLOSEUP missing', nm)
             continue
-        vs = [src.matrix_world @ v.co for v in src.data.vertices]
+        show = {src.name} if which == 'base' else {o.name for o in sc.objects if o.get('replaces') == nm or nm in str(o.get('replaces_all', '')).split(',')}
+        for o in sc.objects:
+            if o.type in ('MESH', 'CURVES', 'EMPTY'):
+                o.hide_render = o.name not in show
+        mw = src.matrix_world
+        vs = [mw @ v.co for v in src.data.vertices]
+        # the main plane: the area-weighted normal of the faces most like the largest one
+        polys = sorted(src.data.polygons, key=lambda p_: -p_.area)
+        n0 = (mw.to_3x3() @ polys[0].normal).normalized()
+        nrm = sum(((mw.to_3x3() @ p_.normal).normalized() * p_.area for p_ in polys if abs((mw.to_3x3() @ p_.normal).normalized().dot(n0)) > 0.9 and (mw.to_3x3() @ p_.normal).normalized().dot(n0) > 0), Vector())
+        nrm.z = 0
+        nrm = nrm.normalized() if nrm.length > 1e-6 else Vector((1, 0, 0))
         c = sum(vs, Vector()) / len(vs)
-        d = (c - eye).normalized()
-        ang = max(math.acos(max(-1, min(1, (v - eye).normalized().dot(d)))) for v in vs)
-        cam.matrix_world = Matrix.Translation(eye) @ d.to_track_quat('-Z', 'Y').to_matrix().to_4x4()
+        if nrm.dot(eye - c) < 0:
+            nrm = -nrm
+        right = Vector((0, 0, 1)).cross(nrm).normalized()
+        upv = nrm.cross(right)
+        ext = max(max(abs((v - c).dot(right)) for v in vs), max(abs((v - c).dot(upv)) for v in vs))
+        fov_ = math.radians(40)
+        dist = ext / math.tan(fov_ / 2) * 1.12 + 1.0
         cam.data.sensor_fit = 'VERTICAL'
-        cam.data.angle_y = min(math.radians(60), max(math.radians(4), ang * 2.3))
+        cam.data.angle_y = fov_
+        cam.matrix_world = Matrix.Translation(c + nrm * dist) @ Matrix((right, upv, nrm)).transposed().to_4x4()
         tag = 'base' if which == 'base' else ('day' if day else 'night')
         sc.render.filepath = os.path.join(OUT, 'closeups', f'{nm}_{tag}.png')
         bpy.ops.render.render(write_still=True)
-        print('CLOSEUP', nm, tag)
+        print('CLOSEUP', nm, tag, 'shown', len(show), 'size %.1f m' % (2 * ext))
 
 
 if STAGE == 'remaster':

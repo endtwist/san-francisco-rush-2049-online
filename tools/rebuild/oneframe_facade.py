@@ -218,33 +218,51 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True):
                     else:
                         va, vb = 1 - y1 / H, 1 - y0 / H
                     rects.append([i + x0 / W, j + va, i + x1 / W, j + vb, lit, col])
-        merged = True
-        while merged:
-            merged = False
-            for a in rects:
-                for b in rects:
-                    if a is not b and abs(a[1] - b[1]) < 1e-6 and abs(a[3] - b[3]) < 1e-6 and (abs(a[2] - b[0]) < 1e-6 or abs(b[2] - a[0]) < 1e-6):
-                        a[0], a[2] = min(a[0], b[0]), max(a[2], b[2])
-                        rects.remove(b)
-                        merged = True
-                        break
-                if merged:
-                    break
+        # (rows of rectangles: sorted along u, neighbours that touch joined)
+        rows = {}
+        for r in rects:
+            rows.setdefault((round(r[1], 6), round(r[3], 6)), []).append(r)
+        rects = []
+        for row in rows.values():
+            row.sort(key=lambda r: r[0])
+            cur = row[0]
+            for r in row[1:]:
+                if r[0] <= cur[2] + 1e-6:
+                    cur[2] = max(cur[2], r[2])
+                else:
+                    rects.append(cur)
+                    cur = r
+            rects.append(cur)
+        # only the tiles that touch the face
+        rects = [r for r in rects if r[2] > umin and r[0] < umax and r[3] > vmin and r[1] < vmax]
         inner = [r for r in rects if all(inside(hull, p) for p in ((r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])))]
         # the wall: the face minus the windows (a grid of cells on the window edges, each clipped to the face)
         xs = sorted(set([umin, umax] + [r[0] for r in inner] + [r[2] for r in inner]))
         ys = sorted(set([vmin, vmax] + [r[1] for r in inner] + [r[3] for r in inner]))
-        for a in range(len(xs) - 1):
-            for b in range(len(ys) - 1):
-                cu, cv = (xs[a] + xs[a + 1]) / 2, (ys[b] + ys[b + 1]) / 2
-                if any(r[0] < cu < r[2] and r[1] < cv < r[3] for r in inner):
+        xi = {x: i for i, x in enumerate(xs)}
+        yi = {y: i for i, y in enumerate(ys)}
+        win = set()
+        for r in inner:
+            for ia in range(xi[r[0]], xi[r[2]]):
+                for ib in range(yi[r[1]], yi[r[3]]):
+                    win.add((ia, ib))
+        # per band of rows between two window edges, the runs of wall cells joined into one quad each (clipped to the face)
+        for ib in range(len(ys) - 1):
+            ia = 0
+            while ia < len(xs) - 1:
+                if (ia, ib) in win:
+                    ia += 1
                     continue
-                pc = clip(hull, (xs[a], ys[b], xs[a + 1], ys[b + 1]))
+                ja = ia
+                while ja + 1 < len(xs) - 1 and (ja + 1, ib) not in win:
+                    ja += 1
+                pc = clip(hull, (xs[ia], ys[ib], xs[ja + 1], ys[ib + 1]))
                 if len(pc) >= 3:
                     pts = [world(*p) for p in pc]
                     if (pts[1] - pts[0]).cross(pts[2] - pts[0]).dot(n) < 0:
                         pts.reverse()
                     M.poly(pts, WALL)
+                ia = ja + 1
         # the windows: reveals, glass, frame, mullions, sill
         tu, tv = T.length, B.length
         au = T.normalized() * (1 if T.length else 1)
