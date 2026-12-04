@@ -18,7 +18,7 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-LANE = os.environ.get('REBUILD_ROOT') or os.path.expanduser('~/Source/rush-2049-online-lanes/rebuild')   # (common.LANE)
+LANE = os.environ.get('REBUILD_ROOT') or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'rebuild-assets')   # (common.LANE)
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(LANE, 'art')
 FONTS = sys.argv[sys.argv.index('--fonts') + 1] if '--fonts' in sys.argv else os.path.join(LANE, 'assets', 'download', 'fonts')
 os.makedirs(OUT, exist_ok=True)

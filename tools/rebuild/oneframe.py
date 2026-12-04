@@ -1183,7 +1183,7 @@ def grass_blades(ob):
     print('GRASS', ob.name, 'tufts up to', int(sum(p.area for p in ob.data.polygons) * dist.inputs['Density'].default_value))
 
 
-PIL_PY = opt('--pil-python', os.path.join(C.LANE, 'tools', 'venv', 'bin', 'python'))   # a Python with Pillow (Blender's has none)
+PIL_PY = opt('--pil-python', os.environ.get('REBUILD_PYTHON', 'python3'))   # a Python with Pillow (Blender's has none)
 FONTS = os.path.join(C.LANE, 'assets', 'download', 'fonts')   # (OFL fonts: tools/rebuild/manifest.json)
 
 

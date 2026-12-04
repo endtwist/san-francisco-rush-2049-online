@@ -19,9 +19,9 @@ LAYOUT = os.path.join(HERE, 'track4_layout.json')
 REVIEW_FRAMES = {'f1150_start_line': 204, 'f1600_straight': 655, 'f1750_wide': 805}
 # the game camera's vertical field of view (degrees): the game's own projection (69.02; an earlier fit by eye against its frames was 58)
 CAMERA_FOV_Y = 69.02
-# the lane's working root (the local dump, downloads, prepared art, renders; never in git): $REBUILD_ROOT, default
-# ~/Source/rush-2049-online-lanes/rebuild
-LANE = os.environ.get('REBUILD_ROOT') or os.path.expanduser('~/Source/rush-2049-online-lanes/rebuild')
+# the working root: the CC0 downloads, the prepared art, the tree packs, the renders ($REBUILD_ROOT; default this tree's
+# rebuild-assets/, where they are committed). The local dump (work/layout.npz) is not committed: game texels.
+LANE = os.environ.get('REBUILD_ROOT') or os.path.join(ROOT, 'rebuild-assets')
 
 
 def load_layout(path=LAYOUT):

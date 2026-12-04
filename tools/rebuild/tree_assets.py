@@ -19,7 +19,7 @@ import sys
 import bpy
 from mathutils import Vector
 
-LANE = os.environ.get('REBUILD_ROOT') or os.path.expanduser('~/Source/rush-2049-online-lanes/rebuild')
+LANE = os.environ.get('REBUILD_ROOT') or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'rebuild-assets')
 SRC = os.path.join(LANE, 'trees_src')
 FOREST = ('low-poly-forest-tree-pack', 'rar/FOREST_TREE_PACK/SOURCE/Tree_Pack.fbx')
 MMC = ('low-poly-trees-flowers-and-grass1', 'source/mmc-trees-flowers-grass.fbx')
