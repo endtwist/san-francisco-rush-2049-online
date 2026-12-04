@@ -69,7 +69,7 @@ def export_dir(given=None):
     """the export the judge reads: the one given, else the scene lane's newest with a glTF in it"""
     if given:
         return given
-    for d in ('/tmp/online-rebuild/export_v2', '/tmp/online-rebuild/export_v2_round1'):
+    for d in (os.path.join(ROOT, 'Rush2049-Mac', 'Resources', 'render2', 'track4'), '/tmp/online-rebuild/export_v2', '/tmp/online-rebuild/export_v2_round1'):
         if os.path.exists(os.path.join(d, 'track4_stretch.gltf')):
             return d
     sys.exit('no export with track4_stretch.gltf (give --export DIR)')

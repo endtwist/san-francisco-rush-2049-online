@@ -1,8 +1,9 @@
 // tools/render2/bench.mjs — render2's frame time at a review camera in Chrome (WebGPU, Metal), vsync and the frame-rate limit off:
 //   node tools/render2/bench.mjs --url http://127.0.0.1:8093/render2/web/viewer.html --cam f1600_straight [--w 1920 --h 1080] [--headed 1]
 import { createRequire } from 'node:module';
+import path from 'node:path';
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
-const require = createRequire('/tmp/online-tools/pw/package.json');
+const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || '/tmp/online-tools/pw', 'package.json'));
 const { chromium } = require('playwright');
 const browser = await chromium.launch({ headless: args.headed !== '1', executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=metal', '--enable-features=WebGPU',
