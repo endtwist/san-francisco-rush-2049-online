@@ -141,7 +141,7 @@ export const RELINK_DELAY_MS = 1000;
  */
 export const RESTART_MIN_MS = 4000;
 /** The longest one signal may hold the queue of signals (an offer's answer takes a few ms; a closed connection's never settles). */
-export const SIGNAL_STEP_MS = 5000;
+export const SIGNAL_STEP_MS = 10000;
 /** ... and a link still connecting is left this long (a starved page takes seconds to signal; replacing it would start ICE over). */
 export const RESTART_CONNECTING_MS = 20000;
 
