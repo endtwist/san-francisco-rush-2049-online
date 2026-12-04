@@ -453,7 +453,26 @@ export class StarTransport {
     this.descriptionSent(link);
   }
 
+  /** For the logs: the signal being handled now (a queue held by one shows here), and how many were handled. */
+  describe(): string {
+    const links = [...this.links.values()].map((l) => `${l.seat}:${l.state}`).join(' ');
+    return `host ${this.hostSeat}, links [${links}], offers waiting [${[...this.offersWaiting.keys()].join(' ')}], ` +
+      `signals handled ${this.signalsHandled}${this.signalNow ? `, handling ${this.signalNow}` : ''}`;
+  }
+  private signalsHandled = 0;
+  private signalNow = '';
+
   private async onSignal(m: SignalMessage) {
+    this.signalNow = `${m.kind} from ${m.fromSeat}`;
+    try {
+      await this.handleSignal(m);
+    } finally {
+      this.signalNow = '';
+      this.signalsHandled++;
+    }
+  }
+
+  private async handleSignal(m: SignalMessage) {
     if (this.closed) return;
     if (m.from === LOBBY_SENDER) {
       if (m.kind === 'host') this.onHostTerm(m);
@@ -467,11 +486,12 @@ export class StarTransport {
     try {
       switch (m.kind) {
         case 'offer': {
-          if (this.isHost) return; // only the host offers
           if (seat !== this.hostSeat) {
-            this.offersWaiting.set(seat, m); // a new host whose term has not reached us yet
+            // only the host offers: a new host whose term has not reached us yet (this page may be the host it replaced)
+            this.offersWaiting.set(seat, m);
             return;
           }
+          if (this.isHost) return;
           const old = this.links.get(seat);
           if (old) {
             old.ending = true;

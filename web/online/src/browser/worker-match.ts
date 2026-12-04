@@ -922,7 +922,7 @@ export class WorkerMatch {
    */
   private hostLiveAtLobby(hostSeat: number, term: number) {
     if (this.liveLogged !== `${hostSeat}/${term}`)
-      console.log(`[online] the lobby still sees host seat ${hostSeat} (term ${term}): asking it for a new link`);
+      console.log(`[online] the lobby still sees host seat ${hostSeat} (term ${term}): asking it for a new link (${this.transport?.describe()})`);
     this.liveLogged = `${hostSeat}/${term}`;
     this.transport?.askForLink();
   }
