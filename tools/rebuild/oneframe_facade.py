@@ -708,38 +708,93 @@ def materials(key, sp, pbr, art, src=None, tile_m=None, tex_dir=None):
 #   ('box', x0, x1, r0, r1, depth)    a projecting panel      ('pilaster', x0, x1, r0, r1, depth)   a projecting pier
 #   'ribbons': True                   a glass tower: its glass rows (blue or green texels across the tile) as ribbon windows, its
 #                                     light rows as ledges
-# The San Francisco row house (four of the street's textures, one per colourway): a garage at the foot, a belt over it, a bay
-# window on a corbel through three storeys (the top storey's windows both lit, the middle's centre lit, the lowest dark, as the
-# original has them), belts between the storeys, a bracketed cornice at the top.
-VICTORIAN = {
-    'wall_px': (0, 3, 44, 110), 'trim_px': (3, 14, 1, 15), 'wall_tex': ('distressed_painted_planks', 1.6), 'trim_tex': ('painted_plaster_wall', 2.0),
-    'elements': [('garage', 4, 28, 1, 15), ('band', 15, 19, 0.12),
-                 ('bay', 3, 9, 23, 29, 40, 114, 0.75, [(44, 62), (74, 88), (98, 113)], [(63, 72), (89, 97)]),
-                 ('band', 113, 116, 0.14), ('cornice', 116, 128, 0.5)],
-}
+#   ('louvre', x0, x1, r0, r1)        a recessed panel of horizontal slats (an attic's siding, a vent)
+#   ('frame', x0, x1, r0, r1, depth)  a raised surround (architrave) around a group of openings, not cut
+#   ('column', x0, x1, r0, r1, depth) a round column standing out of the wall
+#   an opening may carry a dict last: {'surround': m (a raised architrave that wide), 'hood': m (a moulded hood over it, that
+#   deep), 'depth': m (its recess), 'mull': False (no mullions), 'room': False (no room behind)}
+#   'ashlar': True                    a stone wall: its courses and the joints in each course read off the texture, every block its
+#                                     own stone standing out of the joints
+#   wall_px / trim_px: (x0, x1, row0, row1) the texels the wall's and the trim's colours are sampled from
+# Each building below is read off its own N64 texture (rebuild-assets/oneframe/phase1/specs/<key>_texels.png; the reading sheets (tools/rebuild/phase1_spec_sheets.py) in
+# rebuild-assets/oneframe/phase1/specs/, drawn as the game draws them: row 0 at the foot).
+S_ = {'surround': 0.1, 'hood': 0.16}
+NM = {'mull': False}
+# The San Francisco canted-bay house (24bf olive, 68a1 teal: one house type in two colourways, as the original has it): a garage
+# at the foot, a belt over it, a bay window on a corbel through three storeys (its front light lit in the upper two, its side lights
+# lit at the top, as the original), belts between the storeys, a bracketed cornice at the top.
+BAY_HOUSE = [('garage', 6, 26, 2, 24), ('band', 24, 30, 0.12),
+             ('bay', 4, 9, 23, 28, 32, 115, 0.75, [(46, 64), (72, 88), (97, 113)], [(65, 71), (89, 96)]),
+             ('band', 113, 117, 0.14), ('cornice', 117, 128, 0.5)]
 STRUCT = {
-    0x68a115d02371b4ec: VICTORIAN, 0x50c6bc2ae14c4b7e: VICTORIAN, 0x24bf94243e9083f5: VICTORIAN, 0x7e8693591d8c0e69: VICTORIAN,
-    # a flat-fronted block: a door and a shop door at the foot, two storeys of wide mullioned windows, narrow windows by the top
+    0x24bf94243e9083f5: {'wall_px': (0, 3, 44, 110), 'trim_px': (3, 14, 1, 15), 'wall_tex': ('distressed_painted_planks', 1.6), 'trim_tex': ('painted_plaster_wall', 2.0), 'elements': BAY_HOUSE},
+    0x68a115d02371b4ec: {'wall_px': (0, 3, 44, 110), 'trim_px': (3, 14, 1, 15), 'wall_tex': ('distressed_painted_planks', 1.6), 'trim_tex': ('painted_plaster_wall', 2.0), 'elements': BAY_HOUSE},
+    # blue house: a double entry door in a raised surround at the foot, a shallow canted bay through two storeys (its front and
+    # side lights lit in the upper one), a tall top-storey light in an architrave, a cornice
+    0x8b8345bfae5d6daa: {
+        'wall_px': (0, 6, 40, 90), 'trim_px': (8, 10, 36, 62), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0),
+        'elements': [('band', 0, 2, 0.12), ('frame', 8, 24, 0, 32, 0.1), ('door', 10.5, 15.5, 2, 29, {'hood': 0.12}), ('band', 32, 35, 0.14),
+                     ('bay', 7, 9.5, 22.5, 25, 35, 94, 0.5, [(37, 60), (72, 90)], [(62, 70)]),
+                     ('band', 94, 97, 0.12), ('win', 10, 22, 99, 122, {'surround': 0.12}), ('cornice', 123, 128, 0.4)]},
+    # teal Italianate front, flat: two garages and a narrow glazed door between them at the foot, a belt; three storeys of tall
+    # lights in architraves with hoods; a narrow light on the centre line in the middle two storeys, narrow lights beside the top
+    # storey's; a deep bracketed cornice
+    0x50c6bc2ae14c4b7e: {
+        'wall_px': (3, 5, 36, 94), 'trim_px': (0, 16, 116, 126), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0),
+        'elements': [('garage', 3, 13, 2, 20), ('door', 15, 17, 2, 26), ('band', 21, 29, 0.14),
+                     ('win', 6, 10, 40, 58, S_), ('win', 15, 17, 42, 56, {'surround': 0.06}), ('band', 62, 65, 0.1),
+                     ('win', 6, 10, 68, 88, S_), ('win', 15, 17, 72, 84, {'surround': 0.06}), ('band', 91, 94, 0.1),
+                     ('win', 6, 10, 98, 114, S_), ('win', 2, 3.5, 98, 114, {'surround': 0.05}), ('win', 12, 13.5, 98, 114, {'surround': 0.05}),
+                     ('cornice', 117, 128, 0.45)]},
+    # maroon Italianate front (the same house type, its own openings): two garages and a glazed door at the foot, a belt; three
+    # storeys of tall lights in architraves with hoods, narrow lights at the edges, centre lights, a narrow light by the top one;
+    # a deep cornice
+    0x7e8693591d8c0e69: {
+        'wall_px': (3, 5, 36, 94), 'trim_px': (0, 16, 116, 126), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0),
+        'elements': [('garage', 3, 12.5, 2, 20), ('door', 14.5, 17.5, 2, 28), ('band', 21, 30, 0.14),
+                     ('win', 6, 10, 40, 60, S_), ('win', 1, 2, 46, 58), ('win', 15, 17, 44, 58, {'surround': 0.06}), ('band', 63, 66, 0.1),
+                     ('win', 6, 10, 70, 90, S_), ('win', 1, 2, 72, 86), ('win', 15, 17, 72, 84, {'surround': 0.06}), ('band', 93, 96, 0.1),
+                     ('win', 6, 10, 100, 114, S_), ('win', 11.5, 13, 100, 112, {'surround': 0.05}), ('win', 1, 2.5, 98, 114),
+                     ('cornice', 117, 128, 0.45)]},
+    # navy modern block: a door at each end and a garage in the middle of the ground floor, a belt, two storeys of three-light
+    # groups (lit) each in a raised frame, a narrow top-storey light at each end, a cornice
     0xb171acf1d4ecd7ed: {
         'wall_px': (0, 16, 32, 44), 'trim_px': (11, 16, 4, 20), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0),
-        'elements': [('door', 2, 6, 1, 22), ('garage', 11, 21, 1, 22), ('band', 23, 31, 0.15), ('win', 6, 26, 46, 60),
-                     ('win', 6, 26, 76, 90), ('win', 2, 6, 100, 117), ('cornice', 119, 128, 0.35)]},
-    # a pilastered front: a shopfront at the foot, three storeys of windows between piers, a cornice
-    0x8b8345bfae5d6daa: {
-        'wall_px': (0, 7, 0, 30), 'trim_px': (0, 16, 122, 126), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0),
-        'elements': [('shop', 9, 23, 2, 29), ('band', 30, 33, 0.12), ('pilaster', 6, 8, 33, 113, 0.16), ('win', 9, 23, 40, 58),
-                     ('band', 60, 63, 0.1), ('win', 8, 24, 70, 87), ('band', 88, 91, 0.1), ('win', 9, 23, 98, 112),
-                     ('band', 113, 117, 0.12), ('cornice', 120, 128, 0.35)]},
+        'elements': [('door', 2.5, 6.5, 2, 26, {'surround': 0.08}), ('garage', 11, 21, 2, 24), ('band', 27, 32, 0.15),
+                     ('frame', 7, 25, 44, 62, 0.08), ('win', 8, 10.5, 46, 60, NM), ('win', 11, 13.5, 46, 60, NM), ('win', 14, 15.6, 46, 60, NM),
+                     ('frame', 7, 25, 72, 92, 0.08), ('win', 8, 10.5, 74, 90, NM), ('win', 11, 13.5, 74, 90, NM), ('win', 14, 15.6, 74, 90, NM),
+                     ('win', 3, 6, 100, 116, {'surround': 0.08}), ('cornice', 120, 128, 0.35)]},
+    # brown narrow row house: a garage at the foot, a brown surround through the two storeys over it, a window in each (the upper
+    # lit) with narrow lights beside, a cornice
+    0x616cae9c6cfa6c27: {
+        'wall_px': (0, 3, 40, 90), 'trim_px': (8, 10, 40, 90), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('painted_plaster_wall', 2.0),
+        'elements': [('garage', 4, 28, 2, 24), ('band', 24, 28, 0.12), ('frame', 8, 24, 28, 118, 0.1),
+                     ('win', 11, 21, 50, 66, {'hood': 0.12}), ('win', 3, 4.5, 56, 70, {'surround': 0.05}), ('band', 76, 80, 0.1),
+                     ('win', 12.5, 19.5, 94, 114, {'hood': 0.12}), ('win', 2.5, 5.5, 92, 114, {'surround': 0.05}),
+                     ('cornice', 118, 128, 0.35)]},
+    # steel and glass bay (W 32: x 0..64): two round silver columns, between them a curtain wall of 2 x 4 dark panes in a metal grid,
+    # metal bands at its head and foot
+    0xcaff2b85daa39150: {
+        'wall_px': (16, 48, 10, 54), 'trim_px': (4, 12, 10, 54), 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('metal_plate', 1.0), 'trim_metal': 0.85,
+        'elements': [('column', 2, 14, 0, 64, 0.28), ('box', 15, 49, 59, 63, 0.12), ('box', 15, 49, 1, 5, 0.12),
+                     ('win', 17, 31, 48, 58, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5}), ('win', 33, 47, 48, 58, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5}),
+                     ('win', 17, 31, 34, 46, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5}), ('win', 33, 47, 34, 46, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5}),
+                     ('win', 17, 31, 20, 32, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5}), ('win', 33, 47, 20, 32, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5}),
+                     ('win', 17, 31, 6, 18, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5}), ('win', 33, 47, 6, 18, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5})]},
     0x1699839b604819b7: {'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
     0xc8a00e26dcd6c4ae: {'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
     0xb1989bd7fa0a3478: {'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
-    # a riveted steel warehouse door in a frame: the frame's piers, the rivet rails across it, a lamp over it
+    # a riveted steel warehouse door (W 32): the frame's piers, the door recessed in it, its rivet rails, a lamp's housing over it
     0xca5a7d5f82036f7f: {
         'wall_px': (8, 24, 8, 56), 'trim_px': (0, 3, 0, 64), 'wall_tex': ('metal_plate', 1.5), 'trim_tex': ('concrete_wall_003', 2.0),
-        'elements': [('pilaster', 0, 3, 0, 64, 0.2), ('band', 0, 3, 0.15), ('band', 18, 21, 0.06), ('band', 40, 43, 0.06),
-                     ('band', 60, 64, 0.2)]},
+        'elements': [('pilaster', 0, 5, 0, 64, 0.22), ('box', 5, 59, 59, 64, 0.22), ('garage', 7, 57, 3, 57), ('box', 7, 57, 19, 21, 0.04),
+                     ('box', 7, 57, 40, 42, 0.04), ('box', 24, 40, 57, 59, 0.12),
+                     ('studs', 8, 56, 20.5, 21.5, 0.05), ('studs', 8, 56, 41, 42, 0.05), ('studs', 8, 56, 55, 56, 0.05), ('studs', 8, 56, 5, 6, 0.05)]},
+    # grey ashlar wall: every course and joint as the texture lays them
+    0xef430f485292ece9: {'ashlar': True, 'wall_px': (0, 32, 0, 32), 'trim_px': (0, 32, 0, 32), 'wall_tex': ('concrete_wall_003', 1.5), 'trim_tex': ('concrete_wall_003', 1.5)},
 }
 WALL, GLASS, LIT0, FRAMEM, TRIM, GARAGE, DOOR = 0, 1, 2, 5, 6, 7, 8
+ROOM0, ROOMSIDE, ROOMDARK, PANE = 9, 12, 13, 14   # the rooms behind the windows (three lit, their walls, a dark one) and the clear glass
 LIT_MORE = 0.3   # of the original's dark windows, this share lit
 GLOW = 1.8       # the lit rooms' brightness (v2b: the facades read at night)
 LUM = np.array([0.3, 0.59, 0.11])
@@ -780,7 +835,7 @@ def ribbon_elements(tex):
     return els
 
 
-def struct_materials(key, tex, st, pbr, art):
+def struct_materials(key, tex, st, pbr, art, tex_dir=None):
     h, w = tex.shape[:2]
     med = lambda px: np.median(region(tex, *px), 0) if px else None
     if st.get('ribbons'):
@@ -790,11 +845,13 @@ def struct_materials(key, tex, st, pbr, art):
         trim_c = np.median(rgb[lum > np.percentile(lum, 85)], 0)
     else:
         wall_c, trim_c = med(st['wall_px']), med(st['trim_px'])
+        if st.get('ashlar'):
+            wall_c = trim_c * 0.55   # (the mortar in the joints: darker than the stone)
     wall_l, trim_l = srgb2lin(wall_c), srgb2lin(trim_c)
     tid, tile = st['wall_tex']
     wall = pbr(f'of_fac_{key}_wall', tid, tile, tuple(float(x) for x in np.clip(wall_l / np.maximum(tex_mean(f'{art}/{tid}_albedo.png'), 1e-3), 0, 4)), 0.75)
     tid2, tile2 = st['trim_tex']
-    trim = pbr(f'of_fac_{key}_trim', tid2, tile2, tuple(float(x) for x in np.clip(trim_l / np.maximum(tex_mean(f'{art}/{tid2}_albedo.png'), 1e-3), 0, 4)), 0.6)
+    trim = pbr(f'of_fac_{key}_trim', tid2, tile2, tuple(float(x) for x in np.clip(trim_l / np.maximum(tex_mean(f'{art}/{tid2}_albedo.png'), 1e-3), 0, 4)), 0.6, st.get('trim_metal', 0.0))
     glass = bpy.data.materials.new(f'of_fac_{key}_glass')
     glass.use_nodes = True
     b = glass.node_tree.nodes['Principled BSDF']
@@ -832,7 +889,73 @@ def struct_materials(key, tex, st, pbr, art):
     garage = pbr(f'of_fac_{key}_garage', 'painted_metal_shutter', 2.0, tuple(float(x) for x in np.clip(trim_l * 0.8 / np.maximum(tex_mean(f'{art}/painted_metal_shutter_albedo.png'), 1e-3), 0, 4)), 0.55)
     door = pbr(f'of_fac_{key}_door', 'black_painted_planks', 1.2, (1.0, 1.0, 1.0), 0.5)
     out += [frame, trim, garage, door]
+    if tex_dir:
+        out += room_materials(key, lc, tex_dir)
     return out, ('ribbons' if st.get('ribbons') else 'struct'), wall_c
+
+
+ROOM_DEPTH = {'win': 1.8, 'shop': 3.2, 'door': 1.2, 'ribbon': 2.6}
+ROOM_GLOW = 4.0   # the lit rooms' back wall (a lamp-lit room's light at the window: warm, never white)
+
+
+def room_materials(key, lc, tex_dir):
+    """the rooms behind the windows: three lit back walls (_interiors' rooms: a ceiling light's fall-off, blinds, curtains, furniture
+    at the sill; tinted to the original's lit window colour), the rooms' walls, floor and ceiling (matte, lit by the back wall), a dark
+    room (curtains drawn), and the window's clear glass (a thin pane: the room seen through it, a faint reflection)"""
+    rooms = _interiors(tex_dir)
+    tint = np.clip(lc / max(float(lc.max()), 1e-3), 0.35, 1.0)
+    out = []
+    for k, im in enumerate(rooms):
+        m = bpy.data.materials.new(f'of_fac_{key}_room{k}')
+        m.use_nodes = True
+        nt = m.node_tree
+        b = nt.nodes['Principled BSDF']
+        t = nt.nodes.new('ShaderNodeTexImage'); t.image = im
+        mix = nt.nodes.new('ShaderNodeMix'); mix.data_type = 'RGBA'; mix.blend_type = 'MULTIPLY'
+        mix.inputs['Factor'].default_value = 0.85   # (the original's lit window colour, mostly)
+        mix.inputs['B'].default_value = (*[float(x) for x in tint], 1)
+        nt.links.new(t.outputs['Color'], mix.inputs['A'])
+        nt.links.new(mix.outputs['Result'], b.inputs['Base Color'])
+        nt.links.new(mix.outputs['Result'], b.inputs['Emission Color'])
+        b.inputs['Emission Strength'].default_value = ROOM_GLOW * (1.0, 0.8, 0.65)[k]
+        b.inputs['Roughness'].default_value = 0.8
+        out.append(m)
+    side = bpy.data.materials.new(f'of_fac_{key}_roomwall')
+    side.use_nodes = True
+    side.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.42, 0.33, 0.24, 1)
+    side.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.9
+    dark = bpy.data.materials.new(f'of_fac_{key}_roomdark')
+    dark.use_nodes = True
+    dark.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.05, 0.04, 0.035, 1)
+    dark.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.9
+    pane = bpy.data.materials.new(f'of_fac_{key}_pane')
+    pane.use_nodes = True
+    nt = pane.node_tree
+    for n_ in list(nt.nodes):
+        if n_.type != 'OUTPUT_MATERIAL':
+            nt.nodes.remove(n_)
+    tr = nt.nodes.new('ShaderNodeBsdfTransparent')
+    gl = nt.nodes.new('ShaderNodeBsdfGlossy'); gl.inputs['Roughness'].default_value = 0.03
+    fr = nt.nodes.new('ShaderNodeFresnel'); fr.inputs['IOR'].default_value = 1.5
+    ad = nt.nodes.new('ShaderNodeMath'); ad.operation = 'ADD'; ad.inputs[1].default_value = 0.06; ad.use_clamp = True
+    nt.links.new(fr.outputs['Fac'], ad.inputs[0])
+    mx = nt.nodes.new('ShaderNodeMixShader')
+    nt.links.new(ad.outputs[0], mx.inputs['Fac'])
+    nt.links.new(tr.outputs[0], mx.inputs[1])
+    nt.links.new(gl.outputs[0], mx.inputs[2])
+    nt.links.new(mx.outputs[0], nt.nodes['Material Output'].inputs['Surface'])
+    for m in out + [side, dark]:   # (a room's surfaces show from inside it only: from outside the shell, seen from behind, nothing)
+        nt = m.node_tree
+        o_ = nt.nodes['Material Output']
+        sh = o_.inputs['Surface'].links[0].from_socket
+        geo = nt.nodes.new('ShaderNodeNewGeometry')
+        tr = nt.nodes.new('ShaderNodeBsdfTransparent')
+        mx = nt.nodes.new('ShaderNodeMixShader')
+        nt.links.new(geo.outputs['Backfacing'], mx.inputs['Fac'])
+        nt.links.new(sh, mx.inputs[1])
+        nt.links.new(tr.outputs[0], mx.inputs[2])
+        nt.links.new(mx.outputs[0], o_.inputs['Surface'])
+    return out + [side, dark, pane]
 
 
 def _wall_cells(M, hull, world, n, rects, umin, umax, vmin, vmax):
@@ -870,43 +993,125 @@ def _quad(M, pts, out_dir, mi):
     M.poly(pts, mi)
 
 
-def _unit(M, p00, p10, p11, p01, n, kind, lit_mat, rnd):
-    """an opening's unit, recessed behind the wall plane: reveals, the glass (or door, garage door), frame, mullions, sill"""
-    depth = {'win': DEPTH, 'door': 0.3, 'garage': 0.35, 'shop': 0.3, 'ribbon': 0.12}[kind]
+def _quad_uv(M, pts, out_dir, mi, uv):
+    if (pts[1] - pts[0]).cross(pts[2] - pts[0]).dot(out_dir) < 0:
+        pts, uv = pts[::-1], uv[::-1]
+    M.poly(pts, mi, uv)
+
+
+def _room(M, g00, g10, g11, g01, n, kind, mi_back, rooms, depth=None, dots=0, rnd=None, margin=0.25):
+    """the room behind a window's glass (g.. its corners at the glass): a box reaching ROOM_DEPTH back and a little past the opening
+    on every side (its edges hidden behind the wall), its back wall the room (uv 0..1 across), its walls, floor and ceiling facing in"""
+    ex, ey = (g10 - g00).normalized(), (g01 - g00).normalized()
+    m = margin
+    a00, a10, a11, a01 = g00 - ex * m - ey * m, g10 + ex * m - ey * m, g11 + ex * m + ey * m, g01 - ex * m + ey * m
+    D = -n * (depth or ROOM_DEPTH[kind])
+    b00, b10, b11, b01 = a00 + D, a10 + D, a11 + D, a01 + D
+    _quad_uv(M, [b00, b10, b11, b01], n, mi_back, [(0, 0), (1, 0), (1, 1), (0, 1)])
+    wu, wv = (g10 - g00).length, (g01 - g00).length
+    for _ in range(dots):   # (an office after hours: a screen or a desk lamp left on here and there, small points of light)
+        c = g00 + D * rnd.uniform(0.3, 0.95) + ex * rnd.uniform(0.1, 0.9) * wu + ey * rnd.uniform(0.1, 0.6) * wv
+        sz = rnd.uniform(0.05, 0.12)
+        _quad(M, [c, c + ex * sz, c + ex * sz + ey * sz * 0.7, c + ey * sz * 0.7], n, LIT0 + rnd.randrange(3))
+    side = ROOMSIDE if rooms else mi_back
+    for qa, qb, qc, qd in ((a00, a10, b10, b00), (a10, a11, b11, b10), (a11, a01, b01, b11), (a01, a00, b00, b01)):
+        _quad(M, [qa, qb, qc, qd], (a00 + a11) / 2 - (qa + qb) / 2, side)
+
+
+def _unit(M, p00, p10, p11, p01, n, kind, lit_mat, rnd, opts=None, rooms=False):
+    """an opening's unit, recessed behind the wall plane: reveals, the glass and the room behind it (or the door, garage door,
+    louvres), frame, mullions, sill; opts: its spec's extras (surround, hood, depth, mull, room)"""
+    opts = opts or {}
+    depth = opts.get('depth', {'win': DEPTH, 'door': 0.3, 'garage': 0.35, 'shop': 0.3, 'ribbon': 0.12, 'louvre': 0.16}[kind])
     d = -n * depth
     for qa, qb in ((p00, p10), (p10, p11), (p11, p01), (p01, p00)):
-        _quad(M, [qa, qb, qb + d, qa + d], (p00 + p11) / 2 - (qa + qb) / 2, FRAMEM if kind != 'ribbon' else WALL)
+        _quad(M, [qa, qb, qb + d, qa + d], (p00 + p11) / 2 - (qa + qb) / 2, FRAMEM if kind not in ('ribbon', 'louvre') else (WALL if kind == 'ribbon' else TRIM))
     wu, wv = (p10 - p00).length, (p01 - p00).length
     ex, ey = (p10 - p00).normalized(), (p01 - p00).normalized()
     c = (p00 + p11) / 2 + d * 0.85
     fd = depth * 0.3
+    # the raised architrave round it and the moulded hood over it (in front of the wall plane)
+    sw = opts.get('surround')
+    if sw:
+        cw = (p00 + p11) / 2 + n * 0.03
+        M.box(cw + ey * (wv / 2 + sw / 2), ex, ey, n, wu + 2 * sw, sw, 0.06, TRIM)
+        M.box(cw - ey * (wv / 2 + sw / 2), ex, ey, n, wu + 2 * sw, sw, 0.06, TRIM)
+        M.box(cw + ex * (wu / 2 + sw / 2), ex, ey, n, sw, wv, 0.06, TRIM)
+        M.box(cw - ex * (wu / 2 + sw / 2), ex, ey, n, sw, wv, 0.06, TRIM)
+    hd = opts.get('hood')
+    if hd:
+        top = (p01 + p11) / 2 + ey * ((sw or 0) + 0.09)
+        M.box(top + n * hd / 2, ex, ey, n, wu + 2 * (sw or 0) + 0.3, 0.1, hd, TRIM)
+        M.box(top + ey * 0.1 + n * (hd * 0.6) / 2, ex, ey, n, wu + 2 * (sw or 0) + 0.18, 0.1, hd * 0.6, TRIM)
+        for sgn in (-1, 1):   # its consoles
+            M.box(top - ey * 0.16 + ex * sgn * (wu / 2 + (sw or 0) + 0.05) + n * hd * 0.4, ex, ey, n, 0.09, 0.28, hd * 0.8, TRIM)
+    if kind == 'louvre':
+        _quad(M, [p00 + d, p10 + d, p11 + d, p01 + d], n, WALL)
+        k = max(2, int(wv / 0.14))
+        for i in range(k):
+            M.box(p00 + ex * (wu / 2) + ey * (wv * (i + 0.5) / k) + d * 0.45, ex, ey, n, wu, 0.035, depth * 0.7, TRIM)
+        return 0
     if kind == 'garage':
         _quad(M, [p00 + d, p10 + d, p11 + d, p01 + d], n, GARAGE)
         M.box(c - ey * (wv / 2 - 0.04), ex, ey, n, wu, 0.08, fd, FRAMEM)
         return 0
+    want_room = rooms and opts.get('room', True) and kind in ROOM_DEPTH
+    glass = (lambda lit: PANE) if want_room else (lambda lit: lit if lit is not None else GLASS)
+    if want_room:
+        if opts.get('lit') is False:
+            lit_mat = None
+        back = (ROOM0 + (lit_mat - LIT0)) if lit_mat is not None else ROOMDARK
+        rkw = {'depth': opts.get('room_depth'), 'dots': opts.get('dots', 0), 'rnd': rnd, 'margin': opts.get('room_margin', 0.25)}
     if kind == 'door':
-        # a panelled door, its upper third glazed (lit when the original's doorway is lit)
+        # a panelled door, its upper third glazed (the hall lit behind it when the original's doorway is lit)
         split = p00 + (p01 - p00) * 0.68
         split1 = p10 + (p11 - p10) * 0.68
         _quad(M, [p00 + d, p10 + d, split1 + d, split + d], n, DOOR)
-        _quad(M, [split + d, split1 + d, p11 + d, p01 + d], n, lit_mat if lit_mat is not None else GLASS)
+        _quad(M, [split + d, split1 + d, p11 + d, p01 + d], n, glass(lit_mat))
+        if want_room:
+            _room(M, split + d, split1 + d, p11 + d, p01 + d, n, 'door', back, rooms, **rkw)
         M.box(c, ex, ey, n, FRAME * 0.7, wv, fd, FRAMEM)
         return 1
-    _quad(M, [p00 + d, p10 + d, p11 + d, p01 + d], n, lit_mat if lit_mat is not None else GLASS)
+    _quad(M, [p00 + d, p10 + d, p11 + d, p01 + d], n, glass(lit_mat))
+    if want_room:
+        _room(M, p00 + d, p10 + d, p11 + d, p01 + d, n, kind, back, rooms, **rkw)
     fw = FRAME if kind != 'ribbon' else 0.05
     M.box(c - ey * (wv / 2 - fw / 2), ex, ey, n, wu, fw, fd, FRAMEM)
     M.box(c + ey * (wv / 2 - fw / 2), ex, ey, n, wu, fw, fd, FRAMEM)
     M.box(c - ex * (wu / 2 - fw / 2), ex, ey, n, fw, wv, fd, FRAMEM)
     M.box(c + ex * (wu / 2 - fw / 2), ex, ey, n, fw, wv, fd, FRAMEM)
-    step = {'win': 0.9, 'shop': 1.6, 'ribbon': 1.5}[kind]
-    nm = int(wu / step)
-    for k in range(nm):
-        M.box(c + ex * (wu * ((k + 1) / (nm + 1) - 0.5)), ex, ey, n, fw * 0.8, wv, fd, FRAMEM)
-    if kind == 'win' and wv > 1.3:   # a sash: the meeting rail two fifths down
-        M.box(c + ey * (wv * 0.1), ex, ey, n, wu, fw * 0.8, fd, FRAMEM)
+    if opts.get('mull', True):
+        step = {'win': 0.9, 'shop': 1.6, 'ribbon': 1.5}[kind]
+        nm = int(wu / step)
+        for k in range(nm):
+            M.box(c + ex * (wu * ((k + 1) / (nm + 1) - 0.5)), ex, ey, n, fw * 0.8, wv, fd, FRAMEM)
+        if kind == 'win' and wv > 1.3:   # a sash: the meeting rail two fifths down
+            M.box(c + ey * (wv * 0.1), ex, ey, n, wu, fw * 0.8, fd, FRAMEM)
     if kind in ('win', 'shop'):
         M.box((p00 + p10) / 2 - ey * 0.04 + n * 0.03, ex, ey, n, wu + 0.12, 0.07, DEPTH * 0.3 + 0.06, TRIM)
     return 1
+
+
+def ashlar_elements(tex):
+    """a stone wall's blocks, read off its texture: the courses between its dark joint rows, the blocks in each course between its
+    dark joint columns (in 0..W; the block across the mirror line once); each block a stone standing out of the mortar"""
+    h, w = tex.shape[:2]
+    lum = tex[..., :3] @ LUM
+    med = float(np.median(lum))
+    rowj = lum.mean(1) < med * 0.93
+    cuts = [0] + [r for r in range(1, h) if rowj[r] and not rowj[r - 1]] + [h]
+    els = []
+    for a, b in zip(cuts[:-1], cuts[1:]):
+        rows = slice(a, b)
+        col = lum[rows].mean(0)
+        cj = col < float(np.median(col)) * 0.9
+        xs = [x for x in range(1, w) if cj[x] and not cj[x - 1]]
+        r0, r1 = a + 0.5, b - 0.5
+        edges = [0] + xs
+        for x0, x1 in zip(edges, edges[1:] + [2 * w - edges[-1]]):
+            if x1 - x0 > 1.5:
+                els.append(('box', x0 + 0.5, x1 - 0.5, r0, r1, 0.06))
+    return els
 
 
 def build_struct(name, ob, key, tex, eye, mats, seed=0, street=None):
@@ -915,8 +1120,9 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0, street=None):
     if st is None:
         return None
     H, W = tex.shape[0], tex.shape[1]
-    els = ribbon_elements(tex) if st.get('ribbons') else st['elements']
+    els = ribbon_elements(tex) if st.get('ribbons') else (ashlar_elements(tex) if st.get('ashlar') else st['elements'])
     rnd = random.Random(seed)
+    rooms = len(mats) > PANE
     lumt = tex[..., :3] @ LUM
 
     def lit_of(x0, x1, r0, r1):
@@ -1007,31 +1213,63 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0, street=None):
                                     if all(inside(hull, p) for p in ((wr[0], wr[1]), (wr[2], wr[1]), (wr[2], wr[3]), (wr[0], wr[3]))):
                                         openings.append(('win', wr, ('win', wx0, wx1, sr0, sr1)))
                             continue
+                        if not all(inside(hull, p) for p in corners) and kind in ('box', 'pilaster', 'frame', 'column', 'studs'):
+                            # (a pier, column or surround the face cuts: what of it is on the face)
+                            rc_ = (max(rect[0], umin), max(min(rect[1], rect[3]), vmin), min(rect[2], umax), min(max(rect[1], rect[3]), vmax))
+                            if rc_[2] - rc_[0] > 0.02 and rc_[3] - rc_[1] > 0.05 and all(inside(hull, p) for p in ((rc_[0], rc_[1]), (rc_[2], rc_[1]), (rc_[2], rc_[3]), (rc_[0], rc_[3]))):
+                                boxes.append((kind, (rc_[0], rc_[3], rc_[2], rc_[1]) if rect[1] > rect[3] else rc_, el))
+                            continue
                         if not all(inside(hull, p) for p in corners):
                             continue
                         if kind == 'bay':
                             bays.append(item)
-                        elif kind in ('box', 'pilaster'):
+                        elif kind in ('box', 'pilaster', 'frame', 'column', 'studs'):
                             boxes.append(item)
                         else:
                             openings.append(item)
-        _wall_cells(M, hull, world, n, [o[1] for o in openings], umin, umax, vmin, vmax)
+        # (the wall behind a bay is open: the bay's faces close it, and its windows' rooms reach back into the house)
+        _wall_cells(M, hull, world, n, [o[1] for o in openings] + [(b_[1][0], min(b_[1][1], b_[1][3]), b_[1][2], max(b_[1][1], b_[1][3])) for b_ in bays], umin, umax, vmin, vmax)
         for kind, rect, el in openings:
             u0, v0, u1, v1 = rect
             x0, x1 = el[1], el[2]
             r0, r1 = (el[3], el[4])
-            lm = lit_of(x0, x1, r0, r1) if kind not in ('garage',) else None
+            lm = lit_of(x0, x1, r0, r1) if kind not in ('garage', 'louvre') else None
             if kind == 'shop' and lm is None and rnd.random() < 0.6:
                 lm = LIT0 + 1
             lo_v, hi_v = (v0, v1) if world(0, v0).z < world(0, v1).z else (v1, v0)
-            nwin += _unit(M, world(u0, lo_v), world(u1, lo_v), world(u1, hi_v), world(u0, hi_v), n, kind, lm, rnd)
+            opts = dict(el[-1]) if isinstance(el[-1], dict) else {}
+            # (the face is a shell: a room reaches no further back than the opening is from the face's side edge)
+            edge_m = min(u0 - umin, umax - u1) * T.length
+            opts['room_depth'] = max(0.3, min(ROOM_DEPTH.get(kind, 1.8), edge_m - 0.15))
+            opts['room_margin'] = min(0.25, max(0.02, edge_m - 0.05))
+            nwin += _unit(M, world(u0, lo_v), world(u1, lo_v), world(u1, hi_v), world(u0, hi_v), n, kind, lm, rnd, opts, rooms)
         for kind, rect, el in boxes:
             u0, v0, u1, v1 = rect
             depth = min(el[5], PROJ)
             pa, pb = world(u0, v0), world(u1, v0)
             hgt = (world(u0, v1) - pa).length
             ex = (pb - pa).normalized()
-            M.box((world(u0, v0) + world(u1, v1)) / 2 + n * depth / 2, ex, up, n, (pb - pa).length, hgt, depth, TRIM)
+            cc = (world(u0, v0) + world(u1, v1)) / 2
+            wd = (pb - pa).length
+            if kind == 'frame':   # a raised surround: its four sides, 0.2 m wide
+                fw_ = min(0.2, wd / 4)
+                for dx, dy, sx_, sy_ in ((0, hgt / 2 - fw_ / 2, wd, fw_), (0, -hgt / 2 + fw_ / 2, wd, fw_), (wd / 2 - fw_ / 2, 0, fw_, hgt), (-wd / 2 + fw_ / 2, 0, fw_, hgt)):
+                    M.box(cc + ex * dx + up * dy * (1 if world(u0, v1).z > world(u0, v0).z else -1) + n * depth / 2, ex, up, n, sx_, sy_, depth, TRIM)
+            elif kind == 'column':   # a round shaft (16 sides) half out of the wall, a base and a capital
+                r_ = min(wd / 2, depth)
+                z0_, z1_ = min(world(u0, v0).z, world(u0, v1).z), max(world(u0, v0).z, world(u0, v1).z)
+                axis = Vector((cc.x, cc.y, 0)) + n * (depth - r_)
+                ring = lambda z, rr: [axis + Vector((0, 0, z)) + (ex * math.cos(t) + n * math.sin(t)) * rr for t in [math.pi * k / 16 * 2 for k in range(16)]]
+                lo_r, hi_r = ring(z0_ + 0.25, r_), ring(z1_ - 0.25, r_)
+                for k in range(16):
+                    _quad(M, [lo_r[k], lo_r[(k + 1) % 16], hi_r[(k + 1) % 16], hi_r[k]], (lo_r[k] + lo_r[(k + 1) % 16]) / 2 - axis - Vector((0, 0, z0_ + 0.25)), TRIM)
+                for zc in (z0_ + 0.125, z1_ - 0.125):
+                    M.box(Vector((axis.x, axis.y, zc)) + n * 0.02, ex, up, n, 2 * r_ + 0.12, 0.25, 2 * r_ + 0.04, TRIM)
+            elif kind == 'studs':   # a rail of rivet heads, one every 0.14 m
+                for k_ in range(max(1, int(wd / 0.14))):
+                    M.box(pa + ex * (0.07 + 0.14 * k_) + (cc - (pa + pb) / 2) + n * depth / 2, ex, up, n, 0.045, 0.045, depth, TRIM)
+            else:
+                M.box(cc + n * depth / 2, ex, up, n, wd, hgt, depth, TRIM)
         for _, rect, (uf0, uf1), depth, storeys, bbands, xs4, vr in bays:
             u0, v0, u1, v1 = rect
             mid = world((u0 + u1) / 2, v0)
@@ -1061,7 +1299,8 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0, street=None):
                 for s0, va, s1, vb, lm in rects:
                     if P(0, va).z > P(0, vb).z:
                         va, vb = vb, va
-                    nwin += _unit(M, P(s0, va), P(s1, va), P(s1, vb), P(s0, vb), fo, 'win', lm, rnd)
+                    nwin += _unit(M, P(s0, va), P(s1, va), P(s1, vb), P(s0, vb), fo, 'win', lm, rnd,
+                                  {'room_depth': max(0.3, min(ROOM_DEPTH['win'], min(u0 - umin, umax - u1) * T.length - 0.15)), 'room_margin': 0.05}, rooms)
                 for (r0, r1) in bbands:
                     pa, pb = P(0, vr(r0)), P(1, vr(r0))
                     hgt = (P(0, vr(r1)) - pa).length
@@ -1106,12 +1345,4 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0, street=None):
     if not M.f:
         return None
     set_back(M, spans)
-    me = bpy.data.meshes.new(name)
-    me.from_pydata(M.v, [], M.f)
-    for m in mats:
-        me.materials.append(m)
-    for poly, mi in zip(me.polygons, M.m):
-        poly.material_index = mi
-    me.validate()
-    me.update()
-    return me, nwin
+    return M.to_mesh(name, mats), nwin

@@ -1855,10 +1855,207 @@ def closeups():
         print('CLOSEUP', nm, tag, 'shown', len(show), 'size %.1f m' % (2 * ext))
 
 
+# ---------------------------------------------------------------- phase 1: v2's scene with its sidewalks, a facade wash and the buildings
+KERB_H = 0.13   # the sidewalk's height over the road at its kerb, m
+
+
+def raised_kerb(sw, road_pts, col, src):
+    """the sidewalk sw raised KERB_H (its surface), and along its edges that meet the road a kerb: a concrete kerbstone 0.16 m wide
+    whose top lies flush with the sidewalk and whose face drops to the road (its top edge rounded), a 0.3 m gutter of smoother darker
+    concrete on the road at its foot; its other edges a skirt down to the ground (no gap at the grass)"""
+    on_road = lambda q: (round(q.x, 1), round(q.y, 1), round(q.z, 1)) in road_pts
+    mw = sw.matrix_world
+    me = sw.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.01)   # (the dump's triangles share no corners: weld them, so only the outline is a boundary)
+    bm.transform(mw)
+    bm.edges.ensure_lookup_table()
+    edges = []
+    for e in bm.edges:
+        if not e.is_boundary:
+            continue
+        a, b = e.verts[0].co.copy(), e.verts[1].co.copy()
+        f = e.link_faces[0]
+        inward = f.calc_center_median() - (a + b) / 2
+        inward -= f.normal * inward.dot(f.normal)
+        if inward.length < 1e-6 or (b - a).length < 0.05:
+            continue
+        edges.append((a, b, inward.normalized(), on_road(a) and on_road(b)))
+    up = Vector((0, 0, 1))
+    for v in bm.verts:
+        v.co += up * KERB_H
+    bm.transform(mw.inverted())
+    bm.to_mesh(me)
+    bm.free()
+    out = bmesh.new()
+    uvl = out.loops.layers.uv.new('UVMap')
+    nk = ns = 0
+    for a, b, inward, road in edges:
+        along = b - a
+        L = along.length
+        ex = along.normalized()
+        ey = inward - ex * inward.dot(ex)
+        ey.normalize()
+        if road:
+            r = bmesh.ops.create_cube(out, size=1.0)
+            bmesh.ops.scale(out, vec=(L + 0.01, 0.16, KERB_H + 0.08), verts=r['verts'])
+            bmesh.ops.transform(out, matrix=Matrix((ex, ey, ex.cross(ey).normalized() if ex.cross(ey).z > 0 else -ex.cross(ey).normalized())).transposed().to_4x4(), verts=r['verts'])
+            bmesh.ops.translate(out, vec=tuple((a + b) / 2 + ey * 0.08 + up * (KERB_H - (KERB_H + 0.08) / 2 + 0.006)), verts=r['verts'])
+            for f in {f for v in r['verts'] for f in v.link_faces}:
+                f.material_index = 0
+            g = [a + up * 0.004, b + up * 0.004, b - ey * 0.3 + up * 0.004, a - ey * 0.3 + up * 0.004]
+            gf = out.faces.new([out.verts.new(tuple(q)) for q in g])
+            if gf.normal.z < 0:
+                gf.normal_flip()
+            gf.material_index = 1
+            nk += 1
+        else:
+            q = [a + up * KERB_H, b + up * KERB_H, b - up * 0.03, a - up * 0.03]
+            sf = out.faces.new([out.verts.new(tuple(x)) for x in q])
+            if sf.normal.dot(-ey) < 0:
+                sf.normal_flip()
+            sf.material_index = 2
+            ns += 1
+    km = bpy.data.meshes.new('of_kerb_' + src.name)
+    out.to_mesh(km)
+    out.free()
+    m = bpy.data.materials.get('of_kerb') or pbr('of_kerb', 'concrete_wall_003', 1.2, (0.78, 0.77, 0.75), 0.6)
+    mg = bpy.data.materials.get('of_kerb_gutter') or pbr('of_kerb_gutter', 'brushed_concrete', 1.5, (0.32, 0.32, 0.33), 0.55)
+    km.materials.append(m)
+    km.materials.append(mg)
+    km.materials.append(sw.data.materials[0])
+    ob = tagged(km.name, km, None, src, col)
+    mod = ob.modifiers.new('round', 'BEVEL')
+    mod.width = 0.015
+    mod.segments = 3
+    mod.limit_method = 'ANGLE'
+    print('KERB', src.name, nk, 'kerb edges', ns, 'skirt edges')
+    return ob
+
+
+def phase1():
+    """v2's scene (--from: its remaster.blend) as it is, with three things added: the missing sidewalks (the strip the lamps stand on,
+    the concrete ground at 32cb6a77 the v2 facade builder took for a wall) and every pavement in our concrete slabs, raised on a
+    kerb with its gutter; the buildings rebuilt from their own structural specs (oneframe_facade.STRUCT: every facade key in the
+    frame), with rooms behind their windows; a soft wash on the new facades from the street lamps near them (light-linked to the
+    facades only). The road, rails, grass, trees, lamps, sky and v2's lights are not touched."""
+    bpy.ops.wm.open_mainfile(filepath=opt('--from', ''), load_ui=False)
+    os.makedirs(TEX, exist_ok=True)
+    sc = bpy.context.scene
+    base_col = bpy.data.collections['n64_base']
+    col = bpy.data.collections['remaster']
+    d = np.load(DUMP, allow_pickle=True)
+    slab = slab_material('of_pavement_slab', 0.62, 1.35)
+    road_pts = set()
+    for o in base_col.objects:
+        if ROLE.get(int(o['n64_tex'], 16)) == 'road':
+            for v in o.data.vertices:
+                q = o.matrix_world @ v.co
+                road_pts.add((round(q.x, 1), round(q.y, 1), round(q.z, 1)))
+    # 1. the sidewalks
+    pav = []
+    for ob in list(col.objects):
+        if ob.type == 'MESH' and any(s_.material and s_.material.name == 'of_pavement' for s_ in ob.material_slots):
+            for s_ in ob.material_slots:
+                s_.material = slab
+            pav.append(ob)
+    from bpy_extras.object_utils import world_to_camera_view
+    nm = 'n64_d9cdd6c7882e5d82_002'
+    src = bpy.data.objects[nm]
+    road_ob = bpy.data.objects['of_' + nm]
+    side = {p.index for p in src.data.polygons if world_to_camera_view(sc, sc.camera, src.matrix_world @ p.center).x * 1920 < 1300}
+    for p in src.data.polygons:   # (the road part's corners: the strip's kerb runs along them)
+        if p.index not in side:
+            for vi in p.vertices:
+                q = src.matrix_world @ src.data.vertices[vi].co
+                road_pts.add((round(q.x, 1), round(q.y, 1), round(q.z, 1)))
+    bm = bmesh.new()
+    bm.from_mesh(road_ob.data)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.index in side], context='FACES')
+    bm.to_mesh(road_ob.data)
+    bm.free()
+    m2 = src.data.copy()
+    m2.name = 'of_' + nm + '_sidewalk'
+    m2.materials.clear()
+    bm = bmesh.new()
+    bm.from_mesh(m2)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.index not in side], context='FACES')
+    bm.to_mesh(m2)
+    bm.free()
+    pav.append(tagged(m2.name, m2, slab, src, col))
+    print('SIDEWALK lamps strip', len(side), 'faces from', nm)
+    old = bpy.data.objects.get('of_n64_32cb6a77b706656f_000')
+    if old:
+        bpy.data.objects.remove(old)
+    src = bpy.data.objects['n64_32cb6a77b706656f_000']
+    pav.append(tagged('of_n64_32cb6a77b706656f_000', copy_mesh(src, 'of_n64_32cb6a77b706656f_000'), slab, src, col))
+    for ob in pav:
+        raised_kerb(ob, road_pts, col, bpy.data.objects[ob['replaces']])
+    # 2. the buildings
+    street = {}   # (each face toward the frame's camera, as v2 built them: this frame sees every one of them from its street)
+    eye = camera()[0]
+    mats_of = {}
+    fac = []
+    for ob in list(col.objects):
+        if 'facade_kind' not in ob.keys():
+            continue
+        key = int(ob['n64_tex'], 16)
+        if key not in F.STRUCT:
+            continue
+        src = bpy.data.objects[ob['replaces']]
+        tex = tex_array(d, key)
+        if key not in mats_of:
+            mats_of[key] = F.struct_materials('%016x' % key, tex, F.STRUCT[key], pbr, ART, TEX)[:2]
+        mats, kind = mats_of[key]
+        bpy.data.objects.remove(ob)
+        res = F.build_struct('of_' + src.name, src, key, tex, eye, mats, seed=zlib.crc32(src.name.encode()) & 0xffff, street=street.get(src.name))
+        if res:
+            fac.append(tagged('of_' + src.name, res[0], None, src, col, {'facade_kind': kind, 'windows': res[1]}))
+    print('BUILDINGS rebuilt', len(fac), 'pieces of', len(mats_of), 'buildings')
+    # 3. the wash: each street lamp near a facade lights it a little, sideways (light-linked to the facades only)
+    rc = bpy.data.collections.new('of_facade_receivers')
+    for o in fac:
+        rc.objects.link(o)
+    lamps = [o for o in bpy.data.objects if o.type == 'LIGHT' and o.name.startswith('of_lamp_flood_')]
+    k = float(opt('--wash', '2.0'))
+    reach = float(opt('--wash-reach', '45'))
+    nl = 0
+    for o in fac:
+        vs = [o.matrix_world @ v.co for v in o.data.vertices]
+        c = sum(vs, Vector()) / len(vs)
+        for lp in lamps:
+            dv = c - lp.location
+            dh = Vector((dv.x, dv.y, 0)).length
+            if dh > reach:
+                continue
+            ld = bpy.data.lights.new(f'of_facade_wash_{nl:03d}', 'SPOT')
+            ld.energy = lp.data.energy * k * min(6.0, max(0.15, (dh / 15.0) ** 2))   # (however far the facade: its light there as at 15 m)
+            ld.color = lp.data.color
+            ld.spot_size = math.radians(80)
+            ld.spot_blend = 1.0
+            ld.shadow_soft_size = 0.4
+            lo = bpy.data.objects.new(ld.name, ld)
+            lo.location = lp.location
+            lo.rotation_euler = dv.normalized().to_track_quat('-Z', 'Y').to_euler()
+            lo.light_linking.receiver_collection = rc
+            lo.visible_glossy = False   # (a wash: no lamp's image in the glass)
+            for t in ('n64_tex', 'n64_piece', 'n64_seg', 'replaces'):
+                lo[t] = o[t]
+            col.objects.link(lo)
+            nl += 1
+    print('WASH', nl, 'lamp washes on', len(fac), 'facade pieces')
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'remaster.blend'))
+
+
 if STAGE == 'remaster':
     remaster()
 elif STAGE == 'render':
     render_stage()
+elif STAGE == 'phase1':
+    phase1()
 elif STAGE == 'clay':
     render_stage(clay=True)
 elif STAGE == 'closeups':
