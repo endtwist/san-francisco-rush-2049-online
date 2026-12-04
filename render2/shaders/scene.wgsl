@@ -210,8 +210,8 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         // rough (0.6 at most), no relief
         let isRoad = cls == 1u;
         let wet = material.params.x * smoothstep(0.8, 0.95, abs(n.y)) * select(asphaltish, 1.0, isRoad);
-        m.roughness = select(mix(0.9, 0.6, wet), mix(0.9, 0.25, wet), isRoad);
-        m.base = vec4f(m.base.rgb * (1.0 - select(0.15, 0.3, isRoad) * wet), m.base.a);
+        m.roughness = select(mix(0.9, 0.6, wet), mix(0.9, 0.35, wet), isRoad);
+        m.base = vec4f(m.base.rgb * (1.0 - select(0.15, 0.2, isRoad) * wet), m.base.a);
         m.emission = m.base.rgb * material.emissive.rgb;
         if (isRoad) {
             let r1 = cross(worldDy, n);
@@ -266,8 +266,9 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     }
     // the wet road (a global wetness, 0 in the Blender stills: their roads are wet by their own roughness maps): darker, glossier
     let wet = frame.settings2.w * f32(material.flags.z);
-    m.base = vec4f(m.base.rgb * mix(1.0, 0.6, wet), m.base.a);
-    m.roughness = mix(m.roughness, 0.05, wet * 0.8);
+    // (damp, not a black mirror: the asphalt's grey and its texture read through; the lights smear into streaks)
+    m.base = vec4f(m.base.rgb * mix(1.0, 0.85, wet), m.base.a);
+    m.roughness = mix(m.roughness, 0.3, wet * 0.6);
     return m;
 }
 

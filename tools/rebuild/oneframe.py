@@ -836,7 +836,7 @@ def build_trees(trees, col):
 
 def build_lamps(lamps, col):
     """our street lights where the original's lamp sprites stand (its crossed sprites: one lamp each place): a tapered steel mast
-    to the sprite's height, an arm out over the road with a floodlight head (its warm light down on the road and the grass), and
+    to the sprite's height, the original's curved arm out over the road to a bell-housed head (its warm light down on the road and the grass), and
     the original's amber glow low on the mast as a lit amber sleeve"""
     eye, *_ = camera()
     groups = []
@@ -892,11 +892,19 @@ def build_lamps(lamps, col):
             bmesh.ops.translate(bm, verts=rr['verts'], vec=tuple((p0 + p1) / 2))
         cyl(base, base + Vector((0, 0, h)), 0.12, 0.065)
         cyl(base, base + Vector((0, 0, 0.35)), 0.24, 0.2)
-        cyl(base + Vector((0, 0, h - 0.05)), head + Vector((0, 0, 0.08)), 0.045, 0.045, 10)
-        rr = bmesh.ops.create_cube(bm, size=1.0)
-        bmesh.ops.scale(bm, vec=(0.75, 0.38, 0.16), verts=rr['verts'])
-        bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.atan2(to.y, to.x), 3, 'Z'), verts=rr['verts'])
-        bmesh.ops.translate(bm, verts=rr['verts'], vec=tuple(head + Vector((0, 0, 0.1))))
+        # the original's curved arm (a crook: up off the mast top, over and down to the head), as a chain of short tubes along a
+        # quadratic curve; a collar where it leaves the mast
+        top_ = base + Vector((0, 0, h - 0.45))
+        p1 = base + Vector((0, 0, h + 0.55)) + to * (arm * 0.35)
+        p2 = head + Vector((0, 0, 0.42))
+        q = lambda t: top_ * (1 - t) ** 2 + p1 * (2 * t * (1 - t)) + p2 * t * t
+        for k in range(10):
+            cyl(q(k / 10), q((k + 1) / 10), 0.05, 0.05, 10)
+        cyl(top_ - Vector((0, 0, 0.12)), top_ + Vector((0, 0, 0.12)), 0.085, 0.085, 12)
+        # the head: a drop from the arm's end, a bell housing over the lens, a cap
+        cyl(p2, head + Vector((0, 0, 0.3)), 0.035, 0.035, 8)
+        cyl(head + Vector((0, 0, 0.02)), head + Vector((0, 0, 0.3)), 0.34, 0.14, 20)
+        cyl(head + Vector((0, 0, 0.3)), head + Vector((0, 0, 0.36)), 0.1, 0.05, 12)
         me = bpy.data.meshes.new(f'of_lamp_{gi:02d}')
         bm.to_mesh(me)
         bm.free()
@@ -906,10 +914,7 @@ def build_lamps(lamps, col):
         tagged(me.name, me, m, src, col, extra)
         # the lens (under the head) and the amber sleeve (emissive)
         bm = bmesh.new()
-        rr = bmesh.ops.create_cube(bm, size=1.0)
-        bmesh.ops.scale(bm, vec=(0.62, 0.3, 0.03), verts=rr['verts'])
-        bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.atan2(to.y, to.x), 3, 'Z'), verts=rr['verts'])
-        bmesh.ops.translate(bm, verts=rr['verts'], vec=tuple(head + Vector((0, 0, 0.01))))
+        cyl(head + Vector((0, 0, -0.04)), head + Vector((0, 0, 0.03)), 0.3, 0.32, 20)   # (the lens: a disc under the bell)
         lens = bpy.data.meshes.new(f'of_lamp_lens_{gi:02d}')
         bm.to_mesh(lens)
         bm.free()
@@ -918,7 +923,7 @@ def build_lamps(lamps, col):
         sleeve = bpy.data.meshes.new(f'of_lamp_sleeve_{gi:02d}')
         bm.to_mesh(sleeve)
         bm.free()
-        for me_, name, colr, strength in ((lens, 'lens', (1.0, 0.86, 0.66), 150.0), (sleeve, 'sleeve', (1.0, 0.33, 0.03), 7.0)):
+        for me_, name, colr, strength in ((lens, 'lens', (1.0, 0.86, 0.66), 150.0), (sleeve, 'sleeve', (1.0, 0.33, 0.03), float(opt('--sleeve-glow', '2.5')))):
             mm = bpy.data.materials.get('of_lamp_' + name)
             if not mm:
                 mm = bpy.data.materials.new('of_lamp_' + name)

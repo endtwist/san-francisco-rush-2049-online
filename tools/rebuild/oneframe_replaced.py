@@ -19,8 +19,12 @@ import common as C  # noqa: E402
 out = sys.argv[sys.argv.index('--') + 1]
 S = C.Space(C.load_layout())
 recs = []
+kept = 0
 for o in bpy.data.collections['n64_base'].objects:
     key = int(o['n64_tex'], 16)
+    if key in C.KEEP_ORIGINAL:   # (the game draws these itself: common.py)
+        kept += 1
+        continue
     mw = o.matrix_world
     for p in o.data.polygons:
         vs = [S.game(tuple(mw @ o.data.vertices[i].co)) for i in p.vertices]
@@ -28,4 +32,4 @@ for o in bpy.data.collections['n64_base'].objects:
         recs.append(struct.pack('<Qfff', key, *c))
 with open(out, 'wb') as f:
     f.write(b'RPL1' + struct.pack('<I', len(recs)) + b''.join(recs))
-print('REPLACED', len(recs), 'triangles of', len(bpy.data.collections['n64_base'].objects), 'pieces ->', out)
+print('REPLACED', len(recs), 'triangles of', len(bpy.data.collections['n64_base'].objects) - kept, 'pieces ->', out, '; kept as the original:', kept)

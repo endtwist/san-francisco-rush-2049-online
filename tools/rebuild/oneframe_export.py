@@ -60,11 +60,12 @@ SLEEVE_SCALE = float(opt('--sleeve-scale', '1.0'))
 # the facades' lights (their warm spill from the street and soft wash: light-linked to the facades in Cycles, here lighting what stands near
 # them too): kept, the facades read as in v2b
 FACADE_LIGHTS = '--no-facade-lights' not in argv
-SPILL_SCALE = float(opt('--spill-scale', '5.0'))   # the facades' warm spill from the street (render2 has no bounce light: the walls' fill)
-WASH_SCALE = float(opt('--wash-scale', '0.4'))     # their wash: the street's light over the whole wall (facade_spills; 0: none)
-WASH_RANGE = float(opt('--wash-range', '18.0'))
-WASH_OUT = float(opt('--wash-out', '7.0'))         # metres out from the wall, on its street side
+SPILL_SCALE = float(opt('--spill-scale', '3.5'))   # the facades' warm spill from the street (render2 has no bounce light: the walls' fill)
+WASH_SCALE = float(opt('--wash-scale', '0.25'))     # their wash: the street's light over the whole wall (facade_spills; 0: none)
+WASH_RANGE = float(opt('--wash-range', '30.0'))
+WASH_OUT = float(opt('--wash-out', '14.0'))         # metres out from the wall, on its street side
 SPILL_RANGE = float(opt('--spill-range', '12.0'))  # the spills' reach (render2 otherwise derives it from the power: 100 m and more)
+SPILL_OUT = float(opt('--spill-out', '0.8'))     # metres out from the wall's foot
 SPILL_STEP = float(opt('--spill-step', '10.0'))   # metres between the facades' spills along a facade's foot
 # the night sky: the original's (its dark navy teal overhead, near-black teal low: sampled off the game's own frames, sRGB 0..255)
 SKY_TOP = [float(x) for x in opt('--sky-top', '8,28,64').split(',')]
@@ -252,13 +253,13 @@ def rgba_with_alpha(img, opa, channel):
 
 
 def wire_image():
-    """the chain link's wire as oneframe.py's shader draws it: 8 diamonds across a uv unit, 16 up it; alpha where the wire is"""
+    """the chain link's wire: 8 x FENCE_FINE diamonds across a uv unit, 16 x FENCE_FINE up it; alpha where the wire is"""
     if 'of_chainlink_wire' in bpy.data.images:
         return bpy.data.images['of_chainlink_wire']
     W, H = 512, 1024
     yy, xx = (np.mgrid[0:H, 0:W] + 0.5)
     u, v = xx / W, 1 - yy / H
-    x, y = u * 8, v * 16
+    x, y = u * 8 * FENCE_FINE, v * 16 * FENCE_FINE   # (the original's 8 across a half bay drew diamonds a hand wide: a real fence's are finer)
     wire = np.zeros((H, W))
     for s in (x + y, x - y):
         d = np.abs((s % 1.0) - 0.5)
@@ -283,7 +284,7 @@ def grass_card_image():
         L = H * r.uniform(0.55, 0.98)
         w0 = r.uniform(2.0, 4.5)
         u_ = r.uniform(0, 1)
-        col = np.array([0.08, 0.2, 0.04]) * (1 - u_) + np.array([0.26, 0.3, 0.09]) * u_
+        col = np.array([0.1, 0.22, 0.05]) * (1 - u_) + np.array([0.3, 0.36, 0.12]) * u_
         t = (H - yy) / L
         inside = (t >= 0) & (t <= 1)
         cx = x0 + lean * L * t ** 2
@@ -567,7 +568,7 @@ def facade_spills(col, segs):
             base = c + right * x
             # its foot: the street's height there (the piece's lowest corner is metres under the pavement at a hill's top end)
             zf = max(z0, street_z(S_.game(tuple(base))))
-            lo.location = Vector((base.x, base.y, zf + 0.4)) + nrm * 2.5
+            lo.location = Vector((base.x, base.y, zf + 0.3)) + nrm * SPILL_OUT   # (close to the wall: 2.5 m out it sat where the cars drive and lit the fence's foot cream-white beside them)
             lo.rotation_euler = (-nrm * 0.55 + up * 0.85).normalized().to_track_quat('-Z', 'Y').to_euler()
             for t, v in tmpl.items():
                 lo[t] = src.get(t, v) if t != 'replaces' else key
@@ -578,9 +579,9 @@ def facade_spills(col, segs):
         if WASH_SCALE > 0:
             zm = (max(z0, street_z(S_.game(tuple(c)))) + z1) / 2
             ld = bpy.data.lights.new(f'of_facade_wash_{n:03d}', 'SPOT')
-            ld.energy = 40.0 * w * (z1 - z0) * WASH_SCALE
-            ld.color = (1.0, 0.86, 0.7)
-            ld.spot_size = math.radians(120)
+            ld.energy = 40.0 * w * (z1 - z0) * WASH_SCALE * (WASH_OUT / 7.0) ** 2   # (the same light on the wall from further out)
+            ld.color = (1.0, 0.93, 0.85)
+            ld.spot_size = math.radians(140)
             ld.spot_blend = 1.0
             lo = bpy.data.objects.new(ld.name, ld)
             lo.location = Vector((c.x, c.y, zm)) + nrm * WASH_OUT
@@ -685,6 +686,14 @@ def main():
         bpy.data.objects.remove(bpy.data.objects[n], do_unlink=True)
     print('TREES', len(trees) - len(bad), 'kept,', len(bad), 'left out (in the game\'s open space)')
     label(col)
+    # the original's signs, banners, logo discs, girder and hedges stay the original's (common.KEEP_ORIGINAL): the game draws them
+    gone = 0
+    for o in list(col.objects):
+        k = o.get('n64_tex')
+        if k and int(k, 16) in C.KEEP_ORIGINAL:
+            bpy.data.objects.remove(o, do_unlink=True)
+            gone += 1
+    print('KEPT_ORIGINAL', gone, 'rebuilt objects dropped')
     facade_spills(col, segs)
     board_lights(col)
 
@@ -773,7 +782,10 @@ def label(col):
 RANGES = [('of_facade_spill', SPILL_RANGE), ('of_facade_wash', WASH_RANGE), ('of_lamp_flood', 28.0), ('of_lamp_sleeve', 6.0), ('of_chevron_light', 35.0)]
 
 
-WALL_LUM = float(opt('--wall-albedo', '0.12'))   # the facades' least albedo (linear luminance): their tints are the original's night texels
+FENCE_FINE = float(opt('--fence-fine', '2.5'))   # the chain link's diamonds, this many times finer than the original's
+WALL_LUM = float(opt('--wall-albedo', '0.08'))   # the facades' least albedo (linear luminance): their tints are the original's night texels
+WINDOW_GLOW = float(opt('--window-glow', '0.7'))   # the facades' lit rooms' strength, of oneframe's
+SLEEVE_GLOW = float(opt('--sleeve-glow', '0.9'))   # the lamps' amber sleeves' emissive strength
 
 
 def wall_albedo(name, tint):
@@ -812,6 +824,19 @@ def postprocess(path, segs):
         else:
             if any(t in nm_ for t in ('Trunk', 'bark', 'tree-wood', 'tree-04')):
                 m['name'] = 'bark'
+        # the facades' lit rooms: warm (the original's lit windows are a pale tungsten yellow; their sampled texels came out blue-white
+        # through the night shade), a little dimmer
+        if nm_.startswith('x_of_fac_') and '_lit' in nm_ and 'emissiveFactor' in m:
+            k_ = {'0': (1.0, 0.8, 0.5), '1': (1.0, 0.86, 0.62), '2': (0.95, 0.72, 0.42)}.get(nm_[-1], (1.0, 0.8, 0.5))
+            m['emissiveFactor'] = list(k_)
+            st_ = m.get('extensions', {}).get('KHR_materials_emissive_strength')
+            if st_:
+                st_['emissiveStrength'] *= WINDOW_GLOW
+            m.setdefault('pbrMetallicRoughness', {})['baseColorFactor'] = [c * 0.3 for c in k_] + [1.0]
+        if nm_ == 'x_of_lamp_sleeve':   # (close by, the sleeve at full filled the screen cream-white: amber, a glow not a flood)
+            st_ = m.get('extensions', {}).get('KHR_materials_emissive_strength')
+            if st_:
+                st_['emissiveStrength'] = min(st_['emissiveStrength'], SLEEVE_GLOW)
         if not x:
             continue
         pbr = m.setdefault('pbrMetallicRoughness', {})
