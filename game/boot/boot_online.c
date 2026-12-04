@@ -1745,7 +1745,7 @@ static void draw_trial(void)
     } else if (!trial_board_ready()) {
         line_s(y, "LOADING THE BOARD", 3);
     } else if (g_rs.count == 0) {
-        line_s(y, "NO TIMES ON THIS BOARD YET", C_YELLOW);
+        line_s(y, "NO ENTRIES ON THIS BOARD YET", C_YELLOW);
         line_s(y + 11, "NO GHOST TO RACE - SET THE FIRST ONE", 3);
     } else {
         const RecordsEntry *e = gh[gi].e;
@@ -1761,7 +1761,7 @@ static void draw_trial(void)
         if (g_rs.has_you) {
             records_value_text(val, sizeof val, k.metric, g_rs.you.value);
             snprintf(b, sizeof b, "YOUR BEST %s  -  RANK %d", val, (int)g_rs.you.rank);
-        } else snprintf(b, sizeof b, "%s: NO TIME ON THIS BOARD YET", g_rs.player_name);
+        } else snprintf(b, sizeof b, "%s: NO ENTRY ON THIS BOARD YET", g_rs.player_name);
         line_s(y + 11, b, 3);
     }
     /* the last run of this screen on this board: its posting and the run against its ghost */

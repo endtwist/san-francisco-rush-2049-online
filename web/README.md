@@ -357,7 +357,7 @@ screens' instance over the same lobby's leaderboards:
 - **TIME TRIAL** (MAIN MENU, under ONLINE): the same board run, picked in its own screen (`game/boot/boot_online.c` SC_TRIAL):
   TRACK (TRACK 1-6, STUNT 1-4), DIRECTION (forward, mirror, backward; race tracks only), CAR (LEFT / RIGHT over the 13 cars, or A for
   the game's own car select), GHOST (the board's #1 by default, YOUR BEST, any top-10 entry whose ghost replays on this build, or
-  NONE), START TRIAL. Under the rows: the ghost's name, time and rank, or NO TIMES ON THIS BOARD YET (no ghost to race: the run is a
+  NONE), START TRIAL. Under the rows: the ghost's name, time and rank, or NO ENTRIES ON THIS BOARD YET (no ghost to race: the run is a
   plain one, posted all the same), or the board's error (the run still starts, without a ghost). The screens post
   `RECORDS_ACT_TRIAL`; `RecordsHost` hands it to `BoardRuns.trial` (`records-run.ts`), which plays it as RACE GHOST does, its setup
   from the board. The posting carries the ghost's name and result (`RecordsPost.has_ghost`): the post-race table and TIME TRIAL show

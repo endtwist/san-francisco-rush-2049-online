@@ -10,7 +10,7 @@
 // Frames (the game's own, web_capture_next) in <out>; <out>/report.json.
 //
 //   ~/Source/rush-2049-online-lanes/trials/servers.sh   (web :8464, lobby :8794)
-//   node web/test/trials_e2e.mjs --url http://localhost:8464/ --lobby http://localhost:8794 --out <dir> [--gl metal] [--fast 2] [--skip-records] [--stunt: only a stunt arena's two runs]
+//   node web/test/trials_e2e.mjs --url http://localhost:8464/ --lobby http://localhost:8794 --out <dir> [--gl metal] [--fast 2] [--skip-records] [--stunt: only a stunt arena's two runs] [--offline: only a run with the boards unreachable]
 //
 // Needs Playwright (PLAYWRIGHT_DIR, PLAYWRIGHT_BROWSERS_PATH). Exit 0 only when every step above was seen.
 import { createRequire } from 'node:module';
@@ -50,6 +50,8 @@ async function newPage(label, name, delay) {
     log.push(m.text());
     if (/error|abort|RuntimeError|failed|\[records\]|TIME TRIAL/i.test(m.text())) console.log(`${label}: ${m.text()}`);
   });
+  page.on('crash', () => { log.push('CRASH'); console.log(`${label}: the page crashed`); });
+  page.on('close', () => console.log(`${label}: the page closed`));
   page.on('pageerror', (e) => { log.push('PAGEERROR ' + e.message); console.log(`${label} error: ${e.message}`); });
   const q = { RUSH_ONLINE_LOBBY: lobbyUrl, RUSH_ONLINE_NAME: name, RUSH_PAK: 'none', RUSH_ICE: 'none', RUSH_ONLINE_AUTOPILOT: '1',
               RUSH_ONLINE_AUTOPILOT_DELAY: String(delay), RUSH_LB_TICKS_PER_FRAME: String(fast) };
@@ -183,7 +185,9 @@ async function runToEnd(b, prefix, shots) {
     await waitFor(b, 'the run further on', (s) => s.run && s.run.ticks > 330, timeoutS * 1000);
     await capture(b, `${prefix}_race_2`);
   }
-  const posted = await waitFor(b, 'the post-race table with the posting', (s) => s.run && s.run.resultsMode === 5 && s.records.post.state >= POSTED, timeoutS * 1000);
+  // a race: the post-race top-5 table with the posting; a stunt arena (no top-5 table): the posting, before the run hands the screen back
+  const posted = await waitFor(b, 'the post-race table with the posting', (s) => s.run && s.records.post.state >= POSTED &&
+    (s.run.resultsMode === 5 || (s.run.setup?.mode === 'stunt' && s.phase === 'board-run')), timeoutS * 1000);
   await sleep(700);
   await capture(b, `${prefix}_postrace`);
   return posted;
@@ -220,8 +224,35 @@ async function stuntOnly() {
   if (!back.run.submit?.accepted) failed.push('stunt: the run was not accepted');
 }
 
+async function boardsOffline() {
+  // ---- --offline: the boards cannot be reached (every leaderboards call fails in the page): TIME TRIAL says so and still races a
+  // plain run, which is not posted
+  const o = await newPage('O', 'OFFLINE', 0);
+  await o.page.route((u) => u.pathname.startsWith('/api/leaderboards'), (route) => route.abort('connectionrefused'));
+  await toMainMenu(o);
+  await menuRow(o, TRIAL_ROW);
+  await act(o, 'KeyX', 'TIME TRIAL', (s) => trialRow(s) >= 0);
+  const err = await waitFor(o, 'the board error', (s) => s.records.status === 3, 30000);
+  report.steps.offlineBoard = err.records;
+  await sleep(800);
+  await capture(o, 'o1_trial_boards_unreachable');
+  await trialSel(o, TR.START);
+  await startRun(o, (await state(o)).runs);
+  const FAILED = 3;
+  await waitFor(o, 'the run under way', (s) => s.run && s.run.ticks > 450, timeoutS * 1000);
+  const end = await waitFor(o, 'the run not posted', (s) => s.run && s.records.post.state === FAILED && s.run.resultsMode === 5, timeoutS * 1000);
+  report.steps.offlineRun = end.run;
+  await sleep(700);
+  await capture(o, 'o2_postrace_not_posted');
+  await waitFor(o, 'TIME TRIAL again', (s) => s.phase === 'screens' && trialRow(s) >= 0, 180000);
+  await sleep(1500);
+  await capture(o, 'o3_trial_after_not_posted');
+  if (end.run.ghost !== null) failed.push('offline: a ghost was raced');
+}
+
 try {
   if (args.stunt) { await stuntOnly(); throw null; }
+  if (args.offline) { await boardsOffline(); throw null; }
   // ---- 1. page A: the empty board, a plain run
   const a = await newPage('A', 'ALPHA', 0);
   await toMainMenu(a);
