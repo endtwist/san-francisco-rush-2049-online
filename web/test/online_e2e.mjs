@@ -327,7 +327,7 @@ async function state(p) {
   return p.page.evaluate(() => {
     const o = window.rushOnline;
     if (!o) return null;
-    return { phase: o.phase, error: o.error, where: o.where, field: o.field, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps, createTrack: o.createTrack, createMax: o.createMax,
+    return { phase: o.phase, error: o.error, where: o.where, field: o.field, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps, createTrack: o.createTrack, createMax: o.createMax, createMode: o.createMode, createMinutes: o.createMinutes,
              lobby: o.lobby(), last: o.matches.length ? o.matches[o.matches.length - 1] : null };
   });
 }
@@ -587,10 +587,9 @@ try {
   await act(host, 'KeyX', 'CREATE ROOM', (s) => screenOf(s.where) === SC.CREATE);
   if (mode !== 'race') {   // the screen opens on RACE; the room's settings show the mode it got (checked below)
     await selectRow(host, SC.CREATE, CREATE_ROW.MODE);
-    for (let k = 0; k < ROOM_MODES.indexOf(mode); k++) {
-      await press(host, 'ArrowRight', 90);
-      await sleep(500);
-    }
+    // by the value the screen shows: a held key's repeat can step the mode past the one wanted (then the MINUTES row is off)
+    await setByPresses(host, 'createMode', ROOM_MODES.indexOf(mode));
+    if ((await state(host)).createMode !== ROOM_MODES.indexOf(mode)) throw new Error(`the CREATE ROOM screen shows mode ${(await state(host)).createMode}, not ${mode}`);
   }
   if (track !== null) {
     await selectRow(host, SC.CREATE, CREATE_ROW.TRACK);
@@ -611,10 +610,7 @@ try {
   }
   if (minutes !== null && (mode === 'battle' || mode === 'stunt')) {   // from the screen's 3 (checked in the room's settings below)
     await selectRow(host, SC.CREATE, CREATE_ROW.MINUTES);
-    for (let k = 0; k < Math.abs(minutes - 3); k++) {
-      await press(host, minutes < 3 ? 'ArrowLeft' : 'ArrowRight', 90);
-      await sleep(500);
-    }
+    await setByPresses(host, 'createMinutes', minutes);
   }
   await selectRow(host, SC.CREATE, CREATE_ROW.CREATE);
   const hs = await act(host, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
@@ -945,6 +941,13 @@ try {
 
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', raceWaitS * 1000)));
   say('every page is racing');
+  // the race's own end screen, drawn while the page lingers after the end (phase 'finishing', LINGER_MS): page<i>_race_end.png
+  const raceEnd = Promise.all(pages.filter((p) => !p.closed).map(async (p) => {
+    await waitFor(p, 'the race end', (s) => s.phase !== 'racing' && s.phase !== 'starting', timeoutS * 1000);
+    if ((await state(p)).phase !== 'finishing') return say(`page${p.i}: past the race end before its capture`);
+    await sleep(1500);
+    await capture(p, 'race_end');
+  })).catch((e) => say(`no race end capture: ${e.message || e}`));
   if (resizeMidRace) {
     // the screens' canvas is resized while the race has the screen (as a window resize or the frame governor's density step does)
     setTimeout(() => {
@@ -1158,6 +1161,7 @@ try {
   } else {
     try {
       await Promise.all(live.map((p) => waitFor(p, 'the results', (s) => s.phase === 'screens' && s.matches > (p.matchesBefore || 0), timeoutS * 1000)));
+      await raceEnd;
     } finally {
       clearInterval(progress);
     }

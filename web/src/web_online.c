@@ -62,6 +62,22 @@ EMSCRIPTEN_KEEPALIVE int web_online_create_track(void)
     return settings.track;
 }
 
+/* the MODE the CREATE ROOM screen shows now (OnlineSettings.mode: 0 race, 1 circuit, 2 battle, 3 stunt) */
+EMSCRIPTEN_KEEPALIVE int web_online_create_mode(void)
+{
+    OnlineSettings settings;
+    online_screens_create_settings(&settings);
+    return settings.mode;
+}
+
+/* the MINUTES the CREATE ROOM screen shows now (OnlineSettings.minutes: a battle's or a stunt room's) */
+EMSCRIPTEN_KEEPALIVE int web_online_create_minutes(void)
+{
+    OnlineSettings settings;
+    online_screens_create_settings(&settings);
+    return settings.minutes;
+}
+
 /* ---- the online records (gcb_records.h; web/online/src/records-host.ts) ----
  * The records screens' host is the page: it publishes RecordsStates (records-layout.ts, byte for byte) and takes the screens'
  * RecordsActions. The screens' instance and a board run's match instance both have one (the match instance's post-race table shows
