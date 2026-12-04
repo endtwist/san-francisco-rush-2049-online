@@ -10,7 +10,7 @@
 // Frames (the game's own, web_capture_next) in <out>; <out>/report.json.
 //
 //   ~/Source/rush-2049-online-lanes/trials/servers.sh   (web :8464, lobby :8794)
-//   node web/test/trials_e2e.mjs --url http://localhost:8464/ --lobby http://localhost:8794 --out <dir> [--gl metal] [--fast 2] [--skip-records]
+//   node web/test/trials_e2e.mjs --url http://localhost:8464/ --lobby http://localhost:8794 --out <dir> [--gl metal] [--fast 2] [--skip-records] [--stunt: only a stunt arena's two runs]
 //
 // Needs Playwright (PLAYWRIGHT_DIR, PLAYWRIGHT_BROWSERS_PATH). Exit 0 only when every step above was seen.
 import { createRequire } from 'node:module';
@@ -176,10 +176,11 @@ async function startRun(b, runsBefore) {
   if ((await state(b)).runs === runsBefore) throw new Error('the run did not start');
 }
 async function runToEnd(b, prefix, shots) {
-  await waitFor(b, 'the run under way', (s) => s.run && s.run.ticks > 450, timeoutS * 1000);
+  // the car is held on the grid for its page's delay (B: 90 ticks): the ghost is just ahead, in view, soon after
+  await waitFor(b, 'the run under way', (s) => s.run && s.run.ticks > (shots ? 200 : 450), timeoutS * 1000);
   if (shots) await capture(b, `${prefix}_race`);
   if (shots) {
-    await waitFor(b, 'the run further on', (s) => s.run && s.run.ticks > 900, timeoutS * 1000);
+    await waitFor(b, 'the run further on', (s) => s.run && s.run.ticks > 330, timeoutS * 1000);
     await capture(b, `${prefix}_race_2`);
   }
   const posted = await waitFor(b, 'the post-race table with the posting', (s) => s.run && s.run.resultsMode === 5 && s.records.post.state >= POSTED, timeoutS * 1000);
@@ -188,12 +189,56 @@ async function runToEnd(b, prefix, shots) {
   return posted;
 }
 
+async function stuntOnly() {
+  // ---- --stunt: a stunt arena's board: a plain run on the empty board, then a run with that run's ghost (YOUR BEST)
+  const a = await newPage('S', 'STUNTER', 90);
+  await toMainMenu(a);
+  await menuRow(a, TRIAL_ROW);
+  await act(a, 'KeyX', 'TIME TRIAL', (s) => trialRow(s) >= 0);
+  await waitFor(a, 'the board of TRACK 1', (s) => s.records.status === 2, 30000);
+  await tap(a, 'ArrowLeft'); // TRACK 1 -> the last stunt arena (or the one before it, when the key repeats)
+  await waitFor(a, 'a stunt board', (s) => s.records.status === 2 && s.records.key.metric === 2, 30000);
+  await sleep(800);
+  await capture(a, 's1_trial_stunt_empty');
+  await trialSel(a, TR.START);
+  await startRun(a, (await state(a)).runs);
+  const first = await runToEnd(a, 's2', false);
+  report.steps.stuntPlain = first.run;
+  await waitFor(a, 'TIME TRIAL again', (s) => s.phase === 'screens' && trialRow(s) >= 0 && s.records.status === 2 && s.records.count > 0, 180000);
+  await sleep(1500);
+  await capture(a, 's3_trial_stunt_after_plain');
+  await trialSel(a, TR.START);
+  await startRun(a, (await state(a)).runs);
+  const second = await runToEnd(a, 's4', true);
+  report.steps.stuntGhost = second.run;
+  report.steps.stuntPost = second.records.post;
+  if (!second.run.ghost) failed.push('stunt: the second run raced no ghost');
+  const back = await waitFor(a, 'TIME TRIAL again', (s) => s.phase === 'screens' && trialRow(s) >= 0 && s.records.status === 2, 180000);
+  await sleep(1500);
+  await capture(a, 's5_trial_stunt_after_ghost');
+  if (!(back.run.ghostModelsDrawn > 0)) failed.push('stunt: no ghost was drawn');
+  if (!back.run.submit?.accepted) failed.push('stunt: the run was not accepted');
+}
+
 try {
+  if (args.stunt) { await stuntOnly(); throw null; }
   // ---- 1. page A: the empty board, a plain run
   const a = await newPage('A', 'ALPHA', 0);
   await toMainMenu(a);
   const menu = await state(a);
   report.steps.trialsPublished = menu.records.trials;
+  // RECORDS on the empty board first: its hint points at TIME TRIAL
+  await menuRow(a, RECORDS_ROW);
+  await act(a, 'KeyX', 'RECORDS', (s) => (s.gameState & STATE_RECORDS) !== 0);
+  await sleep(1500);
+  await press(a, 'KeyX');
+  await sleep(1500);
+  await act(a, 'KeyE', 'the online board', (s) => s.recordsWhere === 0, 4, 4000);
+  await waitFor(a, 'the empty board of TRACK 1', (s) => s.records.status === 2 && s.records.count === 0, 30000);
+  await sleep(800);
+  await capture(a, 'a0_records_empty_board');
+  for (let k = 0; k < 6 && (await state(a)).where < MAIN_MENU_WHERE; k++) { await press(a, 'Escape'); await sleep(1500); }
+  await waitFor(a, 'the MAIN MENU again', (s) => s.where >= MAIN_MENU_WHERE, 20000);
   await menuRow(a, TRIAL_ROW);
   await sleep(600);
   await capture(a, 'a1_main_menu_time_trial');
@@ -230,7 +275,7 @@ try {
   await a.page.context().close();
 
   // ---- 2. page B: ALPHA's ghost
-  const b = await newPage('B', 'BRAVO', 200);
+  const b = await newPage('B', 'BRAVO', 90);
   await toMainMenu(b);
   await menuRow(b, TRIAL_ROW);
   await act(b, 'KeyX', 'TIME TRIAL', (s) => trialRow(s) >= 0);
@@ -291,7 +336,7 @@ try {
   }
   report.logB = b.log.filter((l) => /\[records\]|TIME TRIAL/.test(l)).slice(-30);
 } catch (e) {
-  failed.push(String(e && e.stack ? e.stack : e));
+  if (e !== null) failed.push(String(e && e.stack ? e.stack : e));
 }
 report.failed = failed;
 report.ok = failed.length === 0;

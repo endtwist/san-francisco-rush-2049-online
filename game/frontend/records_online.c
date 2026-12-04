@@ -39,6 +39,9 @@ enum {
 enum { TRACK_VALUE_RACE_LAST = 11, TRACK_VALUE_STUNT_FIRST = 20, TRACK_VALUE_STUNT_LAST = 23 };
 /* the text colours of the menus: 1 the normal one, 0x16 the selected row's */
 enum { COLOUR_TEXT = 1, COLOUR_SELECTED = 0x16 };
+/* NEW: the prompt, the hints and the posting in a steady yellow (the selected colour pulses dark: a prompt drawn in it can be all but
+ * unreadable for a moment) */
+enum { COLOUR_PROMPT = 14 };
 enum { FONT_LABEL = 0xB, FONT_SMALL = 12 };   /* 12: the small letter font of the tables */
 #define NO_ENTRY (-1)
 
@@ -419,14 +422,20 @@ void records_online_page_draw(void)
         draw_centred(0xA0, y + 2, text);
         y += h + 2;
     }
-    pp_text_color_set(COLOUR_SELECTED);
+    pp_text_color_set(COLOUR_PROMPT);
     if (view.prompt && board_ready() && view.entry >= 0 && view.entry < view.state.count) {
         snprintf(text, sizeof text, "RACE %s'S GHOST?  A: RACE GHOST  B: BACK", view.state.entries[view.entry].name);
         draw_centred(0xA0, y + 2, text);
-    } else if (view.state.post.state != RECORDS_POST_NONE && key_equal(&view.state.post.key, &view.asked)) {
+        y += h + 4;
+        pp_ui_box_move_record(records_box, x1, top, x2, y);
+        return;
+    }
+    if (view.state.post.state != RECORDS_POST_NONE && key_equal(&view.state.post.key, &view.asked)) {   /* the posting, then the hint */
         post_text(text, sizeof text, &view.state.post);
         draw_centred(0xA0, y + 2, text);
-    } else if (view.entry != NO_ENTRY && !view.state.entries[view.entry].ghost) {
+        y += h + 2;
+    }
+    if (view.entry != NO_ENTRY && !view.state.entries[view.entry].ghost) {
         draw_centred(0xA0, y + 2, "THIS GHOST WAS RECORDED ON ANOTHER VERSION");
     } else if (view.entry != NO_ENTRY) {
         draw_centred(0xA0, y + 2, "A: RACE THIS GHOST   B: BACK   R: PAK RECORDS");
@@ -491,7 +500,7 @@ void records_online_postrace_draw(void)
     font_set_guarded(FONT_LABEL);
     h = pp_text_line_height();
     y = 0x34;
-    pp_text_color_set(COLOUR_SELECTED);
+    pp_text_color_set(COLOUR_PROMPT);
     post_text(text, sizeof text, &view.state.post);
     draw_centred(0xA0, y, text[0] ? text : "");
     y += h + 2;
