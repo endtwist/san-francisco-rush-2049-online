@@ -271,7 +271,7 @@ static void draw_right(s32 x, s32 y, const char *s) { pp_text_draw(text_right_al
 static void draw_centred(s32 x, s32 y, const char *s) { text_centred(x, y, (const u8 *)s); }
 
 /* a board's value as the game prints a time (FMT_TIME of fe10_ptpg.c), or a stunt score */
-static void value_text(char *out, size_t size, int32_t metric, int32_t value)
+void records_value_text(char *out, size_t size, int32_t metric, int32_t value)
 {
     if (metric == RECORDS_METRIC_STUNT)
         snprintf(out, size, "%d", (int)value);
@@ -279,6 +279,29 @@ static void value_text(char *out, size_t size, int32_t metric, int32_t value)
         snprintf(out, size, "--:--.---");
     else
         snprintf(out, size, "%.2d:%.2d.%.3d", (int)(value / 60000 % 100), (int)(value / 1000 % 60), (int)(value % 1000));
+}
+
+/* the run against the ghost it raced, as one line ("" when it raced none or has no result): the ghost's name and result, and
+ * by how much the run beat it or fell short (a time: lower is better; a stunt score: higher) */
+void records_vs_ghost_text(char *out, size_t size, const RecordsPost *p)
+{
+    char ghost[24], diff[24];
+    int32_t d;
+    int stunt = p->key.metric == RECORDS_METRIC_STUNT;
+
+    out[0] = 0;
+    if (!p->has_ghost || p->ghost_value < 0 || (p->state != RECORDS_POST_POSTING && p->state != RECORDS_POST_POSTED &&
+                                                p->state != RECORDS_POST_FAILED) || (!stunt && p->value < 0))
+        return;
+    records_value_text(ghost, sizeof ghost, p->key.metric, p->ghost_value);
+    d = stunt ? p->value - p->ghost_value : p->ghost_value - p->value;   /* > 0: the run beat the ghost */
+    if (d == 0) {
+        snprintf(out, size, "GHOST %s %s  -  DEAD EVEN", p->ghost_name, ghost);
+        return;
+    }
+    if (stunt) snprintf(diff, sizeof diff, "%d", (int)(d < 0 ? -d : d));
+    else snprintf(diff, sizeof diff, "%d.%.3d", (int)((d < 0 ? -d : d) / 1000), (int)((d < 0 ? -d : d) % 1000));
+    snprintf(out, size, "GHOST %s %s  -  %s BY %s", p->ghost_name, ghost, d > 0 ? "YOU BEAT IT" : "IT WON", diff);
 }
 
 static const char *metric_label(const RecordsBoardKey *k)
@@ -301,7 +324,7 @@ static void post_text(char *out, size_t size, const RecordsPost *p)
 {
     char value[24];
 
-    value_text(value, sizeof value, p->key.metric, p->value);
+    records_value_text(value, sizeof value, p->key.metric, p->value);
     switch (p->state) {
     case RECORDS_POST_POSTING: snprintf(out, size, "POSTING %s ...", value); break;
     case RECORDS_POST_POSTED:
@@ -337,7 +360,7 @@ static s32 rows_draw(s32 x1, s32 x2, s32 y, s32 rows, s32 selected)
         draw_right(x1 + 24, y, text);
         pp_text_ellipsize_to_width(name, (const u8 *)e->name, (s16)((x2 - x1) / 2));
         pp_text_draw((s16)(x1 + 32), (s16)y, name);
-        value_text(text, sizeof text, view.state.key.metric, e->value);
+        records_value_text(text, sizeof text, view.state.key.metric, e->value);
         draw_right(x2 - 4, y, text);
         if (!e->ghost)
             draw_right(x2 - 76, y, "NO GHOST");   /* played on another build: its ghost does not replay here */
@@ -354,7 +377,7 @@ static void your_line(char *out, size_t size)
         snprintf(out, size, "%s: NO ENTRY  (%d ON BOARD)", view.state.player_name, (int)view.state.total);
         return;
     }
-    value_text(value, sizeof value, view.state.key.metric, view.state.you.value);
+    records_value_text(value, sizeof value, view.state.key.metric, view.state.you.value);
     snprintf(out, size, "%s: %s  RANK %d OF %d", view.state.player_name, value, (int)view.state.you.rank, (int)view.state.total);
 }
 
@@ -405,8 +428,14 @@ void records_online_page_draw(void)
         draw_centred(0xA0, y + 2, text);
     } else if (view.entry != NO_ENTRY && !view.state.entries[view.entry].ghost) {
         draw_centred(0xA0, y + 2, "THIS GHOST WAS RECORDED ON ANOTHER VERSION");
+    } else if (view.entry != NO_ENTRY) {
+        draw_centred(0xA0, y + 2, "A: RACE THIS GHOST   B: BACK   R: PAK RECORDS");
+    } else if (board_ready() && view.state.count > 0) {
+        draw_centred(0xA0, y + 2, "DOWN: PICK AN ENTRY TO RACE ITS GHOST   R: PAK");
+    } else if (board_ready() && view.state.trials) {
+        draw_centred(0xA0, y + 2, "SET THE FIRST TIME: MAIN MENU - TIME TRIAL");
     } else {
-        draw_centred(0xA0, y + 2, view.entry == NO_ENTRY ? "DOWN: ENTRIES   R: PAK RECORDS" : "A: RACE GHOST   R: PAK RECORDS");
+        draw_centred(0xA0, y + 2, "R: PAK RECORDS");
     }
     y += h + 4;
     pp_ui_box_move_record(records_box, x1, top, x2, y);
@@ -465,7 +494,14 @@ void records_online_postrace_draw(void)
     pp_text_color_set(COLOUR_SELECTED);
     post_text(text, sizeof text, &view.state.post);
     draw_centred(0xA0, y, text[0] ? text : "");
-    y += h + 6;
+    y += h + 2;
+    records_vs_ghost_text(text, sizeof text, &view.state.post);   /* NEW (TIME TRIAL, RACE GHOST): the run against its ghost */
+    if (text[0]) {
+        pp_text_color_set(COLOUR_TEXT);
+        draw_centred(0xA0, y, text);
+        y += h + 2;
+    }
+    y += 4;
     if (view.state.status == RECORDS_BOARD_READY) {
         y = rows_draw(0x18, 0x128, y, 5, NO_ENTRY) + 4;
         pp_text_color_set(COLOUR_TEXT);
