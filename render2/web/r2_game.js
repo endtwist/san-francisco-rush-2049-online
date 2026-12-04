@@ -205,6 +205,7 @@
       },
       passTimes: () => M.UTF8ToString(M._r2web_pass_times()),
       set: (name, value) => M.ccall('r2web_set', 'number', ['string', 'number'], [name, value]),
+      debug: (view) => { M._r2web_debug(view); return view; },   // scene.wgsl's debug views (1 albedo, 2 normal, 3 roughness, 4 direct light, 5 indirect, 7 AO, 9 lights per cluster)
     };
     console.log('[render2] ready on ' + (adapter.info ? adapter.info.vendor + ' ' + adapter.info.architecture : 'WebGPU'));
     return true;

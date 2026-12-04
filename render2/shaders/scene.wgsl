@@ -195,8 +195,8 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         let shade = pow(clamp(in.tangent.rgb, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
         m.base = vec4f(m.base.rgb * shade, m.base.a * clamp(in.tangent.a, 0.0, 1.0));   // the shade's alpha: a fireball's, a puff's fade
         m.metallic = 0.0;
-        // wet road (params.x: road_wet): a level surface whose texel is grey and darkish (asphalt, kerb, pavement; not grass, not the
-        // chequer's white) gets a low roughness and darkens a little, as wet asphalt does; the reflections do the rest
+        // wet road (params.x: road_wet): the road damp, a level surface whose texel is grey and darkish (kerb, pavement; not grass, not
+        // the chequer's white) only a little: see below
         // the surface class (uv1.y, the GL look's hle_material.c from the game's own texels): 1 road, 2 + 15 x strength emissive
         let packedCls = u32(in.uv1.y + 0.5);
         let cls = packedCls & 31u;
@@ -205,17 +205,20 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         let mx = max(base.r, max(base.g, base.b));
         let sat = (mx - min(base.r, min(base.g, base.b))) / max(mx, 1e-3);
         let asphaltish = (1.0 - smoothstep(0.12, 0.3, sat)) * (1.0 - smoothstep(0.45, 0.7, mx)) * 0.6;
-        let wet = material.params.x * smoothstep(0.8, 0.95, abs(n.y)) * select(asphaltish, 1.0, cls == 1u);
-        m.roughness = mix(0.9, 0.08, wet);
-        m.base = vec4f(m.base.rgb * (1.0 - 0.35 * wet), m.base.a);
+        // the road (class 1) damp asphalt: its roughness down to 0.25 at most, so the lights smear into streaks rather than mirroring the
+        // scenery, a faint grain from the texture's luminance; any other level ground (sidewalks, kerbs, plazas) only damp: a little darker,
+        // rough (0.6 at most), no relief
+        let isRoad = cls == 1u;
+        let wet = material.params.x * smoothstep(0.8, 0.95, abs(n.y)) * select(asphaltish, 1.0, isRoad);
+        m.roughness = select(mix(0.9, 0.6, wet), mix(0.9, 0.25, wet), isRoad);
+        m.base = vec4f(m.base.rgb * (1.0 - select(0.15, 0.3, isRoad) * wet), m.base.a);
         m.emission = m.base.rgb * material.emissive.rgb;
-        // relief: the texture's luminance as height, on the road and the level surfaces (wet asphalt's grain catches the lights)
-        {
+        if (isRoad) {
             let r1 = cross(worldDy, n);
             let r2 = cross(n, worldDx);
             let det = dot(worldDx, r1);
             let grad = sign(det) * (reliefDx * r1 + reliefDy * r2);
-            let strength = 0.35 * (0.3 + 0.7 * wet);
+            let strength = 0.06 * (0.3 + 0.7 * wet);
             let bumped = normalize(abs(det) * n - grad * strength);
             m.normal = select(m.normal, bumped, abs(det) > 1e-12);
         }

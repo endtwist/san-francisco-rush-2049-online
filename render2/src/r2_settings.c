@@ -15,7 +15,7 @@ static const Setting settings[] = {
     SETTING("probe_diffuse", probeDiffuse), SETTING("light_radius", lightRadius), SETTING("wetness", wetness), SETTING("taa", taaBlend),
     SETTING("ssr_roughness", ssrMaxRoughness), SETTING("light_threshold", lightThreshold), SETTING("contrast", contrast),
     SETTING("saturation", saturation), SETTING("moon", moonScale), SETTING("sky", skyScale), SETTING("lights", lightScale),
-    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength), SETTING("reflection_resolve", reflectionResolve), SETTING("track_light", trackLight), SETTING("road_wet", roadWet), SETTING("track_glow", trackGlow), SETTING("track_lights", trackLights), SETTING("car_fill", carFill), SETTING("tail_cards", tailCards), SETTING("car_conform", carConform),
+    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength), SETTING("reflection_resolve", reflectionResolve), SETTING("track_light", trackLight), SETTING("road_wet", roadWet), SETTING("track_glow", trackGlow), SETTING("track_lights", trackLights), SETTING("track_lights_near", trackLightsNear), SETTING("car_fill", carFill), SETTING("tail_cards", tailCards), SETTING("car_conform", carConform),
 };
 
 void r2_settings_defaults(R2Renderer *r)
@@ -43,6 +43,7 @@ void r2_settings_defaults(R2Renderer *r)
     r->reflectionResolve = 1.0f;   /* the reflections' temporal resolve (reflect_resolve.wgsl); 0: each frame's own rays (A/B) */
     r->trackLight = 1.0f;          /* the game's track: its baked shade as its own light (r2_track.c) */
     r->trackLights = 40.0f;        /* the track's lamp glows as point lights (render2_track_lights: 30 W/sr each at 1); 0: none */
+    r->trackLightsNear = 0.0f;     /* a track lamp light within this many metres of one of the scene's own lights is left out (the scene's lamp is that lamp); 0: all kept */
     r->trackGlow = 4.0f;           /* the game's emissive textures (windows, signs, neon; hle_material.c): their texels' own light, HDR */
     r->roadWet = 1.0f;             /* the game's road wet (scene.wgsl: level, grey, dark texels get a low roughness); 0: dry */
     r->carFill = 1.2f;             /* the cars' fill: the game's look lights its cars well above the night street (their colours read) */

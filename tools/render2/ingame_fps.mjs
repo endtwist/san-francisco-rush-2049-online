@@ -19,6 +19,7 @@ const page = await (await browser.newContext({ viewport: { width: w, height: h }
 await page.addInitScript((s) => { window.rushBootScriptLines = s; }, lines);
 const q = new URLSearchParams({ RUSH_VENUE: 'track4', RUSH_HQ: '1', RUSH_FIXEDSTEP: '1', RUSH_PAK: 'none', RUSH_AUTO_QUALITY: '0', RUSH_AUDIO: '0',
   RUSH_RENDER: 'wgpu', RUSH_WINDOW_SIZE: `${w}x${h}` });
+if (args.query) for (const [k, v] of new URLSearchParams(args.query)) q.set(k, v);
 await page.goto(args.url + '?' + q);
 await page.waitForFunction(() => window.rushReady && window.rushModule, null, { timeout: 300000 });
 // the game held until render2 has its scene (as tools/parity/replay.mjs)

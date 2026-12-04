@@ -49,7 +49,7 @@ if (mode === 'r2') {
   if (args.r2set) {   // render2 settings for this run (the coverage pass: no sky, no fog, a bright exposure: the void reads black)
     for (const kv of args.r2set.split(',')) {
       const [k, v] = kv.split(':');
-      const ok = await page.evaluate(([k, v]) => globalThis.rushRender2.set(k, Number(v)), [k, v]);
+      const ok = await page.evaluate(([k, v]) => (k === 'debug' ? globalThis.rushRender2.debug(Number(v)) : globalThis.rushRender2.set(k, Number(v))), [k, v]);
       console.log(`[replay] render2 ${k} = ${v} (${ok})`);
     }
   }

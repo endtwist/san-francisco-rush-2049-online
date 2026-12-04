@@ -53,11 +53,25 @@ def opt(name, default):
 
 
 GRASS_CARDS = int(opt('--grass-cards', '60000'))
-LAMP_SCALE = float(opt('--lamp-scale', '0.35'))
-# the lamps' amber sleeves (a point light 1.5 m up beside the road) and the board's light (an area light made a spot aimed at the oncoming
-# cars): their glow is their emission; as lights at their Cycles power they wash out the cars passing them in render2
-SLEEVE_SCALE = float(opt('--sleeve-scale', '0.1'))
-BOARD_SCALE = float(opt('--board-scale', '0.25'))
+LAMP_SCALE = float(opt('--lamp-scale', '1.0'))
+# the lamps' amber sleeves and the board's light: scales of their Cycles power (1: as v2b; the cars' wash at fields 1380-1410 came from
+# render2's own lights on the game's draws, track_lights, not from these)
+SLEEVE_SCALE = float(opt('--sleeve-scale', '1.0'))
+# the facades' lights (their warm spill from the street and soft wash: light-linked to the facades in Cycles, here lighting what stands near
+# them too): kept, the facades read as in v2b
+FACADE_LIGHTS = '--no-facade-lights' not in argv
+SPILL_SCALE = float(opt('--spill-scale', '5.0'))   # the facades' warm spill from the street (render2 has no bounce light: the walls' fill)
+WASH_SCALE = float(opt('--wash-scale', '0.4'))     # their wash: the street's light over the whole wall (facade_spills; 0: none)
+WASH_RANGE = float(opt('--wash-range', '18.0'))
+WASH_OUT = float(opt('--wash-out', '7.0'))         # metres out from the wall, on its street side
+SPILL_RANGE = float(opt('--spill-range', '12.0'))  # the spills' reach (render2 otherwise derives it from the power: 100 m and more)
+SPILL_STEP = float(opt('--spill-step', '10.0'))   # metres between the facades' spills along a facade's foot
+# the night sky: the original's (its dark navy teal overhead, near-black teal low: sampled off the game's own frames, sRGB 0..255)
+SKY_TOP = [float(x) for x in opt('--sky-top', '8,28,64').split(',')]
+SKY_LOW = [float(x) for x in opt('--sky-low', '14,30,40').split(',')]
+BOARD_SCALE = float(opt('--board-scale', '2.5'))
+BOARD_TILT = float(opt('--board-tilt', '35'))   # degrees below level the board's light aims
+BOARD_STEP = float(opt('--board-step', '6'))    # metres between the board's spots
 TEXDIR = os.path.join(OUT, 'textures')
 os.makedirs(TEXDIR, exist_ok=True)
 GEN = os.path.join(OUT, 'textures', 'generated')
@@ -268,13 +282,14 @@ def grass_card_image():
         lean = r.uniform(-0.45, 0.45)
         L = H * r.uniform(0.55, 0.98)
         w0 = r.uniform(2.0, 4.5)
-        col = np.array([0.045, 0.12, 0.022]) * (1 - r.uniform(0, 1)) + np.array([0.2, 0.24, 0.07]) * r.uniform(0, 1)
+        u_ = r.uniform(0, 1)
+        col = np.array([0.08, 0.2, 0.04]) * (1 - u_) + np.array([0.26, 0.3, 0.09]) * u_
         t = (H - yy) / L
         inside = (t >= 0) & (t <= 1)
         cx = x0 + lean * L * t ** 2
         half = w0 * (1 - t) + 0.3
         m = inside & (np.abs(xx - cx) < half)
-        shade = (0.35 + 0.65 * np.clip(t, 0, 1))[..., None]
+        shade = (0.5 + 0.5 * np.clip(t, 0, 1))[..., None]
         a[m, :3] = lin2srgb(col * shade[m])
         a[m, 3] = 1.0
     return new_image('of_grass_card', a)
@@ -487,6 +502,138 @@ def area_to_spot(o):
     o.data = sp
 
 
+def facade_spills(col, segs):
+    """the facades' warm spill from the street, made again for render2: Blender's (oneframe.py facade_lights) faced the f1429 camera,
+    so a facade seen from further down the street (field 1600) was lit from behind or not at all. Here each facade is lit from its
+    street side (the side nearer the game's road: the stretch's stations), a spot every SPILL_STEP m along its foot aimed up the wall"""
+    keys, tmpl = [], None
+    for o in list(col.objects):
+        if o.type == 'LIGHT' and o.name.startswith('of_facade_wash'):   # (Blender's faced the f1429 camera: made again below)
+            bpy.data.objects.remove(o, do_unlink=True)
+            continue
+        if o.type == 'LIGHT' and o.name.startswith('of_facade_spill'):
+            k = o.get('replaces')
+            if k and k not in keys:
+                keys.append(k)
+            if tmpl is None:
+                tmpl = {t: o[t] for t in ('n64_tex', 'n64_piece', 'n64_seg', 'replaces') if t in o}
+                energy, colour = o.data.energy, tuple(o.data.color)
+            bpy.data.objects.remove(o, do_unlink=True)
+    if tmpl is None:
+        return
+    # every rebuilt facade (Blender lit only those in the f1429 frame)
+    for o in col.objects:
+        k = o.get('replaces')
+        if o.type == 'MESH' and k and k not in keys and any(s.material and s.material.name.startswith('of_fac_') for s in o.material_slots):
+            keys.append(k)
+    up = Vector((0, 0, 1))
+    # the road: the stretch's stations (their centre and edges, game feet); a point's distance to it, and the street's height beside it
+    st = C.load_layout()['stations']
+    edges = np.array([s_[k] for s_ in st for k in ('left', 'centre', 'right')], np.float64)
+    road = lambda p: float(np.hypot(edges[:, 0] - p[0], edges[:, 2] - p[2]).min())
+    street_z = lambda p: S_.b(tuple(edges[int(np.argmin(np.hypot(edges[:, 0] - p[0], edges[:, 2] - p[2])))]))[2]
+    n = 0
+    for key in keys:
+        src = bpy.data.objects.get(key)
+        if src is None or src.type != 'MESH' or not src.data.polygons:
+            continue
+        mw = src.matrix_world
+        vs = [mw @ v.co for v in src.data.vertices]
+        big = max(src.data.polygons, key=lambda p_: p_.area)
+        nrm = (mw.to_3x3() @ big.normal)
+        nrm.z = 0
+        if nrm.length < 1e-6:
+            continue
+        nrm.normalize()
+        c = sum(vs, Vector()) / len(vs)
+        z0, z1 = min(v.z for v in vs), max(v.z for v in vs)
+        foot = Vector((c.x, c.y, z0))
+        if road(S_.game(tuple(foot + nrm * 4.0))) > road(S_.game(tuple(foot - nrm * 4.0))):
+            nrm = -nrm
+        right = up.cross(nrm).normalized()
+        xs = [(v - c).dot(right) for v in vs]
+        w = max(xs) - min(xs)
+        if w < 2 or z1 - z0 < 2:
+            continue
+        m = max(1, int(round(w / SPILL_STEP)))
+        for i in range(m):
+            x = min(xs) + w * (i + 0.5) / m
+            ld = bpy.data.lights.new(f'of_facade_spill_{n:03d}', 'SPOT')
+            ld.energy = energy * (w / m) / 8.0   # (Blender's: one every 8 m)
+            ld.color = colour
+            ld.spot_size = math.radians(130)
+            ld.spot_blend = 0.9
+            lo = bpy.data.objects.new(ld.name, ld)
+            base = c + right * x
+            # its foot: the street's height there (the piece's lowest corner is metres under the pavement at a hill's top end)
+            zf = max(z0, street_z(S_.game(tuple(base))))
+            lo.location = Vector((base.x, base.y, zf + 0.4)) + nrm * 2.5
+            lo.rotation_euler = (-nrm * 0.55 + up * 0.85).normalized().to_track_quat('-Z', 'Y').to_euler()
+            for t, v in tmpl.items():
+                lo[t] = src.get(t, v) if t != 'replaces' else key
+            col.objects.link(lo)
+            n += 1
+        # the wash: the street's light over the whole wall (render2 has no bounce: without it a wall above the spills is black), a
+        # wide spot from across the street at the wall's middle height, warm-neutral
+        if WASH_SCALE > 0:
+            zm = (max(z0, street_z(S_.game(tuple(c)))) + z1) / 2
+            ld = bpy.data.lights.new(f'of_facade_wash_{n:03d}', 'SPOT')
+            ld.energy = 40.0 * w * (z1 - z0) * WASH_SCALE
+            ld.color = (1.0, 0.86, 0.7)
+            ld.spot_size = math.radians(120)
+            ld.spot_blend = 1.0
+            lo = bpy.data.objects.new(ld.name, ld)
+            lo.location = Vector((c.x, c.y, zm)) + nrm * WASH_OUT
+            lo.rotation_euler = (-nrm).to_track_quat('-Z', 'Y').to_euler()
+            for t, v in tmpl.items():
+                lo[t] = src.get(t, v) if t != 'replaces' else key
+            col.objects.link(lo)
+            n += 1
+    print('SPILLS', n, 'over', len(keys), 'facades')
+
+
+def board_lights(col):
+    """the chevron board's light, made again as a row of spots along the board (one every BOARD_STEP m, its power shared), BOARD_TILT
+    below level onto the lawn and the road in front of it: Blender's one area light at the board's middle, as one spot, lit a patch of
+    road by the board's end and left the lawn under its other end black"""
+    boards = {o.get('replaces'): o for o in col.objects if o.type == 'MESH' and any(s_.material and s_.material.name == 'of_chevron' for s_ in o.material_slots)}
+    n = 0
+    for o in [o for o in col.objects if o.type == 'LIGHT' and o.name.startswith('of_chevron_light')]:
+        ob = boards.get(o.get('replaces'))
+        d = o.matrix_world.to_3x3() @ Vector((0, 0, -1))
+        h = Vector((d.x, d.y, 0))
+        if ob is None or h.length < 1e-3:
+            continue
+        h.normalize()
+        vs = [ob.matrix_world @ v.co for v in ob.data.vertices]
+        right = Vector((0, 0, 1)).cross(h).normalized()
+        c = sum(vs, Vector()) / len(vs)
+        xs = [(v - c).dot(right) for v in vs]
+        z0, z1 = min(v.z for v in vs), max(v.z for v in vs)
+        w = max(xs) - min(xs)
+        m = max(1, int(round(w / BOARD_STEP)))
+        t = math.radians(BOARD_TILT)
+        nd = (h * math.cos(t) + Vector((0, 0, -math.sin(t)))).normalized()
+        energy, colour, size = o.data.energy, tuple(o.data.color), o.data.spot_size if o.data.type == 'SPOT' else math.radians(150)
+        tags = {k: o[k] for k in ('n64_tex', 'n64_piece', 'n64_seg', 'replaces') if k in o}
+        for i in range(m):
+            x = min(xs) + w * (i + 0.5) / m
+            ld = bpy.data.lights.new(f'of_chevron_light_{n:02d}', 'SPOT')
+            ld.energy = energy / m
+            ld.color = colour
+            ld.spot_size = math.radians(140)
+            ld.spot_blend = 0.8
+            lo = bpy.data.objects.new(ld.name, ld)
+            lo.location = c + right * x + h * 0.6 + Vector((0, 0, (z0 + z1) / 2 - c.z))
+            lo.rotation_euler = nd.to_track_quat('-Z', 'Y').to_euler()
+            for k, v in tags.items():
+                lo[k] = v
+            col.objects.link(lo)
+            n += 1
+        bpy.data.objects.remove(o, do_unlink=True)
+    print('BOARD_LIGHTS', n)
+
+
 def main():
     bpy.ops.wm.open_mainfile(filepath=BLEND, load_ui=False)
     sc = bpy.context.scene
@@ -538,15 +685,18 @@ def main():
         bpy.data.objects.remove(bpy.data.objects[n], do_unlink=True)
     print('TREES', len(trees) - len(bad), 'kept,', len(bad), 'left out (in the game\'s open space)')
     label(col)
+    facade_spills(col, segs)
+    board_lights(col)
+
     # lights: the facades' wash out (light-linked in Cycles: glTF cannot), areas to spots; the street lamps' floods at LAMP_SCALE of
     # their Cycles power (render2 at full power washes out the cars passing under them)
     for o in list(col.objects):
-        for pre, k in (('of_lamp_flood', LAMP_SCALE), ('of_lamp_sleeve', SLEEVE_SCALE), ('of_chevron_light', BOARD_SCALE)):
+        for pre, k in (('of_lamp_flood', LAMP_SCALE), ('of_lamp_sleeve', SLEEVE_SCALE), ('of_chevron_light', BOARD_SCALE), ('of_facade_spill', SPILL_SCALE)):
             if o.type == 'LIGHT' and o.name.startswith(pre):
                 o.data = o.data.copy()
                 o.data.energy *= k
         if o.type == 'LIGHT':
-            if o.name.startswith(('of_facade_wash', 'of_facade_spill')):   # (light-linked to the facades in Cycles: here they would light the cars too)
+            if not FACADE_LIGHTS and o.name.startswith(('of_facade_wash', 'of_facade_spill')):
                 bpy.data.objects.remove(o, do_unlink=True)
             elif o.data.type == 'AREA':
                 area_to_spot(o)
@@ -620,6 +770,33 @@ def label(col):
     print('LABELS n64_match', nm)
 
 
+RANGES = [('of_facade_spill', SPILL_RANGE), ('of_facade_wash', WASH_RANGE), ('of_lamp_flood', 28.0), ('of_lamp_sleeve', 6.0), ('of_chevron_light', 35.0)]
+
+
+WALL_LUM = float(opt('--wall-albedo', '0.12'))   # the facades' least albedo (linear luminance): their tints are the original's night texels
+
+
+def wall_albedo(name, tint):
+    """a facade's wall tint raised to WALL_LUM's albedo, its hue kept: the tint (oneframe_facade.py materials) makes the wall texture's
+    mean the original's texel colour, a night colour with the street's dark baked in; render2 lights the walls itself, and at those
+    albedos (1-4 %) its lamps and spills left them black"""
+    m = bpy.data.materials.get(name)
+    t = next((n for n in m.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image and n.image.colorspace_settings.name == 'sRGB'), None) if m and m.node_tree else None
+    mean = np.ones(3)
+    if t is not None:
+        a = np.empty(len(t.image.pixels), np.float32)
+        t.image.pixels.foreach_get(a)
+        mean = a.reshape(-1, 4)[::97, :3].mean(0)
+    eff = np.array(tint) * mean
+    if float(eff.max()) < 1e-3:   # (no colour at all: a grey)
+        eff = np.full(3, 1e-3)
+        tint = list(eff / np.maximum(mean, 1e-3))
+    lum = float(eff @ np.array([0.2126, 0.7152, 0.0722]))
+    k = max(1.0, WALL_LUM / max(lum, 1e-4))
+    k = min(k, 0.85 / max(float(eff.max()), 1e-4))
+    return [float(c) * k for c in tint]
+
+
 def postprocess(path, segs):
     """factors the exporter cannot read off the node trees (tints, roughness scales, constants, cut-outs), and the segments"""
     j = json.load(open(path))
@@ -640,6 +817,8 @@ def postprocess(path, segs):
         pbr = m.setdefault('pbrMetallicRoughness', {})
         if x['tint'] is not None:
             pbr['baseColorFactor'] = [float(c) for c in x['tint']] + [1.0]
+            if nm_.startswith('x_of_fac_') and nm_.endswith('_wall'):
+                pbr['baseColorFactor'] = wall_albedo(nm_, x['tint']) + [1.0]
         pbr['roughnessFactor'] = float(x['rough'] if x['rough'] is not None else x['rough_const'])
         if x['rough'] is not None and 'metallicRoughnessTexture' not in pbr:
             pbr['roughnessFactor'] = float(x['rough_const'])
@@ -650,6 +829,13 @@ def postprocess(path, segs):
             m['doubleSided'] = True
         elif m.get('alphaMode') == 'BLEND':
             m.pop('alphaMode')
+    # each light's reach (KHR_lights_punctual range: render2 culls and windows a light there; without it, its reach from its power alone
+    # ran to ~130 m and every screen cluster carried dozens of lights): what each is for
+    for l in j.get('extensions', {}).get('KHR_lights_punctual', {}).get('lights', []):
+        for pre, rng in RANGES:
+            if l.get('name', '').startswith(pre):
+                l['range'] = rng
+                break
     # the segments: the scene's root nodes regrouped under seg_<n> by their n64_seg
     nodes = j['nodes']
     scene = j['scenes'][j.get('scene', 0)]
@@ -673,22 +859,14 @@ def postprocess(path, segs):
 
 
 def manifest(sc):
-    """render2.json and the sky: the scene's own night (oneframe.py lighting(): a gradient on the view direction's height) and
-    moon (its sun: direction towards it in glTF space, irradiance its strength times its colour)"""
-    w = sc.world
-    ramp = next(n for n in w.node_tree.nodes if n.type == 'VALTORGB')
-    els = sorted(((e.position, tuple(e.color[:3])) for e in ramp.color_ramp.elements))
+    """render2.json and the sky: the original's night (SKY_TOP overhead to SKY_LOW at the horizon) and the scene's moon (its sun: direction towards it in glTF space, irradiance its strength times its colour)"""
     W, H = 1024, 512
     y = np.cos((np.arange(H) + 0.5) / H * math.pi)      # row 0 the top: y = 1
-    def at(f):
-        if f <= els[0][0]:
-            return np.array(els[0][1])
-        for (p0, c0), (p1, c1) in zip(els, els[1:]):
-            if f <= p1:
-                t = (f - p0) / max(p1 - p0, 1e-6)
-                return np.array(c0) * (1 - t) + np.array(c1) * t
-        return np.array(els[-1][1])
-    rows = np.array([at(f) for f in y])
+    srgb2lin = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    top, low = srgb2lin(np.array(SKY_TOP) / 255), srgb2lin(np.array(SKY_LOW) / 255)
+    t = np.clip(y, 0, 1)[:, None] ** 0.6
+    rows = low * (1 - t) + top * t
+    rows[y < 0] = low * 0.5
     px = np.ones((H, W, 4), np.float32)
     px[..., :3] = rows[:, None, :]
     with open(os.path.join(OUT, 'sky.r2hdr'), 'wb') as f:
@@ -701,11 +879,11 @@ def manifest(sc):
         'model': 'track4_stretch.gltf',
         'sky': 'sky.r2hdr', 'sky_intensity': 1.0,
         'lut': 'agx_punchy.r2lut',
-        'exposure_ev': float(opt('--exposure-ev', '0.3')),
+        'exposure_ev': float(opt('--exposure-ev', '1.1')),
         'light_radius': 0.25,
         # the lights render2 makes from the game's own track draws (its in-place heuristics: bright texels, lamp-like posts): this scene
         # brings its lamps; on the game's buildings left standing beside it those lights wash out the cars passing (fields 1380-1410)
-        'settings': {'track_lights': 0},
+        'settings': {'track_lights': 0, 'bloom': float(opt('--bloom', '0.12')), 'emissive': float(opt('--emissive', '1.5'))},
         'moon': {'direction': [round(d.x, 4), round(d.z, 4), round(-d.y, 4)],
                  'irradiance': [round(moon.data.energy * c, 4) for c in moon.data.color]},
     }

@@ -565,6 +565,12 @@ void r2_cars_frame(R2Renderer *r)
     /* the track's lamps (the game's own glows, render2_track_lights): point lights, no shadow map */
     for (int i = 0; i < r->ntrackLights && r->trackLights > 0 && r->nlights < R2_MAX_LIGHTS; i++) {
         const float *q = r->trackLightRecords[i];
+        int near = 0;
+        for (int k = 0; k < r->nstaticLights && r->trackLightsNear > 0 && !near; k++) {
+            float dx = r->lights[k].position[0] - q[0], dy = r->lights[k].position[1] - q[1], dz = r->lights[k].position[2] - q[2];
+            near = dx * dx + dy * dy + dz * dz < r->trackLightsNear * r->trackLightsNear;
+        }
+        if (near) continue;
         R2GpuLight *l = &r->lights[r->nlights++];
         memset(l, 0, sizeof *l);
         memcpy(l->position, q, 12);

@@ -4,8 +4,13 @@
  "sky": "sky.r2hdr",
  "sky_intensity": 1.0,
  "lut": "agx_punchy.r2lut",
- "exposure_ev": 0.3,
+ "exposure_ev": 1.1,
  "light_radius": 0.25,
+ "settings": {
+  "track_lights": 0,
+  "bloom": 0.12,
+  "emissive": 1.5
+ },
  "moon": {
   "direction": [
    0.4924,
