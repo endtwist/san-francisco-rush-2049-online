@@ -7,7 +7,7 @@
 #   --dc DIR      a Dreamcast GD-ROM folder (.gdi + tracks), or a folder of such folders; per level the newest
 #                 disc (IP.BIN date) that has it is used, so the Aug 2000 v1.000 comes before the prototypes
 #   --title FILE  a high-resolution copy of the title screen's picture (optional; default remaster-art/title.jpg in the
-#                 repository when it is there: git-ignored, as is what is made from it)
+#                 repository when it is there: committed, as is what is made from it)
 #   --out DIR     where the pack goes (default: ~/Library/Application Support/Rush2049/Pack on macOS,
 #                 ${XDG_DATA_HOME:-~/.local/share}/rush2049/pack elsewhere)
 #   --work DIR    decoded sources, match results and review sheets (default: OUT/../PackWork)
@@ -31,7 +31,7 @@
 #   font vectors  tools/remaster/font_vectors.py (after fonts; needs the potracer, fonttools and skia-pathops packages): those
 #             fonts measured and constructed as vector outlines (type_design.py), OUT/local/fonts/<FONT>.otf, and drawn again as multi-channel signed distance
 #             fields in the same page layout, OUT/local/textures/<KEY>.png + glyph_boxes.json (pages marked "msdf"): the
-#             renderers draw text from them sharp at any resolution. In local/: made from the disc art, not committed
+#             renderers draw text from them sharp at any resolution. In local/, committed with the pack
 #
 #   hud       tools/remaster/hud.py (--dc only): the race HUD redrawn as geometry at 8x the N64: the speedometer, timer and
 #             lap digits (7-segment, in the Dreamcast digit fonts' proportions), every roll window of the odometer, the
@@ -43,13 +43,13 @@
 #             any N64 paint: OUT/models/CAR<n>{FRAME1,HOOD,SHEEN}@paint.glb + OUT/models/textures/, OUT/models/car_paint.json
 #
 #   title     tools/remaster/title_hd.py (with a title picture): the title screen's strips cut from it at 8x, framed to the
-#             N64's picture: OUT/local/textures/<KEY>.png. local/ is searched before the pack's own textures and is not
-#             committed with the pack (.gitignore); run the script alone for the repository's pack:
+#             N64's picture: OUT/local/textures/<KEY>.png. local/ is searched before the pack's own textures and is
+#             committed with the pack; run the script alone for the repository's pack:
 #             tools/remaster/title_hd.py --art remaster-art/title.jpg --out Rush2049-Mac/Resources/pack
 #
 #   menu      tools/remaster/menu_hd.py (with menu art in remaster-art/menu/: background.png, background2.png, pieces/): the
 #             menus' background strips and pieces (pills, A/B balls, cursor, arrow, swirl texture) at 8x into OUT/local/textures,
-#             likewise not committed:
+#             likewise committed:
 #             tools/remaster/menu_hd.py --out Rush2049-Mac/Resources/pack --background remaster-art/menu/background.png \
 #               --background2 remaster-art/menu/background2.png --pieces remaster-art/menu/pieces
 #
@@ -57,8 +57,9 @@
 # the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
 #
 # Everything this writes is derived from the discs. In this online repository the built pack (OUT) is committed, by the
-# owner's decision, except OUT/local (the title picture's strips, the menu art); the work folder (WORK: the decoded disc textures, match
-# results, review sheets) is not, and neither are the disc images or the title picture. Build OUT outside the repository and
+# owner's decision, OUT/local included (the title picture's strips, the menu art, the vector fonts), and so are its inputs in
+# remaster-art/ (the title picture); the work folder (WORK: the decoded disc textures, match results, review sheets) is not, and
+# neither are the disc images. Build OUT outside the repository and
 # copy it in.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)

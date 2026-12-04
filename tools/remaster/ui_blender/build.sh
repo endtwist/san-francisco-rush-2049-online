@@ -1,8 +1,8 @@
 #!/bin/bash
 # tools/remaster/ui_blender/build.sh [--pack DIR] [--work DIR] [--samples N] [--no-render]
 #
-# The menus' UI pieces remade in Blender, into the pack's local/ folder (not committed: the outputs are made from the game's
-# models and textures' layout):
+# The menus' UI pieces remade in Blender, into the pack's local/ folder (committed with the pack;
+# the renders and pieces stay in WORK):
 #   1. ui_models.py   the N64 models of resource 54 (A / B ball, pills, cursor coin, arrows) -> WORK/n64/<NAME>.json
 #   2. ui_meshes.py   smooth replacements, same size / pivot / texture map -> PACK/local/models/<NAME>.glb (+ WORK/smooth json)
 #   3. ui_render.py   (Blender, Cycles) each texture's picture: the piece modelled and lit, seen straight on -> WORK/renders

@@ -6,8 +6,8 @@
          DIR/textures/<KEY>.png        each page of those fonts as a multi-channel signed distance field (msdf.py)
          DIR/textures/glyph_boxes.json the pages' glyph cells, each page marked "msdf"
   PACK defaults to the repository's pack (Rush2049-Mac/Resources/pack), DIR to PACK/local: the outlines are traced from the
-  pack's font pages, which are made from the Dreamcast discs (fonts.py), so what is made from them stays out of the
-  repository as the pack's other art from outside it does (local/ is git-ignored and searched before the pack's textures).
+  pack's font pages, which are made from the Dreamcast discs (fonts.py). local/ is committed with the pack and searched before
+  the pack's textures.
 
 Source. The pack's font pages hold every glyph of the fonts drawn from glyph cells (fonts.py ATLAS_FONTS) at 8x the N64 in a
 cell of its own, placed on the N64 glyph box (glyph_boxes.json: the box, its cell, how far the cell runs past the box). Those

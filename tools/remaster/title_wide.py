@@ -14,7 +14,7 @@ jump. This writes:
                                    keeps (9/11: what the page shows at 16:9, the logo and the cars), and the page's look (its
                                    brightness, saturation, vignette and bottom fade, drawn by the renderer in window terms).
 KEY is the first title strip's texture key (the renderers look the wide picture up by the keys of the background's textures).
-Game art: PACK_DIR/local is not committed (.gitignore). Needs Pillow and numpy.
+PACK_DIR/local is committed with the pack. Needs Pillow and numpy.
 """
 import argparse
 import os

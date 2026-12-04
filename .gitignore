@@ -93,8 +93,3 @@ tools/refactor/data/access_trace.tsv
 # on the extracted resources, so ROM-derived; they live outside the repo by default ($TMPDIR/native-cases)
 *.dcc
 
-# Art from outside the repository that the remaster pack build reads when present (tools/remaster/build_pack.sh): the
-# high-resolution title picture (remaster-art/title.jpg, tools/remaster/title_hd.py). What is made from it goes to the pack's
-# local/ folder, which is not committed either (the renderers search it before the pack's own textures).
-/remaster-art/
-Rush2049-Mac/Resources/pack/local/
