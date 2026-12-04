@@ -141,6 +141,13 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     let em = textureSample(emissiveTexture, linearRepeat, in.uv0).rgb;
     let occ = textureSample(occlusionTexture, linearRepeat, in.uv0).r;
     let paintWeights = textureSample(paintTexture, linearRepeat, in.uv0).rgb;
+    // the texture's relief for the track's bump (screen-space derivatives of its luminance and of the position, taken here where the
+    // control flow is uniform: Mikkelsen 2010, bump mapping unparametrized surfaces)
+    let reliefH = dot(base.rgb, vec3f(0.3, 0.59, 0.11));
+    let reliefDx = dpdx(reliefH);
+    let reliefDy = dpdy(reliefH);
+    let worldDx = dpdx(in.world);
+    let worldDy = dpdy(in.world);
     if ((material.flags.x & 1u) != 0u && base.a < material.emissive.w) { discard; }
     // the world dissolves within 2 m of the eye: the game's camera goes where the N64 track had open space and the rebuilt street has
     // a tree, an awning or a wall (a dither the TAA resolves; the same in the prepass and the forward pass)
@@ -191,19 +198,43 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         // wet road (params.x: road_wet): a level surface whose texel is grey and darkish (asphalt, kerb, pavement; not grass, not the
         // chequer's white) gets a low roughness and darkens a little, as wet asphalt does; the reflections do the rest
         // the surface class (uv1.y, the GL look's hle_material.c from the game's own texels): 1 road, 2 + 15 x strength emissive
-        let cls = u32(in.uv1.y + 0.5);
+        let packedCls = u32(in.uv1.y + 0.5);
+        let cls = packedCls & 31u;
+        let level = f32((packedCls >> 5u) & 15u) / 15.0;   // the texture's mean brightness
+        let foliage = ((packedCls >> 9u) & 1u) != 0u;
         let mx = max(base.r, max(base.g, base.b));
         let sat = (mx - min(base.r, min(base.g, base.b))) / max(mx, 1e-3);
         let asphaltish = (1.0 - smoothstep(0.12, 0.3, sat)) * (1.0 - smoothstep(0.45, 0.7, mx)) * 0.6;
         let wet = material.params.x * smoothstep(0.8, 0.95, abs(n.y)) * select(asphaltish, 1.0, cls == 1u);
-        m.roughness = mix(0.9, 0.18, wet);
-        m.base = vec4f(m.base.rgb * (1.0 - 0.3 * wet), m.base.a);
+        m.roughness = mix(0.9, 0.08, wet);
+        m.base = vec4f(m.base.rgb * (1.0 - 0.35 * wet), m.base.a);
         m.emission = m.base.rgb * material.emissive.rgb;
+        // relief: the texture's luminance as height, on the road and the level surfaces (wet asphalt's grain catches the lights)
+        {
+            let r1 = cross(worldDy, n);
+            let r2 = cross(n, worldDx);
+            let det = dot(worldDx, r1);
+            let grad = sign(det) * (reliefDx * r1 + reliefDy * r2);
+            let strength = 0.35 * (0.3 + 0.7 * wet);
+            let bumped = normalize(abs(det) * n - grad * strength);
+            m.normal = select(m.normal, bumped, abs(det) > 1e-12);
+        }
+        // a lamp in a dark texture (a street lamp's head, its lit band): the texture's few brightest texels glow (not on the ground:
+        // a road's white lines stay paint)
+        let hot = smoothstep(0.78, 0.95, mx) * (1.0 - smoothstep(0.4, 0.5, level)) * (1.0 - smoothstep(0.6, 0.8, n.y));   // (n faces the eye: the ground's is up, a lamp head's underside down)
+        m.emission += base.rgb * pow(base.rgb / max(mx, 1e-3), vec3f(2.0)) * hot * material.params.w * 1.5;
+        // foliage (the game's tree cards and forest walls): light through the leaves from the moon and the sky, a little brighter
+        if (foliage) {
+            let L = frame.moonDirection.xyz;
+            let through = 0.35 + 0.65 * max(dot(-n, L), 0.0);
+            m.emission += m.base.rgb * (frame.moonIrradiance.rgb * through * 0.8 + frame.skyAmbient.rgb * 2.0);
+            m.roughness = 0.75;
+        }
         if (cls >= 2u) {
             // emissive (lit windows, signs, neon): its bright texels give their own light, lifted into HDR for the bloom
             let glow = f32(cls - 2u) / 15.0;
             // (its colour saturated once more: the tone map's highlights desaturate, the game's lights are coloured)
-            m.emission += base.rgb * base.rgb / max(mx, 1e-3) * smoothstep(0.25, 0.8, mx) * glow * material.params.w;
+            m.emission += base.rgb * pow(base.rgb / max(mx, 1e-3), vec3f(2.0)) * smoothstep(0.25, 0.8, mx) * glow * material.params.w;
         }
     }
     if (shading == 5u) {

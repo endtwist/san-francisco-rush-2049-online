@@ -278,7 +278,7 @@ static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const 
  * Textures go to render2 once, by key. Record per vertex: 10 f32 (position, uv, rgba shade 0..1, wrap flags); per batch: 4 i32 (first
  * vertex, count, texture id, kind: 1 cut-out, 2 decal). */
 enum { TRACK_TEX_SLOTS = 8192 };
-static struct { uint64_t key[TRACK_TEX_SLOTS]; int id[TRACK_TEX_SLOTS]; int used[TRACK_TEX_SLOTS]; unsigned char soft[TRACK_TEX_SLOTS], mat[TRACK_TEX_SLOTS], mean[TRACK_TEX_SLOTS][3]; } g_trackTex;
+static struct { uint64_t key[TRACK_TEX_SLOTS]; int id[TRACK_TEX_SLOTS]; int used[TRACK_TEX_SLOTS]; unsigned char soft[TRACK_TEX_SLOTS], mat[TRACK_TEX_SLOTS], mean[TRACK_TEX_SLOTS][3], level[TRACK_TEX_SLOTS], hot[TRACK_TEX_SLOTS], bright[TRACK_TEX_SLOTS], hotCol[TRACK_TEX_SLOTS][3]; float hotUV[TRACK_TEX_SLOTS][2]; } g_trackTex;
 static float g_glowLights[256][6]; static int g_nglowLights;
 static float *g_trackVerts; static int g_trackVertCap;
 static int32_t *g_trackBatches; static int g_trackBatchCap;
@@ -297,15 +297,15 @@ EM_JS(void, r2bridge_track, (const float *verts, int nverts, const int *batches,
 
 /* a texture's id in render2 (-1: none); *soft: its alpha is graded (smoke, glows), not a cut-out's 0 / 1; *mat: the look's surface class
  * from the game's own texels (hle_material.c): 0 plain, 1 road, 2 + 15 x strength emissive */
-static int track_texture(const HleRenderer *r, const HleFrame *f, int ti, int *soft, int *mat, const unsigned char **mean)
+static int track_texture(const HleRenderer *r, const HleFrame *f, int ti, int *soft, int *mat, const unsigned char **mean, int *slot)
 {
     static const unsigned char white[3] = { 255, 255, 255 };
-    *soft = 0; *mat = 0; *mean = white;
+    *soft = 0; *mat = 0; *mean = white; *slot = -1;
     if (ti < 0 || ti >= f->ntex) return -1;
     uint64_t key = f->tex[ti].key;
     uint32_t k = (uint32_t)(key ^ (key >> 29) ^ (key >> 41)) & (TRACK_TEX_SLOTS - 1);
     for (int n = 0; n < TRACK_TEX_SLOTS && g_trackTex.used[k]; n++, k = (k + 1) & (TRACK_TEX_SLOTS - 1))
-        if (g_trackTex.key[k] == key) { *soft = g_trackTex.soft[k]; *mat = g_trackTex.mat[k]; *mean = g_trackTex.mean[k]; return g_trackTex.id[k]; }
+        if (g_trackTex.key[k] == key) { *soft = g_trackTex.soft[k]; *mat = g_trackTex.mat[k]; *mean = g_trackTex.mean[k]; *slot = (int)k; return g_trackTex.id[k]; }
     if (g_trackTex.used[k]) return -1;   /* the table is full */
     /* the texture the game's look samples: the pack's (or resources') replacement for the key, else the frame's texels (hle_tex_image;
      * a replacement is sampled in the original texel space, so the uv stays the same) */
@@ -322,6 +322,37 @@ static int track_texture(const HleRenderer *r, const HleFrame *f, int ti, int *s
         sum[3] += a;
     }
     for (int c = 0; c < 3; c++) g_trackTex.mean[k][c] = (unsigned char)(sum[3] > 0 ? sum[c] / sum[3] + 0.5 : 255);
+    /* a lamp in a dark texture (a street lamp's head on its pole strip): its brightest texels when they are few and the texture is dark
+     * (mean of the texels' brightest channel under 0.45, hot texels over 0.8 at most 15 %); their place (uv) and colour make a light */
+    {
+        double lvl = 0, opaque = 0, maxL = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            if (px[i * 4 + 3] < 128) continue;
+            int mx = px[i * 4] > px[i * 4 + 1] ? px[i * 4] : px[i * 4 + 1]; if (px[i * 4 + 2] > mx) mx = px[i * 4 + 2];
+            lvl += mx / 255.0; opaque++;
+            double L = 0.3 * px[i * 4] + 0.6 * px[i * 4 + 1] + 0.1 * px[i * 4 + 2];
+            if (mx > 204 && L > maxL) maxL = L;
+        }
+        lvl = opaque > 0 ? lvl / opaque : 1;
+        double nbright = 0;
+        for (uint32_t i = 0; i < n; i++)
+            nbright += px[i * 4 + 3] >= 128 && (px[i * 4] > 216 || px[i * 4 + 1] > 216 || px[i * 4 + 2] > 216);
+        g_trackTex.bright[k] = opaque > 0 && nbright >= 0.02 * opaque;   /* a lit head, a white band: a lamp post's texture can light */
+        g_trackTex.level[k] = (unsigned char)fmin(255.0, lvl * 255.0 + 0.5);
+        double hu = 0, hv = 0, hc[3] = { 0, 0, 0 }, hn = 0, hotAll = 0;
+        for (uint32_t i = 0; i < n && maxL > 0; i++) {
+            if (px[i * 4 + 3] < 128) continue;
+            int mx = px[i * 4] > px[i * 4 + 1] ? px[i * 4] : px[i * 4 + 1]; if (px[i * 4 + 2] > mx) mx = px[i * 4 + 2];
+            if (mx <= 204) continue;
+            hotAll++;
+            double L = 0.3 * px[i * 4] + 0.6 * px[i * 4 + 1] + 0.1 * px[i * 4 + 2];
+            if (L < 0.9 * maxL) continue;
+            hu += (i % (uint32_t)w + 0.5) / w; hv += (i / (uint32_t)w + 0.5) / h; hn++;
+            for (int c = 0; c < 3; c++) hc[c] += px[i * 4 + c];
+        }
+        g_trackTex.hot[k] = lvl < 0.45 && hn > 0 && hotAll <= 0.15 * opaque && hotAll >= 0.003 * opaque;
+        if (hn > 0) { g_trackTex.hotUV[k][0] = (float)(hu / hn); g_trackTex.hotUV[k][1] = (float)(hv / hn); for (int c = 0; c < 3; c++) g_trackTex.hotCol[k][c] = (unsigned char)(hc[c] / hn); }
+    }
     g_trackTex.used[k] = 1; g_trackTex.key[k] = key; g_trackTex.id[k] = id; g_trackTex.soft[k] = graded * 5 > n;   /* over a fifth graded */
     uint32_t nb = 0;
     const uint8_t *own = hle_frame_pixels(f, ti, &nb);
@@ -332,9 +363,11 @@ static int track_texture(const HleRenderer *r, const HleFrame *f, int ti, int *s
     free(px);
     if (getenv("RUSH_RENDER2_TRACE")) fprintf(stderr, "[render2] track texture %016llx: class %.2f (%s texels)\n", (unsigned long long)key, m, haveOwn ? "own" : "replacement");
     g_trackTex.mat[k] = (unsigned char)(m >= HLE_MATERIAL_EMISSIVE ? 2 + (int)lroundf(fminf(m - HLE_MATERIAL_EMISSIVE, 1.0f) * 15.0f) : m >= HLE_MATERIAL_ROAD ? 1 : 0);
-    *soft = g_trackTex.soft[k]; *mat = g_trackTex.mat[k]; *mean = g_trackTex.mean[k];
+    *soft = g_trackTex.soft[k]; *mat = g_trackTex.mat[k]; *mean = g_trackTex.mean[k]; *slot = (int)k;
     return id;
 }
+
+static uint64_t key_of(const HleFrame *f, int ti) { return ti >= 0 && ti < f->ntex ? f->tex[ti].key : 0; }
 
 /* a blended draw that fades by its vertices' alpha (a fireball, a puff of smoke): any vertex under 250 */
 static int draw_fades(const HleFrame *f, const HleDraw *d)
@@ -390,7 +423,8 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             if (pass == 0) { nv += count; nb++; continue; }
             int soft = 0, mat = 0;
             const unsigned char *texMean;
-            int tex = track_texture(r, f, ti, &soft, &mat, &texMean);
+            int slot = -1;
+            int tex = track_texture(r, f, ti, &soft, &mat, &texMean, &slot);
             if (ti >= 0 && tex < 0) {
                 /* its texture has no texels this frame (nor a replacement): left out, tried again next frame. Drawn in its primitive colour
                  * it came out as magenta patches and a green line across the screen */
@@ -408,7 +442,11 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             float w = tex >= 0 ? (float)f->tex[ti].w : 1, h = tex >= 0 ? (float)f->tex[ti].h : 1;
             int clampS = (t->cms & 2) != 0 || t->masks == 0, clampT = (t->cmt & 2) != 0 || t->maskt == 0;
             int mirrorS = !clampS && (t->cms & 1), mirrorT = !clampT && (t->cmt & 1);
-            float wrap = (float)(mirrorS | mirrorT << 1 | clampS << 2 | clampT << 3 | mat << 4);   /* and the surface class above */
+            int forestShape = 0;
+            const int forest = hle_forest_kind(f, d, &forestShape) != HLE_FOREST_NONE;   /* the game's tree cards and forest-wall strips */
+            const int level = slot >= 0 ? g_trackTex.level[slot] >> 4 : 15;          /* the texture's mean brightness, 0..15 */
+            /* bits: 0-3 wrap, 4-8 the surface class, 9-12 the texture's mean brightness, 13 foliage (scene.wgsl) */
+            float wrap = (float)(mirrorS | mirrorT << 1 | clampS << 2 | clampT << 3 | mat << 4 | level << 9 | forest << 13);
             float tint[3];
             combiner_tint(d, tint);
             int first = nv;
@@ -431,6 +469,86 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             }
             /* a glow of the track (additive: a lamp head's flare, a light's halo): a point light at its middle, of its colour (the
              * texture's mean times the shade); glows within 1.5 m are one lamp */
+            if (getenv("RUSH_RENDER2_DRAWS") && !carDraw) {
+                float c[3] = { 0, 0, 0 }, ext = 0;
+                for (int v = first; v < nv; v++) for (int k = 0; k < 3; k++) c[k] += g_trackVerts[(size_t)v * 10 + k] / (float)count;
+                for (int v = first; v < nv; v++) { float dx = g_trackVerts[(size_t)v * 10] - c[0], dy = g_trackVerts[(size_t)v * 10 + 1] - c[1], dz = g_trackVerts[(size_t)v * 10 + 2] - c[2]; ext = fmaxf(ext, sqrtf(dx * dx + dy * dy + dz * dz)); }
+                float dx = c[0] - eye[0], dz = c[2] - eye[2];
+                if (dx * dx + dz * dz < 60.0f * 60.0f && ext < 14.0f && c[1] > eye[1] + 1.0f)
+                    fprintf(stderr, "[render2] s%u draw %d: tex %016llx %dx%d class %d blend %d omL %08x geom %08x extent %.2f at %.1f %.1f %.1f mean %d %d %d shade %.2f %.2f %.2f\n", (unsigned)f->serial, i,
+                            (unsigned long long)(ti >= 0 && ti < f->ntex ? f->tex[ti].key : 0), ti >= 0 ? f->tex[ti].w : 0, ti >= 0 ? f->tex[ti].h : 0, mat, st.blend, d->omL, d->geomBits, ext, c[0], c[1], c[2],
+                            texMean[0], texMean[1], texMean[2], g_trackVerts[(size_t)first * 10 + 5], g_trackVerts[(size_t)first * 10 + 6], g_trackVerts[(size_t)first * 10 + 7]);
+            }
+            /* a lamp post: a tall thin upright draw (over 5 m high, under 1.2 m across; not a tree): a light at its head (its lit head is often a
+             * draw of its own) */
+            if (slot >= 0 && !forest && !carDraw && blendKind == 0 && g_nglowLights < 256) {
+                float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+                for (int q = first; q < nv; q++) for (int k = 0; k < 3; k++) { lo[k] = fminf(lo[k], g_trackVerts[(size_t)q * 10 + k]); hi[k] = fmaxf(hi[k], g_trackVerts[(size_t)q * 10 + k]); }
+                float across = fmaxf(hi[0] - lo[0], hi[2] - lo[2]);
+                if (getenv("RUSH_RENDER2_POSTS") && hi[1] - lo[1] > 2.0f && across < 4.0f) {
+                    float dx = (lo[0] + hi[0]) * 0.5f - eye[0], dz = (lo[2] + hi[2]) * 0.5f - eye[2];
+                    if (dx * dx + dz * dz < 50.0f * 50.0f) fprintf(stderr, "[render2] post? bright %d %016llx %.1f m high, %.2f across, at %.1f %.1f %.1f, %d verts\n", g_trackTex.bright[slot], (unsigned long long)key_of(f, ti), hi[1] - lo[1], across, (lo[0] + hi[0]) * 0.5f, hi[1], (lo[2] + hi[2]) * 0.5f, count);
+                }
+                if (hi[1] - lo[1] > 5.0f && across < 1.2f) {
+                    float p[3] = { (lo[0] + hi[0]) * 0.5f, hi[1] - 0.6f, (lo[2] + hi[2]) * 0.5f };
+                    int merged = 0;
+                    for (int g = 0; g < g_nglowLights && !merged; g++) {
+                        float dx = g_glowLights[g][0] - p[0], dy = g_glowLights[g][1] - p[1], dz = g_glowLights[g][2] - p[2];
+                        merged = dx * dx + dy * dy + dz * dz < 2.5f * 2.5f;
+                    }
+                    if (!merged) {
+                        float *L = g_glowLights[g_nglowLights++];
+                        const float lamp[3] = { 1.0f, 0.78f, 0.52f };   /* a warm white street lamp */
+                        for (int k = 0; k < 3; k++) { L[k] = p[k]; L[3 + k] = 30.0f * lamp[k]; }
+                        if (getenv("RUSH_RENDER2_TRACE") && f->serial % 30 == 0)
+                            fprintf(stderr, "[render2] post light at %.1f %.1f %.1f (eye %.1f %.1f %.1f) from %016llx, %.1f m high\n", p[0], p[1], p[2], eye[0], eye[1], eye[2], (unsigned long long)key_of(f, ti), hi[1] - lo[1]);
+                    }
+                }
+            }
+            /* a lamp in the texture (its hot spot, track_texture): a light where the draw's triangles put that uv, warm white */
+            if (slot >= 0 && g_trackTex.hot[slot] && !carDraw && blendKind == 0 && g_nglowLights < 256) {
+                const float hu = g_trackTex.hotUV[slot][0], hv = g_trackTex.hotUV[slot][1];
+                for (int v = first; v + 2 < nv; v += 3) {
+                    const float *A = g_trackVerts + (size_t)v * 10, *B = A + 10, *C = A + 20;
+                    /* uv wraps: the triangle's uv against the hot spot's, both in the same whole texture period as A's */
+                    float ox = floorf(A[3]), oy = floorf(A[4]);
+                    float px2 = hu + ox, py2 = hv + oy;
+                    float x0 = A[3], y0 = A[4], x1 = B[3], y1 = B[4], x2 = C[3], y2 = C[4];
+                    float den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+                    if (fabsf(den) < 1e-9f) continue;
+                    float l0 = ((y1 - y2) * (px2 - x2) + (x2 - x1) * (py2 - y2)) / den, l1 = ((y2 - y0) * (px2 - x2) + (x0 - x2) * (py2 - y2)) / den, l2 = 1 - l0 - l1;
+                    if (l0 < -0.01f || l1 < -0.01f || l2 < -0.01f) continue;
+                    {   /* a lamp stands on a pole: a ground triangle's bright texels are paint (a road line, a kerb), not a lamp */
+                        float e1[3] = { B[0] - A[0], B[1] - A[1], B[2] - A[2] }, e2[3] = { C[0] - A[0], C[1] - A[1], C[2] - A[2] };
+                        float nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+                        float nl = sqrtf(nx * nx + ny * ny + nz * nz);
+                        /* (a lamp head's underside is level too: one above the eye is a lamp) */
+                        float py = A[1] * l0 + B[1] * l1 + C[1] * l2;
+                        if (nl <= 0 || (fabsf(ny) / nl > 0.5f && py < eye[1] + 2.0f)) break;
+                    }
+                    float p[3];
+                    for (int k = 0; k < 3; k++) p[k] = A[k] * l0 + B[k] * l1 + C[k] * l2;
+                    int merged = 0;
+                    for (int g = 0; g < g_nglowLights && !merged; g++) {
+                        float dx = g_glowLights[g][0] - p[0], dy = g_glowLights[g][1] - p[1], dz = g_glowLights[g][2] - p[2];
+                        merged = dx * dx + dy * dy + dz * dz < 2.0f * 2.0f;
+                    }
+                    if (!merged) {
+                        float *L = g_glowLights[g_nglowLights++];
+                        const float sodium[3] = { 1.0f, 0.72f, 0.42f };
+                        float col[3], pk = 0;
+                        for (int k = 0; k < 3; k++) { col[k] = powf(g_trackTex.hotCol[slot][k] / 255.0f, 2.2f); pk = fmaxf(pk, col[k]); }
+                        for (int k = 0; k < 3; k++) { L[k] = p[k]; L[3 + k] = 30.0f * (0.5f * col[k] / fmaxf(pk, 1e-3f) + 0.5f * sodium[k]); }
+                        /* the lamp's light hangs at the head: a tall pole strip's hot band is its lit glass partway up, its head at the top */
+                        float top = -1e30f, bottom = 1e30f;
+                        for (int q = first; q < nv; q++) { top = fmaxf(top, g_trackVerts[(size_t)q * 10 + 1]); bottom = fminf(bottom, g_trackVerts[(size_t)q * 10 + 1]); }
+                        L[1] = top - bottom > 4.0f ? top - 0.6f : p[1] - 0.3f;
+                        if (getenv("RUSH_RENDER2_TRACE") && f->serial % 30 == 0)
+                            fprintf(stderr, "[render2] lamp light at %.1f %.1f %.1f (eye %.1f %.1f %.1f) from %016llx\n", p[0], p[1], p[2], eye[0], eye[1], eye[2], (unsigned long long)key_of(f, ti));
+                    }
+                    break;
+                }
+            }
             if ((blendKind == 16 || mat >= 2) && !carDraw && count >= 3) {
                 float c[3] = { 0, 0, 0 }, col[3] = { 0, 0, 0 }, extent = 0;
                 for (int v = first; v < nv; v++)
@@ -448,6 +566,10 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
                     float dx = g_glowLights[g][0] - c[0], dy = g_glowLights[g][1] - c[1], dz = g_glowLights[g][2] - c[2];
                     merged = dx * dx + dy * dy + dz * dz < 1.5f * 1.5f;
                 }
+                if (getenv("RUSH_RENDER2_TRACE") && f->serial % 30 == 0)
+                    fprintf(stderr, "[render2] light source: tex %016llx class %d blend %d extent %.2f at %.1f %.1f %.1f (eye %.1f %.1f %.1f) colour %.2f %.2f %.2f%s\n",
+                            (unsigned long long)(ti >= 0 && ti < f->ntex ? f->tex[ti].key : 0), mat, blendKind, extent, c[0], c[1], c[2], eye[0], eye[1], eye[2],
+                            lin[0], lin[1], lin[2], merged ? " (merged)" : "");
                 if (!merged && peak > 0.02f && g_nglowLights < 256) {
                     float *L = g_glowLights[g_nglowLights++];
                     for (int k = 0; k < 3; k++) { L[k] = c[k]; L[3 + k] = 30.0f * lin[k] / peak * fminf(1.0f, peak * 3.0f); }
@@ -455,7 +577,7 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             }
         no_light:;
             int32_t *b = g_trackBatches + (size_t)nb * 4;
-            b[0] = first; b[1] = count; b[2] = tex; b[3] = blendKind ? blendKind : (st.blend == 1 || (d->omL & 3) != 0 ? 1 : 0) | (st.decal ? 2 : 0);   /* cut out: alpha blended, or alpha compared (a road line's stripe, a fence) */
+            b[0] = first; b[1] = count; b[2] = tex; b[3] = blendKind ? blendKind : (st.blend == 1 || (d->omL & 3) != 0 || forest ? 1 : 0) | (st.decal ? 2 : 0);   /* cut out: alpha blended, or alpha compared (a road line's stripe, a fence) */
             nb++;
         }
         if (pass == 0) {

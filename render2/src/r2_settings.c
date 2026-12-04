@@ -42,10 +42,10 @@ void r2_settings_defaults(R2Renderer *r)
     r->aoStrength = 1.0f;
     r->reflectionResolve = 1.0f;   /* the reflections' temporal resolve (reflect_resolve.wgsl); 0: each frame's own rays (A/B) */
     r->trackLight = 1.0f;          /* the game's track: its baked shade as its own light (r2_track.c) */
-    r->trackLights = 8.0f;         /* the track's lamp glows as point lights (render2_track_lights: 30 W/sr each at 1); 0: none */
-    r->trackGlow = 5.0f;           /* the game's emissive textures (windows, signs, neon; hle_material.c): their texels' own light, HDR */
+    r->trackLights = 40.0f;        /* the track's lamp glows as point lights (render2_track_lights: 30 W/sr each at 1); 0: none */
+    r->trackGlow = 4.0f;           /* the game's emissive textures (windows, signs, neon; hle_material.c): their texels' own light, HDR */
     r->roadWet = 1.0f;             /* the game's road wet (scene.wgsl: level, grey, dark texels get a low roughness); 0: dry */
-    r->carFill = 0.8f;             /* the cars' fill: the game's look lights its cars well above the night street (their colours read) */
+    r->carFill = 1.2f;             /* the cars' fill: the game's look lights its cars well above the night street (their colours read) */
 }
 
 int render2_set(R2Renderer *r, const char *name, float value)
