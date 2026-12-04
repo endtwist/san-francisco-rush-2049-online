@@ -9,7 +9,8 @@
  * Both are the same module (rush2049.wasm), so a record is copied as it is laid out. The message, all little-endian:
  *   FRAME_HEADER_WORDS u32: magic, blob bytes, blend bytes, task, draws, tick (i32), game state, field, venue, speed (f32), boost pad,
  *   view count, mirrored, 12 f32 eyes, car count, 16 x 4 f32 cars (gcb_hle_frame_cars at the tick: x, y, z, kind), the watched car's
- *   state (9 i32, web_view_car_state), texels flush (1: the drawing instance forgets the texels it keeps, below);
+ *   state (9 i32, web_view_car_state), texels flush (1: the drawing instance forgets the texels it keeps, below), the cars' brake lights
+ *   (u32, bit i: car i's lit; gcb_view_cars);
  *   then the packed RDLF blob (gcb_hle_take_built_views) less the pixels the drawing instance already has, then the blend copy
  *   (gcb_hle_blend_pack).
  *
@@ -36,7 +37,7 @@ void web_view_car_state(unsigned out);   /* web_match.c */
 enum {
     W_MAGIC, W_BLOB_BYTES, W_BLEND_BYTES, W_TASK, W_DRAWS, W_TICK, W_GAME_STATE, W_FIELD, W_VENUE, W_SPEED, W_BOOST,
     W_VIEW_COUNT, W_MIRRORED, W_EYES, W_CAR_COUNT = W_EYES + 12, W_CARS, W_CAR_STATE = W_CARS + 64, W_TEXELS_FLUSH = W_CAR_STATE + 9,
-    FRAME_HEADER_WORDS
+    W_CAR_LIGHTS, FRAME_HEADER_WORDS
 };
 /* the RDLF blob's offsets this file reads and writes (game/render/rdl_pack.c) */
 enum { RDLF_NTEX = 24, RDLF_OFF_TEX = 60, RDLF_OFF_PIXELS = 72, RDLF_TOTAL = 88, RDLF_TEX_BYTES = 48,
@@ -240,6 +241,12 @@ EMSCRIPTEN_KEEPALIVE unsigned web_sim_take_frame(unsigned out_len)
     h[W_CAR_COUNT] = (uint32_t)ncars;
     if (ncars > 0) memcpy(&h[W_CARS], cars, (size_t)ncars * sizeof cars[0]);
     web_view_car_state((unsigned)(uintptr_t)&h[W_CAR_STATE]);
+    {
+        float shown[16][3];
+        uint32_t lit = 0;
+        gcb_view_cars(shown, &lit);
+        h[W_CAR_LIGHTS] = lit;
+    }
     int flush = 0;
     size_t sent_len = copy_blob_less_sent(blob, blob_len, msg + FRAME_HEADER_WORDS * 4, &flush);
     h[W_BLOB_BYTES] = (uint32_t)sent_len;
@@ -283,6 +290,14 @@ EMSCRIPTEN_KEEPALIVE int web_view_put_frame(unsigned msg, int len)
     state.look.speed = bits_f32(h[W_SPEED]);
     state.look.boost_pad = (int32_t)h[W_BOOST];
     gcb_view_state_set(&state);
+    {   /* the cars where the frame shows them, and their brake lights (render2) */
+        float pos[16][3];
+        int n = (int)h[W_CAR_COUNT] > 16 ? 16 : (int)h[W_CAR_COUNT];
+        memset(pos, 0, sizeof pos);
+        for (int i = 0; i < n; i++)
+            for (int c = 0; c < 3; c++) pos[i][c] = bits_f32(h[W_CARS + 4 * i + c]);
+        gcb_view_cars_set((const float (*)[3])pos, n, h[W_CAR_LIGHTS]);
+    }
     GcbFrameViews views;
     memset(&views, 0, sizeof views);
     views.count = (int)h[W_VIEW_COUNT];

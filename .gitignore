@@ -100,3 +100,6 @@ tools/refactor/data/access_trace.tsv
 /Rush2049-Mac/Resources/dress/models/
 # the rebuilt stretch's art (tools/rebuild/: CC0 sources, generated art, baked lightmap; tools/rebuild/manifest.json lists them)
 tools/rebuild/__pycache__/
+
+# render2 (the WebGPU renderer): its web build and the packed scenes (tools/render2/pack_scene.py, from the rebuild export)
+render2/web/build/

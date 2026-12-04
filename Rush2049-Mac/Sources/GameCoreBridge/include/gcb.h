@@ -161,6 +161,11 @@ void gcb_set_view_detail(int on);
 typedef struct { int32_t venue; float speed; int32_t boost_pad; } GcbViewLook;
 void gcb_hle_set_view_margin(float margin);
 void gcb_view_look(GcbViewLook *out);
+/* NEW (render2): every car's shown position (game feet) and whose brake lights the game draws lit (bit i: car i; game_car flags
+ * 0x1000 set, 0x10 clear, as car_light_tex_select tests them); the number of cars. gcb_view_cars_set: a view without a machine of its
+ * own (the frame's message carries them). View only. */
+int  gcb_view_cars(float pos[16][3], uint32_t *brakeLit);
+void gcb_view_cars_set(const float pos[16][3], int count, uint32_t brakeLit);
 /* NEW (web): a frame built in one instance of the module and drawn in another (the simulation in a worker, the drawing on the page).
  * The simulating instance takes each built frame (gcb_hle_take_built_views), its blend copy as bytes (gcb_hle_blend_pack: the bytes
  * needed, written when cap is enough) and what the renderer reads of the game with it (GcbViewState: the game state, the field, the

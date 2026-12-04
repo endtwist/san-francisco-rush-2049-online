@@ -219,8 +219,31 @@ EMSCRIPTEN_KEEPALIVE void web_capture_next(unsigned name)
     snprintf(g_capture_next, sizeof g_capture_next, "/shots/%s", base ? base + 1 : n);
 }
 
+/* RUSH_SHOT_FIELDS=<first>:<step>:<count>: captures at game fields first, first + step, ... (the frame shown once the game has run
+ * that field), named /shots/f<field>.png: the parity judge's sampled frames (tools/parity/replay.mjs), the same fields in every run */
+static long g_fshot_first, g_fshot_step;
+static int g_fshot_count, g_fshot_done, g_fshot_read;
+
+static void take_field_shots(int W, int H)
+{
+    if (!g_fshot_read) {
+        g_fshot_read = 1;
+        const char *e = getenv("RUSH_SHOT_FIELDS");
+        long a, b; int c;
+        if (e && sscanf(e, "%ld:%ld:%d", &a, &b, &c) == 3 && b > 0 && c > 0) { g_fshot_first = a; g_fshot_step = b; g_fshot_count = c; }
+    }
+    if (g_fshot_done >= g_fshot_count) return;
+    long f = game_field(), want = g_fshot_first + g_fshot_step * g_fshot_done;
+    if (f < want) return;
+    char path[64];
+    snprintf(path, sizeof path, "/shots/f%06ld.png", want);
+    capture(path, W, H, g_frames, f);
+    while (g_fshot_done < g_fshot_count && g_fshot_first + g_fshot_step * g_fshot_done <= f) g_fshot_done++;
+}
+
 static void take_shots(int W, int H)
 {
+    take_field_shots(W, H);
     if (g_capture_next[0]) {
         capture(g_capture_next, W, H, g_frames, game_field());
         g_capture_next[0] = 0;

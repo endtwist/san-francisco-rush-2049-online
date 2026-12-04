@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>render2 viewer</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; }
+  #status { position: fixed; left: 8px; top: 8px; color: #ccc; font: 12px ui-monospace, monospace; white-space: pre; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="render2"></canvas>
+<div id="status"></div>
+<script src="build/render2.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

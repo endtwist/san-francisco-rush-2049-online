@@ -1229,6 +1229,38 @@ void gcb_view_look(GcbViewLook *out)
     out->boost_pad = app_car_on_boost_pad(car);
 }
 
+/* the cars' lights as the game draws them (render2): car i's brake lights are lit when its game_car flags have the brake bit (0x1000,
+ * update_game_data: the car brakes) and not 0x10 (car_light_tex_select's test); where each car is shown (game feet). A view without a
+ * machine of its own answers with what the frame's message carried (gcb_view_cars_set). */
+static struct { int n; uint32_t brake; float pos[16][3]; } g_remote_cars;
+int gcb_view_cars(float pos[16][3], uint32_t *brakeLit)
+{
+    if (g_remote_view.on) {
+        memcpy(pos, g_remote_cars.pos, sizeof g_remote_cars.pos);
+        *brakeLit = g_remote_cars.brake;
+        return g_remote_cars.n;
+    }
+    int n = gcb_num_cars();
+    if (n > 16) n = 16;
+    uint32_t lit = 0;
+    view_pass_enter();
+    for (int i = 0; i < n; i++) {
+        GcbCar c;
+        gcb_car(i, &c);
+        if (!app_car_shown_pos(i, pos[i])) memcpy(pos[i], c.pos, sizeof pos[i]);
+        if (app_car_brake_lit(i)) lit |= 1u << i;
+    }
+    view_pass_leave();
+    *brakeLit = lit;
+    return n;
+}
+void gcb_view_cars_set(const float pos[16][3], int count, uint32_t brakeLit)
+{
+    g_remote_cars.n = count < 0 ? 0 : count > 16 ? 16 : count;
+    memcpy(g_remote_cars.pos, pos, sizeof g_remote_cars.pos);
+    g_remote_cars.brake = brakeLit;
+}
+
 void gcb_set_view_detail(int on)
 {
     float scale = on ? 2.0f : 1.0f;

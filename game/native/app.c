@@ -38,6 +38,12 @@ int app_player_car_of(int player)
 }
 
 static int car_in_range(int car) { return car >= 0 && car < (int)(sizeof game_car / sizeof game_car[0]); }
+int app_car_brake_lit(int car)
+{
+    if (!car_in_range(car)) return 0;
+    uint32_t flags = game_car[car].flags;
+    return (flags & 4096u) != 0 && (flags & 16u) == 0;
+}
 int app_car_battle_kills(int car) { return car_in_range(car) ? game_car[car].pl_kills : 0; }
 int app_car_team_kills(int car)
 {

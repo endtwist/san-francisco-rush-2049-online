@@ -1,0 +1,10 @@
+{
+ "note": "render2 scene for the game's own track remastered in place (RUSH_REBUILD=0): no world model (the track comes every frame from the game, render2_track); a generated night sky (tools/render2/night_sky.py, staged by stage.sh), the grade of the packed track4 scene; the moon of the Blender stills (direction towards it in glTF space, irradiance W/m2)",
+ "sky": "sky.r2hdr",
+ "sky_intensity": 1.0,
+ "fog": "fog.json",
+ "lut": "../track4/agx_punchy.r2lut",
+ "exposure_ev": 1.2,
+ "light_radius": 0.25,
+ "moon": { "direction": [-0.2802, 0.5736, -0.7698], "irradiance": [0.2475, 0.3025, 0.55] }
+}

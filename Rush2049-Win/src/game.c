@@ -248,6 +248,8 @@ static PadState pad_poll(const Uint8 *k, int racing)
 
 typedef enum { G_STARTING, G_BOOT } GState;
 
+/* pad script lines (RUSH_BOOT_SCRIPT): a whole recorded race fits (tools/parity/record.c: a few thousand key changes) */
+#define SCRIPT_MAX 8192
 static struct {
     GState state;
     int quickStart;
@@ -264,7 +266,7 @@ static struct {
     int frameNo;
     HleView *hle;
     int hleTried;
-    struct { int field; uint16_t buttons; int8_t x, y; int hold; } script[512];
+    struct { int field; uint16_t buttons; int8_t x, y; int hold; } script[SCRIPT_MAX];
     int nscript;
 } G;
 
@@ -333,7 +335,7 @@ static void start_boot(void)
             int f, x = 0, y = 0, hold = 0;
             unsigned b;
             int n = sscanf(line, "%d %x %d %d %d", &f, &b, &x, &y, &hold);
-            if (n >= 2 && G.nscript < 512) {
+            if (n >= 2 && G.nscript < SCRIPT_MAX) {
                 G.script[G.nscript].field = f; G.script[G.nscript].buttons = (uint16_t)b;
                 G.script[G.nscript].x = (int8_t)x; G.script[G.nscript].y = (int8_t)y; G.script[G.nscript].hold = hold;
                 G.nscript++;
