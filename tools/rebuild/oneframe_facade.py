@@ -189,6 +189,8 @@ def set_back(M, spans):
     """each face's new geometry moved PROJ back along its outward normal: its bays' fronts and cornices end at the original's plane"""
     for k, (v0, n) in enumerate(spans):
         v1 = spans[k + 1][0] if k + 1 < len(spans) else len(M.v)
+        if abs(n.z) > 0.5:   # (a roof, a canopy, a step: not a wall; it stays where the original's is)
+            continue
         for i in range(v0, v1):
             M.v[i] = tuple(Vector(M.v[i]) - n * PROJ)
 
