@@ -590,10 +590,6 @@ class SimCore extends WorkerInstance {
     if (channel.readyState === 'open') post({ type: 'link', seat, linkId, state: 'open' });
   }
 
-  /**
-   * The lobby's host term. One that comes before the start (a page whose start was held up while the lobby moved the term) is kept and
-   * given to the session as it starts: it must not begin hosting a term the lobby has already replaced.
-   */
   /** The race's results with the seats that left (taken over or parked) marked DNF, as the match simulated on the page gives them. */
   private racerResults() {
     const run = this.run;
@@ -601,6 +597,10 @@ class SimCore extends WorkerInstance {
     return markLeftSeats(run.results, run.net.session.log.allEvents(), run.overTick);
   }
 
+  /**
+   * The lobby's host term. One that comes before the start (a page whose start was held up while the lobby moved the term) is kept and
+   * given to the session as it starts: it must not begin hosting a term the lobby has already replaced.
+   */
   lobbyHost(hostSeat: number, term: number, resumeAt: number, now: number) {
     if (this.started) this.run.net.session.lobbyHost(hostSeat, term, now, resumeAt);
     else if (!this.termBeforeStart || term >= this.termBeforeStart.term) this.termBeforeStart = { hostSeat, term, resumeAt };

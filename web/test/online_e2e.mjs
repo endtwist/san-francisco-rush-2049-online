@@ -406,13 +406,15 @@ async function act(p, key, what, cond, tries = 4, ms = 10000) {
 
 /** Down until the row is selected on this screen, one press at a time. */
 async function selectRow(p, screen, row) {
+  const seen = [];
   for (let n = 0; n < 20; n++) {
     const s = await state(p);
+    seen.push(s.where);
     if (screenOf(s.where) === screen && rowOf(s.where) === row) return;
     await press(p, 'ArrowDown');
     await whereChanges(p, s.where);   // one press at a time: the row has moved before the next
   }
-  throw new Error(`page${p.i}: row ${row} of screen ${screen} not reached`);
+  throw new Error(`page${p.i}: row ${row} of screen ${screen} not reached (where before each press: ${seen.join(' ')})`);
 }
 
 /** From the ONLINE screen into BROWSE ROOMS; a press that landed on another screen is backed out of (B) and tried again. */
