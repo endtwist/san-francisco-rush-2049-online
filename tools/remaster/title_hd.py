@@ -8,8 +8,8 @@ together 320 x 220 texels, each loaded in strips (tools/content/screens/screens_
 row and size). The images are stored bottom row first: the title screen draws them flipped.
 
 FILE is the whole picture without what the game draws over it (PRESS START, the copyright line), at any size of the 320 x 220
-aspect (the owner's copy is 2560 x 1760: 8x). It is game art: it lives outside git (the repository's /remaster-art/, see
-.gitignore) and so does what this writes.
+aspect (the owner's copy is 2560 x 1760: 8x). It is committed in the repository's remaster-art/, as is what this writes
+(the pack's local/).
 
   1. FILE is resized to 320 x 220 texels at --scale (not at all when it is that size already).
   2. Its framing is fitted to the N64's picture (the strips' N64 texels, tools/content/screens/textures): a translation by ECC

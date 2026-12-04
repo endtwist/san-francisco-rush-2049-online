@@ -24,8 +24,8 @@ checked against the N64 texels (box-filtered to the N64 size): it must correlate
 (--no-flip-check: reported only, for pieces made from the model's own texture map with other lighting, tools/remaster/ui_blender).
 
 Everything is written as PACK_DIR/local/textures/<KEY>.png: searched by both renderers before the pack's own textures
-(hle_tex.c, RHLETextureCache.swift) and not committed (.gitignore). The art is game art: it lives outside git (the
-repository's /remaster-art/, see .gitignore).
+(hle_tex.c, RHLETextureCache.swift), committed with the pack. Its inputs live in the repository's remaster-art/, also
+committed.
 Needs python3 with numpy, Pillow and opencv-python (as build_pack.sh).
 """
 import argparse
