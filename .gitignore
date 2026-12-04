@@ -99,7 +99,4 @@ tools/refactor/data/access_trace.tsv
 /Rush2049-Mac/Resources/dress/purchased/
 /Rush2049-Mac/Resources/dress/models/
 # the rebuilt stretch's art (tools/rebuild/: CC0 sources, generated art, baked lightmap; tools/rebuild/manifest.json lists them)
-Rush2049-Mac/Resources/rebuild/*.glb
-Rush2049-Mac/Resources/rebuild/*.png
 tools/rebuild/__pycache__/
-Rush2049-Mac/Resources/rebuild/*.jpg
