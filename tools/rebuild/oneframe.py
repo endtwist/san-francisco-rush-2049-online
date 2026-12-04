@@ -249,7 +249,7 @@ ROLE = {
 }
 # single pieces whose texture serves elsewhere as something else: the concrete strip in front of the chevron board is, in the
 # original's frame, the road running on up to the board (full width, wet, the board's light in it)
-ROLE_PIECE = {'n64_d9cdd6c7882e5d82_002': 'road'}
+ROLE_PIECE = {'n64_d9cdd6c7882e5d82_002': 'sidewalk_road'}
 POLYHAVEN = os.path.join(ART)   # the CC0 sets prepared by gen_art.py (tools/rebuild/manifest.json: Poly Haven, CC0)
 
 
@@ -503,6 +503,9 @@ def remaster():
         if role == 'chevron_frame':
             frames.append(src)
             continue   # (the original animates its chevrons through four textures over one board: ours is one board)
+        if role == 'sidewalk_road':
+            sidewalk_and_road(src, d, M, col)
+            continue
         if role in ('road',):
             # the base's uv are the original's normalised by its size (u 0..2 across: mirrored); our paint spans the mirrored 2w
             if key not in M:
@@ -517,20 +520,7 @@ def remaster():
             if role == 'grass':
                 grass_obs.append(ob)   # (the blades last: after every operator, which would re-evaluate them)
         elif role == 'fence':
-            me = copy_mesh(src, 'of_' + src.name)
-            if 'of_fence' not in M:
-                m = bpy.data.materials.new('of_fence')
-                m.use_nodes = True
-                nt = m.node_tree
-                b = nt.nodes['Principled BSDF']
-                t = nt.nodes.new('ShaderNodeTexImage'); t.image = fence_t
-                nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
-                nt.links.new(t.outputs['Alpha'], b.inputs['Alpha'])
-                b.inputs['Metallic'].default_value = 0.9
-                b.inputs['Roughness'].default_value = 0.35
-                M['of_fence'] = m
-            tagged(me.name, me, M['of_fence'], src, col)
-            fence_posts(src, col)
+            build_fence(src, col)
         elif role == 'chevron':
             me = copy_mesh(src, 'of_' + src.name)
             if 'of_chevron' not in M:
@@ -1230,6 +1220,216 @@ def sign_board(src, role, col):
     sol.thickness = 0.12 if role == 'sign' else 0.05
     return ob
 
+def sidewalk_and_road(src, d, M, col):
+    """the original's concrete strip d9cdd6c7…_002 is two things in its frame: along the curve, the sidewalk the street lamps
+    stand on (as the N64 frame shows it: light concrete with a kerb to the road); in front of the chevron board, the road running
+    on to the board, full width. Split at the board's left end as the frame sees it (screen x 1300 of 1920: the grass bank's end):
+    the sidewalk in our pavement concrete with scored joints and a granite kerb along its road edge; the rest road."""
+    from bpy_extras.object_utils import world_to_camera_view
+    sc = bpy.context.scene
+    key = int(src['n64_tex'], 16)
+    me = src.data
+    mw = src.matrix_world
+    side = [p.index for p in me.polygons if world_to_camera_view(sc, sc.camera, mw @ p.center).x * 1920 < 1300]
+    for name, keep in (('sidewalk', set(side)), ('road', set(p.index for p in me.polygons) - set(side))):
+        m2 = src.data.copy()
+        m2.name = f'of_{src.name}_{name}'
+        m2.materials.clear()
+        bm = bmesh.new()
+        bm.from_mesh(m2)
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.index not in keep], context='FACES')
+        bm.to_mesh(m2)
+        bm.free()
+        if name == 'road':
+            if key not in M:
+                img_, _, _ = road_paint(d, key)
+                M[key] = road_material(img_, 'of_road_%016x' % key)
+            ul = m2.uv_layers[0]
+            for dd in ul.data:
+                dd.uv = (dd.uv[0] * 0.5, dd.uv[1])
+            tagged(m2.name, m2, M[key], src, col)
+        else:
+            if 'of_sidewalk' not in M:
+                M['of_sidewalk'] = pbr('of_sidewalk', 'concrete_pavement', 1.6, (0.62, 0.61, 0.6), 0.35)
+            sw = tagged(m2.name, m2, M['of_sidewalk'], src, col)
+            kerb(sw, src, col)
+
+
+def kerb(sw, src, col):
+    """a granite kerb along the sidewalk's road edge: its boundary edges that meet the road's pieces, a 0.18 m wide stone
+    standing 0.12 m proud, its top edge rounded by a bevel"""
+    roads = [o for o in bpy.data.collections['n64_base'].objects if ROLE.get(int(o['n64_tex'], 16)) == 'road']
+    pts = set()
+    for o in roads:
+        for v in o.data.vertices:
+            q = o.matrix_world @ v.co
+            pts.add((round(q.x, 1), round(q.y, 1), round(q.z, 1)))
+    me = sw.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.edges.ensure_lookup_table()
+    on_road = lambda q: (round(q.x, 1), round(q.y, 1), round(q.z, 1)) in pts
+    edges = [e for e in bm.edges if e.is_boundary and on_road(e.verts[0].co) and on_road(e.verts[1].co)]
+    out = bmesh.new()
+    for e in edges:
+        a, b = e.verts[0].co.copy(), e.verts[1].co.copy()
+        f = e.link_faces[0]
+        inward = (f.calc_center_median() - (a + b) / 2)
+        inward -= f.normal * inward.dot(f.normal)
+        inward.normalize()
+        along = (b - a)
+        L = along.length
+        if L < 0.05:
+            continue
+        r = bmesh.ops.create_cube(out, size=1.0)
+        bmesh.ops.scale(out, vec=(L + 0.02, 0.18, 0.14), verts=r['verts'])
+        ex = along.normalized()
+        ey = inward
+        ez = ex.cross(ey).normalized()
+        if ez.z < 0:
+            ez = -ez
+        ey = ez.cross(ex)
+        bmesh.ops.transform(out, matrix=Matrix((ex, ey, ez)).transposed().to_4x4(), verts=r['verts'])
+        bmesh.ops.translate(out, vec=tuple((a + b) / 2 + ey * 0.09 + ez * 0.05), verts=r['verts'])
+    bm.free()
+    km = bpy.data.meshes.new('of_kerb_' + src.name)
+    out.to_mesh(km)
+    out.free()
+    m = bpy.data.materials.get('of_kerb') or pbr('of_kerb', 'concrete_wall_003', 1.2, (0.75, 0.74, 0.72), 0.55)
+    ob = tagged(km.name, km, m, src, col)
+    mod = ob.modifiers.new('round', 'BEVEL')
+    mod.width = 0.02
+    mod.segments = 2
+    print('KERB', len(edges), 'edges')
+
+
+def iso_line(src, axis, value):
+    """the line where the piece's texture coordinate (axis 0 u, 1 v, in its uv units) equals value: segments [(p0, p1)]"""
+    me = src.data
+    mw = src.matrix_world
+    ul = me.uv_layers[0].data
+    segs = []
+    for p in me.polygons:
+        li = list(p.loop_indices)
+        P = [mw @ me.vertices[me.loops[i].vertex_index].co for i in li]
+        U = [ul[i].uv[axis] for i in li]
+        hits = []
+        for a in range(len(P)):
+            b = (a + 1) % len(P)
+            if (U[a] - value) * (U[b] - value) < 0:
+                t = (value - U[a]) / (U[b] - U[a])
+                hits.append(P[a].lerp(P[b], t))
+        if len(hits) == 2 and (hits[1] - hits[0]).length > 0.02:
+            segs.append((hits[0], hits[1]))
+    return segs
+
+
+def build_fence(src, col):
+    """the chain-link as the original has it, built for real: the original's strip as the mesh panel (its diamonds where its
+    texture has them: 8 across a post bay's half and 16 up a storey of it, the wire covering about a quarter, as the original's
+    see-through), sagging a little between the posts and bowed out a touch at mid-bay; galvanised wire (zinc grey, sharp
+    highlights, rough where it has weathered); posts as steel tubes on the original's post lines (every 2 in u: its texture's post
+    column, mirrored), a tube top rail and a tension wire at the foot along its rail rows"""
+    me = src.data.copy()
+    me.name = 'of_' + src.name
+    me.materials.clear()
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=10, use_grid_fill=True)
+    uvl = bm.loops.layers.uv.active
+    nrm = sum((f.normal * f.calc_area() for f in bm.faces), Vector()).normalized()
+    eye, *_ = camera()
+    if nrm.dot(eye - sum((v.co for v in bm.verts), Vector()) / len(bm.verts)) < 0:
+        nrm = -nrm
+    for v in bm.verts:
+        if not v.link_loops:
+            continue
+        u, w = v.link_loops[0][uvl].uv
+        fu = (u / 2.0) % 1.0
+        fv = min(max((w - 1.0) / 2.0, 0.0), 1.0)
+        bay = math.sin(math.pi * fu)
+        v.co.z -= 0.05 * bay * fv                  # sag toward the top between posts
+        v.co += nrm * 0.03 * bay * math.sin(math.pi * fv)   # bowed out mid-bay
+    bm.to_mesh(me)
+    bm.free()
+    m = bpy.data.materials.get('of_chainlink')
+    if not m:
+        m = bpy.data.materials.new('of_chainlink')
+        m.use_nodes = True
+        nt = m.node_tree
+        b = nt.nodes['Principled BSDF']
+        uvn = nt.nodes.new('ShaderNodeUVMap'); uvn.uv_map = 'UVMap'
+        sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+        nt.links.new(uvn.outputs['UV'], sep.inputs[0])
+        def mul(x, k):
+            n_ = nt.nodes.new('ShaderNodeMath'); n_.operation = 'MULTIPLY'; n_.inputs[1].default_value = k
+            nt.links.new(x, n_.inputs[0]); return n_.outputs[0]
+        def op(o_, a_, b_):
+            n_ = nt.nodes.new('ShaderNodeMath'); n_.operation = o_
+            nt.links.new(a_, n_.inputs[0])
+            if isinstance(b_, float):
+                n_.inputs[1].default_value = b_
+            else:
+                nt.links.new(b_, n_.inputs[1])
+            return n_.outputs[0]
+        x = mul(sep.outputs['X'], 8.0)
+        y = mul(sep.outputs['Y'], 16.0)
+        wire = None
+        for s_ in ('ADD', 'SUBTRACT'):
+            t_ = op('FRACT', op(s_, x, y), 0.0)
+            dist = op('ABSOLUTE', op('SUBTRACT', t_, 0.5), 0.0)
+            # a wire where the distance to the cell's middle line is within its half width (soft edge: no stair-steps)
+            w_ = nt.nodes.new('ShaderNodeMapRange')
+            w_.inputs['From Min'].default_value, w_.inputs['From Max'].default_value = 0.445, 0.462
+            nt.links.new(dist, w_.inputs['Value'])
+            wire = w_.outputs['Result'] if wire is None else op('MAXIMUM', wire, w_.outputs['Result'])
+        nt.links.new(wire, b.inputs['Alpha'])
+        b.inputs['Base Color'].default_value = (0.42, 0.43, 0.44, 1)
+        b.inputs['Metallic'].default_value = 0.85
+        tc = nt.nodes.new('ShaderNodeTexCoord')
+        nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 0.6
+        nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
+        rr = nt.nodes.new('ShaderNodeMapRange')
+        rr.inputs['To Min'].default_value, rr.inputs['To Max'].default_value = 0.22, 0.5
+        nt.links.new(nz.outputs['Fac'], rr.inputs['Value'])
+        nt.links.new(rr.outputs['Result'], b.inputs['Roughness'])
+    tagged(me.name, me, m, src, col)
+    # posts, top rail, tension wire
+    steel = bpy.data.materials.get('of_steel') or pbr('of_steel', None, 1, (0.36, 0.37, 0.39), 0.3, 0.9)
+    ul = src.data.uv_layers[0].data
+    us = [dd.uv[0] for dd in ul]
+    vs = [dd.uv[1] for dd in ul]
+    bm = bmesh.new()
+    def tube(p0, p1, r):
+        dv = p1 - p0
+        if dv.length < 0.02:
+            return
+        rr_ = bmesh.ops.create_cone(bm, cap_ends=True, segments=12, radius1=r, radius2=r, depth=dv.length)
+        q = dv.normalized().to_track_quat('Z', 'Y')
+        bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=q.to_matrix(), verts=rr_['verts'])
+        bmesh.ops.translate(bm, verts=rr_['verts'], vec=tuple((p0 + p1) / 2))
+    nposts = 0
+    for k in range(math.ceil(min(us) / 2) * 2, math.floor(max(us)) + 1, 2):
+        segs = iso_line(src, 0, float(k) + 1e-4)
+        for a_, b_ in segs:
+            tube(a_ - Vector((0, 0, 0.3)), b_ + Vector((0, 0, 0.15)), 0.045)
+        nposts += bool(segs)
+    vt, vb_ = max(vs) - 0.04, min(vs) + 0.04
+    zt = lambda segs: sum(((a_ + b_) / 2).z for a_, b_ in segs) / max(1, len(segs))
+    s1, s2 = iso_line(src, 1, vt), iso_line(src, 1, vb_)
+    top, foot = (s1, s2) if zt(s1) > zt(s2) else (s2, s1)
+    for a_, b_ in top:
+        tube(a_, b_, 0.024)
+    for a_, b_ in foot:
+        tube(a_, b_, 0.006)
+    pm = bpy.data.meshes.new('of_fenceposts_' + src.name)
+    bm.to_mesh(pm)
+    bm.free()
+    pm.shade_smooth()
+    tagged(pm.name, pm, steel, src, col)
+    print('FENCE posts', nposts, 'rail segments', len(top), len(foot))
+
+
 def facade_lights(obs, col):
     """the background facades by night, lit as a street lights them (light-linked to the facades only, so nothing else in the
     frame changes): the street lamps' warm spill up the lower storeys (spots at the pavement, aimed up the wall, one every 8 m),
@@ -1343,7 +1543,7 @@ def render_stage(clay=False):
             elif ob.type == 'MESH' and not ob.hide_render:
                 for slot in ob.material_slots:
                     m = slot.material
-                    if m and m.name == 'of_fence':
+                    if m and m.name in ('of_fence', 'of_chainlink'):
                         g = m.copy()
                         g.name = 'of_clay_fence'
                         bb_ = g.node_tree.nodes['Principled BSDF']
