@@ -241,7 +241,7 @@ if STAGE == 'base':
 ROLE = {
     0xfcf42347fee8b9d9: 'road', 0x53ab51a762c94273: 'road', 0xad6e4008eb97e856: 'road',
     0xd9cdd6c7882e5d82: 'pavement', 0x2602d4e774b9758d: 'road', 0x3c5a401bc051ffc4: 'road', 0xd94461d5d70a356f: 'pavement', 0xeee5f209c51829b8: 'plaza',
-    0x9d23a7c879f00371: 'grass', 0x3ff9b9145841e9a5: 'far_ground',
+    0x9d23a7c879f00371: 'grass', 0x3ff9b9145841e9a5: 'far_ground', 0x32cb6a77b706656f: 'pavement',   # (the last: concrete ground the facade builder took for a wall)
     0xe7f327177090157a: 'retaining_wall', 0x88860846c4b67f2d: 'fence',
     0x41711a7a961379d0: 'chevron', 0x49e34e91ae84d792: 'chevron_frame', 0x707571ccecbb7523: 'chevron_frame', 0xe5e55af3a9b651dd: 'chevron_frame',
     0x751e15adfd210ae3: 'tree', 0x18ba175ba2d14107: 'tree_wall', LAMP_SPRITE: 'lamp',

@@ -353,6 +353,52 @@ PY = os.environ.get('REBUILD_PYTHON', 'python3')
 S_ = C.Space(C.load_layout())
 
 
+def ground_y(points_blender):
+    """the game's collision ground's height (Blender z, metres; nan where none) under Blender points (tools/rebuild/keepout_flags.py)"""
+    import subprocess
+    pts = np.array([S_.game(tuple(p)) for p in points_blender], np.float64).reshape(-1, 3)
+    if not len(pts):
+        return np.zeros(0)
+    src, dst = os.path.join(GEN, '_gy_in.npy'), os.path.join(GEN, '_gy_out.npy')
+    np.save(src, pts)
+    r = subprocess.run([PY, '-I', os.path.join(HERE, 'keepout_flags.py'), src, dst, '--ground-y'], capture_output=True, text=True)
+    print(r.stdout.strip() or r.stderr[-500:])
+    y = np.load(dst)
+    os.remove(src); os.remove(dst)
+    return (y - S_.o[1]) * C.FT
+
+
+GROUND_MATS = ('of_pavement', 'of_sidewalk', 'of_plaza', 'of_grass', 'of_far', 'of_kerb')
+
+
+def raise_ground(col):
+    """the pavements, verges, kerbs and grass onto the game's collision surface: the original drew them up to 15 cm under what its
+    wheels stand on (the parity judge's surface check; the cars' tyres sank into them). Each vertex to the collision height under it
+    where the game has ground within 0.45 m; where it has none (off the drivable area), as it was"""
+    obs = [o for o in col.objects if o.type == 'MESH' and o.data.materials and o.data.materials[0]
+           and o.data.materials[0].name.startswith(GROUND_MATS) and not o.data.materials[0].name.startswith('of_grass_cards')]
+    vs, owner = [], []
+    for o in obs:
+        if o.data.users > 1:
+            o.data = o.data.copy()
+        mw = o.matrix_world
+        for v in o.data.vertices:
+            vs.append(mw @ v.co)
+            owner.append(o)
+    gz = ground_y(vs)
+    moved, k = 0, 0
+    for o in obs:
+        inv = o.matrix_world.inverted()
+        for v in o.data.vertices:
+            p, z = vs[k], gz[k]
+            k += 1
+            if np.isfinite(z) and -0.1 < z - p.z < 0.45:
+                v.co = inv @ Vector((p.x, p.y, float(z)))
+                moved += 1
+        o.data.update()
+    print('GROUND raised', moved, 'of', len(vs), 'vertices on', len(obs), 'objects')
+
+
 def keepout(points_blender, ground=False, wheels=False):
     """(car, eye) flags for Blender points: the game's cars' volume, its chase camera's eye (tools/rebuild/keepout_flags.py)"""
     import subprocess
@@ -641,6 +687,7 @@ def main():
     col = bpy.data.collections['remaster']
     eye = sc.camera.matrix_world.translation.copy()
     segs = segments()
+    raise_ground(col)
     # the grass blades -> cards; their Geometry Nodes off
     cards = grass_cards(col, eye)
     for o in list(col.objects):
