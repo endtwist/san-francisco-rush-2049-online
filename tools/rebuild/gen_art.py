@@ -18,8 +18,9 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp/online-rebuild/art'
-FONTS = sys.argv[sys.argv.index('--fonts') + 1] if '--fonts' in sys.argv else '/tmp/online-rebuild/assets/download/fonts'
+LANE = os.environ.get('REBUILD_ROOT') or os.path.expanduser('~/Source/rush-2049-online-lanes/rebuild')   # (common.LANE)
+OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(LANE, 'art')
+FONTS = sys.argv[sys.argv.index('--fonts') + 1] if '--fonts' in sys.argv else os.path.join(LANE, 'assets', 'download', 'fonts')
 os.makedirs(OUT, exist_ok=True)
 RNG = np.random.default_rng(2049)
 
@@ -521,7 +522,7 @@ def decals():
 
 def main():
     decals()
-    prepare_textures(sys.argv[sys.argv.index('--src') + 1] if '--src' in sys.argv else '/tmp/online-rebuild/assets/download')
+    prepare_textures(sys.argv[sys.argv.index('--src') + 1] if '--src' in sys.argv else os.path.join(LANE, 'assets', 'download'))
     leaves('leaves')
     # the trees' foliage clumps: the leaf clusters on a dark leafy ground, tiling (with a flat normal and a rough map, as the materials)
     lv = Image.open(os.path.join(OUT, 'leaves.png'))
@@ -553,7 +554,7 @@ def main():
     for s in signs:
         s['shop_row'] = SHOP_ROW[tuple(int(round(c * 255)) for c in s['glow'])]
     start_check('start_check')
-    src = sys.argv[sys.argv.index('--src') + 1] if '--src' in sys.argv else '/tmp/online-rebuild/assets/download'
+    src = sys.argv[sys.argv.index('--src') + 1] if '--src' in sys.argv else os.path.join(LANE, 'assets', 'download')
     leaf_fronds('leaf_fronds', src)
     grime(src)
     banner('banner_lantern_hill', 'LANTERN HILL', 'NIGHT MARKET  -  EST. 1998')

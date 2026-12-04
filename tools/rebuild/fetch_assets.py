@@ -1,6 +1,6 @@
 """tools/rebuild/fetch_assets.py -- download the rebuilt stretch's source art (CC0 only) from the libraries' official sites.
 
-  python3 -I tools/rebuild/fetch_assets.py [--out DIR]   (default $REBUILD_ASSETS or /tmp/online-rebuild/assets/download)
+  python3 -I tools/rebuild/fetch_assets.py [--out DIR]   (default $REBUILD_ASSETS or $REBUILD_ROOT/assets/download)
 
 Every asset is listed in tools/rebuild/manifest.json (id, source URL, licence, author, what it is used for); this script reads that
 list, asks the library's API for the files and downloads them, nothing else. Downloads are data: images are only decoded (Pillow,
@@ -15,6 +15,7 @@ import sys
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+LANE = os.environ.get('REBUILD_ROOT') or os.path.expanduser('~/Source/rush-2049-online-lanes/rebuild')   # (common.LANE)
 UA = {'User-Agent': 'asset-fetch/1.0'}
 TEXTURE_MAPS = {'Diffuse': 'diff', 'nor_gl': 'nor_gl', 'Rough': 'rough', 'AO': 'ao', 'Displacement': 'disp'}
 
@@ -54,7 +55,7 @@ def polyhaven(a, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--out', default=os.environ.get('REBUILD_ASSETS', '/tmp/online-rebuild/assets/download'))
+    ap.add_argument('--out', default=os.environ.get('REBUILD_ASSETS') or os.path.join(LANE, 'assets', 'download'))
     ap.add_argument('--only', default='')
     args = ap.parse_args()
     man_path = os.path.join(HERE, 'manifest.json')

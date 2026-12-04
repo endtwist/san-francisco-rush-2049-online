@@ -4,7 +4,7 @@
 
 ## The base and its ids
 
-`base` imports every original triangle within 900 ft of the eye and in front of it from the local dump (`extract.py`). The dump stays in /tmp and is never in git. Effects (tyre smoke, dust puffs, skid marks) and decals are left out. That gives 329 pieces in the collection `n64_base`.
+`base` imports every original triangle within 900 ft of the eye and in front of it from the local dump (`extract.py`). The dump stays in the lane's work directory ($REBUILD_ROOT/work, default ~/Source/rush-2049-online-lanes/rebuild/work) and is never in git. Effects (tyre smoke, dust puffs, skid marks) and decals are left out. That gives 329 pieces in the collection `n64_base`.
 
 A piece is the original's triangles that share one texture and are joined by shared corners. The dump records the draw stream, not the game's object ids, so a piece is identified by three properties:
 

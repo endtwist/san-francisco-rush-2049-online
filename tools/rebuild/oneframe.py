@@ -7,7 +7,8 @@ the same outlines, the look and the light in Cycles, from the game's own camera.
               texels, unlit) from the frame's camera, to line up against the game's frame
     remaster  the rebuilt scene on top of the base: OUT/remaster.blend (every new object tagged with the piece it replaces)
     render    OUT/remaster_<res>.png (Cycles)      clay  OUT/clay.png (the new geometry, grey, Cycles under an even sky)
-    --camera JSON   render2's capture of the frame (eye, forward, up in its world: game feet x -1 times 0.3048)
+    --camera JSON   render2's capture of the frame (eye, forward, up in its world: game feet x -1 times 0.3048; default
+                    tools/rebuild/oneframe_camera_f1429.json)
     --dump NPZ      tools/rebuild/extract.py's dump      --radius FT (default 900)   --samples N   --res WxH
 
 A piece: the original's triangles of one texture joined by shared corners (the dump has no draw-list object ids; a piece's id is its
@@ -41,10 +42,10 @@ def opt(name, default):
 FT = C.FT
 L = C.load_layout()
 S = C.Space(L)
-CAM = json.load(open(opt('--camera', '/tmp/online-wgpu/inplace1/try5/r2_f001429.json')))
-DUMP = opt('--dump', '/tmp/online-rebuild/work/layout.npz')
+CAM = json.load(open(opt('--camera', os.path.join(HERE, 'oneframe_camera_f1429.json'))))
+DUMP = opt('--dump', os.path.join(C.LANE, 'work', 'layout.npz'))
 RADIUS = float(opt('--radius', '900'))
-ART = opt('--art', '/tmp/online-rebuild/art2')
+ART = opt('--art', os.path.join(C.LANE, 'art2'))
 TEX = os.path.join(OUT, 'tex')
 # the dump's passing effects, not the track: the cars' tyre smoke and dust puffs, the skid streaks (drawn without depth, white)
 EFFECTS = [0xd8f97efb9856d4d9, 0xdedd5ed8cef68dd1, 0x18104563321b19ed]   # smoke, dust, skid marks

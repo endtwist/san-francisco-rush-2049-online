@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-OUT = argv[0] if argv else '/tmp/online-rebuild/review'
+OUT = argv[0] if argv else os.path.join(C.LANE, 'review')
 SHOW_N64 = '--n64' in argv
 os.makedirs(OUT, exist_ok=True)
 

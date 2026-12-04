@@ -45,16 +45,16 @@ import keepout  # noqa: E402
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 STAGE = argv[0] if argv else 'scene'
-OUT = argv[1] if len(argv) > 1 else '/tmp/online-rebuild/review'
+OUT = argv[1] if len(argv) > 1 else os.path.join(C.LANE, 'review')
 
 
 def opt(name, default):
     return argv[argv.index(name) + 1] if name in argv else default
 
 
-ART = opt('--art', '/tmp/online-rebuild/art')
-DL = opt('--downloads', '/tmp/online-rebuild/assets/download')
-PURCHASED = opt('--purchased', '/tmp/online-look/purchased')
+ART = opt('--art', os.path.join(C.LANE, 'art'))
+DL = opt('--downloads', os.path.join(C.LANE, 'assets', 'download'))
+PURCHASED = opt('--purchased', os.path.join(C.LANE, 'purchased'))
 THREADS = int(opt('--threads', '4'))
 os.makedirs(OUT, exist_ok=True)
 BLEND = os.path.join(OUT, 'rebuild.blend')
@@ -91,7 +91,7 @@ def to_game(pts):
 
 class ParityKeepOut:
     """the keep-out the scene is judged by (tools/parity: its course, car volume and chase-camera envelope), from
-    tools/rebuild/parity_envelope.py's file (--envelope, default /tmp/online-rebuild/parity_envelope.npz): one definition, the judge's"""
+    tools/rebuild/parity_envelope.py's file (--envelope, default $REBUILD_ROOT/parity_envelope.npz): one definition, the judge's"""
     def __init__(self, path):
         d = np.load(path)
         self.x0, self.z0, self.cell = float(d['x0']), float(d['z0']), float(d['cell'])
@@ -154,7 +154,7 @@ _PK = []
 
 def pk():
     if not _PK:
-        _PK.append(ParityKeepOut(opt('--envelope', '/tmp/online-rebuild/parity_envelope.npz')))
+        _PK.append(ParityKeepOut(opt('--envelope', os.path.join(C.LANE, 'parity_envelope.npz'))))
     return _PK[0]
 
 
@@ -234,7 +234,7 @@ def image(path):
 
 def purchased(material):
     """a bought texture set replacing a material's albedo: PURCHASED/<product>/<material>_albedo.png (PNG, already at the stretch's
-    texel density: 1024 texels over the material's tile; /tmp/online-look/paid_shortlist.md lists the candidates)"""
+    texel density: 1024 texels over the material's tile; the look lane's paid_shortlist.md lists the candidates)"""
     import glob
     hits = sorted(glob.glob(os.path.join(PURCHASED, '*', material + '_albedo.png')))
     return hits[0] if hits else None
@@ -788,7 +788,7 @@ GAME_PAINT = []
 def game_paint():
     """the original's road paint (n64_remaster.GamePaint over the local dump), or None without it"""
     if not GAME_PAINT:
-        path = opt('--n64', '/tmp/online-rebuild/work/layout.npz')
+        path = opt('--n64', os.path.join(C.LANE, 'work', 'layout.npz'))
         if os.path.exists(path):
             import n64_remaster as NR
             GAME_PAINT.append(NR.GamePaint(np.load(path, allow_pickle=True)))
@@ -2368,7 +2368,7 @@ def build_street(col, bvh, fac):
         trunks.quad([on_ground(base + Vector(d_), 0.006) for d_ in ((-0.6, -0.6, 0), (0.6, -0.6, 0), (0.6, 0.6, 0), (-0.6, 0.6, 0))],
                     'grate', [(0, 0), (1, 0), (1, 1), (0, 1)])
     # the original's tree walls (its forest cards, kind 2 in the dump): rows of our trees along their feet, at their heights
-    dump = opt('--n64', '/tmp/online-rebuild/work/layout.npz')
+    dump = opt('--n64', os.path.join(C.LANE, 'work', 'layout.npz'))
     if os.path.exists(dump):
         d_ = np.load(dump, allow_pickle=True)
         cs_ = np.array([[x['centre'][0], x['centre'][2]] for x in L['stations']])
@@ -3223,7 +3223,7 @@ def scene():
     sc.collection.children.link(col)
     build_ground(col)
     bvh = ground_bvh()
-    dump = opt('--n64', '/tmp/online-rebuild/work/layout.npz')
+    dump = opt('--n64', os.path.join(C.LANE, 'work', 'layout.npz'))
     REMASTER[0] = os.path.exists(dump) and '--remaster-faces' in argv   # (the face re-skin: kept behind its flag)
     if os.path.exists(dump) and '--procedural' not in argv:   # the original's buildings and towers, measured, drive ours
         import n64_remaster as NR
@@ -3482,7 +3482,7 @@ def n64ref():
     its own texels, unlit (the N64's textures carry its light), shot from the review cameras: OUT/n64_<camera>.png beside the rebuild's
     lit_<camera>.png. For looking and modelling only: nothing of it goes into the rebuild's files"""
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    d = np.load(opt('--n64', '/tmp/online-rebuild/work/layout.npz'), allow_pickle=True)
+    d = np.load(opt('--n64', os.path.join(C.LANE, 'work', 'layout.npz')), allow_pickle=True)
     tris, meta, uvs = d['tris'], d['meta'], d['uvs']
     tex = {int(k): (int(w), int(h), hx) for k, w, h, hx in zip(d['texkeys'], d['texw'], d['texh'], d['texhex'])}
     mats, idx = {}, {}

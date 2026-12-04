@@ -27,7 +27,7 @@ def opt(name, default):
     return argv[argv.index(name) + 1] if name in argv else default
 
 
-DL = opt('--downloads', '/tmp/online-rebuild/assets/download')
+DL = opt('--downloads', os.path.join(C.LANE, 'assets', 'download'))
 CELL = 512
 LIGHTS = [(1.0, 0.62, 0.3), (0.72, 0.92, 1.0), (0.95, 0.4, 1.0), (1.0, 0.38, 0.2)]
 R = random.Random(77)
