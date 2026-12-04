@@ -60,6 +60,12 @@ const closeAt = Number(args['close-at'] || 1500);
 // same lobby player (its stored identity), so the room lobby must show exactly N humans on every page, each name once
 // (<out>/page0_lobby_rejoined.png, page<I>_lobby_rejoined.png), and the race runs as usual.
 const rejoinPage = args['rejoin-page'] !== undefined ? Number(args['rejoin-page']) : -1;
+// --link-cut-page I --link-cut-at T --link-cut-ms MS: page I's datagrams stop both ways once it reaches tick T, for MS ms (default 12000),
+// while both pages keep their lobby (window.rushOnline.cutNetwork(true / false), no offline context): a failed link, not a gone page.
+// The host term must not move; every page must finish with equal hashes and results.
+const linkCutPage = args['link-cut-page'] !== undefined ? Number(args['link-cut-page']) : -1;
+const linkCutAt = Number(args['link-cut-at'] || 1500);
+const linkCutMs = Number(args['link-cut-ms'] || 12000);
 // --stall-page I --stall-at T --stall-ms MS: page I's main thread is held for MS ms once it reaches tick T (a frozen tab), then it
 // runs on; every page must still finish with equal hashes and results
 const stallPage = args['stall-page'] !== undefined ? Number(args['stall-page']) : -1;
@@ -90,6 +96,8 @@ const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks a
 const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number);
 // --throttle I:R[,I:R]: page I's CPU runs R times slower (DevTools Emulation.setCPUThrottlingRate; Chromium only), a weaker laptop; its
 // simulation worker gets RUSH_SIM_SLOWDOWN=R (the throttle does not reach workers)
+// --race-wait S: how long a page may take from START RACE to racing (default 120 s; a starved page on a loaded machine takes longer)
+const raceWaitS = Number(args['race-wait'] || 120);
 const throttles = new Map(String(args.throttle ?? '').split(',').filter(Boolean).map((t) => t.split(':').map(Number)));
 // Every page's net stats (web/online/src/net-stats.ts) and sound queue (shell.js window.rushAudioStats) are in the report (netStats).
 // --keys-page I --keys-at T --keys K1,K2,..: keys page I presses mid-race (see the race below)
@@ -933,7 +941,7 @@ try {
     say('the countdown: the lobby keys were pressed on every page, nothing acted');
   }
 
-  await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', 120000)));
+  await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', raceWaitS * 1000)));
   say('every page is racing');
   if (resizeMidRace) {
     // the screens' canvas is resized while the race has the screen (as a window resize or the frame governor's density step does)
@@ -991,6 +999,15 @@ try {
     say(`page${cutPage}: back on the ONLINE screens (where ${back.where}) after Escape`);
     await victim.page.screenshot({ path: path.join(out, `page${cutPage}_screens.png`) });
     victim.closed = true;
+  }
+  if (linkCutPage >= 0 && linkCutPage < pages.length) {
+    const victim = pages[linkCutPage];
+    const at = await waitFor(victim, `tick ${linkCutAt}`, (s) => s.last && s.last.ticks >= linkCutAt, 300000);
+    await victim.page.evaluate(() => window.rushOnline.cutNetwork(true));
+    say(`page${linkCutPage}: link cut for ${linkCutMs} ms at tick ${at.last.ticks} (seat ${at.last.seat}${at.last.hostSeat === at.last.seat ? ', the host' : ''})`);
+    await sleep(linkCutMs);
+    await victim.page.evaluate(() => window.rushOnline.cutNetwork(false));
+    say(`page${linkCutPage}: link back`);
   }
   if (stallPage >= 0 && stallPage < pages.length) {
     const victim = pages[stallPage];
@@ -1297,6 +1314,8 @@ if (closed && matches[0]?.results) {   // the closed (or left) page's seat: its 
 }
 // the host term at the end: every live page on the same term and host
 report.hostTerms = matches.map((m) => ({ term: m.term, hostSeat: m.hostSeat, changes: m.hostChanges }));
+if (linkCutPage >= 0 && matches.some((m) => m.hostChanges.length))
+  report.failures.push(`the host changed during a link failure: ${matches.map((m) => `${m.term}/${m.hostSeat}`).join(', ')}`);
 // the wall-clock freeze each page saw: the longest time without a new canonical tick (a player at full speed stalls for that
 // long, less the rollback window it predicts ahead), and without a new simulated tick (what the page showed)
 report.freezes = matches.map((m) => ({ canonicalGapMaxMs: Math.round(m.stats.canonicalGapMaxMs), simulatedGapMaxMs: Math.round(m.stats.simulatedGapMaxMs),

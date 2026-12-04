@@ -1,7 +1,8 @@
 /**
  * The lobby as the host arbiter of a running match (POST /api/rooms/:id/host-lost, lib/protocol/host-term.ts) over
  * HTTP: reports from a majority of the other humans move the term to the first reporter after the old host in the
- * migration order, the room's host follows, and every member's signal mailbox gets the new term.
+ * migration order, the room's host follows, and every member's signal mailbox gets the new term. (hostLiveMs 0: the host counts
+ * as gone; test/host-live.test.ts has the host the lobby still sees.)
  */
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -13,7 +14,10 @@ let server: Server;
 let P: Player[] = [];
 
 beforeAll(async () => {
-  const started = await startDevServer(0, makeContext({ env: {}, configOverrides: { signalPollMs: 20 } }));
+  const started = await startDevServer(
+    0,
+    makeContext({ env: {}, configOverrides: { signalPollMs: 20, hostLiveMs: 0 } }),
+  );
   server = started.server;
   const invite = await testInvite(started.ctx, 'host-lost');
   P = await Promise.all(

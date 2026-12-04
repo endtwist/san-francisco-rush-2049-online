@@ -410,6 +410,8 @@ class SimCore extends WorkerInstance {
   start(now: number) {
     this.run.startSession(now);
     const session = this.run.net.session;
+    const t = this.termBeforeStart;
+    if (t) session.lobbyHost(t.hostSeat, t.term, now, t.resumeAt);
     session.observer = {
       inputArrived: (seat, tick, lead) => this.inputs.push([seat, tick, lead]),
       canonArrived: (tick, lag) => this.canons.push([tick, lag]),
@@ -587,9 +589,15 @@ class SimCore extends WorkerInstance {
     if (channel.readyState === 'open') post({ type: 'link', seat, linkId, state: 'open' });
   }
 
+  /**
+   * The lobby's host term. One that comes before the start (a page whose start was held up while the lobby moved the term) is kept and
+   * given to the session as it starts: it must not begin hosting a term the lobby has already replaced.
+   */
   lobbyHost(hostSeat: number, term: number, resumeAt: number, now: number) {
     if (this.started) this.run.net.session.lobbyHost(hostSeat, term, now, resumeAt);
+    else if (!this.termBeforeStart || term >= this.termBeforeStart.term) this.termBeforeStart = { hostSeat, term, resumeAt };
   }
+  private termBeforeStart: { hostSeat: number; term: number; resumeAt: number } | null = null;
 
   confirmHost(hostSeat: number, term: number, resumeAt: number, now: number) {
     if (this.started) this.run.net.session.confirmHost(hostSeat, term, now, resumeAt);
@@ -600,8 +608,8 @@ class SimCore extends WorkerInstance {
     this.coast = coast;
   }
 
-  cutNetwork() {
-    this.networkCut = true;
+  cutNetwork(on: boolean) {
+    this.networkCut = on;
   }
 
   stop() {
@@ -1033,7 +1041,7 @@ self.onmessage = (e: MessageEvent<ToSim>) => {
         core.setAudioInterp(msg.sinc);
         break;
       case 'cut-network':
-        core.cutNetwork();
+        core.cutNetwork(msg.on);
         break;
       case 'stop':
         core.stop();

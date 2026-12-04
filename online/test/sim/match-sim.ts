@@ -60,7 +60,18 @@ export interface SimOptions<G extends SimGame = FakeGame> {
    * (lib/protocol/host-term.ts). The lobby answers reports and checks after `lobbyMs`; after a host change the star's
    * links to the new host come up `relinkMs` after the lobby's signal.
    */
-  lobby?: { lobbyMs?: number; relinkMs?: number; lateRelink?: Record<number, number> };
+  lobby?: {
+    lobbyMs?: number;
+    relinkMs?: number;
+    lateRelink?: Record<number, number>;
+    /**
+     * The lobby sees the hosts' pages (lib/server/rooms.ts hostLiveMs): a reported host still running (alive, not frozen; a partition
+     * cuts its links, not its page's lobby calls) is live, and the reports against it need every other human.
+     */
+    seesHosts?: boolean;
+    /** Seats whose mailbox never gets the lobby's 'host' signal (it expired, the page was starved): they learn the term otherwise. */
+    deaf?: number[];
+  };
 }
 
 /** The lobby of a simulated star match: the host term, and when the star's links go to its host. */
@@ -75,6 +86,8 @@ export interface SimLobby {
   /** When each seat's link to the star's host is up (sim time). */
   linkUpAt: Map<number, number>;
   reports: number;
+  seesHosts: boolean;
+  deaf: Set<number>;
 }
 
 export class MatchSim<G extends SimGame = FakeGame> {
@@ -112,6 +125,8 @@ export class MatchSim<G extends SimGame = FakeGame> {
         lateRelink: opts.lobby.lateRelink ?? {},
         linkUpAt: new Map(),
         reports: 0,
+        seesHosts: opts.lobby.seesHosts ?? false,
+        deaf: new Set(opts.lobby.deaf ?? []),
       };
       this.lobby = lobby;
       this.net.linkAllowed = (from, to, now) => {
@@ -205,11 +220,14 @@ export class MatchSim<G extends SimGame = FakeGame> {
     this.at(sentAt + lobby.lobbyMs, () => {
       if (n.type === 'host-silent') {
         lobby.reports++;
+        const host = this.peers[n.seat];
+        const hostLive = lobby.seesHosts && !!host && host.alive && !this.frozenUntil.has(n.seat);
         const r = reportHostLost(
           lobby.term,
           { seat: p.seat, term: n.epoch, hostSeat: n.seat, humans: n.humans, next: n.next },
           this.match.migrationOrder,
           this.now,
+          hostLive,
         );
         lobby.term = r.state;
         if (r.changed) this.hostChanged();
@@ -245,7 +263,8 @@ export class MatchSim<G extends SimGame = FakeGame> {
     const resumeAt = resumePoint(lobby.term);
     this.at(this.now + lobby.lobbyMs, () => {
       for (const q of this.livePeers())
-        if (!this.frozenUntil.has(q.seat)) q.session.lobbyHost(hostSeat, term, this.now + q.skew, resumeAt);
+        if (!this.frozenUntil.has(q.seat) && !lobby.deaf.has(q.seat))
+          q.session.lobbyHost(hostSeat, term, this.now + q.skew, resumeAt);
     });
   }
 
@@ -258,7 +277,8 @@ export class MatchSim<G extends SimGame = FakeGame> {
       this.at(this.now + ms + 1, () => {
         const q = this.peers[seat];
         const t = this.lobby!.term;
-        if (q.alive) q.session.lobbyHost(t.hostSeat, t.term, this.now + q.skew, resumePoint(t));
+        if (q.alive && !this.lobby!.deaf.has(seat))
+          q.session.lobbyHost(t.hostSeat, t.term, this.now + q.skew, resumePoint(t));
       });
     }
   }

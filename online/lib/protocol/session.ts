@@ -493,6 +493,7 @@ export class NetSession {
   }
 
   private receiveHost(from: number, m: Msg, now: number) {
+    if ((m.t === MSG_INPUT || m.t === MSG_HELLO) && m.epoch > this.epoch) this.newerTermSeen(now);
     switch (m.t) {
       case MSG_INPUT: {
         if (m.seat !== from) {
@@ -783,6 +784,16 @@ export class NetSession {
     } else {
       this.lastHeardHost = Math.max(this.lastHeardHost, now);
     }
+  }
+
+  /**
+   * A peer is on a newer term than this host's ('lobby'): the lobby gave the timeline to someone else, and this host has not heard
+   * yet. It makes no new tick until the lobby answers the 'host-check' (as after a freeze), then follows the term it gets.
+   */
+  private newerTermSeen(now: number) {
+    if (this.cfg.hostArbiter !== 'lobby' || this.role !== 'host' || this.hostCheckSince !== null) return;
+    this.hostCheckSince = now;
+    this.notices.push({ type: 'host-check', seat: this.seat, epoch: this.epoch });
   }
 
   /** The freeze was this tab's, not the peers': their silence during it does not count against them. */

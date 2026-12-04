@@ -76,7 +76,7 @@ export type ToSim =
   /** The sound: the AudioWorklet's port and its rate (the worker's mixer feeds the worklet itself); the resampler. */
   | { type: 'audio'; port: MessagePort; rate: number; sinc: boolean }
   | { type: 'audio-interp'; sinc: boolean }
-  | { type: 'cut-network' }
+  | { type: 'cut-network'; on: boolean }
   /** A spectator: its link to the timeline host is open (a first one, or a new host's): send the WATCH. */
   | { type: 'watch-hello' }
   /** A spectator: watch the next car in `direction` (+1 / -1). */

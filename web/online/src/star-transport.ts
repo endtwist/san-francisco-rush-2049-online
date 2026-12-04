@@ -129,10 +129,19 @@ interface Link {
   ending: boolean;
   /** A spectator's link (id SPECTATOR_LINK_BASE and up): the spectator offered it, and offers again itself when it is lost. */
   watcher?: boolean;
+  /** When it was made (Date.now()). */
+  madeAt: number;
 }
 
 /** A link the host did not close on purpose (its data channel or its connection died) is offered again this long after. */
 export const RELINK_DELAY_MS = 1000;
+/**
+ * A peer that cannot hear its host while the lobby still sees the host (the host-lost report's hostLive) asks the host for a new
+ * link ('restart'), at most this often; the host offers one unless its link to that peer is younger than this.
+ */
+export const RESTART_MIN_MS = 4000;
+/** ... and a link still connecting is left this long (a starved page takes seconds to signal; replacing it would start ICE over). */
+export const RESTART_CONNECTING_MS = 20000;
 
 export class StarTransport {
   private linkSerial = 0;
@@ -299,6 +308,7 @@ export class StarTransport {
       pendingIce: early,
       outgoingIce: [],
       ending: false,
+      madeAt: Date.now(),
     };
     pc.onicecandidate = (ev) => {
       const msg = {
@@ -368,12 +378,64 @@ export class StarTransport {
     if (link.ending || this.closed || !this.isHost) return;
     link.ending = true;
     link.pc.close();
-    const host = this.hostSeat;
+    this.relinkLater(link, this.hostSeat);
+  }
+
+  /**
+   * The host offers `link`'s seat a new link RELINK_DELAY_MS from now, unless the star moved or a newer link to that seat came first;
+   * an offer that could not be posted (the lobby unreachable for a moment) is tried again the same way.
+   */
+  private relinkLater(link: Link, host: number) {
     setTimeout(() => {
       if (this.closed || this.hostSeat !== host || !this.isHost || this.links.get(link.seat) !== link) return;
       this.relinks++;
-      this.offerTo(link.seat).catch((e: Error) => this.errors.push(`offer again to ${link.seat}: ${e.message}`));
+      this.offerTo(link.seat).catch((e: Error) => {
+        this.errors.push(`offer again to ${link.seat}: ${e.message}`);
+        const failed = this.links.get(link.seat);
+        if (failed && failed !== link && !failed.ending) {
+          failed.ending = true;
+          failed.pc.close();
+          this.relinkLater(failed, host);
+        }
+      });
     }, RELINK_DELAY_MS);
+  }
+
+  /**
+   * A peer: ask the host for a new link (a 'restart' signal). The lobby still sees the host while this peer hears nothing from it, so
+   * the link is the likelier fault (the host-lost report's hostLive answer). At most once per RESTART_MIN_MS, and not while its link is
+   * open (the host's datagrams may be late, not lost) or still connecting.
+   */
+  askForLink(): void {
+    if (this.closed || this.isHost) return;
+    const link = this.links.get(this.hostSeat);
+    if (link && (link.state === 'open' || (link.state === 'connecting' && Date.now() - link.madeAt < RESTART_CONNECTING_MS))) return;
+    const now = Date.now();
+    if (now - this.lastLinkAsk < RESTART_MIN_MS) return;
+    this.lastLinkAsk = now;
+    const host = this.hostSeat;
+    this.opts.signal
+      .send(this.playerOf(host), 'restart', '')
+      .catch((e: Error) => this.errors.push(`restart to ${host}: ${e.message}`));
+  }
+  private lastLinkAsk = -Infinity;
+
+  /**
+   * The host: a peer asked for a new link. Its link is replaced unless it is younger than RESTART_MIN_MS (RESTART_CONNECTING_MS while it
+   * is still connecting).
+   */
+  private relinkOnRequest(seat: number) {
+    if (!this.isHost || this.closed) return;
+    const old = this.links.get(seat);
+    if (old && Date.now() - old.madeAt < (old.state === 'connecting' ? RESTART_CONNECTING_MS : RESTART_MIN_MS)) return;
+    if (old) {
+      old.ending = true;
+      this.setState(old, 'closed', 'the peer asked for a new link');
+      old.channel?.close();
+      old.pc.close();
+    }
+    this.relinks++;
+    this.offerTo(seat).catch((e: Error) => this.errors.push(`offer on request to ${seat}: ${e.message}`));
   }
 
   private setState(link: Link, state: LinkState, reason?: string) {
@@ -453,8 +515,11 @@ export class StarTransport {
           this.setState(link, 'closed', 'bye');
           break;
         }
+        case 'restart':
+          this.relinkOnRequest(seat);
+          break;
         default:
-          break; // ice-done, restart: nothing to do yet
+          break; // ice-done: nothing to do
       }
     } catch (e) {
       this.errors.push(`${m.kind} from seat ${seat}: ${(e as Error).message}`);

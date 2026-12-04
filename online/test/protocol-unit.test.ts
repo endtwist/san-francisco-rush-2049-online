@@ -557,3 +557,35 @@ describe('adaptive input delay', () => {
     expect(substituted).toBe(0);
   });
 });
+
+describe('a host that hears a newer term (hostArbiter lobby)', () => {
+  const match: MatchInfo = {
+    matchId: 'm', seatCount: 2, seatKinds: ['human', 'human'], hostSeat: 0, migrationOrder: [0, 1], aiTakeover: true, startMs: 0,
+  };
+  it("stops making ticks at a peer's INPUT of a newer term, asks the lobby, and follows the term it gets", () => {
+    const a = new NetSession({ match, seat: 0, now: 0, config: { hostArbiter: 'lobby' } });
+    let now = 0;
+    for (; now <= 500; now += 10) a.update(now);
+    const before = a.log.last;
+    expect(before).toBeGreaterThan(20);
+    expect(a.drainNotices().some((n) => n.type === 'host-check')).toBe(false);
+    // seat 1 is on term 1 (the lobby gave it the timeline; this host never got the signal)
+    const input: Msg = { t: MSG_INPUT, seat: 1, epoch: 1, lag: 0, next: 0, first: 0, inputs: [] };
+    a.receive(1, encode(input), now);
+    expect(a.drainNotices()).toContainEqual({ type: 'host-check', seat: 0, epoch: 0 });
+    for (const end = now + 1000; now <= end; now += 10) a.update(now);
+    expect(a.log.last).toBe(before); // no new tick while the lobby has not answered
+    a.confirmHost(1, 1, now, 0);
+    expect(a.role).toBe('peer');
+    expect(a.hostSeat).toBe(1);
+    expect(a.epoch).toBe(1);
+  });
+
+  it('an INPUT of its own term changes nothing', () => {
+    const a = new NetSession({ match, seat: 0, now: 0, config: { hostArbiter: 'lobby' } });
+    for (let now = 0; now <= 200; now += 10) a.update(now);
+    a.receive(1, encode({ t: MSG_INPUT, seat: 1, epoch: 0, lag: 0, next: 0, first: 0, inputs: [] }), 210);
+    expect(a.drainNotices().some((n) => n.type === 'host-check')).toBe(false);
+    expect(a.role).toBe('host');
+  });
+});

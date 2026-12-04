@@ -10,6 +10,12 @@
  * others still hear. The new host is the first seat after the old one in the match's fixed migration order
  * (lib/protocol/migration.ts) among the reporters: a reporter is known to be alive and to hold the timeline.
  *
+ * Silence on a peer link is not proof that the host is gone: the link may be the one that failed. When the lobby still sees
+ * the host (its page polled the lobby within hostLiveMs: lib/server/rooms.ts), the reports need every other human seat, and at
+ * least two of them (a host every other peer has lost while it still talks to the lobby is the common factor; with one other
+ * human the two sides cannot tell whose link failed, and the timeline stays where it is). The reporter's answer then says so
+ * (hostLive), and it asks the host for a new link instead.
+ *
  * Pure: no clock, no I/O. The lobby keeps the state in the room record (lib/server/rooms.ts).
  */
 
@@ -65,9 +71,13 @@ export function resumePoint(state: HostTermState): number {
   return last && last.term === state.term ? last.resumeAt : 0;
 }
 
-/** The reports' quorum: a majority of the human seats other than the host. */
-export function reportQuorum(humans: readonly number[], hostSeat: number): number {
+/**
+ * The reports' quorum: a majority of the human seats other than the host; every one of them (two at least) while the lobby
+ * still sees the host. Infinity: no number of reports moves the term.
+ */
+export function reportQuorum(humans: readonly number[], hostSeat: number, hostLive = false): number {
   const others = humans.filter((s) => s !== hostSeat).length;
+  if (hostLive) return others >= 2 ? others : Infinity;
   return Math.floor(others / 2) + 1;
 }
 
@@ -96,6 +106,7 @@ export function reportHostLost(
   report: HostLostReport,
   migrationOrder: readonly number[],
   now: number,
+  hostLive = false,
 ): { state: HostTermState; changed: boolean; resumeRaised: boolean } {
   const last = state.history[state.history.length - 1];
   if (
@@ -119,7 +130,7 @@ export function reportHostLost(
   const humans = new Set(report.humans);
   humans.add(report.seat);
   const reporters = new Set(reports.map((r) => r.seat).filter((s) => humans.has(s)));
-  if (reporters.size < reportQuorum([...humans], state.hostSeat))
+  if (reporters.size < reportQuorum([...humans], state.hostSeat, hostLive))
     return { state: { ...state, reports }, changed: false, resumeRaised: false };
   const next = successorAmong(migrationOrder, state.hostSeat, reporters);
   if (next === null) return { state: { ...state, reports }, changed: false, resumeRaised: false };

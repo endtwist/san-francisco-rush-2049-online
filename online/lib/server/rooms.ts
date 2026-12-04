@@ -313,12 +313,34 @@ function removeMember(r: Room, playerId: string): boolean {
   return true;
 }
 
-/** Members whose presence expired (and who joined longer ago than the presence TTL) leave the room. */
+/**
+ * Members whose presence expired (and who joined longer ago than the presence TTL) leave the room. While a match runs, its human
+ * seats stay members until it ends (unless every member is gone): a page that went quiet (a frozen tab, a starved main thread) may
+ * still run the match, and it must still reach the lobby to learn its host term; the match itself already handles a seat that went
+ * quiet (a drone takes it over, a silent host is reported). Leaving (LEAVE RACE, a closing tab's beacon) still removes it at once.
+ */
 async function stale(ctx: Ctx, r: Room): Promise<string[]> {
   if (r.members.length === 0) return [];
   const pres = await ctx.store.mget(r.members.map((m) => presKey(r.id, m.playerId)));
   const grace = ctx.config.presenceTtlSec * 1000;
-  return r.members.filter((m, i) => !pres[i] && ctx.now() - m.joinedAt > grace).map((m) => m.playerId);
+  const gone = r.members.filter((m, i) => !pres[i] && ctx.now() - m.joinedAt > grace).map((m) => m.playerId);
+  if (gone.length === r.members.length || r.phase !== 'racing' || !r.match) return gone;
+  const seated = new Set(
+    r.match.seats.filter((x) => x.kind === 'human' && x.playerId).map((x) => x.playerId),
+  );
+  return gone.filter((p) => !seated.has(p));
+}
+
+/** A member's page touched the lobby now: its presence (and the time it was last seen, the host-lost arbiter's liveness). */
+export async function touchPresence(ctx: Ctx, roomId: string, playerId: string): Promise<void> {
+  await ctx.store.set(presKey(roomId, playerId), String(ctx.now()), ctx.config.presenceTtlSec);
+}
+
+/** Whether a member's page touched the lobby within hostLiveMs. */
+async function seenLately(ctx: Ctx, roomId: string, playerId: string): Promise<boolean> {
+  const raw = await ctx.store.get(presKey(roomId, playerId));
+  const t = raw === null ? NaN : Number(raw);
+  return Number.isFinite(t) && ctx.now() - t < ctx.config.hostLiveMs;
 }
 
 interface MutateResult<T> {
@@ -793,6 +815,11 @@ export interface HostTermView {
   hostSeat: number;
   /** The term's timeline resumes after the old host's ticks up to here (lib/protocol/host-term.ts HostTermSignal). */
   resumeAt: number;
+  /**
+   * Only in a host-lost answer: the reported host still talks to the lobby, so the report did not count as it would against a host
+   * gone quiet (lib/protocol/host-term.ts): the reporter's link to the host is the likelier fault, and it asks the host for a new one.
+   */
+  hostLive?: boolean;
 }
 
 /** The running match's host term as the peers see it, or null in the lobby. */
@@ -825,8 +852,22 @@ export async function reportHostLost(
   if (!Number.isInteger(next) || (next as number) < 0) throw bad('bad_report', 'next must be a tick count');
   if (!Array.isArray(humans) || humans.length > MAX_SEATS || !humans.every((x) => Number.isInteger(x)))
     throw bad('bad_report', 'humans must be a list of seats');
+  // whether the lobby still sees the reported host's page (read before the mutation: the store is not read inside it)
+  const before = await getRoom(ctx, id);
+  const hostPlayer =
+    before.phase === 'racing' &&
+    before.match &&
+    before.hostTerm &&
+    before.hostTerm.term === term &&
+    before.hostTerm.hostSeat === hostSeat
+      ? before.match.seats.find((x) => x.seat === hostSeat)?.playerId
+      : undefined;
+  const hostLive =
+    !!hostPlayer &&
+    before.members.some((m) => m.playerId === hostPlayer) &&
+    (await seenLately(ctx, id, hostPlayer));
   let moved: HostTermState | null = null;
-  const { room, value } = await mutate(ctx, id, (r) => {
+  const { room, value } = await mutate(ctx, id, (r): HostTermView => {
     const me = memberOf(r, s.playerId);
     if (r.phase !== 'racing' || !r.match || r.match.matchId !== mid || !r.hostTerm)
       throw conflict('not_racing', 'that match is not running');
@@ -844,6 +885,7 @@ export async function reportHostLost(
       },
       r.match.migrationOrder,
       ctx.now(),
+      hostLive,
     );
     r.hostTerm = res.state;
     if (res.changed || res.resumeRaised) moved = res.state;
@@ -851,7 +893,8 @@ export async function reportHostLost(
       const newHost = r.match.seats.find((x) => x.seat === res.state.hostSeat)?.playerId;
       if (newHost && r.members.some((m) => m.playerId === newHost)) r.hostId = newHost;
     }
-    return hostTermView(r)!;
+    const view = hostTermView(r)!;
+    return hostLive && !res.changed ? { ...view, hostLive: true } : view;
   });
   const changed = moved as HostTermState | null;
   if (room && changed) {

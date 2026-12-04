@@ -12,6 +12,12 @@ export interface ServerConfig {
   liveSeenSec: number;
   sessionTtlSec: number;
   signalTtlSec: number;
+  /**
+   * A running match's host counts as live while its page touched the lobby (a room read, a signal poll or send, a heartbeat) this
+   * recently: reports that the host went silent then need every other human (lib/protocol/host-term.ts). A racing page polls its
+   * signals continuously (2 s long polls) and reads its room every second.
+   */
+  hostLiveMs: number;
   /** Room browser: in-process cache per query (the CDN caches too, via s-maxage). */
   listCacheMs: number;
   /** Lobby -> race: the match starts this long after START, so every peer can connect and sync clocks. */
@@ -47,6 +53,7 @@ export const DEFAULT_SERVER_CONFIG: ServerConfig = {
   liveSeenSec: 20,
   sessionTtlSec: 12 * 3600,
   signalTtlSec: 120,
+  hostLiveMs: 4000,
   listCacheMs: 1500,
   startDelayMs: 5000,
   signalMaxWaitMs: 8000,

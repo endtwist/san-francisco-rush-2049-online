@@ -181,10 +181,10 @@ export class WorkerMatch {
     });
   }
 
-  cutNetwork() {
-    this.networkCut = true;
-    this.post({ type: 'cut-network' });
-    console.log('[online] test: the network is cut');
+  cutNetwork(on = true) {
+    this.networkCut = on;
+    this.post({ type: 'cut-network', on });
+    console.log(on ? '[online] test: the network is cut' : '[online] test: the network is back');
   }
 
   private post(m: ToSim, transfer: Transferable[] = []) {
@@ -893,18 +893,48 @@ export class WorkerMatch {
     this.ctx.backToScreens();
   }
 
+  private raceOverAtLobby = false;
+
   private reportHostSilent(hostSeat: number, term: number, humans: number[], next: number) {
-    if (this.lobbyAsk) return;
-    console.log(`[online] host seat ${hostSeat} silent (term ${term}): reporting it`);
+    if (this.lobbyAsk || this.raceOverAtLobby) return;
+    if (this.silentLogged !== `${hostSeat}/${term}`) console.log(`[online] host seat ${hostSeat} silent (term ${term}): reporting it`);
+    this.silentLogged = `${hostSeat}/${term}`;
     this.lobbyAsk = this.ctx.client
       .reportHostLost(this.request.roomId, { matchId: this.request.matchId, term, hostSeat, humans, next })
-      .then((t) => this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'report answer'))
-      .catch((e: Error) => console.warn(`[online] host-lost report: ${e.message}`))
+      .then((t) => {
+          if (t.hostLive) this.hostLiveAtLobby(t.hostSeat, t.term);
+          this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'report answer');
+        })
+      .catch((e: Error) => {
+        // the lobby's race is over (the host finished it): this page's reports change nothing any more; it says so once
+        const over = (e as { code?: string }).code === 'not_racing';
+        if (!over || !this.raceOverAtLobby) console.warn(`[online] host-lost report: ${e.message}`);
+        if (over && !this.raceOverAtLobby) {
+          // and this page cannot reach the timeline that finished it: it leaves the race as after a lost connection
+          this.raceOverAtLobby = true;
+          console.log('[online] the race is over at the lobby, and this page never reached its timeline: leaving');
+          if (!this.finishedAt && !this.closed) void this.leave('connection lost');
+        }
+      })
       .finally(() => (this.lobbyAsk = null));
   }
 
+  private silentLogged = '';
+
+  /**
+   * The lobby still sees the host this peer cannot hear (the report's hostLive): the term stays, and this peer's link to the host is the
+   * likelier fault, so it asks the host for a new link (the transport's 'restart', at most every few seconds).
+   */
+  private hostLiveAtLobby(hostSeat: number, term: number) {
+    if (this.liveLogged !== `${hostSeat}/${term}`)
+      console.log(`[online] the lobby still sees host seat ${hostSeat} (term ${term}): asking it for a new link`);
+    this.liveLogged = `${hostSeat}/${term}`;
+    this.transport?.askForLink();
+  }
+  private liveLogged = '';
+
   private checkHostTerm() {
-    console.log('[online] this host was frozen: asking the lobby for the host term');
+    console.log('[online] this host was frozen, or a peer is on a newer term: asking the lobby for the host term');
     this.ctx.client
       .getMatch(this.request.roomId)
       .then((r) => {

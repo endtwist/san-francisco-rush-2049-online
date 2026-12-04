@@ -246,6 +246,11 @@ export class OnlineMatchRun {
     new Uint8Array(this.m.memory.buffer).set(opts.onlineMatch, this.matchPtr);
   }
 
+  /** Whether startSession has run. */
+  get started(): boolean {
+    return this.netMatch !== null;
+  }
+
   get net(): NetMatch {
     if (!this.netMatch) throw new Error('the match session has not started');
     return this.netMatch;

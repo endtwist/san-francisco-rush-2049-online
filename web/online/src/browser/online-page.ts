@@ -169,8 +169,11 @@ export interface PageState {
   records(): unknown;
   /** The board runs started from RECORDS (RACE GHOST). */
   boardRuns: BoardRunLog[];
-  /** Tests: the current match's datagrams stop both ways from now on (with the browser context offline, a page that lost its network). */
-  cutNetwork(): void;
+  /**
+   * Tests: the current match's datagrams stop both ways from now on (with the browser context offline, a page that lost its network);
+   * cutNetwork(false) lets them through again (a link that failed while both pages kept their lobby).
+   */
+  cutNetwork(on?: boolean): void;
   /** The race menu of the current match (race-menu.ts), null outside a race. */
   raceMenu(): RaceMenuState | null;
   /** The room link "Copy invite" made last (room-invite.ts), or null; copyInvite() makes one now. */
@@ -307,7 +310,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     recordsWhere: -1,
     records: () => structuredClone(records.state),
     boardRuns: [],
-    cutNetwork: () => match?.cutNetwork(),
+    cutNetwork: (on = true) => match?.cutNetwork(on),
     raceMenu: () => match?.raceMenuState() ?? null,
     inviteLink: () => inviteButton?.lastLink ?? null,
     copyInvite: async () => (await inviteButton?.copy()) ?? null,
@@ -558,9 +561,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     /** This peer's spectators while it is the timeline host (spectator-service.ts). */
     private readonly spectators = new SpectatorService();
 
-    cutNetwork() {
-      this.networkCut = true;
-      console.log('[online] test: the network is cut');
+    cutNetwork(on = true) {
+      this.networkCut = on;
+      console.log(on ? '[online] test: the network is cut' : '[online] test: the network is back');
     }
     /** START / Escape: the race menu over the running race (an online race never pauses); its car coasts while it is open. */
     private menu: RaceMenu | null = null;
@@ -784,6 +787,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       screensCanvas.style.display = 'none';
       this.canvas.style.display = '';
       this.run.startSession(Date.now());
+      const t = this.termBeforeStart;
+      if (t) this.run.net.session.lobbyHost(t.hostSeat, t.term, Date.now(), t.resumeAt);
       this.netStats = new MatchNetStats(m, this.run, transport, settings.RUSH_NETSTATS === '1');
       this.canonicalChangedAt = Date.now();
       this.lastDatagramAt = Date.now();
@@ -1132,17 +1137,35 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     /** The host has been silent: tell the lobby (one report at a time; the session repeats them while it stays silent). */
     private reportHostSilent(hostSeat: number, term: number, humans: number[], next: number) {
       if (this.lobbyAsk) return;
-      console.log(`[online] host seat ${hostSeat} silent (term ${term}): reporting it`);
+      if (this.silentLogged !== `${hostSeat}/${term}`) console.log(`[online] host seat ${hostSeat} silent (term ${term}): reporting it`);
+      this.silentLogged = `${hostSeat}/${term}`;
       this.lobbyAsk = client
         .reportHostLost(this.request.roomId, { matchId: this.request.matchId, term, hostSeat, humans, next })
-        .then((t) => this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'report answer'))
+        .then((t) => {
+          if (t.hostLive) this.hostLiveAtLobby(t.hostSeat, t.term);
+          this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'report answer');
+        })
         .catch((e: Error) => console.warn(`[online] host-lost report: ${e.message}`))
         .finally(() => (this.lobbyAsk = null));
     }
 
+    private silentLogged = '';
+
+    /**
+     * The lobby still sees the host this peer cannot hear (the report's hostLive): the term stays, and this peer's link to the host is the
+     * likelier fault, so it asks the host for a new link (the transport's 'restart', at most every few seconds).
+     */
+    private hostLiveAtLobby(hostSeat: number, term: number) {
+      if (this.liveLogged !== `${hostSeat}/${term}`)
+        console.log(`[online] the lobby still sees host seat ${hostSeat} (term ${term}): asking it for a new link`);
+      this.liveLogged = `${hostSeat}/${term}`;
+      this.transport?.askForLink();
+    }
+    private liveLogged = '';
+
     /** Back from a freeze as the host: the lobby says whether this tab still is. */
     private checkHostTerm() {
-      console.log('[online] this host was frozen: asking the lobby for the host term');
+      console.log('[online] this host was frozen, or a peer is on a newer term: asking the lobby for the host term');
       client
         .getMatch(this.request.roomId)
         .then((r) => {
@@ -1156,10 +1179,14 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     }
 
     /** The lobby's host term (from its answer or its signal): the star around its host, the session on it. */
+    /** A host term the lobby sent before the session started: the session takes it as it starts (it must not host a replaced term). */
+    private termBeforeStart: { hostSeat: number; term: number; resumeAt: number } | null = null;
+
     private hostTerm(hostSeat: number, term: number, resumeAt: number, how: string) {
-      if (!this.run) return;
       this.transport?.setHost(hostSeat);
-      this.run.net.session.lobbyHost(hostSeat, term, Date.now(), resumeAt);
+      if (!this.run?.started) {
+        if (!this.termBeforeStart || term >= this.termBeforeStart.term) this.termBeforeStart = { hostSeat, term, resumeAt };
+      } else this.run.net.session.lobbyHost(hostSeat, term, Date.now(), resumeAt);
       this.noteHost(hostSeat, term, how);
     }
 

@@ -1,14 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { LobbyClient } from '../src/lobby-client.js';
 import { SignalChannel } from '../src/signalling.js';
-import { CHANNEL_INIT, StarTransport, type DataChannelLike, type SeatPlayer } from '../src/star-transport.js';
+import { CHANNEL_INIT, RESTART_CONNECTING_MS, RESTART_MIN_MS, StarTransport, type DataChannelLike, type SeatPlayer } from '../src/star-transport.js';
 import { iceServers } from '../src/turn.js';
 import { FakeDataChannel, FakePeerConnection, fakePeerConnection } from './fake-rtc.js';
 import { clientFor, startLobby, type LocalLobby } from './lobby.js';
 
 let lobby: LocalLobby;
 beforeAll(async () => {
-  lobby = await startLobby();
+  // hostLiveMs 0: a host whose signalling stopped counts as gone at once (the lobby's liveness window is the server tests')
+  lobby = await startLobby({ hostLiveMs: 0 });
 });
 afterAll(() => lobby.close());
 
@@ -195,6 +196,57 @@ describe('StarTransport over the lobby signalling', () => {
     await until(() => received.filter((r) => r.at === 1).length === 3 && received.filter((r) => r.from === 1).length === 3);
     expect(transports.slice(1).flatMap((t) => t.errors)).toEqual([]);
     await Promise.all(transports.slice(1).map((t) => t.close()));
+  });
+  it("offers a new link when a peer with no working link asks ('restart'), unless the link is younger than RESTART_MIN_MS", async () => {
+    const clients: LobbyClient[] = [];
+    for (let i = 0; i < 2; i++) {
+      const c = clientFor(lobby, 320 + i);
+      await c.createSession(`RESTART ${i}`);
+      clients.push(c);
+    }
+    const room = await clients[0].createRoom({ name: 'RESTART ROOM' });
+    await clients[1].joinRoom(room.id);
+    const members = (await clients[0].getRoom(room.id)).members;
+    const players: SeatPlayer[] = members.map((m) => ({ seat: m.seat, playerId: m.playerId }));
+    const states: string[] = [];
+    const transports = clients.map((c, i) => {
+      const seat = members.find((m) => m.playerId === c.playerId)!.seat;
+      return new StarTransport({
+        signal: new SignalChannel(c, room.id, { waitMs: 500 }),
+        selfSeat: seat,
+        hostSeat: 0,
+        players,
+        iceServers: [],
+        peerConnection: fakePeerConnection,
+        onMessage: () => undefined,
+        onLinkState: (s, state, reason) => states.push(`${i}->${s} ${state}${reason ? ` (${reason})` : ''}`),
+      });
+    });
+    await transports[1].start();
+    await transports[0].start();
+    const [host, peer] = transports;
+    await until(() => host.linkState(1) === 'open' && peer.linkState(0) === 'open');
+    // a peer whose link is open does not ask (the host's datagrams may only be late)
+    peer.askForLink();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(host.relinks).toBe(0);
+    // the peer's link has been connecting for longer than RESTART_CONNECTING_MS (as the peer sees it): it asks, but the host's link is young
+    const peerLink = (peer as unknown as { links: Map<number, { madeAt: number; state: string }> }).links.get(0)!;
+    peerLink.state = 'connecting';
+    peerLink.madeAt -= RESTART_CONNECTING_MS;
+    peer.askForLink();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(host.relinks).toBe(0);
+    // an older one is replaced: make the host's link look old, and the peer's last ask too
+    const hostLink = (host as unknown as { links: Map<number, { madeAt: number }> }).links.get(1)!;
+    hostLink.madeAt -= RESTART_MIN_MS;
+    (peer as unknown as { lastLinkAsk: number }).lastLinkAsk -= RESTART_MIN_MS;
+    peer.askForLink();
+    await until(() => host.relinks === 1);
+    expect(states).toContain('0->1 closed (the peer asked for a new link)');
+    await until(() => host.linkState(1) === 'open' && peer.linkState(0) === 'open');
+    expect(transports.flatMap((t) => t.errors)).toEqual([]);
+    await Promise.all(transports.map((t) => t.close()));
   });
   it('offers a dead link again: a peer whose connection died gets a new one, and datagrams flow again', async () => {
     const clients: LobbyClient[] = [];

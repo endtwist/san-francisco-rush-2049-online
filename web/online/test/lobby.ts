@@ -1,5 +1,5 @@
 /** Test helpers: a local lobby (the online/ dev server on the in-memory store) and clients for it. */
-import { makeContext } from '../../../online/lib/server/context.js';
+import { makeContext, type ServerConfig } from '../../../online/lib/server/context.js';
 import { createInvite } from '../../../online/lib/server/invites.js';
 import { startDevServer } from '../../../online/dev/server.js';
 import { LobbyClient } from '../src/lobby-client.js';
@@ -14,8 +14,8 @@ export interface LocalLobby {
 }
 
 /** A fresh lobby on 127.0.0.1:<random port>. The room list is not cached, so a new room shows at once. */
-export async function startLobby(): Promise<LocalLobby> {
-  const ctx = makeContext({ configOverrides: { listCacheMs: 0 } });
+export async function startLobby(config: Partial<ServerConfig> = {}): Promise<LocalLobby> {
+  const ctx = makeContext({ configOverrides: { listCacheMs: 0, ...config } });
   const { server, url } = await startDevServer(0, ctx);
   const { code } = await createInvite(ctx, { label: 'web/online tests' });
   const opened = await fetch(`${url}/i/${code}`, { redirect: 'manual' });

@@ -9,7 +9,7 @@ import type { Ctx } from './context.js';
 import { bad, forbidden } from './http.js';
 import { msgId } from './ids.js';
 import { rateLimit } from './ratelimit.js';
-import { currentRoomOf, getRoom } from './rooms.js';
+import { currentRoomOf, getRoom, touchPresence } from './rooms.js';
 import type { Session } from './sessions.js';
 
 export const SIGNAL_KINDS = {
@@ -71,6 +71,7 @@ export async function sendSignal(
     at: ctx.now(),
   };
   await ctx.store.push(inbox(roomId, to), [JSON.stringify(msg)], ctx.config.signalTtlSec, MAX_QUEUE);
+  await touchPresence(ctx, roomId, s.playerId);
   return { id: msg.id };
 }
 
@@ -100,6 +101,8 @@ export async function pollSignals(
   await rateLimit(ctx, 'signal', s.playerId);
   if ((await currentRoomOf(ctx, s.playerId)) !== roomId)
     throw forbidden('not_member', 'you are not in this room');
+  // a racing page polls its signals all the time: the lobby sees it (presence; the host-lost arbiter's liveness, rooms.ts)
+  await touchPresence(ctx, roomId, s.playerId);
   const deadline = ctx.now() + Math.max(0, Math.min(waitMs, ctx.config.signalMaxWaitMs));
   for (;;) {
     const raw = await ctx.store.drain(inbox(roomId, s.playerId), 100);

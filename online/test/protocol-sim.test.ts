@@ -345,3 +345,45 @@ describe('a host change at the race start (the browser run where the old host fr
     expect(sim.peers[1].session.log.last).toBeGreaterThan(900 - 60);
   });
 });
+
+describe('a host the lobby still sees (the browser run where the link failed at the start)', () => {
+  // 2 humans and 14 drones, the browser's timeouts. The link between the two pages fails, both pages keep running: the peer's
+  // reports meet a host the lobby still sees, so the term stays; the host races on with a drone in the peer's seat, and the peer
+  // catches up on the one timeline when the link is back.
+  const kinds = Array.from({ length: 16 }, (_, s) => (s < 2 ? 'human' : 'ai'));
+  const config = { hostTimeoutMs: 1200, gatherTimeoutMs: 1500, relinkGraceMs: 10000, startGraceMs: 6000 };
+  it.each([7, 2049, 31337])('seed %i: a failed link never moves the term', (seed) => {
+    const sim = new MatchSim({ seats: 16, seed, seatKinds: kinds, lobby: { seesHosts: true }, config });
+    sim.at(sim.tickTime(0), () => sim.partition(1, true));
+    sim.at(sim.tickTime(0) + 12000, () => sim.partition(1, false));
+    sim.run(sim.tickTime(1500) + 600);
+    const { live, common, digests } = agreeOnTimeline(sim);
+    expect(live.length).toBe(2);
+    expect(sim.lobby!.reports).toBeGreaterThan(0); // seat 1 did report
+    expect(sim.lobby!.term.term).toBe(0);
+    for (const p of live) expect(p.session.hostSeat).toBe(0);
+    expect(sim.peers[0].session.role).toBe('host');
+    expect(digests.size).toBe(1);
+    expect(common).toBeGreaterThan(1500 - 60);
+  });
+
+  it.each([7, 2049, 31337])(
+    'seed %i: a deposed host that never got the lobby\'s signal follows the newer term once it hears it',
+    (seed) => {
+      // the host's links fail and the lobby does not see it either (a starved page), so the term moves; its mailbox's signal is lost.
+      // When its links come back, the newer term's datagrams (the new host's CANON, the peer's INPUT) depose it.
+      const sim = new MatchSim({ seats: 16, seed, seatKinds: kinds, lobby: { deaf: [0] }, config });
+      sim.at(sim.tickTime(300), () => sim.partition(0, true));
+      sim.at(sim.tickTime(300) + 6000, () => sim.partition(0, false));
+      sim.run(sim.tickTime(1500) + 600);
+      const { live, common, digests } = agreeOnTimeline(sim);
+      expect(live.length).toBe(2);
+      expect(sim.lobby!.term.term).toBe(1);
+      expect(sim.lobby!.term.hostSeat).toBe(1);
+      expect(sim.peers[0].session.role).toBe('peer');
+      expect(sim.peers[0].session.hostSeat).toBe(1);
+      expect(digests.size).toBe(1);
+      expect(common).toBeGreaterThan(1500 - 60);
+    },
+  );
+});
