@@ -337,7 +337,7 @@ PY = os.environ.get('REBUILD_PYTHON', 'python3')
 S_ = C.Space(C.load_layout())
 
 
-def keepout(points_blender, ground=False):
+def keepout(points_blender, ground=False, wheels=False):
     """(car, eye) flags for Blender points: the game's cars' volume, its chase camera's eye (tools/rebuild/keepout_flags.py)"""
     import subprocess
     pts = np.array([S_.game(tuple(p)) for p in points_blender], np.float64).reshape(-1, 3)
@@ -345,7 +345,7 @@ def keepout(points_blender, ground=False):
         return np.zeros((0, 2), bool)
     src, dst = os.path.join(GEN, '_ko_in.npy'), os.path.join(GEN, '_ko_out.npy')
     np.save(src, pts)
-    r = subprocess.run([PY, '-I', os.path.join(HERE, 'keepout_flags.py'), src, dst] + (['--ground'] if ground else []), capture_output=True, text=True)
+    r = subprocess.run([PY, '-I', os.path.join(HERE, 'keepout_flags.py'), src, dst] + (['--ground'] if ground else []) + (['--wheels'] if wheels else []), capture_output=True, text=True)
     print(r.stdout.strip() or r.stderr[-500:])
     out = np.load(dst)
     os.remove(src); os.remove(dst)
@@ -383,7 +383,7 @@ def grass_cards(col, eye):
     # where a card stands on ground a car can reach (the game's own ground query finds a drivable poly under it: the drive runs up
     # the bank), it is cut to lawn height: the cars' volume begins 0.15 m over the ground, nothing of the grass in a car's way
     allm = [mw for mws in by_parent.values() for mw in mws]
-    flags = keepout([mw.translation for mw in allm], ground=True)
+    flags = keepout([mw.translation for mw in allm], ground=True) | keepout([mw.translation for mw in allm], wheels=True)
     on_course = {id(mw): bool(f[0]) for mw, f in zip(allm, flags)}
     obs = []
     for pname, mws in by_parent.items():

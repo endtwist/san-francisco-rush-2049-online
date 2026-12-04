@@ -186,8 +186,8 @@ class Mesh:
 
 
 def street_sides(ob):
-    """per face of a piece, test points at its foot 2.5 m out on either side (Blender), for the caller to ask the game which side has
-    drivable ground: [(on the +normal side, on the -normal side)] in face_groups order"""
+    """per face of a piece, test points on either side of it (Blender), for the caller to ask the game which side has drivable ground:
+    [(points on the +normal side, points on the -normal side, the face's normal)] in face_groups order"""
     out = []
     for g in face_groups(ob):
         hull = convex_hull(g['uv'])
@@ -203,7 +203,11 @@ def street_sides(ob):
             out.append(None)
             continue
         h.normalize()
-        out.append((Vector((c.x, c.y, foot)) + h * 2.5, Vector((c.x, c.y, foot)) - h * 2.5, n.copy()))
+        # along the face (its middle and towards each end), 0.6, 1.5 and 3 m out, at its foot and 1 m and 2 m up: either side's set
+        ends = sorted(pts, key=lambda p: (p - c).dot(Vector((-h.y, h.x, 0))))
+        along = [c, c.lerp(ends[0], 0.8), c.lerp(ends[-1], 0.8)]
+        probe = lambda sgn: [Vector((q.x, q.y, foot + up)) + h * (sgn * d) for q in along for d in (0.6, 1.5, 3.0) for up in (0.0, 1.0, 2.0)]
+        out.append((probe(1), probe(-1), n.copy()))
     return out
 
 
@@ -219,14 +223,22 @@ def street_side(street, gi, n):
     return out
 
 
+def both_sides(street, gi):
+    """the game's course on both sides of the face (the cars drive behind the original's facade line too)"""
+    return bool(street and gi < len(street) and street[gi] is not None and street[gi][0] and street[gi][1])
+
+
 def set_back(M, spans):
-    """each face's new geometry moved PROJ back along its outward normal: its bays' fronts and cornices end at the original's plane"""
-    for k, (v0, n) in enumerate(spans):
+    """each face's new geometry moved PROJ back along its outward normal: its bays' fronts and cornices end at the original's plane. A
+    face with the game's course on both sides keeps all of it in the original's plane (its windows and bands drawn, no depth): any depth
+    either way would stand in the cars' way"""
+    for k, (v0, n, at, flat) in enumerate(spans):
         v1 = spans[k + 1][0] if k + 1 < len(spans) else len(M.v)
         if abs(n.z) > 0.5:   # (a roof, a canopy, a step: not a wall; it stays where the original's is)
             continue
         for i in range(v0, v1):
-            M.v[i] = tuple(Vector(M.v[i]) - n * PROJ)
+            v = Vector(M.v[i])
+            M.v[i] = tuple(v - n * (v - at).dot(n)) if flat else tuple(v - n * PROJ)
 
 
 def build(name, ob, sp, eye, mats, seed=0, mirror=True, street=None):
@@ -249,7 +261,7 @@ def build(name, ob, sp, eye, mats, seed=0, mirror=True, street=None):
         if n.dot(eye - cw) < 0:
             n = -n                                   # out: toward the street (the camera's side)
         n = street_side(street, gi, n)
-        spans.append((v_start, n.copy()))
+        spans.append((v_start, n.copy(), cw.copy(), both_sides(street, gi)))
         umin, umax = min(p[0] for p in hull), max(p[0] for p in hull)
         vmin, vmax = min(p[1] for p in hull), max(p[1] for p in hull)
         # the windows in this face's uv: the texture's rectangles in every tile (mirrored every other tile across), joined
@@ -709,7 +721,7 @@ def build_struct(name, ob, key, tex, eye, mats, seed=0, street=None):
         if n.dot(eye - cw) < 0:
             n = -n
         n = street_side(street, gi, n)
-        spans.append((v_start, n.copy()))
+        spans.append((v_start, n.copy(), cw.copy(), both_sides(street, gi)))
         umin, umax = min(p[0] for p in hull), max(p[0] for p in hull)
         vmin, vmax = min(p[1] for p in hull), max(p[1] for p in hull)
         up = Vector((0, 0, 1))

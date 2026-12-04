@@ -483,8 +483,8 @@ def street_sides(base_col):
         for gi, t in enumerate(F.street_sides(o)):
             if t is None:
                 continue
-            asks += [S.game(tuple(t[0])), S.game(tuple(t[1]))]
-            where.append((o.name, gi, t[2]))
+            where.append((o.name, gi, t[2], len(asks), len(t[0])))
+            asks += [S.game(tuple(q)) for q in t[0]] + [S.game(tuple(q)) for q in t[1]]
     if not asks:
         return {}
     src, dst = os.path.join(TEX, '_street_in.npy'), os.path.join(TEX, '_street_out.npy')
@@ -496,11 +496,11 @@ def street_sides(base_col):
         return {}
     ok = np.load(dst)[:, 0]
     out = {}
-    for k, (name, gi, n0) in enumerate(where):
+    for name, gi, n0, at, m in where:
         lst = out.setdefault(name, [])
         while len(lst) <= gi:
             lst.append(None)
-        lst[gi] = (bool(ok[2 * k]), bool(ok[2 * k + 1]), n0)
+        lst[gi] = (bool(ok[at:at + m].any()), bool(ok[at + m:at + 2 * m].any()), n0)
     os.remove(src); os.remove(dst)
     flips = sum(1 for v in out.values() for t in v if t and t[0] != t[1])
     print('STREET sides', len(where), 'faces;', flips, 'with drivable ground on one side only')
