@@ -1074,9 +1074,9 @@ def grass_tuft():
     oi = nt.nodes.new('ShaderNodeObjectInfo')
     ramp = nt.nodes.new('ShaderNodeValToRGB')
     el = ramp.color_ramp.elements
-    el[0].position, el[0].color = 0.0, (0.03, 0.075, 0.016, 1)
-    el[1].position, el[1].color = 1.0, (0.17, 0.19, 0.06, 1)
-    e = el.new(0.7); e.color = (0.06, 0.14, 0.03, 1)
+    el[0].position, el[0].color = 0.0, (0.045, 0.12, 0.022, 1)
+    el[1].position, el[1].color = 1.0, (0.2, 0.24, 0.07, 1)
+    e = el.new(0.7); e.color = (0.08, 0.2, 0.04, 1)
     nt.links.new(oi.outputs['Random'], ramp.inputs['Fac'])
     uvn = nt.nodes.new('ShaderNodeUVMap'); uvn.uv_map = 'UVMap'
     sep = nt.nodes.new('ShaderNodeSeparateXYZ')
@@ -1361,18 +1361,18 @@ def daylight(sc):
     except AttributeError:
         pass
     nt.links.new(sky.outputs['Color'], nt.nodes['Background'].inputs['Color'])
-    nt.nodes['Background'].inputs['Strength'].default_value = 0.35
+    nt.nodes['Background'].inputs['Strength'].default_value = 0.22
     sc.world = w_
     for ob in sc.objects:
         if ob.type == 'LIGHT':
             ob.hide_render = True
     sun = bpy.data.lights.new('of_day_sun', 'SUN')
-    sun.energy = 4.0
+    sun.energy = 3.2
     sun.angle = math.radians(0.6)
     so = bpy.data.objects.new('of_day_sun', sun)
     so.rotation_euler = (math.radians(52), 0, math.radians(200))
     sc.collection.objects.link(so)
-    sc.view_settings.exposure = 0.0
+    sc.view_settings.exposure = -0.6
 
 
 def closeups():
