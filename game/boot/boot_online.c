@@ -1771,7 +1771,7 @@ static void draw_trial(void)
         switch (p->state) {
         case RECORDS_POST_POSTING: snprintf(b, sizeof b, "LAST RUN %s  -  POSTING", val); break;
         case RECORDS_POST_POSTED: snprintf(b, sizeof b, "LAST RUN %s  -  POSTED, RANK %d%s", val, (int)p->rank, p->improved ? "  NEW BEST" : ""); break;
-        case RECORDS_POST_FAILED: snprintf(b, sizeof b, "LAST RUN %s  -  NOT POSTED: %s", val, p->message); break;
+        case RECORDS_POST_FAILED: snprintf(b, sizeof b, "LAST RUN %s  -  NOT POSTED", val); break;   /* why: the line below */
         default: snprintf(b, sizeof b, "LAST RUN NOT FINISHED  -  NOTHING POSTED"); break;
         }
         line_s(y - 26, b, p->state == RECORDS_POST_FAILED ? C_RED : C_GREEN);
