@@ -943,11 +943,19 @@ try {
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', raceWaitS * 1000)));
   say('every page is racing');
   // the race's own end screen, drawn while the page lingers after the end (phase 'finishing', LINGER_MS): page<i>_race_end.png
+  // the page asks for the captures itself, on its first frame past the end and 1.5 s later (a loaded test machine's state polls come late)
+  await Promise.all(pages.filter((p) => !p.closed).map((p) => p.page.evaluate(() => {
+    const watch = () => {
+      if (window.rushOnline.phase !== 'finishing') { requestAnimationFrame(watch); return; }
+      window.rushOnline.captureNext('race_end');
+      setTimeout(() => window.rushOnline.captureNext('race_end_later'), 1500);
+    };
+    requestAnimationFrame(watch);
+  })));
   const raceEnd = Promise.all(pages.filter((p) => !p.closed).map(async (p) => {
     await waitFor(p, 'the race end', (s) => s.phase !== 'racing' && s.phase !== 'starting', timeoutS * 1000);
-    if ((await state(p)).phase !== 'finishing') return say(`page${p.i}: past the race end before its capture`);
-    await p.page.screenshot({ path: path.join(out, `page${p.i}_race_end_page.png`) });
-    await capture(p, 'race_end');
+    await capture(p, 'race_end', true);
+    await capture(p, 'race_end_later', true);
   })).catch((e) => say(`no race end capture: ${e.message || e}`));
   if (resizeMidRace) {
     // the screens' canvas is resized while the race has the screen (as a window resize or the frame governor's density step does)

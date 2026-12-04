@@ -269,6 +269,8 @@ int app_car_on_boost_pad(int car)
 
 uint32_t app_game_state(void) { return gstate; }
 
+int app_game_mode(void) { return (int)game_mode; }
+
 uint32_t app_race_panel(void) { return (uint32_t)walk_disable; }
 
 int app_road_points(void)

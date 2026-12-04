@@ -326,11 +326,22 @@ static void bh_pad(void *u, int ch, u16 *b, s8 *x, s8 *y, int *present)
     if (ch < 4 && quickstart_pad(ch, b, x, y)) return;
     *b = g_pads[ch].button; *x = g_pads[ch].stick_x; *y = g_pads[ch].stick_y;
 }
+/* NEW (online): a stunt or battle match is over on this machine's view (an online racer or spectator: race_view_is_set). The game's own
+ * GAME OVER screen follows, built for the N64's four players: its table shows four players a page, a page every 1.5 s (race_seats.h
+ * RESULTS_PAGE_FRAMES), and its rows (RACE AGAIN, NEW TRACK, QUIT) are the local game's. An online match shows ONLINE RESULTS instead,
+ * every player with their points, once the page's linger after the end is over: until then the view keeps the race's last frame (its
+ * stunt leaderboard or battle scores). View only: the frames are not recorded, the game runs on; a local game (no view seat) is unchanged. */
+#define GAME_STATE_AFTER_RACE 0x02800000u   /* the states after a race (gcb_match.c STATE_RACE_OVER) */
+static int online_game_over_hidden(void)
+{
+    return race_view_is_set() && (app_game_mode() == 4 || app_game_mode() == 6) && (app_game_state() & GAME_STATE_AFTER_RACE) != 0;
+}
 static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
 {
     (void)u;
     if (type != 1) return;
     if (g_resimulating || g_frames_off) { g_view_frames_skipped++; return; }   /* a re-simulated field is never drawn (rollback, above) */
+    if (online_game_over_hidden()) { g_view_frames_skipped++; return; }
     g_view_frames_recorded++;
     uint32_t task = gfx_rsp_task_word(sc_task);   /* the OSTask of the frame's record as the RSP addresses it: the renderer reads the task there */
     struct timespec t0, t1;
