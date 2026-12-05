@@ -2717,6 +2717,7 @@ def phase1b_buildings(sc, base_col, col, d):
     # building's original face is cut away there (tools/rebuild/clip_lots.py)
     import clip_lots
     clip_lots.clip(fac + props, lot_owners(base_col), mains=main_faces(), structs={o.name for o in fac})
+    clip_lots.clear_road(fac + props, [o for o in base_col.objects if ROLE_PIECE.get(o.name, ROLE.get(int(o['n64_tex'], 16))) == 'road'])
     for lt, src, extra in lamps_:
         ld = bpy.data.lights.new('of_fac1b_lamp_%s' % src.name, 'SPOT' if lt['down'] else 'POINT')
         ld.energy = lt['power']
@@ -2920,8 +2921,10 @@ def signs_on_buildings(base_col, keys, dup, gobj):
     from mathutils.bvhtree import BVHTree
     F2.BANNER_GROUND.clear()
     hv, hf = [], []
-    for o in base_col.objects:
-        k = int(o['n64_tex'], 16)
+    # (the venue's own pieces, and v2's road, pavement, kerbs and stand-in ground that replace the original's in the scene)
+    for o in [o_ for o_ in bpy.data.objects if o_.type == 'MESH' and o_.data and (o_.name in base_col.objects or (
+            o_.name.startswith(('of_n64_', 'of_kerb_', 'of_standin_', 'of_tracks_')) and not o_.get('facade_kind')))]:
+        k = int(o['n64_tex'], 16) if o.get('n64_tex') else -1
         if F2.PROPS.get(k) == 'banner' or o.name in gobj or o.name in dup:
             continue
         mw = o.matrix_world
@@ -3241,6 +3244,7 @@ def structviews():
         if only and b['id'] not in only:
             continue
         mine = [o for pn in b['pieces'] for o in by_src.get(pn, [])]
+        mine_built = bool(mine)
         shown_src = []
         if not mine:
             # (phase 1g: a structure with nothing of its own built -- a game object the game draws, the original's bay prisms the
@@ -3284,7 +3288,7 @@ def structviews():
         fill.matrix_world = Matrix.Translation(p34) @ ((c - p34).normalized() - Vector((0, 0, 0.3))).normalized().to_track_quat('-Z', 'Y').to_matrix().to_4x4()
         sc.render.filepath = os.path.join(od, b['id'] + '.png')
         for o in mine:
-            if o not in meshes and not o.get('game_object'):
+            if shown_src is not None and not mine_built and not o.get("game_object"):
                 o.hide_render = True
         bpy.ops.render.render(write_still=True)
         for o in shown_src:

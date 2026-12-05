@@ -1686,8 +1686,8 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
         lum_ = region(tex, x0, x1, r0, r1) @ LUM
         if lum_.size == 0:
             return None
-        hi_ = float(np.percentile(lum_, 75))
-        if hi_ < 0.36:
+        hi_ = float(np.percentile(lum_, 90))
+        if hi_ < 0.30:
             return None
         return LIT0 + (0 if hi_ > 0.55 else (1 if hi_ > 0.45 else 2))
 
@@ -1782,6 +1782,15 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                 nb = pitch
                 kk = 2 * nb / (umax - umin)
                 periods = lambda nb=nb, kk=kk: [(i, (lambda x, i=i: umin + (2 * i + x / W) / kk)) for i in range(-1, nb + 1)]
+        # (phase 1g: an SF building is its texture's house once, at the foot -- a piece taller than the house is laid with the tile
+        # again over itself, and those upper tiles were built as more storeys with a cornice at each tile's top (b171's doubled
+        # cornice mid-facade): only the tile at the face's foot carries features; above it the plain wall)
+        if len(tiles) > 1 and not (st.get('tower2049') or st.get('ribbons') or st.get('ashlar') or st.get('truss')):
+            foot_z = lambda t_: min(world(umin, t_[0](0)).z, world(umin, t_[0](st_H)).z)
+            st_H = H
+            vr0, up0 = min(tiles, key=foot_z)
+            # (the house stands upright at the foot, whichever way up the game lays that tile)
+            tiles = [(vr0, True) if up0 else ((lambda r, vr0=vr0, H_=st_H: vr0(H_ - r)), True)]
         for vr, upright in tiles:
             for el in els_f:
                 if el[0] in ('cornice', 'band'):
@@ -1804,8 +1813,11 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                             # hanging over sky is not built; the wall there is plain)
                             m_ = 0.02
                             h_ = 0.08 * (rect[3] - rect[1])
-                            if not all(inside(hull, p_) for p_ in ((rect[0] + m_, rect[1] - h_), (rect[2] - m_, rect[1] - h_),
-                                                                   (rect[2] - m_, rect[3] + h_), (rect[0] + m_, rect[3] + h_))):
+                            zlo_v, zhi_v = (rect[1], rect[3]) if world(rect[0], rect[1]).z < world(rect[0], rect[3]).z else (rect[3], rect[1])
+                            dv_ = -h_ if zlo_v == rect[1] else h_   # (wall under its foot; its cap may meet the face's top)
+                            zhi_v = zhi_v + (0.01 if zlo_v == rect[3] else -0.01) * (rect[3] - rect[1])
+                            if not all(inside(hull, p_) for p_ in ((rect[0] + m_, zlo_v + dv_), (rect[2] - m_, zlo_v + dv_),
+                                                                   (rect[2] - m_, zhi_v), (rect[0] + m_, zhi_v))):
                                 # (a face that is only the upper part of a house -- the original stacks it on the building under
                                 # it: the bay starts at the face's foot where that building holds it up; over sky, none)
                                 el2 = _bay_on_foot(el, rect, vr, hull, world, room_ray, B, O, T)
@@ -2247,8 +2259,22 @@ def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None):
     t = nt.nodes.new('ShaderNodeTexImage')
     t.image = image
     t.interpolation = 'Cubic'
-    t.extension = 'EXTEND'   # (phase 1g: printed one-off art -- its edge never bleeds in the next row's texels)
-    nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+    # (phase 1g: printed one-off art -- never repeated, its edge never bleeding the next row's texels: outside the print the board
+    # carries the print's own ground colour (its border texels' median), not a smear of its edge)
+    t.extension = 'CLIP'
+    try:
+        w_, h_ = image.size
+        px_ = np.asarray(image.pixels[:], np.float32).reshape(h_, w_, 4)
+        edge_ = np.concatenate([px_[0, :, :3], px_[-1, :, :3], px_[:, 0, :3], px_[:, -1, :3]])
+        gc_ = np.median(edge_, 0)
+    except Exception:
+        gc_ = np.array([0.5, 0.5, 0.5])
+    mxg = nt.nodes.new('ShaderNodeMix'); mxg.data_type = 'RGBA'
+    mxg.inputs['A'].default_value = (float(gc_[0]), float(gc_[1]), float(gc_[2]), 1)
+    tc_ = nt.nodes.new('ShaderNodeTexImage'); tc_.image = image; tc_.interpolation = 'Closest'; tc_.extension = 'CLIP'
+    nt.links.new(tc_.outputs['Alpha'], mxg.inputs['Factor'])
+    nt.links.new(t.outputs['Color'], mxg.inputs['B'])
+    nt.links.new(mxg.outputs['Result'], b.inputs['Base Color'])
     b.inputs['Roughness'].default_value = rough
     if glow:
         src = t.outputs['Color']

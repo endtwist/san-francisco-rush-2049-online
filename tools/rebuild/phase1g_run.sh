@@ -13,6 +13,8 @@ R=${1:-$HOME/Downloads/rush-rebuild-review/phase1g}
 T=${THREADS:-6}
 run() { nice -n 10 "$B" --background --disable-autoexec --python-exit-code 1 "$@"; }
 [ -n "$SKIP_BUILD" ] || run --python tools/rebuild/oneframe.py -- phase1b $O --from rebuild-assets/oneframe/v2/remaster.blend --stretch-base rebuild-assets/oneframe/ingame/base.blend
+# (phase 1g) the intersection and floating check on the built scene: OUT/intersections.tsv (and its totals in the log)
+[ -n "$SKIP_ISECT" ] || run $O/remaster.blend --python tools/rebuild/intersections.py -- $O/structures.json $O/intersections.tsv
 [ -n "$SKIP_AUDIT" ] || { run $O/remaster.blend --python tools/rebuild/game_objects.py -- $O/game_objects.json && run $O/remaster.blend --python tools/rebuild/structures.py -- $O rebuild-assets/oneframe/phase1b/identify; }
 [ -n "$SKIP_GATE" ] || { run --python tools/rebuild/oneframe.py -- gate1b $O --threads $T && "$REBUILD_PYTHON" -I tools/rebuild/phase1b_gate.py $O/gate; }
 [ -n "$SKIP_CROPS" ] || run --python tools/rebuild/oneframe.py -- crops1b $O --samples 48 --threads $T
@@ -23,4 +25,5 @@ for f in 1150 1381 1600; do
 done
 [ -n "$SKIP_MASKS" ] || { run $O/remaster.blend --python tools/rebuild/v2b_regions.py -- $O/regions_v2plus.png && run $O/remaster.blend --python tools/rebuild/phase1_masks.py -- $O/buildings.png; }
 [ -n "$SKIP_REVIEW" ] || "$REBUILD_PYTHON" -I tools/rebuild/phase1f_review.py $O rebuild-assets/oneframe/phase1 rebuild-assets/oneframe/v2 rebuild-assets/ingame/captures "$R"
-echo PHASE1F_DONE
+mkdir -p "$R" && cp $O/intersections.tsv "$R/" 2>/dev/null
+echo PHASE1G_DONE

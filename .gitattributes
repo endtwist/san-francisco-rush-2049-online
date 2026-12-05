@@ -8,3 +8,4 @@ rebuild-assets/oneframe/phase1c/** filter=lfs diff=lfs merge=lfs -text
 rebuild-assets/oneframe/phase1d/** filter=lfs diff=lfs merge=lfs -text
 rebuild-assets/oneframe/phase1e/** filter=lfs diff=lfs merge=lfs -text
 rebuild-assets/oneframe/phase1f/** filter=lfs diff=lfs merge=lfs -text
+rebuild-assets/oneframe/phase1g/** filter=lfs diff=lfs merge=lfs -text
