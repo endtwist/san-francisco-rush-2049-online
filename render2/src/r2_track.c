@@ -116,6 +116,7 @@ void render2_track(R2Renderer *r, const float *verts, int nverts, const int32_t 
         R2TrackBatch *b = &r->trackBatches[r->ntrackBatches++];
         b->first = (uint32_t)q[0]; b->count = (uint32_t)q[1]; b->texture = q[2];
         b->kind = (q[3] & 16) ? 5 : (q[3] & 32) ? 4 : (q[3] & 3);   /* 16 additive, 32 soft alpha: drawn blended */
+        b->surface = !(q[3] & 64);                                  /* 64: a game effect (sparks, smoke, a coin), never a wheel's ground */
         for (int k = 0; k < 3; k++) { b->lo[k] = 1e30f; b->hi[k] = -1e30f; }
         for (int v = q[0]; v < q[0] + q[1]; v++)
             for (int k = 0; k < 3; k++) { b->lo[k] = fminf(b->lo[k], out[v].position[k]); b->hi[k] = fmaxf(b->hi[k], out[v].position[k]); }

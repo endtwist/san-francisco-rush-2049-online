@@ -22,7 +22,7 @@ enum {
     R2_FROXEL_X = 160, R2_FROXEL_Y = 90, R2_FROXEL_Z = 64,
     R2_BLOOM_LEVELS = 6,
     R2_CAR_CARDS = 4,             /* light cards per car (r2_cars.c) */
-    R2_MAX_WHEELS = 64, R2_WHEEL_FLOATS = 28,   /* the wheels' contact with the visible ground (r2_contact.c) */
+    R2_MAX_WHEELS = 64, R2_WHEEL_FLOATS = 30,   /* the wheels' contact with the visible ground (r2_contact.c) */
     R2_CONTACT_SHADOWS = 32,      /* contact shadows in the frame's uniforms (two vec4 each: common.wgsl Frame.contacts) */
     /* objects: 0 the world, 1.. the cars, then the host's parts (the wheels), then the cars' light cards */
     R2_OBJECT_PARTS = 1 + R2_MAX_CARS, R2_OBJECT_CARDS = R2_OBJECT_PARTS + R2_MAX_PARTS,
@@ -156,15 +156,15 @@ typedef struct {
 /* the game's own track (r2_track.c) */
 enum { R2_MAX_TRACK_TEXTURES = 4096, R2_MAX_TRACK_BATCHES = 8192 };
 typedef struct { R2Texture2 tex; WGPUBindGroup groups[6]; } R2TrackTexture;   /* groups by kind: 0-3 bit 0 cut out, bit 1 decal; 4 blended, 5 additive */
-typedef struct { uint32_t first, count; int texture, kind; float lo[3], hi[3]; } R2TrackBatch;
+typedef struct { uint32_t first, count; int texture, kind, surface; float lo[3], hi[3]; } R2TrackBatch;   /* (surface 0: a game effect, never stood on) */
 
 /* ---------------------------------------------------------------- the renderer */
 /* a game tyre's wheel as render2 last settled it (r2_contact.c): how far let down, its aim, the step still easing out, the game's height
  * of the tyre over its road, the settle frame it was set in; its suspension's travel against its body (+ down) and the frame that was set */
 typedef struct { float drop, target, ease, air; unsigned stamp; float travel; unsigned travelStamp; } R2TyreSettle;
-/* a game car's body as render2 last tilted it onto its wheels (r2_contact.c): its plane's slope (drop over x and z) as drawn and as the
- * game had it, the frame */
-typedef struct { float world[2], game[2]; unsigned stamp; } R2BodyTilt;
+/* a game car's body as render2 last tilted it onto its wheels (r2_contact.c): its plane's slope (drop over x and z) as drawn, how fast
+ * that was turning (per frame: the tilt's easing), the frame */
+typedef struct { float world[2], vel[2]; unsigned stamp; } R2BodyTilt;
 
 struct R2Renderer {
     WGPUInstance instance;
@@ -279,7 +279,7 @@ struct R2Renderer {
     float exposureEv, giScale, emissiveScale, fogDensity, fogSkyShare, bloomIntensity, specularIntensity, probeDiffuse,
           lightRadius, wetness, taaBlend, ssrMaxRoughness, lightThreshold, contrast, saturation, moonScale, skyScale, lightScale,
           aoRadius, aoStrength, reflectionResolve, trackLight, roadWet, trackGlow, trackLights, trackLightsNear, carFill, tailCards, carConform,
-          contactShadow, contactSettle, contactTilt, contactTiltRate, contactTravelUp, contactTravelDown, contactTravelRate,
+          contactShadow, contactSettle, contactTilt, contactTiltEase, contactLift, contactTravelUp, contactTravelDown, contactTravelRate, contactTravelRateGround,
           contactReach;
     float bloomThreshold, bloomAdd;   /* Blender's glare (Bloom) where bloom_add > 0: highlights over the threshold, blurred, added */
     int debugView;

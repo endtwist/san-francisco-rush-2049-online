@@ -15,7 +15,7 @@ static const Setting settings[] = {
     SETTING("probe_diffuse", probeDiffuse), SETTING("light_radius", lightRadius), SETTING("wetness", wetness), SETTING("taa", taaBlend),
     SETTING("ssr_roughness", ssrMaxRoughness), SETTING("light_threshold", lightThreshold), SETTING("contrast", contrast),
     SETTING("saturation", saturation), SETTING("moon", moonScale), SETTING("sky", skyScale), SETTING("lights", lightScale),
-    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength), SETTING("reflection_resolve", reflectionResolve), SETTING("track_light", trackLight), SETTING("road_wet", roadWet), SETTING("track_glow", trackGlow), SETTING("track_lights", trackLights), SETTING("track_lights_near", trackLightsNear), SETTING("car_fill", carFill), SETTING("tail_cards", tailCards), SETTING("car_conform", carConform), SETTING("contact_shadow", contactShadow), SETTING("contact_settle", contactSettle), SETTING("contact_tilt", contactTilt), SETTING("contact_tilt_rate", contactTiltRate), SETTING("contact_travel_up", contactTravelUp), SETTING("contact_travel_down", contactTravelDown), SETTING("contact_travel_rate", contactTravelRate), SETTING("contact_reach", contactReach),
+    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength), SETTING("reflection_resolve", reflectionResolve), SETTING("track_light", trackLight), SETTING("road_wet", roadWet), SETTING("track_glow", trackGlow), SETTING("track_lights", trackLights), SETTING("track_lights_near", trackLightsNear), SETTING("car_fill", carFill), SETTING("tail_cards", tailCards), SETTING("car_conform", carConform), SETTING("contact_shadow", contactShadow), SETTING("contact_settle", contactSettle), SETTING("contact_tilt", contactTilt), SETTING("contact_tilt_ease", contactTiltEase), SETTING("contact_lift", contactLift), SETTING("contact_travel_up", contactTravelUp), SETTING("contact_travel_down", contactTravelDown), SETTING("contact_travel_rate", contactTravelRate), SETTING("contact_travel_rate_ground", contactTravelRateGround), SETTING("contact_reach", contactReach),
 };
 
 void r2_settings_defaults(R2Renderer *r)
@@ -50,10 +50,12 @@ void r2_settings_defaults(R2Renderer *r)
     r->roadWet = 1.0f;             /* the game's road wet (scene.wgsl: level, grey, dark texels get a low roughness); 0: dry */
     r->contactSettle = 1.0f;       /* the cars down by the game's wheel offset onto the road (r2_contact_settle); 0 off */
     r->contactTilt = 20.0f;        /* a car's body tilted onto its settled wheels by at most this many degrees over the game's own (r2_contact_settle) */
-    r->contactTiltRate = 8.0f;     /* that tilt changes by at most this many degrees a frame (60 a second: it comes in and goes out over a landing) */
+    r->contactTiltEase = 4.0f;     /* the body as drawn eases onto its new tilt over about this many frames (60 a second; 90 % there), unless a wheel on the ground needs it sooner */
+    r->contactLift = 0.06f;        /* a body lifted more than this (metres) over its fit, its wheels' travel used up, takes its tilt sooner instead */
     r->contactTravelUp = 0.08f;    /* each wheel's travel against its body (metres): up into the arch, */
     r->contactTravelDown = 0.12f;  /* down out of it, */
-    r->contactTravelRate = 0.03f; /* and at most this far a frame */
+    r->contactTravelRate = 0.03f; /* and down at most this far a frame (in the air; up into the arch at once on the ground), */
+    r->contactTravelRateGround = 0.06f;   /* on the ground, following its road down, at most this far */
     r->contactReach = 0.25f;       /* a wheel stands on no surface more than this over the game's road under it (scenery in its way; the game's own smoke) */
     r->contactShadow = 0.8f;       /* the tyres' contact shadows' darkness at the patch (r2_contact.c, scene.wgsl contact_occlusion); 0 off */
     r->carFill = 1.2f;             /* the cars' fill: the game's look lights its cars well above the night street (their colours read) */

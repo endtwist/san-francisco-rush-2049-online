@@ -84,7 +84,8 @@ void render2_set_parts(R2Renderer *r, const R2Part *parts, int count);
 /* the game's own track for this frame (drawn with the rebuilt stretch: the host leaves the stretch's own N64 triangles out): a texture
  * (RGBA8, sRGB-encoded; its index), then each frame nverts vertices of 10 floats (world position, uv, the game's vertex shade rgba 0..1,
  * the tile's wrap flags: 1 mirror s, 2 mirror t, 4 clamp s, 8 clamp t), triangles in order, in nbatches batches of 4 ints (first
- * vertex, vertex count, texture index or -1, kind: 1 cut out, 2 decal, 16 additive, 32 soft alpha: drawn blended after the opaque) */
+ * vertex, vertex count, texture index or -1, kind: 1 cut out, 2 decal, 16 additive, 32 soft alpha: drawn blended after the opaque; 64
+ * one of the game's effects or pickups: sparks, smoke, a coin, never a surface a wheel stands on) */
 int render2_track_texture(R2Renderer *r, const uint8_t *rgba, int width, int height);
 void render2_track(R2Renderer *r, const float *vertices, int nverts, const int32_t *batches, int nbatches);
 /* the track's own lights this frame (the game's lamp glows, hle_render2.c): count records of 6 floats, world position and radiance (W/sr,
@@ -109,14 +110,15 @@ int render2_ground_gap(const R2Renderer *r, float at[3], float *gap);
  * column-major, the lift in it). NaN everywhere for a record that is not a body (a hood). Returns the number of car records. */
 #define R2_CONTACT_FLOATS 26
 int render2_car_contacts(const R2Renderer *r, float *out, int max);
-/* each game wheel near the eye against the ground render2 draws (28 floats: car, centre xyz, lowest y, world top y, track top y, surfaces
+/* each game wheel near the eye against the ground render2 draws (30 floats: car, centre xyz, lowest y, world top y, track top y, surfaces
  * within 1.5 cm of the top, top source 1 world / 2 track, half width, radius, shadow strength, forward xz, top y, surfaces counted (world + 100 x track),
  * the game's height of that tyre over its road (metres, 0 on the ground; NaN: the game sent none near it), the wheel's travel against its
  * body (metres, + down out of the arch), its game tyre (an index; + 1000: a second part drawn for that tyre, moved with the lowest; -1
  * none), the step still easing out of it (metres); the highest surface within reach before the game's road capped it, and its id (a world
  * triangle; -2 - a game track batch's texture; -1 none), the game's road under the wheel (the plane through its car's tyres), how far the
  * wheel went down in all past its car's drop, the body's tilt onto its wheels and the tilt fitted before the limits (degrees), what was
- * left of where the wheel should stand (metres, + it stands over it), the body's own drop at its middle);
+ * left of where the wheel should stand (metres, + it stands over it), the body's own drop at its middle, the body's lift (metres: its
+ * wheels' travel could not keep a tyre on the ground out of the road), how much sooner its tilt came in than eased (0 .. 1));
  * returns how many */
 int render2_wheel_contacts(const R2Renderer *r, float *out, int max);
 /* the game's tyres this frame (4 floats each, glTF metres: the physics' contact point x, y, z; its height over the road, 0 while on the

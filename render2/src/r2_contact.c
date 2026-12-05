@@ -78,10 +78,10 @@ static void column(const R2Renderer *r, float x, float z, float top, Column *col
         }
     }
     /* the game's own track this frame: its opaque and cut-out batches (its decals are the cars' shadows and tyre marks; its blended
-     * draws are glows) */
+     * draws are glows; its effects, sparks, smoke, coins, are never ground) */
     for (int b = 0; b < r->ntrackBatches; b++) {
         const R2TrackBatch *tb = &r->trackBatches[b];
-        if (tb->kind & ~1) continue;
+        if ((tb->kind & ~1) || !tb->surface) continue;
         if (x < tb->lo[0] || x > tb->hi[0] || z < tb->lo[2] || z > tb->hi[2]) continue;
         for (uint32_t v = tb->first; v + 2 < tb->first + tb->count; v += 3) {
             const float *a = r->trackCpu[v].position, *bb = r->trackCpu[v + 1].position, *c = r->trackCpu[v + 2].position;
@@ -338,7 +338,7 @@ int r2_contact_shadows(const R2Renderer *r, float info[4], float (*out)[4], int 
  * mean of its wheels' gaps over the visible ground less the game's height of each tyre over its road (0 on the ground), within -1 m ..
  * +30 cm (so it stays the same few cm through a jump, and a car the game's frame shows sunk into a ramp comes out of it); without them,
  * its lowest tyre's gap while within the game's wheel offsets (-5 .. +16 cm), a car further up keeping the amount it had. Then the body
- * tilted onto its wheels and each wheel's travel against it (body_onto_wheels). View only: the game's cars, their physics and the camera
+ * tilted onto its wheels and each wheel's travel against it (body_fit, body_ease). View only: the game's cars, their physics and the camera
  * are untouched. Setting contact_settle 0 turns it off. */
 static float air_of(const float *o) { return isnan(o[16]) ? 0.0f : o[16]; }
 
@@ -370,6 +370,81 @@ static int wheel_of(const R2Renderer *r, int q, const SettleGroup *sg)
     int mine = 0;
     for (int g = 0; g < sg->n; g++) mine |= (int)r->wheelRec[q][0] == sg->rec[g];
     return mine;
+}
+
+/* a tyre's travel against its body this frame: where it should be (need, + down out of the arch), within contact_travel_up / _down; down
+ * at most contact_travel_rate a frame from where it was (prev, had: it was set last frame; on the ground, following its road down,
+ * contact_travel_rate_ground); up into the arch at once on the ground (the road pushes a tyre up, never through it), at the rate in the
+ * air */
+static float travel_step(const R2Renderer *r, float need, float prev, int had, int ground)
+{
+    float t = fminf(fmaxf(need, -r->contactTravelUp), r->contactTravelDown), down = ground ? r->contactTravelRateGround : r->contactTravelRate;
+    if (had) {
+        if (t > prev + down) t = prev + down;
+        if (!ground && t < prev - r->contactTravelRate) t = prev - r->contactTravelRate;
+    }
+    return t;
+}
+
+/* the turn onto slope (drop over x and z): about the horizontal axis (slope z, 0, -slope x) by atan |slope| (a point at (x, z) from the
+ * middle goes down by slope . (x, z)); column major, rot[3 * col + row] */
+static void slope_rotation(const float slope[2], float rot[9])
+{
+    for (int k = 0; k < 9; k++) rot[k] = k % 4 == 0 ? 1.0f : 0.0f;
+    float s2 = sqrtf(slope[0] * slope[0] + slope[1] * slope[1]);
+    if (s2 <= 1e-7f) return;
+    float ux = slope[1] / s2, uz = -slope[0] / s2, th = atanf(s2), cs = cosf(th), sn = sinf(th), ic = 1 - cs;
+    float R[3][3] = { { cs + ux * ux * ic, -uz * sn, ux * uz * ic }, { uz * sn, cs, -ux * sn }, { ux * uz * ic, ux * sn, cs + uz * uz * ic } };   /* (Rodrigues) */
+    for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++) rot[3 * col + row] = R[row][col];
+}
+
+/* the body as drawn eased onto its aim (the game's orientation plus the slope aimed for): critically damped, about 90 % there after
+ * contact_tilt_ease frames, its turning speed carried from frame to frame (so it starts and stops smoothly; the game's own swings of a
+ * car's pitch on a landing, a step a game frame, come in eased with it). Out: the slope as eased (at most maxSlope over the game's) and
+ * the speed after this frame */
+static void body_ease(const R2Renderer *r, const R2BodyTilt *bt, const float game[2], const float aim[2], float maxSlope, float out[2], float vel[2])
+{
+    if (!(r->contactTiltEase > 0)) return;   /* (0: at once) */
+    float om = 3.89f / r->contactTiltEase, e = expf(-om);
+    for (int a = 0; a < 2; a++) {
+        float target = game[a] + aim[a], x0 = bt->world[a] - target, v0 = bt->vel[a];
+        out[a] = target + (x0 + (v0 + om * x0)) * e - game[a];
+        vel[a] = (v0 - om * (v0 + om * x0)) * e;
+    }
+    float l = sqrtf(out[0] * out[0] + out[1] * out[1]);
+    if (l > maxSlope) { out[0] *= maxSlope / l; out[1] *= maxSlope / l; }
+}
+
+/* a body's place at slope s: its turn and drop (where its wheels best stand: x, z from its middle, v how far each should go down, w its
+ * weight), each lead tyre's travel (tb its rest position, prev / had its travel last frame, ground: the game has it on the road), and
+ * the lift: the body up by what the travel of a tyre on the ground cannot take up into the arch (never a tyre into the road); what that
+ * leaves the tyres on the ground floating over their road (the most) */
+typedef struct { float rot[9], down, lift, floating, travel[4]; } BodyFit;
+
+static void body_fit(const R2Renderer *r, const float s[2], int nt, const float *x, const float *z, const float *v, const float *w,
+                     const float (*tb)[3], const float *centre, const float gup[3], const float *prev, const int *had, const int *ground, BodyFit *bf)
+{
+    slope_rotation(s, bf->rot);
+    /* (the travel runs along the turned body's up axis: a tyre goes that much less far up or down, uy of it; a body whose model's up is
+     * not near the world's travels straight up and down, as r2_contact_settle moves its wheels) */
+    const float *m = bf->rot;
+    float uy = m[1] * gup[0] + m[4] * gup[1] + m[7] * gup[2];
+    if (!(uy >= 0.5f)) uy = 1.0f;
+    float sw = 0, down = 0, need[4], lift = 0;
+    for (int k = 0; k < nt; k++) { sw += w[k]; down += w[k] * (v[k] - s[0] * x[k] - s[1] * z[k]); }
+    down /= sw;
+    for (int k = 0; k < nt; k++) {
+        float p[3];
+        rigid_point(bf->rot, centre, down, tb[k], p);
+        need[k] = v[k] - (tb[k][1] - p[1]);
+        if (ground[k]) lift = fmaxf(lift, (-r->contactTravelUp - need[k] / uy) * uy);   /* (up into the arch is at once: only past it is a tyre left in the road) */
+    }
+    bf->down = down - lift; bf->lift = lift; bf->floating = 0;
+    for (int k = 0; k < nt; k++) {
+        float n = (need[k] + lift) / uy;   /* (the body up by the lift: each tyre that much further to go down) */
+        bf->travel[k] = travel_step(r, n, prev[k], had[k], ground[k]);
+        if (ground[k]) bf->floating = fmaxf(bf->floating, (n - bf->travel[k]) * uy);
+    }
 }
 
 void r2_contact_settle(R2Renderer *r)
@@ -473,7 +548,7 @@ void r2_contact_settle(R2Renderer *r)
      * step at a takeoff or a landing (the physics' tyre and the drawn wheel stand a little apart, so the road under one is not the surface
      * under the other) eases out over a few frames: halved each frame (once on the ground at most 3 cm of it is left). Without the game's
      * tyres: onto the surface within 30 cm, further off the amount it had. Where each should stand is how far below where the game has
-     * it: want[] (the body then takes what it can of that, body_onto_wheels below; a wheel of a car it cannot tilt is moved by it all) */
+     * it: want[] (the body then takes what it can of that, body_fit below; a wheel of a car it cannot tilt is moved by it all) */
     float pAt[R2_MAX_WHEELS][3], pDrop[R2_MAX_WHEELS], want[R2_MAX_WHEELS];
     int np = r->nwheelDrop;
     memcpy(pAt, r->wheelAt, sizeof pAt); memcpy(pDrop, r->wheelDrop, sizeof pDrop);
@@ -529,9 +604,9 @@ void r2_contact_settle(R2Renderer *r)
                     int ground = air < 0.02f, flip = ground != (st->air < 0.02f);
                     ease = st->ease * 0.5f;
                     if (flip) ease = held - target;
-                    /* on the ground at most 3 cm of it: a landing puts the tyre on the road (the game's own frame can show it sunk into the
-                     * road there, dead-reckoned through it) */
-                    if (ground) ease = fminf(fmaxf(ease, -0.03f), 0.03f);
+                    /* on the ground at most 3 cm of it, and only over the road, never into it: a landing puts the tyre on the road (the
+                     * game's own frame can show it sunk into the road there, dead-reckoned through it) */
+                    if (ground) ease = fminf(fmaxf(ease, -0.03f), 0.0f);
                     if (fabsf(ease) < 0.002f) ease = 0;
                 }
                 st->stamp = r->settleFrame; st->target = target; st->ease = ease; st->air = air;
@@ -547,14 +622,16 @@ void r2_contact_settle(R2Renderer *r)
     }
     /* the body onto its wheels: the game draws a car rigid, its wheels fixed to the body, while the physics has each tyre on its own road
      * (on a ramp it lands on the game's frame shows the nose sunk 60 cm into the ramp and the tail as far over it, for a few frames; over
-     * bumps a wheel each way). Moving each wheel onto its road against the body made it jump against the body (52 cm at a landing). Now
-     * the body takes what a rigid car can: the plane through where its wheels should stand (a drop and a tilt: a small turn about its
-     * middle on top of the game's own orientation, at most contact_tilt degrees, changing by at most contact_tilt_rate a frame, so it
-     * comes in and goes out smoothly over a takeoff and a landing; the wheels on the ground count fully, those in the air a quarter); each
-     * wheel then travels along its body's up axis for the rest, within contact_travel_up / _down of where the game has it on the body,
-     * at most contact_travel_rate a frame. What neither takes is left: [26] */
+     * bumps a wheel each way). The body takes what a rigid car can: the plane through where its wheels should stand (a drop and a tilt: a
+     * small turn about its middle on top of the game's own orientation, at most contact_tilt degrees; the wheels on the ground count fully,
+     * those in the air a quarter); each wheel then travels along its body's up axis for the rest (travel_step: up into the arch at once on
+     * the ground, down out of it at most contact_travel_rate a frame). The body as drawn eases onto its new tilt (body_ease: over about
+     * contact_tilt_ease frames, eased in and out), and where its wheels' travel cannot take what that leaves a wheel on the ground the body
+     * rises (body_fit): a tyre is never drawn into the surface it stands on. The tilt comes in sooner where easing would leave a wheel on
+     * the ground floating over its road (the body cannot rise off one wheel to clear another) or the body lifted more than contact_lift.
+     * What is left: [26]; the lift: [28]; how much sooner the tilt came in (0 eased .. 1 at once): [29] */
     int moved[R2_MAX_WHEELS] = { 0 };
-    float maxSlope = tanf(fmaxf(r->contactTilt, 0.0f) * 3.14159265f / 180.0f), rate = tanf(fmaxf(r->contactTiltRate, 0.0f) * 3.14159265f / 180.0f);
+    float maxSlope = tanf(fmaxf(r->contactTilt, 0.0f) * 3.14159265f / 180.0f);
     for (int gi = 0; gi < ngroups && r->contactTilt > 0; gi++) {
         SettleGroup *sg = &groups[gi];
         /* its wheels: one per game tyre (the lead part), of one game car */
@@ -571,45 +648,43 @@ void r2_contact_settle(R2Renderer *r)
         }
         if (nt < 3) continue;
         const float *c = sg->centre;
-        float x[4], z[4], v[4], w[4], pl[3];
+        float x[4], z[4], v[4], w[4], pl[3], tb[4][3], prev[4];
+        int had[4], ground[4];
         for (int k = 0; k < nt; k++) {
             const float *o = r->wheelRec[tw[k]];
-            x[k] = o[1] - c[0]; z[k] = o[3] - c[2]; v[k] = want[tw[k]]; w[k] = o[16] < 0.02f ? 1.0f : 0.25f;
+            /* (on the ground: the game has it there and render2 found a surface under it; with none found its aim is only held from before) */
+            x[k] = o[1] - c[0]; z[k] = o[3] - c[2]; v[k] = want[tw[k]]; ground[k] = o[16] < 0.02f && !isnan(leadGap[tw[k]]); w[k] = ground[k] ? 1.0f : 0.25f;
+            tb[k][0] = o[1]; tb[k][1] = o[2]; tb[k][2] = o[3];
+            const R2TyreSettle *st = &r->gameWheelState[r->wheelGame[tw[k]]];
+            had[k] = st->travelStamp == r->settleFrame - 1; prev[k] = had[k] ? st->travel : 0;
         }
         if (!plane_fit(nt, x, z, v, w, pl)) continue;
-        float fitted[2] = { pl[1], pl[2] }, sl = sqrtf(fitted[0] * fitted[0] + fitted[1] * fitted[1]), slope[2] = { fitted[0], fitted[1] };
-        if (sl > maxSlope) { slope[0] *= maxSlope / sl; slope[1] *= maxSlope / sl; }
-        /* (the rate is the body's as drawn: the game's frame swings the car's pitch on a landing faster than that and the tilt follows
-         * it at once, the car as drawn turning no faster than contact_tilt_rate more than the game turns it) */
+        float sl = sqrtf(pl[1] * pl[1] + pl[2] * pl[2]), aim[2] = { pl[1], pl[2] };
+        if (sl > maxSlope) { aim[0] *= maxSlope / sl; aim[1] *= maxSlope / sl; }
+        /* the game's own orientation (the drawn body's tilt is this plus the slope) */
         const float *gb = r->objectModel[1 + sg->rec[0]];
         float gup[3] = { gb[4], gb[5], gb[6] }, game[2] = { 0, 0 };
         v3_normalize(gup);
         if (gup[1] > 0.5f) { game[0] = gup[0] / gup[1]; game[1] = gup[2] / gup[1]; }
         R2BodyTilt *bt = &r->bodyTilt[gcar];
-        if (bt->stamp == r->settleFrame - 1) {
-            float aim[2] = { game[0] + slope[0], game[1] + slope[1] }, d0 = aim[0] - bt->world[0], d1 = aim[1] - bt->world[1], dl = sqrtf(d0 * d0 + d1 * d1);
-            float gd0 = game[0] - bt->game[0], gd1 = game[1] - bt->game[1], allow = rate + sqrtf(gd0 * gd0 + gd1 * gd1);
-            if (dl > allow) {
-                slope[0] = bt->world[0] + d0 * allow / dl - game[0]; slope[1] = bt->world[1] + d1 * allow / dl - game[1];
-                float s3 = sqrtf(slope[0] * slope[0] + slope[1] * slope[1]);
-                if (s3 > maxSlope) { slope[0] *= maxSlope / s3; slope[1] *= maxSlope / s3; }
-            }
+        float eased[2] = { aim[0], aim[1] }, vel[2] = { 0, 0 };
+        if (bt->stamp == r->settleFrame - 1) body_ease(r, bt, game, aim, maxSlope, eased, vel);
+        BodyFit fit, best;
+        float slope[2] = { eased[0], eased[1] }, sooner = 0, bestCost = 1e30f;
+        for (int i = 0; i <= 8; i++) {
+            float a = (float)i / 8.0f, s2[2] = { eased[0] + a * (aim[0] - eased[0]), eased[1] + a * (aim[1] - eased[1]) };
+            body_fit(r, s2, nt, x, z, v, w, tb, c, gup, prev, had, ground, &fit);
+            float cost = fmaxf(fit.floating - 0.015f, 0.0f) + fmaxf(fit.lift - r->contactLift, 0.0f);
+            if (cost < bestCost - 1e-5f) { bestCost = cost; best = fit; sooner = a; slope[0] = s2[0]; slope[1] = s2[1]; }
+            if (cost <= 0) break;
         }
-        bt->world[0] = game[0] + slope[0]; bt->world[1] = game[1] + slope[1]; bt->game[0] = game[0]; bt->game[1] = game[1]; bt->stamp = r->settleFrame;
-        /* its drop: where the wheels on the ground best stand with that tilt */
-        float sw = 0, down = 0;
-        for (int k = 0; k < nt; k++) { sw += w[k]; down += w[k] * (v[k] - slope[0] * x[k] - slope[1] * z[k]); }
-        down /= sw;
-        /* the turn: about the horizontal axis (slope z, 0, -slope x), by atan |slope| (a point at (x, z) from the middle goes down by
-         * slope . (x, z)) */
-        float rot[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
-        float s2 = sqrtf(slope[0] * slope[0] + slope[1] * slope[1]);
-        if (s2 > 1e-7f) {
-            float ux = slope[1] / s2, uz = -slope[0] / s2, th = atanf(s2), cs = cosf(th), sn = sinf(th), ic = 1 - cs;
-            /* (Rodrigues, column major: rot[3 * col + row]) */
-            float R[3][3] = { { cs + ux * ux * ic, -uz * sn, ux * uz * ic }, { uz * sn, cs, -ux * sn }, { ux * uz * ic, ux * sn, cs + uz * uz * ic } };
-            for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++) rot[3 * col + row] = R[row][col];
+        bt->world[0] = game[0] + slope[0]; bt->world[1] = game[1] + slope[1];
+        bt->vel[0] = vel[0] * (1 - sooner); bt->vel[1] = vel[1] * (1 - sooner); bt->stamp = r->settleFrame;
+        for (int k = 0; k < nt; k++) {
+            R2TyreSettle *st = &r->gameWheelState[r->wheelGame[tw[k]]];
+            st->travel = best.travel[k]; st->travelStamp = r->settleFrame;
         }
+        const float *rot = best.rot, down = best.down;
         /* the wheels' rest positions on the turned body (before it moves), then the body and its parts */
         float before[R2_MAX_WHEELS][3];
         for (int q = 0; q < r->nwheels; q++) { before[q][0] = r->wheelRec[q][1]; before[q][1] = r->wheelRec[q][2]; before[q][2] = r->wheelRec[q][3]; }
@@ -619,6 +694,7 @@ void r2_contact_settle(R2Renderer *r)
         float up[3] = { bw[4], bw[5], bw[6] };
         v3_normalize(up);
         if (up[1] < 0.5f) { up[0] = 0; up[1] = 1; up[2] = 0; }
+        float s2 = sqrtf(slope[0] * slope[0] + slope[1] * slope[1]);
         float tiltDeg = atanf(s2) * 180.0f / 3.14159265f, fitDeg = atanf(sl) * 180.0f / 3.14159265f;
         for (int q = 0; q < r->nwheels; q++) {
             float *o = r->wheelRec[q];
@@ -627,32 +703,28 @@ void r2_contact_settle(R2Renderer *r)
             float p[3];
             rigid_point(rot, c, down, before[q], p);
             float bodyDrop = before[q][1] - p[1];   /* how far the body took this wheel down */
-            /* its travel: the rest of where it should stand, as its tyre's (the lead part's) */
+            /* its travel: its tyre's (set above for the car's lead parts; a second part as its first) */
             int t = r->wheelGame[q];
-            float travel = 0, aim = want[lead[q]];
-            if (t >= 0) {
+            float travel;
+            if (t >= 0 && r->gameWheelState[t].travelStamp == r->settleFrame) travel = r->gameWheelState[t].travel;
+            else if (t >= 0) {
                 R2TyreSettle *st = &r->gameWheelState[t];
-                if (st->travelStamp == r->settleFrame) travel = st->travel;   /* (its second part) */
-                else {
-                    float lp[3];
-                    rigid_point(rot, c, down, before[lead[q]], lp);
-                    travel = fminf(fmaxf(aim - (before[lead[q]][1] - lp[1]), -r->contactTravelUp), r->contactTravelDown);
-                    if (st->travelStamp == r->settleFrame - 1) travel = st->travel + fminf(fmaxf(travel - st->travel, -r->contactTravelRate), r->contactTravelRate);
-                    st->travel = travel; st->travelStamp = r->settleFrame;
-                }
+                travel = travel_step(r, (want[lead[q]] - bodyDrop) / up[1], st->travel, st->travelStamp == r->settleFrame - 1, !isnan(o[16]) && o[16] < 0.02f);
+                st->travel = travel; st->travelStamp = r->settleFrame;
             } else
-                travel = fminf(fmaxf(want[q] - bodyDrop, -r->contactTravelUp), r->contactTravelDown);
+                travel = fminf(fmaxf((want[q] - bodyDrop) / up[1], -r->contactTravelUp), r->contactTravelDown);
             float *pw = r->objectModel[R2_OBJECT_PARTS + k];
             for (int a = 0; a < 3; a++) pw[12 + a] -= travel * up[a];
             float nc[3] = { p[0] - travel * up[0], p[1] - travel * up[1], p[2] - travel * up[2] };
             float dy = o[2] - nc[1];
             o[1] = nc[0]; o[2] = nc[1]; o[3] = nc[2]; o[4] -= dy;
-            o[17] = travel; o[23] = dy; o[24] = tiltDeg; o[25] = fitDeg; o[26] = want[q] - dy; o[27] = down;
+            o[17] = travel; o[23] = dy; o[24] = tiltDeg; o[25] = fitDeg; o[26] = want[q] - dy; o[27] = down; o[28] = best.lift; o[29] = sooner;
             moved[q] = 1;
         }
     }
     /* the wheels of a car not tilted (fewer than three of its game tyres seen: a car at the edge of the view; no game tyres): each moved
-     * by all of it, as before; a game tyre's wheel no faster than contact_travel_rate a frame from where it was */
+     * by all of it; a game tyre's wheel down out of the arch no faster than contact_travel_rate (on the ground _rate_ground) a frame from
+     * where it was, up at once on the ground (travel_step without its limits) */
     for (int q = 0; q < r->nwheels; q++) {
         if (moved[q]) continue;
         float *o = r->wheelRec[q], m = want[q];
@@ -661,7 +733,12 @@ void r2_contact_settle(R2Renderer *r)
             R2TyreSettle *st = &r->gameWheelState[t];
             if (st->travelStamp == r->settleFrame) m = st->travel;
             else {
-                if (st->travelStamp == r->settleFrame - 1) m = st->travel + fminf(fmaxf(m - st->travel, -r->contactTravelRate), r->contactTravelRate);
+                if (st->travelStamp == r->settleFrame - 1) {
+                    int ground = !isnan(o[16]) && o[16] < 0.02f;
+                    float down = ground ? r->contactTravelRateGround : r->contactTravelRate;
+                    if (m > st->travel + down) m = st->travel + down;
+                    if (!ground && m < st->travel - r->contactTravelRate) m = st->travel - r->contactTravelRate;
+                }
                 st->travel = m; st->travelStamp = r->settleFrame;
             }
         }

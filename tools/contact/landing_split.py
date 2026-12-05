@@ -3,7 +3,7 @@ tilt and the wheel's travel come in at their limited rates) and all the rest.
 
   python3 -I tools/contact/landing_split.py CONTACTS.ndjson OUT.json [--after 8]
 
-CONTACTS.ndjson   tools/contact/replay.sh r2 (render2_wheel_contacts, 28 floats a wheel)
+CONTACTS.ndjson   tools/contact/replay.sh r2 (render2_wheel_contacts, 28 or 30 floats a wheel)
 A sample: the lowest part drawn for a game tyre the game has on the ground ([16] 0) with a surface under it; its gap [4] - [14] (cm,
 + floating, - sunk). "landing" samples are those within --after fields (default 8) of that tyre's last frame in the air.
 """
