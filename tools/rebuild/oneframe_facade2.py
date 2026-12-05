@@ -57,6 +57,11 @@ def _emit(name, rgb, strength, base=0.2):
     return m
 
 
+# (phase 1g) the walls that still read near-black at night (the audit: 50c6, 34e3, 616c, 8b83's B107, b171's B113, c360's B133, ea16,
+# 2c83, ca5a): a higher floor in the texture's own hue
+HUE_FLOOR = {0x50c6bc2ae14c4b7e, 0x34e389b39cea1786, 0x616cae9c6cfa6c27, 0x8b8345bfae5d6daa, 0xb171acf1d4ecd7ed, 0xc360b1a8164d6808,
+             0xea1640eaf3aaad87, 0x2c834e2e79643014, 0xca5a7d5f82036f7f}
+HUE_FLOOR_WALL = 0.05
 NIGHT_WALL, NIGHT_TRIM = 0.024, 0.03   # linear luminance: the night floors of an SF building's wall and trim (phase 1f)
 
 
@@ -454,6 +459,9 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
         # own hue -- a dark painted wall (8b83's navy, 7e86's maroon, 50c6's teal) lifted to NIGHT_WALL's luminance, its trim to
         # NIGHT_TRIM; a lighter wall or trim is left as it is. The bay houses read at 0.031-0.036.)
         wall_l, trim_l = _floor(wall_l, NIGHT_WALL), _floor(trim_l, NIGHT_TRIM)
+    if int(key, 16) in HUE_FLOOR:
+        # (phase 1g: the near-black walls the audit could not read at night -- lifted further, in the texture's own hue)
+        wall_l, trim_l = _floor(wall_l, HUE_FLOOR_WALL), _floor(trim_l, HUE_FLOOR_WALL * 1.25)
     tint = lambda lin, tid: tuple(float(x) for x in (np.clip(lin / np.maximum(tex_mean(f'{art}/{tid}_albedo.png'), 1e-3), 0, 4) if tid else lin))
     tid, tile = st['wall_tex']
     painted = not st.get('ribbons') and not st.get('ashlar') and not st.get('trim_metal') and st.get('paint', True)
@@ -1347,41 +1355,53 @@ def cornice(M, pa, pb, hgt, depth, n, up=Vector((0, 0, 1))):
 BAY_PITCH = 4.6   # m: one canted bay to a flat (Marina / Richmond flats: a bay 3.4 m across at its back on a 4.6 m pitch)
 
 
-def bay_house_face(Hm, Wm):
-    """the canted-bay flats (oneframe_specs BAY_HOUSE) as one whole house on a face Hm high and Wm across: rows 0..128 span the face
-    from its foot to its top (the game lays the tile at many heights, and many pieces stop part way up it: each face is built as the
-    whole house the identification says it is, its wall the face's full height behind the bays, its cornice along the face's top).
-    A garage storey (its door between pilasters, a header over it), the bay on its bulging corbel through as many storeys as the
-    height holds (3.0-3.6 m each), a panelled spandrel and a sill course between storeys, the bay's cap under a bracketed cornice.
-    A face too narrow for a bay (< 3.2 m: a side return) gets a window in each storey instead. Returns the element list (rows of 128)
-    and the bay pitch in metres (None: the game's own tiling across)."""
+HOUSE_STOREYS = 3   # (the texture: three storeys of bays over the garage storey, a cornice -- 24bf, 68a1, 6eec, c360 alike)
+
+
+def bay_house_face(Hm, Wm, ntex=None):
+    """(phase 1g) the canted-bay flats (oneframe_specs BAY_HOUSE) as the texture draws them, whatever the piece's height: the garage
+    storey at the face's foot (its door between pilasters, a header over it), the bay on its bulging corbel through the texture's
+    three storeys (2.6-3.5 m each), a panelled spandrel and a sill course between them, the bay's cap under a bracketed cornice.
+    A piece taller than the house (about 16 m) keeps the house at its foot and is a plain wall above the cornice to a coping -- the
+    building behind, never extra storeys; a piece too short for three storeys at 2.6 m has two. A face too narrow for a bay
+    (< 3.2 m: a side return) gets a window in each storey instead.
+    ntex: the texture's tiles across the face (the game's own u): one bay to a tile, as the texture lays them; a tile wider than
+    6.5 m (the game stretching it) is laid at the 4.6 m pitch instead. Returns the element list (rows of 128 over the face) and
+    (bays across, None) or (None, None) for the game's own tiling."""
     q = 128.0 / Hm
-    corn = min(1.3, max(0.9, Hm * 0.075))
-    body = Hm - corn
-    hb, cb = 0.55, 0.85
-    n = int(max(1, min(4, round((body - 4.3) / 3.3))))
-    g = min(3.4, 2.9 + max(0.0, (body - 4.3) - n * 3.6))
     r = lambda m: m * q
+    g, hb, cb = 3.0, 0.55, 0.85
     foot = g + hb + cb
-    S = (body - foot) / n
+    corn = 1.1
+    n = HOUSE_STOREYS
+    S = (Hm - corn - foot) / n
+    if S < 2.6:
+        n = 2
+        S = max(2.2, (Hm - corn - foot) / n)
+    S = min(3.5, S)
+    body = foot + n * S
     storeys, bands = [], []
     for k in range(n):
         b0 = foot + k * S
-        w0 = b0 + min(0.7, S * 0.22)
-        w1 = min(b0 + S - 0.45, w0 + 2.3)
+        w0 = b0 + min(0.6, S * 0.2)
+        w1 = min(b0 + S - 0.4, w0 + 2.2)
         storeys.append((r(w0), r(w1)))
         if k < n - 1:
-            bands.append((r(w1 + 0.08), r(b0 + S + min(0.7, S * 0.22) - 0.08)))
+            bands.append((r(w1 + 0.08), r(b0 + S + min(0.6, S * 0.2) - 0.08)))
     els = [('garage', 4.5, 27.5, r(0.12), r(g - 0.1)), ('pilaster', 2, 4.5, 0, r(g + 0.05), 0.12), ('band', r(g), r(g + hb), 0.16)]
+    nb = None
     if Wm >= 3.2:
         els.append(('bay', 4, 9, 23, 28, r(foot), r(body), 0.8, storeys, bands, {'corbel': r(g + hb)}))
-        pitch = BAY_PITCH if Wm >= 0.7 * BAY_PITCH else None
+        if ntex is None or Wm / max(1, round(ntex)) > 6.5 or Wm / max(1, round(ntex)) < 3.4:
+            nb = max(1, int(round(Wm / BAY_PITCH)))
+        else:
+            nb = max(1, int(round(ntex)))
     else:
         els += [('win', 8, 24, a, b, {'surround': 0.08, 'hood': 0.1}) for (a, b) in storeys]
-        els += [('band', a, b, 0.1) for (a, b) in bands[:0]]
-        pitch = None
-    els.append(('cornice', r(body), 128.0, 0.55))
-    return els, pitch
+    els.append(('cornice', r(body), min(128.0, r(body + corn)), 0.55))
+    if Hm - (body + corn) > 0.6:   # (the plain wall above the house to the piece's top: a coping on it)
+        els.append(('band', r(Hm - 0.35), 128.0, 0.12))
+    return els, nb
 
 
 def _sweep(M, path, prof, mi, out_sign=1.0, up=Vector((0, 0, 1))):
@@ -1534,6 +1554,7 @@ def truss_face(M, pts, n, lamp_mi, steel_mi, plate_mi):
 # the face's plane, its outward normal): the banner laid on the face, flush, its print outward only, no pipe frame
 SIGN_BANDS = {}
 BANNER_FLUSH = {}
+BANNER_GROUND = {}   # (phase 1g) a free-standing banner's ground z under it: its frame's posts stand on it
 SIGN_CLEAR = 0.9   # metres between a sign band's top and the foot of a bay over it (its corbels hang ~0.6 m under the bay)
 
 
@@ -1562,6 +1583,80 @@ def _face_bands(bands, O, T, B, n, hull):
     return out
 
 
+def _square_hull(hull, O, T, B):
+    """(phase 1g) a face the original draws as a triangle (hull of three corners after merging): a right triangle with an upright
+    leg and a level leg is the corner of a building -- its texture's features and its wall on the largest upright rectangle in it
+    (half of each leg, from the right angle); any other triangle -- the wedges under a facade on a slope, the slivers at roof level
+    -- is not a wall of its own (None). Faces of four or more corners as they are."""
+    pts = [(u, v) for (u, v) in hull]
+    # (corners closer than 5 cm in the world are one)
+    q = []
+    for p in pts:
+        wp = O + T * p[0] + B * p[1]
+        if all((wp - (O + T * r[0] + B * r[1])).length > 0.05 for r in q):
+            q.append(p)
+    if len(q) >= 4:
+        return hull
+    if len(q) < 3:
+        return None
+    w = lambda p: O + T * p[0] + B * p[1]
+    for i in range(3):
+        a, b, c = q[i], q[(i + 1) % 3], q[(i + 2) % 3]
+        e1, e2 = w(b) - w(a), w(c) - w(a)
+        if e1.length < 1.0 or e2.length < 1.0:
+            continue
+        up1, up2 = abs(e1.normalized().z), abs(e2.normalized().z)
+        if (up1 > 0.98 and up2 < 0.02) or (up2 > 0.98 and up1 < 0.02):
+            if min(e1.length, e2.length) < 3.0:
+                return None
+            m1 = (a[0] + (b[0] - a[0]) * 0.5, a[1] + (b[1] - a[1]) * 0.5)
+            m2 = (a[0] + (c[0] - a[0]) * 0.5, a[1] + (c[1] - a[1]) * 0.5)
+            m3 = (m1[0] + m2[0] - a[0], m1[1] + m2[1] - a[1])
+            return convex_hull([a, m1, m3, m2])
+    return None
+
+
+def _hull_z(hull, world, u_, top):
+    """the face's foot (top False) or top z at u_, or None"""
+    zs_ = []
+    for i_ in range(len(hull)):
+        (ua, va), (ub, vb) = hull[i_], hull[(i_ + 1) % len(hull)]
+        if (ua - u_) * (ub - u_) <= 0 and abs(ub - ua) > 1e-9:
+            t_ = (u_ - ua) / (ub - ua)
+            zs_.append(world(u_, va + (vb - va) * t_).z)
+    return (max(zs_) if top else min(zs_)) if zs_ else None
+
+
+def _bay_on_foot(el, rect, vr, hull, world, room_ray, B, O, T):
+    """(phase 1g) a bay whose foot the face cuts: its rows from the face's foot up, when its top is on the face, the sides are on it,
+    and something stands under the foot (the building the original stacks this face on); else None"""
+    if room_ray is None or abs(B.z) < 1e-6:
+        return None
+    u0, u1 = rect[0] + 0.02, rect[2] - 0.02
+    if not (inside(hull, (u0, rect[3])) and inside(hull, (u1, rect[3]))) and not (inside(hull, (u0, rect[1])) and inside(hull, (u1, rect[1]))):
+        return None
+    feet = [_hull_z(hull, world, u0 + (u1 - u0) * k / 4, False) for k in range(5)]
+    tops = [_hull_z(hull, world, u0 + (u1 - u0) * k / 4, True) for k in range(5)]
+    if any(z is None for z in feet + tops):
+        return None
+    zf, zt = max(feet), min(tops)
+    r0, r1 = el[5], el[6]
+    z0, z1 = world(u0, vr(r0)).z, world(u0, vr(r1)).z
+    if abs(z1 - z0) < 1e-6:
+        return None
+    zlo, zhi = min(z0, z1), max(z0, z1)
+    zlo2, zhi2 = max(zlo, zf + 0.05), min(zhi, zt - 0.05)
+    if zhi2 - zlo2 < 2.0:
+        return None
+    um = (u0 + u1) / 2
+    pts = [world(u_, (zf - O.z - T.z * u_) / B.z) for u_ in (u0, um, u1)]
+    if room_ray([p + Vector((0, 0, 0.05)) for p in pts], Vector((0, 0, -1)), 1.5) >= 1.5:
+        return None
+    rz = lambda z: r0 + (z - z0) * (r1 - r0) / (z1 - z0)
+    ra, rb = sorted((rz(zlo2), rz(zhi2)))
+    return el[:5] + (ra, rb) + tuple(el[7:])
+
+
 def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room_ray=None, roles=None):
     """the new face(s) for the piece ob from its spec: (mesh, windows, lights) or None. roles: per face (face_groups2 order) its role
     in its building (tools/rebuild/structures.py): the texture's features on street faces only"""
@@ -1586,12 +1681,15 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
     lights = []
 
     def lit_of(x0, x1, r0, r1):
-        on = float(np.mean(region(tex, x0, x1, r0, r1) @ LUM)) > 0.38
-        if rnd.random() < 0.15:
-            on = not on
-        elif not on and rnd.random() < LIT_MORE:
-            on = True
-        return (LIT0 + rnd.randrange(3)) if on else None
+        # (phase 1g: a window is lit where the texture's own texels are lit -- its panes' bright quarter -- and only there, no dice;
+        # its brightness the texels', in the texture's own light colour (struct_materials))
+        lum_ = region(tex, x0, x1, r0, r1) @ LUM
+        if lum_.size == 0:
+            return None
+        hi_ = float(np.percentile(lum_, 75))
+        if hi_ < 0.36:
+            return None
+        return LIT0 + (0 if hi_ > 0.55 else (1 if hi_ > 0.45 else 2))
 
     M = Mesh()
     nwin = 0
@@ -1618,6 +1716,10 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
         hull = convex_hull(g['uv'])
         if len(hull) < 3:
             continue
+        if abs(n.z) <= 0.7 and not st.get('truss'):
+            hull = _square_hull(hull, O, T, B)
+            if hull is None:   # (a wedge: no wall of its own)
+                continue
         if abs(n.z) > 0.7:   # (a roof or a ledge's top: the original's surface, flat)
             continue
         world = lambda u, v, O=O, T=T, B=B: O + T * u + B * v
@@ -1648,14 +1750,36 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
         # a texel's snapping, is not a tile of its own: its elements would stand off the face)
         tiles = [tile_rows(j, B.z, H) for j in range(math.floor(vmin + 0.04), math.ceil(vmax - 0.04))]
         periods = lambda: [(i, (lambda x, i=i: 2 * i + x / W)) for i in range(math.floor(umin / 2) - 1, math.ceil(umax / 2) + 1)]
-        if st.get('house') == 'bay' and ztop - zfoot >= 7.0:
+        if st.get('house') == 'bay' and ztop - zfoot >= 7.0 and abs(B.z) > 1e-6:
             Wm = (umax - umin) * T.length
-            els_f, pitch = bay_house_face(ztop - zfoot, Wm)
-            vfoot = min((p[1] for p in hull), key=lambda v: world(0, v).z)
-            vtop = max((p[1] for p in hull), key=lambda v: world(0, v).z)
+            # (phase 1g: the house stands on the face's foot where the street is highest -- on a hill the piece's foot slopes, and a
+            # house laid from its lowest corner hung its bays over the sloping foot (dropped) and its cornice at the top; below the
+            # house's own garage storey at the low end, the garages run down to the street (clipped by the foot) over a plinth.
+            # Its height is to the lowest point of the face's top)
+            def prof(u_, top):
+                zs_ = []
+                for i_ in range(len(hull)):
+                    (ua, va), (ub, vb) = hull[i_], hull[(i_ + 1) % len(hull)]
+                    if (ua - u_) * (ub - u_) <= 0 and abs(ub - ua) > 1e-9:
+                        t_ = (u_ - ua) / (ub - ua)
+                        zs_.append(world(u_, va + (vb - va) * t_).z)
+                return (max(zs_) if top else min(zs_)) if zs_ else None
+            us_ = [umin + (umax - umin) * (0.06 + 0.88 * k_ / 8) for k_ in range(9)]
+            feet = [z_ for z_ in (prof(u_, False) for u_ in us_) if z_ is not None]
+            tops = [z_ for z_ in (prof(u_, True) for u_ in us_) if z_ is not None]
+            zhi = max(feet) if feet else zfoot
+            ztp = min(tops) if tops else ztop
+            if ztp - zhi < 7.0:   # (a foot so steep the house would not fit: from the lowest corner, as before)
+                zhi, ztp = zfoot, ztop
+            els_f, pitch = bay_house_face(ztp - zhi, Wm, ntex=(umax - umin) / 2.0)   # (the texture is half a bay, mirrored: a bay to two tiles)
+            vat = lambda z_: (z_ - O.z - T.z * (umin + umax) / 2) / B.z
+            vfoot, vtop = vat(zhi), vat(ztp)
+            if zhi - zfoot > 0.3:   # (the garages down to the street at the low end, at most 1.6 m more)
+                rr_ = 128.0 * -min(1.6, zhi - zfoot) / (ztp - zhi)
+                els_f = [(e[:3] + (rr_,) + e[4:]) if e[0] == 'garage' else e for e in els_f]
             tiles = [((lambda r, a=vfoot, b=vtop: a + (b - a) * r / 128.0), True)]
             if pitch:
-                nb = max(1, int(round(Wm / pitch)))
+                nb = pitch
                 kk = 2 * nb / (umax - umin)
                 periods = lambda nb=nb, kk=kk: [(i, (lambda x, i=i: umin + (2 * i + x / W) / kk)) for i in range(-1, nb + 1)]
         for vr, upright in tiles:
@@ -1676,6 +1800,19 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                             xs = mxx([el[1], el[2], el[3], el[4]])
                             r0, r1 = el[5], el[6]
                             rect = (ux(xs[0]), min(vr(r0), vr(r1)), ux(xs[3]), max(vr(r0), vr(r1)))
+                            # (phase 1g: a bay stands on its own wall -- one the face's corner or its sloping foot would leave
+                            # hanging over sky is not built; the wall there is plain)
+                            m_ = 0.02
+                            h_ = 0.08 * (rect[3] - rect[1])
+                            if not all(inside(hull, p_) for p_ in ((rect[0] + m_, rect[1] - h_), (rect[2] - m_, rect[1] - h_),
+                                                                   (rect[2] - m_, rect[3] + h_), (rect[0] + m_, rect[3] + h_))):
+                                # (a face that is only the upper part of a house -- the original stacks it on the building under
+                                # it: the bay starts at the face's foot where that building holds it up; over sky, none)
+                                el2 = _bay_on_foot(el, rect, vr, hull, world, room_ray, B, O, T)
+                                if el2 is None:
+                                    continue
+                                el = el2
+                                rect = (rect[0], min(vr(el[5]), vr(el[6])), rect[2], max(vr(el[5]), vr(el[6])))
                             bays.append((el, [ux(x) for x in xs], vr, rect))
                             continue
                         if kind == 'ribbon':
@@ -1696,7 +1833,8 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                                 continue
                             share = (rc_[2] - rc_[0]) / (rect[2] - rect[0])
                             vshare = (rc_[3] - rc_[1]) / (rect[3] - rect[1])
-                            if kind in OPENINGS and (share < 0.3 or vshare < 0.6):
+                            # (a garage, door or shopfront the sloping foot cuts keeps its upper part: the street rises along it)
+                            if kind in OPENINGS and (share < 0.3 or vshare < (0.3 if kind in ('garage', 'door', 'shop') else 0.6)):
                                 continue
                             if kind == 'column' and share < 0.6:   # (a sliver of a round column at the piece's edge: none)
                                 continue
@@ -1946,9 +2084,11 @@ PROPS = {
     # stood on its lowest edge, up to the piece's top)
     0x71fc78d0d9e9d6d4: 'brickwall',
     # the elevated rail beam with its cyan-lit edge
-    0x59d7fcaeeb1ba710: 'railbeam',
+    0x59d7fcaeeb1ba710: 'girder',   # (phase 1g: the guideway girder -- a deep steel I-beam under its cyan-lit rail, GL 1276/1306)
     # props and trims
-    0xbcdfd03f914522bb: 'grille', 0x5db7e6207f1d03c5: 'barrier', 0xd3869261ad5f68ee: 'paint',
+    # (phase 1g re-identified: bcdf is the guideway's teal box beam with its cyan-lit top (GL 1279/1309), not a vent grille; 5db7
+    # is the start gantry's polished chrome leg with bolted plates (GL 1288/1318), not a concrete post)
+    0xbcdfd03f914522bb: 'guidebeam', 0x5db7e6207f1d03c5: 'gantryleg', 0xd3869261ad5f68ee: 'paint',
     # (phase 1b's kiosk reading, kept for reference: phase 1d builds these five keys as one cable car, CABLECAR / cablecar())
     0xa811d7c45f0ca659: 'kiosk_glass', 0x63ad8b2f991ffec4: 'kiosk_timber',
     0x0000000000000000: 'plain',
@@ -2058,13 +2198,19 @@ def original_art(key, tex):
         if PACK_DIR and os.path.exists(pp):
             im = bpy.data.images.load(pp, check_existing=True)
             w, h = im.size
-            if abs(w / h - tex.shape[1] / tex.shape[0]) < 0.02 * w / h:
-                px = np.asarray(im.pixels[:], np.float32).reshape(h, w, 4)[::-1]
-                a = px
+            if w * h > tex.shape[0] * tex.shape[1]:
+                # (phase 1g: the pack's art is the sharper -- the Dreamcast's, often drawn square where the N64's is 2:1: laid at the
+                # N64's aspect, as the game's uv stretch it over the piece, by a smooth resample, never Scale2x blocks)
+                ih = max(256, int(round(1024 * tex.shape[0] / tex.shape[1])))
+                im2 = im.copy()
+                im2.scale(1024, ih)
+                a = np.asarray(im2.pixels[:], np.float32).reshape(ih, 1024, 4)[::-1]
+                bpy.data.images.remove(im2)
             break
-    while a.shape[1] < 512:
-        a = scale2x(a)
-    a = _soften(a)
+    if a.shape[1] < 512:
+        while a.shape[1] < 512:
+            a = scale2x(a)
+        a = _soften(a)
     h, w = a.shape[:2]
     out = bpy.data.images.new(f'of_art_{k}', w, h, alpha=True)
     out.pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
@@ -2101,6 +2247,7 @@ def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None):
     t = nt.nodes.new('ShaderNodeTexImage')
     t.image = image
     t.interpolation = 'Cubic'
+    t.extension = 'EXTEND'   # (phase 1g: printed one-off art -- its edge never bleeds in the next row's texels)
     nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
     b.inputs['Roughness'].default_value = rough
     if glow:
@@ -2227,6 +2374,28 @@ def _toward(eye, me):
     return eye
 
 
+def once_uv(me):
+    """(phase 1g) one-off art (a banner, a sign, a mural) laid once: where the original's uv run over more than 1.3 tiles across or up
+    (the game repeating the print along a long piece), the middle tile is kept and the rest of the piece carries the print's own edge
+    (its ground colour: the material's image extends its edge, never repeats)"""
+    uvl = me.uv_layers.active
+    if uvl is None or not len(uvl.data):
+        return
+    us = [d.uv[0] for d in uvl.data]
+    vs = [d.uv[1] for d in uvl.data]
+    for k, vals in ((0, us), (1, vs)):
+        lo, hi = min(vals), max(vals)
+        if hi - lo > 1.3:
+            c = math.floor((lo + hi) / 2.0)
+            for d in uvl.data:
+                d.uv[k] = d.uv[k] - c
+        elif lo < -0.02 or hi > 1.02:   # (one print, offset by whole tiles)
+            c = math.floor(lo + 0.02)
+            if hi - c <= 1.05:
+                for d in uvl.data:
+                    d.uv[k] = d.uv[k] - c
+
+
 def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
     """phase 1c's props, as identified (identify/<key>.md): (me, mods, kind) or None"""
     k = '%016x' % key
@@ -2236,7 +2405,8 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         # (phase 1g) on a building's street storey: laid on its face, 3 cm proud, its outward print only, no frame
         O_, n_, ax_, u0_, u1_ = BANNER_FLUSH[src.name]
         im = original_art(key, tex)
-        m_ = art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.35)
+        once_uv(me)
+        m_ = art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12)
         nt_ = m_.node_tree   # (seen from behind -- from inside a building it runs into: nothing)
         out_ = next(nd for nd in nt_.nodes if nd.type == 'OUTPUT_MATERIAL')
         src_sock = out_.inputs['Surface'].links[0].from_socket
@@ -2264,7 +2434,9 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         return me, mods, 'banner'
     if kind == 'banner':
         im = original_art(key, tex)
-        me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.35)))
+        if key != 0x5c07b56ad05c8a36:
+            once_uv(me)
+        me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12)))
         for p_ in me.polygons:   # (each printed side 6 mm out along its own facing, so a two-sided banner's two prints never fight)
             for vi in p_.vertices:
                 me.vertices[vi].co += p_.normal * 0.006
@@ -2285,8 +2457,10 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
             for z in ((z1 - 0.02,) if key == 0x5c07b56ad05c8a36 else (z0 + 0.02, z1 - 0.02)):
                 _add_cyl(vs, fs, pa(a0, z), pa(a1, z), 0.024, 1)
             if key != 0x5c07b56ad05c8a36:   # (the checker hangs from its head pipe on the gantry: no posts)
+                zg = BANNER_GROUND.get(src.name)
+                zg = min(z0, zg) if zg is not None else z0
                 for a in (a0, a1):
-                    _add_cyl(vs, fs, pa(a, z0 - 0.0), pa(a, z1 + 0.05), 0.03, 1)
+                    _add_cyl(vs, fs, pa(a, zg), pa(a, z1 + 0.05), 0.03 if zg > z0 - 0.5 else 0.05, 1)
         _append_geo(me, vs, fs)
         return me, mods, 'banner'
     if kind == 'grille':   # (phase 1d: the grille in the original's own art, upscaled, on a thin steel plate)
@@ -2454,6 +2628,54 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         me2.update()
         bpy.data.meshes.remove(me)
         return me2, mods, 'brickwall'
+    if kind in ('girder', 'guidebeam'):
+        # (phase 1g) the guideway: girder (59d7) -- the original's strip is the rail's face, laid on a cyan-lit rail, and under it a
+        # deep silver-lavender steel I-beam (web and flanges); guidebeam (bcdf) -- a teal steel box beam behind the original's face,
+        # a cyan-lit strip along its top. The art in the original's own colours; the lit parts glow cyan
+        im = original_art(key, tex)
+        me.materials.append(art_material(f'of_fac1c_{k}_face', im, 0.35, 0.6 if kind == 'girder' else 0.0, 'green' if kind == 'girder' else None))
+        steel_rgb = (0.30, 0.29, 0.36) if kind == 'girder' else (0.04, 0.16, 0.17)
+        me.materials.append(flat_material(f'of_fac1c_{k}_steel', steel_rgb, 0.3, 0.85))
+        me.materials.append(flat_material(f'of_fac1c_{k}_cyan', (0.05, 0.5, 0.6), 0.2, 0.0, (0.15, 0.9, 1.0), 10.0))
+        vs, fs = [], []
+        for hz, r_, a0, a1, z0, z1, dpl, polys in _planes(me):
+            nn = hz if hz.dot(eye - me.polygons[polys[0]].center) > 0 else -hz
+            base = hz * dpl
+            mid = lambda z, d=0.0: base + r_ * ((a0 + a1) / 2) + Vector((0, 0, z)) - nn * d
+            hl = r_ * ((a1 - a0) / 2)
+            if kind == 'girder':
+                dep, fw = 1.1, 0.28
+                _add_box(vs, fs, mid(z1 + 0.06, fw), hl, nn * 0.07, Vector((0, 0, 0.06)), 2)          # the rail, lit
+                _add_box(vs, fs, mid(z0 - 0.04, fw), hl, nn * fw, Vector((0, 0, 0.04)), 1)            # top flange
+                _add_box(vs, fs, mid(z0 - dep / 2, fw), hl, nn * 0.03, Vector((0, 0, dep / 2)), 1)    # web
+                _add_box(vs, fs, mid(z0 - dep, fw), hl, nn * fw, Vector((0, 0, 0.05)), 1)             # bottom flange
+                L = (a1 - a0)
+                for i in range(int(L / 1.5) + 1):                                                    # web stiffeners
+                    a = a0 + 0.1 + (L - 0.2) * i / max(1, int(L / 1.5))
+                    _add_box(vs, fs, base + r_ * a + Vector((0, 0, z0 - dep / 2)) - nn * fw, r_ * 0.02, nn * (fw - 0.02), Vector((0, 0, dep / 2 - 0.05)), 1)
+            else:
+                d = 1.0
+                _add_box(vs, fs, mid((z0 + z1) / 2, d / 2 + 0.01), hl, nn * (d / 2), Vector((0, 0, (z1 - z0) / 2)), 1)
+                _add_box(vs, fs, mid(z1 + 0.03, d / 2 + 0.01), hl, nn * (d / 2), Vector((0, 0, 0.03)), 2)
+        _append_geo(me, vs, fs)
+        return me, mods, kind
+    if kind == 'gantryleg':
+        # (phase 1g) the start gantry's leg: polished chrome round the original's piece (its plates' art on it), bolted plates at its
+        # foot and head
+        im = original_art(key, tex)
+        me.materials.append(art_material(f'of_fac1c_{k}_plate', im, 0.2, 0.0))
+        me.materials.append(flat_material(f'of_fac1c_{k}_chrome', (0.62, 0.63, 0.66), 0.08, 1.0))
+        vs, fs = [], []
+        allv = [v.co for v in me.vertices]
+        if allv:
+            c = sum(allv, Vector()) / len(allv)
+            z0, z1 = min(v.z for v in allv), max(v.z for v in allv)
+            rad = max(0.18, min(0.45, max(Vector((v.x - c.x, v.y - c.y, 0)).length for v in allv) * 0.9))
+            _add_cyl(vs, fs, Vector((c.x, c.y, z0)), Vector((c.x, c.y, z1)), rad, 1, 16)
+            for z in (z0 + 0.15, z1 - 0.15):
+                _add_box(vs, fs, Vector((c.x, c.y, z)), Vector((rad * 1.5, 0, 0)), Vector((0, rad * 1.5, 0)), Vector((0, 0, 0.12)), 1)
+        _append_geo(me, vs, fs)
+        return me, mods, 'gantryleg'
     if kind == 'railbeam':
         # (the guideway beam: a grey box girder, the original's slotted face on it, a cyan-lit strip along its lower edge)
         im = original_art(key, tex)

@@ -2635,6 +2635,7 @@ def phase1b_buildings(sc, base_col, col, d):
                 if gimg[src['n64_tex']] is not None:
                     gimg[src['n64_tex']].pack()
             im_ = gimg[src['n64_tex']]
+            one_copy(src)
             if im_ is not None and int(src['n64_tex'], 16) not in ADDITIVE_OBJECTS:
                 # (phase 1g: as the game blends it -- its texels unlit, their alpha cut out (an alpha of only 0 and 1: tested) or
                 # blended, never an opaque card, never its alpha read as black)
@@ -2712,6 +2713,10 @@ def phase1b_buildings(sc, base_col, col, d):
         if extra:   # (the stretch's pieces v2's scene lacks: shown only with --stretch)
             for o in (fac[-1:] if key in F2.STRUCT else props[-1:]):
                 o.hide_render = True
+    # (phase 1g) each building owns the space behind its own facades: what of a rebuilt structure or prop passes behind another
+    # building's original face is cut away there (tools/rebuild/clip_lots.py)
+    import clip_lots
+    clip_lots.clip(fac + props, lot_owners(base_col), mains=main_faces(), structs={o.name for o in fac})
     for lt, src, extra in lamps_:
         ld = bpy.data.lights.new('of_fac1b_lamp_%s' % src.name, 'SPOT' if lt['down'] else 'POINT')
         ld.energy = lt['power']
@@ -2775,6 +2780,80 @@ def phase1b_buildings(sc, base_col, col, d):
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'remaster.blend'))
 
 
+def main_faces():
+    """(phase 1g) each piece's main-facade faces' outward normals (OUT/structures.json)"""
+    sj = json.load(open(os.path.join(OUT, 'structures.json')))['buildings']
+    out = {}
+    for s in sj:
+        for f in s['faces']:
+            if f[3] == 'main facade':
+                out.setdefault(f[0], []).append(f[5])
+    return out
+
+
+def one_copy(src):
+    """(phase 1g) a game object once: the capture holds a moving or spinning object in several states at once (the cable car's
+    boards three times, the coins' discs crossed, the pods' skirts stacked, the gondola's panels doubled) -- the game draws one.
+    The piece's loose parts that are copies of one another (the same triangles, the same uv, the same shape: a part moved or turned)
+    are kept once, the first. Prints what it dropped."""
+    me = src.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    uvl = bm.loops.layers.uv.active
+    seen_f = set()
+    parts = []
+    for f in bm.faces:
+        if f.index in seen_f:
+            continue
+        stack, comp = [f], []
+        seen_f.add(f.index)
+        while stack:
+            g = stack.pop()
+            comp.append(g)
+            for e in g.edges:
+                for h in e.link_faces:
+                    if h.index not in seen_f:
+                        seen_f.add(h.index)
+                        stack.append(h)
+        parts.append(comp)
+    sig_of = {}
+    dead = []
+    for comp in parts:
+        uvs = sorted((round(l[uvl].uv[0], 3), round(l[uvl].uv[1], 3)) for g in comp for l in g.loops) if uvl else []
+        el = sorted(round(e.calc_length(), 2) for e in {e for g in comp for e in g.edges})
+        sig = (len(comp), tuple(uvs), tuple(el))
+        vs_ = [v.co for g in comp for v in g.verts]
+        c_ = sum(vs_, Vector()) / len(vs_)
+        ext_ = max((v - c_).length for v in vs_)
+        # (a copy within its own size of the kept one: another state of it; identical parts elsewhere -- a row of flags -- stay)
+        if any((c_ - c2).length < max(0.5, 1.6 * ext_) for c2 in sig_of.get(sig, [])):
+            dead += comp
+        else:
+            sig_of.setdefault(sig, []).append(c_)
+    if dead:
+        bmesh.ops.delete(bm, geom=dead, context='FACES')
+        bm.to_mesh(me)
+        me.update()
+        print('ONE COPY', src.name, 'dropped', len(dead), 'of', len(me.polygons) + len(dead), 'faces')
+    bm.free()
+
+
+def lot_owners(base_col):
+    """(phase 1g) each built object's source pieces and their structure (OUT/structures.json, structures.py): {built name: [(piece,
+    structure id)]}; a piece no structure holds is its own"""
+    sj = json.load(open(os.path.join(OUT, 'structures.json')))['buildings']
+    sid_of = {p: s['id'] for s in sj for p in s['pieces']}
+    out = {}
+    for ob in bpy.data.objects:
+        if not ob.get('facade_kind') or ob.get('game_object'):
+            continue
+        names = [n for n in (ob.get('replaces_all') or ob.get('replaces') or '').split(',') if n]
+        srcs = [(base_col.objects[n], sid_of.get(n, 'P:' + n)) for n in names if n in base_col.objects]
+        if srcs:
+            out[ob.name] = srcs
+    return out
+
+
 def signs_on_buildings(base_col, keys, dup, gobj):
     """(phase 1g) each banner, sign or mural piece standing on a building's street storey: parallel to one of the building's faces
     (within 32 degrees), within 1.6 m of its plane, over its width, its foot within 3 m of the face's foot -> F2.SIGN_BANDS, F2.BANNER_FLUSH
@@ -2835,6 +2914,63 @@ def signs_on_buildings(base_col, keys, dup, gobj):
         for h in hits:
             F2.SIGN_BANDS.setdefault(h[0].name, []).append(vs)
         F2.BANNER_FLUSH[o.name] = (O, n_out, ax, pu0, pu1)
+    # (phase 1g) a banner on no building's face: on its barrier or wall -- the nearest surface of the venue's own pieces behind or in
+    # front of it (within 1.2 m, facing it: a barrier, a retaining wall, the untextured side of a building), laid flush on it; on
+    # none, its frame's posts stand down to the ground under it (never a board hanging in the air)
+    from mathutils.bvhtree import BVHTree
+    F2.BANNER_GROUND.clear()
+    hv, hf = [], []
+    for o in base_col.objects:
+        k = int(o['n64_tex'], 16)
+        if F2.PROPS.get(k) == 'banner' or o.name in gobj or o.name in dup:
+            continue
+        mw = o.matrix_world
+        b0 = len(hv)
+        hv += [mw @ v.co for v in o.data.vertices]
+        hf += [tuple(b0 + i for i in p.vertices) for p in o.data.polygons]
+    host = BVHTree.FromPolygons(hv, hf) if hf else None
+    nflush = nground = 0
+    for o in base_col.objects:
+        k = int(o['n64_tex'], 16)
+        if (k not in keys or F2.PROPS.get(k) != 'banner' or k in (0x5c07b56ad05c8a36, 0x75be46f09e35ba2e) or o.name in dup
+                or o.name in gobj or o.name in F2.BANNER_FLUSH or host is None or not o.data.polygons):
+            continue
+        if all(abs(p.normal.z) > 0.7 for p in o.data.polygons):
+            continue
+        mw = o.matrix_world
+        vs = [mw @ v.co for v in o.data.vertices]
+        big = max(o.data.polygons, key=lambda p: p.area)
+        nb = (mw.to_3x3() @ big.normal).normalized()
+        nb = Vector((nb.x, nb.y, 0)).normalized() if Vector((nb.x, nb.y, 0)).length > 1e-3 else nb
+        c = sum(vs, Vector()) / len(vs)
+        ax = Vector((-nb.y, nb.x, 0)).normalized()
+        bu = [v.dot(ax) for v in vs]
+        zs = [v.z for v in vs]
+        best = None
+        for sgn in (1, -1):
+            d_ = nb * sgn
+            ds = []
+            for fu in (0.2, 0.5, 0.8):
+                for fz in (0.25, 0.75):
+                    q = c + ax * ((min(bu) + (max(bu) - min(bu)) * fu) - c.dot(ax)) + Vector((0, 0, (min(zs) + (max(zs) - min(zs)) * fz) - c.z))
+                    h = host.ray_cast(q - d_ * 0.05, d_, 1.25)
+                    if h[0] is not None and abs(h[1].dot(nb)) > 0.9:
+                        ds.append((h[3], h[0], h[1]))
+            if len(ds) >= 4:
+                dm = sorted(ds)[len(ds) // 2]
+                if best is None or dm[0] < best[0]:
+                    best = (dm[0], dm[1], dm[2], sgn)
+        if best is not None:
+            _, hp, hn, sgn = best
+            n_out = -nb * sgn   # (the banner on the host's side facing it)
+            F2.BANNER_FLUSH[o.name] = (hp, n_out, ax, min(bu) - 0.01, max(bu) + 0.01)
+            nflush += 1
+            continue
+        h = host.ray_cast(Vector((c.x, c.y, min(zs) - 0.02)), Vector((0, 0, -1)), 30.0)
+        if h[0] is not None:
+            F2.BANNER_GROUND[o.name] = h[0].z
+            nground += 1
+    print('BANNERS on their barrier or wall (phase 1g):', nflush, '; on posts to the ground:', nground)
     print('SIGNS on buildings (phase 1g):', len(F2.BANNER_FLUSH), sorted((k[4:20] + k[20:], ) for k in F2.BANNER_FLUSH)[:30],
           '-> buildings', sorted(F2.SIGN_BANDS))
 
@@ -2964,7 +3100,10 @@ def crops1b():
             x = Vector((0, 0, 1)).cross(z).normalized() if abs(z.z) < 0.99 else Vector((1, 0, 0))
             y = z.cross(x)
             cam.matrix_world = Matrix.Translation(pos) @ Matrix((x, y, z)).transposed().to_4x4()
-            sc.cycles.samples = samples
+            # (phase 1g: the chain link's wires are thinner than a pixel from most of these cameras -- the denoiser smeared them into
+            # a milky sheet; the fence's shots are rendered at more samples, undenoised, as field 1429 reads it: see-through wire)
+            sc.cycles.use_denoising = key != FENCE_KEY
+            sc.cycles.samples = samples if key != FENCE_KEY else max(samples, 256)
             sc.render.filepath = os.path.join(od, f'{k}_{tag}.png')
             if flat:
                 sc.world = flat_w
@@ -3063,6 +3202,9 @@ def structviews():
     bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'remaster.blend'), load_ui=False)
     sc = bpy.context.scene
     js = json.load(open(os.path.join(OUT, 'structures.json')))['buildings']
+    only = opt('--only', '')
+    if only:   # (a subset: --only B024,B026)
+        js = [s for s in js if s['id'] in only.split(',')]
     od = os.path.join(OUT, 'structviews')
     os.makedirs(od, exist_ok=True)
     new = [o for o in sc.objects if o.get('replaces') and o.type in ('MESH', 'CURVES')]
@@ -3099,9 +3241,18 @@ def structviews():
         if only and b['id'] not in only:
             continue
         mine = [o for pn in b['pieces'] for o in by_src.get(pn, [])]
+        shown_src = []
         if not mine:
-            print('SV', b['id'], 'nothing built')
-            continue
+            # (phase 1g: a structure with nothing of its own built -- a game object the game draws, the original's bay prisms the
+            # house's front carries, a doubled copy built once elsewhere: its sheet shows its place as the scene has it, the game
+            # object as the game draws it)
+            mine = [bpy.data.objects[pn] for pn in b['pieces'] if pn in bpy.data.objects]
+            shown_src = [o for o in mine if o.get('game_object')]
+            for o in shown_src:
+                o.hide_render = False
+            print('SV', b['id'], 'nothing built: its place', [o.name for o in mine])
+            if not mine:
+                continue
         bb = [o.matrix_world @ Vector(q) for o in mine for q in o.bound_box]
         lo = Vector((min(q.x for q in bb), min(q.y for q in bb), min(q.z for q in bb)))
         hi = Vector((max(q.x for q in bb), max(q.y for q in bb), max(q.z for q in bb)))
@@ -3132,7 +3283,12 @@ def structviews():
         cam.matrix_world = Matrix.Translation(p34) @ Matrix((x, y, z)).transposed().to_4x4()
         fill.matrix_world = Matrix.Translation(p34) @ ((c - p34).normalized() - Vector((0, 0, 0.3))).normalized().to_track_quat('-Z', 'Y').to_matrix().to_4x4()
         sc.render.filepath = os.path.join(od, b['id'] + '.png')
+        for o in mine:
+            if o not in meshes and not o.get('game_object'):
+                o.hide_render = True
         bpy.ops.render.render(write_still=True)
+        for o in shown_src:
+            o.hide_render = True
         print('SV', b['id'], len(mine), 'objects', len(near), 'neighbours', 'size %.1f m' % (2 * ext))
 
 
