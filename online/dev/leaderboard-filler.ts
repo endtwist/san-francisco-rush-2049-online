@@ -173,11 +173,52 @@ function candidateSpecs(f: Family): { setup: RunSetup; driver: Driver }[] {
   return specs;
 }
 
+/**
+ * More candidates for a family (generate --extra N, added to its file): the drone pilot with longer and more frequent lifts off the gas
+ * and a wider steering gain, so the field also has the runs of a driver a little off the pace (the plain pilot's runs bunch up on some
+ * tracks). A stunt arena's extras vary the car and the steering only.
+ */
+function extraSpecs(f: Family, n: number): { setup: RunSetup; driver: Driver }[] {
+  const r = rng(hashText(`${f.id}:extra`));
+  const out: { setup: RunSetup; driver: Driver }[] = [];
+  for (let i = 0; i < n; i++) {
+    const car = Math.floor(r() * 13);
+    out.push({
+      setup: {
+        mode: f.mode,
+        track: f.track,
+        direction: f.direction,
+        car,
+        paint: Math.floor(r() * 4) - 1,
+        seed: Math.floor(r() * 0xffffffff),
+        ...(f.mode === 'race' && i % 2 === 0 ? { drones: false } : {}),
+      },
+      driver:
+        f.mode === 'race'
+          ? {
+              gain: [0.8, 0.9, 1, 1.1, 1.2][Math.floor(r() * 5)],
+              liftEvery: [90, 120, 150, 180][Math.floor(r() * 4)],
+              liftFor: [12, 18, 24, 30][Math.floor(r() * 4)],
+              holdTicks: [0, 30, 60, 120][Math.floor(r() * 4)],
+            }
+          : {
+              gain: [0.7, 0.8, 0.85, 0.9, 1, 1.1, 1.2][Math.floor(r() * 7)],
+              liftEvery: [0, 0, 240, 300][Math.floor(r() * 4)],
+              liftFor: [6, 10][Math.floor(r() * 2)],
+              holdTicks: [0, 30, 60][Math.floor(r() * 3)],
+            },
+    });
+  }
+  return out;
+}
+
 async function generateFamily(f: Family, outDir: string) {
   const file = path.join(outDir, `cand.${f.id}.json`);
   const verifier = new WasmRunVerifier(MODULE, RES);
-  const kept: Candidate[] = [];
-  for (const { setup, driver } of candidateSpecs(f)) {
+  const extra = Number(opt('extra', '0'));
+  const kept: Candidate[] =
+    extra > 0 && existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Candidate[]) : [];
+  for (const { setup, driver } of extra > 0 ? extraSpecs(f, extra) : candidateSpecs(f)) {
     const t0 = Date.now();
     const d = await drive(setup, driver);
     if (!d) {
@@ -371,31 +412,51 @@ interface PlanEntry {
 }
 
 /**
- * The filler of a family: `per` runs spread over the slower part of the candidates. The fastest candidate (the best car and driver the
- * search found: the skilled reference) and everything within 4% of it are left out, so a filler entry is never near the top; the rest are
- * spread evenly from there to the slowest finishing run within 25% of the reference.
+ * The filler of a family: `per` runs spread evenly over a window well behind the references, so no filler entry is near the top.
+ *  race:  the reference R is the faster of the search's best run (the skilled reference) and the fastest drone (the AI reference); the
+ *         window is 6% to 30% slower than R and at least 4% slower than the skilled run, and each run's best lap is at least 3%
+ *         slower than the best lap of either reference (2% than the skilled run's).
+ *  stunt: the reference S is the search's best score, unless it stands alone (more than twice the next best: a lucky run, not a level
+ *         of play), when the next best is S; the window is 12% to 65% of S, and at least 300 points.
+ * Returns the picked runs and the references.
  */
-function pickFamily(cands: Candidate[], per: number): Candidate[] {
-  if (cands.length === 0) return [];
+function pickFamily(
+  cands: Candidate[],
+  per: number,
+  ai: { estTimeMs: number; lap2Ms: number }[],
+): { picked: Candidate[]; ref: number; lapRef: number } {
+  if (cands.length === 0) return { picked: [], ref: 0, lapRef: 0 };
   const isStunt = cands[0].setup.mode === 'stunt';
-  const score = (c: Candidate) => (isStunt ? -c.result.stuntScore : c.result.timeMs);
-  const sorted = [...cands].sort((a, b) => score(a) - score(b));
-  const ref = score(sorted[0]);
-  const lo = isStunt ? ref * 0.9 : ref * 1.04; // stunt: score at most 90% of the best
-  const hi = isStunt ? ref * 0.35 : ref * 1.25;
-  const pool = sorted.filter((c) =>
-    isStunt ? score(c) >= lo && score(c) <= hi : score(c) >= lo && score(c) <= hi,
-  );
-  const pickFrom = pool.length >= per ? pool : sorted.slice(1);
-  const out: Candidate[] = [];
-  const used = new Set<number>();
-  for (let i = 0; i < per && i < pickFrom.length; i++) {
-    let k = Math.round((i * (pickFrom.length - 1)) / Math.max(1, per - 1));
-    while (used.has(k) && k < pickFrom.length - 1) k++;
-    used.add(k);
-    out.push(pickFrom[k]);
+  let pool: Candidate[];
+  let ref: number;
+  let lapRef = 0;
+  if (isStunt) {
+    const scores = cands.map((c) => c.result.stuntScore).sort((a, b) => b - a);
+    ref = scores.length > 1 && scores[0] > 2 * scores[1] ? scores[1] : scores[0];
+    pool = cands
+      .filter((c) => c.result.stuntScore >= Math.max(300, ref * 0.12) && c.result.stuntScore <= ref * 0.65)
+      .sort((a, b) => b.result.stuntScore - a.result.stuntScore);
+  } else {
+    const skilled = Math.min(...cands.map((c) => c.result.timeMs));
+    const skilledLap = Math.min(...cands.map((c) => c.result.bestLapMs));
+    ref = Math.min(skilled, ...ai.map((d) => d.estTimeMs));
+    lapRef = Math.min(skilledLap, ...ai.map((d) => d.lap2Ms));
+    // never the skilled run itself, nor a run within 4% of it (2% on the lap), even when a drone is faster still
+    const lo = Math.max(ref * 1.06, skilled * 1.04);
+    const lapLo = Math.max(lapRef * 1.03, skilledLap * 1.02);
+    pool = cands
+      .filter((c) => c.result.timeMs >= lo && c.result.timeMs <= ref * 1.3 && c.result.bestLapMs >= lapLo)
+      .sort((a, b) => a.result.timeMs - b.result.timeMs);
   }
-  return out;
+  const picked: Candidate[] = [];
+  const used = new Set<number>();
+  for (let i = 0; i < per && i < pool.length; i++) {
+    let k = Math.round((i * (pool.length - 1)) / Math.max(1, per - 1));
+    while (used.has(k) && k < pool.length - 1) k++;
+    used.add(k);
+    picked.push(pool[k]);
+  }
+  return { picked, ref, lapRef };
 }
 
 function cmdPick() {
@@ -419,7 +480,8 @@ function cmdPick() {
     const file = path.join(dir, `cand.${f.id}.json`);
     if (!existsSync(file)) continue;
     const cands = JSON.parse(readFileSync(file, 'utf8')) as Candidate[];
-    const picked = pickFamily(cands, per);
+    const a = ai.find((x) => x.family === f.id);
+    const { picked, ref, lapRef } = pickFamily(cands, per, a ? a.drones : []);
     // a family's names: no name twice on one board; a name may come back on another track
     const famNames = new Set<string>();
     for (const c of picked) {
@@ -430,20 +492,21 @@ function cmdPick() {
     }
     if (f.mode === 'race') {
       const time = boardInfo({ metric: 'time', track: f.track, direction: f.direction });
+      const fmt = (v: number) => formatValue(time, v);
       const bestTime = Math.min(...cands.map((c) => c.result.timeMs));
       const bestLap = Math.min(...cands.map((c) => c.result.bestLapMs));
-      const a = ai.find((x) => x.family === f.id);
       const aiTimes = a ? a.drones.map((d) => d.estTimeMs).sort((x, y) => x - y) : [];
+      const aiLap = a ? Math.min(...a.drones.map((d) => d.lap2Ms)) : 0;
       report.push(
-        `${f.id}: skilled ref ${formatValue(time, bestTime)} lap ${formatValue(time, bestLap)}; AI ` +
-          (aiTimes.length
-            ? `${formatValue(time, aiTimes[0])}..${formatValue(time, aiTimes[aiTimes.length - 1])}`
-            : '-') +
-          `; filler ${picked.map((c) => `${formatValue(time, c.result.timeMs)}/${formatValue(time, c.result.bestLapMs)}`).join(' ')}`,
+        `${f.id}: skilled ${fmt(bestTime)} lap ${fmt(bestLap)}; AI ${aiTimes.length ? `${fmt(aiTimes[0])}..${fmt(aiTimes[aiTimes.length - 1])} lap ${fmt(aiLap)}` : '-'}` +
+          `; ref ${fmt(ref)} lap ${fmt(lapRef)}; filler (${picked.length}) ` +
+          picked.map((c) => `${fmt(c.result.timeMs)}/${fmt(c.result.bestLapMs)}`).join(' '),
       );
     } else {
       const best = Math.max(...cands.map((c) => c.result.stuntScore));
-      report.push(`${f.id}: skilled ref ${best}; filler ${picked.map((c) => c.result.stuntScore).join(' ')}`);
+      report.push(
+        `${f.id}: skilled ${best}; ref ${ref}; filler (${picked.length}) ${picked.map((c) => c.result.stuntScore).join(' ')}`,
+      );
     }
   }
   writeFileSync(opt('plan')!, JSON.stringify(plan, null, 1) + '\n');
@@ -552,7 +615,7 @@ async function fanOut(sub: string, outDir: string) {
   if (jobs <= 1 || fams.length <= 1) return false;
   const queue = [...fams];
   const self = process.argv[1];
-  const extra = ['--module', MODULE, '--resources', RES, '--out', outDir];
+  const extra = ['--module', MODULE, '--resources', RES, '--out', outDir, '--extra', opt('extra', '0')!];
   await Promise.all(
     Array.from({ length: jobs }, async () => {
       while (queue.length) {
