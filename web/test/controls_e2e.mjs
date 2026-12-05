@@ -11,7 +11,7 @@
 //   7. the CONTROLS screen at 16:9, 4:3 and phone width, on the online page (?RUSH_ONLINE_LOBBY) too.
 // Frames and report.json in <out>.
 //
-//   node web/test/controls_e2e.mjs --url http://localhost:8471/ [--lobby http://localhost:8801] --out <dir>
+//   node web/test/controls_e2e.mjs --url http://localhost:8471/ [--lobby http://localhost:8801] --out <dir> [--gl metal]
 //
 // Needs Playwright (PLAYWRIGHT_DIR, PLAYWRIGHT_BROWSERS_PATH). Exit 0 only when every check passed.
 import { createRequire } from 'node:module';
@@ -39,7 +39,8 @@ function check(name, ok, detail) {
 
 const browser = await chromium.launch({
   headless: true,
-  args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
+  args: ['--autoplay-policy=no-user-gesture-required',
+         ...(args.gl === 'metal' ? ['--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']),
          '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
 });
 
@@ -117,7 +118,7 @@ async function speedWhile(page, label, hold, release, fields = 150) {
   }
   await release();
   say(`${label}: speed ${before} -> top ${top} ft/s over ${fields} fields; port 0 pressed A: ${a}`);
-  return top;
+  return { before, top, gain: top - before, a };
 }
 async function shot(page, name) {
   const file = path.join(out, name + '.png');
@@ -146,7 +147,7 @@ try {
     const defaults = await controls(page);
     check('the default controls: Gas is Up / W, RT', JSON.stringify(defaults[0].keys.gas) === '["key:ArrowUp","key:KeyW"]' && defaults[0].pad.gas[0] === 'button:7', defaults[0].keys.gas);
     const wDefault = await speedWhile(page, 'W (default Gas)', () => page.keyboard.down('KeyW'), () => page.keyboard.up('KeyW'));
-    check('W drives under the defaults', wDefault > 20, wDefault);
+    check('W drives under the defaults', wDefault.gain > 20 && wDefault.a, wDefault);
 
     // 2. remap Gas's W -> G on the screen
     await openControls(page);
@@ -187,16 +188,16 @@ try {
 
     // 3. in the race: W no longer, G yes
     const wAfter = await speedWhile(page, 'W after the remap', () => page.keyboard.down('KeyW'), () => page.keyboard.up('KeyW'));
-    check('W no longer drives', wAfter < 5, wAfter);
+    check('W no longer drives', wAfter.gain < 5 && !wAfter.a, wAfter);
     const gAfter = await speedWhile(page, 'G after the remap', () => page.keyboard.down('KeyG'), () => page.keyboard.up('KeyG'));
-    check('G drives', gAfter > 20, gAfter);
+    check('G drives', gAfter.gain > 20 && gAfter.a, gAfter);
     const upAfter = await speedWhile(page, 'Up arrow after the remap', () => page.keyboard.down('ArrowUp'), () => page.keyboard.up('ArrowUp'));
-    check('the Up arrow no longer drives', upAfter < 5, upAfter);
+    check('the Up arrow no longer drives', upAfter.gain < 5 && !upAfter.a, upAfter);
     // 4b. the gamepad in the race
     const rt = await speedWhile(page, 'RT after the remap (L now)', () => page.evaluate(() => { window.__pad.press(7, true); }), () => page.evaluate(() => window.__pad.press(7, false)));
-    check('RT no longer drives', rt < 5, rt);
+    check('RT no longer drives', rt.gain < 5 && !rt.a, rt);
     const lb = await speedWhile(page, 'LB after the remap (Gas now)', () => page.evaluate(() => window.__pad.press(4, true)), () => page.evaluate(() => window.__pad.press(4, false)));
-    check('LB drives', lb > 20, lb);
+    check('LB drives', lb.gain > 20 && lb.a, lb);
     await page.keyboard.down('KeyG');
     await sleep(1500);
     await shot(page, 'race_driving_with_G');

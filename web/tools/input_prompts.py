@@ -70,7 +70,7 @@ GLYPHS = {
     'pad-view': X + 'button_view_outline.svg',
     'pad-menu': X + 'button_menu_outline.svg',
     'pad-guide': X + 'guide_outline.svg',
-    **{f'pad-dpad-{d}': X + f'dpad_{d}_outline.svg' for d in ('up', 'down', 'left', 'right')},
+    **{f'pad-dpad-{d}': X + f'dpad_{d}.svg' for d in ('up', 'down', 'left', 'right')},
     'pad-controller': 'Xbox Series/Vector/controller_xboxseries.svg',
 }
 
@@ -80,10 +80,17 @@ def symbol(name, svg):
     height = re.search(r'<svg[^>]*\bheight="(\d+(?:\.\d+)?)"', svg)
     if not width or not height:
         raise ValueError(f'{name}: no width / height')
-    paths = re.findall(r'<path\b[^>]*\bd="([^"]+)"', svg)
+    paths = re.findall(r'<path\b[^>]*>', svg)
     if not paths:
         raise ValueError(f'{name}: no path')
-    body = ''.join(f'<path d="{d}"/>' for d in paths)
+    body = ''
+    for tag in paths:
+        d = re.search(r'\bd="([^"]+)"', tag).group(1)
+        fill = re.search(r'\bfill="([^"]+)"', tag)
+        # the white parts take the page's colour (currentColor, site.css .glyph); a coloured part (the pressed direction of a
+        # D-pad) is the game's gold
+        accent = fill and fill.group(1).upper() not in ('#FFFFFF', '#FFF', 'WHITE')
+        body += f'<path d="{d}" fill="#f5c211"/>' if accent else f'<path d="{d}"/>'
     return f'<symbol id="{name}" viewBox="0 0 {width.group(1)} {height.group(1)}">{body}</symbol>'
 
 
