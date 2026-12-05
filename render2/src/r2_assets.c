@@ -139,7 +139,9 @@ void r2_build_lights(R2Renderer *r)
         g->spotOffset = -cosOuter * g->spotScale;
         float peak = fmaxf(g->radiance[0], fmaxf(g->radiance[1], g->radiance[2]));
         g->range = l->range > 0 ? l->range : sqrtf(peak / fmaxf(r->lightThreshold, 1e-6f));
-        g->radius = r->lightRadius;
+        /* (an area light: its emitter's size, a sheen over the wet road rather than a point's glint) */
+        g->radius = area && r->areaLightRadius > 0 ? r->areaLightRadius : r->lightRadius;
+        if (area && r->areaLightRadius > 0) g->near = r->areaLightRadius;   /* (and no brighter nearer than its size: a wide emitter's light is bounded close up) */
     }
     r->nstaticLights = r->nlights;   /* the cars' lights follow (r2_cars.c) */
     if (r->nlights) wgpuQueueWriteBuffer(r->queue, r->lightBuffer, 0, r->lights, sizeof(R2GpuLight) * (size_t)r->nlights);

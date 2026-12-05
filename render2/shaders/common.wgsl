@@ -134,7 +134,15 @@ fn shade_light(s: Surface, l: Light) -> vec3f {
     let norm = (a / aPrime) * (a / aPrime);
     let spec = d_ggx(nh, a) * norm * v_smith(nv, nls, a) * f_schlick(s.f0, vh) * nls;
     let diffuse = s.albedo / PI * nl;
-    return intensity * (diffuse + spec);
+    var specular = intensity * spec;
+    if (l.kind == 2u) {
+        // an area light (a Blender area light exported as a spot): its reflection no brighter than its emitter's own radiance (a disc of
+        // its radius giving its intensity: I / (pi r^2)) times the Fresnel -- close to the wet road the point's 1 / d^2 glint blew out
+        // where Cycles shows the board's broad sheen
+        let cap = emission_towards(l, -ld) / (PI * l.radius * l.radius) * f_schlick(s.f0, vh);
+        specular = min(specular, cap);
+    }
+    return intensity * diffuse + specular;
 }
 
 // ---------------------------------------------------------------- sky: equirectangular HDR

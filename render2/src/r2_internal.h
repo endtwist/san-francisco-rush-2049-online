@@ -282,6 +282,7 @@ struct R2Renderer {
           contactShadow, contactSettle, contactTilt, contactTiltEase, contactLift, contactTravelUp, contactTravelDown, contactTravelRate, contactTravelRateGround,
           contactReach;
     float bloomThreshold, bloomAdd;
+    float areaLightRadius;   /* an area light's emitter radius (m) for its specular (the export's spots from Blender's area lights); 0: light_radius */
     float rawOutput;   /* 1: the output linear (no view transform: c^(1/2.2) after exposure), for measuring the HDR image against Cycles' passes */   /* Blender's glare (Bloom) where bloom_add > 0: highlights over the threshold, blurred, added */
     int debugView;
 };

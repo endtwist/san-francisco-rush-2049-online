@@ -15,7 +15,7 @@ static const Setting settings[] = {
     SETTING("probe_diffuse", probeDiffuse), SETTING("light_radius", lightRadius), SETTING("wetness", wetness), SETTING("taa", taaBlend),
     SETTING("ssr_roughness", ssrMaxRoughness), SETTING("light_threshold", lightThreshold), SETTING("contrast", contrast),
     SETTING("saturation", saturation), SETTING("moon", moonScale), SETTING("sky", skyScale), SETTING("lights", lightScale),
-    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength), SETTING("reflection_resolve", reflectionResolve), SETTING("track_light", trackLight), SETTING("road_wet", roadWet), SETTING("track_glow", trackGlow), SETTING("track_lights", trackLights), SETTING("track_lights_near", trackLightsNear), SETTING("car_fill", carFill), SETTING("tail_cards", tailCards), SETTING("car_conform", carConform), SETTING("contact_shadow", contactShadow), SETTING("contact_settle", contactSettle), SETTING("contact_tilt", contactTilt), SETTING("contact_tilt_ease", contactTiltEase), SETTING("contact_lift", contactLift), SETTING("contact_travel_up", contactTravelUp), SETTING("contact_travel_down", contactTravelDown), SETTING("contact_travel_rate", contactTravelRate), SETTING("contact_travel_rate_ground", contactTravelRateGround), SETTING("contact_reach", contactReach), SETTING("raw_output", rawOutput),
+    SETTING("ao_radius", aoRadius), SETTING("ao_strength", aoStrength), SETTING("reflection_resolve", reflectionResolve), SETTING("track_light", trackLight), SETTING("road_wet", roadWet), SETTING("track_glow", trackGlow), SETTING("track_lights", trackLights), SETTING("track_lights_near", trackLightsNear), SETTING("car_fill", carFill), SETTING("tail_cards", tailCards), SETTING("car_conform", carConform), SETTING("contact_shadow", contactShadow), SETTING("contact_settle", contactSettle), SETTING("contact_tilt", contactTilt), SETTING("contact_tilt_ease", contactTiltEase), SETTING("contact_lift", contactLift), SETTING("contact_travel_up", contactTravelUp), SETTING("contact_travel_down", contactTravelDown), SETTING("contact_travel_rate", contactTravelRate), SETTING("contact_travel_rate_ground", contactTravelRateGround), SETTING("contact_reach", contactReach), SETTING("raw_output", rawOutput), SETTING("area_light_radius", areaLightRadius),
 };
 
 void r2_settings_defaults(R2Renderer *r)
@@ -59,6 +59,7 @@ void r2_settings_defaults(R2Renderer *r)
     r->contactReach = 0.25f;       /* a wheel stands on no surface more than this over the game's road under it (scenery in its way; the game's own smoke) */
     r->contactShadow = 0.8f;       /* the tyres' contact shadows' darkness at the patch (r2_contact.c, scene.wgsl contact_occlusion); 0 off */
     r->rawOutput = 0.0f;
+    r->areaLightRadius = 0.0f;   /* (0: light_radius) */
     r->carFill = 1.2f;             /* the cars' fill: the game's look lights its cars well above the night street (their colours read) */
 }
 
@@ -67,7 +68,7 @@ int render2_set(R2Renderer *r, const char *name, float value)
     for (size_t i = 0; i < sizeof settings / sizeof settings[0]; i++)
         if (!strcmp(settings[i].name, name)) {
             *(float *)((char *)r + settings[i].offset) = value;
-            if (!strcmp(name, "lights") || !strcmp(name, "light_radius") || !strcmp(name, "light_threshold")) r2_build_lights(r);
+            if (!strcmp(name, "lights") || !strcmp(name, "light_radius") || !strcmp(name, "light_threshold") || !strcmp(name, "area_light_radius")) r2_build_lights(r);
             r->historyValid = 0;
             return 1;
         }
