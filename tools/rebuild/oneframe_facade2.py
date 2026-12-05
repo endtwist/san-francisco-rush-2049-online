@@ -2258,6 +2258,19 @@ def original_art(key, tex):
     return out
 
 
+def print_wrap(me, key):
+    """(phase 1h) how a banner's print is laid: a print the game repeats along its piece (its uv over more than 1.3 tiles) in the game's
+    mirrored wrap ('MIRROR'), the 5c07 checker repeating ('REPEAT'); any other laid once (once_uv) -> False"""
+    if key == 0x5c07b56ad05c8a36:
+        return 'REPEAT'
+    uvl_ = me.uv_layers.active
+    span_ = max((max(d.uv[a] for d in uvl_.data) - min(d.uv[a] for d in uvl_.data)) for a in (0, 1)) if uvl_ is not None and len(uvl_.data) else 0.0
+    if span_ > 1.3:
+        return 'MIRROR'
+    once_uv(me)
+    return False
+
+
 def read_side(me):
     """(phase 1h) a print's front is the side it reads from: the game draws a banner from both sides, and a face whose uv run mirrored
     against its normal shows its print the right way round only from behind (8697 "GONZO" and 75be "31" read backwards on our front,
@@ -2487,8 +2500,7 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         # outward print only, no frame
         ents = BANNER_FLUSH[src.name]
         im = original_art(key, tex)
-        once_uv(me)
-        m_ = art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12)
+        m_ = art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12, repeat=print_wrap(me, key))
         nt_ = m_.node_tree
         out_ = next(nd for nd in nt_.nodes if nd.type == 'OUTPUT_MATERIAL')
         src_sock = out_.inputs['Surface'].links[0].from_socket
@@ -2528,8 +2540,7 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         # (phase 1g) on a building's street storey: laid on its face, 3 cm proud, its outward print only, no frame
         O_, n_, ax_, u0_, u1_ = BANNER_FLUSH[src.name]
         im = original_art(key, tex)
-        once_uv(me)
-        m_ = art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12)
+        m_ = art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12, repeat=print_wrap(me, key))
         nt_ = m_.node_tree   # (seen from behind -- from inside a building it runs into: nothing)
         out_ = next(nd for nd in nt_.nodes if nd.type == 'OUTPUT_MATERIAL')
         src_sock = out_.inputs['Surface'].links[0].from_socket
@@ -2561,8 +2572,8 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         # the wall side and two brackets into the wall
         bi = BANNER_BLADE[src.name]
         im = original_art(key, tex)
-        once_uv(me)
-        me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12)))
+        read_side(me)
+        me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12, repeat=print_wrap(me, key))))
         steel = flat_material(f'of_fac1c_{k}_frame', (0.32, 0.33, 0.35), 0.35, 0.9)
         me.materials.append(steel)
         for p_ in me.polygons:
@@ -2586,8 +2597,8 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         # back), its foot down to the ground under it
         pinfo = BANNER_PANEL[src.name]
         im = original_art(key, tex)
-        once_uv(me)
-        me.materials.append(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12))
+        read_side(me)
+        me.materials.append(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12, repeat=print_wrap(me, key)))
         me.materials.append(flat_material(f'of_fac1c_{k}_panel', (0.035, 0.036, 0.04), 0.6, 0.0))
         zg = pinfo.get('ground')
         z0 = min(v.co.z for v in me.vertices)
@@ -2607,11 +2618,7 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         # (phase 1h: a print the game repeats along its piece -- its uv over more than 1.3 tiles -- is drawn as the game draws it, in
         # the game's mirrored wrap (8697's yellow / blue / blue / yellow run, b078's POWER MUSIK fascia over its mural): laid once, the
         # rest of the board was the print's edge smeared into streaks)
-        uvl_ = me.uv_layers.active
-        span_ = max((max(d.uv[a] for d in uvl_.data) - min(d.uv[a] for d in uvl_.data)) for a in (0, 1)) if uvl_ is not None and len(uvl_.data) else 0.0
-        wrap_ = 'REPEAT' if key == 0x5c07b56ad05c8a36 else ('MIRROR' if span_ > 1.3 else False)
-        if not wrap_:
-            once_uv(me)
+        wrap_ = print_wrap(me, key)
         me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12, repeat=wrap_)))
         for p_ in me.polygons:   # (each printed side 6 mm out along its own facing, so a two-sided banner's two prints never fight)
             for vi in p_.vertices:

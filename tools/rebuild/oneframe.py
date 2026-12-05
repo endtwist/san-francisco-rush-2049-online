@@ -2803,7 +2803,7 @@ def phase1b_buildings(sc, base_col, col, d):
         props.append(ob)
     roles = structure_roles(base_col, [(o, int(o['n64_tex'], 16)) for o in sorted(base_col.objects, key=lambda o: o.name)
                                        if int(o['n64_tex'], 16) in keys and int(o['n64_tex'], 16) not in F2.CABLECAR
-                                       and o.name not in dup and o.name not in gobj], tri_owner, bvh)
+                                       and o.name not in dup and (o.name not in gobj or o.get('game_drawn'))], tri_owner, bvh)
     signs_on_buildings(base_col, keys, dup, gobj)
     for src in sorted(base_col.objects, key=lambda o: o.name):
         key = int(src['n64_tex'], 16)
