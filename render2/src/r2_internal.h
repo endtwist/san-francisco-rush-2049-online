@@ -22,7 +22,7 @@ enum {
     R2_FROXEL_X = 160, R2_FROXEL_Y = 90, R2_FROXEL_Z = 64,
     R2_BLOOM_LEVELS = 6,
     R2_CAR_CARDS = 4,             /* light cards per car (r2_cars.c) */
-    R2_MAX_WHEELS = 64, R2_WHEEL_FLOATS = 19,   /* the wheels' contact with the visible ground (r2_contact.c) */
+    R2_MAX_WHEELS = 64, R2_WHEEL_FLOATS = 20,   /* the wheels' contact with the visible ground (r2_contact.c) */
     R2_CONTACT_SHADOWS = 32,      /* contact shadows in the frame's uniforms (two vec4 each: common.wgsl Frame.contacts) */
     /* objects: 0 the world, 1.. the cars, then the host's parts (the wheels), then the cars' light cards */
     R2_OBJECT_PARTS = 1 + R2_MAX_CARS, R2_OBJECT_CARDS = R2_OBJECT_PARTS + R2_MAX_PARTS,

@@ -4,7 +4,7 @@
  *
  * The wheels are the game's own: the parts it draws with the wheel shading (R2_SHADING_WHEEL), placed each frame by the game
  * (hle_render2.c). Per wheel: its centre, its lowest point (the wheel model's bounds through its placement), the highest visible
- * surface under its centre at most 0.6 m over its lowest point (the rebuilt world's; the game track's), how many surfaces that are not
+ * surface under its centre at most 1 m over its lowest point (the rebuilt world's; the game track's), how many surfaces that are not
  * decals lie within 1.5 cm of that top (2 or more: a depth fight), the tyre's radius and half width, and the contact shadow's strength
  * (full on the ground, gone 25 cm over it: a wheel in the air casts none); then the cars settled onto the road (r2_contact_settle). View only: nothing here moves a car. */
 #include "r2_internal.h"
@@ -15,7 +15,7 @@
 #include <string.h>
 
 enum { CONTACT_CELL = 2 };   /* = r2_cars.c GROUND_CELL: the ground grid's cells (metres) */
-static const float REACH = 0.6f;      /* the ground looked for at most this far over the wheel's lowest point (an awning is not its road) */
+static const float REACH = 1.0f;      /* the ground looked for at most this far over the wheel's lowest point (an awning is not its road; a wheel the game's frame shows sunk into a ramp it lands on, dead-reckoned through it, still finds the ramp) */
 static const float FIGHT = 0.015f;    /* two surfaces closer than this at one point: a depth fight */
 
 /* the world's triangles that are decals (laid on another surface, depth biased: r2_scene.c), one byte per triangle */
@@ -152,7 +152,7 @@ void r2_contact_frame(R2Renderer *r)
         o[1] = c[0]; o[2] = c[1]; o[3] = c[2]; o[4] = low; o[5] = col.worldTop; o[6] = col.trackTop; o[7] = (float)near;
         o[8] = (float)source; o[9] = halfWidth; o[10] = radius; o[11] = strength; o[12] = fx; o[13] = fz; o[14] = top;
         o[15] = (float)col.nworld + 100.0f * (float)col.ntrack;
-        o[17] = 0; o[18] = -1;
+        o[17] = 0; o[18] = -1; o[19] = 0;
         r->wheelGame[n] = -1;
         n++;
     }
@@ -278,9 +278,10 @@ int r2_contact_shadows(const R2Renderer *r, float info[4], float (*out)[4], int 
 /* the cars down onto the road: the game draws its wheels with their centres 1.25 ft over the physics' tyre contact point, but most of
  * its wheel models are smaller than that (the shared WHEEL model's radius is 0.286 m: its tyres hover 9.5 cm over the road, in the
  * game's own renderer too); render2 draws each car (body, hood, wheels, parts) that much lower, so its lowest tyre stands on the road
- * render2 draws (laid on the collision: tools/rebuild/contact_fit.py). The amount is each car's lowest tyre over the visible ground less
- * the game's height of that tyre over its road (render2_game_wheels: 0 on the ground), while within the game's wheel offsets (-5 .. +16
- * cm), so it stays the same few cm through a jump; without the game's tyres, a car further up keeps the amount it had. View only: the
+ * render2 draws (laid on the collision: tools/rebuild/contact_fit.py). With the game's tyres (render2_game_wheels) the amount is the
+ * mean of its wheels' gaps over the visible ground less the game's height of each tyre over its road (0 on the ground), within -1 m ..
+ * +30 cm (so it stays the same few cm through a jump, and a car the game's frame shows sunk into a ramp comes out of it); without them,
+ * its lowest tyre's gap while within the game's wheel offsets (-5 .. +16 cm), a car further up keeping the amount it had. View only: the
  * game's cars, their physics and the camera are untouched. Setting contact_settle 0 turns it off. */
 static float air_of(const float *o) { return isnan(o[16]) ? 0.0f : o[16]; }
 
@@ -302,20 +303,30 @@ void r2_contact_settle(R2Renderer *r)
             const float *v = r->objectModel[1 + j];
             if (!done[j] && (v[12] - c[0]) * (v[12] - c[0]) + (v[14] - c[2]) * (v[14] - c[2]) < 2.5f * 2.5f) { group[ng++] = j; done[j] = 1; }
         }
-        float lowest = 1e30f;
+        float lowest = 1e30f, sum = 0;
+        int known = 0;
         for (int q = 0; q < r->nwheels; q++) {
             const float *o = r->wheelRec[q];
             int mine = 0;
             for (int g = 0; g < ng; g++) mine |= (int)o[0] == group[g];
-            if (mine && !isnan(o[14]) && o[4] - o[14] - air_of(o) < lowest) lowest = o[4] - o[14] - air_of(o);
+            if (!mine || isnan(o[14])) continue;
+            if (o[4] - o[14] - air_of(o) < lowest) lowest = o[4] - o[14] - air_of(o);
+            if (!isnan(o[16]) && r->wheelGame[q] >= 0) { sum += o[4] - o[14] - o[16]; known++; }
         }
+        /* with the game's tyres: the car by its wheels' mean gap over where the physics has them (the game's draw offset, and where the
+         * game's frame shows the car sunk into a ramp it lands on, dead-reckoned through it, out of it: the wheels then move less against
+         * the body) */
+        if (known >= 2 && sum / known >= -1.0f && sum / known <= 0.3f) lowest = sum / known;
+        else if (known >= 2) lowest = NAN;
         float held = NAN, bd = 3.0f * 3.0f;
         for (int p = 0; p < nprev; p++) {
             float d = (prevAt[p][0] - c[0]) * (prevAt[p][0] - c[0]) + (prevAt[p][2] - c[2]) * (prevAt[p][2] - c[2]);
             if (d < bd) { bd = d; held = prevDrop[p]; }
         }
-        float drop = lowest >= -0.05f && lowest <= 0.16f ? lowest : (!isnan(held) ? held : 0.0f);
-        if (!isnan(held) && fabsf(drop - held) > 0.002f) drop = held + (drop - held) * 0.5f;   /* (no pop where the ground under it steps) */
+        float drop = (known >= 2 && !isnan(lowest)) || (lowest >= -0.05f && lowest <= 0.16f) ? lowest : (!isnan(held) ? held : 0.0f);
+        /* (no pop where the ground under it steps; with the game's tyres the car follows them at once: the game's frame has the car
+         * where the physics has its tyres, so a lag here only left the wheels to make it up against the body) */
+        if (known < 2 && !isnan(held) && fabsf(drop - held) > 0.002f) drop = held + (drop - held) * 0.5f;
         drop *= r->contactSettle;
         r->settleAt[r->nsettle][0] = c[0]; r->settleAt[r->nsettle][1] = c[1]; r->settleAt[r->nsettle][2] = c[2];
         r->settleDrop[r->nsettle++] = drop;
@@ -334,9 +345,10 @@ void r2_contact_settle(R2Renderer *r)
     }
     /* then each wheel: the game draws its four wheels fixed to the body (no suspension travel), so with the body rolled or pitched by the
      * physics one or two of them stood off the road (up to 60 cm on a kerb or a bump while the physics has the tyre on it). While the game
-     * has the tyre on the ground the wheel is let down (or up) onto the surface under it; in the air it is drawn the game's height over
-     * that surface (the physics' own: it leaves and lands as the game has it, no step at either). A step of the drawn surface under a wheel
-     * in the air (it is not quite the collision) eases out over a few frames: halved each frame. Without the game's tyres: onto the
+     * has the tyre on the ground the wheel is let down (or up) onto the surface under it; in the air, near the road, it is drawn the game's
+     * height over that surface (the physics' own: it leaves and lands as the game has it), higher up it goes back to where the game draws
+     * it on its body. The step at a takeoff or a landing (the physics' tyre and the drawn wheel stand a little apart, so the road under one
+     * is not the surface under the other) eases out over a few frames: halved each frame (once on the ground at most 3 cm of it is left). Without the game's tyres: onto the
      * surface within 30 cm, further off the amount it had. */
     float pAt[R2_MAX_WHEELS][3], pDrop[R2_MAX_WHEELS];
     int np = r->nwheelDrop;
@@ -378,15 +390,24 @@ void r2_contact_settle(R2Renderer *r)
                 int had = st->stamp == r->settleFrame - 1;
                 held = had ? st->drop : NAN;
                 target = !isnan(g) && g - air >= -1.0f && g - air <= 1.0f ? g - air : (!isnan(held) ? held : 0.0f);
+                /* in the air: near the road (under 10 cm) as the physics' tyre, from 50 cm up as the game draws the wheel on its body
+                 * (the physics lets a tyre in the air hang its suspension's whole travel under the body: drawn so the wheels dangled),
+                 * smoothly between: a wheel leaves and lands as the physics has it and flies with its car */
+                if (!isnan(g) && air >= 0.02f) {
+                    float u = fminf(fmaxf((air - 0.10f) / 0.40f, 0.0f), 1.0f);
+                    target *= 1.0f - u * u * (3.0f - 2.0f * u);
+                }
                 if (had) {
-                    /* a wheel in the air over a step of the drawn surface (it is not quite the collision the game's height is over): the
-                     * jump eases out. A takeoff or a landing needs none: the game's height over the road starts from 0 and comes back to it,
-                     * so the wheel leaves the surface and lands on it as the physics' tyre does */
+                    /* a takeoff or a landing (the road under the physics' tyre is not the surface under the drawn wheel: they stand apart
+                     * by the wheelbases' difference, on a crest or a ramp some cm in height): the jump eases out */
+                    /* (a tyre less than 2 cm over its road counts as on it: the physics marks a wheel off the ground the field it leaves,
+                     * and the frame's dead reckoning can bring a falling one down to the road before the physics lands it) */
+                    int ground = air < 0.02f, flip = ground != (st->air < 0.02f);
                     ease = st->ease * 0.5f;
-                    if (air > 0 && st->air > 0 && fabsf(target - st->target) > 0.04f) ease = held - target;
+                    if (flip) ease = held - target;
                     /* on the ground at most 3 cm of it: a landing puts the tyre on the road (the game's own frame can show it sunk into the
                      * road there, dead-reckoned through it) */
-                    if (air == 0) ease = fminf(fmaxf(ease, -0.03f), 0.03f);
+                    if (ground) ease = fminf(fmaxf(ease, -0.03f), 0.03f);
                     if (fabsf(ease) < 0.002f) ease = 0;
                 }
                 st->stamp = r->settleFrame; st->target = target; st->ease = ease; st->air = air;
@@ -399,7 +420,7 @@ void r2_contact_settle(R2Renderer *r)
         r->wheelDrop[r->nwheelDrop++] = drop;
         int k = r->wheelPart[q];
         if (k >= 0 && k < r->nparts) r->objectModel[R2_OBJECT_PARTS + k][13] -= drop;
-        o[2] -= drop; o[4] -= drop; o[17] = drop;
+        o[2] -= drop; o[4] -= drop; o[17] = drop; o[19] = ease;
         o[11] = isnan(o[14]) ? 0 : 1.0f - fminf(fmaxf((o[4] - o[14] - 0.02f) / 0.23f, 0.0f), 1.0f);
     }
 }

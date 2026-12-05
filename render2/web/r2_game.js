@@ -80,7 +80,7 @@
     // RUSH_CONTACT_LOG=1 (tools/contact/gap.py through tools/parity/replay.mjs): every render2 frame, each game wheel near the eye against
     // the ground render2 draws (render2/src/r2_contact.c, WF floats each), as globalThis.rushContacts [{field, w: [...]}]
     const contactLog = new URLSearchParams(location.search).get('RUSH_CONTACT_LOG') === '1';
-    const WF = 19;   // floats per wheel (render2_wheel_contacts)
+    const WF = 20;   // floats per wheel (render2_wheel_contacts)
     const wheelBuf = M._malloc(64 * WF * 4), gameWheelBuf = M._malloc(64 * 4 * 4);
     // RUSH_R2_LOWCAM=1 (debug, off by default; review clips only): render2 draws from a low camera beside the car nearest the game's
     // eye, 35 cm over the ground under its wheels (and at least 25 cm over the ground drawn under the camera), 3.2 m to its side and a little behind, looking at its wheels (the game's camera and
