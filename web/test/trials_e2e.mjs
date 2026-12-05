@@ -326,12 +326,15 @@ try {
   await sleep(800);
   await capture(a, 'a5_trial_car_picked');
   await trialSel(a, TR.START);
+  if (driveKey) {
+    // held from before the run starts (startRun waits seconds after its press): the drive key presses nothing in the menus
+    driving = true;
+    await a.page.keyboard.down(driveKey);
+  }
   await startRun(a, (await state(a)).runs);
   say('page A: a plain run (no ghost)');
   if (driveKey) {
     // the player's own pad for the run's first ticks: the drive key held, and what the race's pad read from it
-    driving = true;
-    await a.page.keyboard.down(driveKey);
     await waitFor(a, 'the drive key held through the grid hold', (s) => s.run && s.run.ticks > DRIVE_TICKS - 20, 120000);
     const pads = await a.page.evaluate(() => window.rushControls.racePads());
     await a.page.keyboard.up(driveKey);

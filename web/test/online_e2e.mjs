@@ -1065,6 +1065,12 @@ try {
         const keys = combo.split('+');
         for (const kk of keys) await p.page.keyboard.down(kk);
         await sleep(Number(ms));
+        // what the race's pad read while they were held (local-pad.ts padTrace: packInput words, counted)
+        const pads = await p.page.evaluate(() => window.rushControls?.racePads().slice(-60) ?? []).catch(() => []);
+        const counts = {};
+        for (const w of pads) counts[w] = (counts[w] || 0) + 1;
+        (report.holdPads ||= []).push({ key, counts });
+        say(`page${p.i}: ${key}: the race's pad read ${JSON.stringify(counts)} (last 60 reads)`);
         for (const kk of keys.reverse()) await p.page.keyboard.up(kk);
         await sleep(500);
       }
