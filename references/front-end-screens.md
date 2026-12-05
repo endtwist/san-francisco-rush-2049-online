@@ -452,6 +452,15 @@ game's, as before. Wider than 16:9 the picture stays as high as at 16:9 (9/11 of
 extended (mirrored, blurred and darkened outward). 4:3 shows the whole height. Measured against the page at 1920 x 1080: mean
 difference 2.7 / 255 outside the text, no offset. Without the files, or with high quality off, the title is the ROM's 4:3 picture.
 
+The menus' background (every front-end screen but track select): four mirrored quads of the scrolling cloud texture
+BACKGROUND_SFX (`view_frame_quads_create`, scrolled by `screen_point_lists_scroll` from `fe_screen_dispatch`), and over them the
+320 x 220 picture BACKGROUND_A / _B in 35 texture-rectangle strips whose transparent texels are the circuit traces, so the glow
+moves in them (remaster-art/menubg/NOTES.md). The pack redraws both (`tools/remaster/menubg.py`: the picture at 8x with its holes,
+the glow at 8x) and a wide picture of it, `local/wide/<KEY>.png` + `.cover` with "layers 1": on a target wider than 4:3 (high
+quality) the backdrop covers the target with it and shows the background's under-layers (the glow quads, drawn alone into the 4:3
+picture and mirrored about its edges) through its holes; a 4:3 target draws the game's own strips. Without the files, or with high
+quality off, the sides are as before.
+
 ## AUDIO (0x800)
 
 `audio_options_input` (0x800D7634): pending flag 0x8011062C, row 0x80110638 (0..4), song number

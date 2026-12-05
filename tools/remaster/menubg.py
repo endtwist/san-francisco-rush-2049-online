@@ -173,7 +173,7 @@ def trace_traces(T):
         mine = mask_pts[owner == k][:, ::-1] + 0.5
         n = len(xy)
         best = None
-        if n >= 20:      # an arc: the longest window of the path on a circle (radius 4 .. 20) spanning over 100 degrees
+        if n >= 20:      # an arc: the longest window of the path on a circle (radius 4 .. 20) spanning over 200 degrees: the rings
             for i0 in range(0, n - 15, 2):
                 j0, last = i0 + 12, None
                 while j0 <= n:
@@ -185,7 +185,7 @@ def trace_traces(T):
                 if last:
                     j0, cx, cy, r = last
                     a = np.unwrap(np.arctan2(xy[i0:j0, 1] - cy, xy[i0:j0, 0] - cx))
-                    if abs(a[-1] - a[0]) > math.radians(100) and (best is None or j0 - i0 > best[1] - best[0]):
+                    if abs(a[-1] - a[0]) > math.radians(200) and (best is None or j0 - i0 > best[1] - best[0]):
                         best = (i0, j0, cx, cy, r, float(a[0]), float(a[-1]))
         items = []
 
