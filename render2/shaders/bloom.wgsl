@@ -6,6 +6,9 @@
 @group(0) @binding(1) var source: texture_2d<f32>;
 @group(0) @binding(2) var destination: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(3) var smaller: texture_2d<f32>;   // the upsample's: the level below, already accumulated
+// x: the highlights' threshold (Blender's glare, Bloom: a texel's colour scaled so its brightest channel is what lies over the threshold;
+// below 0: none, the whole image blurred)
+@group(0) @binding(4) var<uniform> bloomParams: vec4f;
 
 fn karis(c: vec3f) -> f32 { return 1.0 / (1.0 + dot(c, vec3f(0.2126, 0.7152, 0.0722))); }
 
@@ -39,7 +42,12 @@ fn cs_bloom_first(@builtin(global_invocation_id) id: vec3u) {
     if (id.x >= size.x || id.y >= size.y) { return; }
     let uv = (vec2f(id.xy) + 0.5) / vec2f(size);
     let texel = 1.0 / vec2f(textureDimensions(source));
-    textureStore(destination, id.xy, vec4f(min(down13(uv, texel, true), vec3f(6.0e4)), 1.0));
+    var v = min(down13(uv, texel, true), vec3f(6.0e4));
+    if (bloomParams.x >= 0.0) {
+        let mx = max(v.r, max(v.g, v.b));
+        v = v * max(mx - bloomParams.x, 0.0) / max(mx, 1e-6);
+    }
+    textureStore(destination, id.xy, vec4f(v, 1.0));
 }
 
 @compute @workgroup_size(8, 8)

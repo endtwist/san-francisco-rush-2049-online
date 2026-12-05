@@ -52,6 +52,8 @@ WGPUSampler r2_sampler(WGPUDevice d, WGPUAddressMode wrap, WGPUFilterMode filter
 WGPUComputePipeline r2_compute_pipeline(WGPUDevice d, const char *label, WGPUShaderModule m, const char *entry);
 WGPURenderPipeline r2_fullscreen_pipeline(WGPUDevice d, const char *label, WGPUShaderModule m, const char *fragmentEntry, WGPUTextureFormat target);
 int r2_mip_count(int w, int h);
+/* KTX2 block-compressed textures (r2_ktx2.c): BC on the GPU where the device has it, else decoded to RGBA8 */
+int r2_is_ktx2(const char *name);
 
 typedef struct { uint32_t binding; WGPUBuffer buffer; uint64_t size; WGPUSampler sampler; WGPUTextureView view; } R2Bind;
 #define R2_BUF(b, buf) ((R2Bind){ (b), (buf), WGPU_WHOLE_SIZE, NULL, NULL })
@@ -63,6 +65,7 @@ void r2_compute(WGPUComputePassEncoder pass, WGPUComputePipeline p, WGPUBindGrou
 
 /* the mip chain of a 2D texture (array layer `layer`) by successive half-size draws (any renderable colour format) */
 void r2_generate_mips(R2Renderer *r, WGPUCommandEncoder enc, WGPUTexture t, WGPUTextureFormat f, int w, int h, int mips, int layer);
+int r2_ktx2_texture(R2Renderer *r, const uint8_t *bytes, size_t length, int srgb, const char *label, R2Texture2 *out);
 
 /* ---------------------------------------------------------------- frame graph (r2_graph.c) */
 enum { R2_READ_SAMPLED = 1, R2_WRITE_STORAGE = 2, R2_WRITE_ATTACHMENT = 4, R2_READ_STORAGE = 8 };
@@ -246,7 +249,7 @@ struct R2Renderer {
     int resDepth, resNormal, resMotion, resHdr, resSpecular, resAo, resReflection, resReflHistory[2], resLit, resTaa[2], resBloomDown, resBloomUp,
         resFroxelInject, resFroxel;
     int passShadow, passPrepass, passClusters, passAo, passForward, passFog, passReflect, passReflResolve, passComposite, passTaa, passBloom, passTonemap;
-    WGPUBuffer aoParams, reflectParams, reflResolveParams, fogParams, taaParams, toneParams;
+    WGPUBuffer aoParams, reflectParams, reflResolveParams, fogParams, taaParams, toneParams, bloomParams;
     WGPUComputePipeline clusterPipeline, aoPipeline, reflectPipeline, reflResolvePipeline, compositePipeline, taaPipeline, froxelInjectPipeline,
                         froxelIntegratePipeline, bloomDownPipeline, bloomUpPipeline, bloomFirstPipeline;
     WGPURenderPipeline tonemapPipeline, skyPipeline;
@@ -273,6 +276,7 @@ struct R2Renderer {
           lightRadius, wetness, taaBlend, ssrMaxRoughness, lightThreshold, contrast, saturation, moonScale, skyScale, lightScale,
           aoRadius, aoStrength, reflectionResolve, trackLight, roadWet, trackGlow, trackLights, trackLightsNear, carFill, tailCards, carConform,
           contactShadow, contactSettle;
+    float bloomThreshold, bloomAdd;   /* Blender's glare (Bloom) where bloom_add > 0: highlights over the threshold, blurred, added */
     int debugView;
 };
 

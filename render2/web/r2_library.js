@@ -5,8 +5,35 @@ addToLibrary({
   r2js_fetch__deps: ['malloc'],
   r2js_fetch: (pathPtr, done, user) => {
     const path = UTF8ToString(pathPtr);
-    fetch(path).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status + ' ' + path)))).then((buf) => {
-      const bytes = new Uint8Array(buf);
+    // a KTX2 file supercompressed with zlib (scheme 3: tools/render2/bcn.py) is inflated here by the browser (DecompressionStream),
+    // each level, and handed on as a plain KTX2 (scheme 0, the level index rewritten)
+    const inflateKtx2 = async (buf) => {
+      const u8 = new Uint8Array(buf), dv = new DataView(buf);
+      if (u8.length < 80 || u8[1] !== 0x4b || dv.getUint32(44, true) !== 3) return u8;
+      const levels = Math.max(1, dv.getUint32(40, true));
+      const parts = [];
+      for (let i = 0; i < levels; i++) {
+        const o = Number(dv.getBigUint64(80 + i * 24, true)), n = Number(dv.getBigUint64(88 + i * 24, true));
+        const s = new Blob([u8.subarray(o, o + n)]).stream().pipeThrough(new DecompressionStream('deflate'));
+        parts.push(new Uint8Array(await new Response(s).arrayBuffer()));
+      }
+      const head = 80 + levels * 24, dfdOff = dv.getUint32(48, true), dfdLen = dv.getUint32(52, true);
+      let size = Math.max(head, dfdOff + dfdLen);
+      const offs = [];
+      for (let i = levels - 1; i >= 0; i--) { size = (size + 7) & ~7; offs[i] = size; size += parts[i].length; }
+      const out = new Uint8Array(size), odv = new DataView(out.buffer);
+      out.set(u8.subarray(0, Math.max(head, dfdOff + dfdLen)));
+      odv.setUint32(44, 0, true);
+      for (let i = 0; i < levels; i++) {
+        out.set(parts[i], offs[i]);
+        odv.setBigUint64(80 + i * 24, BigInt(offs[i]), true);
+        odv.setBigUint64(88 + i * 24, BigInt(parts[i].length), true);
+        odv.setBigUint64(96 + i * 24, BigInt(parts[i].length), true);
+      }
+      return out;
+    };
+    fetch(path).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status + ' ' + path))))
+      .then((buf) => (path.endsWith('.ktx2') ? inflateKtx2(buf) : new Uint8Array(buf))).then((bytes) => {
       const ptr = _malloc(Math.max(bytes.length, 1));
       HEAPU8.set(bytes, ptr);
       {{{ makeDynCall('vppp', 'done') }}}(user, ptr, bytes.length);

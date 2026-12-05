@@ -286,6 +286,22 @@ static void tile_done(void *user, int ok)
     free(t);
 }
 
+/* the lightmap as one KTX2 file (RGBM in BC3, its mips in the file: tools/rebuild/phase2_export.py) */
+static void lightmap_fetched(void *user, uint8_t *bytes, size_t length)
+{
+    R2Renderer *r = user;
+    r->pendingLoads--;
+    R2Texture2 t = { 0 };
+    if (r2_ktx2_texture(r, bytes, length, 0, "lightmap", &t)) {
+        r2_texture_free(&r->lightmap);
+        r->lightmap = t;
+        r->hasLightmap = 1;
+        r->frameGroupsDirty = 1;
+        R2_LOG("lightmap: %dx%d RGBM (KTX2)", t.width, t.height);
+    }
+    free(bytes);
+}
+
 /* ---------------------------------------------------------------- the manifest */
 
 static void fog_fetched(void *user, uint8_t *bytes, size_t length)
@@ -338,6 +354,12 @@ static void manifest_fetched(void *user, uint8_t *bytes, size_t length)
     if ((s = r2_json_string(r2_json_get(j, "lut")))) { join(path, sizeof path, r->sceneFolder, s); r->pendingLoads++; r->totalLoads++; r2_platform_fetch(path, lut_fetched, r); }
     if ((s = r2_json_string(r2_json_get(j, "fog")))) { join(path, sizeof path, r->sceneFolder, s); r->pendingLoads++; r->totalLoads++; r2_platform_fetch(path, fog_fetched, r); }
     const R2Json *tiles = r2_json_get(j, "lightmap");
+    if ((s = r2_json_string(tiles)) && r2_is_ktx2(s)) {
+        join(path, sizeof path, r->sceneFolder, s);
+        r->pendingLoads++; r->totalLoads++;
+        r2_platform_fetch(path, lightmap_fetched, r);
+        tiles = NULL;
+    }
     for (int k = 0; tiles && k < 4 && k < tiles->n; k++) {
         if (!(s = r2_json_string(&tiles->kids[k]))) continue;
         TileLoad *t = calloc(1, sizeof *t);

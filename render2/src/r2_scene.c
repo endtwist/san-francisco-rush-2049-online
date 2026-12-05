@@ -226,6 +226,24 @@ static void image_done(void *user, int ok)
     free(q);
 }
 
+/* a KTX2 image (block-compressed, its mips in the file: r2_ktx2.c) fetched and uploaded as it is */
+static void ktx2_fetched(void *user, uint8_t *bytes, size_t length)
+{
+    ImageRequest *q = user;
+    R2Texture2 *t = &q->g->images[q->slot];
+    int ok = r2_ktx2_texture(q->r, bytes, length, q->slot & 1, "image", t);
+    free(bytes);
+    R2Renderer *r = q->r;
+    R2GpuModel *g = q->g;
+    for (int i = 0; i < g->model.nmaterials; i++)
+        if (material_uses(&g->model.materials[i], &g->model, q->slot)) {
+            g->materials[i].pendingTextures--;
+            if (ok) material_group(r, g, i);
+        }
+    r->pendingLoads--;
+    free(q);
+}
+
 static void request_image(R2Renderer *r, R2GpuModel *g, int slot)
 {
     const R2Image *im = &g->model.images[slot / 2];
@@ -249,7 +267,8 @@ static void request_image(R2Renderer *r, R2GpuModel *g, int slot)
         char *slash = strrchr(folder, '/');
         if (slash) slash[1] = 0; else folder[0] = 0;
         snprintf(path, sizeof path, "%s%s", folder, im->uri);
-        r2_platform_load_image(path, image_create, image_done, q);
+        if (r2_is_ktx2(im->uri)) r2_platform_fetch(path, ktx2_fetched, q);
+        else r2_platform_load_image(path, image_create, image_done, q);
     } else if (im->bytes) {
         r2_platform_decode_image(im->bytes, im->length, im->mime, image_create, image_done, q);
     } else {

@@ -989,4 +989,5 @@ def manifest(sc):
     print('MANIFEST', man)
 
 
-main()
+if __name__ == '__main__':   # (tools/rebuild/phase2_export.py imports these helpers)
+    main()

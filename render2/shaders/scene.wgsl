@@ -136,8 +136,12 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         uvb = select(uvb, clamp(uvb, vec2f(0.0), vec2f(1.0)), c2);
     }
     let base = textureSampleGrad(baseColorTexture, linearRepeat, uvb, dpdx(in.uv0), dpdy(in.uv0)) * material.baseColor;
-    let mr = textureSample(metallicRoughnessTexture, linearRepeat, in.uv0);
-    let nt = textureSample(normalTexture, linearRepeat, in.uv0).xyz * 2.0 - 1.0;
+    // (on TEXCOORD_1, the lightmap's layout: level 0, as the lightmap)
+    var mr = textureSample(metallicRoughnessTexture, linearRepeat, in.uv0);
+    if (material.flags.y == 2u) { mr = textureSampleLevel(metallicRoughnessTexture, linearClamp, in.uv1, 0.0); }
+    // (x, y only: z rebuilt, so a two-channel BC5 normal map and an RGB one read alike)
+    let nxy = textureSample(normalTexture, linearRepeat, in.uv0).xy * 2.0 - 1.0;
+    let nt = vec3f(nxy, sqrt(max(1.0 - dot(nxy, nxy), 0.0)));
     let em = textureSample(emissiveTexture, linearRepeat, in.uv0).rgb;
     let occ = textureSample(occlusionTexture, linearRepeat, in.uv0).r;
     let paintWeights = textureSample(paintTexture, linearRepeat, in.uv0).rgb;
@@ -326,7 +330,8 @@ fn moon_shadow(world: vec3f, normal: vec3f, viewDepth: f32) -> f32 {
 }
 
 fn decode_lightmap(uv: vec2f) -> vec3f {
-    let e = textureSample(lightmap, linearClamp, uv);
+    // (level 0: a lightmap's islands lie a few texels apart; its mips at a grazing road blend neighbouring islands into stripes)
+    let e = textureSampleLevel(lightmap, linearClamp, uv, 0.0);
     return e.rgb * e.a * 16.0;    // RGBM, range 16 (tools/rebuild/export_v2.py)
 }
 
@@ -394,7 +399,7 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
 
     // a baked surface (the lightmap holds its diffuse light, direct and bounced: tools/rebuild/oneframe_bake.py): the punctual lights and
     // the moon add their specular only (the lamps' glints on the wet road, the rails); its albedo goes to the lightmap's term below
-    let baked = material.flags.y == 1u && frame.settings.y > 0.0;
+    let baked = material.flags.y >= 1u && frame.settings.y > 0.0;
     let bakedAlbedo = s.albedo;
     if (baked) { s.albedo = vec3f(0.0); }
 

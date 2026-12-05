@@ -34,15 +34,20 @@ int r2_mip_count(int w, int h)
 static double g_textureBytes;
 static double texture_bytes(const R2Texture2 *t)
 {
-    int bpp = 4;
+    int bpp = 4, block = 0;
     switch (t->format) {
     case WGPUTextureFormat_RGBA16Float: bpp = 8; break;
     case WGPUTextureFormat_RGBA32Float: bpp = 16; break;
+    case WGPUTextureFormat_BC1RGBAUnorm: case WGPUTextureFormat_BC1RGBAUnormSrgb: case WGPUTextureFormat_BC4RUnorm: block = 8; break;
+    case WGPUTextureFormat_BC3RGBAUnorm: case WGPUTextureFormat_BC3RGBAUnormSrgb: case WGPUTextureFormat_BC5RGUnorm: block = 16; break;
     default: bpp = 4; break;
     }
     double b = 0;
     int w = t->width, h = t->height, layers = t->depthOrLayers;
-    for (int m = 0; m < t->mips; m++) { b += (double)w * h * layers * bpp; w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1; }
+    for (int m = 0; m < t->mips; m++) {
+        b += block ? (double)((w + 3) / 4) * ((h + 3) / 4) * layers * block : (double)w * h * layers * bpp;   /* (BC: 4 x 4 blocks) */
+        w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1;
+    }
     return b;
 }
 double r2_texture_bytes_total(void) { return g_textureBytes; }

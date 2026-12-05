@@ -8,7 +8,22 @@ ROOT="$(cd ../.. && pwd)"
 OUT="$ROOT/web/build/render2"
 mkdir -p "$OUT/scene" "$OUT/cars"
 cp build/render2.js build/render2.wasm r2_game.js "$OUT/"
-rsync -a --delete "$ROOT/Rush2049-Mac/Resources/render2/track4/" "$OUT/scene/track4/"
+# the scene: only the files its render2.json and glTF name (an earlier export's files left in the folder are not shipped)
+rm -rf "$OUT/scene/track4"; mkdir -p "$OUT/scene/track4"
+(cd "$ROOT/Rush2049-Mac/Resources/render2/track4" && "${PY:-/opt/homebrew/bin/python3.13}" -I -c '
+import json
+m = json.load(open("render2.json"))
+files = {"render2.json", m["model"]}
+for k in ("sky", "lut", "fog"):
+    if isinstance(m.get(k), str): files.add(m[k])
+lm = m.get("lightmap")
+files |= set([lm] if isinstance(lm, str) else (lm or []))
+files |= set(m.get("probe_images", []))
+g = json.load(open(m["model"]))
+files |= {b["uri"] for b in g.get("buffers", []) if "uri" in b} | {i["uri"] for i in g.get("images", []) if "uri" in i}
+print("\n".join(sorted(files)))' > "$OUT/scene/track4.files")
+rsync -a --files-from="$OUT/scene/track4.files" "$ROOT/Rush2049-Mac/Resources/render2/track4/" "$OUT/scene/track4/"
+rm -f "$OUT/scene/track4.files"
 rsync -a --delete "$ROOT/render2/scenes/inplace/" "$OUT/scene/inplace/"   # RUSH_REBUILD=0: the game's track in place (no world model)
 # its night sky, generated (tools/render2/night_sky.py; 16 MB, not in git)
 [ -f "$ROOT/render2/web/build/inplace_sky.r2hdr" ] && [ "$ROOT/render2/web/build/inplace_sky.r2hdr" -nt "$ROOT/tools/render2/night_sky.py" ] || \

@@ -28,7 +28,7 @@
     if (!navigator.gpu) { console.log('[render2] this browser has no WebGPU: the game renders as before'); return false; }
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) { console.log('[render2] no WebGPU adapter: the game renders as before'); return false; }
-    const wanted = ['timestamp-query', 'float32-filterable'].filter((f) => adapter.features.has(f));
+    const wanted = ['timestamp-query', 'float32-filterable', 'texture-compression-bc'].filter((f) => adapter.features.has(f));
     const device = await adapter.requestDevice({ requiredFeatures: wanted });
     device.addEventListener('uncapturederror', (e) => console.error('[webgpu] ' + e.error.message));
     device.lost.then((info) => { console.error('[render2] device lost: ' + info.message); state.lost = true; });

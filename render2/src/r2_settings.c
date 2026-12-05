@@ -11,7 +11,7 @@ typedef struct { const char *name; size_t offset; } Setting;
 #define SETTING(n, field) { n, offsetof(R2Renderer, field) }
 static const Setting settings[] = {
     SETTING("exposure_ev", exposureEv), SETTING("gi", giScale), SETTING("emissive", emissiveScale), SETTING("fog", fogDensity),
-    SETTING("fog_sky", fogSkyShare), SETTING("bloom", bloomIntensity), SETTING("specular", specularIntensity),
+    SETTING("fog_sky", fogSkyShare), SETTING("bloom", bloomIntensity), SETTING("bloom_threshold", bloomThreshold), SETTING("bloom_add", bloomAdd), SETTING("specular", specularIntensity),
     SETTING("probe_diffuse", probeDiffuse), SETTING("light_radius", lightRadius), SETTING("wetness", wetness), SETTING("taa", taaBlend),
     SETTING("ssr_roughness", ssrMaxRoughness), SETTING("light_threshold", lightThreshold), SETTING("contrast", contrast),
     SETTING("saturation", saturation), SETTING("moon", moonScale), SETTING("sky", skyScale), SETTING("lights", lightScale),
@@ -26,6 +26,8 @@ void r2_settings_defaults(R2Renderer *r)
     r->fogDensity = 1.0f;
     r->fogSkyShare = 0.25f;     /* the open sky seen from the street canyon: most of the sky is behind the buildings */
     r->bloomIntensity = 0.04f;
+    r->bloomThreshold = -1.0f;   /* (no threshold: the energy-conserving mix) */
+    r->bloomAdd = 0.0f;
     r->specularIntensity = 1.0f;
     r->probeDiffuse = 1.0f;
     r->lightRadius = 0.25f;
