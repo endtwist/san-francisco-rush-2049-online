@@ -36,10 +36,15 @@ VERSION = 1
 REACH = 0.45            # m: a drawn surface this close to a collision poly's plane is laid on it
 LAYER = 0.25            # m: two drawn surfaces this close where they overlap are one layer (the later one gives way)
 STEP_MIN = 0.015        # m: a lower ground across a poly edge by more than this gets a face down to it
+EDGE_TOL = 0.1 * 0.3048 # m: the game's wheel query takes a poly for a point within 0.1 ft outside its edge (trk_poly_test: the
+                        # squared distance to the edge under 0.01, ft): each poly reaches that far
 BASE = ['road_asphalt', 'kerb_stone', 'pavement', 'pavement_b', 'pavement_c', 'plaza', 'grass']
 PAINT = 'cut_paint_yellow'
 DECAL = ['rail_steel', 'slot_dark']
 EPS = 1e-9
+# CONTACT_FIT_PROBE=x,z (glTF metres): print every piece laid over that point (which triangle, which collision poly)
+_pr = os.environ.get('CONTACT_FIT_PROBE')
+PROBE = None if not _pr else np.array([[float(_pr.split(',')[0]) + dx, float(_pr.split(',')[1]) + dz] for dx, dz in ((-0.005, -0.005), (0.005, -0.005), (0.005, 0.005), (-0.005, 0.005))])
 
 
 # ---------------------------------------------------------------- 2D convex polygons (x, z), counter-clockwise
@@ -102,6 +107,30 @@ def subtract_convex(poly, clip):
     return pieces
 
 
+def grow(p, r):
+    """a convex counter-clockwise polygon with every edge moved out by r (its corners mitred)"""
+    n = len(p)
+    lines = []
+    for k in range(n):
+        a, b = p[k], p[(k + 1) % n]
+        d = b - a
+        L = np.hypot(*d)
+        if L < 1e-9:
+            continue
+        o = np.array([d[1], -d[0]]) / L * r
+        lines.append((a + o, d))
+    out = []
+    for k in range(len(lines)):
+        (p1, d1), (p2, d2) = lines[k - 1], lines[k]
+        den = d1[0] * d2[1] - d1[1] * d2[0]
+        if abs(den) < 1e-12:
+            out.append(p2)
+            continue
+        t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / den
+        out.append(p1 + t * d1)
+    return np.array(out)
+
+
 def bbox(p):
     return np.r_[p.min(0), p.max(0)]
 
@@ -111,7 +140,7 @@ def bbox(p):
 class Collision:
     def __init__(self, space):
         road = P.Road()
-        self.polys, self.planes, self.boxes, self.ids = [], [], [], []
+        self.polys, self.planes, self.boxes, self.ids, self.smooth = [], [], [], [], []
         for i, p in enumerate(road.polys):
             if road.type[i] in (5, 6, 15) or len(p) < 3:
                 continue
@@ -124,11 +153,13 @@ class Collision:
             n = vt[-1] * (1 if vt[-1][1] > 0 else -1)
             if n[1] < 0.2:   # (a steep one: not ground)
                 continue
-            self.polys.append(xz)
+            self.polys.append(grow(xz, EDGE_TOL))   # (as far as the game's query takes it)
             self.planes.append((c, n))
-            self.boxes.append(bbox(xz))
+            self.boxes.append(bbox(self.polys[-1]))
             self.ids.append(i)
+            self.smooth.append(bool(int(road.flags[i]) & 0x1000))
         self.boxes = np.array(self.boxes)
+        self._above = {}
         print('CONTACT_FIT collision polys', len(self.polys))
 
     def height(self, k, xz):
@@ -139,6 +170,33 @@ class Collision:
     def near(self, box):
         b = self.boxes
         return np.flatnonzero(~((b[:, 2] < box[0]) | (box[2] < b[:, 0]) | (b[:, 3] < box[1]) | (box[3] < b[:, 1])))
+
+    def above(self, a, b):
+        """-1 when poly a lies over poly b where the two overlap (the game's wheel query takes the higher), 1 under, 0 apart or level"""
+        key = (a, b)
+        if key not in self._above:
+            ov = clip_convex(self.polys[a], self.polys[b])
+            if not len(ov):
+                r = 0
+            else:
+                c = ov.mean(0, keepdims=True)
+                dh = self.height(a, c)[0] - self.height(b, c)[0]
+                r = 0 if abs(dh) < 0.01 else -1 if dh > 0 else 1   # (neighbours meeting at the same height: no order)
+            self._above[key], self._above[(b, a)] = r, -r
+        return self._above[key]
+
+    def top_down(self, ks):
+        """polys in an order where each comes before every poly it lies over (a partial order: disjoint polys do not compare)"""
+        left, out = list(ks), []
+        while left:
+            for i, a in enumerate(left):
+                if not any(self.above(b, a) < 0 for b in left if b != a):
+                    out.append(left.pop(i))
+                    break
+            else:   # (a cycle: the rest as they come)
+                out += left
+                break
+        return out
 
     def contains(self, k, pt, tol=1e-7):
         p = self.polys[k]
@@ -237,14 +295,13 @@ def lay(prim, t, poly, col, steps):
         cp = clip_convex(poly, col.polys[k])
         if not len(cp):
             continue
-        cen = cp.mean(0, keepdims=True)
-        yk = col.height(k, cen)[0]
-        if abs(yk - tri_plane_y(T, cen)[0]) > REACH:
+        pts = np.r_[cp, cp.mean(0, keepdims=True)]   # (anywhere on it: a long sloped kerb piece meets the ground at one end)
+        if np.abs(col.height(k, pts) - tri_plane_y(T, pts)).min() > REACH:
             continue
-        cands.append((-yk, k))
+        cands.append(k)
     rest = [poly]
     pieces = []
-    for _, k in sorted(cands):
+    for k in col.top_down(cands):
         nr = []
         for r in rest:
             cp = clip_convex(r, col.polys[k])
@@ -253,10 +310,29 @@ def lay(prim, t, poly, col, steps):
             nr += subtract_convex(r, col.polys[k])
         rest = nr
     out = 0
+    if PROBE is not None:
+        for cp, k in pieces:
+            if len(clip_convex(cp, PROBE)):
+                print('PROBE', prim.mat, prim.node, t, 'poly', col.ids[k], 'y', float(col.height(k, PROBE.mean(0, keepdims=True))[0]))
+        for r in rest:
+            if len(clip_convex(r, PROBE)):
+                print('PROBE', prim.mat, prim.node, t, 'kept at its own height')
     for cp, k in pieces:
-        h = col.height(k, cp)
-        for tri in piece_vertices(prim, t, cp, h):
-            prim.emit(tri)
+        if col.smooth[k]:
+            # a poly the game smooths over its road segments (flag 0x1000: trk_road_smooth, the road's crown and shear): its ground is
+            # curved, not the poly's plane; the piece is cut on a fixed 0.5 m grid (the same lines for every piece: no cracks) and each
+            # corner takes the game's own height there (deferred: one query for all, smooth_finish)
+            lo, hi = cp.min(0), cp.max(0)
+            for gx in np.arange(np.floor(lo[0] / SMOOTH_CELL), np.ceil(hi[0] / SMOOTH_CELL)) * SMOOTH_CELL:
+                for gz in np.arange(np.floor(lo[1] / SMOOTH_CELL), np.ceil(hi[1] / SMOOTH_CELL)) * SMOOTH_CELL:
+                    cell = np.array([[gx, gz], [gx + SMOOTH_CELL, gz], [gx + SMOOTH_CELL, gz + SMOOTH_CELL], [gx, gz + SMOOTH_CELL]])
+                    sub = clip_convex(cp, cell)
+                    if len(sub):
+                        SMOOTH_PENDING.append((prim, t, sub, k))
+        else:
+            h = col.height(k, cp)
+            for tri in piece_vertices(prim, t, cp, h):
+                prim.emit(tri)
         out += 1
         if steps is not None:
             steps.append((prim, t, cp, k))
@@ -264,6 +340,33 @@ def lay(prim, t, poly, col, steps):
         for tri in piece_vertices(prim, t, r, tri_plane_y(T, r)):
             prim.emit(tri)
     return out, len(rest)
+
+
+SMOOTH_CELL = 0.5
+SMOOTH_PENDING = []
+
+
+def smooth_finish(col, space):
+    """the pieces on smoothed polys: every corner at the game's own ground height (its wheel query), the poly's plane where it
+    answers with another poly"""
+    if not SMOOTH_PENDING:
+        return 0
+    pts = np.concatenate([sub for _, _, sub, _ in SMOOTH_PENDING])
+    ks = np.concatenate([[k] * len(sub) for _, _, sub, k in SMOOTH_PENDING])
+    plane = np.array([col.height(k, p[None])[0] for k, p in zip(ks, pts)])
+    game = space.game(np.c_[pts[:, 0], plane, pts[:, 1]])
+    q = P.game_ground(game + np.array([0, 0.3, 0]))
+    gy = space.gltf(np.c_[game[:, 0], q['y'], game[:, 2]])[:, 1]
+    smooth_ids = {col.ids[k] for k in range(len(col.ids)) if col.smooth[k]}
+    ok = q['hit'] & np.isin(q['poly'], list(smooth_ids)) & (np.abs(gy - plane) < 0.15)
+    h = np.where(ok, gy, plane)
+    i = 0
+    for prim, t, sub, k in SMOOTH_PENDING:
+        for tri in piece_vertices(prim, t, sub, h[i:i + len(sub)]):
+            prim.emit(tri)
+        i += len(sub)
+    print('CONTACT_FIT smoothed ground', len(SMOOTH_PENDING), 'pieces,', int(ok.sum()), 'of', len(pts), 'corners at the game\'s height')
+    return len(SMOOTH_PENDING)
 
 
 def add_steps(steps, col):
@@ -364,8 +467,10 @@ def write(g, bins, prims, path_gltf):
                     else:
                         cols[n].append(v[n])
         nv = len(cols['POSITION'])
-        if nv == 0:
-            continue
+        if nv == 0:   # (all of it given way to the surfaces before it: one degenerate triangle keeps the primitive valid, drawing nothing)
+            for n in names:
+                cols[n] = [prim.attrs[n][prim.idx[0, 0]]] * 3
+            nv = 3
         for n in names:
             arr = np.asarray(cols[n], np.float32)
             typ = {1: 'SCALAR', 2: 'VEC2', 3: 'VEC3', 4: 'VEC4'}[arr.shape[1]]
@@ -454,6 +559,8 @@ def main():
                         nxt += subtract_convex(pc, cxz)
                         stats['overlap_cut'] += 1
                     pieces = nxt
+                if PROBE is not None and len(clip_convex(tri, PROBE)):
+                    print('PROBE base', pr.mat, pr.node, t, 'pieces after overlaps', len(pieces), 'over the point', sum(len(clip_convex(pc, PROBE)) > 0 for pc in pieces))
                 covered.append((tri, bx, T))
                 cboxes = np.vstack([cboxes, bx[None]])
                 pr.replaced[t] = True
@@ -499,6 +606,7 @@ def main():
             pr.replaced[t] = True
             stats['decal_triangles'] += 1
             lay(pr, t, ccw(T[:, [0, 2]].copy()), col, None)
+    stats['smoothed_pieces'] = smooth_finish(col, space)
     stats['steps'] = add_steps(steps, col)
     for m in g['materials']:
         if m.get('name') in DECAL:

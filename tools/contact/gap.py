@@ -180,7 +180,10 @@ def main():
     vis_t[pi[last]] = sel[ti[last]]
     # the glTF's own coincident surfaces at the top (not counting a decal over what it lies on)
     mats = scene.material
-    is_decal = np.array([m.startswith('cut_') and al == 'MASK' for m, al in zip(scene.material, scene.alpha)]) if len(scene.material) else np.zeros(0, bool)
+    gj = json.load(open(os.path.join(a.scene, 'track4_stretch.gltf')))
+    decal_names = {m['name'] for m in gj['materials'] if (m.get('alphaMode') == 'MASK' and m['name'].startswith(('cut_', 'road_')))
+                   or (m.get('extras') or {}).get('r2_decal')}
+    is_decal = np.isin(scene.material, list(decal_names))
     top_of = np.full(len(R), np.nan)
     top_of[pi[last]] = yy[last]
     close = np.abs(yy - top_of[pi]) < 0.015
@@ -196,6 +199,11 @@ def main():
     cls[(cls == 'paint') & ~(pa >= 0.5)] = 'road'
     cls[use_track] = 'n64'
     col_gl = contact_gl[:, 1]
+    # something that is not a drivable surface over the contact, more than 10 cm over the ground (a tree's branch, a facade's ledge,
+    # a lamp): not the road the tyre meets but scenery in the car's way (the parity judge's keep-out): counted apart
+    drivable_mat = np.array([surface_class(mats[t]) != 'other' or mats[t].startswith('grass') if t >= 0 else False for t in vis_t])
+    obstruction = ~use_track & (vis_t >= 0) & ~drivable_mat & (vis - col_gl > 0.10)
+    cls[obstruction] = 'obstruction'
     gap = (col_gl - vis) * 100
     tyre = (R[:, 5] - np.where(use_track, track_top, R[:, 15])) * 100
     near_rt = R[:, 8]
@@ -227,6 +235,7 @@ def main():
     res = {'label': a.label, 'contacts': a.contacts, 'scene': os.path.abspath(a.scene), 'samples': int(len(R)), 'frames': int(len(fields)),
            'matched': int(matched.sum()), 'grounded': int(grounded.sum()), 'measured': int(valid.sum()),
            'no_visible_surface': int((grounded & ~np.isfinite(vis)).sum()), 'classes': {}, 'worst': []}
+    res['obstruction'] = {'samples': int((grounded & obstruction).sum()), 'materials': sorted({mats[t] for t in vis_t[grounded & obstruction]})}
     lines = [f'# Wheel contact gaps {a.label}', '', f'render2 wheel samples {len(R)} in {len(fields)} frames; matched to the game\'s wheels '
              f'{int(matched.sum())}; on the ground (the game\'s road code and compression) {int(grounded.sum())}; measured {int(valid.sum())}; '
              f'no visible surface under a grounded wheel: {res["no_visible_surface"]}', '',
@@ -250,14 +259,17 @@ def main():
                      f"{row['tyre_p50'] if row['tyre_p50'] is None else format(row['tyre_p50'], '+.2f')} | "
                      f"{row['tyre_abs_p95'] if row['tyre_abs_p95'] is None else format(row['tyre_abs_p95'], '.2f')} | {row['fights']} | "
                      f"{'pass' if row['pass'] else 'FAIL'} |")
-    m = valid
+    m = valid & np.isin(cls, list(DRIVABLE))
     res['all'] = {'abs_p95': float(np.percentile(np.abs(gap[m]), 95)) if m.any() else None, 'abs_max': float(np.abs(gap[m]).max()) if m.any() else None,
                   'fights': int((fight & m).sum())}
     res['pass'] = bool(gate)
+    if res['obstruction']['samples']:
+        lines += ['', f"obstruction (scenery over a grounded wheel, more than 10 cm over the ground; not a surface it meets): "
+                  f"{res['obstruction']['samples']} samples, {', '.join(res['obstruction']['materials'])}"]
     lines += ['', f"all: abs p95 {res['all']['abs_p95']:.2f} cm, abs max {res['all']['abs_max']:.2f} cm, fights {res['all']['fights']}; gate: "
               f"{'PASS' if gate else 'FAIL'}", '', '## Worst spots (by |gap|, one per 20 ft of track)', '',
               '| field | car | wheel | s (ft) | class | gap cm | tyre cm | fight | glTF x, z |', '|---|---|---|---|---|---|---|---|---|']
-    idx = np.flatnonzero(valid)
+    idx = np.flatnonzero(valid & np.isin(cls, list(DRIVABLE)))
     idx = idx[np.argsort(-np.abs(gap[idx]))]
     used = []
     for i in idx:

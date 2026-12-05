@@ -62,6 +62,19 @@ def contacts_at(r2dir, field):
     return w[keep]
 
 
+def mark(im, sel, cam, box):
+    """each tyre's lowest point as render2 placed it (red) and the visible surface under it (green), short ticks"""
+    d = ImageDraw.Draw(im)
+    for o in sel:
+        c = o[1:4]
+        b = project(cam, np.array([c[0], o[4], c[2]]))
+        g = project(cam, np.array([c[0], o[14], c[2]])) if np.isfinite(o[14]) else None
+        for q, col in ((b, (255, 40, 40)), (g, (40, 255, 40))):
+            if q is not None:
+                x, y = q[0] - box[0], q[1] - box[1]
+                d.line((x - 6, y, x + 6, y), fill=col, width=1)
+
+
 def crop_pair(r2dir, gldir, spec, marks, scale):
     parts = spec.split(':')
     field = int(parts[0])
@@ -98,18 +111,12 @@ def crop_pair(r2dir, gldir, spec, marks, scale):
     box = tuple(int(v) for v in (cx - W / 2, cy - H / 2, cx + W / 2, cy + H / 2))
     a = r2.crop(box)
     out = [a]
+    b_ = gl.crop(box) if gl is not None else None
     if marks:
-        d = ImageDraw.Draw(a)
-        for o in sel:
-            c = o[1:4]
-            b = project(cam, np.array([c[0], o[4], c[2]]))
-            g = project(cam, np.array([c[0], o[14], c[2]])) if np.isfinite(o[14]) else None
-            for q, col in ((b, (255, 40, 40)), (g, (40, 255, 40))):
-                if q is not None:
-                    x, y = q[0] - box[0], q[1] - box[1]
-                    d.line((x - 6, y, x + 6, y), fill=col, width=1)
-    if gl is not None:
-        out.append(gl.crop(box))
+        for im in [a] + ([b_] if b_ is not None else []):
+            mark(im, sel, cam, box)
+    if b_ is not None:
+        out.append(b_)
     tw, th = int(W * scale), int(H * scale)
     sheet = Image.new('RGB', (tw * len(out) + 8 * (len(out) - 1), th))
     names = ['render2 (remastered)', 'original (game renderer)']
