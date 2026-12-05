@@ -214,6 +214,10 @@ void online_link_reset(void);
 int  online_screens_where(void);
 /* the place (0 = first) ONLINE RESULTS gives this player in the last results ("YOU FINISHED ..."); -1 when none */
 int  online_screens_your_place(void);
+/* NEW: the game's car select (CHANGE CAR) for the web host's end-to-end test: the kind of the row under player 1's cursor
+ * (frontend/fe10_carfns1.c fe_car_row_ok: 10 the battle's TEAM), -1 while the car select is not on screen; the team player 1 has (0-3) */
+int  online_screens_car_row_kind(void);
+int  online_screens_car_team(void);
 /* the settings the CREATE ROOM / ROOM SETTINGS screen shows now */
 void online_screens_create_settings(OnlineSettings *out);
 

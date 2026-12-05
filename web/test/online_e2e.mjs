@@ -137,6 +137,12 @@ const spectateAt = Number(args['spectate-at'] || 600);
 // mode M, the others READY again, and the race started is M's (with --track unset: its first track or arena)
 const settingsMode = args['settings-mode'] || null;
 if (settingsMode && !['race', 'circuit', 'battle', 'stunt'].includes(settingsMode)) throw new Error(`--settings-mode ${settingsMode}: not a mode`);
+// --team-change 1 (a battle room): the battle car select's TEAM row (CHANGE CAR in the room lobby, the game's own car select, row kind 10)
+// is stepped through every team (0-3, D-right; then one D-left) by page 0 before the others join, by every other page after it joined and by
+// page 0 again once everyone is in the room; after each press the page must still run its fields (the owner's report: the page hung there,
+// fe10_car.c option_team with one local player). Each team's frame is <out>/page<i>_team_<when>_<team>.png; report.teamChanges.
+const teamChange = args['team-change'] === '1';
+if (teamChange && mode !== 'battle' && settingsMode !== 'battle') throw new Error('--team-change needs a battle room (--mode battle)');
 const keysPage = args['keys-page'] !== undefined ? Number(args['keys-page']) : -1;
 const keysAt = Number(args['keys-at'] || 600);
 const keyList = String(args.keys ?? 'Enter').split(',').filter(Boolean);
@@ -327,7 +333,7 @@ async function state(p) {
   return p.page.evaluate(() => {
     const o = window.rushOnline;
     if (!o) return null;
-    return { phase: o.phase, error: o.error, where: o.where, field: o.field, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps, createTrack: o.createTrack, createMax: o.createMax, createMode: o.createMode, createMinutes: o.createMinutes,
+    return { phase: o.phase, error: o.error, where: o.where, field: o.field, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps, createTrack: o.createTrack, createMax: o.createMax, createMode: o.createMode, createMinutes: o.createMinutes, carRowKind: o.carRowKind, carTeam: o.carTeam,
              lobby: o.lobby(), last: o.matches.length ? o.matches[o.matches.length - 1] : null };
   });
 }
@@ -556,6 +562,45 @@ async function changeCar(p, want) {
   throw new Error(`page${p.i}: CHANGE CAR to car ${want} did not happen`);
 }
 
+const CAR_ROW_TEAM = 10;   // frontend/fe10_carfns1.c fe_car_row_ok: the battle's TEAM row
+/** --team-change: CHANGE CAR, down to TEAM, D-right until every team was shown (and one D-left), each press followed by fields run (the page
+ * answers); A back to the room lobby. */
+async function changeTeam(p, when) {
+  await selectRow(p, SC.LOBBY, LOBBY_ROW.CAR);
+  await act(p, 'KeyX', 'the car select', (s) => s.where === -1 && s.carRowKind >= 0, 4, 30000);
+  await fieldsPass(p, await fieldOf(p), 120, 30000);   // the set-up and fly-in
+  for (let k = 0; k < 20 && (await state(p)).carRowKind !== CAR_ROW_TEAM; k++) { await press(p, 'ArrowDown'); await fieldsPass(p, await fieldOf(p), 10); }
+  if ((await state(p)).carRowKind !== CAR_ROW_TEAM) throw new Error(`page${p.i}: the car select has no TEAM row (row kind ${(await state(p)).carRowKind})`);
+  const steps = [];
+  const seen = new Set([(await state(p)).carTeam]);
+  await capture(p, `team_${when}_${(await state(p)).carTeam}`);
+  const step = async (key) => {
+    const from = (await state(p)).carTeam;
+    const field = await fieldOf(p);
+    // a page whose thread is stuck in the car select answers no evaluate: give it 10 s
+    await Promise.race([press(p, key), sleep(10000).then(() => { throw new Error(`page${p.i}: no answer after ${key} on the TEAM row (from team ${from}): the page hung`); })]);
+    const end = Date.now() + 10000;
+    let now = field;
+    while (Date.now() < end && (now = await Promise.race([fieldOf(p), sleep(5000).then(() => -1)])) < field + 20) {
+      if (now < 0) break;
+      await sleep(50);
+    }
+    if (now < field + 20) throw new Error(`page${p.i}: the fields stopped after ${key} on the TEAM row (from team ${from}): the page hung`);
+    const to = (await state(p)).carTeam;
+    steps.push({ key, from, to });
+    seen.add(to);
+    if (to < 0 || to > 3) throw new Error(`page${p.i}: TEAM ${to} after ${key}`);
+    if (to === from) throw new Error(`page${p.i}: ${key} left TEAM at ${from}`);
+    await capture(p, `team_${when}_${to}`);
+  };
+  for (let k = 0; k < 12 && seen.size < 4; k++) await step('ArrowRight');
+  await step('ArrowLeft');
+  if (seen.size !== 4) throw new Error(`page${p.i}: the TEAM row showed teams ${[...seen].join(',')}, not all four`);
+  await act(p, 'KeyX', 'back to the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 15000);
+  (report.teamChanges ||= []).push({ page: p.i, when, steps, teams: [...seen].sort() });
+  say(`page${p.i}: TEAM ${when}: ${steps.map((x) => `${x.from}->${x.to}`).join(' ')}; back in the room lobby`);
+}
+
 /** Mid-race memory of every live page: the renderer processes' resident sizes, and each page's JS heap (CDP) and Wasm memories. */
 async function memoryProbe(live) {
   const perPage = await Promise.all(live.map(async (p) => {
@@ -625,6 +670,7 @@ try {
   }
   if (minutes !== null && hs.lobby.room.settings.minutes !== minutes) throw new Error(`the room has ${hs.lobby.room.settings.minutes} minutes, not ${minutes}`);
   if (carOf(host.i) !== null) await changeCar(host, carOf(host.i));
+  if (teamChange) await changeTeam(host, 'host_before_join');
   await capture(host, 'lobby');
 
   // the others browse and join it, then READY
@@ -637,6 +683,7 @@ try {
     say(`page${p.i}: in the room lobby (${joinHow})`);
     await capture(p, `lobby_joined_${joinHow}`);
     if (carOf(p.i) !== null) await changeCar(p, carOf(p.i));
+    if (teamChange) await changeTeam(p, 'guest_after_join');
     if (joined.lobby.room.seats[joined.lobby.room.your_seat]?.ready !== 1) {   // a seat taken back may be ready already
       await selectRow(p, SC.LOBBY, LOBBY_ROW.READY);
       await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);   // a press toggles: give a busy page time to show it
@@ -913,6 +960,11 @@ try {
       s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
     for (const p of pages) p.matchesBefore = (await state(p)).matches;
     say(`page${late.i}: ready for the next race`);
+  }
+  if (teamChange) {
+    await changeTeam(host, 'host_after_join');
+    await waitFor(host, 'everyone still ready', (s) => s.lobby.room.humans === seatedAtStart &&
+      s.lobby.room.seats.filter((x) => x.kind === 1 && !x.is_host).every((x) => x.ready === 1), 30000);
   }
   await selectRow(host, SC.LOBBY, 0);
   await act(host, 'KeyX', 'START RACE', (s) => s.lobby.match.valid === 1, 4, 8000);
