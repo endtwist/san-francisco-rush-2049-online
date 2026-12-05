@@ -89,7 +89,7 @@ for f in (1150, 1381, 1600):
     p = os.path.join(D, f'remaster_f{f}_1920x1080.png')
     if os.path.exists(p):
         row([label(Image.open(p).convert('RGB'), f'phase 1d, the drive at field {f} (ground/road past v2 frame: original geometry, neutral grey STAND-IN; CONTEXT FILL: an even fill for these frames only, not v2 lighting)'), label(full(os.path.join(CAP, 'gl', f'gl_f{f:06d}.png')), f'original GL, field {f}')]).save(os.path.join(OUT, f'drive_f{f}.png'))
-        shutil.copy(p, os.path.join(OUT, f'phase1c_f{f}.png'))
+        shutil.copy(p, os.path.join(OUT, f'phase1d_f{f}.png'))
 
 # ---- unchanged regions (phase 1b vs v2, as phase 1's check)
 a, b, r = load(os.path.join(V2D, 'remaster_1920x1080.png')), np.asarray(plus).astype(np.float32), load(os.path.join(P1, 'v2_rerender_1920x1080.png'))

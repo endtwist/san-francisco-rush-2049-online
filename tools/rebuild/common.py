@@ -77,7 +77,8 @@ def station_at(layout, s):
 # original's), its logo discs, its girder frame and its hedges. The generic facade builder had made windowed walls of them.
 KEEP_ORIGINAL = {
     0x558c7b82e4ff1c39,   # billboard (red, white and blue bands)
-    0xdd625388a5341cb2, 0xaa30779771c63b24,   # the 2049 coin discs
+    0xdd625388a5341cb2, 0xaa30779771c63b24,   # the 2049 coin pickups' glow (COIN_GLOWG1, track4_props_mesh.json): game objects
+    0x3927ac27ceccac03,   # the countdown's numeral quad (race_countdown_numbers_draw.c): a game object
     0xd3869261ad5f68ee,   # yellow banner bands
     0xd73ed64e98a1df57,   # slim jim
     0x38271ea1e50daffe,   # Dickies
@@ -93,3 +94,37 @@ KEEP_ORIGINAL = {
     0xce0daf2ec2ad2ba1,   # the box sign (oneframe.py's sign_board drew its own design over it)
     0x12496cbe854befb4,   # the hazard band (likewise)
 }
+
+
+# ---- game objects (phase 1d): a piece the venue's own display lists do not draw is a game object -- a prop-catalog record (coins,
+# cones), a path-animated object (game/objects/assets/track4_anim_paths.json: TROLLEYNT the cable car, GONDOLA2, F1FLAG / F2FLAG the
+# start flags with their gantry heads), the countdown quad (game/audio/race_countdown_numbers_draw.c) or an effect. The rebuild never
+# builds over them and the hide list never hides them: the game draws them, driven by its own logic.
+_VENUE = None
+
+
+def venue_static():
+    """{texture key (16 hex, upper): set of triangle centroids in half-foot cells} of TRACK4's venue display lists
+    (tools/content/meshes/track4_mesh.json; untextured triangles under key 0), and the animated textures' alias map"""
+    global _VENUE
+    if _VENUE is None:
+        import json as _j
+        md = os.path.join(ROOT, 'tools', 'content', 'meshes')
+        st = {}
+        for t in _j.load(open(os.path.join(md, 'track4_mesh.json')))['triangles']:
+            k = '0' * 16 if t['tex'] == 'SHADE' else t['tex'].upper()
+            st.setdefault(k, set()).add(tuple(round(sum(q[i] for q in t['p']) / 3 * 2) for i in range(3)))
+        _VENUE = (st, _j.load(open(os.path.join(md, 'track4_aliases.json')))['aliases'])
+    return _VENUE
+
+
+def is_game_object(key_hex, centroids_ft):
+    """a piece (its texture key, its triangles' centroids in game feet) is a game object when fewer than half its triangles are the
+    venue's own (the same key, the same place within a foot)"""
+    st, alias = venue_static()
+    k = key_hex.upper()
+    k = alias.get(k, k)
+    cells = st.get(k, set())
+    hit = sum(1 for c in centroids_ft if any((round(c[0] * 2) + a, round(c[1] * 2) + b, round(c[2] * 2) + d) in cells
+                                              for a in (-1, 0, 1) for b in (-1, 0, 1) for d in (-1, 0, 1)))
+    return hit < max(1, len(centroids_ft) // 2)

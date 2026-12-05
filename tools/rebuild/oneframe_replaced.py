@@ -26,10 +26,15 @@ for o in bpy.data.collections['n64_base'].objects:
         kept += 1
         continue
     mw = o.matrix_world
+    cs = []
     for p in o.data.polygons:
         vs = [S.game(tuple(mw @ o.data.vertices[i].co)) for i in p.vertices]
-        c = [sum(v[k] for v in vs) / len(vs) for k in range(3)]
+        cs.append([sum(v[k] for v in vs) / len(vs) for k in range(3)])
+    if C.is_game_object(o['n64_tex'], cs):   # (a game object: the game draws it, never hidden -- common.is_game_object)
+        kept += 1
+        continue
+    for c in cs:
         recs.append(struct.pack('<Qfff', key, *c))
 with open(out, 'wb') as f:
     f.write(b'RPL1' + struct.pack('<I', len(recs)) + b''.join(recs))
-print('REPLACED', len(recs), 'triangles of', len(bpy.data.collections['n64_base'].objects) - kept, 'pieces ->', out, '; kept as the original:', kept)
+print('REPLACED', len(recs), 'triangles of', len(bpy.data.collections['n64_base'].objects) - kept, 'pieces ->', out, '; kept as the original (KEEP_ORIGINAL and game objects):', kept)

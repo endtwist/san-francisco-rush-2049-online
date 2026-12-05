@@ -57,7 +57,7 @@ BAY_HOUSE = [('garage', 4.5, 27.5, 2, 23), ('pilaster', 2, 4.5, 0, 25, 0.12), ('
 # colour lifted to a value that reads under the street's light: the texture's walls are near-black, its trim highlights grey)
 BAY_COLOURS = {'house': 'bay', 'wall_px': (0, 3, 44, 110), 'trim_px': (0, 32, 115, 128), 'trim_pct': 85,
                'wall_tex': ('distressed_painted_planks', 1.6), 'trim_tex': ('painted_plaster_wall', 2.0), 'floors': (0.035, 0.03),
-               'trim_paint': (0.34, 0.31, 0.23), 'garage_lift': 2.2}
+               'trim_paint': (0.2, 0.185, 0.14), 'garage_lift': 2.2}
 
 # the Italianate fronts (50c6 teal, 7e86 maroon: one house type, each with its own openings), as phase 1 read them
 ITAL = {'wall_px': (3, 5, 36, 94), 'trim_px': (0, 16, 116, 126), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0)}
@@ -70,7 +70,7 @@ def _tower(rows, shop_lit):
     return [('shop', 11, 21, 0, c1[0], {'lit': shop_lit, 'mull': False}), ('glowband', 9, 23, c1[0], c1[1], 0.22),
             ('win', 9, 23, g1[0], g1[1], OFFICE), ('glowband', f1[2], f1[3], f1[0], f1[1], 0.4, {'taper': 0.45}),
             ('win', 5, 27, g2[0], g2[1], OFFICE), ('glowband', 4, 28, c3[0], c3[1], 0.3),
-            ('win', 4, 28, g3[0], g3[1], OFFICE), ('glowband', 4, 28, c4[0], c4[1], 0.3), ('cornice', c4[1], 128, 0.2)]
+            ('win', 4, 28, g3[0], g3[1], OFFICE), ('glowband', 4, 28, c4[0], c4[1], 0.3), ('band', c4[1], 128, 0.1)]
 
 
 STRUCT = {
@@ -81,6 +81,7 @@ STRUCT = {
     # blue house: a double entry door in a raised surround at the foot, a shallow canted bay through two storeys on a corbel, a tall
     # top-storey light in an architrave, a cornice
     0x8b8345bfae5d6daa: {
+        'skip_prisms': True,   # (phase 1d: its own narrow bay prisms in front of the front that carries the bay: built once)
         'wall_px': (0, 6, 40, 90), 'trim_px': (8, 10, 36, 62), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0),
         # (read again for phase 1b: the black columns at x 6-10 and 22-26 are the bay's canted sides in shadow, the black rows
         # 32-40 its corbel's underside; the bay rises through all three storeys to the cornice; its front lights at 11-21, its
@@ -96,7 +97,7 @@ STRUCT = {
         ('cornice', 117, 128, 0.5)]),
     # (phase 1d: the maroon is its texels' commonest wall colour, not the painted black between; its blue held down so it reads the
     # texture's maroon under the night's blue sky light rather than magenta)
-    0x7e8693591d8c0e69: dict(ITAL, wall_mode=True, wall_bias=(1.0, 1.4, 0.35), floors=(0.012, 0.02), elements=[
+    0x7e8693591d8c0e69: dict(ITAL, wall_mode=True, wall_bias=(1.0, 1.4, 0.35), floors=(0.012, 0.02), trim_paint=(0.2, 0.19, 0.17), elements=[
         ('garage', 3, 12.5, 2, 20), ('door', 14.5, 17.5, 2, 28, {'panelled': True}), ('band', 21, 30, 0.14),
         ('win', 6, 10, 40, 60, S_), ('win', 1, 2, 46, 58), ('win', 15, 17, 44, 58, {'surround': 0.06}), ('band', 63, 66, 0.1),
         ('win', 6, 10, 70, 90, S_), ('win', 1, 2, 72, 86), ('win', 15, 17, 72, 84, {'surround': 0.06}), ('band', 93, 96, 0.1),
@@ -130,9 +131,9 @@ STRUCT = {
         'floors': (0.006, 0.25),
         'elements': [('column', 2, 14, 0, 64, 0.28), ('box', 15, 49, 59, 63, 0.12), ('box', 15, 49, 1, 5, 0.12)]
         + [('win', 17, 31, r0, r1, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5}) for (r0, r1) in ((48, 58), (34, 46), (20, 32), (6, 18))]},
-    0x1699839b604819b7: {'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
-    0xc8a00e26dcd6c4ae: {'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
-    0xb1989bd7fa0a3478: {'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
+    0x1699839b604819b7: {'tower2049': True, 'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
+    0xc8a00e26dcd6c4ae: {'tower2049': True, 'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
+    0xb1989bd7fa0a3478: {'tower2049': True, 'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
     # a riveted steel hangar door (W 32, 15 m across, 14 m high): its rounded frame's piers and header standing out, the leaf between
     # them in riveted rails and raised panels, a lamp over it whose light pools on the leaf (the bright patch the original paints there)
     0xca5a7d5f82036f7f: {
@@ -174,17 +175,17 @@ STRUCT = {
                      ('band', 52, 56, 0.06), ('box', 8, 24, 58, 70, 0.03),
                      ('arch', 7, 25, 72, 118, 98, {'mullx': [10.5, 21.5], 'transom': 98})]},
     # the 2049 panel tower (W 16, 24 m high): metal panels between joints, a fin on the centre line, amber marker lights, a lit cap
-    0x1c99297868e1bfb0: {
+    0x1c99297868e1bfb0: {'tower2049': True, 
         'wall_px': (2, 12, 10, 60), 'trim_px': (0, 32, 123, 128), 'wall_tex': ('metal_plate', 1.6), 'trim_tex': ('metal_plate', 1.0),
         'wall_metal': 0.5, 'trim_metal': 0.7,
         'elements': [('panels', 0, 32, 0, 122, [0, 8, 15, 17, 24, 32], [0, 24, 40, 66, 88, 104, 122], 0.04), ('pilaster', 15, 17, 0, 122, 0.1),
                      ('beacon', 0, 1.5, 65, 69), ('beacon', 15, 17, 65, 69), ('beacon', 0, 1.5, 103, 107), ('beacon', 15, 17, 103, 107),
                      ('beacon', 0, 1.5, 108, 112), ('beacon', 15, 17, 108, 112), ('glowband', 0, 32, 122, 128, 0.2)]},
     # the collared glass towers (W 16, 24 m high): lit entrance, lit collars (the third flared) between bands of office glass
-    0x8966676b4b2d5701: {'wall_px': (0, 3, 0, 120), 'trim_px': (0, 4, 40, 80), 'wall_tex': ('metal_plate', 1.6), 'trim_tex': ('metal_plate', 1.0),
+    0x8966676b4b2d5701: {'tower2049': True, 'wall_px': (0, 3, 0, 120), 'trim_px': (0, 4, 40, 80), 'wall_tex': ('metal_plate', 1.6), 'trim_tex': ('metal_plate', 1.0),
                          'wall_metal': 0.5, 'trim_metal': 0.6,
                          'elements': _tower(((24, 38), (38, 56), (56, 70, 5, 27), (70, 86), (86, 98), (98, 112), (112, 124)), True)},
-    0xb38008d1b5954549: {'wall_px': (0, 3, 0, 120), 'trim_px': (0, 4, 40, 80), 'wall_tex': ('metal_plate', 1.6), 'trim_tex': ('metal_plate', 1.0),
+    0xb38008d1b5954549: {'tower2049': True, 'wall_px': (0, 3, 0, 120), 'trim_px': (0, 4, 40, 80), 'wall_tex': ('metal_plate', 1.6), 'trim_tex': ('metal_plate', 1.0),
                          'wall_metal': 0.5, 'trim_metal': 0.6, 'floors': (0.01, 0.01),
                          'elements': _tower(((28, 40), (40, 56), (56, 72, 6, 26), (72, 86), (86, 98), (98, 114), (114, 124)), False)},
     # white modern block (W 16): a shop window at the street, two storeys of frosted lit glazing in a grey frame, a cornice
@@ -225,7 +226,8 @@ STRUCT = {
         # (phase 1d: the band near-black as the texture shows it, matte so the sky does not grey it; the runoff dark and long from
         # under the band, each streak fading down at its own length)
         'streaks': 1.0, 'pour': 1.2, 'streak_fade': True, 'trim_paint': (0.014, 0.012, 0.011), 'trim_rough': 0.85,
-        'elements': [('band', 50, 53, 0.1), ('cornice', 53, 64, 0.3)]},
+        # (phase 1d, the owner: the original's band is a flat dark band, not a moulded cornice: a flush band, 3 cm proud)
+        'elements': [('box', 0, 64, 50, 64, 0.03)]},
     # sandstone block (W 32, 10 m high): a door, hooded windows in two storeys, pilasters, a parapet cornice
     0x108981149ead6a27: {
         'wall_px': (0, 4, 0, 10), 'trim_px': (20, 22, 0, 28), 'wall_tex': ('beige_wall_001', 2.0), 'trim_tex': ('beige_wall_001', 1.5),

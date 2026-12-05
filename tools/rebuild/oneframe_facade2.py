@@ -308,6 +308,87 @@ def grime(m, streaks=0.25, seed=0):
     nt.links.new(m2.outputs['Result'], b.inputs['Base Color'])
 
 
+def metal_panels(name, rgb, seam_x=2.4, seam_z=1.2, seed=0):
+    """a 2049 structure's body: dark brushed metal in panels -- thin dark seams every seam_x across and seam_z up (world space, no
+    image, nothing repeats), a faint brushed grain, each panel a touch lighter or darker than its neighbours"""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tc.outputs['Object'], sep.inputs[0])
+
+    def op(kind, a, b_=None):
+        n_ = nt.nodes.new('ShaderNodeMath'); n_.operation = kind
+        for i, x in enumerate((a, b_)):
+            if x is None:
+                continue
+            if isinstance(x, float):
+                n_.inputs[i].default_value = x
+            else:
+                nt.links.new(x, n_.inputs[i])
+        return n_.outputs[0]
+    hx = op('ADD', sep.outputs['X'], sep.outputs['Y'])
+    fz = op('FRACT', op('MULTIPLY', sep.outputs['Z'], 1.0 / seam_z))
+    fx = op('FRACT', op('MULTIPLY', hx, 1.0 / seam_x))
+    edge = lambda f: op('MULTIPLY', op('GREATER_THAN', f, 0.012), op('LESS_THAN', f, 0.988))
+    seam = op('MULTIPLY', edge(fz), edge(fx))   # (1 on a panel, 0 in a seam)
+    cell = nt.nodes.new('ShaderNodeTexWhiteNoise'); cell.noise_dimensions = '3D'
+    fl = nt.nodes.new('ShaderNodeVectorMath'); fl.operation = 'FLOOR'
+    sc_ = nt.nodes.new('ShaderNodeVectorMath'); sc_.operation = 'DIVIDE'; sc_.inputs[1].default_value = (seam_x, seam_x, seam_z)
+    nt.links.new(tc.outputs['Object'], sc_.inputs[0]); nt.links.new(sc_.outputs[0], fl.inputs[0]); nt.links.new(fl.outputs[0], cell.inputs['Vector'])
+    var = op('ADD', op('MULTIPLY', cell.outputs['Value'], 0.25), 0.88)
+    f = op('MULTIPLY', var, op('ADD', op('MULTIPLY', seam, 0.75), 0.25))
+    cm = nt.nodes.new('ShaderNodeMix'); cm.data_type = 'RGBA'; cm.blend_type = 'MULTIPLY'; cm.inputs['Factor'].default_value = 1.0
+    cm.inputs['A'].default_value = (*[float(x) for x in rgb], 1)
+    cb = nt.nodes.new('ShaderNodeCombineColor')
+    for ch in ('Red', 'Green', 'Blue'):
+        nt.links.new(f, cb.inputs[ch])
+    nt.links.new(cb.outputs['Color'], cm.inputs['B'])
+    nt.links.new(cm.outputs['Result'], b.inputs['Base Color'])
+    b.inputs['Metallic'].default_value = 0.75
+    gr = nt.nodes.new('ShaderNodeTexNoise'); gr.inputs['Scale'].default_value = 40.0
+    mp = nt.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (1.0, 1.0, 30.0)
+    nt.links.new(tc.outputs['Object'], mp.inputs['Vector']); nt.links.new(mp.outputs['Vector'], gr.inputs['Vector'])
+    rr = nt.nodes.new('ShaderNodeMapRange'); rr.inputs['To Min'].default_value, rr.inputs['To Max'].default_value = 0.28, 0.42
+    nt.links.new(gr.outputs['Fac'], rr.inputs['Value']); nt.links.new(rr.outputs['Result'], b.inputs['Roughness'])
+    bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = 0.35; bp.inputs['Distance'].default_value = 0.004
+    nt.links.new(seam, bp.inputs['Height']); nt.links.new(bp.outputs['Normal'], b.inputs['Normal'])
+    return m
+
+
+def office_glass(name, lit_rgb, tint=(0.008, 0.01, 0.02), strength=1.4):
+    """a 2049 tower's glazing: dark tinted glass, a grid of office windows behind it lit at random in the texture's own light colour
+    (no rooms modelled: no curtains, nothing domestic)"""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    b.inputs['Base Color'].default_value = (*tint, 1)
+    b.inputs['Metallic'].default_value = 0.6
+    b.inputs['Roughness'].default_value = 0.06
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    br = nt.nodes.new('ShaderNodeTexBrick')
+    br.inputs['Scale'].default_value = 1.0
+    br.inputs['Mortar Size'].default_value = 0.22
+    br.inputs['Brick Width'].default_value = 1.2
+    br.inputs['Row Height'].default_value = 0.9
+    br.offset = 0.0
+    br.inputs['Color1'].default_value = (1, 1, 1, 1); br.inputs['Color2'].default_value = (0, 0, 0, 1)
+    br.inputs['Mortar'].default_value = (0, 0, 0, 1)
+    mp = nt.nodes.new('ShaderNodeMapping'); mp.inputs['Rotation'].default_value = (math.pi / 2, 0, 0)
+    nt.links.new(tc.outputs['Object'], mp.inputs['Vector']); nt.links.new(mp.outputs['Vector'], br.inputs['Vector'])
+    on = nt.nodes.new('ShaderNodeMath'); on.operation = 'GREATER_THAN'; on.inputs[1].default_value = 0.72
+    nt.links.new(br.outputs['Color'], on.inputs[0])
+    mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.inputs['A'].default_value = (0, 0, 0, 1)
+    mx.inputs['B'].default_value = (*[float(x) for x in lit_rgb], 1)
+    nt.links.new(on.outputs[0], mx.inputs['Factor'])
+    nt.links.new(mx.outputs['Result'], b.inputs['Emission Color'])
+    b.inputs['Emission Strength'].default_value = strength
+    return m
+
+
 def struct_materials(key, tex, st, pbr, art, tex_dir):
     """phase 1's materials (wall, glass, lit, frame, trim, garage, door, rooms) with the colour floors, metals and roughness the
     spec asks for; then steel, foliage, the building's own sign, the bay's body (the wall's siding), one lit material per lit element"""
@@ -461,6 +542,22 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
         out.append(_emit(f'of_fac1b_{key}_glow{i}', c, {'glowband': 1.1, 'lamp': 12.0, 'beacon': 8.0}[el[0]]))
     if out_m is not None:
         out.append(out_m)
+    if st.get('tower2049'):   # (phase 1d: the game's 2049 structures: a metal panel body, office glazing; no SF vocabulary)
+        out[WALL] = metal_panels(f'of_fac1d_{key}_metal', _floor(srgb2lin(wall_c), 0.03), seed=seed)
+        out[BODY] = out[WALL]
+        out.append(office_glass(f'of_fac1d_{key}_office', np.clip(lc / max(float(lc.max()), 1e-3), 0, 1),
+                                strength=st.get('office_glow', 0.9)))
+        for i in glow_elements(els):   # (the collars lit in the texture's own hue, saturated as it paints them, brighter)
+            el = els[i]
+            px = region(tex, el[1], el[2], el[3], el[4])
+            c = srgb2lin(np.median(px[(px @ LUM) >= np.percentile(px @ LUM, 50)], 0))
+            c = np.clip(c - c.min() * 0.7, 0, None)
+            c = c / max(float(c.max()), 1e-3)
+            m_ = out[GLOW0 + glow_elements(els).index(i)]
+            bb_ = m_.node_tree.nodes['Principled BSDF']
+            bb_.inputs['Emission Color'].default_value = (*[float(x) for x in c], 1)
+            bb_.inputs['Base Color'].default_value = (*[float(x) * 0.3 for x in c], 1)
+            bb_.inputs['Emission Strength'].default_value = 3.0
     return out, ('ribbons' if st.get('ribbons') else 'struct'), wall_c
 
 
@@ -1213,6 +1310,38 @@ def bay_house_face(Hm, Wm):
     return els, pitch
 
 
+def collar(M, rect, world, n, el, glow_mi, umin, umax, up=Vector((0, 0, 1))):
+    """a 2049 tower's lit collar on a face: a ring of glass lit in the texture's colour, `depth` out, steel lips over and under it,
+    carried past the face's ends by its depth so the collars of a fold's two faces meet round the corner. With opts taper: a
+    flared bowl -- the collar's underside swept out from the wall in a curve to its full depth at the top (a revolved profile on the
+    face's plan), lit along its rim"""
+    u0, va, u1, vb = rect
+    lo, hi = (va, vb) if world(u0, va).z < world(u0, vb).z else (vb, va)
+    depth = max(0.25, min(float(el[5]) if len(el) > 5 else 0.3, 1.2))
+    opts = el[-1] if isinstance(el[-1], dict) else {}
+    pa, pb = world(u0, lo), world(u1, lo)
+    ex = (pb - pa).normalized()
+    ext = depth if (abs(u0 - umin) < 1e-3) else 0.0
+    ext1 = depth if (abs(u1 - umax) < 1e-3) else 0.0
+    pa, pb = pa - ex * ext, pb + ex * ext1
+    h = abs(world(u0, hi).z - world(u0, lo).z)
+    if opts.get('taper'):
+        depth = min(1.6, depth * 2.2)   # (the bowl flares well past the rings)
+        K = 6
+        prof = [(h * k / K, depth * (0.15 + 0.85 * math.sin(math.pi / 2 * k / K) ** 1.5)) for k in range(K + 1)]
+        for k in range(K):
+            (z0, d0), (z1, d1) = prof[k], prof[k + 1]
+            q = [pa + up * z0 + n * d0, pb + up * z0 + n * d0, pb + up * z1 + n * d1, pa + up * z1 + n * d1]
+            _quad(M, q, n - up * 0.5, STEEL if k < K - 2 else glow_mi)
+        top = [pa + up * h, pb + up * h, pb + up * h + n * depth, pa + up * h + n * depth]
+        _quad(M, top, up, STEEL)
+        M.box((pa + pb) / 2 + up * (h - 0.12) + n * (depth + 0.02), ex, up, n, (pb - pa).length, 0.24, 0.04, glow_mi)
+        return
+    M.box((pa + pb) / 2 + up * (h / 2) + n * (depth / 2), ex, up, n, (pb - pa).length, h * 0.72, depth, glow_mi)
+    for zz in (0.0, h):
+        M.box((pa + pb) / 2 + up * (zz + (0.07 if zz == 0 else -0.07)) + n * (depth / 2 + 0.03), ex, up, n, (pb - pa).length + 0.06, 0.14, depth + 0.06, STEEL)
+
+
 def member(M, a, b, w, n, mi):
     """a steel member (a square tube w across) from a to b, its flat faces to n"""
     ax = b - a
@@ -1277,7 +1406,7 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
     if st is None:
         return None
     H, W = tex.shape[0], tex.shape[1]
-    if st.get('house') == 'bay':
+    if st.get('house') == 'bay' or st.get('skip_prisms'):
         # (the original's own bay prisms -- narrow canted faces stood in front of a front that carries the bays in its texture: the
         # front's bays are built from its texture at the bay's real depth; the prisms, a second bay in front of the first, are not)
         ws = []
@@ -1305,6 +1434,12 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
     nwin = 0
     spans = []
     up = Vector((0, 0, 1))
+    # (phase 1d, faces by role: the piece's largest wall face is its front; a face turned away from it (its back) gets the wall alone,
+    # in the texture's colour and weathering -- no openings, bays, mouldings or cornices: building parts only where a face is a front)
+    _gs = [g for g in face_groups2(ob) if abs(g['n'].z) <= 0.7 and len(convex_hull(g['uv'])) >= 3]
+    _area = lambda g: (lambda h: abs(sum(h[i][0] * h[(i + 1) % len(h)][1] - h[(i + 1) % len(h)][0] * h[i][1] for i in range(len(h)))) / 2
+                       * g['T'].cross(g['B']).length)(convex_hull(g['uv']))
+    _front = max(_gs, key=_area)['n'] if _gs else None
     for g in face_groups2(ob):
         gi = g['old'][0]
         v_start = len(M.v)
@@ -1324,6 +1459,11 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
             n = F.street_side(street, gi, n)
         flat = F.both_sides(street, gi)
         spans.append((v_start, n.copy(), cw.copy(), flat))
+        if _front is not None and g['n'].dot(_front) < -0.5 and not st.get('truss') and len(_gs) > 1:   # (its back: the wall alone)
+            umin_, umax_ = min(p[0] for p in hull), max(p[0] for p in hull)
+            vmin_, vmax_ = min(p[1] for p in hull), max(p[1] for p in hull)
+            _wall_cells(M, hull, world, n, [], umin_, umax_, vmin_, vmax_)
+            continue
         if st.get('truss'):
             truss_face(M, [world(u_, v_) for u_, v_ in hull], n, LIT0, TRIM, STEEL)
             continue
@@ -1420,10 +1560,26 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
             if r[2] > r[0]:
                 bay_holes.append(r)
         _wall_cells(M, hull, world, n, [o[1] for o in openings] + bay_holes, umin, umax, vmin, vmax)
+        omi = next((ix for ix, m_ in enumerate(mats) if m_ and m_.name.endswith('_office')), None)
         for kind, rect, el, ei, mir, mxx, full, vr, ux in openings:
             u0, v0, u1, v1 = rect
             lo_v, hi_v = (v0, v1) if world(0, v0).z < world(0, v1).z else (v1, v0)
             if kind == 'void':   # (open: the hole and nothing behind it)
+                continue
+            if st.get('tower2049') and omi is not None:   # (2049 glazing: set a little back in a steel reveal, lit offices behind)
+                g4 = [world(u0, lo_v), world(u1, lo_v), world(u1, hi_v), world(u0, hi_v)]
+                dd = -n * 0.12
+                for qa, qb in ((g4[0], g4[1]), (g4[1], g4[2]), (g4[2], g4[3]), (g4[3], g4[0])):
+                    _quad(M, [qa, qb, qb + dd, qa + dd], (g4[0] + g4[2]) / 2 - (qa + qb) / 2, STEEL)
+                gm = (LIT0 + 1) if (kind == 'shop' and (el[-1].get('lit') if isinstance(el[-1], dict) else False)) else omi
+                _quad(M, [q + dd for q in g4], n, gm)
+                ex_ = (g4[1] - g4[0]).normalized()
+                wu_ = (g4[1] - g4[0]).length
+                hv_ = (g4[3] - g4[0]).length
+                for k_ in range(1, max(1, int(wu_ / 1.5))):   # (slim steel mullions)
+                    q = g4[0] + ex_ * (wu_ * k_ / max(1, int(wu_ / 1.5)))
+                    M.box(q + (g4[3] - g4[0]) / 2 + dd * 0.5, ex_, Vector((0, 0, 1)), n, 0.05, hv_, 0.08, STEEL)
+                nwin += 1
                 continue
             x0, x1, r0, r1 = el[1], el[2], el[3], el[4]
             lm = lit_of(x0, x1, r0, r1) if kind not in ('garage', 'louvre') else None
@@ -1480,6 +1636,9 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                 o = dict(el[6]) if len(el) > 6 and isinstance(el[6], dict) else {}
                 o['_mirrored'] = True
                 el2 = tuple(el[:6]) + (o,)
+            if st.get('tower2049') and kind == 'glowband':   # (a lit collar ring with real depth, wrapping the face's corners; flared)
+                collar(M, rect, world, n, el, glow_of.get(ei, TRIM), umin, umax)
+                continue
             relief(M, kind, el2, rect, world, n, B, H, vr, lambda xs, mxx=mxx, ux=ux: [ux(x) for x in mxx(xs)], lights, glow_of.get(ei, TRIM))
         for el, xsu, vr, rect in bays:
             if xsu[3] <= umin + 1e-4 or xsu[0] >= umax - 1e-4:
@@ -1500,6 +1659,10 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
             pa, pb = world(min(us), lo_v), world(max(us), lo_v)
             hgt = abs(world(0, hi_v).z - world(0, lo_v).z)
             ex = (pb - pa).normalized()
+            if st.get('tower2049'):   # (no mouldings on a 2049 structure: a flush steel ledge, or a slim coping at its top)
+                L_ = (pb - pa).length
+                M.box((pa + pb) / 2 + up * (max(0.06, hgt) / 2) + n * 0.06, ex, up, n, L_ + 0.12, max(0.06, hgt), 0.12, STEEL)
+                continue
             if kind == 'band':   # a moulded string course: a fillet, the body, a cap with its drip
                 L_ = (pb - pa).length
                 h_ = max(0.08, hgt)
@@ -1553,14 +1716,36 @@ PROPS = {
 KIOSK = {'timber': (0.30, 0.13, 0.05), 'brass': (0.55, 0.40, 0.12)}
 
 
-def _tint_of(tex, tid, art, pct=50):
+def no_tangent(m):
+    """the CC0 set's tangent-space normal map replaced by a bump from its own albedo: geometry built here (shrubs, boxes) carries no
+    uv to give the normal map its tangents, and shaded black under it"""
+    nt = m.node_tree
+    b = nt.nodes.get('Principled BSDF')
+    nm = next((n for n in nt.nodes if n.type == 'NORMAL_MAP'), None)
+    alb = next((n for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image and 'albedo' in n.image.name), None)
+    if not (b and nm):
+        return m
+    for l in list(b.inputs['Normal'].links):
+        nt.links.remove(l)
+    if alb:
+        bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = 0.25; bp.inputs['Distance'].default_value = 0.01
+        nt.links.new(alb.outputs['Color'], bp.inputs['Height'])
+        nt.links.new(bp.outputs['Normal'], b.inputs['Normal'])
+    return m
+
+
+def _tint_of(tex, tid, art, pct=50, floor=0.0):
+    """the CC0 set's tint that gives it the texture's colour; floor: the least linear lightness (phase 1d: the original bakes some
+    grounds and trims near-black, which reads as a hole at night: lifted to a value that reads, its hue kept)"""
     rgb = tex[..., :3].reshape(-1, 3)
     l_ = rgb @ LUM
     c = srgb2lin(np.median(rgb[l_ >= np.percentile(l_, pct)], 0))
+    if floor:
+        c = _floor(c, floor)
     return tuple(float(x) for x in np.clip(c / np.maximum(tex_mean(f'{art}/{tid}_albedo.png'), 1e-3), 0, 4)) if tid else tuple(float(x) for x in c)
 
 
-def _proc(name, kind, c1, c2, scale):
+def _proc(name, kind, c1, c2, scale, rings=False):
     """a painted pattern of ours: hazard (diagonal stripes) or checker (squares), `scale` m, two colours"""
     m = bpy.data.materials.new(name)
     m.use_nodes = True
@@ -1577,7 +1762,7 @@ def _proc(name, kind, c1, c2, scale):
     else:
         t = nt.nodes.new('ShaderNodeTexWave')
         t.wave_type = 'BANDS'
-        t.bands_direction = 'DIAGONAL'
+        t.bands_direction = 'Z' if rings else 'DIAGONAL'
         t.inputs['Scale'].default_value = 1.0 / scale
         t.inputs['Distortion'].default_value = 0.0
         nt.links.new(tc.outputs['Object'], t.inputs['Vector'])
@@ -1646,6 +1831,23 @@ def original_art(key, tex):
     out.file_format = 'PNG'
     out.save()
     return out
+
+
+def backed(m, rgb=(0.05, 0.05, 0.055)):
+    """the art on its front only: the back face a plain dark backing (phase 1d: a banner's back showed its art mirrored)"""
+    nt = m.node_tree
+    out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL')
+    src = out.inputs['Surface'].links[0].from_socket
+    geo = nt.nodes.new('ShaderNodeNewGeometry')
+    back = nt.nodes.new('ShaderNodeBsdfPrincipled')
+    back.inputs['Base Color'].default_value = (*rgb, 1)
+    back.inputs['Roughness'].default_value = 0.7
+    mx = nt.nodes.new('ShaderNodeMixShader')
+    nt.links.new(geo.outputs['Backfacing'], mx.inputs['Fac'])
+    nt.links.new(src, mx.inputs[1])
+    nt.links.new(back.outputs['BSDF'], mx.inputs[2])
+    nt.links.new(mx.outputs['Shader'], out.inputs['Surface'])
+    return m
 
 
 def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None):
@@ -1791,7 +1993,7 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
     rgb = tex[..., :3].reshape(-1, 3)
     if kind == 'banner':
         im = original_art(key, tex)
-        me.materials.append(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.35))
+        me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.35)))
         steel = flat_material(f'of_fac1c_{k}_frame', (0.32, 0.33, 0.35), 0.35, 0.9)
         me.materials.append(steel)
         flat = all(abs(p.normal.z) > 0.7 for p in me.polygons)
@@ -1813,6 +2015,11 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
                     _add_cyl(vs, fs, pa(a, z0 - 0.0), pa(a, z1 + 0.05), 0.03, 1)
         _append_geo(me, vs, fs)
         return me, mods, 'banner'
+    if kind == 'grille':   # (phase 1d: the grille in the original's own art, upscaled, on a thin steel plate)
+        me.materials.append(art_material(f'of_fac1c_{k}_grille', original_art(key, tex), 0.45, 0.0))
+        me.materials.append(flat_material(f'of_fac1c_{k}_plate', (0.08, 0.08, 0.085), 0.4, 0.6))
+        mods.append(('SOLIDIFY', {'thickness': 0.06, 'offset': 0.0, 'use_rim': True, 'material_offset_rim': 1}))
+        return me, mods, 'grille'
     if kind == 'pavpanel':
         im = original_art(key, tex)
         me.materials.append(art_material(f'of_fac1c_{k}_panel', im, 0.6, 1.2, 'red'))
@@ -1880,7 +2087,8 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         if not posts:
             posts = [(0.25, 0.2), (0.75, 0.2)]
         me2 = bpy.data.meshes.new(name)
-        me2.materials.append(_proc(f'of_fac1c_{k}_hazard', 'hazard', (0.55, 0.38, 0.02), (0.015, 0.015, 0.015), 0.12))
+        # (phase 1d: hazard bands in rings round the post -- diagonal bands in world space read as a black box on a round post)
+        me2.materials.append(_proc(f'of_fac1c_{k}_hazard', 'hazard', (0.55, 0.38, 0.02), (0.015, 0.015, 0.015), 0.12, rings=True))
         me2.materials.append(flat_material(f'of_fac1c_{k}_cap', (0.03, 0.03, 0.03), 0.4, 0.6))
         vs, fs = [], []
         for hz, r_, a0, a1, z0, z1, dpl, polys in _planes(me):
@@ -1909,8 +2117,9 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         orng = srgb2lin(np.median(hot[hot[:, 2] <= hot[:, 1]], 0)) if (hot[:, 2] <= hot[:, 1]).any() else np.array([0.7, 0.25, 0.03])
         grn = rgb[(rgb[:, 1] > rgb[:, 0]) & (rgb[:, 1] > rgb[:, 2])]
         gl = srgb2lin(np.median(grn, 0)) if len(grn) else np.array([0.05, 0.12, 0.03])
-        me.materials.append(pbr(f'of_fac1c_{k}_grass', 'leafy_grass', 1.2, _tint_of(tex, 'leafy_grass', art), 0.85))
-        me.materials.append(pbr(f'of_fac1c_{k}_shrub', 'foliage', 0.6, tuple(float(x) for x in np.clip(gl / np.maximum(tex_mean(f'{art}/foliage_albedo.png'), 1e-3), 0, 3)), 0.8))
+        gl = _floor(gl, 0.06)
+        me.materials.append(no_tangent(pbr(f'of_fac1c_{k}_grass', 'leafy_grass', 1.2, _tint_of(tex, 'leafy_grass', art, floor=0.07), 0.85)))
+        me.materials.append(paint(f'of_fac1c_{k}_shrub', gl, 0.85, 0.4))   # (the shrubs: the texture's green, matte leaves' bump)
         me.materials.append(flat_material(f'of_fac1c_{k}_pink', tuple(float(x) for x in pink), 0.6))
         me.materials.append(flat_material(f'of_fac1c_{k}_orange', tuple(float(x) for x in orng), 0.6))
         rnd = random.Random(key & 0xffff)
@@ -1935,7 +2144,7 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         ztop = max(p.z for p in pts)
         edges = sorted({tuple(sorted(e)) for p in me.polygons for e in p.edge_keys}, key=lambda e: (pts[e[0]].z + pts[e[1]].z))
         a_, b_ = pts[edges[0][0]], pts[edges[0][1]]
-        tint = tuple(float(x) for x in np.clip(srgb2lin(np.median(rgb, 0)) / np.maximum(tex_mean(f'{art}/brick_wall_10_albedo.png'), 1e-3), 0, 3))
+        tint = tuple(float(x) for x in np.clip(_floor(srgb2lin(np.median(rgb, 0)), 0.14) / np.maximum(tex_mean(f'{art}/brick_wall_10_albedo.png'), 1e-3), 0, 3))
         wall = pbr(f'of_fac1c_{k}_brick', 'brick_wall_10', 1.8, tint, 0.8)
         grime(wall, 0.35, key & 0xffff)
         me2 = bpy.data.meshes.new(name)
@@ -1957,6 +2166,13 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         me2.from_pydata(vs, [], [f for f, _ in fs])
         for p, (f, mi) in zip(me2.polygons, fs):
             p.material_index = mi
+        # (a uv map along the wall: the brick's tangent-space normal map needs one -- without it the wall shaded black)
+        ul = me2.uv_layers.new(name='UVMap')
+        an = along.normalized()
+        for p_ in me2.polygons:
+            for li in p_.loop_indices:
+                v_ = me2.vertices[me2.loops[li].vertex_index].co
+                ul.data[li].uv = (v_.dot(an) / 1.8 + v_.dot(nn) / 1.8, v_.z / 1.8)
         me2.update()
         bpy.data.meshes.remove(me)
         return me2, mods, 'brickwall'
@@ -2056,7 +2272,7 @@ def prop(name, src, key, kind, tex, pbr, art, eye, outward=None):
         return me, mods, 'sign'
     if kind.startswith('ground:'):
         _, tid, tile = kind.split(':')
-        me.materials.append(pbr(f'of_fac1b_{k}_ground', tid, float(tile), _tint_of(tex, tid, art), 0.8))
+        me.materials.append(pbr(f'of_fac1b_{k}_ground', tid, float(tile), _tint_of(tex, tid, art, floor=0.12), 0.8))
         return me, mods, 'ground'
     table = {
         'flowers': ('leafy_grass', 1.2, 0.85, 0.0, 0.0),
@@ -2080,13 +2296,18 @@ def prop(name, src, key, kind, tex, pbr, art, eye, outward=None):
         me.materials.append(m)
         mods.append(('SOLIDIFY', {'thickness': 0.08, 'offset': 0.0}))
         return me, mods, kind
+    if kind == 'plain':   # (phase 1d: the untextured sides and backs as cast concrete with no image, so nothing repeats)
+        me.materials.append(surface(f'of_fac1b_{k}_plain', np.array([0.2, 0.205, 0.21]), 'concrete', 7, 0.3))
+        return me, mods, kind
     tid, tile, rough, metal, thick = table[kind]
-    tint = _tint_of(tex, tid, art, 30 if kind in ('shadow', 'plain') else 50)
-    if kind == 'shadow':
-        tint = tuple(max(0.02, x) for x in tint)
+    tint = _tint_of(tex, tid, art, 30 if kind in ('shadow', 'plain') else 50, {'grille': 0.06, 'shadow': 0.12, 'roof': 0.08, 'hedge': 0.05}.get(kind, 0.0))
     if kind == 'plain':
         tint = (0.5, 0.52, 0.55)
-    m = pbr(f'of_fac1b_{k}_{kind}', tid, tile, tint, rough, metal)
+    if kind == 'grille':
+        metal = 0.4
+    m = no_tangent(pbr(f'of_fac1b_{k}_{kind}', tid, tile, tint, rough, metal))
+    if kind == 'plain':   # (phase 1d: the plain concrete's image repeat broken, as the image-based walls')
+        grime(m, 0.3, key & 0xffff)
     if kind == 'skylight':   # (a lit band of glazing)
         b = m.node_tree.nodes['Principled BSDF']
         b.inputs['Emission Color'].default_value = (0.55, 0.75, 0.9, 1)

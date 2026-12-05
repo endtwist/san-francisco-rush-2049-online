@@ -1677,6 +1677,9 @@ def render_stage(clay=False):
     for o in sc.objects:   # (phase 1b: the stretch's pieces v2's scene lacks, only from the drive's other cameras)
         if o.get('stretch_only'):
             o.hide_render = '--stretch' not in argv
+        if o.get('game_object'):   # (phase 1d: a game object, as the original draws it: the context frames only)
+            o.hide_render = '--stretch' not in argv
+            o.hide_viewport = False
     if '--camera' in argv:   # (another of the drive's cameras)
         cam = add_camera('frame_' + os.path.basename(opt('--camera', '')).split('.')[0])
     if '--context-fill' in argv:   # (phase 1d: the drive's context frames only -- an even soft fill from over the camera so the
@@ -2277,8 +2280,8 @@ def chainlink_fence(src, col):
     nt = m.node_tree
     bb = nt.nodes['Principled BSDF']
     # (phase 1d: galvanised wire catches the lamps' and the board's light at a low angle: a lighter zinc, metallic, rough about 0.35)
-    bb.inputs['Base Color'].default_value = (0.84, 0.86, 0.88, 1)
-    bb.inputs['Metallic'].default_value = 1.0
+    bb.inputs['Base Color'].default_value = (0.86, 0.88, 0.9, 1)
+    bb.inputs['Metallic'].default_value = 0.8   # (zinc's dull spangle: a fifth of it scatters the lamps' and the board's light)
     tc = nt.nodes.new('ShaderNodeTexCoord')
     nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 0.8
     nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
@@ -2403,7 +2406,29 @@ def phase1b_buildings(sc, base_col, col, d):
         else:
             seen.setdefault(key, []).append((c, ext))
     print('DUPLICATES skipped', len(dup), sorted(dup)[:40])
-    cc_src = [o for o in base_col.objects if int(o['n64_tex'], 16) in F2.CABLECAR]
+    # (phase 1d: the game objects -- common.is_game_object: pieces the venue's display lists do not draw (the cable car, the gondolas,
+    # the start flags and their gantry heads, the coins, the countdown numeral, effects) -- are not rebuilt; the original's piece
+    # stands, as the game draws it, in the drive's context frames (--stretch), and is left out of field 1429)
+    gobj = set()
+    for src in base_col.objects:
+        mw_ = src.matrix_world
+        cs_ = []
+        for p_ in src.data.polygons:
+            vv = [S.game(tuple(mw_ @ src.data.vertices[i].co)) for i in p_.vertices]
+            cs_.append([sum(v[k_] for v in vv) / len(vv) for k_ in range(3)])
+        if cs_ and C.is_game_object(src['n64_tex'], cs_):
+            gobj.add(src.name)
+            src['game_object'] = 1
+            src['stretch_only'] = 1
+            im_ = n64_image(d, int(src['n64_tex'], 16))[0]
+            for m_ in src.data.materials:
+                if m_ and m_.node_tree:
+                    for nd in m_.node_tree.nodes:
+                        if nd.type == 'TEX_IMAGE' and im_:
+                            nd.image = im_
+            src.hide_render = True
+    print('GAME OBJECTS left to the game', len(gobj), sorted({n[4:20] for n in gobj}))
+    cc_src = [o for o in base_col.objects if int(o['n64_tex'], 16) in F2.CABLECAR and o.name not in gobj]
     if cc_src:
         texs = {k: tex_array(d, k) for k in F2.CABLECAR}
         me = F2.cablecar('of_cablecar', cc_src, texs)
@@ -2421,7 +2446,7 @@ def phase1b_buildings(sc, base_col, col, d):
         props.append(ob)
     for src in sorted(base_col.objects, key=lambda o: o.name):
         key = int(src['n64_tex'], 16)
-        if key not in keys or key in F2.CABLECAR or src.name in dup:
+        if key not in keys or key in F2.CABLECAR or src.name in dup or src.name in gobj:
             continue
         tex = tex_array(d, key)
         seed = zlib.crc32(src.name.encode()) & 0xffff
@@ -2443,6 +2468,10 @@ def phase1b_buildings(sc, base_col, col, d):
             kind = F2.PROPS[key]
             me, mods, k2 = F2.prop('of_' + src.name, src, key, kind, tex, pbr, ART, eye)
             ob = bpy.data.objects.new(me.name, me)
+            if k2 == 'brickwall':   # (stood up off its piece: the crops frame the wall, from its face's side)
+                big = max(me.polygons, key=lambda p_: p_.area)
+                ob['crop_whole'] = 1
+                ob['out_n'] = list(big.normal)
             for t in ('n64_tex', 'n64_piece', 'n64_seg'):
                 ob[t] = src[t]
             ob['replaces'] = src.name
@@ -2582,6 +2611,19 @@ def crops1b():
         on = Vector(mine[0]['out_n']) if mine and mine[0].get('out_n') else None
         polys = sorted(src.data.polygons, key=lambda p_: -p_.area)
         flatp = abs((mw.to_3x3() @ polys[0].normal).normalized().z) > 0.7
+        grp = [o for o in mine if o.get('replaces_all') or o.get('crop_whole')]
+        if grp:   # (phase 1d: an object built for several pieces (the cable car) or standing other than its piece lies (the brick
+            # wall stood up): framed on itself, from its own side)
+            vs = [o.matrix_world @ Vector(q) for o in grp for q in o.bound_box]
+            c = sum(vs, Vector()) / len(vs)
+            flatp = False
+            if on is None:
+                bb = [o.matrix_world @ Vector(q) for o in grp for q in o.bound_box]
+                dx = max(q.x for q in bb) - min(q.x for q in bb)
+                dy = max(q.y for q in bb) - min(q.y for q in bb)
+                on = Vector((0, 1, 0)) if dx > dy else Vector((1, 0, 0))
+                if on.dot(eye - c) < 0:
+                    on = -on
         if on is None or on.length < 0.5:
             n0 = (mw.to_3x3() @ polys[0].normal).normalized()
             on = sum(((mw.to_3x3() @ p_.normal).normalized() * p_.area for p_ in polys if (mw.to_3x3() @ p_.normal).normalized().dot(n0) > 0.9), Vector())
@@ -2646,6 +2688,10 @@ def crops1b():
         shoot('base', {src.name}, c + nrm * dist, c, 4, flat=True)
         src.hide_render = True
         show = {o.name for o in mine}
+        if not mine and src.get('game_object'):   # (phase 1d: a game object -- left to the game: its own piece, as it draws it)
+            show = {o.name for o in srcs if o.get('game_object')} if len(srcs) < 40 else {src.name}
+            for o in srcs:
+                o.hide_render = o.name not in show
         shoot('night', show, c + nrm * dist, c, int(opt('--samples', '48')))
         near = {o.name for o in new if o.get('facade_kind') and o.type == 'MESH' and (Vector(o.bound_box[0]).lerp(Vector(o.bound_box[6]), 0.5) - c).length < 20}
         a = math.radians(40)
@@ -2868,6 +2914,30 @@ def origviews():
         bpy.ops.render.render(write_still=True)
 
 
+def probe():
+    """what the frame's camera sees at screen points (--at "x,y;x,y", 0..1 from the top left): the object each ray hits first,
+    hidden-for-render objects skipped (--stretch: the stretch's pieces count)"""
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'remaster.blend'), load_ui=False)
+    sc = bpy.context.scene
+    for o in sc.objects:
+        if o.get('stretch_only'):
+            o.hide_render = '--stretch' not in argv
+        if o.type == 'MESH':
+            o.hide_viewport = o.hide_render
+    eye, fwd, up, fov = camera()
+    right = fwd.cross(up).normalized()
+    up2 = right.cross(fwd).normalized()
+    asp = 16 / 9
+    dg = bpy.context.evaluated_depsgraph_get()
+    for pt in opt('--at', '0.5,0.8').split(';'):
+        x, y = map(float, pt.split(','))
+        t = math.tan(fov / 2)
+        d = (fwd + right * ((x - 0.5) * 2 * t * asp) + up2 * ((0.5 - y) * 2 * t)).normalized()
+        hit, loc, nrm, idx, ob, mx = sc.ray_cast(dg, eye, d)
+        mats = [m.name for m in ob.data.materials][:3] if hit and ob.type == 'MESH' else None
+        print('PROBE', pt, ob.name if hit else 'none', ob.get('n64_tex') if hit else '', tuple(round(c, 1) for c in loc) if hit else '', mats)
+
+
 def convex_hull_uv(pts):
     return F.convex_hull(pts)
 
@@ -2892,3 +2962,5 @@ elif STAGE == 'gate1b':
     gate1b()
 elif STAGE == 'origviews':
     origviews()
+elif STAGE == 'probe':
+    probe()
