@@ -2170,61 +2170,70 @@ def standin_ground(base_col, col, keys):
 
 
 def outward_faces(pieces, street):
-    """each building face's outside: the game's drivable ground on one side of it (street), else away from the middle of its
-    building (its pieces joined by shared corners, 0.3 m), else not known (None: the camera's side)"""
-    cell = {}
-    parent = list(range(len(pieces)))
-
-    def find(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-    verts = []
-    for i, o in enumerate(pieces):
-        vs = [o.matrix_world @ v.co for v in o.data.vertices]
-        verts.append(vs)
-        for v in vs:
-            k = (round(v.x / 0.3), round(v.y / 0.3), round(v.z / 0.3))
-            if k in cell:
-                parent[find(i)] = find(cell[k])
-            else:
-                cell[k] = i
-    groups = {}
-    for i in range(len(pieces)):
-        groups.setdefault(find(i), []).append(i)
-    mid = {}
-    for r, ids in groups.items():
-        allv = [v for i in ids for v in verts[i]]
-        mid[r] = sum(allv, Vector()) / len(allv)
+    """each building face's outside: the side the game draws it on -- its winding (phase 1e: the original's pieces are drawn back-face
+    culled; 78 of the 87 built pieces' winding agrees with the street side the game's ground query finds, and of the nine that
+    disagree the ones checked -- ca5a, the steel door at the back of the court between two b171 houses, seen from field 1429 -- are
+    drawn toward the camera the winding gives: the street query and the old "away from the building's middle" rule had turned a
+    courtyard's walls out of it). Faces with the game's course on both sides are kept flat by the builder (both_sides)."""
     out = {}
-    nst = ncl = 0
-    for i, o in enumerate(pieces):
-        lst = []
+    nag = ndis = 0
+    for o in pieces:
         st = street.get(o.name)
+        lst = []
         for gi, g in enumerate(F.face_groups(o)):
             n = g['n'].copy()
             s_ = st[gi] if st and gi < len(st) else None
             if s_ is not None and s_[0] != s_[1]:
-                lst.append(tuple(s_[2] if s_[0] else -s_[2]))
-                nst += 1
-                continue
-            hull = F.convex_hull(g['uv'])
-            if len(hull) < 3:
-                lst.append(None)
-                continue
-            cw = g['O'] + g['T'] * (sum(p[0] for p in hull) / len(hull)) + g['B'] * (sum(p[1] for p in hull) / len(hull))
-            dv = cw - mid[find(i)]
-            dv.z = 0
-            nh = Vector((n.x, n.y, 0))
-            if nh.length > 1e-6 and abs(dv.dot(nh.normalized())) > 0.5:
-                lst.append(tuple(n if dv.dot(nh) > 0 else -n))
-                ncl += 1
-            else:
-                lst.append(None)
+                if (s_[2] if s_[0] else -s_[2]).dot(n) > 0:
+                    nag += 1
+                else:
+                    ndis += 1
+            lst.append(tuple(n))
         out[o.name] = lst
-    print('OUTWARD faces: %d by the street, %d by their building\'s middle; %d buildings' % (nst, ncl, len(groups)))
+    print('OUTWARD faces by their winding; the street query agrees on %d, disagrees on %d' % (nag, ndis))
     return out
+
+
+def structure_roles(base_col, pieces, tri_owner, bvh):
+    """phase 1e: the pieces split into buildings and each face's role (tools/rebuild/structures.py), against the game's road
+    centreline (keepout_flags.py --road); OUT/structures.json"""
+    import subprocess
+    import structures as STR
+    import oneframe_facade2 as F2
+    dst = os.path.join(TEX, '_road.npy')
+    py = opt('--pil-python', os.environ.get('REBUILD_PYTHON', 'python3'))
+    r = subprocess.run([py, '-I', os.path.join(HERE, 'keepout_flags.py'), '--road', dst], capture_output=True, text=True)
+    print(r.stdout.strip() or r.stderr[-400:])
+    road = [Vector(S.b(tuple(p))) for p in np.load(dst)]
+    os.remove(dst)
+    road = STR.densify(road)
+
+    key_of = {o.name: o['n64_tex'] for o in base_col.objects}
+
+    def ray(q, dirn, dist, ob):
+        o0 = q.copy()
+        left = dist
+        for _ in range(6):
+            hit = bvh.ray_cast(o0, dirn, left)
+            if hit[0] is None:
+                return None
+            ow = tri_owner[hit[2]]
+            if ow != ob.name and key_of.get(ow) != ob['n64_tex']:   # (another piece of the same texture -- the same lot, or the
+                # original's doubled copy of this one -- is no party wall)
+                return (hit[0] - q).length
+            left -= hit[3] + 0.01
+            o0 = hit[0] + dirn * 0.01
+            if left <= 0:
+                return None
+        return None
+    res = STR.analyse(pieces, road, F2.face_groups2, F.convex_hull, ray)
+    json.dump({'buildings': res['buildings']}, open(os.path.join(OUT, 'structures.json'), 'w'), indent=1)
+    cnt = {}
+    for b in res['buildings']:
+        for f in b['faces']:
+            cnt[f[3]] = cnt.get(f[3], 0) + 1
+    print('STRUCTURES', len(res['buildings']), 'buildings from', len(pieces), 'pieces; faces', cnt)
+    return res['roles']
 
 
 FENCE_KEY = 0x88860846c4b67f2d
@@ -2294,13 +2303,18 @@ def chainlink_fence(src, col):
     nt = m.node_tree
     bb = nt.nodes['Principled BSDF']
     # (phase 1d: galvanised wire catches the lamps' and the board's light at a low angle: a lighter zinc, metallic, rough about 0.35)
-    bb.inputs['Base Color'].default_value = (0.86, 0.88, 0.9, 1)
-    bb.inputs['Metallic'].default_value = 0.8   # (zinc's dull spangle: a fifth of it scatters the lamps' and the board's light)
+    # (phase 1e: it still read dark from the low camera at metallic 0.8 -- a thin metallic wire returns only its mirror image of the
+    # dark night round it, and the lamps' and the board's light only as glints. Hot-dip galvanising is a dull, spangled zinc that
+    # scatters most of the light it gets: a light zinc grey, mostly diffuse, a broad sheen; the wire's curves drawn as true round
+    # tubes (scene: cycles_curves 'THICK'), so no ribbon turns its back to a lamp)
+    bb.inputs['Base Color'].default_value = (0.78, 0.8, 0.82, 1)
+    bb.inputs['Metallic'].default_value = 0.3
+    bb.inputs['Specular IOR Level'].default_value = 0.7
     tc = nt.nodes.new('ShaderNodeTexCoord')
     nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 0.8
     nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
     rr = nt.nodes.new('ShaderNodeMapRange')
-    rr.inputs['To Min'].default_value, rr.inputs['To Max'].default_value = 0.3, 0.4   # (galvanising, dulled a little in patches)
+    rr.inputs['To Min'].default_value, rr.inputs['To Max'].default_value = 0.4, 0.55   # (galvanising, dulled a little in patches)
     nt.links.new(nz.outputs['Fac'], rr.inputs['Value'])
     nt.links.new(rr.outputs['Result'], bb.inputs['Roughness'])
     cv.materials.append(m)
@@ -2310,7 +2324,11 @@ def chainlink_fence(src, col):
     ob['replaces'] = src.name
     col.objects.link(ob)
     # posts, rails, tension wire
-    steel = pbr('of_fence_steel', None, 1, (0.5, 0.52, 0.55), 0.3, 1.0)
+    steel = pbr('of_fence_steel', None, 1, (0.6, 0.62, 0.64), 0.4, 0.45)   # (galvanised posts: as the wire, a little darker)
+    try:
+        bpy.context.scene.cycles_curves.shape = 'THICK'
+    except Exception:
+        pass
     bm = bmesh.new()
 
     def tube(p0, p1, r, seg=16):
@@ -2359,6 +2377,37 @@ def chainlink_fence(src, col):
     print('FENCE 1b: %d wires (%d points), %d posts' % (len(curves), sum(len(c) for c in curves), len(posts)))
 
 
+# game objects the game draws additively (light added to the frame): key -> emission strength
+ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: 6.0}   # the start rockets' GREENFLAME thrusters
+
+
+def additive_material(name, im, strength):
+    """an additive game object: the texels' colour (times their alpha) as light over a fully transparent surface, both sides"""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    for nd in list(nt.nodes):
+        if nd.type != 'OUTPUT_MATERIAL':
+            nt.nodes.remove(nd)
+    out = next(nd for nd in nt.nodes if nd.type == 'OUTPUT_MATERIAL')
+    ti = nt.nodes.new('ShaderNodeTexImage')
+    ti.image = im
+    ti.interpolation = 'Linear'
+    mul = nt.nodes.new('ShaderNodeMix'); mul.data_type = 'RGBA'; mul.blend_type = 'MULTIPLY'
+    mul.inputs['Factor'].default_value = 1.0
+    nt.links.new(ti.outputs['Color'], mul.inputs['A'])
+    nt.links.new(ti.outputs['Alpha'], mul.inputs['B'])
+    em = nt.nodes.new('ShaderNodeEmission')
+    em.inputs['Strength'].default_value = strength
+    nt.links.new(mul.outputs['Result'], em.inputs['Color'])
+    tr = nt.nodes.new('ShaderNodeBsdfTransparent')
+    add = nt.nodes.new('ShaderNodeAddShader')
+    nt.links.new(tr.outputs[0], add.inputs[0])
+    nt.links.new(em.outputs[0], add.inputs[1])
+    nt.links.new(add.outputs[0], out.inputs['Surface'])
+    return m
+
+
 def phase1b_buildings(sc, base_col, col, d):
     """phase 1b's buildings: every facade key of the stretch from its own spec (oneframe_facade2: oneframe_specs.STRUCT), the pieces
     that are not buildings as what they are (PROPS); each face built to its building's outside, its rooms inside it; the lamps'
@@ -2386,11 +2435,13 @@ def phase1b_buildings(sc, base_col, col, d):
     outward = outward_faces(pieces, street)
     tris = []
     vlist = []
+    tri_owner = []
     for o in base_col.objects:
         mw = o.matrix_world
         b = len(vlist)
         vlist += [mw @ v.co for v in o.data.vertices]
         tris += [tuple(b + vi for vi in p.vertices) for p in o.data.polygons]
+        tri_owner += [o.name] * len(o.data.polygons)
     bvh = BVHTree.FromPolygons(vlist, tris)
 
     def room_ray(pts, dirn, maxd):
@@ -2451,6 +2502,11 @@ def phase1b_buildings(sc, base_col, col, d):
                             if nd.type == 'TEX_IMAGE':
                                 nd.image = im_
                                 nd.interpolation = 'Closest'
+            if im_ is not None and int(src['n64_tex'], 16) in ADDITIVE_OBJECTS:
+                # (phase 1e: the start rockets' thrusters, GREENFLAME -- the game draws them additively, light added to what is
+                # behind: an emission of the texels' green over a fully transparent surface, never a dark shape)
+                src.data.materials.clear()
+                src.data.materials.append(additive_material('of_go_' + src['n64_tex'], im_, ADDITIVE_OBJECTS[int(src['n64_tex'], 16)]))
             src.hide_render = True
     print('GAME OBJECTS left to the game', len(gobj), sorted({n[4:20] for n in gobj}))
     cc_src = [o for o in base_col.objects if int(o['n64_tex'], 16) in F2.CABLECAR and o.name not in gobj]
@@ -2469,6 +2525,9 @@ def phase1b_buildings(sc, base_col, col, d):
             ob.hide_render = True
         col.objects.link(ob)
         props.append(ob)
+    roles = structure_roles(base_col, [(o, int(o['n64_tex'], 16)) for o in sorted(base_col.objects, key=lambda o: o.name)
+                                       if int(o['n64_tex'], 16) in keys and int(o['n64_tex'], 16) not in F2.CABLECAR
+                                       and o.name not in dup and o.name not in gobj], tri_owner, bvh)
     for src in sorted(base_col.objects, key=lambda o: o.name):
         key = int(src['n64_tex'], 16)
         if key not in keys or key in F2.CABLECAR or src.name in dup or src.name in gobj:
@@ -2481,7 +2540,7 @@ def phase1b_buildings(sc, base_col, col, d):
                 mats_of[key] = F2.struct_materials('%016x' % key, tex, F2.STRUCT[key], pbr, ART, TEX)[:2]
             mats, kind = mats_of[key]
             res = F2.build('of_' + src.name, src, key, tex, eye, mats, seed=seed, street=street.get(src.name),
-                           outward=outward.get(src.name), room_ray=room_ray)
+                           outward=outward.get(src.name), room_ray=room_ray, roles=roles.get(src.name))
             if res:
                 ns = [Vector(v) for v in (outward.get(src.name) or []) if v is not None]
                 on = sum(ns, Vector()) if ns else Vector()
@@ -2756,6 +2815,83 @@ def crops1b():
         print('CROP', k, src.name, 'size %.1f m' % (2 * ext), 'pieces', len(mine), 'near', len(near))
 
 
+def structviews():
+    """phase 1e: one 3/4 view per building (OUT/structures.json, tools/rebuild/structures.py): ours by night (the scene's lights and
+    a weak fill from the camera, as the crops), 40 degrees round from its main facade and a little from below, its neighbours within
+    25 m that do not stand between. OUT/structviews/<id>.png (the review puts each beside the original GL frame)"""
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'remaster.blend'), load_ui=False)
+    sc = bpy.context.scene
+    js = json.load(open(os.path.join(OUT, 'structures.json')))['buildings']
+    od = os.path.join(OUT, 'structviews')
+    os.makedirs(od, exist_ok=True)
+    new = [o for o in sc.objects if o.get('replaces') and o.type in ('MESH', 'CURVES')]
+    by_src = {}
+    for o in new:
+        for r_ in ([o['replaces']] + [x for x in str(o.get('replaces_all', '')).split(',') if x and x != o['replaces']]):
+            by_src.setdefault(r_, []).append(o)
+    sc.render.engine = 'CYCLES'
+    sc.cycles.device = 'CPU'
+    sc.render.threads_mode = 'FIXED'
+    sc.render.threads = int(opt('--threads', '4'))
+    sc.cycles.use_denoising = True
+    sc.render.resolution_x = sc.render.resolution_y = int(opt('--size', '640'))
+    sc.cycles.samples = int(opt('--samples', '32'))
+    sc.view_settings.view_transform = 'AgX'
+    try:
+        sc.view_settings.look = 'AgX - Punchy'
+    except TypeError:
+        pass
+    sc.view_settings.exposure = 0.3
+    cam = sc.camera
+    cam.data.clip_start, cam.data.clip_end = 0.1, 8000
+    cam.data.sensor_fit = 'VERTICAL'
+    cam.data.angle_y = math.radians(40)
+    meshes = [o for o in sc.objects if o.type in ('MESH', 'CURVES', 'EMPTY')]
+    fill_d = bpy.data.lights.new('of_sv_fill', 'SUN')
+    fill_d.energy = float(opt('--fill', '2.5'))
+    fill_d.angle = math.radians(20)
+    fill_d.color = (0.75, 0.82, 1.0)
+    fill = bpy.data.objects.new('of_sv_fill', fill_d)
+    sc.collection.objects.link(fill)
+    only = set(x for x in opt('--ids', '').split(',') if x)
+    for b in js:
+        if only and b['id'] not in only:
+            continue
+        mine = [o for pn in b['pieces'] for o in by_src.get(pn, [])]
+        if not mine:
+            print('SV', b['id'], 'nothing built')
+            continue
+        bb = [o.matrix_world @ Vector(q) for o in mine for q in o.bound_box]
+        lo = Vector((min(q.x for q in bb), min(q.y for q in bb), min(q.z for q in bb)))
+        hi = Vector((max(q.x for q in bb), max(q.y for q in bb), max(q.z for q in bb)))
+        c = (lo + hi) / 2
+        mf = [f for f in b['faces'] if f[3] == 'main facade'] or sorted(b['faces'], key=lambda f: -f[4])[:1]
+        nrm = Vector(mf[0][5]) if mf else Vector((1, 0, 0))
+        nrm = Vector((nrm.x, nrm.y, 0)).normalized() if Vector((nrm.x, nrm.y, 0)).length > 1e-3 else Vector((1, 0, 0))
+        ext = max((hi - lo).length / 2, 1.0)
+        dist = ext / math.tan(math.radians(20)) * 1.05 + 1.0
+        p34 = c + (Matrix.Rotation(math.radians(40), 3, 'Z') @ nrm) * dist - Vector((0, 0, ext * 0.2))
+        show = {o.name for o in mine}
+
+        def blocks(o):
+            bb_ = [o.matrix_world @ Vector(q) for q in o.bound_box]
+            lo_ = Vector((min(q.x for q in bb_), min(q.y for q in bb_), min(q.z for q in bb_))) - Vector((0.3, 0.3, 0.3))
+            hi_ = Vector((max(q.x for q in bb_), max(q.y for q in bb_), max(q.z for q in bb_))) + Vector((0.3, 0.3, 0.3))
+            return any(all(lo_[k_] <= p34.lerp(c, i_ / 20)[k_] <= hi_[k_] for k_ in range(3)) for i_ in range(19))
+        near = {o.name for o in new if o.get('facade_kind') and o.type == 'MESH' and o.name not in show
+                and (Vector(o.bound_box[0]).lerp(Vector(o.bound_box[6]), 0.5) - c).length < 25 + ext and not blocks(o)}
+        for o in meshes:
+            o.hide_render = o.name not in (show | near)
+        z = (p34 - c).normalized()
+        x = Vector((0, 0, 1)).cross(z).normalized() if abs(z.z) < 0.99 else Vector((1, 0, 0))
+        y = z.cross(x)
+        cam.matrix_world = Matrix.Translation(p34) @ Matrix((x, y, z)).transposed().to_4x4()
+        fill.matrix_world = Matrix.Translation(p34) @ ((c - p34).normalized() - Vector((0, 0, 0.3))).normalized().to_track_quat('-Z', 'Y').to_matrix().to_4x4()
+        sc.render.filepath = os.path.join(od, b['id'] + '.png')
+        bpy.ops.render.render(write_still=True)
+        print('SV', b['id'], len(mine), 'objects', len(near), 'neighbours', 'size %.1f m' % (2 * ext))
+
+
 def gate1b():
     """phase 1b's layout gate, its renders: for every building key, its largest wall face square-on through an orthographic camera
     fitted to the face (its outward side, z up), the original's piece (its texels flat, as the game lays them) and ours (its own
@@ -2985,6 +3121,8 @@ elif STAGE == 'crops1b':
     crops1b()
 elif STAGE == 'gate1b':
     gate1b()
+elif STAGE == 'structviews':
+    structviews()
 elif STAGE == 'origviews':
     origviews()
 elif STAGE == 'probe':

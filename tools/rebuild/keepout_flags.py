@@ -2,6 +2,7 @@
 which of a set of points stand in the game's cars' volume or at its chase camera's eye.
 
   python3 -I tools/rebuild/keepout_flags.py POINTS.npy OUT.npy      (needs numpy and scipy; $PARITY_CACHE: the recorded drive)
+  python3 -I tools/rebuild/keepout_flags.py --road OUT.npy           (the road's centreline, the whole lap)
 
 POINTS.npy: (n, 3) game feet. OUT.npy: (n, 2) bool (--ground-y: (n,) the collision ground's height, feet, nan where none): [in the car's volume, at the camera's eye]; with --ground: [over the game's drivable ground] twice. With --ground: [on the judge's course] twice (the point
 0.5 m over it in the cars' volume); --wheels: over ground the game's wheel query calls drivable. The keep-out is built as
@@ -16,6 +17,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'parity'))
 from keepout import KeepOut  # noqa: E402
 
+if '--road' in sys.argv:
+    # the game's road centreline, the whole lap (tools/parity/common.Road: its segments' centres, game feet): OUT.npy (n, 3). The
+    # structures' face roles read which way each face looks at it (tools/rebuild/structures.py)
+    import common as C
+    np.save(sys.argv[sys.argv.index('--road') + 1], np.asarray(C.Road().segs, np.float64)[:, :3])
+    print('ROAD', len(C.Road().segs), 'segments')
+    sys.exit(0)
 pts = np.load(sys.argv[1])
 if '--ground-y' in sys.argv:
     # the game's collision ground under each point (feet; nan where its wheel query finds none, or only a wall, within 1.5 ft)

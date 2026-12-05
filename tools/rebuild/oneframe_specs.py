@@ -53,24 +53,27 @@ BAY_HOUSE = [('garage', 4.5, 27.5, 2, 23), ('pilaster', 2, 4.5, 0, 25, 0.12), ('
              ('bay', 4, 9, 23, 28, 46, 115, 0.8, [(48, 64), (73, 89), (97, 113)], [(64, 73), (89, 97)], {'corbel': 29}),
              ('cornice', 115, 128, 0.55)]
 # (phase 1d: each face built as the whole house, oneframe_facade2.bay_house_face: its wall the face's full height behind the bays,
-# its cornice along its top, one bay to each 4.6 m. The trim painted as the city paints it, cream (as b171), and the wall's own
+# its cornice along its top, one bay to each 4.6 m. Phase 1e: the trim in the texture's own trim tone (trim_from_tex: its lighter
+# teal or green, at the value cream read at; it was cream, as b171), and the wall's own
 # colour lifted to a value that reads under the street's light: the texture's walls are near-black, its trim highlights grey)
 BAY_COLOURS = {'house': 'bay', 'wall_px': (0, 3, 44, 110), 'trim_px': (0, 32, 115, 128), 'trim_pct': 85,
                'wall_tex': ('distressed_painted_planks', 1.6), 'trim_tex': ('painted_plaster_wall', 2.0), 'floors': (0.035, 0.03),
-               'trim_paint': (0.2, 0.185, 0.14), 'garage_lift': 2.2}
+               'trim_paint': (0.2, 0.185, 0.14), 'trim_from_tex': 0.19, 'garage_lift': 2.2}
 
 # the Italianate fronts (50c6 teal, 7e86 maroon: one house type, each with its own openings), as phase 1 read them
 ITAL = {'wall_px': (3, 5, 36, 94), 'trim_px': (0, 16, 116, 126), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0)}
 
 
-def _tower(rows, shop_lit):
-    """the glass towers with lit collars (8966 blue, b380 violet): a lit entrance at the foot, lit collars (one flared) between bands
-    of office glass, a cap"""
+def _tower(rows, shop_lit, glazed=True):
+    """the glass towers with lit collars (8966 blue-violet, b380 violet): a lit entrance at the foot, lit collars (one flared) between
+    bands of office glass, a cap. glazed False (b380, phase 1e: its texture is black between its violet bands -- no glazing, no
+    entrance, no lit offices): the dark metal body between the bands"""
     (c1, g1, f1, g2, c3, g3, c4) = rows
-    return [('shop', 11, 21, 0, c1[0], {'lit': shop_lit, 'mull': False}), ('glowband', 9, 23, c1[0], c1[1], 0.22),
-            ('win', 9, 23, g1[0], g1[1], OFFICE), ('glowband', f1[2], f1[3], f1[0], f1[1], 0.4, {'taper': 0.45}),
-            ('win', 5, 27, g2[0], g2[1], OFFICE), ('glowband', 4, 28, c3[0], c3[1], 0.3),
-            ('win', 4, 28, g3[0], g3[1], OFFICE), ('glowband', 4, 28, c4[0], c4[1], 0.3), ('band', c4[1], 128, 0.1)]
+    els = [('shop', 11, 21, 0, c1[0], {'lit': shop_lit, 'mull': False}), ('glowband', 9, 23, c1[0], c1[1], 0.22),
+           ('win', 9, 23, g1[0], g1[1], OFFICE), ('glowband', f1[2], f1[3], f1[0], f1[1], 0.4, {'taper': 0.45}),
+           ('win', 5, 27, g2[0], g2[1], OFFICE), ('glowband', 4, 28, c3[0], c3[1], 0.3),
+           ('win', 4, 28, g3[0], g3[1], OFFICE), ('glowband', 4, 28, c4[0], c4[1], 0.3), ('band', c4[1], 128, 0.1)]
+    return els if glazed else [e for e in els if e[0] not in ('shop', 'win')]
 
 
 STRUCT = {
@@ -183,11 +186,12 @@ STRUCT = {
                      ('beacon', 0, 1.5, 108, 112), ('beacon', 15, 17, 108, 112), ('glowband', 0, 32, 122, 128, 0.2)]},
     # the collared glass towers (W 16, 24 m high): lit entrance, lit collars (the third flared) between bands of office glass
     0x8966676b4b2d5701: {'tower2049': True, 'wall_px': (0, 3, 0, 120), 'trim_px': (0, 4, 40, 80), 'wall_tex': ('metal_plate', 1.6), 'trim_tex': ('metal_plate', 1.0),
-                         'wall_metal': 0.5, 'trim_metal': 0.6,
+                         'wall_metal': 0.5, 'trim_metal': 0.6, 'collar_hue_shift': 0.05, 'office_dim': 0.25, 'collar_glow': 1.8,
                          'elements': _tower(((24, 38), (38, 56), (56, 70, 5, 27), (70, 86), (86, 98), (98, 112), (112, 124)), True)},
     0xb38008d1b5954549: {'tower2049': True, 'wall_px': (0, 3, 0, 120), 'trim_px': (0, 4, 40, 80), 'wall_tex': ('metal_plate', 1.6), 'trim_tex': ('metal_plate', 1.0),
-                         'wall_metal': 0.5, 'trim_metal': 0.6, 'floors': (0.01, 0.01),
-                         'elements': _tower(((28, 40), (40, 56), (56, 72, 6, 26), (72, 86), (86, 98), (98, 114), (114, 124)), False)},
+                         'wall_metal': 0.5, 'trim_metal': 0.6, 'floors': (0.01, 0.01), 'metal_floor': 0.012,
+                         'collar_hue_shift': 0.08, 'collar_sat': 0.8, 'collar_glow': 0.8,
+                         'elements': _tower(((28, 40), (40, 56), (56, 72, 6, 26), (72, 86), (86, 98), (98, 114), (114, 124)), False, glazed=False)},
     # white modern block (W 16): a shop window at the street, two storeys of frosted lit glazing in a grey frame, a cornice
     0xde80b2529910de6e: {
         'wall_px': (0, 2, 20, 60), 'trim_px': (3, 4, 20, 56), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0),

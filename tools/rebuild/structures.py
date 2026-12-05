@@ -1,111 +1,246 @@
 """tools/rebuild/structures.py -- the stretch's structures, not its textures: the original's pieces of the facade and prop keys (the
-game objects left out: common.is_game_object) grouped into structures by shared or touching corners (within 0.6 m) and by stacking
-(one piece's foot on another's top inside its outline), each face given its role -- roof (faces up), soffit (faces down), main
-facade (its outside the street side, the structure's largest street face), street face, side or back. Writes identify/STRUCTURES.md
-and structures.json; with --views, one 3/4 image per multi-key structure (the original's pieces, their texels) beside ours.
+game objects left out: common.is_game_object) split into individual buildings, and each face's role in its building.
 
-  Blender --background SCENE.blend --python tools/rebuild/structures.py -- OUT_DIR IDENTIFY_DIR [--views]
+Buildings (phase 1e). Pieces join one building only when they are the same lot: the same texture (a texture change is a lot
+change), touching (a shared or touching corner, within 0.6 m), no roofline step between them (their tops within 1.5 m, unless one
+stands on the other inside its outline: a stacked storey), and no wall-plane break (two touching pieces facing the same way whose
+walls stand more than 0.5 m apart are two fronts). Pairs identified by hand (HAND: d086 the podium of the 33e8 civic block) join
+across their textures.
+
+Face roles. A face's outside is the side the game draws it on (its winding; the original's pieces are drawn back-face culled: 78
+of the 87 built pieces' winding agrees with the street side the game's ground query finds). Against the game's road centreline,
+the whole lap (keepout_flags.py --road): a face is a street face when the road near it (within 1.5 times its nearest distance,
+plus 15 m) lies in front of it (within 60 degrees of its outside); a side when it lies across it; a back when it lies behind
+it. The building's main facade is its largest face with the road in front, else its largest face (a wall the game draws faces
+someone on the course); every other face is read against that front -- facing the road too, or the
+front's way, a street face; across it a side; turned from it a back. A face with another piece's wall within 1.2 m in front of it
+is a party wall. Roofs face up, soffits down. The builder (oneframe_facade2.build) puts the texture's features on street faces only; side,
+back and party walls are the plain wall in the wall's colour (a 2049 structure's sides keep its collars and ledges, which wrap its
+corners).
+
+  import structures; structures.analyse(...)                    (oneframe.py's phase 1b build: roles for the builder)
+  Blender --background SCENE.blend --python tools/rebuild/structures.py -- OUT_DIR IDENTIFY_DIR
+        (writes IDENTIFY_DIR/STRUCTURES.md from OUT_DIR/structures.json, which the build wrote)
 """
 import json
 import math
 import os
 import sys
 
-import bpy
 from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import common as C  # noqa: E402
-import oneframe_facade2 as F2  # noqa: E402
 
-a = sys.argv[sys.argv.index('--') + 1:]
-OUT, IDD = a[0], a[1]
-os.makedirs(OUT, exist_ok=True)
-keys = set(F2.STRUCT) | set(F2.PROPS)
-base = bpy.data.collections['n64_base']
-pcs = []
-for o in base.objects:
-    k = int(o['n64_tex'], 16)
-    if k not in keys or o.get('game_object'):
-        continue
-    vs = [o.matrix_world @ v.co for v in o.data.vertices]
-    if not vs:
-        continue
-    pcs.append((o, k, vs))
-par = list(range(len(pcs)))
+# pieces identified by hand as one building across their textures
+HAND = [({0xd086f93477b1c34c, 0x33e8f37f8cd3c0bd}, 'S-d086: the civic block, d086 its cast-concrete podium, 33e8 its dressed-stone upper part')]
+ROLE_ORDER = ['main facade', 'street', 'side', 'back', 'party']
 
 
-def find(i):
-    while par[i] != i:
-        par[i] = par[par[i]]
-        i = par[i]
-    return i
+def _area(pts, nn):
+    if len(pts) < 3:
+        return 0.0
+    s = Vector()
+    for i in range(len(pts)):
+        s += pts[i].cross(pts[(i + 1) % len(pts)])
+    return abs(s.dot(nn)) / 2
 
 
-def bbox(vs):
-    return (Vector((min(v.x for v in vs), min(v.y for v in vs), min(v.z for v in vs))),
-            Vector((max(v.x for v in vs), max(v.y for v in vs), max(v.z for v in vs))))
-bb = [bbox(vs) for _, _, vs in pcs]
-for i in range(len(pcs)):
-    for j in range(i + 1, len(pcs)):
-        (l1, h1), (l2, h2) = bb[i], bb[j]
-        if any(l1[k] > h2[k] + 0.6 or l2[k] > h1[k] + 0.6 for k in range(3)):
+def analyse(pieces, road, face_groups2, convex_hull, ray=None):
+    """pieces: [(object, key int)]; road: [Vector] the road centreline in Blender metres (densified); ray(origin, dir, dist, ob) ->
+    distance or None against every piece but ob. Returns {'buildings': [...], 'roles': {piece name: [role per face_groups2 face]}}"""
+    info = []
+    for o, k in pieces:
+        mw = o.matrix_world
+        vs = [mw @ v.co for v in o.data.vertices]
+        if not vs:
             continue
-        vi, vj = pcs[i][2], pcs[j][2]
-        touch = any((p - q).length < 0.6 for p in vi[::max(1, len(vi) // 40)] for q in vj)
-        if touch:
+        faces = []
+        for g in face_groups2(o):
+            h = convex_hull(g['uv'])
+            faces.append((g, [g['O'] + g['T'] * u + g['B'] * v for u, v in h]))
+        walls = [(g, p) for g, p in faces if abs(g['n'].z) <= 0.7 and len(p) >= 3]
+        dom = max(walls, key=lambda gp: _area(gp[1], gp[0]['n']))[0]['n'] if walls else None
+        info.append({'o': o, 'k': k, 'vs': vs, 'faces': faces, 'dom': dom,
+                     'lo': Vector([min(v[i] for v in vs) for i in range(3)]), 'hi': Vector([max(v[i] for v in vs) for i in range(3)])})
+    n = len(info)
+    par = list(range(n))
+
+    def find(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+
+    def touch(a, b):
+        la, ha, lb, hb = a['lo'], a['hi'], b['lo'], b['hi']
+        if any(la[i] > hb[i] + 0.6 or lb[i] > ha[i] + 0.6 for i in range(3)):
+            return False
+        return any((p - q).length < 0.6 for p in a['vs'][::max(1, len(a['vs']) // 60)] for q in b['vs'])
+
+    def stacked(a, b):   # (one's foot on the other's top, inside its outline)
+        for x, y in ((a, b), (b, a)):
+            if abs(x['lo'].z - y['hi'].z) < 0.6 and all(y['lo'][i] - 0.6 <= (x['lo'][i] + x['hi'][i]) / 2 <= y['hi'][i] + 0.6 for i in (0, 1)):
+                return True
+        return False
+
+    def plane_break(a, b):
+        if a['dom'] is None or b['dom'] is None or a['dom'].dot(b['dom']) < 0.95:
+            return False
+        ca = sum(a['vs'], Vector()) / len(a['vs'])
+        cb = sum(b['vs'], Vector()) / len(b['vs'])
+        return abs((cb - ca).dot(a['dom'])) > 0.5
+
+    hand_of = {}
+    for i, a in enumerate(info):
+        for j in range(i + 1, n):
+            b = info[j]
+            hand = next((h for h in HAND if a['k'] in h[0] and b['k'] in h[0] and a['k'] != b['k']), None)
+            if a['k'] != b['k'] and hand is None:
+                continue
+            if not touch(a, b):
+                continue
+            if hand is None:
+                if abs(a['hi'].z - b['hi'].z) > 1.5 and not stacked(a, b):
+                    continue
+                if plane_break(a, b):
+                    continue
             par[find(i)] = find(j)
-groups = {}
-for i in range(len(pcs)):
-    groups.setdefault(find(i), []).append(i)
-CLASS = {}
-for ln in open(os.path.join(IDD, 'INDEX.md')):
-    if ln.startswith('| ') and len(ln.split('|')) > 6:
-        c = [x.strip() for x in ln.split('|')]
-        if len(c[1]) == 16:
-            CLASS[c[1]] = (c[2], c[-2])
-rows, js = [], []
-for sid, (r, idx) in enumerate(sorted(groups.items(), key=lambda kv: -len(kv[1]))):
-    ks = sorted({'%016x' % pcs[i][1] for i in idx})
-    allv = [v for i in idx for v in pcs[i][2]]
-    lo, hi = bbox(allv)
-    faces = []
-    for i in idx:
-        o, k, vs = pcs[i]
-        for g in F2.face_groups2(o):
-            n = g['n']
-            pts = [g['O'] + g['T'] * u + g['B'] * v for u, v in g['uv']]
-            area = len(pts) and (max(p.z for p in pts) - min(p.z for p in pts)) * max((p - q).length for p in pts for q in pts[:6])
-            if n.z > 0.7:
-                role = 'roof'
-            elif n.z < -0.7:
-                role = 'soffit'
-            else:
-                role = 'wall'
-            faces.append([o.name, '%016x' % k, role, round(area, 1), [round(x, 2) for x in n]])
-    walls = sorted([f for f in faces if f[2] == 'wall'], key=lambda f: -f[3])
-    if walls:
-        walls[0][2] = 'main facade'
-        for f in walls[1:]:
-            f[2] = 'facade' if Vector(f[4]).dot(Vector(walls[0][4])) > 0.9 else 'side or back'
-    what = ' + '.join('%s (%s)' % (CLASS.get(k, ('?', '?'))[0][:70], CLASS.get(k, ('?', '?'))[1]) for k in ks)
-    js.append({'id': 'S%03d' % sid, 'keys': ks, 'pieces': [pcs[i][0].name for i in idx], 'size_m': [round(x, 1) for x in (hi - lo)],
-               'faces': faces})
-    rows.append('| S%03d | %d | %s | %.0f x %.0f x %.0f m | %s | %s |' % (sid, len(idx), ', '.join(k[:4] for k in ks), *(hi - lo), what,
-                ', '.join('%s %s' % (f[1][:4], f[2]) for f in faces if f[2] in ('main facade', 'facade', 'side or back'))[:300]))
-json.dump(js, open(os.path.join(OUT, 'structures.json'), 'w'), indent=1)
-hdr = ['# Structures (phase 1d)', '',
-       'The stretch\'s facade and prop pieces grouped into structures -- pieces that share or touch corners (within 0.6 m), stacked',
-       'pieces included -- by tools/rebuild/structures.py (game objects left out). Each face\'s role: the structure\'s largest wall face is',
-       'its main facade; walls facing the same way are facades; the rest are sides or backs; faces up are roofs, down soffits. The',
-       'builder puts the texture\'s features on facades only where the texture shows them; sides, backs and podiums get the wall',
-       'material and the features their own texture shows, no mouldings. Per-face detail: ../../phase1d/structures.json.', '',
-       '**S-d086 (identified by hand):** d086 is the podium of a stone-clad civic block: a 9 m cast-concrete base with a flat dark band',
-       'at its head, and on it 33e8, the block\'s upper part, 18 m of dressed stone with string courses and a cornice. The original',
-       'piece 33e8 does taper: its front face is 30.0 m long at its foot and 23.7 m at its top, its side face leans back 10 degrees',
-       '(normal z 0.17); ours follows the piece\'s own vertices (no taper of our own). d086\'s band is built flat (3 cm proud), not as a',
-       'cornice.', '',
-       '| structure | pieces | keys | size | what it is (keys: identification, class) | face roles |', '|---|---|---|---|---|---|']
-open(os.path.join(IDD, 'STRUCTURES.md'), 'w').write('\n'.join(hdr + rows) + '\n')
-print('STRUCTURES', len(js), 'from', len(pcs), 'pieces;', sum(1 for j in js if len(j['keys']) > 1), 'with more than one key')
+            if hand:
+                hand_of[i] = hand_of[j] = hand[1]
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(i)
+
+    rxy = [(p.x, p.y) for p in road]
+
+    def role_of(c, nn):
+        nh = Vector((nn.x, nn.y, 0))
+        if nh.length < 1e-6:
+            return 'side', 0.0, 0.0
+        nh.normalize()
+        ds = [(math.hypot(x - c.x, y - c.y), x, y) for x, y in rxy]
+        dmin = min(ds)[0] if ds else 1e9
+        best = -2.0
+        for d, x, y in ds:
+            if 1e-3 < d <= dmin * 1.5 + 15.0:
+                best = max(best, ((x - c.x) * nh.x + (y - c.y) * nh.y) / d)
+        return ('street' if best > 0.5 else ('side' if best > -0.3 else 'back')), best, dmin
+
+    roles = {}
+    blds = []
+    for bi, (r, idx) in enumerate(sorted(groups.items(), key=lambda kv: (-len(kv[1]), min(info[i]['o'].name for i in kv[1])))):
+        fl = []
+        walls = []
+        for i in idx:
+            a = info[i]
+            rl = []
+            for fi, (g, pts) in enumerate(a['faces']):
+                nn = g['n']
+                if len(pts) < 3:
+                    rl.append('none')
+                elif nn.z > 0.7:
+                    rl.append('roof')
+                elif nn.z < -0.7:
+                    rl.append('soffit')
+                else:
+                    c = sum(pts, Vector()) / len(pts)
+                    rr, cs, dmin = role_of(c, nn)
+                    party = False
+                    if ray is not None:
+                        zlo, zhi = min(p.z for p in pts), max(p.z for p in pts)
+                        hits = 0
+                        for s_ in (0.3, 0.5, 0.7):
+                            q = c.copy()
+                            q.z = zlo + (zhi - zlo) * s_
+                            hits += ray(q + nn * 0.05, nn, 1.2, a['o']) is not None
+                        party = hits >= 2
+                    rl.append(rr)
+                    f = [a['o'].name, '%016x' % a['k'], fi, rr, round(_area(pts, nn), 1), [round(x, 2) for x in nn], round(cs, 2), round(dmin, 1)]
+                    fl.append(f)
+                    walls.append((f, nn, party))
+            roles[a['o'].name] = rl
+        # (the building's front: its largest face with the road in front of it, else its largest face -- a
+        # wall the game draws faces someone on the course; then each other face by the way it stands to that front: facing the road
+        # too, or the front's way, a street face; across it a side; turned from it a back; a wall against another piece a party wall)
+        if walls:
+            good = [w for w in walls if w[0][6] > 0.5 and not w[2]]
+            main = max(good or [w for w in walls if not w[2]] or walls, key=lambda w: w[0][4])
+            nm = Vector((main[1].x, main[1].y, 0)).normalized() if Vector((main[1].x, main[1].y, 0)).length > 1e-6 else Vector((1, 0, 0))
+            for f, nn, party in walls:
+                nh = Vector((nn.x, nn.y, 0))
+                rel = nh.normalized().dot(nm) if nh.length > 1e-6 else 0.0
+                if f is main[0]:
+                    rr = 'main facade'
+                elif party:
+                    rr = 'party'
+                elif f[6] > 0.35 or rel > 0.5:
+                    rr = 'street'
+                elif rel >= -0.5:
+                    rr = 'side'
+                else:
+                    rr = 'back'
+                f[3] = rr
+                roles[f[0]][f[2]] = rr
+        allv = [v for i in idx for v in info[i]['vs']]
+        lo = Vector([min(v[i] for v in allv) for i in range(3)])
+        hi = Vector([max(v[i] for v in allv) for i in range(3)])
+        blds.append({'id': 'B%03d' % bi, 'keys': sorted({'%016x' % info[i]['k'] for i in idx}), 'pieces': sorted(info[i]['o'].name for i in idx),
+                     'size_m': [round(x, 1) for x in (hi - lo)], 'lo': [round(x, 2) for x in lo], 'hi': [round(x, 2) for x in hi],
+                     'hand': next((hand_of[i] for i in idx if i in hand_of), ''), 'faces': fl})
+    return {'buildings': blds, 'roles': roles}
+
+
+def densify(pts, step=3.0, gap=40.0):
+    """the road's segment centres joined into a line every `step` m (consecutive centres further than `gap` apart are not joined)"""
+    out = []
+    for a, b in zip(pts, pts[1:]):
+        d = (b - a).length
+        out.append(a)
+        if d < gap:
+            k = int(d / step)
+            out += [a.lerp(b, (j + 1) / (k + 1)) for j in range(k)]
+    if pts:
+        out.append(pts[-1])
+    return out
+
+
+def write_md(js, idd):
+    CLASS = {}
+    for ln in open(os.path.join(idd, 'INDEX.md')):
+        if ln.startswith('| ') and len(ln.split('|')) > 6:
+            c = [x.strip() for x in ln.split('|')]
+            if len(c[1]) == 16:
+                CLASS[c[1]] = (c[2], c[-2])
+    rows = []
+    for b in js['buildings']:
+        ks = b['keys']
+        what = ' + '.join('%s (%s)' % (CLASS.get(k, ('?', '?'))[0][:90], CLASS.get(k, ('?', '?'))[1]) for k in ks)
+        cnt = {}
+        for f in b['faces']:
+            cnt[f[3]] = cnt.get(f[3], 0) + 1
+        roles = ', '.join('%d %s' % (v, k) for k, v in sorted(cnt.items(), key=lambda kv: ROLE_ORDER.index(kv[0]) if kv[0] in ROLE_ORDER else 9))
+        rows.append('| %s | %d | %s | %.0f x %.0f x %.0f m | %s%s | %s |' % (b['id'], len(b['pieces']), ', '.join(k[:4] for k in ks), *b['size_m'],
+                    what, (' **' + b['hand'] + '**') if b['hand'] else '', roles))
+    nb = len(js['buildings'])
+    hdr = ['# Structures (phase 1e)', '',
+           'The stretch\'s facade and prop pieces split into individual buildings by tools/rebuild/structures.py (game objects left out):',
+           'pieces join one building only when they are one lot -- the same texture, touching (within 0.6 m), no roofline step between',
+           'them (tops within 1.5 m, or one stacked on the other), no wall-plane break (fronts facing the same way more than 0.5 m apart',
+           'are two buildings). d086 and 33e8 are joined by hand (the civic block: d086 its podium, 33e8 its stone upper part).', '',
+           'Face roles: a face\'s outside is the side the game draws it on (its winding). Against the game\'s road centreline (the whole',
+           'lap): the **main facade** is the building\'s largest face with the road in front of it (else its largest face); a **street**',
+           'face has the road in front too (within 70 degrees), or faces the front\'s way; a **side** stands across the front, a **back**',
+           'is turned from it; a **party** wall has another piece\'s wall within 1.2 m in front. The builder puts the texture\'s features',
+           'on street faces only; side, back and party walls are the plain wall in its colour (a 2049 structure\'s collars and ledges wrap',
+           'onto its sides). Per-face detail (piece, face, role, area, outside normal, the road\'s direction cosine, its distance):',
+           '../../phase1e/structures.json. Each building\'s 3/4 view beside the original GL frame: ../../phase1e/structures/<id>.png.', '',
+           '%d buildings from %d pieces.' % (nb, sum(len(b['pieces']) for b in js['buildings'])), '',
+           '| building | pieces | keys | size | what it is (key: identification, class) | face roles |', '|---|---|---|---|---|---|']
+    open(os.path.join(idd, 'STRUCTURES.md'), 'w').write('\n'.join(hdr + rows) + '\n')
+    print('STRUCTURES', nb, 'buildings')
+
+
+if __name__ == '__main__':
+    a = sys.argv[sys.argv.index('--') + 1:]
+    write_md(json.load(open(os.path.join(a[0], 'structures.json'))), a[1])
