@@ -1,13 +1,14 @@
 """tools/rebuild/lum_check.py -- (phase 1h lane 5) the luminance target: each region of a drive frame (road, building walls, windows,
 sky) against the original GL frame at the same field, from tools/rebuild/lum_classes.py's region map. The value is the region's
-median Rec.709 luma of the sRGB pixels (0-255); the lit-window value is the 90th percentile (the lit panes, not the dark ones). GL's HUD
+median Rec.709 luma of the sRGB pixels (0-255); the lit-window value is the 90th percentile (the lit panes, not the dark ones), the chevron boards' the 75th (their strokes). GL's HUD
 boxes are left out. A region passes within +-15% of GL's (or within 4 levels, for very dark regions).
   python tools/rebuild/lum_check.py GL.png OURS.png CLASSES.npy [LABEL]  -> one TSV row per region"""
 import sys
 import numpy as np
 from PIL import Image
 
-NAMES = {1: 'road', 2: 'wall', 3: 'window', 4: 'sky'}
+NAMES = {1: 'road', 2: 'wall', 3: 'window', 4: 'sky', 5: 'chevron'}
+Q = {'window': 90, 'chevron': 75}   # (the lit panes; the chevrons' strokes, not the board between them)
 
 
 def luma(path, W, H):
@@ -35,7 +36,7 @@ def check(gl, ours, cls, label=''):
         if m.sum() < 8:
             rows.append((label, n, int(m.sum()), None, None, None, 'n/a'))
             continue
-        q = 90 if n == 'window' else 50
+        q = Q.get(n, 50)
         va, vb = float(np.percentile(a[m], q)), float(np.percentile(b[m], q))
         ok = abs(vb - va) <= max(0.15 * va, 4.0)
         rows.append((label, n, int(m.sum()), round(va, 1), round(vb, 1), round(vb / max(va, 1e-3), 2), 'PASS' if ok else 'FAIL'))

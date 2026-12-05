@@ -307,11 +307,14 @@ def make_textures():
     led = stroke * (0.55 + 0.45 * dots)
     seam = (xx < 0.02) | (xx > 0.98) | (yy < 0.03) | (yy > 0.97)
     a = np.ones((N, N, 4), np.float32)
-    panel = 0.045 + 0.01 * rng.random((N, N))
-    a[..., 0] = panel; a[..., 1] = panel; a[..., 2] = panel * 1.15
+    # (phase 1h lane 6: the board in the game's colours, from 4171's own texels: an olive panel (its commonest texels, 49,49,8) and
+    # olive-yellow chevrons (its lit stroke, 189,181,66 -- not orange), the unlit stroke a dim olive as the texture draws its other
+    # chevrons)
+    panel = 0.08 + 0.01 * rng.random((N, N))
+    a[..., 0] = panel; a[..., 1] = panel; a[..., 2] = panel * 0.2
     a[seam, :3] = 0.015
-    col = np.array([1.0, 0.72, 0.0])
-    a[..., :3] = np.maximum(a[..., :3], led[..., None] * col)
+    col = np.array([1.0, 0.96, 0.35])
+    a[..., :3] = np.maximum(a[..., :3], led[..., None] * col * 0.45)
     chev = save_png('of_chevron', a)
     em = np.ones((N, N, 4), np.float32)
     em[..., :3] = led[..., None] * col
@@ -658,7 +661,7 @@ def remaster():
                     nt.links.new(cb.outputs[0], tt.inputs['Vector'])
                 nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
                 nt.links.new(te.outputs['Color'], b.inputs['Emission Color'])
-                b.inputs['Emission Strength'].default_value = float(opt('--chevron', '1.6'))
+                b.inputs['Emission Strength'].default_value = float(opt('--chevron', CHEVRON_EMIT))
                 b.inputs['Roughness'].default_value = 0.35
                 b.inputs['Metallic'].default_value = 0.6
                 M['of_chevron'] = m
@@ -759,6 +762,9 @@ def fence_posts(src, col):
     tagged(pm.name, pm, m, src, col)
 
 
+CHEVRON_EMIT = '1.6'   # the chevron boards' emission strength (render's --chevron overrides it)
+
+
 def chevron_light(ob, col, eye=None):
     """the board's light on the wet road: an area light in front of it, its size and colour"""
     bb = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
@@ -773,8 +779,8 @@ def chevron_light(ob, col, eye=None):
     ld.shape = 'RECTANGLE'
     ld.size = max(0.5, (max(p.x for p in bb) - min(p.x for p in bb)) * 0.9 + (max(p.y for p in bb) - min(p.y for p in bb)) * 0.9)
     ld.size_y = max(0.5, max(p.z for p in bb) - min(p.z for p in bb))
-    ld.energy = 15.0 * ld.size
-    ld.color = (1.0, 0.82, 0.15)
+    ld.energy = 15.0 * ld.size * float(opt('--chevron', CHEVRON_EMIT)) / 1.6   # (the board's light follows its emission)
+    ld.color = (1.0, 0.95, 0.35)
     lo = bpy.data.objects.new('of_chevron_light', ld)
     lo.location = c + n * 0.4
     lo.rotation_euler = n.to_track_quat('-Z', 'Y').to_euler()
@@ -1771,6 +1777,14 @@ def render_stage(clay=False):
                         nd.inputs['Emission Strength'].default_value *= kg
                     elif nd.type == 'EMISSION':
                         nd.inputs['Strength'].default_value *= kg
+    if '--chevron' in argv and 'of_chevron' in bpy.data.materials:   # (lane 6: the chevron boards' emission and their light, set)
+        kc = float(opt('--chevron', CHEVRON_EMIT))
+        b_ = bpy.data.materials['of_chevron'].node_tree.nodes['Principled BSDF']
+        was = b_.inputs['Emission Strength'].default_value
+        b_.inputs['Emission Strength'].default_value = kc
+        for o in sc.objects:
+            if o.type == 'LIGHT' and o.name.startswith('of_chevron_light') and was > 0:
+                o.data.energy *= kc / was
     if '--world-scale' in argv:   # (the night sky's light and its colour seen: the world's background scaled)
         ks = float(opt('--world-scale', '1.0'))
         if sc.world and sc.world.use_nodes:
@@ -1853,8 +1867,30 @@ def glare(sc):
     g.inputs['Strength'].default_value = float(opt('--glare', '1.2'))
     g.inputs['Size'].default_value = 0.7
     out = ng.nodes.new('NodeGroupOutput')
-    ng.links.new(rl.outputs['Image'], g.inputs['Image'])
-    ng.links.new(g.outputs['Image'], out.inputs[0])
+    if not any(o.pass_index == UNLIT_PASS and not o.hide_render for o in sc.objects):
+        ng.links.new(rl.outputs['Image'], g.inputs['Image'])
+        ng.links.new(g.outputs['Image'], out.inputs[0])
+    else:
+        # (phase 1h lane 6) the game's fullbright objects (the start flags: UNLIT_PASS) carry their display white as a large
+        # emission (UNLIT_WHITE), which must not bloom over the frame: the bloom is taken from the image with them held at
+        # 1/UNLIT_WHITE, and only that bloom (not the held image) is added to the frame
+        for vl in sc.view_layers:
+            vl.use_pass_object_index = True
+        def mix(kind, a, b):
+            m = ng.nodes.new('ShaderNodeMix'); m.data_type = 'RGBA'; m.blend_type = kind
+            m.inputs['Factor'].default_value = 1.0
+            ng.links.new(a, m.inputs[6]); ng.links.new(b, m.inputs[7])
+            return m.outputs[2]
+        ix = ng.nodes.new('CompositorNodeIDMask')
+        ix.inputs['Index'].default_value = UNLIT_PASS
+        ng.links.new(next(o_ for o_ in rl.outputs if o_.name in ('Object Index', 'IndexOB')), ix.inputs['ID value'])
+        k = ng.nodes.new('ShaderNodeMath'); k.operation = 'MULTIPLY_ADD'
+        k.inputs[1].default_value = 1.0 / UNLIT_WHITE - 1.0; k.inputs[2].default_value = 1.0
+        ng.links.new(ix.outputs['Alpha'], k.inputs[0])
+        held = mix('MULTIPLY', rl.outputs['Image'], k.outputs[0])
+        ng.links.new(held, g.inputs['Image'])
+        bloom = mix('SUBTRACT', g.outputs['Image'], held)
+        ng.links.new(mix('ADD', rl.outputs['Image'], bloom), out.inputs[0])
     sc.compositing_node_group = ng
     sc.render.use_compositing = True
 
@@ -2682,11 +2718,35 @@ def chainlink_fence(src, col):
 # game objects the game draws additively (light added to the frame): key -> emission strength
 # (GREENFLAME is an intensity-alpha texture -- grey 17 everywhere, its flame in the alpha -- that the game colours green as it draws
 # it: the light is its alpha in the flame's green)
-ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: (2.2, (0.18, 1.0, 0.3))}   # the start rockets' GREENFLAME thrusters
+ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: (1.3, (0.0, 1.0, 0.05))}   # the start rockets' GREENFLAME thrusters (lane 6: GL's green is (73,184,43) at 1150, saturated; 1.3 sits between 1.0's (81,166,69) and 1.8's (116,193,105))
 GAME_DRAWN = {0xd096ff03d9a7be32}   # (phase 1h) the start lights: venue geometry shown as the game draws it
 
 
 FLAG_KEY = 0x5c07b56ad05c8a36
+FLAG_GL_1150 = [(316, 543, 220), (688, 828, 197), (981, 1144, 181)]   # (lane 6) GL's three flags at field 1150: x0, x1, foot y (px of 1920x1080)
+UNLIT_PASS = 7       # (phase 1h lane 6) the object index of the game's fullbright objects (glare keeps them out of the bloom)
+UNLIT_WHITE = 16.0   # their emission: the strength the view transform shows as the game's white
+
+
+def mesh_parts(o):
+    """an object's connected parts (faces joined through shared vertex positions, as the dump's unwelded triangles join): lists of
+    polygon indices"""
+    me, M = o.data, o.matrix_world
+    par = {}
+    def root(a):
+        while par.setdefault(a, a) != a:
+            par[a] = par[par[a]]
+            a = par[a]
+        return a
+    key = lambda i: tuple(round(x, 3) for x in (M @ me.vertices[i].co))
+    for p in me.polygons:
+        ks = [key(i) for i in p.vertices]
+        for k_ in ks[1:]:
+            par[root(k_)] = root(ks[0])
+    parts = {}
+    for p in me.polygons:
+        parts.setdefault(root(key(p.vertices[0])), []).append(p.index)
+    return list(parts.values())
 
 
 def game_material(name, im):
@@ -2712,17 +2772,11 @@ def game_material(name, im):
     binary = bool(((al > 0.02) & (al < 0.98)).mean() < 0.02)
     em = nt.nodes.new('ShaderNodeEmission')
     if name.endswith('5c07b56ad05c8a36'):
-        # (the cloth's folds shade as GL draws them: darker where the cloth turns away from the eye, over smooth normals)
-        lw = nt.nodes.new('ShaderNodeLayerWeight')
-        lw.inputs['Blend'].default_value = 0.5
-        sh = nt.nodes.new('ShaderNodeMath'); sh.operation = 'MULTIPLY_ADD'
-        sh.inputs[1].default_value = -0.6; sh.inputs[2].default_value = 1.0
-        nt.links.new(lw.outputs['Facing'], sh.inputs[0])
-        mu = nt.nodes.new('ShaderNodeMix'); mu.data_type = 'RGBA'; mu.blend_type = 'MULTIPLY'
-        mu.inputs['Factor'].default_value = 1.0
-        nt.links.new(ti.outputs['Color'], mu.inputs['A'])
-        nt.links.new(sh.outputs[0], mu.inputs['B'])
-        nt.links.new(mu.outputs['Result'], em.inputs['Color'])
+        # (phase 1h lane 6: the game draws the flags fullbright -- its whites near 250 at field 1150, its blacks black -- not lit
+        # by the scene and not shaded by their folds: the texels as light at UNLIT_WHITE, the emission that the view transform
+        # shows as the game's white (GL 1150's flag boxes: p75 244; ours at 12: 229 with the bloom held off them); kept out of the bloom (glare))
+        nt.links.new(ti.outputs['Color'], em.inputs['Color'])
+        em.inputs['Strength'].default_value = UNLIT_WHITE
     else:
         nt.links.new(ti.outputs['Color'], em.inputs['Color'])
     tr = nt.nodes.new('ShaderNodeBsdfTransparent')
@@ -2898,8 +2952,60 @@ def phase1b_buildings(sc, base_col, col, d):
         c = sum(vs, Vector()) / len(vs)
         key_ = next((k_ for k_ in flag_at if (Vector((k_[0], k_[1])) - c.xy).length < 2.0), (c.x, c.y))
         flag_at.setdefault(key_, []).append(src)
+    # (phase 1h lane 6: a dumped frame can itself hold several cloth frames merged -- s107 holds 3 copies of the 18-triangle cloth,
+    # s114 4, s115 2 -- which drew as a doubled strip and a box with side faces. Every frame is a whole flag (2 to 18 triangles: the
+    # same cloth, coarser or finer, in another swing). Each flag is now ONE cloth surface: the connected cloth that the game draws at
+    # field 1150 -- the one whose projection through that field's camera lands on GL's flag (FLAG_GL_1150, measured from
+    # captures/gl/gl_f001150.png); of the single cloths (at most 18 faces) within 12 px of the best, the most finely tessellated (its curl); coincident faces
+    # once)
+    cam50 = json.load(open(os.path.join(HERE, 'oneframe_camera_f1150.json')))
+    e50 = Vector(S.b(r2_to_game(cam50['eye'])))
+    f50 = Vector((cam50['forward'][0], -cam50['forward'][2], cam50['forward'][1])).normalized()
+    u50 = Vector((cam50['up'][0], -cam50['up'][2], cam50['up'][1])).normalized()
+    r50 = f50.cross(u50).normalized(); u50 = r50.cross(f50).normalized()
+    t50 = math.tan(cam50['fovY'] / 2)
+
+    def px50(p):
+        d = p - e50
+        z = d.dot(f50)
+        return (0.5 + d.dot(r50) / (z * t50 * 16 / 9) / 2) * 1920, (0.5 - d.dot(u50) / (z * t50) / 2) * 1080
+    drawn = []
     for grp in flag_at.values():
-        keep = max(grp, key=lambda o: (len(o.data.polygons), o.name))
+        cands = []
+        for o in grp:
+            for cp in mesh_parts(o):
+                if len(cp) < 2:
+                    continue
+                q = [px50(o.matrix_world @ o.data.vertices[i].co) for pi in cp for i in o.data.polygons[pi].vertices]
+                bx = (min(x for x, _ in q), max(x for x, _ in q), max(y for _, y in q))
+                g = min(FLAG_GL_1150, key=lambda gb: abs((bx[0] + bx[1]) / 2 - (gb[0] + gb[1]) / 2))
+                cands.append((sum((u - v) ** 2 for u, v in zip(bx, g)) ** 0.5, o, cp))
+        best = None
+        if cands:
+            nf = lambda c: len(set(tuple(sorted(tuple(round(x, 3) for x in (c[1].matrix_world @ c[1].data.vertices[i].co)) for i in c[1].data.polygons[pi].vertices)) for pi in c[2]))
+            one = [c for c in cands if nf(c) <= 18] or cands   # (one cloth: s119's 36-triangle part is two layers joined at an edge)
+            e0 = min(c[0] for c in one)
+            ok = [c for c in one if c[0] <= e0 + 12]
+            _, o, cp = max(ok, key=lambda c: (nf(c), -c[0]))
+            best = (0, o, set(cp))
+        if best is None:
+            keep, part = max(grp, key=lambda o: (len(o.data.polygons), o.name)), None
+        else:
+            _, keep, part = best
+        if part is not None:
+            me = keep.data.copy()
+            keep.data = me
+            bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table()
+            seen, gone = set(), []
+            for f_ in bm.faces:
+                sig = tuple(sorted(tuple(round(x, 3) for x in v.co) for v in f_.verts))
+                if f_.index not in part or sig in seen:
+                    gone.append(f_)
+                else:
+                    seen.add(sig)
+            bmesh.ops.delete(bm, geom=gone, context='FACES')
+            bm.to_mesh(me); bm.free()
+            keep.pass_index = UNLIT_PASS
         for p_ in keep.data.polygons:
             p_.use_smooth = True
         for o in grp:
@@ -2907,7 +3013,8 @@ def phase1b_buildings(sc, base_col, col, d):
                 o.pop('game_copy', None)
             else:
                 o['game_copy'] = 1
-    print('GAME OBJECT start flags', len(flag_at), 'drawn as', sorted(max(g, key=lambda o: (len(o.data.polygons), o.name)).name[-4:] for g in flag_at.values()))
+        drawn.append('%s:%d' % (keep.name[-4:], len(keep.data.polygons)))
+    print('GAME OBJECT start flags', len(flag_at), 'drawn as', sorted(drawn))
     print('GAME OBJECT copies drawn once', sum(1 for o in base_col.objects if o.get('game_copy')))
     # (phase 1h: the start lights -- venue geometry the game draws as it is, its texels in its own blend, never rebuilt: the original's
     # piece with the game's material, in every frame)
