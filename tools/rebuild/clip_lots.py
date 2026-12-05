@@ -195,3 +195,58 @@ def clear_road(objs, road_objs, log=print):
         bm.free()
     log('ROADCLEAR faces removed on or in a drivable surface: %d' % total)
     return total
+
+
+LEFTOVER_MAX = 60.0   # m2: a loose part this small that nothing holds up is a leftover of the clip (or of a dropped bay), removed
+
+
+def prune_floating(objs, structs_path, log=print):
+    """(phase 1h) the clip's leftovers: each rebuilt object's loose parts nothing holds up (tools/rebuild/intersections.py's
+    floating rule: not on the ground, not touching another structure, not touching a held part of its own) up to LEFTOVER_MAX are
+    removed. Larger ones are reported (PRUNE_KEPT): a building's whole face that floats is the builder's to fix, not to delete.
+    Objects with modifiers are measured on their evaluated mesh and only reported."""
+    import intersections as I
+    objs = [o for o in objs if o.type == 'MESH' and o.data and len(o.data.polygons) and not o.get('game_object')]
+    for rnd in range(3):   # (removing a part can leave another loose: again until none goes)
+        meshes, sidn, ground, _ = I.scene_meshes(structs_path, objs)
+        fp = I.floating_parts(meshes, sidn, ground, min_area=0.0)
+        removed = kept = 0
+        for o in objs:
+            res = fp.get(o.name)
+            if not res:
+                continue
+            if len(o.modifiers):
+                for fl, a, c, z in res:
+                    log('PRUNE_KEPT %s %s %.1f m2 at %.1f,%.1f,%.1f (modifiers)' % (sidn[o.name], o.name, a, c.x, c.y, c.z))
+                kept += len(res)
+                continue
+            dead = set()
+            total_a = sum(p_.area for p_ in o.data.polygons)
+            for fl, a, c, z in res:
+                # (never the object itself: a banner, or a part that is most of its object, floats as a whole -- reported for
+                # its own fix, not deleted)
+                if str(o.get('facade_kind', '')).startswith('prop_banner') or a > 0.5 * total_a:
+                    if rnd == 0:
+                        log('PRUNE_KEPT %s %s %.1f m2 at %.1f,%.1f,%.1f (the object itself)' % (sidn[o.name], o.name, a, c.x, c.y, c.z))
+                        kept += 1
+                    continue
+                if a <= LEFTOVER_MAX:
+                    dead.update(fl)
+                elif rnd == 0:
+                    log('PRUNE_KEPT %s %s %.1f m2 at %.1f,%.1f,%.1f' % (sidn[o.name], o.name, a, c.x, c.y, c.z))
+                    kept += 1
+            if dead:
+                bm = bmesh.new()
+                bm.from_mesh(o.data)
+                bm.faces.ensure_lookup_table()
+                bmesh.ops.delete(bm, geom=[bm.faces[i] for i in dead if i < len(bm.faces)], context='FACES')
+                loose = [v for v in bm.verts if not v.link_faces]
+                if loose:
+                    bmesh.ops.delete(bm, geom=loose, context='VERTS')
+                bm.to_mesh(o.data)
+                o.data.update()
+                bm.free()
+                removed += len(dead)
+        log('PRUNE round %d: %d faces of floating leftovers removed; %d larger floating parts kept' % (rnd, removed, kept))
+        if not removed:
+            break

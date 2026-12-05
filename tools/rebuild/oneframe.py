@@ -2165,9 +2165,60 @@ def append_stretch(base_col, keys):
 
 
 STANDIN_GREY = 0.16
+# (phase 1h) the street the drive looks down at field 1600, past the stretch's base: the lit 2049 towers at its end (1699 and its
+# neighbours, 430-680 m off, up to 390 m tall), game feet: x, z boxes
+FAR_BOXES = [((5250.0, 5650.0), (-2000.0, -1300.0))]
 
 
-def standin_ground(base_col, col, keys):
+def far_skyline(base_col, col, d):
+    """(phase 1h) the far skyline as the game draws it: every triangle of the dump (work/layout.npz) in FAR_BOXES that the stretch's
+    base does not hold (its key and place), as the original's own geometry and texels, unlit (the game's own look at that distance:
+    its lit glazing bands are its texels), tagged stretch_only and far_skyline -- not rebuilt, not in field 1429, not a structure
+    (structures.json is not renumbered)"""
+    if d is None:
+        return 0
+    T, M, U = d['tris'], d['meta'], d['uvs']
+    c = T.mean(1)
+    sel = np.zeros(len(T), bool)
+    for (x0, x1), (z0, z1) in FAR_BOXES:
+        sel |= (c[:, 0] >= x0) & (c[:, 0] <= x1) & (c[:, 2] >= z0) & (c[:, 2] <= z1)
+    sel &= (M[:, 2] == 0) & ~np.isin(M[:, 0], np.array(EFFECTS, np.uint64))
+    have = {}
+    for o in base_col.objects:
+        mw = o.matrix_world
+        for p_ in o.data.polygons:
+            q = S.game(tuple(mw @ p_.center))
+            have.setdefault(o['n64_tex'], set()).add((round(q[0] / 2), round(q[1] / 2), round(q[2] / 2)))
+    sizes = {int(k): (int(w), int(h)) for k, w, h in zip(d['texkeys'], d['texw'], d['texh'])}
+    n = 0
+    for key in sorted(set(M[sel, 0].tolist())):
+        kh = '%016x' % int(key)
+        idx = [i for i in np.flatnonzero(sel & (M[:, 0] == key))
+               if (round(c[i][0] / 2), round(c[i][1] / 2), round(c[i][2] / 2)) not in have.get(kh, set())]
+        if not idx:
+            continue
+        w, h = sizes.get(int(key), (1, 1))
+        me = mesh_from('of_far_%s' % kh, T[idx], U[idx], (w, h))
+        im, _, _ = n64_image(d, int(key))
+        if im is not None:
+            im.pack()
+            m_ = game_material('of_far_' + kh, im)
+            for nd in m_.node_tree.nodes:
+                if nd.type == 'TEX_IMAGE':
+                    nd.extension = 'MIRROR'   # (the game's own wrap: its uv run 0..2 over a mirrored texture)
+            me.materials.append(m_)
+        ob = bpy.data.objects.new(me.name, me)
+        ob['n64_tex'] = kh
+        ob['stretch_only'] = 1
+        ob['far_skyline'] = 1
+        ob.hide_render = True
+        col.objects.link(ob)
+        n += len(idx)
+    print('FAR SKYLINE triangles', n)
+    return n
+
+
+def standin_ground(base_col, col, keys, d=None):
     """the ground and road beyond v2's frame, for the drive's other cameras (v2's scene holds no ground past its own frame, so they
     showed sky under the buildings): every piece of the stretch's base (--stretch-base) that lies mostly flat, is not a building or
     prop key and is not already in the scene, as the original's own geometry in one neutral matte grey (of_standin_ground: a
@@ -2201,7 +2252,42 @@ def standin_ground(base_col, col, keys):
             continue
         o.name = 'of_standin_%s_%03d' % (o['n64_tex'], n)
         me.materials.clear()
-        me.materials.append(m)
+        # (phase 1h: the stretch's road, pavement, plaza and grass in the materials v2's frame gives them -- the road its paint over
+        # wet asphalt, its cable car rails; the rest of the ground, which v2 never built, the neutral stand-in)
+        key_ = int(o['n64_tex'], 16)
+        role_ = ROLE.get(key_)
+        mat_ = None
+        if role_ == 'road' and d is not None:
+            mat_ = bpy.data.materials.get('of_road_%016x' % key_)
+            if mat_ is None:
+                img_, _, _ = road_paint(d, key_)
+                mat_ = road_material(img_, 'of_road_%016x' % key_)
+            if key_ in RAILS:   # (the cable car's rails, from the piece's own uv: before they are scaled)
+                try:
+                    w_ = int(dict(zip((int(k) for k in d['texkeys']), d['texw'])).get(key_, 1))
+                    t_ = cable_tracks(o, w_, col)
+                    if t_ is not None:
+                        t_['stretch_only'] = 1
+                        t_.hide_render = True
+                except Exception as e_:
+                    print('STANDIN rails failed', o.name, e_)
+            uvl_ = me.uv_layers.active
+            if uvl_ is not None:   # (as v2's road: the base's uv span the mirrored paint, u 0..2 -> the paint's 0..1)
+                for l_ in uvl_.data:
+                    l_.uv = (l_.uv[0] * 0.5, l_.uv[1])
+        elif role_ in ('pavement', 'plaza', 'grass', 'far_ground'):
+            mat_ = bpy.data.materials.get({'pavement': 'of_pavement_slab', 'plaza': 'of_plaza', 'grass': 'of_grass', 'far_ground': 'of_far'}[role_]) \
+                or bpy.data.materials.get('of_pavement')
+        me.materials.append(mat_ or m)
+        if mat_ is not None:
+            o['standin'] = 0
+            o['stretch_ground'] = role_
+            o['stretch_only'] = 1
+            o.hide_render = True
+            o.hide_viewport = False
+            col.objects.link(o)
+            n += 1
+            continue
         o['stretch_only'] = 1
         o['standin'] = 1
         o.hide_render = True
@@ -2565,7 +2651,8 @@ def phase1b_buildings(sc, base_col, col, d):
     for src in [o for o in base_col.objects if o['n64_tex'] == '%016x' % FENCE_KEY]:
         chainlink_fence(src, col)
     added = append_stretch(base_col, keys)
-    standin_ground(base_col, col, keys)
+    standin_ground(base_col, col, keys, d)
+    far_skyline(base_col, col, d)
     # (v2's facades and the props it built as facades: replaced)
     for ob in list(col.objects):
         if 'facade_kind' in ob.keys() and int(ob['n64_tex'], 16) in keys:
@@ -2713,11 +2800,16 @@ def phase1b_buildings(sc, base_col, col, d):
         if extra:   # (the stretch's pieces v2's scene lacks: shown only with --stretch)
             for o in (fac[-1:] if key in F2.STRUCT else props[-1:]):
                 o.hide_render = True
+    # (phase 1h) no regressions: the structures the previous phase's audit graded worse than the phase before it -- their builds
+    # from that phase's scene, as they were, then fixed forward here with everything else (clip, leftovers, road)
+    fac, props = restore_builds(fac, props, col)
     # (phase 1g) each building owns the space behind its own facades: what of a rebuilt structure or prop passes behind another
     # building's original face is cut away there (tools/rebuild/clip_lots.py)
     import clip_lots
     clip_lots.clip(fac + props, lot_owners(base_col), mains=main_faces(), structs={o.name for o in fac})
     clip_lots.clear_road(fac + props, [o for o in base_col.objects if ROLE_PIECE.get(o.name, ROLE.get(int(o['n64_tex'], 16))) == 'road'])
+    # (phase 1h) what the clip left of a structure that nothing holds up -- a cut-off bay, frame or panel -- is removed
+    clip_lots.prune_floating(fac + props, os.path.join(OUT, 'structures.json'))
     for lt, src, extra in lamps_:
         ld = bpy.data.lights.new('of_fac1b_lamp_%s' % src.name, 'SPOT' if lt['down'] else 'POINT')
         ld.energy = lt['power']
@@ -2779,6 +2871,69 @@ def phase1b_buildings(sc, base_col, col, d):
             nl += 1
     print('WASH', nl, 'lamp washes on', len(fac), 'building pieces (%d skipped: the lamp behind the face or at its edge)' % nskip)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'remaster.blend'))
+
+
+RESTORE_FROM = opt('--restore-from', '')   # (phase 1h) the earlier phase's remaster.blend
+RESTORE_LIST = opt('--restore-list', '')   # its structure ids, one per line (# comments)
+
+
+def restore_builds(fac, props, col):
+    """(phase 1h) each structure on --restore-list: its built objects replaced by the same structure's objects from --restore-from
+    (the phase whose build its audit graded better), tagged restored_from; banners and game objects are never restored (they are
+    rebuilt on their hosts / left to the game). Returns (fac, props)."""
+    if not RESTORE_FROM or not RESTORE_LIST:
+        return fac, props
+    ids = {ln.split('#')[0].strip() for ln in open(RESTORE_LIST) if ln.split('#')[0].strip()}
+    sj = json.load(open(os.path.join(OUT, 'structures.json')))['buildings']
+    pieces = {p: s['id'] for s in sj if s['id'] in ids for p in s['pieces']}
+
+    def owned(o):
+        names = [n for n in (o.get('replaces_all') or o.get('replaces') or '').split(',') if n]
+        return any(n in pieces for n in names)
+    with bpy.data.libraries.load(RESTORE_FROM, link=False) as (src, dst):
+        dst.objects = [n for n in src.objects if n.startswith('of_n64_')]
+    old = {}
+    for o in dst.objects:
+        if o is None:
+            continue
+        fk = str(o.get('facade_kind', ''))
+        if o.type == 'MESH' and fk and not fk.startswith('prop_banner') and not o.get('game_object') and owned(o):
+            old[o.get('replaces')] = o
+        else:
+            bpy.data.objects.remove(o)
+    n = 0
+    out = []
+    for lst in (fac, props):
+        keep = []
+        for o in lst:
+            r = o.get('replaces')
+            if r in old and owned(o):
+                no = old.pop(r)
+                nm = o.name
+                hide = o.hide_render
+                for k_ in ('stretch_only',):
+                    if o.get(k_):
+                        no[k_] = o[k_]
+                bpy.data.objects.remove(o)
+                no.name = nm
+                no.hide_render = hide
+                no['restored_from'] = os.path.basename(os.path.dirname(RESTORE_FROM))
+                col.objects.link(no)
+                keep.append(no)
+                n += 1
+            else:
+                keep.append(o)
+        out.append(keep)
+    for o in old.values():   # (built in the earlier phase, not now: its build restored too)
+        if o.get('replaces') in bpy.data.objects:
+            o['restored_from'] = os.path.basename(os.path.dirname(RESTORE_FROM))
+            col.objects.link(o)
+            (out[0] if not str(o.get('facade_kind')).startswith('prop_') else out[1]).append(o)
+            n += 1
+        else:
+            bpy.data.objects.remove(o)
+    print('RESTORED', n, 'objects of', len(ids), 'structures from', RESTORE_FROM)
+    return out[0], out[1]
 
 
 def main_faces():
@@ -2932,7 +3087,10 @@ def signs_on_buildings(base_col, keys, dup, gobj):
         hv += [mw @ v.co for v in o.data.vertices]
         hf += [tuple(b0 + i for i in p.vertices) for p in o.data.polygons]
     host = BVHTree.FromPolygons(hv, hf) if hf else None
-    nflush = nground = 0
+    nflush = nground = npanel = nblade = 0
+    F2.BANNER_PANEL.clear()
+    F2.BANNER_BLADE.clear()
+    HOST_REACH = 2.0   # m (phase 1h: was 1.25 -- the banners on the b380 / 8966 pylon stand 1.6 m off its piece)
     for o in base_col.objects:
         k = int(o['n64_tex'], 16)
         if (k not in keys or F2.PROPS.get(k) != 'banner' or k in (0x5c07b56ad05c8a36, 0x75be46f09e35ba2e) or o.name in dup
@@ -2942,38 +3100,84 @@ def signs_on_buildings(base_col, keys, dup, gobj):
             continue
         mw = o.matrix_world
         vs = [mw @ v.co for v in o.data.vertices]
-        big = max(o.data.polygons, key=lambda p: p.area)
-        nb = (mw.to_3x3() @ big.normal).normalized()
-        nb = Vector((nb.x, nb.y, 0)).normalized() if Vector((nb.x, nb.y, 0)).length > 1e-3 else nb
-        c = sum(vs, Vector()) / len(vs)
-        ax = Vector((-nb.y, nb.x, 0)).normalized()
-        bu = [v.dot(ax) for v in vs]
         zs = [v.z for v in vs]
-        best = None
-        for sgn in (1, -1):
-            d_ = nb * sgn
-            ds = []
-            for fu in (0.2, 0.5, 0.8):
-                for fz in (0.25, 0.75):
-                    q = c + ax * ((min(bu) + (max(bu) - min(bu)) * fu) - c.dot(ax)) + Vector((0, 0, (min(zs) + (max(zs) - min(zs)) * fz) - c.z))
-                    h = host.ray_cast(q - d_ * 0.05, d_, 1.25)
-                    if h[0] is not None and abs(h[1].dot(nb)) > 0.9:
-                        ds.append((h[3], h[0], h[1]))
-            if len(ds) >= 4:
-                dm = sorted(ds)[len(ds) // 2]
-                if best is None or dm[0] < best[0]:
-                    best = (dm[0], dm[1], dm[2], sgn)
-        if best is not None:
-            _, hp, hn, sgn = best
-            n_out = -nb * sgn   # (the banner on the host's side facing it)
-            F2.BANNER_FLUSH[o.name] = (hp, n_out, ax, min(bu) - 0.01, max(bu) + 0.01)
+        c = sum(vs, Vector()) / len(vs)
+        # (phase 1h: each of the banner's planes on its own host -- a banner the original wraps round a corner (3827, d73e, 8363 on
+        # the 1c99 / 8966 pylon) is two panels at a right angle, each flush on its own face; a host up to HOST_REACH away, parallel)
+        groups = []
+        for p_ in o.data.polygons:
+            if p_.area < 1e-4 or abs(p_.normal.z) > 0.7:
+                continue
+            nw = (mw.to_3x3() @ p_.normal).normalized()
+            nw = Vector((nw.x, nw.y, 0)).normalized()
+            for g_ in groups:
+                if abs(g_[0].dot(nw)) > 0.95:
+                    g_[1].extend(mw @ o.data.vertices[i].co for i in p_.vertices)
+                    break
+            else:
+                groups.append([nw, [mw @ o.data.vertices[i].co for i in p_.vertices]])
+        entries = []
+        for nb, gv in groups:
+            ax = Vector((-nb.y, nb.x, 0)).normalized()
+            gc = sum(gv, Vector()) / len(gv)
+            bu = [v.dot(ax) for v in gv]
+            gz = [v.z for v in gv]
+            best = None
+            for sgn in (1, -1):
+                d_ = nb * sgn
+                ds = []
+                for fu in (0.15, 0.5, 0.85):
+                    for fz in (0.25, 0.75):
+                        q = gc + ax * ((min(bu) + (max(bu) - min(bu)) * fu) - gc.dot(ax)) + Vector((0, 0, (min(gz) + (max(gz) - min(gz)) * fz) - gc.z))
+                        h = host.ray_cast(q - d_ * 0.05, d_, HOST_REACH)
+                        if h[0] is not None and abs(h[1].dot(nb)) > 0.9:
+                            ds.append((h[3], h[0], h[1]))
+                if len(ds) >= 4:
+                    dm = sorted(ds)[len(ds) // 2]
+                    if best is None or dm[0] < best[0]:
+                        best = (dm[0], dm[1], dm[2], sgn)
+            if best is not None:
+                _, hp, hn, sgn = best
+                entries.append((hp, -nb * sgn, ax, min(bu) - 0.01, max(bu) + 0.01))
+        if entries and len(entries) == len(groups):
+            F2.BANNER_FLUSH[o.name] = entries[0] if len(entries) == 1 else entries
             nflush += 1
+            continue
+        if entries:
+            print('BANNER partly hosted (%d of %d planes):' % (len(entries), len(groups)), o.name)
+        # (phase 1h: a banner the original draws as a panel of its host's wall -- in the plane of a host piece it meets along an edge:
+        # the print row under the chevron boards, the panels between the pylon's faces -- is that wall's panel: solid, standing on
+        # the ground under it, its print on its face, no pipe frame)
+        # (phase 1h: a blade sign -- its edge on a wall square to it (the 3827 / d73e / 8363 boards standing out from the 8966
+        # tower's face, one over another): mounted on that wall by its edge, brackets into the wall, no posts)
+        blade = []
+        for v in vs:
+            hn = host.find_nearest(v, 0.06)
+            if hn[0] is not None and abs(hn[1].z) < 0.3 and all(abs(hn[1].dot(g_[0])) < 0.25 for g_ in groups):
+                blade.append((v.copy(), Vector((hn[1].x, hn[1].y, 0)).normalized()))
+        if len(blade) >= 2 and groups:
+            F2.BANNER_BLADE[o.name] = {'edge': [b_[0] for b_ in blade], 'wall_n': blade[0][1]}
+            nblade += 1
+            continue
+        touch = 0
+        for v in vs:
+            hn = host.find_nearest(v, 0.06)
+            if hn[0] is not None and any(abs(hn[1].dot(g_[0])) > 0.95 for g_ in groups):
+                touch += 1
+        if touch >= 2 and groups:
+            nb0 = groups[0][0]
+            twin = any(o2 is not o and o2.name not in dup and int(o2['n64_tex'], 16) in keys and F2.PROPS.get(int(o2['n64_tex'], 16)) == 'banner'
+                       and (sum((o2.matrix_world @ v2.co for v2 in o2.data.vertices), Vector()) / max(1, len(o2.data.vertices)) - c).length < 0.3
+                       for o2 in base_col.objects)
+            hg = host.ray_cast(Vector((c.x, c.y, min(zs) - 0.02)), Vector((0, 0, -1)), 3.0)
+            F2.BANNER_PANEL[o.name] = {'ground': hg[0].z if hg[0] is not None else None, 'twin': twin}
+            npanel += 1
             continue
         h = host.ray_cast(Vector((c.x, c.y, min(zs) - 0.02)), Vector((0, 0, -1)), 30.0)
         if h[0] is not None:
             F2.BANNER_GROUND[o.name] = h[0].z
             nground += 1
-    print('BANNERS on their barrier or wall (phase 1g):', nflush, '; on posts to the ground:', nground)
+    print('BANNERS on their barrier or wall (phase 1g):', nflush, '; panels of their host wall (phase 1h):', npanel, '; blade signs on a wall (phase 1h):', nblade, '; on posts to the ground:', nground)
     print('SIGNS on buildings (phase 1g):', len(F2.BANNER_FLUSH), sorted((k[4:20] + k[20:], ) for k in F2.BANNER_FLUSH)[:30],
           '-> buildings', sorted(F2.SIGN_BANDS))
 

@@ -1554,6 +1554,8 @@ def truss_face(M, pts, n, lamp_mi, steel_mi, plate_mi):
 # the face's plane, its outward normal): the banner laid on the face, flush, its print outward only, no pipe frame
 SIGN_BANDS = {}
 BANNER_FLUSH = {}
+BANNER_BLADE = {}    # (phase 1h) a blade sign standing out from a wall by its edge: {'edge': [points on the wall], 'wall_n': the wall's normal}
+BANNER_PANEL = {}    # (phase 1h) a banner that is a panel of its host's wall: {'ground': z or None, 'twin': a copy facing the other way}
 BANNER_GROUND = {}   # (phase 1g) a free-standing banner's ground z under it: its frame's posts stand on it
 SIGN_CLEAR = 0.9   # metres between a sign band's top and the foot of a bay over it (its corbels hang ~0.6 m under the bay)
 
@@ -2249,9 +2251,10 @@ def backed(m, rgb=(0.05, 0.05, 0.055)):
     return m
 
 
-def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None):
+def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None, repeat=False):
     """printed art: the image as the colour (the original's own uv), matte vinyl; glow: emission from the image (glow_mask: 'green' /
-    'cyan' -- only those pixels, a lamp's or a lit edge's)"""
+    'cyan' -- only those pixels, a lamp's or a lit edge's). repeat (phase 1h): a pattern the game repeats over its piece (the
+    5c07 checker: its uv run over 8 x 4 tiles) -- the image repeats, as the game's does"""
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -2261,7 +2264,7 @@ def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None):
     t.interpolation = 'Cubic'
     # (phase 1g: printed one-off art -- never repeated, its edge never bleeding the next row's texels: outside the print the board
     # carries the print's own ground colour (its border texels' median), not a smear of its edge)
-    t.extension = 'CLIP'
+    t.extension = 'REPEAT' if repeat else 'CLIP'
     try:
         w_, h_ = image.size
         px_ = np.asarray(image.pixels[:], np.float32).reshape(h_, w_, 4)
@@ -2271,7 +2274,7 @@ def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None):
         gc_ = np.array([0.5, 0.5, 0.5])
     mxg = nt.nodes.new('ShaderNodeMix'); mxg.data_type = 'RGBA'
     mxg.inputs['A'].default_value = (float(gc_[0]), float(gc_[1]), float(gc_[2]), 1)
-    tc_ = nt.nodes.new('ShaderNodeTexImage'); tc_.image = image; tc_.interpolation = 'Closest'; tc_.extension = 'CLIP'
+    tc_ = nt.nodes.new('ShaderNodeTexImage'); tc_.image = image; tc_.interpolation = 'Closest'; tc_.extension = 'REPEAT' if repeat else 'CLIP'
     nt.links.new(tc_.outputs['Alpha'], mxg.inputs['Factor'])
     nt.links.new(t.outputs['Color'], mxg.inputs['B'])
     nt.links.new(mxg.outputs['Result'], b.inputs['Base Color'])
@@ -2427,6 +2430,48 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
     k = '%016x' % key
     mods = []
     rgb = tex[..., :3].reshape(-1, 3)
+    if kind == 'banner' and src.name in BANNER_FLUSH and isinstance(BANNER_FLUSH[src.name], list):
+        # (phase 1h) a banner wrapped round its host's corner: each of its planes laid on its own host face, 3 cm proud, its
+        # outward print only, no frame
+        ents = BANNER_FLUSH[src.name]
+        im = original_art(key, tex)
+        once_uv(me)
+        m_ = art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12)
+        nt_ = m_.node_tree
+        out_ = next(nd for nd in nt_.nodes if nd.type == 'OUTPUT_MATERIAL')
+        src_sock = out_.inputs['Surface'].links[0].from_socket
+        geo_, tr_, mx_ = nt_.nodes.new('ShaderNodeNewGeometry'), nt_.nodes.new('ShaderNodeBsdfTransparent'), nt_.nodes.new('ShaderNodeMixShader')
+        nt_.links.new(geo_.outputs['Backfacing'], mx_.inputs[0])
+        nt_.links.new(src_sock, mx_.inputs[1])
+        nt_.links.new(tr_.outputs[0], mx_.inputs[2])
+        nt_.links.new(mx_.outputs[0], out_.inputs['Surface'])
+        me.materials.append(m_)
+        bm_ = bmesh.new()
+        bm_.from_mesh(me)
+        bm_.faces.ensure_lookup_table()
+        ent_of = {}
+        dead_ = []
+        for f in bm_.faces:
+            e_ = max(ents, key=lambda e: abs(f.normal.dot(e[1])))
+            if abs(f.normal.dot(e_[1])) < 0.5 or f.normal.dot(e_[1]) < -0.2:
+                dead_.append(f)
+            else:
+                ent_of[f] = e_
+        bmesh.ops.delete(bm_, geom=dead_, context='FACES')
+        # (each plane's own vertices: the corner edge split, so each panel lies on its own face)
+        cut_ = [e for e in bm_.edges if len(e.link_faces) == 2 and ent_of.get(e.link_faces[0]) is not ent_of.get(e.link_faces[1])]
+        if cut_:
+            bmesh.ops.split_edges(bm_, edges=cut_)
+        for f in bm_.faces:
+            e_ = max(ents, key=lambda e: abs(f.normal.dot(e[1])))
+            O_, n_ = e_[0], e_[1]
+            if f.normal.dot(n_) < 0:
+                f.normal_flip()
+            for v in f.verts:
+                v.co = v.co - n_ * (v.co - O_).dot(n_) + n_ * 0.03
+        bm_.to_mesh(me)
+        bm_.free()
+        return me, mods, 'banner'
     if kind == 'banner' and src.name in BANNER_FLUSH:
         # (phase 1g) on a building's street storey: laid on its face, 3 cm proud, its outward print only, no frame
         O_, n_, ax_, u0_, u1_ = BANNER_FLUSH[src.name]
@@ -2458,11 +2503,57 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         bm_.to_mesh(me)
         bm_.free()
         return me, mods, 'banner'
+    if kind == 'banner' and src.name in BANNER_BLADE:
+        # (phase 1h) a blade sign: the board as the original stands it, square to its wall, its edge on it; its print on the side
+        # the original draws (its back the print's plain backing; a board printed both sides is two pieces), a steel edge post on
+        # the wall side and two brackets into the wall
+        bi = BANNER_BLADE[src.name]
+        im = original_art(key, tex)
+        once_uv(me)
+        me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12)))
+        steel = flat_material(f'of_fac1c_{k}_frame', (0.32, 0.33, 0.35), 0.35, 0.9)
+        me.materials.append(steel)
+        for p_ in me.polygons:
+            for vi in p_.vertices:
+                me.vertices[vi].co += p_.normal * 0.006
+        ed = bi['edge']
+        wn = bi['wall_n']
+        z0, z1 = min(q.z for q in ed), max(q.z for q in ed)
+        ex = sum(ed, Vector()) / len(ed)
+        vs, fs = [], []
+        a_ = Vector((ex.x, ex.y, z0)) + wn * 0.04
+        b_ = Vector((ex.x, ex.y, z1)) + wn * 0.04
+        _add_cyl(vs, fs, a_, b_, 0.035, 1)
+        for zz in (z0 + 0.2 * (z1 - z0), z0 + 0.8 * (z1 - z0)):
+            _add_cyl(vs, fs, Vector((ex.x, ex.y, zz)) - wn * 0.12, Vector((ex.x, ex.y, zz)) + wn * 0.06, 0.03, 1)
+        _append_geo(me, vs, fs)
+        return me, mods, 'banner'
+    if kind == 'banner' and src.name in BANNER_PANEL:
+        # (phase 1h) a panel of its host's wall (the print row under the chevron boards): its print on its face, a solid panel
+        # 0.2 m deep behind it in the barrier's paint (unless the original prints its other side too: then the two prints back to
+        # back), its foot down to the ground under it
+        pinfo = BANNER_PANEL[src.name]
+        im = original_art(key, tex)
+        once_uv(me)
+        me.materials.append(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12))
+        me.materials.append(flat_material(f'of_fac1c_{k}_panel', (0.035, 0.036, 0.04), 0.6, 0.0))
+        zg = pinfo.get('ground')
+        z0 = min(v.co.z for v in me.vertices)
+        if zg is not None and 0.0 < z0 - zg < 1.2:
+            for v in me.vertices:
+                if v.co.z < z0 + 0.02:
+                    v.co.z = zg - 0.05
+        for p_ in me.polygons:
+            for vi in p_.vertices:
+                me.vertices[vi].co += p_.normal * 0.006
+        if not pinfo.get('twin'):
+            mods.append(('SOLIDIFY', {'thickness': 0.2, 'offset': -1.0, 'use_rim': True, 'material_offset': 1, 'material_offset_rim': 1}))
+        return me, mods, 'banner'
     if kind == 'banner':
         im = original_art(key, tex)
         if key != 0x5c07b56ad05c8a36:
             once_uv(me)
-        me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12)))
+        me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12, repeat=(key == 0x5c07b56ad05c8a36))))
         for p_ in me.polygons:   # (each printed side 6 mm out along its own facing, so a two-sided banner's two prints never fight)
             for vi in p_.vertices:
                 me.vertices[vi].co += p_.normal * 0.006
