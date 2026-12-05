@@ -192,11 +192,11 @@ Solo runs played in the browser (web/README.md "Leaderboards"), verified by repl
   replays share the instance's replay slots with submissions. The deploy step:
   `LEADERBOARD_ADMIN_TOKEN=... npx tsx dev/revalidate-ghosts.ts --url https://<deployment> [--json report.json]` steps it until
   done, waits out 429 / 503, and prints the flagged runs.
-- **Filler** (`dev/leaderboard-filler.ts`, owner decision 2026-12-05): every board players post to holds 7 filler entries, so a
+- **Filler** (`dev/leaderboard-filler.ts`, owner decision 2026-12-05): every board players post to holds 5-7 filler entries, so a
   new player meets a field to beat. Each is a real run: the match module drives the board's run with the drone pilot's steering and
   the gas held (varied by car, steering gain, lifts off the gas, TIME TRIAL or a race with the drones), and it is posted through
   `submit` like any player's run, so its replay, ghost and RACE GHOST work. The filler is picked from the slower runs of the search
-  (at least 4% slower than its fastest run, at most 25%; a stunt score at most 90% of the best) under names in the game's own form.
+  (at least 6% slower than the faster of the search's best run and the fastest drone, at least 4% slower than the best run, at most 30% slower; a stunt score 12-65% of the best) under names in the game's own form.
   `generate` / `pick` / `seed` / `remove` re-run it; the planned runs are `dev/leaderboard-filler/plan.json`, the seeded players
   `dev/leaderboard-filler/manifest.json` (the players' secrets stay outside the repository).
 - **Build id:** the match module's own `rush2049_match.build-id.json` (web/build.sh: a hash of the content of the game's sources,
