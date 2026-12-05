@@ -314,7 +314,7 @@ def make_textures():
     a[..., 0] = panel; a[..., 1] = panel; a[..., 2] = panel * 0.2
     a[seam, :3] = 0.015
     col = np.array([1.0, 0.96, 0.35])
-    a[..., :3] = np.maximum(a[..., :3], led[..., None] * col * 0.45)
+    a[..., :3] = np.maximum(a[..., :3], led[..., None] * col * 0.25)
     chev = save_png('of_chevron', a)
     em = np.ones((N, N, 4), np.float32)
     em[..., :3] = led[..., None] * col
@@ -763,6 +763,46 @@ def fence_posts(src, col):
 
 
 CHEVRON_EMIT = '1.6'   # the chevron boards' emission strength (render's --chevron overrides it)
+# (phase 1h lane 6) the boards' light is the game's animation: four textures over one board in turn -- 49e3 every chevron dim, 4171
+# the last of its three lit, e5e5 the last two, 7075 all three -- a chase of 63.75 fields (the GL captures 1147-1753: the lit
+# chevrons' pixel count builds up and falls at 1189, 1252, 1315, 1381 and 1444), the same for every board: field 1387 shows them all
+# dim, 1150 one in three lit, 1429 all lit, as GL does. A lit chevron's emission is CHEVRON_LIT, a dim one's CHEVRON_DIM of it
+CHEVRON_CHASE = (1379.5, 63.75)   # a reset field (the drop between 1378 and 1381), the period
+CHEVRON_LIT = 14.0
+CHEVRON_DIM = 0.02
+
+
+def chevron_lit_count(field):
+    f0, per = CHEVRON_CHASE
+    return min(3, int(4 * (((field - f0) % per) / per)))
+
+
+def chevron_chase(m, nlit):
+    """the board's chevrons lit as the game's texture of the chase draws them (CHEVRON_CHASE): of each texture period's three
+    chevrons the last nlit lit, the rest at CHEVRON_DIM. Our board's cells are a chevron each 40 of the period's 128 texels; a cell
+    takes the state of the texture's chevron under its middle"""
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    te = next(n for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image and n.image.name.startswith('of_chevron_emit'))
+    mx = next(n for n in nt.nodes if n.type == 'MATH' and n.operation == 'MULTIPLY' and abs(n.inputs[1].default_value - 128 / 40.0) < 1e-6)
+    def math_(op, *vals):
+        n = nt.nodes.new('ShaderNodeMath'); n.operation = op
+        for i, v in enumerate(vals):
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = v
+            else:
+                nt.links.new(v, n.inputs[i])
+        return n.outputs[0]
+    cell = math_('FLOOR', mx.outputs[0])
+    t = math_('FRACT', math_('DIVIDE', math_('ADD', cell, 0.5), 128 / 40.0))
+    j = math_('FLOOR', math_('MULTIPLY', t, 3.0))
+    lit = math_('GREATER_THAN', j, 2.5 - nlit)
+    k = math_('MULTIPLY_ADD', lit, 1.0 - CHEVRON_DIM, CHEVRON_DIM)
+    mu = nt.nodes.new('ShaderNodeMix'); mu.data_type = 'RGBA'; mu.blend_type = 'MULTIPLY'
+    mu.inputs['Factor'].default_value = 1.0
+    nt.links.new(te.outputs['Color'], mu.inputs[6])
+    nt.links.new(k, mu.inputs[7])
+    nt.links.new(mu.outputs[2], b.inputs['Emission Color'])
 
 
 def chevron_light(ob, col, eye=None):
@@ -1777,14 +1817,23 @@ def render_stage(clay=False):
                         nd.inputs['Emission Strength'].default_value *= kg
                     elif nd.type == 'EMISSION':
                         nd.inputs['Strength'].default_value *= kg
-    if '--chevron' in argv and 'of_chevron' in bpy.data.materials:   # (lane 6: the chevron boards' emission and their light, set)
-        kc = float(opt('--chevron', CHEVRON_EMIT))
+    if ('--chevron' in argv or ('--camera' in argv and 'field' in CAM)) and 'of_chevron' in bpy.data.materials:
+        # (lane 6: the chevron boards' emission and their light, set: --chevron, or the board's light at the camera's field)
+        if '--chevron' in argv:
+            kc = float(opt('--chevron', CHEVRON_EMIT))
+            eff = kc
+        else:
+            kc = CHEVRON_LIT
+            nl_ = chevron_lit_count(CAM['field'])
+            chevron_chase(bpy.data.materials['of_chevron'], nl_)
+            eff = kc * max(nl_ / 3.0, CHEVRON_DIM)   # (the board's light on the road: its lit share)
+        print('CHEVRON_EMIT', round(kc, 3), 'lit', chevron_lit_count(CAM['field']) if 'field' in CAM else '-')
         b_ = bpy.data.materials['of_chevron'].node_tree.nodes['Principled BSDF']
         was = b_.inputs['Emission Strength'].default_value
         b_.inputs['Emission Strength'].default_value = kc
         for o in sc.objects:
             if o.type == 'LIGHT' and o.name.startswith('of_chevron_light') and was > 0:
-                o.data.energy *= kc / was
+                o.data.energy *= eff / was
     if '--world-scale' in argv:   # (the night sky's light and its colour seen: the world's background scaled)
         ks = float(opt('--world-scale', '1.0'))
         if sc.world and sc.world.use_nodes:
@@ -1872,8 +1921,8 @@ def glare(sc):
         ng.links.new(g.outputs['Image'], out.inputs[0])
     else:
         # (phase 1h lane 6) the game's fullbright objects (the start flags: UNLIT_PASS) carry their display white as a large
-        # emission (UNLIT_WHITE), which must not bloom over the frame: the bloom is taken from the image with them held at
-        # 1/UNLIT_WHITE, and only that bloom (not the held image) is added to the frame
+        # emission (UNLIT_WHITE), which would bloom over the whole frame: the bloom is taken from the image with them held at
+        # UNLIT_BLOOM (the soft halo GL draws round each flag against the sky), and only that bloom is added to the frame
         for vl in sc.view_layers:
             vl.use_pass_object_index = True
         def mix(kind, a, b):
@@ -1885,7 +1934,7 @@ def glare(sc):
         ix.inputs['Index'].default_value = UNLIT_PASS
         ng.links.new(next(o_ for o_ in rl.outputs if o_.name in ('Object Index', 'IndexOB')), ix.inputs['ID value'])
         k = ng.nodes.new('ShaderNodeMath'); k.operation = 'MULTIPLY_ADD'
-        k.inputs[1].default_value = 1.0 / UNLIT_WHITE - 1.0; k.inputs[2].default_value = 1.0
+        k.inputs[1].default_value = float(opt('--unlit-bloom', UNLIT_BLOOM)) / UNLIT_WHITE - 1.0; k.inputs[2].default_value = 1.0
         ng.links.new(ix.outputs['Alpha'], k.inputs[0])
         held = mix('MULTIPLY', rl.outputs['Image'], k.outputs[0])
         ng.links.new(held, g.inputs['Image'])
@@ -2718,7 +2767,7 @@ def chainlink_fence(src, col):
 # game objects the game draws additively (light added to the frame): key -> emission strength
 # (GREENFLAME is an intensity-alpha texture -- grey 17 everywhere, its flame in the alpha -- that the game colours green as it draws
 # it: the light is its alpha in the flame's green)
-ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: (1.3, (0.0, 1.0, 0.05))}   # the start rockets' GREENFLAME thrusters (lane 6: GL's green is (73,184,43) at 1150, saturated; 1.3 sits between 1.0's (81,166,69) and 1.8's (116,193,105))
+ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: (1.6, (0.0, 1.0, 0.05))}   # the start rockets' GREENFLAME thrusters (lane 6: GL's green is (73,184,43) at 1150, saturated, its core (139,241,120); 1.6: between 1.0 (81,166,69) and 1.8 (116,193,105); AgX desaturates it, a negative tint gains nothing)
 GAME_DRAWN = {0xd096ff03d9a7be32}   # (phase 1h) the start lights: venue geometry shown as the game draws it
 
 
@@ -2726,6 +2775,7 @@ FLAG_KEY = 0x5c07b56ad05c8a36
 FLAG_GL_1150 = [(316, 543, 220), (688, 828, 197), (981, 1144, 181)]   # (lane 6) GL's three flags at field 1150: x0, x1, foot y (px of 1920x1080)
 UNLIT_PASS = 7       # (phase 1h lane 6) the object index of the game's fullbright objects (glare keeps them out of the bloom)
 UNLIT_WHITE = 16.0   # their emission: the strength the view transform shows as the game's white
+UNLIT_BLOOM = '3.0'   # the light their bloom is taken from (a halo, not the whole frame fogged)
 
 
 def mesh_parts(o):
@@ -2954,10 +3004,9 @@ def phase1b_buildings(sc, base_col, col, d):
         flag_at.setdefault(key_, []).append(src)
     # (phase 1h lane 6: a dumped frame can itself hold several cloth frames merged -- s107 holds 3 copies of the 18-triangle cloth,
     # s114 4, s115 2 -- which drew as a doubled strip and a box with side faces. Every frame is a whole flag (2 to 18 triangles: the
-    # same cloth, coarser or finer, in another swing). Each flag is now ONE cloth surface: the connected cloth that the game draws at
-    # field 1150 -- the one whose projection through that field's camera lands on GL's flag (FLAG_GL_1150, measured from
-    # captures/gl/gl_f001150.png); of the single cloths (at most 18 faces) within 12 px of the best, the most finely tessellated (its curl); coincident faces
-    # once)
+    # same cloth, coarser or finer, in another swing). Each flag is now ONE cloth surface: of its single cloths (at most 18 faces;
+    # s119's 36-face part is two layers joined at an edge), the fully hung one -- the longest -- its coincident faces once (the
+    # flags' screen boxes against GL at field 1150, FLAG_GL_1150, only tell which flag a cloth belongs to)
     cam50 = json.load(open(os.path.join(HERE, 'oneframe_camera_f1150.json')))
     e50 = Vector(S.b(r2_to_game(cam50['eye'])))
     f50 = Vector((cam50['forward'][0], -cam50['forward'][2], cam50['forward'][1])).normalized()
@@ -2984,9 +3033,10 @@ def phase1b_buildings(sc, base_col, col, d):
         if cands:
             nf = lambda c: len(set(tuple(sorted(tuple(round(x, 3) for x in (c[1].matrix_world @ c[1].data.vertices[i].co)) for i in c[1].data.polygons[pi].vertices)) for pi in c[2]))
             one = [c for c in cands if nf(c) <= 18] or cands   # (one cloth: s119's 36-triangle part is two layers joined at an edge)
-            e0 = min(c[0] for c in one)
-            ok = [c for c in one if c[0] <= e0 + 12]
-            _, o, cp = max(ok, key=lambda c: (nf(c), -c[0]))
+            def drop(c):   # (how far the cloth hangs: its length in 3D)
+                vs = [c[1].matrix_world @ c[1].data.vertices[i].co for pi in c[2] for i in c[1].data.polygons[pi].vertices]
+                return round((Vector([max(v[j] for v in vs) for j in range(3)]) - Vector([min(v[j] for v in vs) for j in range(3)])).length, 1)
+            _, o, cp = max(one, key=lambda c: (drop(c), nf(c), -c[0]))
             best = (0, o, set(cp))
         if best is None:
             keep, part = max(grp, key=lambda o: (len(o.data.polygons), o.name)), None

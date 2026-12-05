@@ -2318,6 +2318,9 @@ def print_wrap(me, key):
 STREET_EYES = []   # (phase 1h lane 4) the drive frames' cameras (set by oneframe before the build): where the street is
 
 
+MIRROR_PRINTS = set()   # (mesh names whose print read_side mirrors; none: see read_side)
+
+
 def read_side(me):
     """(phase 1h) a print's front is the side the street sees, and it reads the right way round from there.
     (phase 1h lane 2 turned a face whose uv ran mirrored against its normal: that fixed 8697 "GONZO" and 75be "31" but turned the
@@ -2333,12 +2336,10 @@ def read_side(me):
     for p in me.polygons:
         if len(p.loop_indices) < 3:
             continue
-        if eyes:
-            c = p.center
-            e = min(eyes, key=lambda q: (q - c).length)
-            if p.normal.dot(e - c) < 0:
-                p.flip()
-                n += 1
+        # (phase 1h lane 6: no face is turned. The game culls the prints' back faces (track4_mesh.json: cull back for 3827, 8363,
+        # d73e and b078), so the original's own winding is the side GL shows; turning each face to the nearest drive camera turned
+        # the stacked boards at the 8966 pylon (3827_s134, 8363_s065, d73e_s017) away from field 1150, which sees them face on
+        # (+0.84), leaving their dark backing where GL shows Dragon / Slim Jim / Dickies)
         li = list(p.loop_indices)
         P = [me.vertices[me.loops[i].vertex_index].co for i in li[:3]]
         U = [uvl.data[i].uv for i in li[:3]]
@@ -2355,7 +2356,10 @@ def read_side(me):
                 n += 1
             continue
         mir += p.area * (1 if dpdu.cross(dpdv).dot(p.normal) < 0 else -1)
-    if eyes and mir > 0:
+    # (phase 1h lane 6: the u mirror is gone. Turning a face never changes where its uv puts the print in the world, so the print
+    # seen from the street is the original's own mapping -- what GL shows (the Dickies panel s135 at field 1150 reads "Dickies" in
+    # GL; mirrored here it read backwards). MIRROR_PRINTS keeps it for a print shown to need it)
+    if eyes and mir > 0 and me.name in MIRROR_PRINTS:
         us = [d.uv[0] for d in uvl.data]
         u0, u1 = min(us), max(us)
         for d in uvl.data:
