@@ -202,5 +202,6 @@ bd = os.path.join(os.path.dirname(D.rstrip('/')), 'phase1b', 'd086_before')
 K = 'd086f93477b1c34c'
 if os.path.isdir(bd):
     bef = [label(fit(Image.open(os.path.join(bd, f)).convert('RGB'), 420), 'before (phase 1b): ' + f) for f in sorted(os.listdir(bd)) if f.endswith('.png')]
-    aft = [label(fit(Image.open(os.path.join(cd, f'{K}_{t}.png')).convert('RGB'), 420), 'after (phase 1c): ' + t) for t in ('base', 'night', 'q34') if os.path.exists(os.path.join(cd, f'{K}_{t}.png'))]
+    aft = [label(fit(Image.open(os.path.join(D, 'gate', f'{K}_ours.png')).convert('RGB'), 420), 'after (phase 1c): the same square-on gate view')]
+    aft += [label(fit(Image.open(os.path.join(cd, f'{K}_{t}.png')).convert('RGB'), 420), 'after (phase 1c): ' + t) for t in ('night', 'q34') if os.path.exists(os.path.join(cd, f'{K}_{t}.png'))]
     col([row(bef), row(aft)]).save(os.path.join(OUT, 'd086_before_after.png'))
