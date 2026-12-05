@@ -1673,6 +1673,12 @@ def render_stage(clay=False):
     bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'remaster.blend'), load_ui=False)
     sc = bpy.context.scene
     w, h = map(int, opt('--res', '1920x1080').split('x'))
+    for o in sc.objects:   # (phase 1b: the stretch's pieces v2's scene lacks, only from the drive's other cameras)
+        if o.get('stretch_only'):
+            o.hide_render = '--stretch' not in argv
+    if '--camera' in argv:   # (another of the drive's cameras)
+        cam = add_camera('frame_' + os.path.basename(opt('--camera', '')).split('.')[0])
+    tag = opt('--tag', '')
     sc.render.resolution_x, sc.render.resolution_y = w, h
     if clay:
         # clay: every new surface one matte grey (the fence keeps its mesh's see-through), under an even sky and AO; lights off
@@ -1727,7 +1733,7 @@ def render_stage(clay=False):
         except TypeError:
             pass
         sc.view_settings.exposure = float(opt('--exposure', '0.3'))
-        sc.render.filepath = os.path.join(OUT, f'remaster_{w}x{h}.png')
+        sc.render.filepath = os.path.join(OUT, f'remaster{tag}_{w}x{h}.png')
         if '--daylight' in sys.argv:
             daylight(sc)
             sc.render.filepath = os.path.join(OUT, f'remaster_day_{w}x{h}.png')
@@ -1995,6 +2001,8 @@ def phase1():
     for ob in pav:
         raised_kerb(ob, road_pts, col, bpy.data.objects[ob['replaces']])
     # 2. the buildings
+    if STAGE == 'phase1b':
+        return phase1b_buildings(sc, base_col, col, d)
     street = {}   # (each face toward the frame's camera, as v2 built them: this frame sees every one of them from its street)
     eye = camera()[0]
     mats_of = {}
@@ -2050,13 +2058,659 @@ def phase1():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'remaster.blend'))
 
 
+# ---------------------------------------------------------------- phase 1b: every building in the stretch, from its own spec
+def append_stretch(base_col, keys):
+    """the stretch's building pieces v2's scene lacks (it holds the pieces within 900 ft of field 1429's camera): from the whole
+    stretch's base (--stretch-base: rebuild-assets/oneframe/ingame/base.blend), each piece not already here (by its key and its
+    middle), into n64_base hidden, tagged stretch_only (seen from the drive's other cameras and in the crops, not in field 1429)"""
+    path = opt('--stretch-base', '')
+    if not path:
+        return []
+    have = {}
+    for o in base_col.objects:
+        vs = [o.matrix_world @ v.co for v in o.data.vertices]
+        if vs:
+            have.setdefault(o['n64_tex'], []).append(sum(vs, Vector()) / len(vs))
+    with bpy.data.libraries.load(path, link=False) as (src, dst):
+        dst.objects = [n for n in src.objects if n.startswith('n64_') and int(n[4:20], 16) in keys]
+    added = []
+    for o in dst.objects:
+        if o is None:
+            continue
+        vs = [o.matrix_world @ v.co for v in o.data.vertices]
+        c = sum(vs, Vector()) / max(1, len(vs))
+        if any((c - q).length < 1.0 for q in have.get(o['n64_tex'], [])):
+            bpy.data.objects.remove(o)
+            continue
+        o.name = 'n64_%s_s%03d' % (o['n64_tex'], len(added))
+        o['stretch_only'] = 1
+        o.hide_render = True
+        o.hide_viewport = True
+        base_col.objects.link(o)
+        added.append(o)
+    print('STRETCH pieces added', len(added))
+    return added
+
+
+def outward_faces(pieces, street):
+    """each building face's outside: the game's drivable ground on one side of it (street), else away from the middle of its
+    building (its pieces joined by shared corners, 0.3 m), else not known (None: the camera's side)"""
+    cell = {}
+    parent = list(range(len(pieces)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    verts = []
+    for i, o in enumerate(pieces):
+        vs = [o.matrix_world @ v.co for v in o.data.vertices]
+        verts.append(vs)
+        for v in vs:
+            k = (round(v.x / 0.3), round(v.y / 0.3), round(v.z / 0.3))
+            if k in cell:
+                parent[find(i)] = find(cell[k])
+            else:
+                cell[k] = i
+    groups = {}
+    for i in range(len(pieces)):
+        groups.setdefault(find(i), []).append(i)
+    mid = {}
+    for r, ids in groups.items():
+        allv = [v for i in ids for v in verts[i]]
+        mid[r] = sum(allv, Vector()) / len(allv)
+    out = {}
+    nst = ncl = 0
+    for i, o in enumerate(pieces):
+        lst = []
+        st = street.get(o.name)
+        for gi, g in enumerate(F.face_groups(o)):
+            n = g['n'].copy()
+            s_ = st[gi] if st and gi < len(st) else None
+            if s_ is not None and s_[0] != s_[1]:
+                lst.append(tuple(s_[2] if s_[0] else -s_[2]))
+                nst += 1
+                continue
+            hull = F.convex_hull(g['uv'])
+            if len(hull) < 3:
+                lst.append(None)
+                continue
+            cw = g['O'] + g['T'] * (sum(p[0] for p in hull) / len(hull)) + g['B'] * (sum(p[1] for p in hull) / len(hull))
+            dv = cw - mid[find(i)]
+            dv.z = 0
+            nh = Vector((n.x, n.y, 0))
+            if nh.length > 1e-6 and abs(dv.dot(nh.normalized())) > 0.5:
+                lst.append(tuple(n if dv.dot(nh) > 0 else -n))
+                ncl += 1
+            else:
+                lst.append(None)
+        out[o.name] = lst
+    print('OUTWARD faces: %d by the street, %d by their building\'s middle; %d buildings' % (nst, ncl, len(groups)))
+    return out
+
+
+FENCE_KEY = 0x88860846c4b67f2d
+
+
+def chainlink_fence(src, col):
+    """phase 1b's chain-link, modelled: on the original's fence (its run and its height: the piece's outline, 32 m along a slope,
+    two of its texture's tiles high, the lower drawn upright and the upper mirrored, the two meeting at its rails) --
+      the mesh: diamond-woven galvanised wire, each wire a zig-zag picket (its bends 2.5 cm apart across, 2.5 cm up: diamonds 5 cm
+        across and 5 cm high) hooked into its neighbours' bends, 3 mm wire as round curves (Cycles draws them as true round wire,
+        so the lamps and the board catch it and the trees, grass and sky show through it), each picket's bends a wire's thickness
+        in and out (the weave), the mesh sagging a little and bowing out mid-bay between posts;
+      round steel line posts every 2.7 m (the original's posts, 5.5 m apart, and one between each pair), thicker terminal posts at
+        its two ends, the original's pair of rails at its mid height (the texture's rail rows), a top rail, a tension wire along
+        the foot"""
+    mw = src.matrix_world
+    ul = src.data.uv_layers[0].data
+    us = [dd.uv[0] for dd in ul]
+    u0, u1 = min(us) + 0.005, max(us) - 0.005
+    gs = F.face_groups(src)
+    T = max(gs, key=lambda g: len(g['uv']))['T']
+    du = 0.025 / T.length   # (2.5 cm along the run in u)
+    lines = {}
+
+    def span(u):
+        """the fence's foot and top at u (the original's outline there)"""
+        k = round(u, 6)
+        if k not in lines:
+            pts = [q for seg in iso_line(src, 0, u) for q in seg]
+            lines[k] = (min(pts, key=lambda q: q.z), max(pts, key=lambda q: q.z)) if pts else None
+        return lines[k]
+    nrm = gs[0]['n'].copy()
+    eye = camera()[0]
+    c0 = sum((mw @ v.co for v in src.data.vertices), Vector()) / len(src.data.vertices)
+    if nrm.dot(eye - c0) < 0:
+        nrm = -nrm
+    nrm.z = 0
+    nrm.normalize()
+    posts = [u0] + [float(k) for k in range(math.ceil(u0 + 0.2), math.floor(u1 - 0.2) + 1)] + [u1]
+    sag = lambda u: min(abs(u - p) for p in posts)   # (0 at a post, ~0.5 mid-bay in u)
+    curves = []
+    j = 0
+    u = u0
+    while u + du <= u1:
+        a_, b_ = span(u), span(u + du)
+        if a_ and b_:
+            h = min((a_[1] - a_[0]).length, (b_[1] - b_[0]).length)
+            nk = int(h / 0.025)
+            pts = []
+            for k in range(nk + 1):
+                side = (k + j) % 2
+                f_, t_ = (b_ if side else a_), k / nk
+                q = f_[0].lerp(f_[1], t_)
+                bay = math.sin(math.pi * min(1.0, sag(u) / 0.5)) if len(posts) > 1 else 0.0
+                q = q + nrm * (0.0015 * (1 if side else -1) + 0.04 * bay * math.sin(math.pi * t_)) - Vector((0, 0, 0.03 * bay * t_))
+                pts.append(q)
+            curves.append(pts)
+        u += du
+        j += 1
+    cv = bpy.data.hair_curves.new('of_chainlink_' + src.name)
+    cv.add_curves([len(c) for c in curves])
+    cv.position_data.foreach_set('vector', [x for c in curves for q in c for x in q])
+    rad = cv.attributes.get('radius') or cv.attributes.new('radius', 'FLOAT', 'POINT')
+    rad.data.foreach_set('value', [0.0015] * sum(len(c) for c in curves))
+    m = bpy.data.materials.new('of_chainlink_wire')
+    m.use_nodes = True
+    nt = m.node_tree
+    bb = nt.nodes['Principled BSDF']
+    bb.inputs['Base Color'].default_value = (0.62, 0.64, 0.66, 1)
+    bb.inputs['Metallic'].default_value = 1.0
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 0.8
+    nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
+    rr = nt.nodes.new('ShaderNodeMapRange')
+    rr.inputs['To Min'].default_value, rr.inputs['To Max'].default_value = 0.22, 0.45   # (galvanising, dulled in patches)
+    nt.links.new(nz.outputs['Fac'], rr.inputs['Value'])
+    nt.links.new(rr.outputs['Result'], bb.inputs['Roughness'])
+    cv.materials.append(m)
+    ob = bpy.data.objects.new(cv.name, cv)
+    for t in ('n64_tex', 'n64_piece', 'n64_seg'):
+        ob[t] = src[t]
+    ob['replaces'] = src.name
+    col.objects.link(ob)
+    # posts, rails, tension wire
+    steel = pbr('of_fence_steel', None, 1, (0.5, 0.52, 0.55), 0.3, 1.0)
+    bm = bmesh.new()
+
+    def tube(p0, p1, r, seg=16):
+        dv = p1 - p0
+        if dv.length < 0.02:
+            return
+        rr_ = bmesh.ops.create_cone(bm, cap_ends=True, segments=seg, radius1=r, radius2=r, depth=dv.length)
+        q = dv.normalized().to_track_quat('Z', 'Y')
+        bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=q.to_matrix(), verts=rr_['verts'])
+        bmesh.ops.translate(bm, verts=rr_['verts'], vec=tuple((p0 + p1) / 2))
+    for i, pu in enumerate(posts):
+        sp = span(min(max(pu, u0), u1))
+        if not sp:
+            continue
+        term = i in (0, len(posts) - 1)
+        r = 0.065 if term else 0.045
+        off = -nrm * (r + 0.004)   # (behind the mesh)
+        tube(sp[0] + off - Vector((0, 0, 0.4)), sp[1] + off + Vector((0, 0, 0.05)), r)
+        dome = sp[1] + off + Vector((0, 0, 0.05))
+        tube(dome, dome + Vector((0, 0, 0.06)), r * 1.15)   # (its cap)
+        if term:   # (a terminal post's brace to the next post, at mid height)
+            nx = span(posts[1] if i == 0 else posts[-2])
+            if nx:
+                tube(sp[0].lerp(sp[1], 0.47) + off, nx[0].lerp(nx[1], 0.47) - nrm * 0.05, 0.022)
+    # rails: along the run at a height share t of the fence's foot..top; the original's pair either side of its mid height,
+    # the top rail, the tension wire at the foot
+    for t_, r_, off_ in ((0.453, 0.024, 0.03), (0.547, 0.024, 0.03), (0.995, 0.03, 0.035), (0.01, 0.004, 0.006)):
+        k = 0
+        prev = None
+        uu = u0
+        while True:
+            sp = span(min(uu, u1))
+            if sp:
+                q = sp[0].lerp(sp[1], t_) - nrm * off_
+                if prev is not None:
+                    tube(prev, q, r_, 12)
+                prev = q
+            if uu >= u1:
+                break
+            uu = min(u1, uu + 0.5)
+    pm = bpy.data.meshes.new('of_fenceposts1b_' + src.name)
+    bm.to_mesh(pm)
+    bm.free()
+    pm.shade_smooth()
+    tagged(pm.name, pm, steel, src, col)
+    print('FENCE 1b: %d wires (%d points), %d posts' % (len(curves), sum(len(c) for c in curves), len(posts)))
+
+
+def phase1b_buildings(sc, base_col, col, d):
+    """phase 1b's buildings: every facade key of the stretch from its own spec (oneframe_facade2: oneframe_specs.STRUCT), the pieces
+    that are not buildings as what they are (PROPS); each face built to its building's outside, its rooms inside it; the lamps'
+    lights; the wash (as phase 1) on the buildings"""
+    from mathutils.bvhtree import BVHTree
+    import oneframe_facade2 as F2
+    F2.SIGN_DIR = ART
+    keys = set(F2.STRUCT) | set(F2.PROPS)
+    # the chain-link fence, modelled (v2's perforated panel and its posts replaced)
+    for ob in list(col.objects):
+        if ob.get('n64_tex') == '%016x' % FENCE_KEY:
+            bpy.data.objects.remove(ob)
+    for src in [o for o in base_col.objects if o['n64_tex'] == '%016x' % FENCE_KEY]:
+        chainlink_fence(src, col)
+    added = append_stretch(base_col, keys)
+    # (v2's facades and the props it built as facades: replaced)
+    for ob in list(col.objects):
+        if 'facade_kind' in ob.keys() and int(ob['n64_tex'], 16) in keys:
+            bpy.data.objects.remove(ob)
+    pieces = [o for o in base_col.objects if int(o['n64_tex'], 16) in F2.STRUCT]
+    street = street_sides(base_col)
+    outward = outward_faces(pieces, street)
+    tris = []
+    vlist = []
+    for o in base_col.objects:
+        mw = o.matrix_world
+        b = len(vlist)
+        vlist += [mw @ v.co for v in o.data.vertices]
+        tris += [tuple(b + vi for vi in p.vertices) for p in o.data.polygons]
+    bvh = BVHTree.FromPolygons(vlist, tris)
+
+    def room_ray(pts, dirn, maxd):
+        best = maxd
+        for q in pts:
+            hit = bvh.ray_cast(q, dirn, maxd)
+            if hit[0] is not None:
+                best = min(best, hit[3])
+        return best
+    eye = camera()[0]
+    mats_of = {}
+    fac, props, lamps_ = [], [], []
+    for src in sorted(base_col.objects, key=lambda o: o.name):
+        key = int(src['n64_tex'], 16)
+        if key not in keys:
+            continue
+        tex = tex_array(d, key)
+        seed = zlib.crc32(src.name.encode()) & 0xffff
+        extra = {'stretch_only': 1} if src.get('stretch_only') else {}
+        if key in F2.STRUCT:
+            if key not in mats_of:
+                mats_of[key] = F2.struct_materials('%016x' % key, tex, F2.STRUCT[key], pbr, ART, TEX)[:2]
+            mats, kind = mats_of[key]
+            res = F2.build('of_' + src.name, src, key, tex, eye, mats, seed=seed, street=street.get(src.name),
+                           outward=outward.get(src.name), room_ray=room_ray)
+            if res:
+                ns = [Vector(v) for v in (outward.get(src.name) or []) if v is not None]
+                on = sum(ns, Vector()) if ns else Vector()
+                ob = tagged('of_' + src.name, res[0], None, src, col, dict({'facade_kind': kind, 'windows': res[1], 'out_n': list(on.normalized()) if on.length > 1e-6 else []}, **extra))
+                fac.append(ob)
+                for lt in res[2]:
+                    lamps_.append((lt, src, extra))
+        else:
+            kind = F2.PROPS[key]
+            me, mods, k2 = F2.prop('of_' + src.name, src, key, kind, tex, pbr, ART, eye)
+            ob = bpy.data.objects.new(me.name, me)
+            for t in ('n64_tex', 'n64_piece', 'n64_seg'):
+                ob[t] = src[t]
+            ob['replaces'] = src.name
+            ob['facade_kind'] = 'prop_' + k2
+            for k_, v_ in extra.items():
+                ob[k_] = v_
+            col.objects.link(ob)
+            for mt, kw in mods:
+                m = ob.modifiers.new(mt.lower(), mt)
+                for a, v in kw.items():
+                    setattr(m, a, v)
+            props.append(ob)
+        if extra:   # (the stretch's pieces v2's scene lacks: shown only with --stretch)
+            for o in (fac[-1:] if key in F2.STRUCT else props[-1:]):
+                o.hide_render = True
+    for lt, src, extra in lamps_:
+        ld = bpy.data.lights.new('of_fac1b_lamp_%s' % src.name, 'SPOT' if lt['down'] else 'POINT')
+        ld.energy = lt['power']
+        ld.color = (1.0, 0.78, 0.5)
+        ld.shadow_soft_size = 0.08
+        if lt['down']:
+            ld.spot_size = math.radians(110)
+            ld.spot_blend = 0.6
+        lo = bpy.data.objects.new(ld.name, ld)
+        lo.location = Vector(lt['at'])
+        if lt['down']:
+            nn = Vector(lt['n'])
+            lo.rotation_euler = (Vector((0, 0, -1)) * 0.85 - nn * 0.5).normalized().to_track_quat('-Z', 'Y').to_euler()
+        for t in ('n64_tex', 'n64_piece', 'n64_seg'):
+            lo[t] = src[t]
+        lo['replaces'] = src.name
+        for k_, v_ in extra.items():
+            lo[k_] = v_
+        lo.hide_render = bool(extra)
+        col.objects.link(lo)
+    print('BUILDINGS 1b:', len(fac), 'building pieces of', len(mats_of), 'buildings;', len(props), 'props;', len(lamps_), 'lamps')
+    # the wash (as phase 1): each street lamp within reach of a building piece lights it a little, sideways
+    rc = bpy.data.collections.new('of_facade_receivers_1b')
+    for o in fac:
+        rc.objects.link(o)
+    lamps = [o for o in bpy.data.objects if o.type == 'LIGHT' and o.name.startswith('of_lamp_flood_')]
+    k = float(opt('--wash', '2.0'))
+    reach = float(opt('--wash-reach', '45'))
+    nl = nskip = 0
+    for o in fac:
+        vs = [o.matrix_world @ v.co for v in o.data.vertices]
+        c = sum(vs, Vector()) / len(vs)
+        on = Vector(o['out_n']) if o.get('out_n') else None
+        for lp in lamps:
+            dv = c - lp.location
+            dh = Vector((dv.x, dv.y, 0)).length
+            if dh > reach:
+                continue
+            # (a wash from the street side only, and as strong as the face's nearest part allows: a lamp close by one end of a
+            # face, or behind it, would put a hot spot on it -- phase 1's spot on the side faces)
+            if on is not None and (lp.location - c).dot(on) < 1.0:
+                nskip += 1
+                continue
+            dmin = min(Vector(((v - lp.location).x, (v - lp.location).y, 0)).length for v in vs[::7])
+            ld = bpy.data.lights.new(f'of_facade_wash_{nl:03d}', 'SPOT')
+            ld.energy = lp.data.energy * k * min(6.0, max(0.05, (max(dmin, 1.0) / 15.0) ** 2)) * min(1.0, (dmin / max(dh, 1e-3)) ** 0.5 * 1.5)
+            ld.color = lp.data.color
+            ld.spot_size = math.radians(80)
+            ld.spot_blend = 1.0
+            ld.shadow_soft_size = 1.5
+            lo = bpy.data.objects.new(ld.name, ld)
+            lo.location = lp.location
+            lo.rotation_euler = dv.normalized().to_track_quat('-Z', 'Y').to_euler()
+            lo.light_linking.receiver_collection = rc
+            lo.visible_glossy = False
+            for t in ('n64_tex', 'n64_piece', 'n64_seg', 'replaces'):
+                lo[t] = o[t]
+            col.objects.link(lo)
+            nl += 1
+    print('WASH', nl, 'lamp washes on', len(fac), 'building pieces (%d skipped: the lamp behind the face or at its edge)' % nskip)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'remaster.blend'))
+
+
+def lowcam(vs, c, nrm, along):
+    """a low camera along the fence: 7 m back along it, 3 m out on its street side, 1.2 m over its foot there"""
+    a0 = (c - along * 7.0)
+    near = [v for v in vs if abs((v - a0).dot(along)) < 3.0] or vs
+    return Vector((a0.x, a0.y, min(v.z for v in near) + 1.2)) + nrm * 3.0
+
+
+def crops1b():
+    """phase 1b's crops: for every facade key (--keys, else all the stretch's), one of its pieces (its largest wall): the original's
+    piece, its texels flat; ours square-on by night (the scene's lights and the wash, and a weak fill from the camera so the dark
+    walls' form reads); ours at three quarters (40 degrees round, a little from below as from the street) with its neighbours
+    within 20 m, so its depth and its corners show. OUT/crops1b/<key>_{base,night,q34}.png"""
+    import oneframe_facade2 as F2
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'remaster.blend'), load_ui=False)
+    sc = bpy.context.scene
+    d = np.load(DUMP, allow_pickle=True)
+    keys = [int(k, 16) for k in opt('--keys', '').split(',') if k] or sorted(set(F2.STRUCT) | set(F2.PROPS) | {FENCE_KEY})
+    od = os.path.join(OUT, 'crops1b')
+    os.makedirs(od, exist_ok=True)
+    base_col = bpy.data.collections['n64_base']
+    new = [o for o in sc.objects if o.get('replaces') and o.type in ('MESH', 'CURVES')]
+    by_src = {}
+    for o in new:
+        by_src.setdefault(o['replaces'], []).append(o)
+    sc.render.engine = 'CYCLES'
+    sc.cycles.device = 'CPU'
+    sc.render.threads_mode = 'FIXED'
+    sc.render.threads = int(opt('--threads', '4'))
+    sc.cycles.use_denoising = True
+    sc.render.use_persistent_data = False
+    sc.render.resolution_x = sc.render.resolution_y = int(opt('--size', '640'))
+    cam = sc.camera
+    cam.data.clip_start, cam.data.clip_end = 0.1, 8000
+    eye = camera()[0]
+    meshes = [o for o in sc.objects if o.type in ('MESH', 'CURVES', 'EMPTY')]
+    fill_d = bpy.data.lights.new('of_crop_fill', 'SUN')
+    fill_d.energy = float(opt('--fill', '2.5'))
+    fill_d.angle = math.radians(20)
+    fill_d.color = (0.75, 0.82, 1.0)
+    fill = bpy.data.objects.new('of_crop_fill', fill_d)
+    sc.collection.objects.link(fill)
+    sky = sc.world
+    flat_w = bpy.data.worlds.new('of_crop_flat')
+    flat_w.color = (0.08, 0.08, 0.09)
+    for key in keys:
+        k = '%016x' % key
+        srcs = [o for o in base_col.objects if o['n64_tex'] == k]
+        if not srcs:
+            print('CROP no piece', k)
+            continue
+        def wall_area(o):
+            return sum(p.area for p in o.data.polygons if abs(p.normal.z) < 0.5) * (0.5 if o.get('stretch_only') else 1.0) + 1e-6 * sum(p.area for p in o.data.polygons)
+        src = max(srcs, key=wall_area)
+        mw = src.matrix_world
+        vs = [mw @ v.co for v in src.data.vertices]
+        c = sum(vs, Vector()) / len(vs)
+        mine = by_src.get(src.name, [])
+        on = Vector(mine[0]['out_n']) if mine and mine[0].get('out_n') else None
+        polys = sorted(src.data.polygons, key=lambda p_: -p_.area)
+        flatp = abs((mw.to_3x3() @ polys[0].normal).normalized().z) > 0.7
+        if on is None or on.length < 0.5:
+            n0 = (mw.to_3x3() @ polys[0].normal).normalized()
+            on = sum(((mw.to_3x3() @ p_.normal).normalized() * p_.area for p_ in polys if (mw.to_3x3() @ p_.normal).normalized().dot(n0) > 0.9), Vector())
+            on = on.normalized() if on.length > 1e-6 else Vector((1, 0, 0))
+            if on.dot(eye - c) < 0:
+                on = -on
+        if flatp:   # (ground: from above, at a slant)
+            nrm = Vector((on.x, on.y, 0)).normalized() if Vector((on.x, on.y, 0)).length > 1e-3 else Vector((1, 0, 0))
+            nrm = (nrm + Vector((0, 0, 1.6))).normalized()
+        else:
+            nrm = Vector((on.x, on.y, 0)).normalized()
+        right = Vector((0, 0, 1)).cross(nrm).normalized() if abs(nrm.z) < 0.99 else Vector((1, 0, 0))
+        upv = nrm.cross(right)
+        ext = max(max(abs((v - c).dot(right)) for v in vs), max(abs((v - c).dot(upv)) for v in vs), 0.6)
+        fov_ = math.radians(40)
+        dist = ext / math.tan(fov_ / 2) * 1.15 + 1.5
+        cam.data.sensor_fit = 'VERTICAL'
+        cam.data.angle_y = fov_
+
+        def shoot(tag, show, pos, look, samples, flat=False):
+            for o in meshes:
+                o.hide_render = o.name not in show
+            z = (pos - look).normalized()
+            x = Vector((0, 0, 1)).cross(z).normalized() if abs(z.z) < 0.99 else Vector((1, 0, 0))
+            y = z.cross(x)
+            cam.matrix_world = Matrix.Translation(pos) @ Matrix((x, y, z)).transposed().to_4x4()
+            sc.cycles.samples = samples
+            sc.render.filepath = os.path.join(od, f'{k}_{tag}.png')
+            if flat:
+                sc.world = flat_w
+                sc.view_settings.view_transform = 'Standard'
+                sc.view_settings.look = 'None'
+                sc.view_settings.exposure = 0
+                sc.cycles.max_bounces = 0
+                fill.hide_render = True
+                lights_on = [o for o in sc.objects if o.type == 'LIGHT' and not o.hide_render]
+                for o in lights_on:
+                    o.hide_render = True
+            else:
+                sc.world = sky
+                sc.view_settings.view_transform = 'AgX'
+                try:
+                    sc.view_settings.look = 'AgX - Punchy'
+                except TypeError:
+                    pass
+                sc.view_settings.exposure = 0.3
+                sc.cycles.max_bounces = 6
+                fill.hide_render = False
+                fill.matrix_world = Matrix.Translation(pos) @ ((look - pos).normalized() - Vector((0, 0, 0.3))).normalized().to_track_quat('-Z', 'Y').to_matrix().to_4x4()
+                lights_on = []
+            bpy.ops.render.render(write_still=True)
+            for o in lights_on:
+                o.hide_render = False
+        # the original's piece, its texels flat
+        im, _, _ = n64_image(d, key)
+        for m in src.data.materials:
+            if m and m.node_tree:
+                for nd in m.node_tree.nodes:
+                    if nd.type == 'TEX_IMAGE' and im:
+                        nd.image = im
+        src.hide_render = False
+        shoot('base', {src.name}, c + nrm * dist, c, 4, flat=True)
+        src.hide_render = True
+        show = {o.name for o in mine}
+        shoot('night', show, c + nrm * dist, c, int(opt('--samples', '48')))
+        near = {o.name for o in new if o.get('facade_kind') and o.type == 'MESH' and (Vector(o.bound_box[0]).lerp(Vector(o.bound_box[6]), 0.5) - c).length < 20}
+        a = math.radians(40)
+        hz = Vector((nrm.x, nrm.y, 0)).normalized() if not flatp else nrm
+        rot = Matrix.Rotation(a, 3, 'Z')
+        p34 = c + (rot @ hz) * dist * 0.95 - Vector((0, 0, ext * 0.25 if not flatp else 0))
+        shoot('q34', show | near, p34, c, int(opt('--samples', '48')))
+        if key == FENCE_KEY:   # the chain-link close: square-on 4 m off at mid height, and low along it from the grass; in the whole
+            # scene (the trees, the grass and the sky through the mesh), and the original's piece from the same cameras
+            allv = {o.name for o in meshes if not o.get('stretch_only') and o.get('n64_tex') != k} | show
+            along = Vector((-nrm.y, nrm.x, 0)).normalized()
+            foot = min(vs, key=lambda v: (v - c).dot(along) ** 2 + v.z * 0.0)
+            zc = c.z
+            for tag, pos, look in (('close', c + nrm * 4.0, c),
+                                   ('low', lowcam(vs, c, nrm, along), c + along * 3.0 - Vector((0, 0, (c.z - min(v.z for v in vs)) * 0.35)))):
+                sc.render.resolution_x, sc.render.resolution_y = 1280, 960
+                cam.data.angle_y = math.radians(40)
+                shoot(tag, allv | {o.name for o in mine}, pos, look, int(opt('--samples', '48')) * 2)
+                src.hide_render = False
+                shoot(tag + '_base', {src.name}, pos, look, 4, flat=True)
+                src.hide_render = True
+                sc.render.resolution_x = sc.render.resolution_y = int(opt('--size', '640'))
+        print('CROP', k, src.name, 'size %.1f m' % (2 * ext), 'pieces', len(mine), 'near', len(near))
+
+
+def gate1b():
+    """phase 1b's layout gate, its renders: for every building key, its largest wall face square-on through an orthographic camera
+    fitted to the face (its outward side, z up), the original's piece (its texels flat, as the game lays them) and ours (its own
+    materials under an even white sky, no lamps: its albedo with the shading its depth gives it, as the original's painted
+    shadows; lit windows lit), both on a transparent ground: OUT/gate/<key>_{orig,ours}.png and <key>.json (the face's texel
+    size). tools/rebuild/phase1b_gate.py scores them."""
+    import oneframe_facade2 as F2
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'remaster.blend'), load_ui=False)
+    sc = bpy.context.scene
+    d = np.load(DUMP, allow_pickle=True)
+    od = os.path.join(OUT, 'gate')
+    os.makedirs(od, exist_ok=True)
+    keys = [int(k, 16) for k in opt('--keys', '').split(',') if k] or sorted(F2.STRUCT)
+    base_col = bpy.data.collections['n64_base']
+    new = [o for o in sc.objects if o.get('replaces') and o.type in ('MESH', 'CURVES')]
+    by_src = {}
+    for o in new:
+        by_src.setdefault(o['replaces'], []).append(o)
+    meshes = [o for o in sc.objects if o.type in ('MESH', 'CURVES', 'EMPTY')]
+    for o in sc.objects:
+        if o.type == 'LIGHT':
+            o.hide_render = True
+    sky = bpy.data.worlds.new('of_gate_sky')
+    sky.use_nodes = True
+    sky.node_tree.nodes['Background'].inputs['Color'].default_value = (1, 1, 1, 1)
+    sky.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.35
+    sc.world = sky
+    # (and a sun from above the street, in front and a little to the left: the light the original's painter shaded by -- the
+    # undersides of bays, cornices and corbels black, the canted sides and the recesses dark)
+    sun_d = bpy.data.lights.new('of_gate_sun', 'SUN')
+    sun_d.energy = 3.0
+    sun_d.angle = math.radians(8)
+    sun = bpy.data.objects.new('of_gate_sun', sun_d)
+    sc.collection.objects.link(sun)
+    sc.render.engine = 'CYCLES'
+    sc.cycles.device = 'CPU'
+    sc.render.threads_mode = 'FIXED'
+    sc.render.threads = int(opt('--threads', '4'))
+    sc.cycles.use_denoising = True
+    sc.render.film_transparent = True
+    sc.view_settings.view_transform = 'Standard'
+    sc.view_settings.look = 'None'
+    sc.view_settings.exposure = 0
+    sc.render.use_compositing = False
+    cam = sc.camera
+    cam.data.type = 'ORTHO'
+    cam.data.clip_start, cam.data.clip_end = 0.05, 500
+    eye = camera()[0]
+    for key in keys:
+        k = '%016x' % key
+        srcs = [o for o in base_col.objects if o['n64_tex'] == k]
+        if not srcs:
+            continue
+        def wall_area(o):
+            return sum(p.area for p in o.data.polygons if abs(p.normal.z) < 0.5) * (0.5 if o.get('stretch_only') else 1.0)
+        src = max(srcs, key=wall_area)
+        gs = [g for g in F2.face_groups2(src) if abs(g['n'].z) < 0.5]
+        if not gs:
+            continue
+        def g_area(g):
+            h = convex_hull_uv(g['uv'])
+            return poly_area(h) * g['T'].cross(g['B']).length
+        g = max(gs, key=g_area)
+        hull = convex_hull_uv(g['uv'])
+        pts = [g['O'] + g['T'] * u + g['B'] * v for u, v in hull]
+        c = sum(pts, Vector()) / len(pts)
+        mine = by_src.get(src.name, [])
+        on = Vector(mine[0]['out_n']) if mine and mine[0].get('out_n') else None
+        nrm = g['n'].copy()
+        if on is not None and on.length > 0.5:
+            if nrm.dot(on) < 0:
+                nrm = -nrm
+        elif nrm.dot(eye - c) < 0:
+            nrm = -nrm
+        nrm.z = 0
+        nrm.normalize()
+        right = Vector((0, 0, 1)).cross(nrm).normalized()
+        xs = [(p_ - c).dot(right) for p_ in pts]
+        zs = [p_.z for p_ in pts]
+        wd, ht = max(xs) - min(xs), max(zs) - min(zs)
+        cc = c + right * ((max(xs) + min(xs)) / 2) + Vector((0, 0, (max(zs) + min(zs)) / 2 - c.z))
+        H, W = tex_array(d, key).shape[:2]
+        us, vs_ = [p_[0] for p_ in hull], [p_[1] for p_ in hull]
+        tw, th = max(4, int(round((max(us) - min(us)) * W))), max(4, int(round((max(vs_) - min(vs_)) * H)))
+        sc.render.resolution_x = int(min(1600, max(64, 8 * tw)))
+        sc.render.resolution_y = max(64, int(sc.render.resolution_x * ht / max(wd, 1e-3)))
+        cam.data.ortho_scale = max(wd, ht * sc.render.resolution_x / sc.render.resolution_y)
+        cam.data.sensor_fit = 'HORIZONTAL'
+        cam.data.ortho_scale = wd
+        pos = cc + nrm * 60.0
+        z = nrm
+        x = Vector((0, 0, 1)).cross(z).normalized()
+        y = z.cross(x)
+        cam.matrix_world = Matrix.Translation(pos) @ Matrix((x, y, z)).transposed().to_4x4()
+        sun.rotation_euler = (-(nrm * 0.75 + Vector((0, 0, 1.0)) - x * 0.25)).normalized().to_track_quat('-Z', 'Y').to_euler()
+        # the original
+        im, _, _ = n64_image(d, key)
+        for m in src.data.materials:
+            if m and m.node_tree:
+                for nd in m.node_tree.nodes:
+                    if nd.type == 'TEX_IMAGE' and im:
+                        nd.image = im
+        for o in meshes:
+            o.hide_render = o.name != src.name
+        src.hide_render = False
+        sc.cycles.samples, sc.cycles.max_bounces = 4, 0
+        sc.render.filepath = os.path.join(od, f'{k}_orig.png')
+        bpy.ops.render.render(write_still=True)
+        src.hide_render = True
+        show = {o.name for o in mine}
+        for o in meshes:
+            o.hide_render = o.name not in show
+        sc.cycles.samples, sc.cycles.max_bounces = int(opt('--samples', '24')), 3
+        sc.render.filepath = os.path.join(od, f'{k}_ours.png')
+        bpy.ops.render.render(write_still=True)
+        json.dump({'key': k, 'piece': src.name, 'texels': [tw, th], 'metres': [wd, ht]}, open(os.path.join(od, k + '.json'), 'w'))
+        print('GATE', k, src.name, tw, th)
+
+
+def convex_hull_uv(pts):
+    return F.convex_hull(pts)
+
+
+def poly_area(h):
+    return abs(sum(h[i][0] * h[(i + 1) % len(h)][1] - h[(i + 1) % len(h)][0] * h[i][1] for i in range(len(h)))) / 2
+
+
 if STAGE == 'remaster':
     remaster()
 elif STAGE == 'render':
     render_stage()
-elif STAGE == 'phase1':
+elif STAGE in ('phase1', 'phase1b'):
     phase1()
 elif STAGE == 'clay':
     render_stage(clay=True)
 elif STAGE == 'closeups':
     closeups()
+elif STAGE == 'crops1b':
+    crops1b()
+elif STAGE == 'gate1b':
+    gate1b()

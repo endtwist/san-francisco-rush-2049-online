@@ -1,0 +1,1395 @@
+"""tools/rebuild/oneframe_facade2.py -- phase 1b's buildings (for oneframe.py phase1b): every facade key in the stretch, from its own
+spec (tools/rebuild/oneframe_specs.py) or, for the pieces that are not buildings (signs, ground, hedges, props), as what they are.
+
+Over phase 1 (oneframe_facade.build_struct):
+  - each face's outside is the building's outside: the game's drivable ground on one side, else away from the building's own middle
+    (its pieces joined by shared corners), else the camera's side; everything but the intended relief stays behind the face's plane
+  - the rooms behind the windows end before the building's other walls (a ray back from each window's corners against the original's
+    own pieces), so no room stands out past a corner or through a side wall
+  - canted bays at their real depth (to 0.9 m), each face its own window, sills, panelled spandrels, a capped and bracketed top, a
+    bulging corbelled foot with scroll brackets; a bay the piece's edge cuts is built as the half (or part) of it on this piece,
+    closed at the cut
+  - openings a piece's edge cuts are built as the part on this piece (a door's half on each of its two pieces)
+  - a mirrored tile is laid as the game lays it (the tile upright when the game draws it upright, whichever way its v runs)
+  - new elements (see oneframe_specs): arches, raised panels, rivets, quoins, friezes, lit bands and collars, lamps with their light,
+    marker lights, box and fascia signs (our own), canopies, awnings, fire-escape balconies, planters, steel struts, open webs
+"""
+import json
+import math
+import os
+import random
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+import oneframe_facade as F
+from oneframe_facade import (DEPTH, FRAME, Mesh, clip, convex_hull, inside, face_groups, region, srgb2lin, LUM, PROJ,
+                             _quad, _quad_uv, _wall_cells, ribbon_elements, ashlar_elements, tex_mean)
+import oneframe_specs as SP
+
+STRUCT = SP.STRUCT
+BAY_MAX = 0.9
+STRIP_MAX = 0.6
+WALL, GLASS, LIT0, FRAMEM, TRIM, GARAGE, DOOR = 0, 1, 2, 5, 6, 7, 8
+ROOM0, ROOMSIDE, ROOMDARK, PANE = 9, 12, 13, 14
+STEEL, PLANT, SIGNM, BODY, BLIND, GLOW0 = 15, 16, 17, 18, 19, 20
+GROUND_BOUND = ('garage', 'door', 'shop', 'bay', 'canopy', 'awning', 'balcony', 'planter', 'lamp')
+ROOM_DEPTH = {'win': 1.8, 'shop': 3.2, 'door': 1.2, 'ribbon': 2.6, 'arch': 1.8}
+LIT_MORE = 0.3
+GLOW_KINDS = ('glowband', 'lamp', 'beacon')
+RELIEF = ('box', 'pilaster', 'frame', 'column', 'panels', 'rivets', 'quoins', 'frieze', 'glowband', 'lamp', 'beacon', 'signbox',
+          'signband', 'canopy', 'awning', 'balcony', 'planter', 'strut', 'studs')
+OPENINGS = ('win', 'door', 'garage', 'shop', 'louvre', 'arch', 'void', 'ribbon')
+
+
+# ------------------------------------------------------------------ materials
+def _emit(name, rgb, strength, base=0.2):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = m.node_tree.nodes['Principled BSDF']
+    b.inputs['Base Color'].default_value = (*[float(x) * base for x in rgb], 1)
+    b.inputs['Emission Color'].default_value = (*[float(x) for x in rgb], 1)
+    b.inputs['Emission Strength'].default_value = strength
+    b.inputs['Roughness'].default_value = 0.3
+    return m
+
+
+def _floor(lin, f):
+    l_ = float(lin @ np.array([0.2126, 0.7152, 0.0722]))
+    return lin * (f / l_) if l_ < f and l_ > 1e-5 else (np.maximum(lin, f) if l_ <= 1e-5 else lin)
+
+
+def paint(name, rgb, rough=0.42, bump=0.08):
+    """a painted surface, well kept: the colour, a satin sheen, the faintest brush and wear in its bump (no grime)"""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    b.inputs['Base Color'].default_value = (*[float(x) for x in rgb], 1)
+    b.inputs['Roughness'].default_value = rough
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 18.0; nz.inputs['Detail'].default_value = 4.0
+    nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
+    bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = bump; bp.inputs['Distance'].default_value = 0.002
+    nt.links.new(nz.outputs['Fac'], bp.inputs['Height'])
+    nt.links.new(bp.outputs['Normal'], b.inputs['Normal'])
+    return m
+
+
+def siding(name, rgb, course=0.15):
+    """horizontal painted wood siding (rustic / shiplap): courses `course` m high, each board's shadowed lap at its foot, a little
+    variation board to board and faint wear"""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tc.outputs['Object'], sep.inputs[0])
+    sc_ = nt.nodes.new('ShaderNodeMath'); sc_.operation = 'MULTIPLY'; sc_.inputs[1].default_value = 1.0 / course
+    nt.links.new(sep.outputs['Z'], sc_.inputs[0])
+    fr = nt.nodes.new('ShaderNodeMath'); fr.operation = 'FRACT'
+    nt.links.new(sc_.outputs[0], fr.inputs[0])
+    lap = nt.nodes.new('ShaderNodeMapRange')   # (the board's face rising from its lap: a ramp, sharp at the joint)
+    lap.inputs['From Min'].default_value, lap.inputs['From Max'].default_value = 0.0, 0.18
+    nt.links.new(fr.outputs[0], lap.inputs['Value'])
+    bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = 0.6; bp.inputs['Distance'].default_value = 0.01
+    nt.links.new(lap.outputs['Result'], bp.inputs['Height'])
+    nt.links.new(bp.outputs['Normal'], b.inputs['Normal'])
+    fl = nt.nodes.new('ShaderNodeMath'); fl.operation = 'FLOOR'
+    nt.links.new(sc_.outputs[0], fl.inputs[0])
+    wn = nt.nodes.new('ShaderNodeTexWhiteNoise'); wn.noise_dimensions = '1D'
+    nt.links.new(fl.outputs[0], wn.inputs['W'])
+    vr_ = nt.nodes.new('ShaderNodeMapRange'); vr_.inputs['To Min'].default_value, vr_.inputs['To Max'].default_value = 0.92, 1.04
+    nt.links.new(wn.outputs['Value'], vr_.inputs['Value'])
+    mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.blend_type = 'MULTIPLY'; mx.inputs['Factor'].default_value = 1.0
+    mx.inputs['A'].default_value = (*[float(x) for x in rgb], 1)
+    cb = nt.nodes.new('ShaderNodeCombineColor')
+    for ch in ('Red', 'Green', 'Blue'):
+        nt.links.new(vr_.outputs['Result'], cb.inputs[ch])
+    nt.links.new(cb.outputs['Color'], mx.inputs['B'])
+    nt.links.new(mx.outputs['Result'], b.inputs['Base Color'])
+    b.inputs['Roughness'].default_value = 0.55
+    return m
+
+
+def surface(name, rgb, kind='concrete', seed=0, streaks=0.25, pour=0.0):
+    """a wall with no repeat anywhere: its colour (the texture's) varied by world-space noise at three scales, moved per building;
+    weathering as San Francisco's concrete and stucco weather -- runoff streaks, long and vertical, of random width and length,
+    darker drips with cleaner washed bands between them (`streaks`: how strong); pour lines every `pour` m (cast concrete) or a fine
+    trowelled grain (stucco) in its bump"""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    rnd = random.Random(seed)
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    mp = nt.nodes.new('ShaderNodeMapping')
+    mp.inputs['Location'].default_value = (rnd.uniform(-500, 500), rnd.uniform(-500, 500), rnd.uniform(-500, 500))
+    nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+
+    def noise(scale, detail=3.0, stretch=None):
+        v = mp.outputs['Vector']
+        if stretch:
+            sm = nt.nodes.new('ShaderNodeVectorMath'); sm.operation = 'MULTIPLY'; sm.inputs[1].default_value = stretch
+            nt.links.new(v, sm.inputs[0])
+            v = sm.outputs[0]
+        nz = nt.nodes.new('ShaderNodeTexNoise')
+        nz.inputs['Scale'].default_value = scale
+        nz.inputs['Detail'].default_value = detail
+        nt.links.new(v, nz.inputs['Vector'])
+        return nz.outputs['Fac']
+
+    def mr(x, a, b_, c, d):
+        r = nt.nodes.new('ShaderNodeMapRange')
+        r.inputs['From Min'].default_value, r.inputs['From Max'].default_value = a, b_
+        r.inputs['To Min'].default_value, r.inputs['To Max'].default_value = c, d
+        nt.links.new(x, r.inputs['Value'])
+        return r.outputs['Result']
+
+    def mul(x, y):
+        n_ = nt.nodes.new('ShaderNodeMath'); n_.operation = 'MULTIPLY'
+        nt.links.new(x, n_.inputs[0])
+        if isinstance(y, float):
+            n_.inputs[1].default_value = y
+        else:
+            nt.links.new(y, n_.inputs[1])
+        return n_.outputs[0]
+    f = mul(mr(noise(0.35, 2.0), 0.3, 0.7, 0.93, 1.06), mr(noise(2.5, 3.0), 0.35, 0.65, 0.96, 1.04))
+    if streaks > 0:   # (runoff: noise stretched 25x down the wall; dark drips where it is high, washed bands where it is low)
+        st_ = noise(1.2, 4.0, (6.0, 6.0, 0.24))
+        drip = mr(st_, 0.55, 0.75, 1.0, 1.0 - 0.45 * streaks)
+        wash = mr(st_, 0.25, 0.4, 1.0 + 0.12 * streaks, 1.0)
+        f = mul(f, mul(drip, wash))
+    if pour > 0:   # (pour lines: a thin darker line every `pour` m up the wall)
+        sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+        nt.links.new(tc.outputs['Object'], sep.inputs[0])
+        fr = nt.nodes.new('ShaderNodeMath'); fr.operation = 'FRACT'
+        nt.links.new(mul(sep.outputs['Z'], 1.0 / pour), fr.inputs[0])
+        f = mul(f, mr(fr.outputs[0], 0.0, 0.025, 0.8, 1.0))
+    cm = nt.nodes.new('ShaderNodeMix'); cm.data_type = 'RGBA'; cm.blend_type = 'MULTIPLY'; cm.inputs['Factor'].default_value = 1.0
+    cm.inputs['A'].default_value = (*[float(x) for x in rgb], 1)
+    cb = nt.nodes.new('ShaderNodeCombineColor')
+    for ch in ('Red', 'Green', 'Blue'):
+        nt.links.new(f, cb.inputs[ch])
+    nt.links.new(cb.outputs['Color'], cm.inputs['B'])
+    nt.links.new(cm.outputs['Result'], b.inputs['Base Color'])
+    bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = 0.12 if kind == 'stucco' else 0.2
+    bp.inputs['Distance'].default_value = 0.004
+    nt.links.new(noise(30.0 if kind == 'stucco' else 12.0, 5.0), bp.inputs['Height'])
+    nt.links.new(bp.outputs['Normal'], b.inputs['Normal'])
+    b.inputs['Roughness'].default_value = 0.85 if kind == 'concrete' else 0.7
+    return m
+
+
+CREAM = np.array([0.34, 0.31, 0.23])   # (linear: the cream the city paints its trim, at its value under a night street's light)
+
+
+def trim_paint(trim_l, wall_l):
+    """the trim's paint: the texture's own trim colour wherever the texture gives the trim a colour of its own (dark trim stays dark);
+    cream only where it gives none -- the trim the wall's own colour, indistinguishable from it"""
+    t, w = np.asarray(trim_l, np.float64), np.asarray(wall_l, np.float64)
+    lum = lambda c: float(c @ np.array([0.2126, 0.7152, 0.0722]))
+    chroma = lambda c: c / max(lum(c), 1e-4)
+    if abs(lum(t) - lum(w)) < 0.15 * max(lum(w), 1e-3) and np.abs(chroma(t) - chroma(w)).max() < 0.25:
+        return CREAM
+    return _floor(t, 0.01)
+
+
+def glow_elements(els):
+    return [i for i, el in enumerate(els) if el[0] in GLOW_KINDS]
+
+
+SIGNS = None
+
+
+def sign_for(rgb, aspect, salt):
+    """one of our own signs (gen_art: art2/sign_NN, signs.json) for a sign the original has there: of its shape (wide or tall), its
+    glow nearest the original's colour"""
+    global SIGNS
+    if SIGNS is None:
+        SIGNS = json.load(open(os.path.join(SIGN_DIR, 'signs.json')))['signs']
+    tall = aspect < 0.8
+    cand = [s for s in SIGNS if bool(s.get('vertical')) == tall] or SIGNS
+    c = np.asarray(rgb, np.float64)
+    c = c / max(c.max(), 1e-3)
+    cand.sort(key=lambda s: (float(np.abs(np.asarray(s['glow']) - c).sum()), (hash(s['name']) ^ salt) & 7))
+    s = cand[salt % min(3, len(cand))]
+    path = os.path.join(SIGN_DIR, s['name'] + '.png')
+    if not os.path.exists(path):
+        path = os.path.join(SIGN_DIR, s['name'] + '.jpg')
+    return s, path
+
+
+SIGN_DIR = ''
+
+
+def sign_material(name, path, glow, strength=2.0):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    t = nt.nodes.new('ShaderNodeTexImage')
+    t.image = bpy.data.images.load(path, check_existing=True)
+    t.extension = 'CLIP'
+    # (our sign's art over its dark ground: the letters lit, the ground a dark painted panel)
+    mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'
+    mx.inputs['A'].default_value = (0.02, 0.02, 0.025, 1)
+    nt.links.new(t.outputs['Alpha'], mx.inputs['Factor'])
+    nt.links.new(t.outputs['Color'], mx.inputs['B'])
+    nt.links.new(mx.outputs['Result'], b.inputs['Base Color'])
+    nt.links.new(mx.outputs['Result'], b.inputs['Emission Color'])
+    b.inputs['Emission Strength'].default_value = strength
+    b.inputs['Roughness'].default_value = 0.35
+    return m
+
+
+def struct_materials(key, tex, st, pbr, art, tex_dir):
+    """phase 1's materials (wall, glass, lit, frame, trim, garage, door, rooms) with the colour floors, metals and roughness the
+    spec asks for; then steel, foliage, the building's own sign, the bay's body (the wall's siding), one lit material per lit element"""
+    h, w = tex.shape[:2]
+    med = lambda px: np.median(region(tex, *px), 0) if px else None
+    els = st.get('elements', [])
+    if st.get('ribbons'):
+        rgb = tex[..., :3].reshape(-1, 3)
+        lum = rgb @ LUM
+        wall_c = np.median(rgb[lum < np.percentile(lum, 40)], 0)
+        trim_c = np.median(rgb[lum > np.percentile(lum, 85)], 0)
+    else:
+        wall_c = med(st['wall_px'])
+        if st.get('trim_pct'):
+            px = region(tex, *st['trim_px'])
+            l_ = px @ LUM
+            trim_c = np.median(px[l_ >= np.percentile(l_, st['trim_pct'])], 0)
+        else:
+            trim_c = med(st['trim_px'])
+        if st.get('ashlar'):
+            wall_c = trim_c * 0.55
+    wf, tf = st.get('floors', (0.006, 0.02))
+    wall_l, trim_l = _floor(srgb2lin(wall_c), wf), _floor(srgb2lin(trim_c), tf)
+    tint = lambda lin, tid: tuple(float(x) for x in np.clip(lin / np.maximum(tex_mean(f'{art}/{tid}_albedo.png'), 1e-3), 0, 4))
+    tid, tile = st['wall_tex']
+    painted = not st.get('ribbons') and not st.get('ashlar') and not st.get('trim_metal') and st.get('paint', True)
+    seed = int(key[:6], 16)
+    if tid == 'distressed_painted_planks' and painted:   # (wood siding, painted)
+        wall = siding(f'of_fac1b_{key}_wall', _floor(wall_l, wf))
+    elif tid in ('painted_plaster_wall', 'concrete_wall_003', 'beige_wall_001'):   # (stucco, cast concrete, stone: no image, no repeat)
+        wall = surface(f'of_fac1b_{key}_wall', _floor(wall_l, wf), 'stucco' if tid == 'painted_plaster_wall' else 'concrete', seed,
+                       st.get('streaks', 0.25), st.get('pour', 0.0))
+    else:
+        wall = pbr(f'of_fac1b_{key}_wall', tid, tile, tint(wall_l, tid), st.get('wall_rough', 0.75), st.get('wall_metal', 0.0))
+    tid2, tile2 = st['trim_tex']
+    tp = np.asarray(st['trim_paint']) if st.get('trim_paint') else trim_paint(trim_l, wall_l)
+    if painted:   # (SF trim: painted, kept)
+        trim = paint(f'of_fac1b_{key}_trim', tp)
+        trim_l = tp
+    else:
+        trim = pbr(f'of_fac1b_{key}_trim', tid2, tile2, tint(trim_l, tid2), 0.55, st.get('trim_metal', 0.0))
+    glass = bpy.data.materials.new(f'of_fac1b_{key}_glass')
+    glass.use_nodes = True
+    b = glass.node_tree.nodes['Principled BSDF']
+    dk = (tex[..., :3] @ LUM) < 0.12
+    gl = srgb2lin(np.median(tex[..., :3][dk], 0)) if dk.any() else np.array([0.01, 0.012, 0.02])
+    b.inputs['Base Color'].default_value = (*[float(x) * 0.6 + 0.004 for x in gl], 1)
+    b.inputs['Roughness'].default_value = 0.04
+    b.inputs['Metallic'].default_value = 0.6
+    out = [wall, glass]
+    lum = tex[..., :3] @ LUM
+    lits = tex[..., :3][lum > 0.45]
+    if st.get('ribbons'):
+        g_ = tex[..., :3][((tex[..., 2] - tex[..., 0] > 0.08) | (tex[..., 1] - tex[..., 0] > 0.12)) & (lum > 0.25)]
+        lits = g_ if len(g_) else lits
+    lc = srgb2lin(lits.mean(0)) if len(lits) else np.array([1.0, 0.8, 0.55])
+    for k_, (mul, warm, s) in enumerate(((1.0, 0.0, 3.0 * F.GLOW), (0.9, 0.2, 2.2 * F.GLOW), (0.75, -0.05, 1.5 * F.GLOW))):
+        c = np.clip(lc / max(lc.max(), 1e-3) * mul + np.array([warm, warm * 0.4, -warm]), 0, 1)
+        out.append(_emit(f'of_fac1b_{key}_lit{k_}', c, s, 0.3))
+    frame = (paint(f'of_fac1b_{key}_frame', trim_l, 0.35) if painted else
+             pbr(f'of_fac1b_{key}_frame', None, 1, tuple(float(x) for x in (trim_l if not st.get('ribbons') else (0.03, 0.03, 0.035))), 0.45, 0.0 if not st.get('ribbons') else 0.8))
+    if st.get('wall_metal', 0) > 0.6:   # (a steel door's leaf: the wall's steel)
+        garage = pbr(f'of_fac1b_{key}_garage', st['wall_tex'][0], st['wall_tex'][1], tint(wall_l, st['wall_tex'][0]), 0.45, st['wall_metal'])
+    elif painted:   # (a panelled wood garage door, painted the wall's darker accent; the front door a deep shade of it, glossy)
+        garage = paint(f'of_fac1b_{key}_garage', _floor(np.asarray(wall_l) * 0.7, 0.02), 0.45)
+    else:
+        garage = pbr(f'of_fac1b_{key}_garage', 'painted_metal_shutter', 2.0, tint(_floor(trim_l * 0.8, 0.02), 'painted_metal_shutter'), 0.55)
+    door = paint(f'of_fac1b_{key}_door', _floor(np.asarray(wall_l) * 0.45, 0.012), 0.25) if painted else pbr(f'of_fac1b_{key}_door', 'black_painted_planks', 1.2, (1.0, 1.0, 1.0), 0.5)
+    out += [frame, trim, garage, door]
+    rms = F.room_materials(key + '_1b', lc, tex_dir)
+    # (a room shows only through its window: a camera ray must have passed the pane, which lets light straight through as a
+    # refraction of index 1, to see it; from anywhere else -- a gap at a shell's open side -- the room is not there)
+    for m in rms[:5]:
+        nt = m.node_tree
+        mixn = next(x for x in nt.nodes if x.type == 'MIX_SHADER' and x.inputs['Fac'].links and x.inputs['Fac'].links[0].from_node.type == 'NEW_GEOMETRY')
+        geo = mixn.inputs['Fac'].links[0].from_node
+        lp = nt.nodes.new('ShaderNodeLightPath')
+        lt_ = nt.nodes.new('ShaderNodeMath'); lt_.operation = 'LESS_THAN'; lt_.inputs[1].default_value = 0.5
+        nt.links.new(lp.outputs['Transmission Depth'], lt_.inputs[0])
+        mxn = nt.nodes.new('ShaderNodeMath'); mxn.operation = 'MAXIMUM'
+        nt.links.new(geo.outputs['Backfacing'], mxn.inputs[0])
+        nt.links.new(lt_.outputs[0], mxn.inputs[1])
+        nt.links.new(mxn.outputs[0], mixn.inputs['Fac'])
+    pane = rms[5]
+    nt = pane.node_tree
+    tr = next(x for x in nt.nodes if x.type == 'BSDF_TRANSPARENT')
+    rf = nt.nodes.new('ShaderNodeBsdfRefraction')
+    rf.inputs['IOR'].default_value = 1.0
+    rf.inputs['Roughness'].default_value = 0.0
+    for l_ in list(tr.outputs[0].links):
+        nt.links.new(rf.outputs[0], l_.to_socket)
+    nt.nodes.remove(tr)
+    out += rms
+    steel = pbr(f'of_fac1b_{key}_steel', 'metal_plate', 1.0, (0.12, 0.12, 0.13), 0.45, 0.85)
+    plant = pbr(f'of_fac1b_{key}_plant', 'foliage', 0.8, (0.6, 0.9, 0.5), 0.8)
+    # (the building's own sign: ours, in the colour of the original's at that place)
+    sgn = [el for el in els if el[0] in ('signbox', 'signband')]
+    if sgn:
+        el = sgn[0]
+        px = region(tex, el[1], el[2], el[3], el[4])
+        l_ = px @ LUM
+        c = srgb2lin(np.median(px[l_ >= np.percentile(l_, 70)], 0))
+        _, path = sign_for(c, (el[2] - el[1]) / max(1e-3, (el[4] - el[3])) * 4, int(key[:4], 16))
+        sm = sign_material(f'of_fac1b_{key}_sign', path, c)
+    else:
+        sm = steel
+    body = wall
+    blind = bpy.data.materials.new(f'of_fac1b_{key}_blind')   # (a lit room's drawn blind at the glass)
+    blind.use_nodes = True
+    nt = blind.node_tree
+    bb = nt.nodes['Principled BSDF']
+    ti = nt.nodes.new('ShaderNodeTexImage')
+    ti.image = F._interiors(tex_dir)[0]
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    mp = nt.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (0.6, 0.6, 0.6)
+    nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+    nt.links.new(mp.outputs['Vector'], ti.inputs['Vector'])
+    c_ = np.clip(lc / max(float(lc.max()), 1e-3), 0.35, 1.0)
+    mx_ = nt.nodes.new('ShaderNodeMix'); mx_.data_type = 'RGBA'; mx_.blend_type = 'MULTIPLY'; mx_.inputs['Factor'].default_value = 0.85
+    mx_.inputs['B'].default_value = (*[float(x) for x in c_], 1)
+    nt.links.new(ti.outputs['Color'], mx_.inputs['A'])
+    nt.links.new(mx_.outputs['Result'], bb.inputs['Base Color'])
+    nt.links.new(mx_.outputs['Result'], bb.inputs['Emission Color'])
+    bb.inputs['Emission Strength'].default_value = 2.2
+    out += [steel, plant, sm, body, blind]
+    for i in glow_elements(els):
+        el = els[i]
+        px = region(tex, el[1], el[2], el[3], el[4])
+        l_ = px @ LUM
+        c = srgb2lin(np.median(px[l_ >= np.percentile(l_, 60)], 0))
+        c = np.clip(c / max(float(c.max()), 1e-3), 0, 1)
+        out.append(_emit(f'of_fac1b_{key}_glow{i}', c, {'glowband': 1.1, 'lamp': 12.0, 'beacon': 8.0}[el[0]]))
+    return out, ('ribbons' if st.get('ribbons') else 'struct'), wall_c
+
+
+# ------------------------------------------------------------------ geometry helpers
+def face_groups2(ob):
+    """oneframe_facade.face_groups, with the groups of one wall joined: the original's triangles of one plane whose uv mappings
+    differ only by the texel snapping of its uv (a wall split into strips that way would cut every window across a strip's
+    edge); each joined group's uv re-read in its first group's mapping. Each group lists the face_groups it holds ('old')."""
+    gs = face_groups(ob)
+    out = []
+    for i, g in enumerate(gs):
+        for h in out:
+            if (h['n'].dot(g['n']) > 0.999 and abs((g['O'] - h['O']).dot(h['n'])) < 0.05
+                    and (g['T'] - h['T']).length < 0.02 * h['T'].length + 1e-6 and (g['B'] - h['B']).length < 0.02 * h['B'].length + 1e-6
+                    and (g['O'] - h['O']).length < 0.3):
+                T, B = h['T'], h['B']
+                tt, tb, bb = T.dot(T), T.dot(B), B.dot(B)
+                det = tt * bb - tb * tb
+                for (u, v) in g['uv']:
+                    q = g['O'] + g['T'] * u + g['B'] * v - h['O']
+                    a, b = q.dot(T), q.dot(B)
+                    h['uv'].append(((a * bb - b * tb) / det, (b * tt - a * tb) / det))
+                h['old'].append(i)
+                break
+        else:
+            out.append({'O': g['O'], 'T': g['T'], 'B': g['B'], 'n': g['n'], 'uv': list(g['uv']), 'old': [i]})
+    return out
+
+
+def tile_rows(j, Bz, H):
+    """spec row -> the face's v in tile j, where the game draws that row (even tiles as stored, odd mirrored); and whether the game
+    draws the tile upright (row 0 at its foot). An upside-down tile keeps its windows, bands and relief where the game shows them
+    (each built upright), but not what stands on the ground (garages, doors, bays, canopies...)"""
+    upright = (Bz < 0) != (j % 2 == 1)
+    if j % 2 == 0:
+        return (lambda r, j=j: j + 1 - r / H), upright
+    return (lambda r, j=j: j + r / H), upright
+
+
+def _seg_clip(pa, pb, umin, umax):
+    """the part of a plan segment (u, d) within umin..umax, or None"""
+    (ua, da), (ub, db) = pa, pb
+    if abs(ub - ua) < 1e-9:
+        return (pa, pb) if umin - 1e-6 <= ua <= umax + 1e-6 else None
+    t0, t1 = (umin - ua) / (ub - ua), (umax - ua) / (ub - ua)
+    lo, hi = max(0.0, min(t0, t1)), min(1.0, max(t0, t1))
+    if hi - lo < 1e-4:
+        return None
+    lerp = lambda t: (ua + (ub - ua) * t, da + (db - da) * t)
+    return lerp(lo), lerp(hi), lo, hi
+
+
+def sphere(M, c, r, mi, seg=8, ring=4, n=None):
+    """a rivet's head: the front half of a sphere (low, seg x ring), its flat side on the wall (n: its outward axis)"""
+    n = n or Vector((0, 0, 1))
+    a = n.orthogonal().normalized()
+    b = n.cross(a)
+    pts = lambda i, k: c + (a * math.cos(2 * math.pi * i / seg) + b * math.sin(2 * math.pi * i / seg)) * r * math.cos(math.pi / 2 * k / ring) + n * r * 0.8 * math.sin(math.pi / 2 * k / ring)
+    for k in range(ring):
+        for i in range(seg):
+            q = [pts(i, k), pts(i + 1, k), pts(i + 1, k + 1), pts(i, k + 1)]
+            if k == ring - 1:
+                q = q[:3]
+            _quad(M, q, (sum(q, Vector()) / len(q)) - c, mi)
+
+
+def tapered(M, top_c, bot_c, ex, n, w, d_top, d_bot, mi):
+    """a bracket (a console): a block from top_c down to bot_c on the wall, d_top deep at the top, d_bot at the foot"""
+    hw = ex * (w / 2)
+    q = [top_c - hw, top_c + hw, bot_c + hw, bot_c - hw]
+    f = [top_c - hw + n * d_top, top_c + hw + n * d_top, bot_c + hw + n * d_bot, bot_c - hw + n * d_bot]
+    _quad(M, f, n, mi)
+    _quad(M, [q[0], q[3], f[3], f[0]], -ex, mi)
+    _quad(M, [q[1], f[1], f[2], q[2]], ex, mi)
+    _quad(M, [q[2], f[2], f[3], q[3]], (bot_c - top_c), mi)
+    _quad(M, [q[0], f[0], f[1], q[1]], (top_c - bot_c), mi)
+
+
+# ------------------------------------------------------------------ an opening's unit
+def unit(M, p00, p10, p11, p01, n, kind, lit_mat, rnd, opts, rooms, W_tex, xs_map=None, arch=None):
+    """an opening's unit behind the wall plane: reveals, glass and the room behind (or the door / garage door / louvres), frame,
+    mullions (at the spec's texel x, or every 0.9 m), transom, sill; opts as in oneframe_specs. arch: (spring height share 0..1)"""
+    depth = opts.get('depth', {'win': DEPTH, 'arch': DEPTH, 'door': 0.3, 'garage': 0.35, 'shop': 0.3, 'ribbon': 0.12, 'louvre': 0.16}[kind])
+    d = -n * depth
+    for qa, qb in ((p00, p10), (p10, p11), (p11, p01), (p01, p00)):
+        _quad(M, [qa, qb, qb + d, qa + d], (p00 + p11) / 2 - (qa + qb) / 2, FRAMEM if kind not in ('ribbon', 'louvre') else (WALL if kind == 'ribbon' else TRIM))
+    wu, wv = (p10 - p00).length, (p01 - p00).length
+    ex, ey = (p10 - p00).normalized(), (p01 - p00).normalized()
+    c = (p00 + p11) / 2 + d * 0.85
+    fd = depth * 0.3
+    sw = opts.get('surround')
+    if sw:
+        cw = (p00 + p11) / 2 + n * 0.03
+        M.box(cw + ey * (wv / 2 + sw / 2), ex, ey, n, wu + 2 * sw, sw, 0.06, TRIM)
+        M.box(cw - ey * (wv / 2 + sw / 2), ex, ey, n, wu + 2 * sw, sw, 0.06, TRIM)
+        M.box(cw + ex * (wu / 2 + sw / 2), ex, ey, n, sw, wv, 0.06, TRIM)
+        M.box(cw - ex * (wu / 2 + sw / 2), ex, ey, n, sw, wv, 0.06, TRIM)
+    hd = opts.get('hood')
+    if hd:
+        top = (p01 + p11) / 2 + ey * ((sw or 0) + 0.09)
+        M.box(top + n * hd / 2, ex, ey, n, wu + 2 * (sw or 0) + 0.3, 0.1, hd, TRIM)
+        M.box(top + ey * 0.1 + n * (hd * 0.6) / 2, ex, ey, n, wu + 2 * (sw or 0) + 0.18, 0.1, hd * 0.6, TRIM)
+        for sgn in (-1, 1):
+            tapered(M, top - ey * 0.05 + ex * sgn * (wu / 2 + (sw or 0) + 0.05), top - ey * 0.4 + ex * sgn * (wu / 2 + (sw or 0) + 0.05), ex, n, 0.09, hd * 0.9, 0.03, TRIM)
+    if kind == 'louvre':
+        _quad(M, [p00 + d, p10 + d, p11 + d, p01 + d], n, WALL)
+        k = max(2, int(wv / 0.14))
+        for i in range(k):
+            M.box(p00 + ex * (wu / 2) + ey * (wv * (i + 0.5) / k) + d * 0.45, ex, ey, n, wu, 0.035, depth * 0.7, TRIM)
+        return 0
+    if kind == 'garage':
+        # a panelled wood door (four rows of raised panels) set back in its recessed frame, a cased opening with a head
+        _quad(M, [p00 + d, p10 + d, p11 + d, p01 + d], n, GARAGE)
+        rows_, cols_ = 4, max(2, int(round(wu / 0.75)))
+        pw, ph = wu / cols_, wv / rows_
+        for i in range(cols_):
+            for j in range(rows_):
+                q = p00 + d + ex * (pw * (i + 0.5)) + ey * (ph * (j + 0.5))
+                M.box(q + n * 0.012, ex, ey, n, pw - 0.1, ph - 0.1, 0.024, GARAGE)
+                M.box(q + n * 0.026, ex, ey, n, pw - 0.22, ph - 0.2, 0.012, GARAGE)
+        for j in range(1, rows_):
+            M.box(p00 + d + ex * (wu / 2) + ey * (ph * j) + n * 0.004, ex, ey, n, wu, 0.012, 0.008, FRAMEM)
+        if opts.get('cased', True):
+            cw = 0.12
+            cc_ = (p00 + p11) / 2
+            for sgn in (-1, 1):
+                M.box(cc_ + ex * sgn * (wu / 2 + cw / 2) + n * 0.03, ex, ey, n, cw, wv, 0.06, TRIM)
+            M.box(cc_ + ey * (wv / 2 + 0.09) + n * 0.04, ex, ey, n, wu + 2 * cw + 0.1, 0.18, 0.08, TRIM)
+            M.box(cc_ + ey * (wv / 2 + 0.2) + n * 0.06, ex, ey, n, wu + 2 * cw + 0.2, 0.05, 0.12, TRIM)
+        return 0
+    want_room = rooms and opts.get('room', True) and kind in ROOM_DEPTH and opts.get('room_depth', 1) >= 0.25
+    if opts.get('lit') is True and lit_mat is None:
+        lit_mat = LIT0 + rnd.randrange(3)
+    if opts.get('lit') is False:
+        lit_mat = None
+    back = (ROOM0 + (lit_mat - LIT0)) if lit_mat is not None else ROOMDARK
+    # (no room fits: a lit window shows its room's light on drawn blinds at the glass, not a flat glow)
+    glass = PANE if want_room else (BLIND if (lit_mat is not None and kind != 'ribbon') else (lit_mat if lit_mat is not None else GLASS))
+    rkw = {'depth': opts.get('room_depth'), 'dots': opts.get('dots', 0), 'rnd': rnd, 'margin': opts.get('room_margin', 0.25)}
+    if kind == 'door' and opts.get('entry'):
+        return entry(M, p00, p10, p11, p01, n, lit_mat if lit_mat is not None else LIT0 + 1, rnd, opts, rooms)
+    if kind == 'door':
+        leaf = DOOR if not opts.get('metal') else GARAGE
+        if opts.get('louvred'):
+            _quad(M, [p00 + d, p10 + d, p11 + d, p01 + d], n, leaf)
+            k = max(3, int(wv / 0.09))
+            for i in range(k):
+                M.box(p00 + ex * (wu / 2) + ey * (wv * (i + 0.5) / k) + d * 0.9 + n * 0.02, ex, ey, n, wu - 0.08, 0.03, 0.04, DOOR)
+            M.box(c, ex, ey, n, FRAME, wv, fd, FRAMEM)
+            return 0
+        g0 = 0.68 if not opts.get('glazed') else 0.08
+        split, split1 = p00 + (p01 - p00) * g0, p10 + (p11 - p10) * g0
+        _quad(M, [p00 + d, p10 + d, split1 + d, split + d], n, leaf)
+        _quad(M, [split + d, split1 + d, p11 + d, p01 + d], n, glass)
+        if want_room:
+            F._room(M, split + d, split1 + d, p11 + d, p01 + d, n, 'door', back, rooms, **rkw)
+        M.box(c, ex, ey, n, FRAME * 0.7, wv, fd, FRAMEM)
+        if opts.get('panelled') and g0 > 0.5:   # (raised panels on each leaf)
+            for sx in (-0.25, 0.25):
+                for sy, hh in ((0.18, 0.26), (0.5, 0.26)):
+                    M.box(p00 + d + ex * (wu * (0.5 + sx)) + ey * (wv * sy) + n * 0.015, ex, ey, n, wu * 0.36, wv * hh, 0.03, DOOR)
+        return 1
+    corners = [p00 + d, p10 + d, p11 + d, p01 + d]
+    _quad(M, corners, n, glass)
+    if want_room:
+        F._room(M, *corners, n, 'win' if kind == 'arch' else kind, back, rooms, **rkw)
+    if kind in ('win', 'arch') and not opts.get('dots') and opts.get('mull', True) is not False and opts.get('style', 'sash') == 'sash':
+        sashes(M, p00, p10, p11, p01, n, depth, opts, xs_map, hood=bool(hd), surround=bool(sw))
+        return 1
+    fw = FRAME if kind != 'ribbon' else 0.05
+    M.box(c - ey * (wv / 2 - fw / 2), ex, ey, n, wu, fw, fd, FRAMEM)
+    M.box(c + ey * (wv / 2 - fw / 2), ex, ey, n, wu, fw, fd, FRAMEM)
+    M.box(c - ex * (wu / 2 - fw / 2), ex, ey, n, fw, wv, fd, FRAMEM)
+    M.box(c + ex * (wu / 2 - fw / 2), ex, ey, n, fw, wv, fd, FRAMEM)
+    if xs_map and opts.get('mullx'):
+        for s in xs_map(opts['mullx']):
+            if 0.02 < s < 0.98:
+                M.box(c + ex * (wu * (s - 0.5)), ex, ey, n, fw * 0.9, wv, fd, FRAMEM)
+    elif opts.get('mull', True):
+        step = {'win': 0.9, 'arch': 0.9, 'shop': 1.6, 'ribbon': 1.5}[kind]
+        nm = int(wu / step)
+        for k in range(nm):
+            M.box(c + ex * (wu * ((k + 1) / (nm + 1) - 0.5)), ex, ey, n, fw * 0.8, wv, fd, FRAMEM)
+        if kind == 'win' and wv > 1.3:
+            M.box(c + ey * (wv * 0.1), ex, ey, n, wu, fw * 0.8, fd, FRAMEM)
+    if opts.get('transom_s') is not None:
+        M.box(c + ey * (wv * (opts['transom_s'] - 0.5)), ex, ey, n, wu, fw * 0.9, fd, FRAMEM)
+    if kind in ('win', 'shop', 'arch'):
+        M.box((p00 + p10) / 2 - ey * 0.04 + n * 0.03, ex, ey, n, wu + 0.12, 0.07, DEPTH * 0.3 + 0.06, TRIM)
+    return 1
+
+
+def sashes(M, p00, p10, p11, p01, n, depth, opts, xs_map, hood=False, surround=False):
+    """a painted wood window as San Francisco has them: the opening split into lights (the spec's mullion columns, or one light
+    each 1.1 m) by casing posts; in each light a one-over-one double-hung sash pair (the upper sash on the outer track, the lower
+    on the inner, stiles and rails, a meeting rail a little above half), a transom over them where the spec has one; a cased
+    surround (or the spec's architrave), a head with its cap, a sill on an apron"""
+    ex, ey = (p10 - p00).normalized(), (p01 - p00).normalized()
+    wu, wv = (p10 - p00).length, (p01 - p00).length
+    if xs_map and opts.get('mullx'):
+        cuts = [0.0] + [s_ for s_ in xs_map(opts['mullx']) if 0.05 < s_ < 0.95] + [1.0]
+    else:
+        nl = opts.get('nlights') or max(1, int(round(wu / 1.1)))
+        cuts = [i / nl for i in range(nl + 1)]
+    ts = opts.get('transom_s')
+    top = ts if (ts is not None and 0.5 < ts < 0.97) else 1.0
+    post = 0.1
+    base = p00 - n * depth
+    for i in range(1, len(cuts) - 1):   # casing posts between lights
+        M.box(base + ex * (wu * cuts[i]) + ey * (wv / 2) + n * (depth * 0.5), ex, ey, n, post, wv, depth, FRAMEM)
+    if top < 1.0:   # the transom bar
+        M.box(base + ex * (wu / 2) + ey * (wv * top) + n * (depth * 0.5), ex, ey, n, wu, 0.09, depth, FRAMEM)
+    st_, rl = 0.05, 0.05
+    for a_, b_ in zip(cuts[:-1], cuts[1:]):
+        x0_ = wu * a_ + (post / 2 if a_ > 0 else 0)
+        x1_ = wu * b_ - (post / 2 if b_ < 1 else 0)
+        lw = x1_ - x0_
+        if lw < 0.15:
+            continue
+        hh = wv * top - (0.045 if top < 1 else 0)
+        meet = hh * 0.53
+        for (z0_, z1_, inset) in ((0.0, meet + 0.02, 0.03), (meet - 0.02, hh, 0.065)):   # lower sash (inner), upper (outer)
+            o_ = base + n * (depth - inset - 0.045)
+            cx = x0_ + lw / 2
+            for zz, h_ in ((z0_ + (0.08 if z0_ == 0 else rl) / 2, 0.08 if z0_ == 0 else rl), (z1_ - rl / 2, rl)):
+                M.box(o_ + ex * cx + ey * zz, ex, ey, n, lw, h_, 0.04, FRAMEM)
+            for xx in (x0_ + st_ / 2, x1_ - st_ / 2):
+                M.box(o_ + ex * xx + ey * ((z0_ + z1_) / 2), ex, ey, n, st_, z1_ - z0_, 0.04, FRAMEM)
+            if opts.get('panes') and z0_ > 0:   # (an upper sash of small panes)
+                pc, pr = opts['panes']
+                for k in range(1, pc):
+                    M.box(o_ + ex * (x0_ + lw * k / pc) + ey * ((z0_ + z1_) / 2), ex, ey, n, 0.022, z1_ - z0_, 0.03, FRAMEM)
+                for k in range(1, pr):
+                    M.box(o_ + ex * cx + ey * (z0_ + (z1_ - z0_) * k / pr), ex, ey, n, lw, 0.022, 0.03, FRAMEM)
+    cc = (p00 + p11) / 2
+    if not surround:   # (a plain cased surround with its backband)
+        cw = 0.07
+        for sgn in (-1, 1):
+            M.box(cc + ex * sgn * (wu / 2 + cw / 2) + n * 0.025, ex, ey, n, cw, wv + 0.02, 0.05, TRIM)
+            M.box(cc + ex * sgn * (wu / 2 + cw - 0.012) + n * 0.04, ex, ey, n, 0.025, wv + 0.06, 0.08, TRIM)
+        if not hood:
+            M.box(cc + ey * (wv / 2 + 0.07) + n * 0.03, ex, ey, n, wu + 2 * cw, 0.14, 0.06, TRIM)
+            M.box(cc + ey * (wv / 2 + 0.16) + n * 0.05, ex, ey, n, wu + 2 * cw + 0.1, 0.05, 0.1, TRIM)
+    M.box((p00 + p10) / 2 - ey * 0.03 + n * 0.04, ex, ey, n, wu + 0.26, 0.06, depth * 0.4 + 0.1, TRIM)   # the sill
+    M.box((p00 + p10) / 2 - ey * 0.13 + n * 0.02, ex, ey, n, wu + 0.1, 0.14, 0.04, TRIM)               # its apron
+
+
+def entry(M, p00, p10, p11, p01, n, lit_mat, rnd, opts, rooms):
+    """a San Francisco entry: set 0.9 m back into the wall under an arched head (a keystone at its crown, a moulded archivolt),
+    plastered reveals, a stoop of two steps and a stone landing, at the back a panelled door with a lit transom over it and the
+    fanlight in the arch"""
+    D = opts.get('entry_depth', 0.9)
+    ex, ey = (p10 - p00).normalized(), (p01 - p00).normalized()
+    wu, wv = (p10 - p00).length, (p01 - p00).length
+    rise = min(wu * 0.5, wv * 0.3)
+    spring = 1 - rise / wv
+    ps0, ps1 = p00 + (p01 - p00) * spring, p10 + (p11 - p10) * spring
+    d = -n * D
+    for qa, qb in ((p00, p10), (p10, ps1), (ps0, p00)):   # floor and reveals
+        _quad(M, [qa, qb, qb + d, qa + d], (p00 + p11) / 2 - (qa + qb) / 2, TRIM if qa is p00 and qb is p10 else WALL)
+    arch_head(M, p00, p10, ps0, ps1, p01, p11, n, D, WALL, TRIM)
+    crown = (ps0 + ps1) / 2 + ey * rise
+    M.box(crown + n * 0.05, ex, ey, n, 0.2, 0.32, 0.1, TRIM)                       # the keystone
+    M.box(crown + ey * 0.2 + n * 0.06, ex, ey, n, wu * 0.5, 0.06, 0.12, TRIM)        # (a little hood over it)
+    for sgn in (-1, 1):   # the arch's imposts
+        M.box((ps0 if sgn < 0 else ps1) + ex * (sgn * 0.06) + n * 0.03, ex, ey, n, 0.24, 0.1, 0.06, TRIM)
+    # the back: the door (to 0.78 of the springing), a transom over it lit from the hall
+    b0 = p00 + d
+    dh = wv * spring * 0.8
+    door_c = b0 + ex * (wu / 2) + ey * (dh / 2)
+    M.box(door_c + n * 0.02, ex, ey, n, wu, dh, 0.04, DOOR)
+    for sx in (-0.25, 0.25):   # its raised panels: two tall over two short each side of the stile
+        for sy, hh in ((0.22, 0.32), (0.66, 0.4)):
+            M.box(b0 + ex * (wu * (0.5 + sx)) + ey * (dh * sy) + n * 0.045, ex, ey, n, wu * 0.36, dh * hh, 0.025, DOOR)
+    M.box(b0 + ex * (wu * 0.72) + ey * (dh * 0.45) + n * 0.06, ex, ey, n, 0.05, 0.05, 0.05, TRIM)   # the knob
+    t0, t1 = dh + 0.08, wv * spring
+    if t1 - t0 > 0.12:
+        tq = [b0 + ey * t0 + n * 0.01, b0 + ex * wu + ey * t0 + n * 0.01, b0 + ex * wu + ey * t1 + n * 0.01, b0 + ey * t1 + n * 0.01]
+        _quad(M, tq, n, BLIND)
+        M.box(b0 + ex * (wu / 2) + ey * (dh + 0.04) + n * 0.04, ex, ey, n, wu, 0.08, 0.06, FRAMEM)
+    # the stoop: two steps down from the threshold, the lower one deeper
+    foot = (p00 + p10) / 2
+    for zc, dd, ww in ((-0.255, 0.62, wu + 0.3), (-0.085, 0.31, wu + 0.2)):
+        M.box(foot + ey * zc + n * (dd / 2), ex, ey, n, ww, 0.17, dd, TRIM)
+    return 1
+
+
+def arch_head(M, p00, p10, ps0, ps1, p01, p11, n, depth, mi_wall, mi_ring):
+    """the round head of an arched window: from its springing line (ps0..ps1) up to its crown; the wall's spandrels (the corners of
+    the opening's rectangle outside the arch) filled flush, a brick ring (voussoirs) round the arch standing out 0.04 m"""
+    ex = (ps1 - ps0).normalized()
+    up = (p01 - ps0).normalized()
+    r = (ps1 - ps0).length / 2
+    rise = (p01 - ps0).length
+    c0 = (ps0 + ps1) / 2
+    k = 10
+    arc = [c0 - ex * r * math.cos(math.pi * i / k) + up * rise * math.sin(math.pi * i / k) for i in range(k + 1)]
+    # spandrels: fan from each top corner to the arc's half on its side
+    for corner, rng in ((p01, range(0, k // 2)), (p11, range(k // 2, k))):
+        for i in rng:
+            _quad(M, [corner, arc[i], arc[i + 1]], n, mi_wall)
+    d = -n * depth
+    for i in range(k):   # the arch's soffit
+        _quad(M, [arc[i], arc[i + 1], arc[i + 1] + d, arc[i] + d], c0 + up * rise * 0.3 - (arc[i] + arc[i + 1]) / 2, FRAMEM)
+    for i in range(k):   # its voussoirs
+        a, b = arc[i], arc[i + 1]
+        oa, ob = c0 + (a - c0) * 1.0 + ((a - c0).normalized() * 0.16), c0 + (b - c0) + ((b - c0).normalized() * 0.16)
+        _quad(M, [a + n * 0.04, b + n * 0.04, ob + n * 0.04, oa + n * 0.04], n, mi_ring)
+        _quad(M, [oa, ob, ob + n * 0.04, oa + n * 0.04], (oa + ob) / 2 - c0, mi_ring)
+    # the head's glass (behind) and its frame
+    g = [c0 + d * 0.85] + [q + d * 0.85 for q in arc]
+    for i in range(k):
+        _quad(M, [g[0], g[i + 1], g[i + 2]], n, GLASS)
+    for i in range(k):
+        a, b = arc[i] + d * 0.8, arc[i + 1] + d * 0.8
+        _quad(M, [a, b, b + (c0 - b).normalized() * 0.06, a + (c0 - a).normalized() * 0.06], n, FRAMEM)
+
+
+# ------------------------------------------------------------------ the canted bay
+def bay(M, world, n, B, H, el, xs4u, umin, umax, vr, lit_of, rnd, rooms, room_ray, up=Vector((0, 0, 1))):
+    """a canted bay from its spec (oneframe_specs): its plan (back corners on the wall, its front `depth` m out) clipped to this
+    piece's u range (a bay across the piece's edge: the part on this piece, closed at the cut)"""
+    _, x0, xf0, xf1, x1, r0, r1, depth, storeys, bands = el[:10]
+    opts = el[10] if len(el) > 10 else {}
+    D = min(depth, BAY_MAX)
+    ub0, uf0, uf1, ub1 = xs4u
+    plan = [(ub0, 0.0), (uf0, D), (uf1, D), (ub1, 0.0)]
+    va, vb = vr(r0), vr(r1)
+    zlo = lambda v: world(0, v).z
+    v_lo, v_hi = (va, vb) if zlo(va) < zlo(vb) else (vb, va)
+    P3 = lambda u, d, v: world(u, v) + n * d
+    cen = P3((ub0 + ub1) / 2, D * 0.4, v_lo)
+    nwin = 0
+    segs = []
+    for f in range(3):
+        cs = _seg_clip(plan[f], plan[f + 1], umin, umax)
+        if cs:
+            segs.append((f,) + cs)
+    if not segs:
+        return 0
+    zv = lambda r: vr(r)
+    for f, (ua, da), (ub, db), s0, s1 in segs:
+        a0, b0 = P3(ua, da, v_lo), P3(ub, db, v_lo)
+        fo = (b0 - a0).cross(up)
+        if fo.length < 1e-6:
+            continue
+        fo.normalize()
+        if fo.dot((a0 + b0) / 2 - cen) < 0:
+            fo = -fo
+        # (in this face's own s (0..1 along the full face) and v)
+        fa, fb = plan[f], plan[f + 1]
+        Pf = lambda s, v: P3(fa[0] + (fb[0] - fa[0]) * s, fa[1] + (fb[1] - fa[1]) * s, v)
+        inset = 0.14 if f != 1 else 0.07
+        xa, xb = (x0, xf0) if f == 0 else ((xf0, xf1) if f == 1 else (xf1, x1))
+        rects = []
+        flen = (Pf(1, v_lo) - Pf(0, v_lo)).length
+        for (sr0, sr1) in storeys:
+            w0, w1 = max(inset, s0), min(1 - inset, s1)
+            if (w1 - w0) >= 0.4 * (1 - 2 * inset) and (w1 - w0) * flen >= 0.45:
+                q0, q1 = zv(sr0), zv(sr1)
+                rects.append((w0, min(q0, q1), w1, max(q0, q1), lit_of(xa, xb, sr0, sr1)))
+        ss = sorted(set([s0, s1] + [r[0] for r in rects] + [r[2] for r in rects]))
+        ys = sorted(set([v_lo, v_hi] + [r[1] for r in rects] + [r[3] for r in rects]))
+        ys = [y for y in ys if min(v_lo, v_hi) - 1e-9 <= y <= max(v_lo, v_hi) + 1e-9]
+        for ia in range(len(ss) - 1):
+            for ib in range(len(ys) - 1):
+                cs_, cv = (ss[ia] + ss[ia + 1]) / 2, (ys[ib] + ys[ib + 1]) / 2
+                if any(r[0] < cs_ < r[2] and r[1] < cv < r[3] for r in rects):
+                    continue
+                _quad(M, [Pf(ss[ia], ys[ib]), Pf(ss[ia + 1], ys[ib]), Pf(ss[ia + 1], ys[ib + 1]), Pf(ss[ia], ys[ib + 1])], fo, BODY)
+        for s_0, va_, s_1, vb_, lm in rects:
+            pa, pb = Pf(s_0, va_), Pf(s_0, vb_)
+            if pa.z > pb.z:
+                va_, vb_ = vb_, va_
+            g = [Pf(s_0, va_), Pf(s_1, va_), Pf(s_1, vb_), Pf(s_0, vb_)]
+            rd = 1.8
+            if room_ray:   # (back from the glass, through the open wall behind the bay, into the house to its other walls)
+                plane = world(0, v_lo)
+                t0 = max(0.0, max((q - plane).dot(n) for q in g) / max(fo.dot(n), 0.2)) + 0.08
+                rd = t0 + room_ray([q - fo * t0 for q in g], -fo, 1.8) - DEPTH - 0.15
+            nl = opts.get('lights') if f == 1 else None
+            nwin += unit(M, *g, fo, 'win', lm, rnd, {'room_depth': rd, 'room_margin': 0.05, 'nlights': nl}, rooms, 0)
+        ex = (Pf(1, v_lo) - Pf(0, v_lo)).normalized()
+        L = (Pf(s1, v_lo) - Pf(s0, v_lo)).length
+        mid = lambda v: (Pf(s0, v) + Pf(s1, v)) / 2
+        for (br0, br1) in bands:   # a panelled spandrel and the sill course over it
+            q0, q1 = zv(br0), zv(br1)
+            lo_, hi_ = (q0, q1) if zlo(q0) < zlo(q1) else (q1, q0)
+            hh = abs(zlo(hi_) - zlo(lo_))
+            cc = (mid(lo_) + mid(hi_)) / 2
+            M.box(cc + fo * 0.02, ex, up, fo, L, hh, 0.04, BODY)
+            if hh > 0.25 and L > 0.4:
+                M.box(cc + fo * 0.045, ex, up, fo, L * 0.78, hh * 0.6, 0.03, TRIM)
+                M.box(cc + fo * 0.05, ex, up, fo, L * 0.66, hh * 0.44, 0.03, BODY)
+            M.box(mid(hi_) + up * 0.04 + fo * 0.05, ex, up, fo, L + 0.08, 0.08, 0.1, TRIM)
+        # the bay's posts (its corner boards) at the face's ends that are its own corners
+        for s_, at in ((0, s0), (1, s1)):
+            if abs(at - s_) < 1e-6:
+                M.box((Pf(s_, v_lo) + Pf(s_, v_hi)) / 2 + fo * 0.03, ex, up, fo, 0.12, abs(zlo(v_hi) - zlo(v_lo)), 0.06, TRIM)
+        # the cap: an overhanging slab with its frieze and the brackets (modillions) under it
+        if opts.get('cap', True):
+            top = mid(v_hi)
+            M.box(top + up * 0.12 + fo * 0.08, ex, up, fo, L + 0.24, 0.14, 0.2, TRIM)
+            M.box(top - up * 0.08 + fo * 0.02, ex, up, fo, L + 0.04, 0.24, 0.06, BODY)
+            nb = max(1, int(L / 0.32))
+            for k in range(nb):
+                q = Pf(s0 + (s1 - s0) * (k + 0.5) / nb, v_hi)
+                tapered(M, q + up * 0.04, q - up * 0.16, ex, fo, 0.06, 0.17, 0.05, TRIM)
+    # the closing walls where the piece's edge cuts the bay, and the cap's and the foot's covers
+    for f, (ua, da), (ub, db), s0, s1 in segs:
+        for (u_, d_), cut in (((ua, da), s0 > 1e-6), ((ub, db), s1 < 1 - 1e-6)):
+            if cut and d_ > 1e-3:
+                q = [P3(u_, 0, v_lo), P3(u_, d_, v_lo), P3(u_, d_, v_hi), P3(u_, 0, v_hi)]
+                _quad(M, q, world(u_, v_lo) - world((ub0 + ub1) / 2, v_lo), BODY)
+    poly = []
+    for f, (ua, da), (ub, db), s0, s1 in segs:
+        if not poly:
+            poly.append((ua, da))
+        poly.append((ub, db))
+    if len(poly) >= 2:
+        for vv, sgn in ((v_hi, 1), (v_lo, -1)):
+            ring = [P3(u_, d_, vv) for (u_, d_) in poly] + [P3(poly[-1][0], 0, vv), P3(poly[0][0], 0, vv)]
+            ring = [q + up * (0.19 * sgn if sgn > 0 else 0) for q in ring]
+            for i in range(1, len(ring) - 1):
+                _quad(M, [ring[0], ring[i], ring[i + 1]], up * sgn, TRIM if sgn > 0 else BODY)
+    # the corbelled foot: the bay's plan drawn in towards its middle and back to the wall down to the corbel row, bulging (a
+    # quarter round in section); two scroll brackets under the front corners
+    rc = opts.get('corbel')
+    if rc is not None:
+        vc = vr(rc)
+        K = 7
+        uc = (ub0 + ub1) / 2
+        levels = []
+        for k in range(K + 1):
+            t = k / K
+            fd = math.sqrt(max(0.0, 1 - t * t))
+            sc = 1 - 0.22 * t
+            pl = [(uc + (u_ - uc) * sc, d_ * fd) for (u_, d_) in plan]
+            vv = v_lo + (vc - v_lo) * t
+            levels.append((pl, vv))
+        for k in range(K):
+            (pa, va_), (pb, vb_) = levels[k], levels[k + 1]
+            for f in range(3):
+                ca = _seg_clip(pa[f], pa[f + 1], umin, umax)
+                cb = _seg_clip(pb[f], pb[f + 1], umin, umax)
+                if not ca or not cb:
+                    continue
+                q = [P3(*ca[0], va_), P3(*ca[1], va_), P3(*cb[1], vb_), P3(*cb[0], vb_)]
+                _quad(M, q, (q[0] + q[1]) / 2 - (world(uc, va_) + n * 0.0) - up * 0.3, BODY)
+        # its cut faces at the piece's edges: a fan of its section
+        for edge in (umin, umax):
+            if ub0 < edge < ub1:
+                sec = []
+                for pl, vv in levels:
+                    best = None
+                    for f in range(3):
+                        (ua, da), (ub, db) = pl[f], pl[f + 1]
+                        if min(ua, ub) <= edge <= max(ua, ub) and abs(ub - ua) > 1e-9:
+                            best = da + (db - da) * (edge - ua) / (ub - ua)
+                    sec.append((best or 0.0, vv))
+                pts = [P3(edge, dd, vv) for dd, vv in sec] + [P3(edge, 0, vc)]
+                for i in range(len(pts) - 2):
+                    _quad(M, [P3(edge, 0, v_lo), pts[i], pts[i + 1]], world(edge, v_lo) - world(uc, v_lo), BODY)
+        hz = abs(zlo(v_lo) - zlo(vc))
+        for uf in (uf0, uf1):
+            if umin + 0.05 < uf < umax - 0.05:
+                top = world(uf, v_lo)
+                ex = (world(uf + 0.01, v_lo) - top).normalized()
+                tapered(M, top, top - up * hz * 0.95, ex, n, 0.16, D + 0.04, 0.12, TRIM)
+                sphere(M, top - up * hz * 0.95 + n * 0.12, 0.08, TRIM, n=n)
+    return nwin
+
+
+# ------------------------------------------------------------------ relief
+def relief(M, kind, el, rect, world, n, B, H, vr, mx, lights, glow_mi, up=Vector((0, 0, 1))):
+    u0, va, u1, vb = rect
+    lo, hi = (va, vb) if world(0, va).z < world(0, vb).z else (vb, va)
+    pa, pb = world(u0, lo), world(u1, lo)
+    hgt = abs(world(u0, hi).z - pa.z)
+    ex = (pb - pa).normalized()
+    wd = (pb - pa).length
+    cc = (world(u0, lo) + world(u1, hi)) / 2
+    depth = el[5] if len(el) > 5 and isinstance(el[5], (int, float)) else 0.1
+    depth = min(depth, BAY_MAX)
+    opts = el[-1] if isinstance(el[-1], dict) else {}
+    if wd < 1e-3 or hgt < 1e-3:
+        return
+    if kind == 'frame':
+        fw_ = min(0.2, wd / 4)
+        for dx, dy, sx_, sy_ in ((0, hgt / 2 - fw_ / 2, wd, fw_), (0, -hgt / 2 + fw_ / 2, wd, fw_), (wd / 2 - fw_ / 2, 0, fw_, hgt), (-wd / 2 + fw_ / 2, 0, fw_, hgt)):
+            M.box(cc + ex * dx + up * dy + n * depth / 2, ex, up, n, sx_, sy_, depth, TRIM)
+            M.box(cc + ex * dx + up * dy + n * (depth + 0.02), ex, up, n, sx_ * (0.6 if sx_ < wd else 1), sy_ * (0.6 if sy_ < hgt else 1), 0.04, TRIM)
+    elif kind == 'column':
+        r_ = min(wd / 2, depth)
+        z0_, z1_ = pa.z, pa.z + hgt
+        axis = Vector((cc.x, cc.y, 0)) + n * (depth - r_)
+        ring = lambda z, rr: [axis + Vector((0, 0, z)) + (ex * math.cos(t) + n * math.sin(t)) * rr for t in [math.pi * k / 16 * 2 for k in range(16)]]
+        lo_r, hi_r = ring(z0_ + 0.25, r_), ring(z1_ - 0.25, r_)
+        for k in range(16):
+            _quad(M, [lo_r[k], lo_r[(k + 1) % 16], hi_r[(k + 1) % 16], hi_r[k]], (lo_r[k] + lo_r[(k + 1) % 16]) / 2 - axis - Vector((0, 0, z0_ + 0.25)), TRIM)
+        for zc in (z0_ + 0.125, z1_ - 0.125):
+            M.box(Vector((axis.x, axis.y, zc)) + n * 0.02, ex, up, n, 2 * r_ + 0.12, 0.25, 2 * r_ + 0.04, TRIM)
+    elif kind in ('studs', 'rivets'):
+        k_ = max(1, int(wd / 0.22))
+        for i in range(k_):
+            c_ = pa + ex * (wd * (i + 0.5) / k_) + up * (hgt / 2)
+            if hgt > 0.6:   # (a vertical rail)
+                for j in range(max(1, int(hgt / 0.22))):
+                    sphere(M, pa + ex * (wd / 2) + up * (0.11 + 0.22 * j), 0.035, TRIM, n=n)
+                break
+            sphere(M, c_ + n * 0.07, 0.035, TRIM, n=n)
+    elif kind == 'panels':
+        cols, rows = el[5], el[6]
+        dp = el[7]
+        cu = mx(cols)
+        rv = [vr(r) for r in rows]
+        for a_, b_ in zip(cu[:-1], cu[1:]):
+            for c_, d_ in zip(rv[:-1], rv[1:]):
+                a2, b2 = max(a_, u0), min(b_, u1)
+                if b2 - a2 < 1e-3:
+                    continue
+                q0, q1 = world(a2, c_), world(b2, d_)
+                cen = (q0 + q1) / 2
+                w_ = (world(b2, c_) - world(a2, c_)).length
+                h_ = abs(q1.z - q0.z)
+                if w_ > 0.08 and h_ > 0.08:
+                    M.box(cen + n * dp / 2, ex, up, n, w_ - 0.05, h_ - 0.05, dp, WALL)
+    elif kind == 'quoins':
+        nb = int(el[6])
+        for i in range(nb):
+            ww = wd * (1.0 if i % 2 == 0 else 0.7)
+            q = pa + up * (hgt * (i + 0.5) / nb) + ex * (ww / 2 if (u0 < 1e-9 or True) else 0)
+            M.box(q + n * depth / 2, ex, up, n, ww - 0.03, hgt / nb - 0.04, depth, TRIM)
+    elif kind == 'frieze':
+        M.box(cc + n * depth / 2, ex, up, n, wd, hgt * 0.8, depth, TRIM)
+        M.box(pa + ex * (wd / 2) + up * (hgt * 0.05) + n * (depth * 0.6), ex, up, n, wd, hgt * 0.1, depth * 1.2, TRIM)
+        k_ = max(2, int(wd / 0.22))
+        for i in range(k_):
+            q = pa + ex * (wd * (i + 0.5) / k_) + up * (hgt * 0.5)
+            M.box(q + n * (depth + 0.02), ex, up, n, wd / k_ * 0.5, hgt * 0.45, 0.04, TRIM)
+    elif kind == 'glowband':
+        taper = opts.get('taper')
+        mi = glow_mi
+        if taper:   # a flared collar: its face lit, its underside sloping back to the wall
+            top_c, bot_c = pa + ex * (wd / 2) + up * hgt, pa + ex * (wd / 2)
+            hw = ex * (wd / 2)
+            f0 = [top_c - hw + n * depth, top_c + hw + n * depth, top_c + hw + n * depth - up * hgt * 0.45, top_c - hw + n * depth - up * hgt * 0.45]
+            _quad(M, f0, n, mi)
+            b0 = [f0[3], f0[2], bot_c + hw + n * depth * taper, bot_c - hw + n * depth * taper]
+            _quad(M, b0, n - up, mi)
+            _quad(M, [b0[3], b0[2], bot_c + hw, bot_c - hw], -up, STEEL)
+            _quad(M, [top_c - hw, top_c + hw, f0[1], f0[0]], up, STEEL)
+            for s in (-1, 1):
+                e = ex * s * (wd / 2)
+                _quad(M, [top_c + e, top_c + e + n * depth, top_c + e + n * depth - up * hgt * 0.45, bot_c + e + n * depth * taper, bot_c + e], ex * s, STEEL)
+        else:
+            M.box(cc + n * depth / 2, ex, up, n, wd, hgt, depth, STEEL)
+            M.box(cc + n * (depth + 0.005), ex, up, n, wd - 0.06, hgt * 0.7, 0.01, mi)
+            M.box(cc + up * (hgt / 2) + n * (depth / 2 + 0.03), ex, up, n, wd + 0.06, 0.05, depth + 0.06, STEEL)
+    elif kind == 'lamp':
+        hc = cc + n * 0.12
+        M.box(hc, ex, up, n, max(0.25, wd * 0.6), max(0.12, hgt * 0.6), 0.22, STEEL)
+        M.box(hc - up * max(0.07, hgt * 0.3) + n * 0.02, ex, up, n, max(0.2, wd * 0.5), 0.03, 0.16, glow_mi)
+        M.box(cc + n * 0.03, ex, up, n, 0.06, 0.06, 0.06, STEEL)
+        lights.append({'at': tuple(hc - up * max(0.12, hgt * 0.35) + n * 0.1), 'power': opts.get('power', 40), 'down': opts.get('down', False), 'mi': glow_mi, 'n': tuple(n)})
+    elif kind == 'beacon':
+        M.box(cc + n * 0.05, ex, up, n, max(0.08, wd), max(0.08, hgt), 0.1, STEEL)
+        M.box(cc + n * 0.105, ex, up, n, max(0.06, wd * 0.7), max(0.06, hgt * 0.7), 0.02, glow_mi)
+    elif kind in ('signbox', 'signband'):
+        M.box(cc + n * depth / 2, ex, up, n, wd, hgt, depth, STEEL)
+        f = [pa + n * (depth + 0.005), pb + n * (depth + 0.005), pb + up * hgt + n * (depth + 0.005), pa + up * hgt + n * (depth + 0.005)]
+        sh = 0.06 * min(wd, hgt)
+        f = [f[0] + ex * sh + up * sh, f[1] - ex * sh + up * sh, f[2] - ex * sh - up * sh, f[3] + ex * sh - up * sh]
+        _quad_uv(M, f, n, SIGNM, [(0, 0), (1, 0), (1, 1), (0, 1)])
+    elif kind == 'canopy':
+        M.box(pa + ex * (wd / 2) + up * (hgt - 0.08) + n * depth / 2, ex, up, n, wd, 0.16, depth, TRIM)
+        M.box(pa + ex * (wd / 2) + up * (hgt - 0.2) + n * (depth - 0.03), ex, up, n, wd, 0.12, 0.06, TRIM)
+        for s in (0.06, 0.94):
+            q = pa + ex * (wd * s) + up * (hgt - 0.16)
+            tapered(M, q, q - up * 0.55, ex, n, 0.1, depth * 0.95, 0.06, TRIM)
+    elif kind == 'awning':
+        top = pa + up * hgt
+        f = [top, top + ex * wd, pb + n * depth + up * (hgt * 0.15), pa + n * depth + up * (hgt * 0.15)]
+        _quad(M, f, n + up, TRIM)
+        _quad(M, [f[3], f[2], f[2] - up * 0.25, f[3] - up * 0.25], n, TRIM)
+        for s in (0, 1):
+            e = pa + ex * (wd * s)
+            _quad(M, [e + up * hgt, e + n * depth + up * (hgt * 0.15), e + n * depth + up * (hgt * 0.15) - up * 0.25], ex * (1 if s else -1), TRIM)
+        k_ = max(2, int(wd / 0.35))
+        for i in range(k_):   # its stripes: alternate panels a shade darker (the original's striped canvas)
+            if i % 2:
+                s0_, s1_ = i / k_, (i + 1) / k_
+                q = [f[0] + (f[1] - f[0]) * s0_, f[0] + (f[1] - f[0]) * s1_, f[3] + (f[2] - f[3]) * s1_, f[3] + (f[2] - f[3]) * s0_]
+                _quad(M, [x + (n + up).normalized() * 0.01 for x in q], n + up, STEEL)
+    elif kind == 'balcony':
+        deck = pa + ex * (wd / 2) + n * depth / 2
+        M.box(deck, ex, up, n, wd, 0.06, depth, STEEL)
+        M.box(deck + up * hgt + n * (depth / 2 - 0.02), ex, up, n, wd, 0.04, 0.04, STEEL)
+        M.box(deck + up * (hgt * 0.5) + n * (depth / 2 - 0.02), ex, up, n, wd, 0.025, 0.025, STEEL)
+        for s in (-1, 1):
+            M.box(deck + ex * s * (wd / 2 - 0.02) + up * (hgt / 2), ex, up, n, 0.04, hgt, depth, STEEL)
+        k_ = max(2, int(wd / 0.12))
+        for i in range(k_ + 1):
+            M.box(pa + ex * (wd * i / k_) + up * (hgt / 2) + n * (depth - 0.02), ex, up, n, 0.015, hgt, 0.015, STEEL)
+        for i in range(1, 6):
+            M.box(deck + up * (-0.03) + ex * (wd * (i / 6 - 0.5)) + n * 0.0, ex, up, n, 0.03, 0.08, depth, STEEL)
+        # its ladder down
+        lx = pa + ex * (wd * 0.8)
+        for s in (-0.18, 0.18):
+            M.box(lx + ex * s + n * (depth - 0.1) - up * 1.3, ex, up, n, 0.03, 2.6, 0.03, STEEL)
+        for j in range(9):
+            M.box(lx + n * (depth - 0.1) - up * (0.15 + 0.28 * j), ex, up, n, 0.36, 0.025, 0.025, STEEL)
+    elif kind == 'planter':
+        M.box(cc + n * depth / 2, ex, up, n, wd, hgt, depth, TRIM)
+        k_ = max(1, int(wd / 0.45))
+        for i in range(k_):
+            q = pa + ex * (wd * (i + 0.5) / k_) + up * (hgt + 0.18) + n * (depth / 2)
+            sphere(M, q - up * 0.1, 0.26, PLANT, seg=8, ring=4, n=up)
+    elif kind == 'strut':
+        w_ = el[6]['w'] if len(el) > 6 and isinstance(el[6], dict) else 3
+        rising = (el[6].get('rising', False) if len(el) > 6 and isinstance(el[6], dict) else False)
+        if opts.get('_mirrored'):
+            rising = not rising
+        a3 = world(u0, hi if not rising else lo)
+        b3 = world(u1, lo if not rising else hi)
+        ax = (b3 - a3)
+        L = ax.length
+        axn = ax.normalized()
+        wm = w_ / H * B.length
+        side = axn.cross(n).normalized()
+        M.box((a3 + b3) / 2 + n * depth / 2, axn, side, n, L, wm, depth, TRIM)
+        for t in (0.0, 1.0):
+            M.box(a3 + ax * t + n * (depth + 0.01), ex, up, n, wm * 1.4, wm * 1.4, 0.03, TRIM)
+    else:   # box, pilaster
+        M.box(cc + n * depth / 2, ex, up, n, wd, hgt, depth, TRIM)
+        if kind == 'pilaster' and hgt > 1.0:   # its base and capital
+            M.box(pa + ex * (wd / 2) + up * 0.12 + n * (depth / 2 + 0.02), ex, up, n, wd + 0.08, 0.24, depth + 0.04, TRIM)
+            M.box(pa + ex * (wd / 2) + up * (hgt - 0.1) + n * (depth / 2 + 0.03), ex, up, n, wd + 0.1, 0.2, depth + 0.06, TRIM)
+
+
+def cornice(M, pa, pb, hgt, depth, n, up=Vector((0, 0, 1))):
+    """a moulded cornice: the top slab, a cove, a frieze board, a dentil course, tapered brackets"""
+    L = (pb - pa).length
+    ex = (pb - pa).normalized()
+    mid = (pa + pb) / 2
+    M.box(mid + up * (hgt * 0.88) + n * depth / 2, ex, up, n, L + 0.3, hgt * 0.24, depth, TRIM)
+    M.box(mid + up * (hgt * 0.68) + n * depth * 0.35, ex, up, n, L + 0.18, hgt * 0.18, depth * 0.7, TRIM)
+    M.box(mid + up * (hgt * 0.3) + n * 0.04, ex, up, n, L + 0.05, hgt * 0.5, 0.08, TRIM)
+    nd = max(2, int(L / 0.16))
+    for k in range(nd):   # dentils
+        q = pa + ex * (L * (k + 0.5) / nd) + up * (hgt * 0.56)
+        M.box(q + n * 0.1, ex, up, n, 0.07, hgt * 0.08, 0.12, TRIM)
+    nb = max(2, int(L / 0.8))
+    for k in range(nb + 1):
+        q = pa + ex * (L * k / nb)
+        tapered(M, q + up * (hgt * 0.76), q + up * (hgt * 0.18), ex, n, 0.12, depth * 0.85, 0.06, TRIM)
+
+
+# ------------------------------------------------------------------ the face
+def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room_ray=None):
+    """the new face(s) for the piece ob from its spec: (mesh, windows, lights) or None"""
+    st = STRUCT.get(key)
+    if st is None:
+        return None
+    H, W = tex.shape[0], tex.shape[1]
+    els = ribbon_elements(tex) if st.get('ribbons') else (ashlar_elements(tex) if st.get('ashlar') else st['elements'])
+    glow_of = {i: GLOW0 + k for k, i in enumerate(glow_elements(els))}
+    rnd = random.Random(seed)
+    rooms = True
+    lights = []
+
+    def lit_of(x0, x1, r0, r1):
+        on = float(np.mean(region(tex, x0, x1, r0, r1) @ LUM)) > 0.38
+        if rnd.random() < 0.15:
+            on = not on
+        elif not on and rnd.random() < LIT_MORE:
+            on = True
+        return (LIT0 + rnd.randrange(3)) if on else None
+
+    M = Mesh()
+    nwin = 0
+    spans = []
+    up = Vector((0, 0, 1))
+    for g in face_groups2(ob):
+        gi = g['old'][0]
+        v_start = len(M.v)
+        O, T, B, n = g['O'], g['T'], g['B'], g['n']
+        hull = convex_hull(g['uv'])
+        if len(hull) < 3:
+            continue
+        if abs(n.z) > 0.7:   # (a roof or a ledge's top: the original's surface, flat)
+            continue
+        world = lambda u, v, O=O, T=T, B=B: O + T * u + B * v
+        cw = world(sum(p[0] for p in hull) / len(hull), sum(p[1] for p in hull) / len(hull))
+        if outward and gi < len(outward) and outward[gi] is not None:
+            n = Vector(outward[gi])
+        else:
+            if n.dot(eye - cw) < 0:
+                n = -n
+            n = F.street_side(street, gi, n)
+        flat = F.both_sides(street, gi)
+        spans.append((v_start, n.copy(), cw.copy(), flat))
+        umin, umax = min(p[0] for p in hull), max(p[0] for p in hull)
+        vmin, vmax = min(p[1] for p in hull), max(p[1] for p in hull)
+        openings, bays, boxes, strips = [], [], [], []
+        zfoot = min(world(p[0], p[1]).z for p in hull)
+        for j in range(math.floor(vmin), math.ceil(vmax)):
+            vr, upright = tile_rows(j, B.z, H)
+            for el in els:
+                if el[0] in ('cornice', 'band'):
+                    a_, b_ = sorted((vr(el[1]), vr(el[2])))
+                    strips.append((el[0], a_, b_, min(el[3], STRIP_MAX)))
+            for i in range(math.floor(umin / 2) - 1, math.ceil(umax / 2) + 1):
+                ux = lambda x, i=i: 2 * i + x / W
+                for ei, el in enumerate(els):
+                    kind = el[0]
+                    if kind in ('cornice', 'band') or (not upright and kind in GROUND_BOUND):
+                        continue
+                    x0, x1 = el[1], (el[4] if kind == 'bay' else el[2])
+                    copies = [(x0, x1, False)] + ([(2 * W - x1, 2 * W - x0, True)] if x1 <= W else [])
+                    for a0, a1, mir in copies:
+                        mxx = (lambda xs, mir=mir: sorted(2 * W - x for x in xs)) if mir else (lambda xs: list(xs))
+                        if kind == 'bay':
+                            xs = mxx([el[1], el[2], el[3], el[4]])
+                            r0, r1 = el[5], el[6]
+                            rect = (ux(xs[0]), min(vr(r0), vr(r1)), ux(xs[3]), max(vr(r0), vr(r1)))
+                            bays.append((el, [ux(x) for x in xs], vr, rect))
+                            continue
+                        if kind == 'ribbon':
+                            rect = (max(ux(a0), umin), min(vr(el[3]), vr(el[4])), min(ux(a1), umax), max(vr(el[3]), vr(el[4])))
+                        else:
+                            rect = (ux(a0), min(vr(el[3]), vr(el[4])), ux(a1), max(vr(el[3]), vr(el[4])))
+                        if rect[2] - rect[0] < 1e-4:
+                            continue
+                        cn = lambda r: ((r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3]))
+                        if not all(inside(hull, p) for p in cn(rect)):
+                            # (an element the face cuts: what of it is on the face, if enough is)
+                            pc = clip(hull, rect)
+                            if len(pc) < 3:
+                                continue
+                            us_, vs_ = [p[0] for p in pc], [p[1] for p in pc]
+                            rc_ = (max(rect[0], min(us_)) + 1e-4, max(rect[1], min(vs_)) + 1e-4, min(rect[2], max(us_)) - 1e-4, min(rect[3], max(vs_)) - 1e-4)
+                            if rc_[2] <= rc_[0] or rc_[3] <= rc_[1] or not all(inside(hull, p) for p in cn(rc_)):
+                                continue
+                            share = (rc_[2] - rc_[0]) / (rect[2] - rect[0])
+                            vshare = (rc_[3] - rc_[1]) / (rect[3] - rect[1])
+                            if kind in OPENINGS and (share < 0.3 or vshare < 0.6):
+                                continue
+                            if kind == 'arch' and (share < 0.99 or vshare < 0.99):
+                                kind_ = 'win'
+                            else:
+                                kind_ = kind
+                            full = rect
+                            rect = rc_
+                        else:
+                            kind_ = kind
+                            full = rect
+                        # (what stands on the street only at the street: a door, garage or shopfront the texture repeats on an
+                        # upper storey -- a tall piece laid with the tile again over itself -- is a window there; a canopy,
+                        # awning or planter up there is left out)
+                        if kind_ in ('door', 'garage', 'shop', 'canopy', 'awning', 'planter'):
+                            zb = min(world(rect[0], rect[1]).z, world(rect[0], rect[3]).z)
+                            if zb - zfoot > 1.5:
+                                if kind_ in ('canopy', 'awning', 'planter'):
+                                    continue
+                                kind_ = 'win'
+                                el = (('win',) + tuple(el[1:5]) + ({'mull': True},))
+                        item = (kind_, rect, el, ei, mir, mxx, full, vr, ux)
+                        if kind in RELIEF:
+                            boxes.append(item)
+                        else:
+                            openings.append(item)
+        # the wall, with the openings' holes and the bays' (the wall behind a bay is open into the house)
+        bay_holes = []
+        for el, xsu, vr_, rect in bays:
+            r = (max(rect[0], umin), rect[1], min(rect[2], umax), rect[3])
+            if r[2] > r[0]:
+                bay_holes.append(r)
+        _wall_cells(M, hull, world, n, [o[1] for o in openings] + bay_holes, umin, umax, vmin, vmax)
+        for kind, rect, el, ei, mir, mxx, full, vr, ux in openings:
+            u0, v0, u1, v1 = rect
+            lo_v, hi_v = (v0, v1) if world(0, v0).z < world(0, v1).z else (v1, v0)
+            if kind == 'void':   # (open: the hole and nothing behind it)
+                continue
+            x0, x1, r0, r1 = el[1], el[2], el[3], el[4]
+            lm = lit_of(x0, x1, r0, r1) if kind not in ('garage', 'louvre') else None
+            if kind == 'shop' and lm is None and rnd.random() < 0.6:
+                lm = LIT0 + 1
+            opts = dict(el[-1]) if isinstance(el[-1], dict) else {}
+            # the room behind: as deep as the building is there (a ray back from the opening's corners to its other walls)
+            g4 = [world(u0, lo_v), world(u1, lo_v), world(u1, hi_v), world(u0, hi_v)]
+            dep = opts.get('depth', {'win': DEPTH, 'arch': DEPTH, 'door': 0.3, 'garage': 0.35, 'shop': 0.3, 'ribbon': 0.12, 'louvre': 0.16}.get(kind, DEPTH))
+            want = ROOM_DEPTH.get(kind, 1.8)
+            if room_ray:
+                cc_ = sum(g4, Vector()) / 4
+                pts = [q + (cc_ - q).normalized() * 0.02 for q in g4] + [cc_]
+                avail = room_ray([q - n * 0.05 for q in pts], -n, want + PROJ + dep + 0.6) - PROJ - dep - 0.15
+                opts['room_depth'] = max(0.0, min(want, avail))
+                opts['room_margin'] = 0.03
+            else:
+                edge_m = min(u0 - umin, umax - u1) * T.length
+                opts['room_depth'] = max(0.3, min(want, edge_m - 0.15))
+                opts['room_margin'] = min(0.25, max(0.02, edge_m - 0.05))
+            # the spec's mullion columns and transom, as shares of this opening
+            fu0, fu1 = full[0], full[2]
+            xs_map = lambda xs, mxx=mxx, ux=ux, u0=u0, u1=u1: [(ux(x) - u0) / max(u1 - u0, 1e-9) for x in mxx(xs)]
+            if opts.get('transom') is not None:
+                tv = vr(opts['transom'])
+                opts['transom_s'] = (world(0, tv).z - world(0, lo_v).z) / max(1e-6, world(0, hi_v).z - world(0, lo_v).z)
+            if kind == 'arch':
+                spring = vr(el[5])
+                p00, p10 = world(u0, lo_v), world(u1, lo_v)
+                ps0, ps1 = world(u0, spring), world(u1, spring)
+                p01, p11 = world(u0, hi_v), world(u1, hi_v)
+                o2 = dict(opts)
+                if o2.get('transom') is not None:
+                    o2.pop('transom_s', None)
+                nwin += unit(M, p00, p10, ps1, ps0, n, 'win', lm, rnd, o2, rooms, W, xs_map)
+                arch_head(M, p00, p10, ps0, ps1, p01, p11, n, DEPTH, WALL, TRIM)
+                continue
+            nwin += unit(M, *g4, n, kind, lm, rnd, opts, rooms, W, xs_map)
+        for kind, rect, el, ei, mir, mxx, full, vr, ux in boxes:
+            el2 = el
+            if mir and kind == 'strut':
+                o = dict(el[6]) if len(el) > 6 and isinstance(el[6], dict) else {}
+                o['_mirrored'] = True
+                el2 = tuple(el[:6]) + (o,)
+            relief(M, kind, el2, rect, world, n, B, H, vr, lambda xs, mxx=mxx, ux=ux: [ux(x) for x in mxx(xs)], lights, glow_of.get(ei, TRIM))
+        for el, xsu, vr, rect in bays:
+            if xsu[3] <= umin + 1e-4 or xsu[0] >= umax - 1e-4:
+                continue
+            ray = None
+            if room_ray:
+                ray = lambda pts, d, mx_: room_ray(pts, d, mx_)
+            nwin += bay(M, world, n, B, H, el, xsu, umin, umax, vr, lit_of, rnd, rooms, ray)
+        for kind, va, vb, depth in strips:
+            if vb <= vmin + 1e-4 or va >= vmax - 1e-4:
+                continue
+            pc = clip(hull, (umin, va, umax, vb))
+            if len(pc) < 3:
+                continue
+            us = [p[0] for p in pc]
+            lo_v = va if world(0, va).z < world(0, vb).z else vb
+            hi_v = vb if lo_v == va else va
+            pa, pb = world(min(us), lo_v), world(max(us), lo_v)
+            hgt = abs(world(0, hi_v).z - world(0, lo_v).z)
+            ex = (pb - pa).normalized()
+            if kind == 'band':   # a moulded string course: a fillet, the body, a cap with its drip
+                L_ = (pb - pa).length
+                h_ = max(0.08, hgt)
+                for z_, hh_, dd_, ww_ in ((0.0, 0.25, 0.55, 0.06), (0.25, 0.5, 0.8, 0.1), (0.75, 0.25, 1.0, 0.14)):
+                    M.box((pa + pb) / 2 + up * (h_ * (z_ + hh_ / 2)) + n * (depth * dd_ / 2), ex, up, n, L_ + ww_, h_ * hh_, depth * dd_, TRIM)
+                M.box((pa + pb) / 2 + up * (h_ + 0.015) + n * (depth / 2 + 0.02), ex, up, n, L_ + 0.16, 0.03, depth + 0.04, TRIM)
+            else:
+                cornice(M, pa, pb, hgt, depth, n)
+    if not M.f:
+        return None
+    F.set_back(M, spans)
+    # (the lamps' lights ride with their faces' set-back)
+    for lt in lights:
+        nn = Vector(lt['n'])
+        lt['at'] = tuple(Vector(lt['at']) - nn * PROJ)
+    return M.to_mesh(name, mats), nwin, lights
+
+
+# ------------------------------------------------------------------ the pieces that are not buildings
+# what each is (read off its texture: rebuild-assets/oneframe/phase1b/specs and the review's crops)
+PROPS = {
+    # signs and logos: a lit box sign of ours in the original's colours and shape, on its steel case
+    0x1da770802cfb5786: 'sign', 0x38271ea1e50daffe: 'sign', 0x3f2bed2e58469e47: 'sign', 0x83630aab62d7ebab: 'sign',
+    0x869706328386eea0: 'sign', 0x9247c2ce3f426c09: 'sign', 0xb0783c9a64a0f7d2: 'sign', 0xd73ed64e98a1df57: 'sign',
+    0xf467f76f9ef164ec: 'sign', 0xaa30779771c63b24: 'sign', 0xdd625388a5341cb2: 'sign', 0x7e8c976d300b5f41: 'sign',
+    0xa2d6f0d493e56618: 'sign', 0xbf8420514c9fe819: 'sign', 0xc09d4db064f46d5a: 'sign', 0x75be46f09e35ba2e: 'sign',
+    0x5fd44c26d46081fb: 'sign', 0xd096ff03d9a7be32: 'sign',
+    # ground the facade builder took for walls
+    0x544f439721d01748: 'ground:pavement_03:1.2', 0xbbca9801b5e05d2d: 'ground:brushed_concrete:3.0',
+    0x71fc78d0d9e9d6d4: 'ground:herringbone_pavement_02:1.2', 0xed0b7e05a64d7220: 'flowers', 0x1576954f5b089d6f: 'roof',
+    # planting
+    0xfb526b3c2ef189b1: 'hedge', 0x242a93adb14823b5: 'verge',
+    # props and trims
+    0x3927ac27ceccac03: 'hazard', 0x5c07b56ad05c8a36: 'checker', 0x59d7fcaeeb1ba710: 'rail', 0xbcdfd03f914522bb: 'grille',
+    0x5db7e6207f1d03c5: 'barrier', 0xd3869261ad5f68ee: 'paint', 0xa811d7c45f0ca659: 'skylight', 0x63ad8b2f991ffec4: 'timber',
+    0x0b719a62e1cd37a1: 'shadow', 0x0000000000000000: 'plain',
+}
+
+
+def _tint_of(tex, tid, art, pct=50):
+    rgb = tex[..., :3].reshape(-1, 3)
+    l_ = rgb @ LUM
+    c = srgb2lin(np.median(rgb[l_ >= np.percentile(l_, pct)], 0))
+    return tuple(float(x) for x in np.clip(c / np.maximum(tex_mean(f'{art}/{tid}_albedo.png'), 1e-3), 0, 4)) if tid else tuple(float(x) for x in c)
+
+
+def _proc(name, kind, c1, c2, scale):
+    """a painted pattern of ours: hazard (diagonal stripes) or checker (squares), `scale` m, two colours"""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    if kind == 'checker':
+        t = nt.nodes.new('ShaderNodeTexChecker')
+        t.inputs['Scale'].default_value = 1.0 / scale
+        t.inputs['Color1'].default_value = (*c1, 1)
+        t.inputs['Color2'].default_value = (*c2, 1)
+        nt.links.new(tc.outputs['Object'], t.inputs['Vector'])
+        nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+    else:
+        t = nt.nodes.new('ShaderNodeTexWave')
+        t.wave_type = 'BANDS'
+        t.bands_direction = 'DIAGONAL'
+        t.inputs['Scale'].default_value = 1.0 / scale
+        t.inputs['Distortion'].default_value = 0.0
+        nt.links.new(tc.outputs['Object'], t.inputs['Vector'])
+        r = nt.nodes.new('ShaderNodeValToRGB')
+        r.color_ramp.interpolation = 'CONSTANT'
+        r.color_ramp.elements[0].color = (*c1, 1)
+        r.color_ramp.elements[1].position = 0.5
+        r.color_ramp.elements[1].color = (*c2, 1)
+        nt.links.new(t.outputs['Fac'], r.inputs['Fac'])
+        nt.links.new(r.outputs['Color'], b.inputs['Base Color'])
+    b.inputs['Roughness'].default_value = 0.5
+    return m
+
+
+def prop(name, src, key, kind, tex, pbr, art, eye, outward=None):
+    """the piece src as what it is (PROPS): a new object's mesh (the piece's own faces, its uv for a sign across each face) and
+    the modifiers it wants: [(type, settings)]"""
+    me = src.data.copy()
+    me.name = name
+    me.transform(src.matrix_world)
+    me.materials.clear()
+    mods = []
+    k = '%016x' % key
+    up = Vector((0, 0, 1))
+    if kind == 'sign':
+        rgb = tex[..., :3].reshape(-1, 3)
+        l_ = rgb @ LUM
+        sat = np.ptp(rgb, 1)
+        sel = (l_ > np.percentile(l_, 50)) & (sat > np.percentile(sat, 50))
+        c = srgb2lin(np.median(rgb[sel] if sel.any() else rgb, 0))
+        gs = face_groups(src)
+        g0 = max(gs, key=lambda g: len(g['uv'])) if gs else None
+        w_ = h_ = 1.0
+        if g0:
+            pts = [g0['O'] + g0['T'] * u + g0['B'] * v for u, v in convex_hull(g0['uv'])]
+            h_ = max(0.1, max(p.z for p in pts) - min(p.z for p in pts))
+            hz = Vector((g0['n'].x, g0['n'].y, 0))
+            r_ = up.cross(hz.normalized()) if hz.length > 1e-6 else Vector((1, 0, 0))
+            w_ = max(0.1, max(p.dot(r_) for p in pts) - min(p.dot(r_) for p in pts))
+        s, path = sign_for(c, w_ / h_, key & 0xffff)
+        me.materials.append(sign_material(f'of_fac1b_{k}_sign', path, c, 1.6))
+        me.materials.append(pbr(f'of_fac1b_{k}_case', 'metal_plate', 1.0, (0.1, 0.1, 0.11), 0.45, 0.85))
+        # the sign across each of its faces, read from the side it faces the street (the camera's side if it is not known)
+        ul = me.uv_layers[0] if me.uv_layers else me.uv_layers.new(name='UVMap')
+        for p in me.polygons:
+            nn = p.normal.copy()
+            if nn.dot(eye - p.center) < 0:
+                nn = -nn
+            hz = Vector((nn.x, nn.y, 0))
+            if hz.length < 1e-6:
+                continue
+            r_ = up.cross(hz.normalized())
+            # (the face's whole plane: every polygon in it)
+            same = [q for q in me.polygons if abs(abs(q.normal.dot(p.normal)) - 1) < 1e-3 and abs((q.center - p.center).dot(p.normal)) < 0.05]
+            vs = [me.vertices[vi].co for q in same for vi in q.vertices]
+            a0, a1 = min(v.dot(r_) for v in vs), max(v.dot(r_) for v in vs)
+            z0, z1 = min(v.z for v in vs), max(v.z for v in vs)
+            for li in p.loop_indices:
+                v = me.vertices[me.loops[li].vertex_index].co
+                ul.data[li].uv = ((v.dot(r_) - a0) / max(a1 - a0, 1e-6), (v.z - z0) / max(z1 - z0, 1e-6))
+        mods.append(('SOLIDIFY', {'thickness': 0.14, 'offset': 0.0, 'use_rim': True, 'material_offset_rim': 1}))
+        return me, mods, 'sign'
+    if kind.startswith('ground:'):
+        _, tid, tile = kind.split(':')
+        me.materials.append(pbr(f'of_fac1b_{k}_ground', tid, float(tile), _tint_of(tex, tid, art), 0.8))
+        return me, mods, 'ground'
+    table = {
+        'flowers': ('leafy_grass', 1.2, 0.85, 0.0, 0.0),
+        'roof': ('corrugated_iron_02', 1.5, 0.6, 0.3, 0.0),
+        'hedge': ('foliage', 0.7, 0.85, 0.0, 0.8),
+        'verge': ('leafy_grass', 1.0, 0.85, 0.0, 0.3),
+        'rail': ('metal_plate', 0.5, 0.35, 0.9, 0.06),
+        'grille': ('metal_plate', 0.5, 0.4, 0.85, 0.06),
+        'barrier': ('concrete_wall_003', 1.0, 0.8, 0.0, 0.4),
+        'paint': ('painted_metal_shutter', 1.0, 0.5, 0.3, 0.05),
+        'skylight': (None, 1.0, 0.05, 0.6, 0.04),
+        'timber': ('distressed_painted_planks', 1.0, 0.7, 0.0, 0.06),
+        'shadow': ('concrete_wall_003', 2.0, 0.9, 0.0, 0.0),
+        'plain': ('concrete_wall_003', 2.5, 0.8, 0.0, 0.0),
+    }
+    if kind in ('hazard', 'checker'):
+        if kind == 'hazard':
+            m = _proc(f'of_fac1b_{k}_{kind}', kind, (0.55, 0.38, 0.02), (0.015, 0.015, 0.015), 0.18)
+        else:
+            m = _proc(f'of_fac1b_{k}_{kind}', kind, (0.7, 0.7, 0.7), (0.01, 0.01, 0.01), 0.85)
+        me.materials.append(m)
+        mods.append(('SOLIDIFY', {'thickness': 0.08, 'offset': 0.0}))
+        return me, mods, kind
+    tid, tile, rough, metal, thick = table[kind]
+    tint = _tint_of(tex, tid, art, 30 if kind in ('shadow', 'plain') else 50)
+    if kind == 'shadow':
+        tint = tuple(max(0.02, x) for x in tint)
+    if kind == 'plain':
+        tint = (0.5, 0.52, 0.55)
+    m = pbr(f'of_fac1b_{k}_{kind}', tid, tile, tint, rough, metal)
+    if kind == 'skylight':   # (a lit band of glazing)
+        b = m.node_tree.nodes['Principled BSDF']
+        b.inputs['Emission Color'].default_value = (0.55, 0.75, 0.9, 1)
+        b.inputs['Emission Strength'].default_value = 1.5
+    me.materials.append(m)
+    if thick:
+        mods.append(('SOLIDIFY', {'thickness': thick, 'offset': 0.0}))
+    if kind == 'hedge':
+        mods.append(('BEVEL', {'width': 0.15, 'segments': 2, 'limit_method': 'ANGLE'}))
+    return me, mods, kind

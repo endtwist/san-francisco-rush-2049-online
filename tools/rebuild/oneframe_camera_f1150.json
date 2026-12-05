@@ -1,0 +1,22 @@
+{
+ "field": 1150,
+ "source": "render2's capture of the field (rebuild-assets/ingame/captures/r2/r2_f001150.json) moved into oneframe's r2 world by field 1429's offset (oneframe_camera_f1429.json minus that field's capture: [-1677.4668, 37.399, -64.4652])",
+ "eye": [
+  -1773.6325286626816,
+  2.3569626808166504,
+  50.595787048339844
+ ],
+ "forward": [
+  0.7864328622817993,
+  -0.18339774012565613,
+  0.5898208022117615
+ ],
+ "up": [
+  0.1467200368642807,
+  0.9830387830734253,
+  0.1100362092256546
+ ],
+ "fovY": 1.204571008682251,
+ "width": 1920,
+ "height": 1080
+}
