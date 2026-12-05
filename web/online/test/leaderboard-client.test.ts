@@ -120,10 +120,7 @@ describe('leaderboard identity', () => {
     const [myBrowser, theirBrowser] = [lobby.browser(), lobby.browser()];
     const mine = new LeaderboardClient('http://lobby', loadIdentity(new MapStorage(), 'TURBO'), myBrowser);
     const theirs = new LeaderboardClient('http://lobby', loadIdentity(new MapStorage(), 'TURBO'), theirBrowser);
-    // the boards' writes need an invite: open the link in each browser first
-    expect(await mine.setName('turbo').catch((e: unknown) => (e as LeaderboardError).code)).toBe('invite_required');
-    const code = await lobby.invite();
-    for (const b of [myBrowser, theirBrowser]) expect((await b(`http://lobby/i/${code}`)).status).toBe(303);
+    // the boards' writes need no invite (TIME TRIAL posting is open to everyone): neither browser opened a link
     const r = await mine.setName('turbo');
     expect(r.name).toBe('TURBO');
     expect(mine.playerId).toMatch(/^lp[0-9a-f]{20}$/);

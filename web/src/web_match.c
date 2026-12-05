@@ -207,7 +207,7 @@ EMSCRIPTEN_KEEPALIVE int web_online_record_size(int which)
 EMSCRIPTEN_KEEPALIVE void web_match_frame_recording(int on) { gcb_set_frame_recording(on); }
 
 /* the view side's counts (gcb_view_counts) as u32 at out: frames recorded, frames skipped, audio tasks mixed, audio tasks skipped, the
- * recorded frames' build time (us, wrapping), the texture cache's hits, misses and resets */
+ * recorded frames' build time (us, wrapping), the texture cache's hits, misses and resets, the online post-race fields not drawn */
 EMSCRIPTEN_KEEPALIVE void web_view_counts(unsigned out)
 {
     GcbViewCounts c;
@@ -216,6 +216,7 @@ EMSCRIPTEN_KEEPALIVE void web_view_counts(unsigned out)
     o[0] = (uint32_t)c.frames_recorded; o[1] = (uint32_t)c.frames_skipped; o[2] = (uint32_t)c.audio_mixed; o[3] = (uint32_t)c.audio_skipped;
     o[4] = (uint32_t)c.build_us;
     o[5] = (uint32_t)c.tex_hits; o[6] = (uint32_t)c.tex_misses; o[7] = (uint32_t)c.tex_resets;
+    o[8] = (uint32_t)c.post_race_hidden;
 }
 
 EMSCRIPTEN_KEEPALIVE void web_match_advance(unsigned tick_inputs) { g_result = gcb_match_advance((const GcbTickInputs *)(uintptr_t)tick_inputs); }
@@ -506,9 +507,12 @@ EMSCRIPTEN_KEEPALIVE int web_frame_cars(int tick, unsigned out) { return gcb_hle
  * verifier runs this module in Node over the run's input log):
  *   race      6 cars (the player and 5 drones), the game's default laps, drones' difficulty and catch-up;
  *   practice  the player's car alone (game_mode 1);
- *   stunt     the player's car alone in the arena, the game's default time limit.
+ *   stunt     the player's car alone in the arena, the game's default time limit;
+ *   race alone  the race of SOLO_RACE (game_mode 0, its laps, its timing) with the player's car alone: no drones. TIME TRIAL on a race
+ *             track (web/online/src/browser/records-run.ts, RunSetup.drones false): the player and the ghost, which is drawn, not raced.
+ *             The match's car count only: the game's race code is the same as for any race of one human and no AI fill.
  * direction 0 forward, 1 mirrored, 2 backward (race and practice). */
-enum { SOLO_RACE = 0, SOLO_PRACTICE = 1, SOLO_STUNT = 2 };
+enum { SOLO_RACE = 0, SOLO_PRACTICE = 1, SOLO_STUNT = 2, SOLO_RACE_ALONE = 3 };
 #define SOLO_RACE_CARS 6
 #define BEST_LAP_NONE 5999.0f   /* best_lap[] before a lap is done (race_lap_state_reset: 5999.999) */
 
@@ -519,12 +523,12 @@ EMSCRIPTEN_KEEPALIVE void web_match_begin_solo(unsigned resources, int mode, int
     static const GcbSnapshotOps ops = { NULL, ops_save, ops_restore, ops_hash };
     GcbMatchConfig config = { 0 };
     int tracks = mode == SOLO_STUNT ? 4 : 6;
-    if (mode < SOLO_RACE || mode > SOLO_STUNT || track < 0 || track >= tracks || direction < 0 || direction > 2 ||
+    if (mode < SOLO_RACE || mode > SOLO_RACE_ALONE || track < 0 || track >= tracks || direction < 0 || direction > 2 ||
         (mode == SOLO_STUNT && direction != 0) || car < 0 || car > 12) {
         g_result = -2;
         return;
     }
-    config.mode = mode == SOLO_RACE ? GCB_MODE_RACE : mode == SOLO_PRACTICE ? GCB_MODE_PRACTICE : GCB_MODE_STUNT;
+    config.mode = mode == SOLO_RACE || mode == SOLO_RACE_ALONE ? GCB_MODE_RACE : mode == SOLO_PRACTICE ? GCB_MODE_PRACTICE : GCB_MODE_STUNT;
     config.venue = mode == SOLO_STUNT ? 14 + track : track;
     config.direct = 1;
     config.car = car;

@@ -231,7 +231,7 @@ int gcb_resources_init(const char *dir)
  *     rollback builds, game/native/program_heap.h), so the simulation's heap layout never depends on whether this machine drew;
  *   - the bridge's view statics and the audio output's (gcb_view_regions) are left out of snapshots and hashes, and a restore keeps them. */
 static int g_resimulating;
-static long g_view_frames_recorded, g_view_frames_skipped, g_view_audio_mixed, g_view_audio_skipped;
+static long g_view_frames_recorded, g_view_frames_skipped, g_view_audio_mixed, g_view_audio_skipped, g_view_post_race_hidden;
 static long long g_view_build_us;   /* the time the recorded frames took (gcb_view_counts) */
 static RdlTexCache *g_tex_cache;   /* the decoded textures every build shares (rdl_tmem.c; view state: made in the view scope, kept by restores) */
 static void (*g_view_scope_enter)(void);
@@ -259,6 +259,7 @@ void gcb_view_counts(GcbViewCounts *out)
     uint64_t hits, misses;
     rdl_tex_cache_stats(g_tex_cache, &hits, &misses);
     out->tex_hits = (long long)hits; out->tex_misses = (long long)misses; out->tex_resets = (long long)rdl_tex_cache_resets(g_tex_cache);
+    out->post_race_hidden = g_view_post_race_hidden;
 }
 static void gcb_audio_sink(const AudioTask *task, void *user)
 {
@@ -326,22 +327,26 @@ static void bh_pad(void *u, int ch, u16 *b, s8 *x, s8 *y, int *present)
     if (ch < 4 && quickstart_pad(ch, b, x, y)) return;
     *b = g_pads[ch].button; *x = g_pads[ch].stick_x; *y = g_pads[ch].stick_y;
 }
-/* NEW (online): a stunt or battle match is over on this machine's view (an online racer or spectator: race_view_is_set). The game's own
- * GAME OVER screen follows, built for the N64's four players: its table shows four players a page, a page every 1.5 s (race_seats.h
- * RESULTS_PAGE_FRAMES), and its rows (RACE AGAIN, NEW TRACK, QUIT) are the local game's. An online match shows ONLINE RESULTS instead,
- * every player with their points, once the page's linger after the end is over: until then the view keeps the race's last frame (its
- * stunt leaderboard or battle scores). View only: the frames are not recorded, the game runs on; a local game (no view seat) is unchanged. */
+/* NEW (online): an online match is over on this machine's view (a racer's or a spectator's: GcbMatchConfig.online). The game's own post-race
+ * screens follow, built for the N64's four players: their tables show four players a page, a page every 1.5 s (race_seats.h
+ * RESULTS_PAGE_FRAMES), and their rows (RACE AGAIN, NEW TRACK, QUIT) are the local game's:
+ *   stunt and battle: the GAME OVER screen with its standings;
+ *   race and circuit: the results screen (race standings, lap times; a circuit's standings) (owner decision 2026-12-05: skipped online).
+ * An online match goes straight on to ONLINE RESULTS, every player with their points or time, once the page's linger after the end is over:
+ * until then the view keeps the race's last frame. View only: the frames are not recorded, the game runs on and the sim hash is the same. A
+ * local game and a leaderboard run (TIME TRIAL, RACE GHOST: their post-race top-5 table shows the online board) draw them as always. */
 #define GAME_STATE_AFTER_RACE 0x02800000u   /* the states after a race (gcb_match.c STATE_RACE_OVER) */
-static int online_game_over_hidden(void)
+static int online_post_race_hidden(void)
 {
-    return race_view_is_set() && (app_game_mode() == 4 || app_game_mode() == 6) && (app_game_state() & GAME_STATE_AFTER_RACE) != 0;
+    int mode = app_game_mode();   /* game/race/match_start.h MATCH_GAME_*: 0 race, 3 circuit, 4 stunt, 6 battle */
+    return gcb_match_online() && (mode == 0 || mode == 3 || mode == 4 || mode == 6) && (app_game_state() & GAME_STATE_AFTER_RACE) != 0;
 }
 static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
 {
     (void)u;
     if (type != 1) return;
     if (g_resimulating || g_frames_off) { g_view_frames_skipped++; return; }   /* a re-simulated field is never drawn (rollback, above) */
-    if (online_game_over_hidden()) { g_view_frames_skipped++; return; }
+    if (online_post_race_hidden()) { g_view_frames_skipped++; g_view_post_race_hidden++; return; }
     g_view_frames_recorded++;
     uint32_t task = gfx_rsp_task_word(sc_task);   /* the OSTask of the frame's record as the RSP addresses it: the renderer reads the task there */
     struct timespec t0, t1;

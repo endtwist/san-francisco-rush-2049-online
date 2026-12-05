@@ -1409,6 +1409,12 @@ const resultKey = (r) => JSON.stringify(r && r.places ? r.places.slice(0, r.coun
 const results = matches.map((m) => resultKey(m.results));
 if (new Set(results).size > 1) report.failures.push('the pages finished with different results');
 if (!raceSeconds && matches.some((m) => !m.results || !m.results.count)) report.failures.push('a page has no results');
+// the game's own post-race screens (four players a page: race and circuit results, stunt and battle GAME OVER) are not drawn online
+// (gcb.c online_post_race_hidden): every page that saw the race end counted the post-race fields it did not draw, and showed none
+report.postRaceHidden = logs.map((l) => (l.match ? { page: l.page, hidden: l.match.stats?.postRaceHidden ?? null } : null)).filter(Boolean);
+if (!raceSeconds)
+  for (const r of report.postRaceHidden)
+    if (!(r.hidden > 0)) report.failures.push(`page${r.page}: no post-race field was held back (postRaceHidden ${r.hidden}): the game's own results table may have been drawn`);
 // ONLINE RESULTS' "YOU FINISHED" line: each page's own seat's place
 for (const l of logs) {
   const r = l.match && l.match.results;

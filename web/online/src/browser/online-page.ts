@@ -247,7 +247,7 @@ interface MemoryReport {
 
 const HEAVY_FRAMES_KEPT = 400;
 /** The u32 counts web_view_counts writes. */
-const VIEW_COUNTS = 8;
+const VIEW_COUNTS = 9;
 const round2 = (x: number) => Math.round(x * 100) / 100;
 /** The i32 counts web_car_bodies writes (render/ghost_car.h CAR_BODIES_COUNTS: 11, then two per band of GRACE_BANDS). */
 const GRACE_BANDS = 4;
@@ -1245,7 +1245,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       const p = m._web_malloc(VIEW_COUNTS * 4);
       m._web_view_counts(p);
       const v = new Uint32Array(m.HEAPU8.buffer, p, VIEW_COUNTS);
-      const out = { framesRecorded: v[0], framesSkipped: v[1], audioMixed: v[2], audioSkipped: v[3], texHits: v[5], texMisses: v[6], texResets: v[7] };
+      const out = { framesRecorded: v[0], framesSkipped: v[1], audioMixed: v[2], audioSkipped: v[3], texHits: v[5], texMisses: v[6], texResets: v[7], postRaceHidden: v[8] };
       m._web_free(p);
       return out;
     }

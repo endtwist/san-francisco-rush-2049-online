@@ -15,7 +15,8 @@
  * A run that did not finish, or was quit, posts nothing (NOT RANKED).
  *
  * TIME TRIAL (the MAIN MENU's row, boot_online.c) is the same run from the board the player picked (a race track's race time board in a
- * direction, or a stunt arena), with the car picked and the ghost picked: a board entry's run, the player's own best, or none. Without
+ * direction, or a stunt arena), with the car picked and the ghost picked: a board entry's run, the player's own best, or none. On a race
+ * track a trial is the player's car alone (RunSetup.drones false: no drones; the ghost is drawn beside it), posted to the same boards. Without
  * a ghost, or when the ghost's run cannot be had, it is a plain run, posted all the same. Both kinds publish the ghost's name and result
  * on the board with the posting (RecordsPost.has_ghost), which the post-race table and TIME TRIAL show against the run's.
  */
@@ -64,7 +65,33 @@ export interface BoardRunLog {
   /** Live: the post-race screen's mode now (results_screen_mode; 0 before the post-race screens). */
   resultsMode: number;
   ghostModelsDrawn: number;
+  /** The cars in the run's race at its tick CARS_PROBE_TICK (web_car_body_state): every car in the game and the drones among them. */
+  carsInRace: { cars: number; drones: number } | null;
   error: string | null;
+}
+
+/** The tick the cars in a run's race are counted at (BoardRunLog.carsInRace): past the start, every car on the grid. */
+const CARS_PROBE_TICK = 120;
+/** The game's car slots (RACE_SEATS) and web_car_body_state's record: 16 i32, [0] Car.in_game (-1: no such car), [12] the slot's kind
+ * (0 a drone, 6 a human). */
+const CAR_SLOTS = 16;
+const CAR_BODY_WORDS = 16;
+
+/** Count the cars in the race of a run's instance (BoardRunLog.carsInRace). */
+function carsInRace(m: SoloModule): { cars: number; drones: number } | null {
+  const probe = (m as unknown as { _web_car_body_state?(car: number, out: number): void })._web_car_body_state;
+  if (!probe) return null;
+  const buf = m._malloc(CAR_BODY_WORDS * 4);
+  let cars = 0;
+  let drones = 0;
+  for (let car = 0; car < CAR_SLOTS; car++) {
+    probe.call(m, car, buf);
+    const o = new Int32Array(m.memory.buffer, buf, CAR_BODY_WORDS);
+    if (o[0] <= 0) continue;
+    cars++;
+    if (o[12] === 0) drones++;
+  }
+  return { cars, drones };
 }
 
 export interface BoardRunsOptions {
@@ -126,6 +153,7 @@ export class BoardRuns {
       postRaceModes: [],
       resultsMode: 0,
       ghostModelsDrawn: 0,
+      carsInRace: null,
       error: null,
     };
     this.runs.push(log);
@@ -152,6 +180,14 @@ export class BoardRuns {
         car: request.car,
         paint: request.paint,
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
+        // TIME TRIAL on a race track: the player's car alone (no drones); RACE GHOST: the entry's own setup
+        ...(request.kind === 'trial'
+          ? board.metric === 'stunt'
+            ? {}
+            : { drones: false }
+          : stored?.setup.drones === false
+            ? { drones: false }
+            : {}),
       };
       log.setup = setup;
       const ghost = stored ? { setup: stored.setup, pads: await decodeInputLog(stored.log) } : null;
@@ -180,7 +216,10 @@ export class BoardRuns {
           host.setBoardRun(request.key);
         },
         onFrame: (m) => this.opts.onFrame?.(m),
-        onTick: (t) => (log.ticks = t + 1),
+        onTick: (t, m) => {
+          log.ticks = t + 1;
+          if (t === CARS_PROBE_TICK) log.carsInRace = carsInRace(m);
+        },
         postRace: {
           maxTicks: POST_RACE_MAX_TICKS,
           onRunOver: (result, pads) => {
@@ -245,7 +284,7 @@ export class BoardRuns {
     } catch (e) {
       const le = e instanceof LeaderboardError ? e : null;
       log.submit = { error: le?.code ?? String(e), status: le?.status ?? 0 };
-      host.setPost({ state: RecordsPostState.Failed, key: request.key, value, message: le ? (le.code === 'invite_required' ? 'YOU NEED AN INVITE LINK' : le.code.replace(/_/g, ' ')) : 'THE LOBBY CANNOT BE REACHED' });
+      host.setPost({ state: RecordsPostState.Failed, key: request.key, value, message: le ? le.code.replace(/_/g, ' ') : 'THE LOBBY CANNOT BE REACHED' });
       this.opts.log(`[records] not posted: ${String(e)}`);
     }
   }

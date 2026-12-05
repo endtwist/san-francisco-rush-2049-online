@@ -349,6 +349,8 @@ int gcb_set_view_car(int car) { return race_spectate_watch(car); }
 int gcb_circuit_points(int car) { return match_circuit_points(car); }
 int gcb_circuit_races(void) { return match_circuit_races(); }
 
+int gcb_match_online(void) { return g_host.active && g_host.config.online; }
+
 int gcb_match_over(void)
 {
     int humans = 0, done = 0, cars = gcb_num_cars();

@@ -200,7 +200,7 @@ describe('opening a link', () => {
 });
 
 describe('the gate', () => {
-  it('without an invite: no session, no room list or room, no TURN, no board writes; health and board reads stay open', async () => {
+  it('without an invite: no session, no room list or room, no TURN; health, board reads and board writes stay open', async () => {
     const b = browser();
     expect((await b.call('POST', '/api/session', { name: 'RACER' })).body.error).toBe('invite_required');
     expect((await b.call('GET', '/api/rooms')).status).toBe(403);
@@ -210,10 +210,12 @@ describe('the gate', () => {
     expect((await b.call('POST', '/api/turn', {})).status).toBe(401);
     expect(turnCalls).toBe(0);
     const secret = 'secret-0001-abcdefghijklmnopqrstuvwxyz';
-    expect((await b.call('POST', '/api/leaderboards/player', { secret, name: 'RACER' })).body.error).toBe(
-      'invite_required',
-    );
-    expect((await b.call('POST', '/api/leaderboards/submit', { secret })).body.error).toBe('invite_required');
+    // TIME TRIAL posting is open to everyone: a name and a run need no invite
+    const named = await b.call('POST', '/api/leaderboards/player', { secret, name: 'RACER' });
+    expect(named.status).toBe(200);
+    expect(named.body).toMatchObject({ name: 'RACER' });
+    const submitted = await b.call('POST', '/api/leaderboards/submit', { secret });
+    expect(submitted.body.error).not.toBe('invite_required');
     expect((await b.call('GET', '/api/health')).body).toMatchObject({ ok: true, invitesRequired: true });
     expect((await b.call('GET', '/api/leaderboards')).status).toBe(200);
     expect((await b.call('GET', '/api/leaderboards/race-time.t1.forward')).status).toBe(200);

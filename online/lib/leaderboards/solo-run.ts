@@ -6,7 +6,7 @@
  * (gcb_match_advance, one human seat) and the run is over at the first tick after which the game says so (gcb_match_over).
  * A solo run has no rollback: the snapshot imports the glue calls do nothing (soloSnapshotImports).
  */
-import { SOLO_DIRECTION, SOLO_MODE, type RunResult, type RunSetup } from './boards.js';
+import { SOLO_DIRECTION, soloModeOf, type RunResult, type RunSetup } from './boards.js';
 
 /** The exports a leaderboard run needs (web/src/match_exports.js names; every value a u32 / i32 number). */
 export interface SoloModuleExports {
@@ -77,7 +77,7 @@ export class SoloRun {
     this.ghostPose = module._malloc(48);
     const rc = module._gcb_web_match_begin_solo(
       resources,
-      SOLO_MODE[setup.mode],
+      soloModeOf(setup),
       setup.track,
       SOLO_DIRECTION[setup.direction],
       setup.car,

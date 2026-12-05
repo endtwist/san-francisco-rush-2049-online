@@ -652,5 +652,6 @@ lobby's leaderboards, the Mac app's RUSH_RECORDS_DEMO=1 a development one with m
   labelled TIME TRIAL while the online option is on and a records host publishes `trials` (boot_online.c main_menu_row5,
   boot_online_row_label). A on it opens the online screens' TIME TRIAL screen (state 0x10000000, OPTIONS-style label / value rows):
   TRACK, DIRECTION, CAR (the game's car select, state 0x100, as CHANGE CAR; player 1's car choice is put back after), GHOST, START
-  TRIAL, with the board's lines under them; B goes back to the MAIN MENU. START posts RECORDS_ACT_TRIAL. The post-race table of a
+  TRIAL, with the board's lines under them; B goes back to the MAIN MENU. START posts RECORDS_ACT_TRIAL. A trial on a race track is
+  the player's car alone (the web host's run setup leaves the 5 drones out; a normal race is unchanged). The post-race table of a
   board run shows the run against its ghost on a line under the posting.

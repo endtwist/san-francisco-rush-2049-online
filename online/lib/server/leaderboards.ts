@@ -148,6 +148,9 @@ function parseSetup(raw: unknown): RunSetup {
     throw bad('bad_direction', 'direction must be forward, mirror or backward');
   if (mode === 'stunt' && direction !== 'forward')
     throw bad('bad_direction', 'a stunt arena has one direction');
+  if (r.drones !== undefined && typeof r.drones !== 'boolean')
+    throw bad('bad_drones', 'drones must be true or false');
+  if (r.drones === false && mode !== 'race') throw bad('bad_drones', 'only a race has drones to leave out');
   return {
     mode: mode,
     track: intIn(r.track, 0, (mode === 'stunt' ? STUNT_ARENAS : RACE_TRACKS) - 1, 'track'),
@@ -155,6 +158,8 @@ function parseSetup(raw: unknown): RunSetup {
     car: intIn(r.car, 0, CAR_COUNT - 1, 'car'),
     paint: intIn(r.paint ?? -1, -1, 2, 'paint'),
     seed: intIn(r.seed, 0, 0xffffffff, 'seed'),
+    // a TIME TRIAL race (the player's car alone) is replayed alone; the drones' race keeps the setup it always had
+    ...(r.drones === false ? { drones: false } : {}),
   };
 }
 

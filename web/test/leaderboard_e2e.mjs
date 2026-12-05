@@ -14,8 +14,8 @@
 //   node web/test/leaderboard_e2e.mjs --url http://localhost:8149/ --lobby http://localhost:8887 --invite <code> --out /tmp/lb-e2e
 //        [--gl metal] [--track T --car C]
 //
-// The boards' writes need an invite (online/lib/server/invites.ts): every page opens the lobby's /i/<code> link first
-// (web/test/invite_link.mjs).
+// Every page opens the lobby's /i/<code> link first (web/test/invite_link.mjs), as a tester's browser does; the boards' writes need
+// no invite since 2026-12-05 (online/lib/server/router.ts).
 //
 // Needs Playwright (PLAYWRIGHT_DIR, default /tmp/online-tools/pw) and its Chromium (PLAYWRIGHT_BROWSERS_PATH). --fast N runs page A
 // N ticks a frame (default 8); page B races on the 60 Hz clock (its frame costs are the real ones). --baseline 1: page B then runs the

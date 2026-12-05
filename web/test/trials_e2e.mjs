@@ -11,6 +11,10 @@
 //
 //   ~/Source/rush-2049-online-lanes/trials/servers.sh   (web :8464, lobby :8794)
 //   node web/test/trials_e2e.mjs --url http://localhost:8464/ --lobby http://localhost:8794 --out <dir> [--gl metal] [--fast 2] [--skip-records] [--stunt: only a stunt arena's two runs] [--offline: only a run with the boards unreachable]
+//        [--invite-gate: the lobby requires invites (ONLINE_DEV_INVITE, invites on) and the pages hold none: the runs must post all the same]
+//
+// Owner decisions 2026-12-05, checked on every run: a TIME TRIAL on a race track is the player's car alone (the cars in its race counted
+// at tick 120: one car, no drones; the run's setup has drones false), and its posting needs no invite (--invite-gate).
 //
 // Needs Playwright (PLAYWRIGHT_DIR, PLAYWRIGHT_BROWSERS_PATH). Exit 0 only when every step above was seen.
 import { createRequire } from 'node:module';
@@ -71,7 +75,7 @@ const state = (b) => b.page.evaluate(() => {
                you: r.has_you ? [r.you.rank, r.you.value] : null, post: r.post, boardRun: r.board_run, trials: r.trials, message: r.message },
     run: run && { kind: run.request.kind, runId: run.request.runId, ghost: run.ghost, setup: run.setup, ticks: run.ticks, resultsMode: run.resultsMode,
                   result: run.result, submit: run.submit && { accepted: run.submit.accepted, boards: run.submit.boards, error: run.submit.error },
-                  error: run.error, postRaceModes: run.postRaceModes, ghostModelsDrawn: run.ghostModelsDrawn },
+                  error: run.error, postRaceModes: run.postRaceModes, ghostModelsDrawn: run.ghostModelsDrawn, carsInRace: run.carsInRace },
   };
 });
 async function fieldsPass(b, n, ms = 15000) {
@@ -193,9 +197,26 @@ async function runToEnd(b, prefix, shots) {
   return posted;
 }
 
+/** A TIME TRIAL run's race: the player's car alone (a race track: no drones, setup.drones false; a stunt arena is one car anyway). */
+function checkAlone(what, run) {
+  const c = run && run.carsInRace;
+  if (!c) { failed.push(`${what}: the cars in the race were not counted`); return; }
+  if (c.cars !== 1 || c.drones !== 0) failed.push(`${what}: ${c.cars} car(s) in the race, ${c.drones} of them drones (want the player's car alone)`);
+  if (run.setup?.mode === 'race' && run.setup.drones !== false) failed.push(`${what}: the race's setup does not leave the drones out (${JSON.stringify(run.setup)})`);
+  say(`  ${what}: ${c.cars} car(s) in the race, ${c.drones} drone(s)`);
+}
+/** --invite-gate: the lobby requires invites and this browser holds none (GET /api/invite, the page's own check). */
+async function checkNoInvite(b) {
+  const j = await b.page.evaluate((lobby) => fetch(lobby + '/api/invite', { credentials: 'include' }).then((r) => r.json()), lobbyUrl);
+  report.steps[`invite_${b.label}`] = j;
+  if (!(j.required === true && j.invited === false)) failed.push(`${b.label}: --invite-gate, but the lobby says ${JSON.stringify(j)} (want required, not invited)`);
+  else say(`  ${b.label}: the lobby requires invites and this browser holds none`);
+}
+
 async function stuntOnly() {
   // ---- --stunt: a stunt arena's board: a plain run on the empty board, then a run with that run's ghost (YOUR BEST)
   const a = await newPage('S', 'STUNTER', 90);
+  if (args['invite-gate']) await checkNoInvite(a);
   await toMainMenu(a);
   await menuRow(a, TRIAL_ROW);
   await act(a, 'KeyX', 'TIME TRIAL', (s) => trialRow(s) >= 0);
@@ -222,6 +243,7 @@ async function stuntOnly() {
   await capture(a, 's5_trial_stunt_after_ghost');
   if (!(back.run.ghostModelsDrawn > 0)) failed.push('stunt: no ghost was drawn');
   if (!back.run.submit?.accepted) failed.push('stunt: the run was not accepted');
+  checkAlone('stunt: the run with the ghost', back.run);
 }
 
 async function boardsOffline() {
@@ -255,6 +277,7 @@ try {
   if (args.offline) { await boardsOffline(); throw null; }
   // ---- 1. page A: the empty board, a plain run
   const a = await newPage('A', 'ALPHA', 0);
+  if (args['invite-gate']) await checkNoInvite(a);
   await toMainMenu(a);
   const menu = await state(a);
   report.steps.trialsPublished = menu.records.trials;
@@ -303,10 +326,12 @@ try {
   await capture(a, 'a7_trial_after_plain_run');
   report.steps.boardAfterA = aBack.records;
   if (!aBack.run.submit?.accepted) failed.push("page A: the plain run was not accepted");
+  checkAlone('page A: the plain run', aBack.run);
   await a.page.context().close();
 
   // ---- 2. page B: ALPHA's ghost
   const b = await newPage('B', 'BRAVO', 90);
+  if (args['invite-gate']) await checkNoInvite(b);
   await toMainMenu(b);
   await menuRow(b, TRIAL_ROW);
   await act(b, 'KeyX', 'TIME TRIAL', (s) => trialRow(s) >= 0);
@@ -335,6 +360,7 @@ try {
   report.steps.boardAfterB = bBack.records;
   if (!(bBack.run.ghostModelsDrawn > 0)) failed.push('page B: no ghost was drawn');
   if (!bBack.run.submit?.accepted) failed.push('page B: the run was not accepted');
+  checkAlone("page B: the run with ALPHA's ghost", bBack.run);
 
   // ---- 3. RECORDS -> RACE GHOST still works
   if (!args['skip-records']) {
@@ -364,6 +390,7 @@ try {
     await sleep(1500);
     await capture(b, 'c5_records_after');
     if (!cBack.run.submit?.accepted) failed.push('RECORDS -> RACE GHOST: the run was not accepted');
+    report.steps.recordsCarsInRace = cBack.run.carsInRace;   // RACE GHOST keeps the entry's own setup (here a trial's: alone)
   }
   report.logB = b.log.filter((l) => /\[records\]|TIME TRIAL/.test(l)).slice(-30);
 } catch (e) {
