@@ -61,4 +61,6 @@ export interface Store {
   zcard(key: string): Promise<number>;
   hset(key: string, field: string, value: string): Promise<void>;
   hmget(key: string, fields: string[]): Promise<(string | null)[]>;
+  /** HDEL: remove fields of a hash (the leaderboards' admin removal). */
+  hdel(key: string, fields: string[]): Promise<void>;
 }

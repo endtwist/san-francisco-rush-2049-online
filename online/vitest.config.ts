@@ -15,7 +15,7 @@ export default defineConfig({
       KV_REST_API_TOKEN: '',
       CLOUDFLARE_TURN_KEY_ID: '',
       CLOUDFLARE_TURN_KEY_API_TOKEN: '',
-      // invites are on in every test unless the test turns them off (VERCEL set would make them unconditional)
+      // online play is public in every test; the invite gate's tests turn it on (ONLINE_INVITES=on)
       ONLINE_INVITES: '',
       VERCEL: '',
     },

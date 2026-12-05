@@ -175,6 +175,11 @@ export class UpstashStore implements Store {
     return ((await this.call<(string | null)[]>(['HMGET', key, ...fields])) ?? []).map((v) => v ?? null);
   }
 
+  async hdel(key: string, fields: string[]) {
+    if (fields.length === 0) return;
+    await this.call(['HDEL', key, ...fields]);
+  }
+
   async batch(ops: StoreOp[]) {
     await this.pipeline(
       ops.map((o): Cmd => {

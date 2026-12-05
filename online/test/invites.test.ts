@@ -42,7 +42,12 @@ function setup(env: Record<string, string> = {}) {
     );
   }) as typeof fetch;
   ctx = makeContext({
-    env: { CLOUDFLARE_TURN_KEY_ID: 'key', CLOUDFLARE_TURN_KEY_API_TOKEN: 'token', ...env },
+    env: {
+      CLOUDFLARE_TURN_KEY_ID: 'key',
+      CLOUDFLARE_TURN_KEY_API_TOKEN: 'token',
+      ONLINE_INVITES: 'on',
+      ...env,
+    },
     now,
     store: new MemoryStore(now),
     fetch: turnFetch,
@@ -291,7 +296,9 @@ describe('the gate', () => {
     const joined = await friend.ok('POST', '/api/rooms/join', { code: room.code.toLowerCase() });
     expect(joined.room.id).toBe(room.id);
     // a friend's own room link does not make another one
-    expect((await friend.call('POST', `/api/rooms/${room.id}/invite`, {})).body.error).toBe('invite_required');
+    expect((await friend.call('POST', `/api/rooms/${room.id}/invite`, {})).body.error).toBe(
+      'invite_required',
+    );
     // the room code alone opens nothing
     expect(await browser().openInvite(room.code)).toBe('/?invite_status=invite_invalid');
     await revokeInvite(ctx, invite.id);
@@ -322,15 +329,27 @@ describe('the gate', () => {
     expect((await a2.call('GET', '/api/session')).body.error).toBe('invite_required');
   });
 
-  it('ONLINE_INVITES=off turns the gate off for local runs, never on Vercel', async () => {
-    expect(invitesRequired({})).toBe(true);
+  it('online play is public by default, on Vercel too; ONLINE_INVITES=on turns the gate on', async () => {
+    expect(invitesRequired({})).toBe(false);
+    expect(invitesRequired({ VERCEL: '1' })).toBe(false);
     expect(invitesRequired({ ONLINE_INVITES: 'off' })).toBe(false);
-    expect(invitesRequired({ ONLINE_INVITES: 'off', VERCEL: '1' })).toBe(true);
-    setup({ ONLINE_INVITES: 'off' });
+    expect(invitesRequired({ ONLINE_INVITES: 'on', VERCEL: '1' })).toBe(true);
+    setup({ ONLINE_INVITES: '', VERCEL: '1' });
     const b = await browser().login();
     expect((await b.call('GET', '/api/rooms')).headers.get('cache-control')).toContain('s-maxage');
-    setup({ ONLINE_INVITES: 'off', VERCEL: '1' });
-    expect((await browser().call('POST', '/api/session', { name: 'X' })).body.error).toBe('invite_required');
+    expect((await b.call('POST', '/api/turn')).status).toBe(200);
+    expect((await b.call('GET', '/api/health')).body).toMatchObject({
+      onlinePublic: true,
+      invitesRequired: false,
+    });
+    // an old invite link just opens the page: no cookie, no failure status
+    const link = await handle(
+      new Request(`http://test/i/${'A'.repeat(32)}`, { headers: { 'x-forwarded-for': '10.9.9.9' } }),
+      ctx,
+    );
+    expect(link.status).toBe(303);
+    expect(link.headers.get('location')).toBe('/');
+    expect(link.headers.get('set-cookie')).toBeNull();
   });
 
   it('lets an allowed origin send the cookie (CORS with credentials)', async () => {
@@ -367,7 +386,7 @@ describe('logs', () => {
     await a.call('GET', '/api/rooms');
     // an internal error on the way (the store failing) is logged; the request's secrets must not be in it
     const failing = makeContext({
-      env: {},
+      env: { ONLINE_INVITES: 'on' },
       store: Object.assign(new MemoryStore(), {
         get: () => Promise.reject(new Error('store down')),
       }),
@@ -418,7 +437,11 @@ describe('the admin script (scripts/invites.mjs) on Redis', () => {
       expect([...redis.strings].join('\n')).not.toContain(code);
 
       // the lobby on the same Redis takes the link
-      const lobby = makeContext({ env: {}, store: new UpstashStore(redis.url, redis.token), verifier: null });
+      const lobby = makeContext({
+        env: { ONLINE_INVITES: 'on' },
+        store: new UpstashStore(redis.url, redis.token),
+        verifier: null,
+      });
       const opened = await handle(
         new Request(`http://test/i/${code}`, { headers: { 'x-forwarded-for': '10.0.0.1' } }),
         lobby,

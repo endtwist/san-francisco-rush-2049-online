@@ -40,8 +40,10 @@ function normalise(raw: unknown): IceServer[] {
   return out;
 }
 
-export async function mintTurn(ctx: Ctx, s: Session) {
+export async function mintTurn(ctx: Ctx, s: Session, ip?: string) {
   await rateLimit(ctx, 'turn', s.playerId);
+  if (ip) await rateLimit(ctx, 'turnIp', ip);
+  await rateLimit(ctx, 'turnAll', 'all');
   const keyId = ctx.env.CLOUDFLARE_TURN_KEY_ID;
   const token = ctx.env.CLOUDFLARE_TURN_KEY_API_TOKEN;
   if (!keyId || !token) {

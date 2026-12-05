@@ -218,6 +218,11 @@ export class MemoryStore implements Store {
     return fields.map((f) => h?.fields.get(f) ?? null);
   }
 
+  async hdel(key: string, fields: string[]) {
+    const h = this.hash(key, false);
+    for (const f of fields) h?.fields.delete(f);
+  }
+
   /** Test helper: number of live keys. */
   size(): number {
     for (const k of [...this.data.keys()]) this.live(k);

@@ -18,6 +18,7 @@
  * later build whose re-validation (revalidate.ts) replayed its log to exactly the same end tick and result. An entry keeps its
  * place on the board on every build; the pages offer its ghost on the builds in its validBuilds only.
  */
+import { createHash, timingSafeEqual } from 'node:crypto';
 import {
   MAX_RUN_TICKS,
   allBoards,
@@ -431,4 +432,72 @@ export async function readRun(ctx: Ctx, id: string) {
   if (!raw) throw notFound('no_run', `no run ${id}`);
   const r = JSON.parse(raw) as RunRecord;
   return { run: { ...r, validBuilds: validBuildsOf(r), name: (await nameOf(ctx, r.playerId)) ?? '?' } };
+}
+
+/**
+ * The boards' admin check (removePlayers): `authorization: Bearer <token>` with LEADERBOARD_ADMIN_TOKEN (the re-validation's token) or
+ * ADMIN_TOKEN (the invites' admin, admin.ts). Both sides are hashed and compared with timingSafeEqual. No token configured: 503; another
+ * token: 401.
+ */
+export function checkLeaderboardAdmin(ctx: Ctx, req: Request): void {
+  const tokens = [ctx.env.LEADERBOARD_ADMIN_TOKEN, ctx.env.ADMIN_TOKEN].filter((t): t is string => !!t);
+  if (tokens.length === 0)
+    throw new HttpError(
+      503,
+      'admin_not_configured',
+      'neither LEADERBOARD_ADMIN_TOKEN nor ADMIN_TOKEN is set',
+    );
+  const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.get('authorization') ?? '');
+  const given = createHash('sha256')
+    .update(m ? m[1] : '')
+    .digest();
+  const ok = tokens.some((t) => timingSafeEqual(given, createHash('sha256').update(t).digest()));
+  if (!m || !ok) throw new HttpError(401, 'unauthorized', 'the leaderboards admin needs the admin token');
+}
+
+/** At most this many players in one removal. */
+const MAX_REMOVE = 200;
+
+/**
+ * POST /api/leaderboards/admin/remove {players?: [player id], names?: [NAME]} (admin only, checkLeaderboardAdmin: the router checks it):
+ * the players' entries leave every board, their kept runs are deleted (so no ghost of theirs is offered any more), and their names are
+ * freed. Test entries and the filler (dev/leaderboard-filler.ts) go this way. Returns what it removed.
+ */
+export async function removePlayers(ctx: Ctx, body: Record<string, unknown>) {
+  const ids = new Set<string>();
+  const players = body.players ?? [];
+  const names = body.names ?? [];
+  if (!Array.isArray(players) || !Array.isArray(names))
+    throw bad('bad_remove', 'players and names must be arrays');
+  if (players.length + names.length === 0 || players.length + names.length > MAX_REMOVE)
+    throw bad('bad_remove', `name 1..${MAX_REMOVE} players`);
+  for (const p of players) {
+    if (typeof p !== 'string' || !LB_PLAYER_RE.test(p))
+      throw bad('bad_player', 'not a leaderboard player id');
+    ids.add(p);
+  }
+  for (const n of names) {
+    const holder = await ctx.store.get(key.name(cleanName(n, PLAYER_NAME_MAX)));
+    if (holder) ids.add(holder);
+  }
+  const removed: { playerId: string; name: string | null; entries: string[]; runs: string[] }[] = [];
+  for (const playerId of ids) {
+    const name = await nameOf(ctx, playerId);
+    const entries: string[] = [];
+    const runs = new Set<string>();
+    for (const board of allBoards()) {
+      const [e] = await ctx.store.hmget(key.entries(board.id), [playerId]);
+      const ranked = (await ctx.store.zscore(key.board(board.id), playerId)) !== null;
+      if (!e && !ranked) continue;
+      if (e) runs.add((JSON.parse(e) as BoardEntryRecord).runId);
+      await ctx.store.batch([{ op: 'zrem', key: key.board(board.id), member: playerId }]);
+      await ctx.store.hdel(key.entries(board.id), [playerId]);
+      entries.push(board.id);
+    }
+    for (const r of runs) await ctx.store.del(key.run(r));
+    if (name && (await ctx.store.get(key.name(name))) === playerId) await ctx.store.del(key.name(name));
+    await ctx.store.del(key.player(playerId));
+    removed.push({ playerId, name, entries, runs: [...runs] });
+  }
+  return { removed };
 }

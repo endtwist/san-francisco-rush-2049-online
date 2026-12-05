@@ -287,3 +287,53 @@ describe('name ownership', () => {
     expect((await claim(secretOf(3), 'f*ck')).status).toBe(400);
   });
 });
+
+describe('admin removal (LEADERBOARD_ADMIN_TOKEN or ADMIN_TOKEN)', () => {
+  const TOKEN = 'lb-admin-token-for-tests-0123456789';
+  const remove = (body: unknown, token?: string) =>
+    handle(
+      new Request('http://test/api/leaderboards/admin/remove', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': `10.3.0.${++ipCount}`,
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(body),
+      }),
+      ctx,
+    ).then(async (r) => ({ status: r.status, body: (await r.json()) as Record<string, any> }));
+
+  it('removes players by id or name from every board, deletes their runs and frees their names; needs the token', async () => {
+    const a = await submit(await submission(pads(100), { secret: secretOf(1), name: 'ALPHA' }));
+    const b = await submit(await submission(pads(110), { secret: secretOf(2), name: 'BRAVO' }));
+    await submit(await submission(pads(120), { secret: secretOf(3), name: 'KESTREL' }));
+    expect(a.status).toBe(201);
+    expect((await remove({ names: ['ALPHA'] })).status).toBe(503); // no token configured
+    ctx.env.LEADERBOARD_ADMIN_TOKEN = TOKEN;
+    expect((await remove({ names: ['ALPHA'] })).status).toBe(401);
+    expect((await remove({ names: ['ALPHA'] }, 'wrong-token-wrong-token-wrong-token')).status).toBe(401);
+    // the invites' admin token works too
+    ctx.env.ADMIN_TOKEN = 'invites-admin-token-0123456789abcdef';
+    expect((await remove({ players: ['lp00000000000000000000'] }, ctx.env.ADMIN_TOKEN)).status).toBe(200);
+    const r = await remove({ names: ['alpha'], players: [b.body.playerId] }, TOKEN);
+    expect(r.status).toBe(200);
+    const got = r.body.removed.map((x: any) => [x.name, x.entries.length, x.runs.length]);
+    expect(got.sort()).toEqual([
+      ['ALPHA', 2, 1],
+      ['BRAVO', 2, 1],
+    ]);
+    const board = await call(
+      'GET',
+      `/api/leaderboards/${boardId({ metric: 'time', track: 0, direction: 'forward' })}`,
+    );
+    expect(board.body.total).toBe(1);
+    expect(board.body.entries.map((e: any) => e.name)).toEqual(['KESTREL']);
+    expect((await call('GET', `/api/leaderboards/run/${a.body.runId}`)).status).toBe(404);
+    // the names are free again
+    expect((await submit(await submission(pads(130), { secret: secretOf(9), name: 'ALPHA' }))).status).toBe(
+      201,
+    );
+    expect((await remove({}, TOKEN)).status).toBe(400);
+  });
+});

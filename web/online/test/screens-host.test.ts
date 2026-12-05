@@ -316,15 +316,13 @@ describe('LobbyScreensHost', () => {
     expect(late.port.opened[0]).toMatchObject({ status: 'NO ROOM WITH THAT CODE', room: { in_room: 0 } });
   });
 
-  it('a room link with no session (no invite) tries no join: the screens open with the connection\'s reason', async () => {
+  it('a page with no invite connects (online play is public) and follows a room link', async () => {
     const port = new MemoryScreensPort();
     const host = new LobbyScreensHost(clientFor(lobby, ++ip, false), port, { pollMs: 1000, now: () => 0 });
-    await host.connect('NOPE');
-    expect(port.latest.connection).toBe(OnlineConnection.ERROR);
-    const why = port.latest.status;
-    expect(why).toBe('YOU NEED AN INVITE LINK');
+    await host.connect('OPEN');
+    expect(port.latest.connection).not.toBe(OnlineConnection.ERROR);
     await host.joinFromLink('ABCDEF');
     expect(port.opened).toHaveLength(1);
-    expect(port.opened[0]).toMatchObject({ status: why, room: { in_room: 0 } });
+    expect(port.opened[0]).toMatchObject({ status: 'NO ROOM WITH THAT CODE', room: { in_room: 0 } });
   });
 });

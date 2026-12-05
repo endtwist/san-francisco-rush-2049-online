@@ -426,8 +426,14 @@ function requireLobby(r: Room) {
 
 // ------------------------------------------------------------------ operations
 
-export async function createRoom(ctx: Ctx, s: Session, body: Record<string, unknown>): Promise<Room> {
+export async function createRoom(
+  ctx: Ctx,
+  s: Session,
+  body: Record<string, unknown>,
+  ip?: string,
+): Promise<Room> {
   await rateLimit(ctx, 'create', s.playerId);
+  if (ip) await rateLimit(ctx, 'createIp', ip);
   const name =
     body.name === undefined
       ? `${s.name} ROOM`.slice(0, ROOM_NAME_MAX).trim()
@@ -1098,6 +1104,7 @@ export async function quickMatch(
   ctx: Ctx,
   s: Session,
   body: Record<string, unknown>,
+  ip?: string,
 ): Promise<{ room: Room; created: boolean }> {
   const patch: Record<string, unknown> = {};
   if (body.mode !== undefined) patch.mode = body.mode;
@@ -1119,11 +1126,16 @@ export async function quickMatch(
       throw e;
     }
   }
-  const room = await createRoom(ctx, s, {
-    name: 'QUICK MATCH',
-    visibility: 'public',
-    region: reg,
-    settings: patch,
-  });
+  const room = await createRoom(
+    ctx,
+    s,
+    {
+      name: 'QUICK MATCH',
+      visibility: 'public',
+      region: reg,
+      settings: patch,
+    },
+    ip,
+  );
   return { room, created: true };
 }

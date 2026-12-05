@@ -7,11 +7,11 @@
  *   PORT=9000 npm run dev
  *   ONLINE_DEV_LIMIT_SCALE=1 npm run dev    # the production rate limits (default here: 20 times higher, since every local
  *                                           # browser tab, page and test run comes from one IP, 127.0.0.1)
- *   ONLINE_DEV_INVITE=<32 base64url chars> npm run dev   # the local invite's code (default: a random one)
- *   ONLINE_INVITES=off npm run dev          # no invites needed (never honoured on Vercel)
+ *   ONLINE_INVITES=on npm run dev           # the old invite gate back on (lib/server/invites.ts), with a local invite:
+ *   ONLINE_DEV_INVITE=<32 base64url chars>  #   its code (default: a random one); the dev server prints its link
  *
- * Online play needs an invite (lib/server/invites.ts). The in-memory store starts empty, so the dev server makes one invite at
- * start and prints its link: open it in the browser (or pass the code to web/test/online_e2e.mjs --invite) before playing.
+ * Online play is public: no invite is needed. With ONLINE_INVITES=on the in-memory store starts empty, so the dev server makes one
+ * invite at start and prints its link.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -83,7 +83,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   void startDevServer(port, ctx).then(async ({ url, ctx }) => {
     console.log(`[online] dev server on ${url}  (store: ${ctx.store.kind})`);
     if (!invitesRequired(ctx.env)) {
-      console.log('[online] invites are off (ONLINE_INVITES=off)');
+      console.log('[online] online play is public (no invites)');
       return;
     }
     if (ctx.store.kind !== 'memory') {

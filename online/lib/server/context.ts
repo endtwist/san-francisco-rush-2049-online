@@ -37,8 +37,11 @@ export interface ServerConfig {
     | 'session'
     | 'mutate'
     | 'create'
+    | 'createIp'
     | 'signal'
     | 'turn'
+    | 'turnIp'
+    | 'turnAll'
     | 'submit'
     | 'revalidate'
     | 'invite'
@@ -66,9 +69,15 @@ export const DEFAULT_SERVER_CONFIG: ServerConfig = {
     ip: [300, 60],
     session: [10, 60],
     mutate: [60, 60],
+    // room creation: per player, and per IP (online play is public and a session costs nothing, so a player id alone bounds little)
     create: [6, 60],
+    createIp: [30, 600],
     signal: [600, 60],
+    // TURN credentials (Cloudflare bills the relayed traffic): per player, per IP, and for the whole lobby. A page asks once per race;
+    // past a limit it plays on STUN alone (web/online/src/turn.ts falls back on any error)
     turn: [10, 60],
+    turnIp: [40, 600],
+    turnAll: [3000, 3600],
     // leaderboard submissions, per IP and per player: each one is a replay of the whole run
     submit: [6, 60],
     // ghost re-validation steps (revalidate.ts): an admin's deploy step, each step replays runs for up to 40 s

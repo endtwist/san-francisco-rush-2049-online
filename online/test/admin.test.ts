@@ -23,7 +23,12 @@ let ctx: Ctx;
 function setup(env: Record<string, string> = { ADMIN_TOKEN }) {
   clock = { t: 1_800_000_000_000 };
   const now = () => clock.t;
-  ctx = makeContext({ env, now, store: new MemoryStore(now), verifier: null });
+  ctx = makeContext({
+    env: { ONLINE_INVITES: 'on', ...env },
+    now,
+    store: new MemoryStore(now),
+    verifier: null,
+  });
 }
 
 function admin(

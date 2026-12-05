@@ -1,5 +1,6 @@
 /**
- * Invite links for the private preview. The deployment is public; online play is not. A tester opens a link
+ * Invite links: the private preview's gate, off since online play went public (owner decision 2026-12-05; invitesRequired: on only with
+ * ONLINE_INVITES=on). With the gate off, an old invite link (/i/<code>, ?invite=<code>) just opens the page. With it on, a tester opens a link
  * (`https://<host>/i/<code>`, or the page with `?invite=<code>` / `#invite=<code>`), which sets a browser session cookie, and
  * everything that costs or matters checks that session:
  *  - POST /api/session (so every bearer-token call: rooms, quick match, signalling, TURN credentials) and the anonymous room
@@ -75,15 +76,15 @@ function randomToken(bytes: number): string {
 export const newInviteCode = () => randomToken(INVITE_CODE_BYTES);
 
 /**
- * Whether online play needs an invite. Always on Vercel; elsewhere (`npm run dev`, tests) ONLINE_INVITES=off turns it off.
+ * Whether online play needs an invite. Online play is public (owner decision 2026-12-05): no invite is needed anywhere, on Vercel or
+ * off it. ONLINE_INVITES=on turns the gate back on (an operator's switch; the tests of the gate use it).
  */
 export function invitesRequired(env: Ctx['env']): boolean {
-  if (env.VERCEL) return true;
-  return env.ONLINE_INVITES !== 'off';
+  return env.ONLINE_INVITES === 'on';
 }
 
 export const inviteRequired = () =>
-  new HttpError(403, 'invite_required', 'you need an invite link to play online');
+  new HttpError(403, 'invite_required', 'online play is closed on this lobby (ONLINE_INVITES=on)');
 
 function inviteStatus(inv: InviteRecord, uses: number, now: number): InviteSummary['status'] {
   if (inv.revoked) return 'revoked';
@@ -217,7 +218,7 @@ export async function createRoomInvite(
   roomCode: string,
 ): Promise<{ code: string; invite: InviteRecord }> {
   const parent = await readInvite(ctx, parentInviteId);
-  if (!sessionsLive(parent, ctx.now()) || parent!.parentId) throw inviteRequired();   // one level: a friend's link does not breed
+  if (!sessionsLive(parent, ctx.now()) || parent!.parentId) throw inviteRequired(); // one level: a friend's link does not breed
   const day = ctx.now() + ROOM_INVITE_TTL_MS;
   return createInvite(ctx, {
     label: `room ${roomCode}`,
@@ -281,7 +282,7 @@ export async function redeemInvite(ctx: Ctx, req: Request, code: unknown): Promi
   const now = ctx.now();
   if (inv.revoked) throw new RedeemError('invite_revoked');
   if (inv.expiresAt !== null && now >= inv.expiresAt) throw new RedeemError('invite_expired');
-  if (inv.parentId && !(await inviteStillValid(ctx, inv.id))) throw new RedeemError('invite_revoked');   // the parent's ended
+  if (inv.parentId && !(await inviteStillValid(ctx, inv.id))) throw new RedeemError('invite_revoked'); // the parent's ended
 
   const held = await inviteSessionOf(ctx, req);
   if (held && held.inviteId === inv.id) {
@@ -323,6 +324,11 @@ export function codeFromUrl(url: URL, pathCode: string | undefined): string | nu
  */
 export async function redeemByLink(ctx: Ctx, req: Request, code: string | null): Promise<Response> {
   const headers = new Headers({ 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+  if (!invitesRequired(ctx.env)) {
+    // online play is public: an old invite link opens the page, and nothing is redeemed
+    headers.set('location', '/');
+    return new Response(null, { status: 303, headers });
+  }
   try {
     const { setCookie } = await redeemInvite(ctx, req, code);
     headers.set('set-cookie', setCookie);

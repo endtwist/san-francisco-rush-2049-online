@@ -26,7 +26,15 @@ import {
   redeemInvite,
   requireInvite,
 } from './invites.js';
-import { listBoards, readBoard, readRun, setPlayer, submitRun } from './leaderboards.js';
+import {
+  checkLeaderboardAdmin,
+  listBoards,
+  readBoard,
+  readRun,
+  removePlayers,
+  setPlayer,
+  submitRun,
+} from './leaderboards.js';
 import { revalidateRequest } from './revalidate-api.js';
 import { rateLimit } from './ratelimit.js';
 import {
@@ -114,8 +122,17 @@ export async function handle(req: Request, ctx: Ctx = defaultContext()): Promise
 function checkProtocol(req: Request) {
   const v = Number(req.headers.get(PROTOCOL_HEADER) ?? '1');
   if (v === PROTOCOL_VERSION) return;
-  if (req.method === 'POST' && !req.headers.has('authorization') && new URL(req.url).pathname.endsWith('/leave')) return;
-  throw new HttpError(426, 'outdated_client', `this page plays protocol ${v}, the lobby ${PROTOCOL_VERSION}: reload the page`);
+  if (
+    req.method === 'POST' &&
+    !req.headers.has('authorization') &&
+    new URL(req.url).pathname.endsWith('/leave')
+  )
+    return;
+  throw new HttpError(
+    426,
+    'outdated_client',
+    `this page plays protocol ${v}, the lobby ${PROTOCOL_VERSION}: reload the page`,
+  );
 }
 
 async function route(req: Request, ctx: Ctx): Promise<Response> {
@@ -131,6 +148,8 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
       protocolVersion: PROTOCOL_VERSION,
       store: ctx.store.kind,
       turnConfigured: turnConfigured(ctx.env),
+      // online play is public (owner decision 2026-12-05): no invite needed (invitesRequired is true only with ONLINE_INVITES=on)
+      onlinePublic: !invitesRequired(ctx.env),
       invitesRequired: invitesRequired(ctx.env),
       time: ctx.now(),
     });
@@ -189,7 +208,8 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
             : 'public, max-age=0, s-maxage=2, stale-while-revalidate=5',
         });
       }
-      if (m === 'POST') return json(room(await createRoom(ctx, await auth(), await body())), 201);
+      if (m === 'POST')
+        return json(room(await createRoom(ctx, await auth(), await body(), clientIp(req))), 201);
     }
     if (a === 'join' && b === undefined && m === 'POST') {
       const s = await auth();
@@ -198,7 +218,7 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
       return json(room(await joinRoom(ctx, s, id, { code: bd.code })));
     }
     if (a === 'quick' && b === undefined && m === 'POST') {
-      const r = await quickMatch(ctx, await auth(), await body());
+      const r = await quickMatch(ctx, await auth(), await body(), clientIp(req));
       return json({ ...room(r.room), created: r.created }, r.created ? 201 : 200);
     }
     if (a !== undefined) {
@@ -278,10 +298,17 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
     if (a === undefined && m === 'GET') return json(await listBoards(ctx));
     // the boards are open to everyone, invite or not (TIME TRIAL posting, owner decision 2026-12-05): reads, the ghosts' runs, and
     // the writes (a name, a run), which are rate limited per IP and per player and verified by a replay (leaderboards.ts)
-    if (a === 'player' && b === undefined && m === 'POST') return json(await setPlayer(ctx, req, await body()));
+    if (a === 'player' && b === undefined && m === 'POST')
+      return json(await setPlayer(ctx, req, await body()));
     if (a === 'submit' && b === undefined && m === 'POST')
       return json(await submitRun(ctx, req, await readJson(req, MAX_SUBMISSION_BODY)), 201);
     if (a === 'run' && b !== undefined && m === 'GET') return json(await readRun(ctx, b));
+    // the boards' admin (LEADERBOARD_ADMIN_TOKEN or ADMIN_TOKEN): remove players' entries, runs and names (test entries, dev/leaderboard-filler.ts)
+    if (a === 'admin' && b === 'remove' && m === 'POST') {
+      await rateLimit(ctx, 'revalidate', clientIp(req));
+      checkLeaderboardAdmin(ctx, req);
+      return json(await removePlayers(ctx, await body()), 200, { 'cache-control': 'no-store' });
+    }
     if (a === 'revalidate' && b === undefined && (m === 'POST' || m === 'GET'))
       return json(await revalidateRequest(ctx, req, m === 'POST' ? await body() : {}));
     if (a !== undefined && b === undefined && m === 'GET')
@@ -296,7 +323,7 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
   }
 
   if (area === 'turn' && a === undefined && m === 'POST') {
-    return json(await mintTurn(ctx, await auth()));
+    return json(await mintTurn(ctx, await auth(), clientIp(req)));
   }
 
   throw notFound('no_route', `${m} ${url.pathname} is not an endpoint`);

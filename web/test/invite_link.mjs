@@ -4,7 +4,7 @@
 // The code: --invite <code>, else RUSH_ONLINE_INVITE. The local lobby makes one invite at start and prints its link; start it with a
 // known code to pass the same one here:
 //   (cd online && ONLINE_DEV_INVITE=<32 base64url characters> npm run dev)
-// A lobby run with ONLINE_INVITES=off needs none (its /api/health says invitesRequired: false).
+// A public lobby (the default, production included) needs none: its /api/health says invitesRequired: false.
 
 /** The invite code to use, or null when the lobby needs none. Throws when it needs one and none was given. */
 export async function inviteCodeFor(lobbyUrl, args) {

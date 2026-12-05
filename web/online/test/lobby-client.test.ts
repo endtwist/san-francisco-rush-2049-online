@@ -84,11 +84,13 @@ describe('LobbyClient', () => {
     expect(msgs[0]).toMatchObject({ from: a.playerId, fromSeat: 0, kind: 'offer', data: 'sdp' });
   });
 
-  it('needs an invite for a session', async () => {
+  it('needs no invite for a session: online play is public', async () => {
     const outsider = clientFor(lobby, 8, false);
-    await expect(outsider.createSession('HOTEL')).rejects.toMatchObject({ status: 403, code: 'invite_required' });
-    expect(statusOf(await outsider.createSession('HOTEL').catch((e: unknown) => e))).toBe('YOU NEED AN INVITE LINK');
-    expect((await outsider.health()).ok).toBe(true); // health stays public
+    await outsider.createSession('HOTEL');
+    expect(outsider.playerId).toBeTruthy();
+    const room = await outsider.createRoom({});
+    expect(room.members).toHaveLength(1);
+    expect(await outsider.health()).toMatchObject({ ok: true, onlinePublic: true, invitesRequired: false });
   });
 
   it('turns error bodies and dead servers into LobbyError', async () => {

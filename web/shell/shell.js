@@ -87,70 +87,17 @@
     reduced: () => (!dev && storedGraphics() === 'enhanced' && governor.hqOff ? (governor.benchSlow && governor.level < GOVERNOR_HQ_OFF ? 'bench' : 'frames') : null),
   });
 
-  // ---- invites. A link opened as the page (?invite=<code> or #invite=<code>): the code goes to the lobby, which sets its
-  // HttpOnly session cookie (online/lib/server/invites.ts), and leaves the address bar at once. The lobby's own /i/<code> needs no
-  // script: it redirects here, with ?invite_status=<reason> when the link did not work. The lobby is the page's own origin unless
-  // RUSH_ONLINE_LOBBY / RUSH_LEADERBOARD name another. The page then asks the lobby whether this browser holds an invite
-  // (GET /api/invite) and says so: unlocked (the first time it sees one), or needed.
-  const INVITED_KEY = 'rush2049-invited';
-  const INVITE_FAILURES = {
-    invite_invalid: ['This invite link does not work', 'Check the link, or ask for a new one.'],
-    invite_expired: ['This invite has expired', 'Ask for a new invite link.'],
-    invite_revoked: ['This invite was withdrawn', 'Ask for a new invite link.'],
-    invite_used_up: ['This invite has been used up', 'Ask for a new invite link.'],
-    rate_limited: ['Too many tries', 'Try the link again in a few minutes.'],
-  };
-  function inviteFailed(reason) {
-    const [title, text] = INVITE_FAILURES[reason] || INVITE_FAILURES.invite_invalid;
-    site.toast('error', title, text, 9000);
-  }
-  function inviteUnlocked() {
-    site.toast('success', "You're in", 'Online play unlocked.', 8000);
-    try { localStorage.setItem(INVITED_KEY, '1'); } catch (e) { /* no storage */ }
-  }
-  function takeInvite() {
+  // ---- old invite links. Online play is public (owner decision 2026-12-05): a link from the invite-only preview (?invite=<code>,
+  // #invite=<code>, or the lobby's /i/<code>, which now just redirects here) opens the page as it is; the code leaves the address bar.
+  function dropInviteFromUrl() {
     const hash = new URLSearchParams(location.hash.slice(1));
-    const code = query.get('invite') || hash.get('invite');
-    const failure = query.get('invite_status');
-    if (code || failure || hash.has('invite')) {
-      const clean = new URL(location.href);
-      clean.searchParams.delete('invite');
-      clean.searchParams.delete('invite_status');
-      if (hash.has('invite')) clean.hash = '';
-      history.replaceState(null, '', clean.href);
-    }
-    const lobbySetting = settings.RUSH_ONLINE_LOBBY || settings.RUSH_LEADERBOARD;
-    const lobby = (lobbySetting || location.origin).replace(/\/+$/, '');
-    let told = false;
-    const redeemed = !code ? Promise.resolve() : fetch(lobby + '/api/invite', {
-      method: 'POST', credentials: 'include', referrerPolicy: 'no-referrer',
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
-    }).then((r) => {
-      told = true;
-      if (r.ok) { status('invite accepted: online play is open'); inviteUnlocked(); return; }
-      status('that invite link does not work');
-      return r.json().catch(() => ({})).then((j) => inviteFailed(r.status === 429 ? 'rate_limited' : j.error));
-    }).catch(() => {
-      told = true;
-      site.toast('error', 'The lobby cannot be reached', 'Your invite could not be checked. Try the link again later.', 9000);
-    });
-    if (failure) { told = true; inviteFailed(failure); }
-    // whether this browser holds an invite: only where there is a lobby (the deployment's page, or an online / leaderboards URL)
-    if (!lobbySetting) return redeemed;
-    redeemed.then(() => fetch(lobby + '/api/invite', { credentials: 'include' }))
-      .then((r) => (r && r.ok ? r.json() : null)).catch(() => null)
-      .then((j) => {
-        if (!j || told) return;
-        let seen = null;
-        try { seen = localStorage.getItem(INVITED_KEY); } catch (e) { /* no storage */ }
-        if (j.invited && seen !== '1') inviteUnlocked();
-        else if (j.required && !j.invited) {   // said once per tab
-          let said = null;
-          try { localStorage.removeItem(INVITED_KEY); said = sessionStorage.getItem(INVITED_KEY); sessionStorage.setItem(INVITED_KEY, 'needed'); } catch (e) { /* no storage */ }
-          if (!said) site.toast('info', 'Online play is invite-only', 'Open your invite link to race online. Everything else is open.', 9000);
-        }
-      });
-    return redeemed;
+    if (!query.has('invite') && !query.has('invite_status') && !hash.has('invite')) return Promise.resolve();
+    const clean = new URL(location.href);
+    clean.searchParams.delete('invite');
+    clean.searchParams.delete('invite_status');
+    if (hash.has('invite')) clean.hash = '';
+    history.replaceState(null, '', clean.href);
+    return Promise.resolve();
   }
 
   // ---- the pack: files kept in their own IndexedDB database, written into each instance's file system before main()
@@ -769,7 +716,7 @@
   site.deviceCheck().then(() => {
     compiledWasm = fetchWasm();   // the module's code downloads alongside the page's own checks
     compiledWasm.catch(() => {});
-    return Promise.all([loadTexturePack(), takeInvite(), loadBundledPack()]);
+    return Promise.all([loadTexturePack(), dropInviteFromUrl(), loadBundledPack()]);
   }).then(([files]) => {
     texturePack = files;
     texturePackControls();

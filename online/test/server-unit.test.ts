@@ -97,8 +97,8 @@ describe('sessions', () => {
     expect((await p.ok('PUT', '/api/session', { name: 'APEX' })).name).toBe('APEX');
     const anon = new Player('X', 'http://test', inProcess(ctx), '1.1.1.1');
     expect((await anon.call('GET', '/api/session')).status).toBe(401);
-    expect((await anon.call('POST', '/api/session', { name: 'RACER' })).body.error).toBe('invite_required');
-    await anon.openInvite(await (invite ??= testInvite(ctx)));
+    // online play is public: a browser with no invite gets a session
+    expect((await anon.call('POST', '/api/session', { name: 'RACER' })).status).toBe(201);
     expect((await anon.call('POST', '/api/session', { name: 'bad_name' })).body.error).toBe('name_charset');
   });
   it('validates build and ROM hashes (hashes only)', async () => {
@@ -115,6 +115,21 @@ describe('sessions', () => {
 });
 
 describe('rooms', () => {
+  it('limits room creation per IP as well as per player (quick match included)', async () => {
+    ctx.config.limits = { ...ctx.config.limits, create: [100, 60], createIp: [3, 600], session: [100, 60] };
+    const ps = await Promise.all(
+      [0, 1, 2, 3].map((i) => new Player(`R${i}`, 'http://test', inProcess(ctx), '6.6.6.6').login()),
+    );
+    const got = [];
+    for (const [i, p] of ps.entries())
+      got.push(
+        (await p.call('POST', i === 3 ? '/api/rooms/quick' : '/api/rooms', i === 3 ? { mode: 'stunt' } : {}))
+          .status,
+      );
+    expect(got).toEqual([201, 201, 201, 429]);
+    const other = await new Player('S', 'http://test', inProcess(ctx), '6.6.6.7').login();
+    expect((await other.call('POST', '/api/rooms', {})).status).toBe(201);
+  });
   it('creates a public room that the browser lists, with filters and CDN caching (without invites)', async () => {
     setup({ ONLINE_INVITES: 'off' });
     const h = await player('HOST');
@@ -224,7 +239,13 @@ describe('rooms', () => {
     await g.ok('POST', `/api/rooms/${room.id}/ready`);
     const { room: r } = await h.ok('POST', `/api/rooms/${room.id}/start`);
     const { room: end } = await h.ok('POST', `/api/rooms/${room.id}/finish`, {
-      results: { raceNo: r.match.raceNo, places: [{ seat: 0, timeMs: -1, score: 48250 }, { seat: 1, timeMs: -1, score: 12900 }] },
+      results: {
+        raceNo: r.match.raceNo,
+        places: [
+          { seat: 0, timeMs: -1, score: 48250 },
+          { seat: 1, timeMs: -1, score: 12900 },
+        ],
+      },
     });
     expect(end.phase).toBe('lobby');
   });
@@ -423,7 +444,11 @@ describe('rooms', () => {
     const res = await inProcess(ctx)(
       new Request('http://test/api/rooms', {
         method: 'POST',
-        headers: { authorization: `Bearer ${h.token}`, 'content-type': 'application/json', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
+        headers: {
+          authorization: `Bearer ${h.token}`,
+          'content-type': 'application/json',
+          [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
+        },
         body: '{nope',
       }),
     );
@@ -546,6 +571,33 @@ describe('TURN credentials', () => {
     const anon = new Player('X', 'http://test', inProcess(ctx), '9.9.9.9');
     expect((await anon.call('POST', '/api/turn')).status).toBe(401);
   });
+
+  it('limits credentials per IP and for the whole lobby (online play is public: new sessions cost nothing)', async () => {
+    const fake: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({ iceServers: [{ urls: ['turn:t:3478'], username: 'u', credential: 'c' }] }),
+      );
+    setup({ CLOUDFLARE_TURN_KEY_ID: 'k', CLOUDFLARE_TURN_KEY_API_TOKEN: 't' }, fake);
+    ctx.config.limits = {
+      ...ctx.config.limits,
+      turn: [100, 60],
+      turnIp: [3, 600],
+      turnAll: [5, 3600],
+      session: [100, 60],
+    };
+    const sameIp = await Promise.all(
+      [0, 1, 2, 3].map((i) => new Player(`P${i}`, 'http://test', inProcess(ctx), '7.7.7.7').login()),
+    );
+    const got = [];
+    for (const p of sameIp) got.push((await p.call('POST', '/api/turn')).status);
+    expect(got).toEqual([200, 200, 200, 429]);
+    const others = await Promise.all(
+      [1, 2, 3].map((i) => new Player(`Q${i}`, 'http://test', inProcess(ctx), `7.7.8.${i}`).login()),
+    );
+    const more = [];
+    for (const p of others) more.push((await p.call('POST', '/api/turn')).status);
+    expect(more).toEqual([200, 200, 429]); // the lobby's cap: 5 an hour here
+  });
 });
 
 describe('health', () => {
@@ -553,6 +605,8 @@ describe('health', () => {
     const h = await player('HOST');
     expect(await h.ok('GET', '/api/health')).toMatchObject({
       ok: true,
+      onlinePublic: true,
+      invitesRequired: false,
       store: 'memory',
       turnConfigured: false,
       protocolVersion: PROTOCOL_VERSION,
@@ -566,7 +620,11 @@ describe('protocol version', () => {
     const r = await h.call('POST', '/api/rooms', { name: 'OLD', settings: {} });
     expect(r.status).toBe(201);
     h.protocol = PROTOCOL_VERSION - 1;
-    for (const [method, path] of [['GET', '/api/rooms'], ['GET', `/api/rooms/${r.body.room.id}`], ['GET', '/api/signal?roomId=x']] as const) {
+    for (const [method, path] of [
+      ['GET', '/api/rooms'],
+      ['GET', `/api/rooms/${r.body.room.id}`],
+      ['GET', '/api/signal?roomId=x'],
+    ] as const) {
       const old = await h.call(method, path);
       expect(old.status).toBe(426);
       expect(old.body.error).toBe('outdated_client');

@@ -108,8 +108,8 @@ the game, with no game logic:
   applied on restart), fullscreen, the controls.
 - **Controls help:** F1, and shown on its own for the first three visits. The glyphs are Kenney's Input Prompts (CC0), in
   `shell/prompts.svg`, written by `tools/input_prompts.py` from the pack's zip.
-- **Invites:** a toast when an invite link is accepted or does not work, and when online play needs one (`GET /api/invite`).
-  The invite query is dropped from the address bar at once.
+- **Old invite links:** online play is public, so the page has no invite prompt; a link from the invite-only preview (`?invite=`,
+  `#invite=`) opens the page, and the code is dropped from the address bar at once.
 - `og.jpg` (the link preview, 1200 x 630: the same art, `tools/title_art.py`), `shell/favicon.svg` and `shell/icon-180.png` are served
   from the site's root
   (`online/scripts/stage_public.sh`).
@@ -236,9 +236,8 @@ task every other field; the game's field itself costs about 0.6 ms (Node).
 ```sh
 web/build.sh app                                                              # app + online-page.js
 web/serve.py &
-CODE=$(node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))")   # the lobby's invite (online/README.md "Invites")
-(cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 ONLINE_DEV_INVITE=$CODE npm run dev) &
-node web/test/online_e2e.mjs --pages 2 --invite $CODE --out /tmp/online-e2e/run   # --delay 40 --jitter 30 --loss 0 --laps 1
+(cd online && ONLINE_ALLOWED_ORIGINS=http://localhost:8049 npm run dev) &        # online play is public: no invite
+node web/test/online_e2e.mjs --pages 2 --out /tmp/online-e2e/run   # --delay 40 --jitter 30 --loss 0 --laps 1
 # --gl metal: on the GPU (ANGLE/Metal) instead of SwiftShader; the report has startTimeline, zoneSamples and frame work percentiles
 ```
 
@@ -298,10 +297,10 @@ asks first, then takes the page back to its room lobby. The others see the seat 
 the car over (a host that leaves hands over as a host that drops does), and the results list the seat as DNF, after every car that
 finished (`web/online/src/left-seats.ts`). A seat taken over after a lost connection is listed as DNF the same way.
 
-`web/test/human_e2e.mjs --invite $CODE` plays the page's first minutes the way a person does: a click, then Return and the arrows,
+`web/test/human_e2e.mjs` plays the page's first minutes the way a person does: a click, then Return and the arrows,
 with the page's defaults (a Controller Pak, real sound, the browsers' autoplay rule in force). Return on the MAIN MENU's ONLINE row
-must open the ONLINE screens; one page creates a room, a second joins it from BROWSE ROOMS, and a page without an invite stays on
-the ONLINE screens with YOU NEED AN INVITE LINK. The first page's sound must start with its first click and not be silent.
+must open the ONLINE screens; one page creates a room, a second joins it from BROWSE ROOMS, and a third that never opened an invite
+link creates a room of its own (online play is public). The first page's sound must start with its first click and not be silent.
 
 Each page is its own browser context. The pages drive the ONLINE screens with keys (NAME, CREATE ROOM or BROWSE ROOMS, READY,
 START RACE), race with the drone pilot over WebRTC with a 40 + 0..30 ms link, and must end at ONLINE RESULTS with the same results

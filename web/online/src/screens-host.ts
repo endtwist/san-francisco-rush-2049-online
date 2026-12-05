@@ -71,7 +71,7 @@ const STATUS_OF_CODE: Record<string, string> = {
   too_many_players: 'TOO MANY PLAYERS FOR THAT',
   rate_limited: 'TOO MANY REQUESTS - WAIT A MOMENT',
   unauthorized: 'SESSION EXPIRED',
-  invite_required: 'YOU NEED AN INVITE LINK',
+  invite_required: 'ONLINE PLAY IS CLOSED', // a lobby with the old invite gate switched back on (ONLINE_INVITES=on)
   superseded: 'CONNECTION LOST: OPENED IN ANOTHER TAB',
   outdated_client: 'NEW VERSION OUT: PLEASE RELOAD THE PAGE',
   [NETWORK_ERROR]: 'LOBBY UNREACHABLE',

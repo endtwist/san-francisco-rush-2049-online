@@ -2,10 +2,9 @@
  * The room link: "Copy invite", a site button over the ONLINE screens while the player is in a room, copies a link that takes a friend
  * straight into that room, and a page opened with that link joins the room.
  *
- * The link is `<page>?invite=<room invite>&room=<room code>`. The room invite is an invite code the lobby makes for the asking member
- * (online/lib/server/invites.ts createRoomInvite: under the member's own invite, 32 uses, a day, live only while the member's invite
- * is): a friend without the site's invite cookie gets one from it through the usual ?invite= redemption (web/shell/shell.js
- * takeInvite). The 6-character room code alone never opens the invite gate. With a lobby that needs no invites the link is `?room=` only.
+ * The link is `<page>?room=<room code>` on the page's own address (rush.gross.is, or whichever host the page was opened on): online play
+ * is public, so the lobby makes no room invite. With the old invite gate switched on (ONLINE_INVITES=on) the lobby adds a room invite
+ * (online/lib/server/invites.ts createRoomInvite) and the link is `<page>?invite=<room invite>&room=<room code>`.
  */
 import type { LobbyClient } from '../lobby-client.js';
 import type { LobbyScreensHost } from '../screens-host.js';

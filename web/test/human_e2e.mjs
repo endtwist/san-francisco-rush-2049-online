@@ -1,8 +1,8 @@
 // web/test/human_e2e.mjs -- the deployed page's first minutes as a person plays them: a click, then the keyboard's Return (START) and
 // arrows only, with the page's defaults (a Controller Pak, no test settings, real sound). Two checks:
 //   1. ONLINE: Return on the MAIN MENU's ONLINE row opens the ONLINE screens (not the local game's PLAYERS / mode select / race); a
-//      page with an invite creates a room with CREATE ROOM and a second one joins it from BROWSE ROOMS; a page without an invite stays
-//      on the ONLINE screens with "YOU NEED AN INVITE LINK", and CREATE ROOM there starts nothing.
+//      page creates a room with CREATE ROOM and a second one joins it from BROWSE ROOMS; a third page that never opened an invite link
+//      creates a room of its own too (online play is public, owner decision 2026-12-05).
 //   2. Sound: the page's AudioContext runs after the first press, and its output (an AnalyserNode on the mixer's worklet node) is not
 //      silent. With the start gate (the default, --gate 1: ?RUSH_GATE=1, which automation otherwise skips) that first press is the
 //      gate's own key: the context must run right after it, before any other click or key; with --gate 0 it is the first click. Headless Chromium lets every AudioContext run, so the page gets the browsers' autoplay rule here as a stand-in: a context
@@ -45,7 +45,6 @@ const MAIN_MENU = 512, MAIN_MENU_ONLINE_ROW = 5;
 // the game's state word: the local game's screens after the MAIN MENU (PLAYERS, the mode select, the track select), and the ONLINE screens
 const LOCAL_GAME_STATES = [0x20, 0x40, 0x80, 0x100, 0x4000];
 const ONLINE_SCREENS_STATE = 0x10000000;
-const INVITE_TEXT = 'YOU NEED AN INVITE LINK';
 
 const browser = await chromium.launch({ headless: true, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] });
@@ -216,17 +215,12 @@ try {
   say(`page1: joined room ${joined.room.code}; the host sees 2 players`);
   await guest.page.screenshot({ path: path.join(out, 'page1_room.png') });
 
-  // no invite: the ONLINE screens say so, and CREATE ROOM starts nothing
+  // no invite: online play is public, so CREATE ROOM makes a room all the same
   await toOnline(outsider);
-  await waitFor(outsider, `"${INVITE_TEXT}"`, (s) => s.status === INVITE_TEXT, 15000);
   await toRow(outsider, ONLINE_ROW.CREATE, (w) => (screenOf(w) === SC.ONLINE ? rowOf(w) : -1));
   await press(outsider, 'Enter');
-  await sleep(3000);
-  const after = await state(outsider);
-  if (LOCAL_GAME_STATES.includes(after.gameState) || after.gameState !== ONLINE_SCREENS_STATE)
-    fail(`page2 (no invite): CREATE ROOM left the ONLINE screens (game state 0x${after.gameState.toString(16)})`);
-  if (after.room) fail('page2 (no invite): it is in a room');
-  say(`page2: no invite -> "${after.status}", still on the ONLINE screens (where ${after.where})`);
+  const own = await waitFor(outsider, 'a room of its own (no invite)', (s) => screenOf(s.where) === SC.LOBBY && s.room, 20000);
+  say(`page2: no invite -> its own room ${own.room.code}`);
   await outsider.page.screenshot({ path: path.join(out, 'page2_no_invite.png') });
 } catch (e) {
   fail(String(e.message || e));
