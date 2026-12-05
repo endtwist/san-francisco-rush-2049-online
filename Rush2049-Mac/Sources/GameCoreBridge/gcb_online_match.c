@@ -12,7 +12,7 @@
  *   seat's car and colour (OnlineSeat.colour: the paint of the car's three paint slots; -1 the car's own);
  *   race and circuit: the AI seats are the drones (cars = humans + AI seats, at most 16); battle and stunt have no drones (up to 16
  *   humans: lane seats16's tables);
- *   battle: OnlineMatch.teams 0: every player on a team of his own (players 0..3); 1: two teams, the seats alternating; the win rule
+ *   battle: each player's team is online_battle_team's (online_link.h: TEAMS on, the player's TEAM pick; off, a team of his own); the win rule
  *   is points when points is set, else minutes;
  *   circuit: OnlineMatch.track is the circuit (0-3); a series is one match per race: OnlineMatch.circuit_race is the race, standings each
  *   seat's points so far (the car of a seat: the humans in seat order, then the AI seats in seat order: the drones);
@@ -39,7 +39,7 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
         out->seat_port[s] = 1 + humans;
         out->seat_car[humans].car = seat->car >= 0 && seat->car <= 12 ? seat->car : 2;
         out->seat_car[humans].paint = seat->colour >= 0 ? seat->colour : -1;
-        out->seat_car[humans].team = m->teams ? humans % 2 : humans % 4;
+        out->seat_car[humans].team = online_battle_team(m->seats, m->seat_count, m->teams, s);
         memcpy(out->seat_car[humans].name, seat->name, sizeof out->seat_car[humans].name - 1);
         humans++;
     }

@@ -540,6 +540,13 @@ static void car_change_open_for(int purpose)
     unl_recompute();                           /* the car list's unlocks from that profile, as the PLAYERS screen does */
     /* SELECT MODE rows: 0 single race, 6 battle (a TIME TRIAL's car: a single race's) */
     game_mode = purpose == 1 && room()->settings.mode == ONLINE_MODE_BATTLE ? 6 : 0;
+    /* NEW: a battle room's TEAM row opens on the team the room has for this player (online_battle_team: the pick, or the default) */
+    if (game_mode == 6) {
+        const OnlineRoomState *r = room();
+        int t = online_battle_team(r->seats, ONLINE_MAX_SEATS, r->settings.teams, r->your_seat);
+        if (r->your_seat >= 0 && r->your_seat < ONLINE_MAX_SEATS && r->seats[r->your_seat].team >= 0) t = r->seats[r->your_seat].team;
+        ARRAY_AT(team_table, 0) = (s8)(t >= 0 && t < ONLINE_TEAMS ? t : 0);
+    }
     g_car_saved_choice = ARRAY_AT(car_choice, 0);
     if (purpose == 2) ARRAY_AT(car_choice, 0) = (s8)screens.tcar;
     g_car_select = purpose;
@@ -561,8 +568,15 @@ static void car_select_watch(void)
     else if (next == 0x40000u) {               /* confirmed */
         s32 car = ARRAY_AT(car_choice, 0);
         s32 colour = car_colour.current[array_index(car, 13, __LINE__)];
-        post_kind(ONLINE_ACT_CHANGE_CAR, car, colour);
-        fprintf(stderr, "[online] car select: car %d colour %d (field %u)\n", car, colour, boot_os_field());
+        OnlineAction a;
+        memset(&a, 0, sizeof a);
+        a.kind = ONLINE_ACT_CHANGE_CAR;
+        a.value = car;
+        a.value2 = colour;
+        /* NEW: a battle room's car select: the TEAM row's team goes to the room too (the race's team with TEAMS on) */
+        a.team = game_mode == 6 ? ARRAY_AT(team_table, 0) : -1;
+        post(&a);
+        fprintf(stderr, "[online] car select: car %d colour %d team %d (field %u)\n", car, colour, a.team, boot_os_field());
     }
     game_mode = g_car_saved_mode;
     if (g_car_select == 2) ARRAY_AT(car_choice, 0) = g_car_saved_choice;
@@ -591,6 +605,8 @@ static const char *on_off(int on, char *b, size_t n) { gval(b, n, on ? 148 : 147
 enum { CR_NAME, CR_VIS, CR_MAX, CR_MODE, CR_TRACK, CR_LAPS, CR_TEAMS, CR_POINTS, CR_MINUTES, CR_AIFILL, CR_AILEVEL, CR_CATCHUP, CR_CREATE };
 enum { LB_READY, LB_CAR, LB_SETTINGS, LB_LEAVE, LB_WATCH };
 /* NEW: the room lobby row `row` as its action (LB_*): the rows build_rows made (the host's ROOM SETTINGS row, a late joiner's WATCH RACE) */
+/* NEW: the CREATE ROOM / ROOM SETTINGS row `row` as its CR_*: the rows are CR_NAME.. in order, CATCH UP left out where it does not act */
+static int create_act(int row) { return row >= CR_CATCHUP && !mode_has_ai(g_cs.mode) ? row + 1 : row; }
 static int lobby_act(int row) { return row >= 0 && row < g_nrows ? g_lobby_acts[row] : -1; }
 static void add_lobby_row(int act, const char *label, int on) { if (g_nrows < MAXROWS) g_lobby_acts[g_nrows] = act; add_row(0, label, 0, on); }
 /* NEW: the room races a race this player has no car in (a late joiner, never one who left the race): it may watch it (web/online spectator) */
@@ -759,8 +775,11 @@ static void build_rows(void)
         snprintf(v, sizeof v, "%d", g_cs.minutes); add_row(1, "MINUTES", v, m == ONLINE_MODE_BATTLE || m == ONLINE_MODE_STUNT);
         add_row(1, "AI FILL", on_off(g_cs.ai_fill, v, sizeof v), mode_has_ai(m));
         gval(v, sizeof v, 371u + (u32)g_cs.ai_level); add_row(1, "AI LEVEL", v, mode_has_ai(m) && g_cs.ai_fill);   /* NORMAL .. EXTREME */
-        add_row(1, "CATCH UP", on_off(g_cs.catch_up, v, sizeof v), 1);
+        /* NEW: CATCH UP only where it acts: the drones' catch-up (race_frame.c race_drone_catchup) runs in a race or a circuit; battle and
+         * stunt have no drones, so the row is left out (CREATE ROOM moves up one: create_act maps the rows to CR_*) */
+        if (mode_has_ai(m)) add_row(1, "CATCH UP", on_off(g_cs.catch_up, v, sizeof v), 1);
         add_row(0, g_edit_room ? "SAVE SETTINGS" : "CREATE ROOM", 0, 1);
+        if (g_sel[SC_CREATE] >= g_nrows) g_sel[SC_CREATE] = g_nrows - 1;   /* CREATE ROOM, when CATCH UP left the rows */
         break; }
     case SC_BROWSE:
         g_title = "BROWSE ROOMS";
@@ -1045,10 +1064,14 @@ static void create_change(int row, int d)
     case CR_NAME: entry_open(ENTRY_ROOM_NAME, g_cname); break;
     case CR_VIS: g_cpriv ^= 1; break;
     case CR_MAX: g_cs.max_seats = wrap(g_cs.max_seats, d, 2, ONLINE_MAX_SEATS); break;
-    case CR_MODE:
+    case CR_MODE: {
+        int had_ai = mode_has_ai(g_cs.mode);
         g_cs.mode = wrap(g_cs.mode, d, 0, ONLINE_MODE_COUNT - 1);
         if (g_cs.track >= online_track_count(g_cs.mode)) g_cs.track = 0;
-        break;
+        /* NEW: CATCH UP came or went: the rows after it changed kind (a label + value pill, or the CREATE ROOM button), so the screen's
+         * pills are built again for the new rows (the frame handler rebuilds a freed screen) */
+        if (mode_has_ai(g_cs.mode) != had_ai) screen_free();
+        break; }
     case CR_TRACK: g_cs.track = wrap(g_cs.track, d, 0, online_track_count(g_cs.mode) - 1); break;
     case CR_LAPS: g_cs.laps = wrap(g_cs.laps, d, 1, 8); break;
     case CR_TEAMS: g_cs.teams ^= 1; break;
@@ -1089,6 +1112,7 @@ static void create_submit(void)
     memset(&a, 0, sizeof a);
     a.kind = g_edit_room ? ONLINE_ACT_SETTINGS : ONLINE_ACT_CREATE;
     a.settings = g_cs;
+    if (!mode_has_ai(g_cs.mode)) a.settings.catch_up = 1;   /* NEW: no CATCH UP row there: the room's default (ON), which nothing reads */
     a.is_private = g_cpriv;
     a.region = ONLINE_REGION_US_EAST;
     snprintf(a.text, sizeof a.text, "%s", g_cname);
@@ -1214,7 +1238,7 @@ static void input(void)
     if (!g_hrow && (rp & (B_LEFT | B_RIGHT)) && g_rows[sel].kind == 1) {
         int d = (rp & B_LEFT) ? -1 : 1;
         snd_side(rp);
-        if (g_sc == SC_CREATE && sel != CR_NAME) create_change(sel, d);
+        if (g_sc == SC_CREATE && create_act(sel) != CR_NAME) create_change(create_act(sel), d);
         if (g_sc == SC_TRIAL) trial_change(sel, d);
         build_rows();
         return;
@@ -1230,8 +1254,8 @@ static void input(void)
         else if (sel == 4) entry_open(ENTRY_NAME, g_state.player_name);
         break;
     case SC_CREATE:
-        if (sel == CR_CREATE) create_submit();
-        else { create_change(sel, 1); build_rows(); }
+        if (create_act(sel) == CR_CREATE) create_submit();
+        else { create_change(create_act(sel), 1); build_rows(); }
         break;
     case SC_LOBBY:
         if (!g_rowon[sel]) break;   /* a row that is off (START RACE / READY, ROOM SETTINGS while the room races): nothing is posted */
@@ -1349,7 +1373,7 @@ int online_screens_where(void)
 {
     if (gstate == 0x10u && (u32)gstate_next == 0x10u && boot_res_overlay == 1) return 512 + (int)menu_sel;   /* the MAIN MENU */
     if ((u32)gstate_next != 0x10000000u) return -1;
-    return g_sc * 16 + g_sel[g_sc] + (g_entry != ENTRY_NONE ? 256 : 0);
+    return g_sc * 16 + (g_sc == SC_CREATE ? create_act(g_sel[g_sc]) : g_sel[g_sc]) + (g_entry != ENTRY_NONE ? 256 : 0);   /* CREATE: CR_* */
 }
 
 /* NEW: the host's open request (online_link_request_open: a room link the page joined, or failed to): the room lobby when the published
@@ -1568,15 +1592,6 @@ static void draw_lobby(void)
     }
     /* 16 seats, two columns of 8 (results-screen cells) */
     const s32 ty = 47, rh = 10;
-    for (int s = 0; s < ONLINE_MAX_SEATS; s++) {
-        const OnlineSeat *seat = &r->seats[s];
-        int col = s / 8, row = s % 8;
-        s32 x = col == 0 ? 6 : 162;
-        int picked = g_pick && s == g_pick_seat;
-        int used = seat->kind == ONLINE_SEAT_HUMAN, open = seat->kind != ONLINE_SEAT_CLOSED;
-        cell(x, ty + row * rh, 152, rh - 1, picked ? 0x80 : 0, seat->is_you || picked ? 0x40 : 0, used ? 0x80 : 0x30, open ? 0xC0 : 0x60);
-    }
-    depth(0.0f);
     font(12);
     /* a seat's columns in its cell: the number, the name, the car ("C13") and the status right-aligned at the cell's end; the car column
      * sits by the widest status the room can show now (RACING only while it races), so a name has every pixel left of it: 85 of the
@@ -1588,7 +1603,25 @@ static void draw_lobby(void)
     if (r->phase == ONLINE_PHASE_RACING && text_w(hstr("RACING")) > status_w) status_w = text_w(hstr("RACING"));
     if (r->phase == ONLINE_PHASE_RACING && r->race_seats != 0 && text_w(hstr("WAITING")) > status_w) status_w = text_w(hstr("WAITING"));
     const s32 status_right = 149, car_right = status_right - status_w - 2;
-    const s32 name_left = 16, name_right = car_right - text_w(hstr("C16")) - 2;
+    /* NEW: a battle room: each player's team colour (online_battle_team: what the race gives him) as a swatch left of the car */
+    const int battle = mode == ONLINE_MODE_BATTLE;
+    const s32 swatch_w = 7, swatch_right = car_right - text_w(hstr("C16")) - 2;
+    const s32 name_left = 16, name_right = swatch_right - (battle ? swatch_w + 3 : 0);
+    for (int s = 0; s < ONLINE_MAX_SEATS; s++) {
+        const OnlineSeat *seat = &r->seats[s];
+        int col = s / 8, row = s % 8;
+        s32 x = col == 0 ? 6 : 162;
+        int picked = g_pick && s == g_pick_seat;
+        int used = seat->kind == ONLINE_SEAT_HUMAN, open = seat->kind != ONLINE_SEAT_CLOSED;
+        cell(x, ty + row * rh, 152, rh - 1, picked ? 0x80 : 0, seat->is_you || picked ? 0x40 : 0, used ? 0x80 : 0x30, open ? 0xC0 : 0x60);
+        int team = battle && used ? online_battle_team(r->seats, ONLINE_MAX_SEATS, st->teams, s) : -1;
+        if (team >= 0) {
+            static const u8 team_rgb[ONLINE_TEAMS][3] = { { 0x30, 0x60, 0xFF }, { 0xF0, 0x20, 0x20 }, { 0xFF, 0xE0, 0x10 }, { 0x20, 0xD0, 0x40 } };   /* BLUE RED YELLOW GREEN */
+            cell(x + swatch_right - swatch_w, ty + row * rh + 1, swatch_w, rh - 3, team_rgb[team][0], team_rgb[team][1], team_rgb[team][2], 0xFF);
+        }
+    }
+    depth(0.0f);
+    font(12);
     for (int s = 0; s < ONLINE_MAX_SEATS; s++) {
         const OnlineSeat *seat = &r->seats[s];
         int col = s / 8, row = s % 8;

@@ -165,3 +165,21 @@ void online_link_view_regions(void (*add)(void *user, const void *p, size_t n), 
     add(user, &pump_user, sizeof pump_user);
     add(user, &open_requested, sizeof open_requested);
 }
+
+int online_battle_team(const OnlineSeat *seats, int count, int teams, int seat)
+{
+    if (count > ONLINE_MAX_SEATS) count = ONLINE_MAX_SEATS;
+    if (seat < 0 || seat >= count || seats[seat].kind != ONLINE_SEAT_HUMAN) return -1;
+    int order = 0, human = 0, first = -1, one_team = 1;
+    for (int s = 0; s < count; s++) {
+        if (seats[s].kind != ONLINE_SEAT_HUMAN) continue;
+        if (s == seat) order = human;
+        int t = seats[s].team >= 0 && seats[s].team < ONLINE_TEAMS ? seats[s].team : human % 2;
+        if (first < 0) first = t;
+        else if (t != first) one_team = 0;
+        human++;
+    }
+    if (!teams) return order % ONLINE_TEAMS;
+    if (one_team && human > 1) return order % 2;
+    return seats[seat].team >= 0 && seats[seat].team < ONLINE_TEAMS ? seats[seat].team : order % 2;
+}

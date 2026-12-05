@@ -21,6 +21,8 @@ Module['_gcb_web_match_begin_online'] = (resources, onlineMatch) =>
   rushRun(() => Module['_web_match_begin_online'](resources >>> 0, onlineMatch >>> 0));
 Module['_gcb_web_match_results'] = (onlineMatch, out) => Module['_web_match_results'](onlineMatch >>> 0, out >>> 0);
 Module['_gcb_web_autopilot_stick'] = (port) => Module['_web_autopilot_stick'](port);
+// each car slot's battle team and whether its paint is that team's colour (i32 pairs at out, 16 slots; tests of the team pick)
+Module['_gcb_web_match_car_teams'] = (out) => Module['_web_match_car_teams'](out >>> 0);
 Module['_gcb_web_frame_recording'] = (on) => Module['_web_match_frame_recording'](on);
 // desync diagnosis (web_match.c): the live sim hash, what the hash leaves out, what a byte of the state is
 Module['_gcb_web_live_hash'] = (out) => Module['_web_match_live_hash'](out >>> 0);

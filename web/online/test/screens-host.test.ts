@@ -103,15 +103,23 @@ describe('LobbyScreensHost', () => {
       x.value2 = 4;
     });
     expect(car.room.seats[1]).toMatchObject({ car: 9, colour: 4, ready: 1, is_you: 1 });
+    expect(car.room.seats[1].team).toBe(-1); // no TEAM pick sent: none
+    // the battle car select's TEAM pick: in the room, on every page's seat list (the lobby's team swatch)
+    const team = await b.act(OnlineActionKind.CHANGE_CAR, (x) => ((x.value = 9), (x.value2 = 4), (x.team = 2)));
+    expect(team.room.seats[1]).toMatchObject({ car: 9, team: 2, ready: 1 });
+    expect((await a.poll()).room.seats[1].team).toBe(2);
+    expect((await c.poll()).room.seats[1].team).toBe(2);
+    // CATCH UP is only a race's and a circuit's: a battle or stunt room keeps the default
+    expect(st.room.settings.catch_up).toBe(1);
 
     // settings between races
     const set = await a.act(OnlineActionKind.SETTINGS, (x) => {
-      x.settings = { ...defaultSettings(), mode: OnlineMode.STUNT, track: 1, max_seats: 4, minutes: 2 };
+      x.settings = { ...defaultSettings(), mode: OnlineMode.STUNT, track: 1, max_seats: 4, minutes: 2, catch_up: 0 };
       x.text = 'STUNT NIGHT';
       x.is_private = 1;
     });
     expect(set.room).toMatchObject({ name: 'STUNT NIGHT' });
-    expect(set.room.settings).toMatchObject({ mode: OnlineMode.STUNT, track: 1, minutes: 2, teams: 0 });
+    expect(set.room.settings).toMatchObject({ mode: OnlineMode.STUNT, track: 1, minutes: 2, teams: 0, catch_up: 1 });
     expect((await b.act(OnlineActionKind.SETTINGS, (x) => (x.settings = defaultSettings()))).status).toBe(
       'ONLY THE HOST CAN DO THAT',
     );

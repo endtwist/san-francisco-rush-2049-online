@@ -101,7 +101,8 @@ export function settingsToBackend(s: OnlineSettings): RoomSettings {
     maxSeats: s.max_seats,
     aiFill: !!s.ai_fill,
     aiLevel: s.ai_level,
-    catchUp: !!s.catch_up,
+    // CATCH UP acts only where drones race (race, circuit): elsewhere the room's default, which nothing reads
+    catchUp: modeId(s.mode) === 'race' || modeId(s.mode) === 'circuit' ? !!s.catch_up : true,
     teams: !!s.teams,
     points: s.points,
     minutes: s.minutes,
@@ -163,6 +164,7 @@ export function roomFromBackend(r: RoomView, me: string | null): OnlineRoomState
         car: m.car,
         colour: m.colour,
         ready: +m.ready,
+        team: m.team ?? -1,
         is_host: +(m.playerId === r.hostId),
         is_you: +(m.playerId === me),
       };
@@ -225,6 +227,7 @@ export function matchFromBackend(m: MatchRequest, me: string | null, serverNow: 
       car: s.car ?? 0,
       colour: s.colour ?? 0,
       ready: 0,
+      team: s.team ?? -1,
       is_host: +(s.seat === m.hostSeat),
       is_you: +(s.playerId !== undefined && s.playerId === me),
     };
@@ -489,7 +492,12 @@ export class LobbyScreensHost {
           if (roomId) {
             const me = this.roomView!.members.find((m) => m.playerId === this.client.playerId);
             this.setRoom(
-              await this.client.ready(roomId, { ready: me?.ready ?? false, car: a.value, colour: a.value2 }),
+              await this.client.ready(roomId, {
+                ready: me?.ready ?? false,
+                car: a.value,
+                colour: a.value2,
+                ...(a.team >= 0 && a.team <= 3 ? { team: a.team } : {}),
+              }),
             );
           }
           break;

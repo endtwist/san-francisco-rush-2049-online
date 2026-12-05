@@ -88,6 +88,7 @@ export const SEAT_DEF: StructDef = {
     ['ready', i32],
     ['is_host', i32],
     ['is_you', i32],
+    ['team', i32],
   ],
 };
 
@@ -190,6 +191,7 @@ export const ACTION_DEF: StructDef = {
     ['settings', struct(SETTINGS_DEF)],
     ['text', chars(ONLINE_ROOM_NAME)],
     ['room_id', chars(ONLINE_ID_LEN)],
+    ['team', i32],
   ],
 };
 
