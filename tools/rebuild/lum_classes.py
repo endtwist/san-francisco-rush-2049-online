@@ -24,6 +24,22 @@ for o in sc.objects:   # (as the drive render shows them: --stretch)
     if o.type == 'MESH':
         o.hide_viewport = o.hide_render
 dg = bpy.context.evaluated_depsgraph_get()
+from mathutils.bvhtree import BVHTree
+# (one tree over every rendered mesh, evaluated (its modifiers applied); scene.ray_cast per ray is minutes a frame)
+vl, tr, own = [], [], []
+for o in sc.objects:
+    if o.type != 'MESH' or o.hide_render:
+        continue
+    oe = o.evaluated_get(dg)
+    me = oe.to_mesh()
+    mw = oe.matrix_world
+    b = len(vl)
+    vl += [mw @ v.co for v in me.vertices]
+    for p in me.polygons:
+        tr.append(tuple(b + i for i in p.vertices))
+        own.append((o, p.material_index))
+    oe.to_mesh_clear()
+bvh = BVHTree.FromPolygons(vl, tr)
 eye, fwd, up, fov = ofm.camera()
 right = fwd.cross(up).normalized()
 up2 = right.cross(fwd).normalized()
@@ -33,15 +49,10 @@ CL = {'other': 0, 'road': 1, 'wall': 2, 'window': 3, 'sky': 4}
 out = np.zeros((H, W), np.uint8)
 
 
-def cls(ob, idx):
-    if ob is None:
+def cls(ob, mi):
+    if ob is None or ob.get('far_skyline'):
         return CL['sky']
-    if ob.get('far_skyline'):
-        return CL['sky']
-    m = None
-    if ob.type == 'MESH' and ob.data.materials:
-        mi = ob.data.polygons[idx].material_index if idx < len(ob.data.polygons) else 0
-        m = ob.data.materials[min(mi, len(ob.data.materials) - 1)]
+    m = ob.data.materials[min(mi, len(ob.data.materials) - 1)] if ob.data.materials else None
     n = m.name if m else ''
     if any(k in n for k in ('of_road', 'of_standin', 'pavement', 'sidewalk', 'kerb', 'curb', 'asphalt', '3c5a', 'grass')):
         return CL['road']
@@ -56,7 +67,7 @@ for j in range(H):
     for i in range(W):
         x, y = (i + 0.5) / W, (j + 0.5) / H
         d = (fwd + right * ((x - 0.5) * 2 * t * asp) + up2 * ((0.5 - y) * 2 * t)).normalized()
-        hit, loc, nrm, idx, ob, mx = sc.ray_cast(dg, eye, d, distance=1500)
-        out[j, i] = cls(ob if hit else None, idx)
+        h = bvh.ray_cast(eye, d, 1500)
+        out[j, i] = cls(*own[h[2]]) if h[0] is not None else CL['sky']
 np.save(DST, out)
 print('LUM_CLASSES', DST, {k: int((out == v).sum()) for k, v in CL.items()})

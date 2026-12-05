@@ -1762,6 +1762,21 @@ def render_stage(clay=False):
         go.rotation_euler = (fwd * 0.3 + Vector((0, 0, -1))).normalized().to_track_quat('-Z', 'Y').to_euler()
         go.light_linking.receiver_collection = gc
         sc.collection.objects.link(go)
+    if '--window-glow' in argv:   # (phase 1h lane 5: the lit windows' light against the night: the lit rooms and lit glass scaled)
+        kg = float(opt('--window-glow', '1.0'))
+        for m in bpy.data.materials:
+            if m.use_nodes and any(t in m.name for t in ('_room0', '_room1', '_room2', '_lit0', '_lit1', '_lit2', '_blind')):
+                for nd in m.node_tree.nodes:
+                    if nd.type == 'BSDF_PRINCIPLED':
+                        nd.inputs['Emission Strength'].default_value *= kg
+                    elif nd.type == 'EMISSION':
+                        nd.inputs['Strength'].default_value *= kg
+    if '--world-scale' in argv:   # (the night sky's light and its colour seen: the world's background scaled)
+        ks = float(opt('--world-scale', '1.0'))
+        if sc.world and sc.world.use_nodes:
+            for nd in sc.world.node_tree.nodes:
+                if nd.type == 'BACKGROUND':
+                    nd.inputs['Strength'].default_value *= ks
     tag = opt('--tag', '')
     sc.render.resolution_x, sc.render.resolution_y = w, h
     if clay:
