@@ -109,6 +109,9 @@ int render2_ground_gap(const R2Renderer *r, float at[3], float *gap);
  * column-major, the lift in it). NaN everywhere for a record that is not a body (a hood). Returns the number of car records. */
 #define R2_CONTACT_FLOATS 26
 int render2_car_contacts(const R2Renderer *r, float *out, int max);
+/* each game wheel near the eye against the ground render2 draws (16 floats: car, centre xyz, lowest y, world top y, track top y, surfaces
+ * within 1.5 cm of the top, top source 1 world / 2 track, half width, radius, shadow strength, forward xz, top y, counts); returns how many */
+int render2_wheel_contacts(const R2Renderer *r, float *out, int max);
 
 /* one frame into target (the surface's current texture view); dt in seconds (TAA, exposure adaptation) */
 void render2_frame(R2Renderer *r, const R2Camera *camera, WGPUTextureView target, double dt);

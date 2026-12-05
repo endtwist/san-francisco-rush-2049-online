@@ -345,6 +345,26 @@ struct ForwardOut {
     @location(1) specular: vec4f,    // the environment specular's weight (rgb) and roughness (a): the reflections pass adds it
 };
 
+// the tyres' contact shadows at a world point on the ground: 1 open, less under a tyre (a soft ellipse along the tyre, darkest at its
+// patch, gone 12 cm above or below the ground it was laid on)
+fn contact_occlusion(p: vec3f) -> f32 {
+    var open = 1.0;
+    let n = u32(frame.contactInfo.x);
+    for (var i = 0u; i < n; i++) {
+        let a = frame.contacts[2u * i];
+        let b = frame.contacts[2u * i + 1u];
+        let d = p - a.xyz;
+        let along = (d.x * b.x + d.z * b.y) / b.z;
+        let across = (d.x * b.y - d.z * b.x) / b.w;
+        let q = along * along + across * across;
+        if (q >= 1.0) { continue; }
+        let fall = 1.0 - smoothstep(0.0, 1.0, sqrt(q));
+        let level = 1.0 - smoothstep(0.04, 0.12, abs(d.y));
+        open *= 1.0 - frame.contactInfo.y * a.w * fall * fall * level;
+    }
+    return open;
+}
+
 @fragment
 fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> ForwardOut {
     let m = sample_material(in, frontFacing);
@@ -408,6 +428,11 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
     // ambient occlusion: screen-space (not in a capture) times the material's own
     var ao = m.occlusion;
     if (!capture) { ao *= textureSampleLevel(ambientOcclusion, linearClamp, in.clip.xy * frame.screen.zw, 0.0).r; }
+    // the tyres' contact shadows on the ground (the world, the game's track: object 0), on the light that reaches it too
+    var contact = 1.0;
+    if (in.object == 0u && !capture) { contact = contact_occlusion(in.world); }
+    ao *= contact;
+    direct *= contact;
 
     // indirect diffuse: the baked GI where the material has it, else the probes' most blurred level
     var indirect: vec3f;

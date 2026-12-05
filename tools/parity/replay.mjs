@@ -65,7 +65,8 @@ while (Date.now() < deadline) {
       const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
       const a = (window.rushShots || []).splice(0, 2).map((s) => ({ name: s.name, field: s.field, png: b64(s.png) }));
       const b = (globalThis.rushR2Shots || []).splice(0, 2).map((s) => ({ ...s, png: b64(s.png) }));
-      return { a, b };
+      const c = (globalThis.rushContacts || []).splice(0);   // RUSH_CONTACT_LOG=1: each render2 frame's wheel contacts (r2_game.js)
+      return { a, b, c };
     });
   } catch (e) {   // a context swap (the page's own instance restart) can interrupt one read: retry a few times
     if (++errors > 20) { console.log('page gone: ' + e.message); break; }
@@ -73,6 +74,7 @@ while (Date.now() < deadline) {
     await page.waitForTimeout(500);
     continue;
   }
+  if (got.c && got.c.length) fs.appendFileSync(path.join(out, 'contacts.ndjson'), got.c.map((r) => JSON.stringify(r)).join('\n') + '\n');
   for (const s of got.a) {
     if (!/^f\d+\.png$/.test(s.name)) continue;
     // the game's canvas: the whole picture in gl mode; in r2 mode the picture wherever render2 does not draw (outside the stretch,
@@ -89,7 +91,7 @@ while (Date.now() < deadline) {
   }
   // r2: render2's picture is read back after the game's (async, slower under load): wait for it up to 15 s past the game's last
   if (gl >= count) { if (mode === 'gl' || r2 >= count) break; lastWait = lastWait || Date.now(); if (Date.now() - lastWait > 15000) break; await page.waitForTimeout(250); continue; }
-  if (!got.a.length && !got.b.length) await page.waitForTimeout(250);
+  if (!got.a.length && !got.b.length && !(got.c && got.c.length)) await page.waitForTimeout(250);
 }
 const stats = await page.evaluate(() => (globalThis.rushRender2 ? globalThis.rushRender2.stats() : null)).catch(() => null);
 fs.writeFileSync(path.join(out, `stats_${args.prefix ? args.prefix.replace(/_$/, '') : mode}.json`), JSON.stringify({ mode, captured: gl, render2_frames: r2, wanted: count, seconds: (Date.now() - t0) / 1000, stats }, null, 1));

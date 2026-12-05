@@ -201,6 +201,7 @@ static void read_material(const R2Json *m, R2Material *out)
     out->doubleSided = r2_json_int(r2_json_get(m, "doubleSided"), 0);
     out->lightmapped = r2_json_get(extras, "rhle_lightmap") != NULL;
     out->road = !strncmp(out->name, "road_", 5);
+    out->decal = r2_json_int(r2_json_get(extras, "r2_decal"), 0);
     out->paintImage = -1;
 }
 

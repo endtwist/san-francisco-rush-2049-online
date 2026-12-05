@@ -33,7 +33,10 @@ struct Frame {
     probeInfo: vec4f,               // probe count, specular intensity, diffuse from probes, light radius (m)
     probes: array<vec4f, 8>,        // probe position xyz, influence radius w
     cars: vec4f,                    // x: the cars' fill (their albedo's own light, as the game's look lights its cars); y: first object of the cards
+    contactInfo: vec4f,             // the tyres' contact shadows (r2_contact.c): x count, y darkness
+    contacts: array<vec4f, 64>,     // per shadow: centre x, ground y, centre z, strength; forward x, forward z, half length, half width
 };
+
 
 struct Light {
     position: vec3f,

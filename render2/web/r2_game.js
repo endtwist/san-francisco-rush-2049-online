@@ -77,6 +77,11 @@
     const fieldShots = ((q) => { const m = /^(\d+):(\d+):(\d+)$/.exec(q || ''); return m ? { first: +m[1], step: +m[2], count: +m[3], done: 0 } : null; })(
       new URLSearchParams(location.search).get('RUSH_SHOT_FIELDS'));
     const contactBuf = M._malloc(16 * 26 * 4);
+    // RUSH_CONTACT_LOG=1 (tools/contact/gap.py through tools/parity/replay.mjs): every render2 frame, each game wheel near the eye against
+    // the ground render2 draws (render2/src/r2_contact.c, 16 floats each), as globalThis.rushContacts [{field, w: [...]}]
+    const contactLog = new URLSearchParams(location.search).get('RUSH_CONTACT_LOG') === '1';
+    const wheelBuf = M._malloc(64 * 16 * 4);
+    if (contactLog) globalThis.rushContacts = [];
     requestAnimationFrame(watch);
     globalThis.rushRender2 = {
       ready: () => !state.lost && M._r2web_ready() === 1,
@@ -168,6 +173,11 @@
             const info = { name: `f${String(want).padStart(6, '0')}.png`, field, want, eye, forward, up, fovY, projection: pr, width: canvas.width,
                            height: canvas.height, player, cars, clip: Array.from(M.HEAPF32.subarray(clipBuf >> 2, (clipBuf >> 2) + 12)) };
             c2.toBlob((b) => b && b.arrayBuffer().then((a) => { (globalThis.rushR2Shots ||= []).push({ ...info, png: new Uint8Array(a) }); }), 'image/png');
+          }
+          if (contactLog && globalThis.rushContacts.length < 200000) {
+            const nw = M._r2web_wheel_contacts(wheelBuf, 64);
+            const w = Array.from(M.HEAPF32.subarray(wheelBuf >> 2, (wheelBuf >> 2) + 16 * nw)).map((v) => (Number.isFinite(v) ? +v.toFixed(4) : null));
+            globalThis.rushContacts.push({ field, eye: eye.map((v) => +v.toFixed(3)), w });
           }
           M._r2web_clips(clipBuf);
           const cf = M.HEAPF32.subarray(clipBuf >> 2, (clipBuf >> 2) + 12);
