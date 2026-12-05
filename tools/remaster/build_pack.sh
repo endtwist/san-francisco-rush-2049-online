@@ -56,6 +56,10 @@
 #             The track-select screen's map of San Francisco (background2.png, wide/background2.png) is drawn by
 #             tools/remaster/trackmap.py (render --pack OUT): menu_hd.py --background2 ... --wide2 remaster-art/menu/wide/background2.png
 #
+#   trackpics tools/remaster/trackpics.py (with remaster-art/trackpics/final-8x): the select screens' round track and arena
+#             previews (resource 60: TPIC1-6, OPIC1, SPIC1-4, DPIC1-8) at 8x, each cut into its 8 strips, into OUT/local/textures,
+#             likewise committed: tools/remaster/trackpics.py --art remaster-art/trackpics/final-8x --out Rush2049-Mac/Resources/pack
+#
 # Use: RUSH_PACK=OUT (Mac app, Windows app), or the user default `defaults write Rush2049 Pack OUT` (Mac);
 # the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
 #
@@ -83,7 +87,7 @@ while [ $# -gt 0 ]; do
     --work) WORK=$2; shift 2;;
     --jobs) JOBS=$2; shift 2;;
     --rematch) REMATCH=--force; shift;;
-    -h|--help) sed -n '2,48p' "$0"; exit 0;;
+    -h|--help) sed -n '2,52p' "$0"; exit 0;;
     *) echo "unknown option $1 (--help)"; exit 2;;
   esac
 done
@@ -134,6 +138,11 @@ if [ -d "$MENU" ]; then
   [ -f "$MENU/wide/background.png" ] && MENU_ARGS+=(--wide "$MENU/wide/background.png")
   [ -f "$MENU/wide/background2.png" ] && MENU_ARGS+=(--wide2 "$MENU/wide/background2.png")
   [ ${#MENU_ARGS[@]} -eq 0 ] || "$PY3" "$HERE/menu_hd.py" --out "$OUT" "${MENU_ARGS[@]}"
+fi
+PICS="$HERE/../../remaster-art/trackpics/final-8x"
+if [ -d "$PICS" ]; then
+  echo "[pack] trackpics: the track and arena previews at 8x from $PICS -> $OUT/local/textures"
+  "$PY3" "$HERE/trackpics.py" --art "$PICS" --out "$OUT"
 fi
 echo "[pack] done: $OUT (coverage: $WORK/survey.md, review sheets: $WORK/review)"
 echo "[pack] use it: RUSH_PACK=\"$OUT\" (or: defaults write Rush2049 Pack \"$OUT\")"
