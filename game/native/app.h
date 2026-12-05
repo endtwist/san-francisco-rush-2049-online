@@ -77,6 +77,10 @@ uint32_t app_sim_ticks(void);
 long app_frame_state_tick(void);
 /* where the newest frame shows car i (CarData.pos: its position dead-reckoned to the frame's time by update_game_data); 0 when no such car */
 int app_car_shown_pos(int i, float out[3]);
+/* NEW (render2): car i's four tyres where the newest frame shows them: the physics' tyre contact point (Car.TIRERWR, game feet) moved
+ * with the car to its shown place (CarData.pos - Car.RWR), and the tyre's height over the road under it (Car.wheel_gap, feet, moved the
+ * same way; 0 while the wheel is on the ground: compression >= 0 and road code not 8, as the physics marks it). View only. 0 when no such car */
+int app_car_wheels(int i, float out[4][4]);
 int app_car_brake_lit(int i);   /* NEW (render2): car i's brake lights drawn lit (car_light_tex_select's test: game_car flags 0x1000 set, 0x10 clear) */
 int app_laps_to_win(void);
 void app_set_laps_to_win(int n);

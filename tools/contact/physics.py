@@ -20,7 +20,7 @@ def main():
     rows = []
     for line in open(sys.argv[1]):
         r = json.loads(line)
-        w = np.array([np.nan if v is None else v for v in r['w']], float).reshape(-1, 16)
+        w = np.array([np.nan if v is None else v for v in r['w']], float).reshape(-1, r.get('n', 16))
         for o in w:
             rows.append([r['field'], o[0], O[0] - o[1] / FT, O[1] + o[2] / FT, O[2] + o[3] / FT])
     R = np.array(rows)

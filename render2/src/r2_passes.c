@@ -560,6 +560,16 @@ void r2_pass_params(R2Renderer *r)
             for (int k = 0; k < 3; k++) { memcpy(o[i].paint[k], c->paints[k], 3 * sizeof(float)); o[i].paint[k][3] = c->tint[k] > 0 ? c->tint[k] : 1.0f; }
             o[i].lights[0] = c->brake; o[i].lights[1] = c->headlights; o[i].lights[2] = c->boost;
         }
+        if (part) {   /* a car's part (its wheels): the game's light at its car (the nearest car's tint), for the cars' fill */
+            const float *pw = r->objectModel[i];
+            float best = 3.0f * 3.0f;
+            for (int k = 0; k < 3; k++) o[i].paint[k][3] = 0;
+            for (int ci = 0; ci < r->ncars; ci++) {
+                const float *cw = r->objectModel[1 + ci];
+                float dx = pw[12] - cw[12], dz = pw[14] - cw[14], d = dx * dx + dz * dz;
+                if (d < best && r->carState[ci].tint[0] > 0) { best = d; for (int k = 0; k < 3; k++) o[i].paint[k][3] = r->carState[ci].tint[k]; }
+            }
+        }
         if (card) {   /* a light card: its colour and emission */
             const float *cc = r->cardColor[i - R2_OBJECT_CARDS];
             memcpy(o[i].paint[0], cc, 3 * sizeof(float));

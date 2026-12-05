@@ -41,6 +41,10 @@ LAYER = 0.25            # m: two drawn surfaces this close where they overlap ar
 STEP_MIN = 0.015        # m: a lower ground across a poly edge by more than this gets a face down to it
 EDGE_TOL = 0.1 * 0.3048 # m: the game's wheel query takes a poly for a point within 0.1 ft outside its edge (trk_poly_test: the
                         # squared distance to the edge under 0.01, ft): each poly reaches that far
+KERB_FLAT = 0.95        # a kerb_stone face with |normal y| over this is the kerb's top (a base surface); a face between 0.5 and this is
+                        # its sloped face down to the road (the N64's gutter ramp): rebuilt as a rounded gutter (gutter), not cut away
+GUTTER_BANDS = 8        # the gutter's rounded profile: bands across it
+GUTTER_SINK = 0.01      # m: its toe ends this far under the road (it meets the road at an angle, no depth fight along a tangent)
 BASE = ['road_asphalt', 'kerb_stone', 'pavement', 'pavement_b', 'pavement_c', 'plaza', 'grass']
 PAINT = 'cut_paint_yellow'
 DECAL = ['rail_steel', 'slot_dark']
@@ -473,6 +477,109 @@ def add_steps(steps, col, kerbs=None):
     return n
 
 
+def slope_of(T):
+    """|normal y| of triangle T (world, 3 x 3)"""
+    n = np.cross(T[1] - T[0], T[2] - T[0])
+    return abs(n[1]) / max(np.linalg.norm(n), 1e-12)
+
+
+def gutter(items, col):
+    """the kerb's sloped faces down to the road (the N64's ramp from the road up to the kerb's top: the gutter the original draws, a
+    rounded channel and the kerb's face) as a rounded profile. A corner of the face is its top when the game's collision under it has
+    ground more than 4 cm lower (the road beside the kerb), else its toe; across the face u runs 0 at the toe to 1 at the top. Each
+    triangle is cut in GUTTER_BANDS bands across u and every corner lifted from the road under it (the lowest collision poly under the
+    face's corners, linear between them) by
+    the kerb's height (its top corners' height over the road) times smoothstep(u) (3u^2 - 2u^3: level into the road at the toe, a
+    concave channel, then a rounded edge onto the kerb's top), the toe sunk GUTTER_SINK under the road; its normal the profile's own (it
+    reads lit like the original's gutter, not a dark band). A face with no ground under it, or all top or all toe, keeps its plane. The
+    face's material, texture and baked light stay (its attributes at each corner)."""
+    def road_under(p, y):
+        best = np.inf
+        for k in col.near(np.r_[p - 1e-3, p + 1e-3]):
+            if col.contains(k, p):
+                h = col.height(k, p[None])[0]
+                if y - 0.5 < h < y + 0.05 and h < best:
+                    best = h
+        return best
+    n = 0
+    for prim, t in items:
+        T = prim.world[prim.idx[t]]
+        prim.replaced[t] = True
+        xz = T[:, [0, 2]]
+        lows = np.array([road_under(xz[v], T[v, 1]) for v in range(3)])
+        top = np.isfinite(lows) & (T[:, 1] - lows > 0.04)
+        flip = (area2(xz) < 0)
+        if not np.isfinite(lows).all() or top.all() or not top.any():
+            for tr in piece_vertices(prim, t, ccw(xz.copy()), tri_plane_y(T, ccw(xz.copy()))):
+                prim.emit(tr)
+            continue
+        Hv = np.where(top, T[:, 1] - lows, 0.0)
+
+        def bary_at(pts):
+            return bary(xz, np.atleast_2d(pts))
+
+        def u_at(pts):
+            return bary_at(pts) @ top.astype(float)
+
+        def y_at(pts):
+            pts = np.atleast_2d(pts)
+            B = bary_at(pts)
+            u = np.clip(B @ top.astype(float), 0, 1)
+            wt = B * top
+            H = (wt @ Hv) / np.maximum(wt.sum(1), 1e-9)
+            low = B @ lows                              # (the road under its corners, between them linear: no seams)
+            return low + H * (3 * u * u - 2 * u ** 3) - GUTTER_SINK * (1 - u) ** 2
+        # u's gradient over x, z (u is linear over the triangle)
+        c0 = xz.mean(0)
+        gu = np.array([(u_at(c0 + [1e-3, 0]) - u_at(c0 - [1e-3, 0]))[0], (u_at(c0 + [0, 1e-3]) - u_at(c0 - [0, 1e-3]))[0]]) / 2e-3
+        ln = np.hypot(*gu)
+        if ln < 1e-6:
+            continue
+        d = gu / ln
+        base = u_at(c0)[0] - c0 @ gu                    # u(p) = base + p . gu
+        tri = ccw(xz.copy())
+        for b in range(GUTTER_BANDS):
+            lo = (b / GUTTER_BANDS - base) / ln
+            hi = ((b + 1) / GUTTER_BANDS - base) / ln
+            band = cut_between(tri, d, lo, hi)
+            if len(band) < 3 or abs(area2(band)) < 1e-10:
+                continue
+            y = y_at(band)
+            vs = vertices_at(prim, t, band, y)
+            e = 0.01
+            for k, v in enumerate(vs):
+                q = band[k]
+                gx = (y_at(q + [e, 0])[0] - y_at(q - [e, 0])[0]) / (2 * e)
+                gz = (y_at(q + [0, e])[0] - y_at(q - [0, e])[0]) / (2 * e)
+                nv = np.array([-gx, 1.0, -gz])
+                nrm = np.cross(T[1] - T[0], T[2] - T[0])
+                v['NORMAL_W'] = nv / np.linalg.norm(nv) * (1 if nrm[1] > 0 else -1)
+            for k in range(1, len(vs) - 1):
+                tr = [vs[0], vs[k], vs[k + 1]]
+                prim.emit(tr[::-1] if flip else tr)
+            n += 1
+    return n
+
+
+def cut_between(poly, d, lo, hi):
+    """the part of convex poly (x, z) where lo <= p . d <= hi"""
+    out = poly
+    for sgn, c in ((1, lo), (-1, hi)):
+        if not len(out):
+            break
+        v = out @ d * sgn - c * sgn
+        res = []
+        m = len(out)
+        for i in range(m):
+            a, b, va, vb = out[i], out[(i + 1) % m], v[i], v[(i + 1) % m]
+            if va >= 0:
+                res.append(a)
+            if (va >= 0) != (vb >= 0):
+                res.append(a + (b - a) * (va / (va - vb)))
+        out = np.array(res) if res else np.zeros((0, 2))
+    return out
+
+
 # ---------------------------------------------------------------- writing
 
 def write(g, bins, prims, path_gltf):
@@ -600,12 +707,16 @@ def main():
     # base surfaces in precedence order: each less what earlier ones cover at the same level
     covered, cboxes = [], np.zeros((0, 4))   # (xz poly, box, source triangle world (3, 3)); their boxes
     road_pieces = {}   # road (prim index, tri) -> its pieces after the overlap cut
+    gutters = []   # (prim, triangle): the kerb's sloped faces down to the road
     for cls in BASE:
         for ip, pr in enumerate(prims):
             if pr.mat != cls:
                 continue
             for t in np.flatnonzero(pr.top):
                 T = pr.world[pr.idx[t]]
+                if cls == 'kerb_stone' and slope_of(T) < KERB_FLAT:
+                    gutters.append((pr, t))
+                    continue
                 tri = ccw(T[:, [0, 2]].copy())
                 bx = bbox(tri)
                 pieces = [tri]
@@ -716,6 +827,7 @@ def main():
             lay(pr, t, ccw(T[:, [0, 2]].copy()), col, None)
     stats['smoothed_pieces'] = smooth_finish(col, space)
     stats['steps'] = add_steps(steps, col, KerbFaces(prims))
+    stats['gutter_triangles'] = gutter(gutters, col)
     for m in g['materials']:
         if m.get('name') in DECAL:
             m.setdefault('extras', {})['r2_decal'] = 1

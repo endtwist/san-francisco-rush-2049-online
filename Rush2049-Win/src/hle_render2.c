@@ -14,7 +14,8 @@
  *                (TRACK 4 and 6, where the game's light tables are its night ones)
  *   the wheels   each wheel call (WHEEL* / TIRE*): the game's own wheel geometry and textures, sent to render2 once per object and level of
  *                detail in the call's model space (the frame's triangles through the inverse of that transform), then placed each
- *                frame by its transform (the wheel's spin and steer are in it) */
+ *                frame by its transform (the wheel's spin and steer are in it); and each car's four tyres as the physics has them
+ *                (gcb_view_wheels: the contact point and its height over the road, 0 on the ground) */
 #include "hle_internal.h"
 #include "gcb.h"
 
@@ -48,6 +49,9 @@ EM_JS(void, r2bridge_part, (const char *key, float m0, float m1, float m2, float
 EM_JS(int, r2bridge_frame, (float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY, int player,
                             float aspect, float offX, float offY, int field), {
     return globalThis.rushRender2 ? globalThis.rushRender2.frame([ex, ey, ez], [fx, fy, fz], [ux, uy, uz], fovY, player, [aspect, offX, offY], field) | 0 : 0;
+});
+EM_JS(void, r2bridge_wheels, (const float *records, int count), {
+    if (globalThis.rushRender2 && globalThis.rushRender2.wheels) globalThis.rushRender2.wheels(HEAPF32.subarray(Number(records) >> 2, (Number(records) >> 2) + count * 4), count);
 });
 EM_JS(void, r2bridge_game_frame, (void), { if (globalThis.rushRender2) globalThis.rushRender2.gameFrame(); });
 #endif
@@ -959,6 +963,20 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
             }
             fprintf(stderr, "\n");
         }
+    }
+    {   /* the cars' tyres as the game has them (gcb_view_wheels): the physics' contact point and its height over the road (0: on the
+         * ground), into glTF metres: render2 lets a wheel onto the surface it draws only while the game has it on the ground */
+        float wheels[16][4][4], recs[64][4];
+        int nw = gcb_view_wheels(wheels), n = 0;
+        for (int i = 0; i < nw && i < 16; i++)
+            for (int k = 0; k < 4; k++) {
+                const float *w = wheels[i][k];
+                if (w[0] == 0 && w[1] == 0 && w[2] == 0) continue;   /* no such car */
+                recs[n][0] = -(w[0] - origin[0]) * FT; recs[n][1] = (w[1] - origin[1]) * FT; recs[n][2] = (w[2] - origin[2]) * FT;
+                recs[n][3] = w[3] * FT;
+                n++;
+            }
+        r2bridge_wheels(&recs[0][0], n);
     }
     return r2bridge_frame(cam[0], cam[1], cam[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY, player, 0.0f, offX, offY, field);
 #else

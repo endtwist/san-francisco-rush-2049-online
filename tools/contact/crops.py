@@ -53,7 +53,7 @@ def contacts_at(r2dir, field):
             break
     if best is None:
         return np.zeros((0, 16))
-    w = np.array([np.nan if v is None else v for v in best['w']], float).reshape(-1, 16)
+    w = np.array([np.nan if v is None else v for v in best['w']], float).reshape(-1, best.get('n', 16))
     keep, seen = [], []
     for k in range(len(w)):
         if any(np.linalg.norm(w[k, 1:4] - s) < 0.2 for s in seen):

@@ -105,7 +105,7 @@ def load_contacts(path):
     rows = []
     for line in open(path):
         r = json.loads(line)
-        w = np.array([np.nan if v is None else v for v in r['w']], np.float64).reshape(-1, 16)
+        w = np.array([np.nan if v is None else v for v in r['w']], np.float64).reshape(-1, r.get('n', 16))[:, :19]
         seen = []
         for k in range(len(w)):
             c = w[k, 1:4]

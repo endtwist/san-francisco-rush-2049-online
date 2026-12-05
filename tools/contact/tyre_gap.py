@@ -56,6 +56,15 @@ def main():
             if d[k] < best:
                 best = d[k]
                 grounded[i] = g[k, 7] != 8 and g[k, 6] >= 0
+    # the game's own flag for the wheel, recorded with the frame render2 drew (render2_wheel_contacts [16]: the tyre's height over its road,
+    # 0 on the ground; the game bridge carries it with the frame): where present it decides, the recorded drive's road codes (matched by
+    # place over neighbouring fields: a field off at speed, so a takeoff or a landing can be taken for the other) only where it is not
+    tsv_grounded = grounded.copy()
+    if R.shape[1] > 17:
+        have = np.isfinite(R[:, 17])
+        grounded = np.where(have, R[:, 17] == 0, grounded)
+        print(f'grounded by the frame\'s own flag: {int(have.sum())} of {len(R)} wheel samples; the flag and the recorded road codes disagree on '
+              f'{int((have & (grounded != tsv_grounded)).sum())}')
     low = R[:, 5]
     surf = R[:, 15].copy()
     cls = np.where(R[:, 9] == 2, 'game track', 'rebuilt')
@@ -81,13 +90,15 @@ def main():
     coll = S.gltf(np.c_[S.game(R[:, 2:5])[:, 0], q['y'], S.game(R[:, 2:5])[:, 2]])[:, 1]
     obstruction = grounded & q['hit'] & np.isfinite(surf) & (surf - coll > 0.10)
     cls = np.where(obstruction, 'obstruction', cls)
-    valid = grounded & np.isfinite(gap) & ~obstruction
+    # a second part drawn for one game tyre (render2_wheel_contacts [18] >= 1000: moved with the lowest part, the one that meets the road)
+    second = (R[:, 19] >= 1000) if R.shape[1] > 19 else np.zeros(len(R), bool)
+    valid = grounded & np.isfinite(gap) & ~obstruction & ~second
     with open(os.path.join(a.out, 'tyre.tsv'), 'w') as f:
         f.write('field\tcar\tclass\tgrounded\ttyre_low_y_m\tsurface_y_m\tgap_cm\n')
         for i in range(len(R)):
             f.write('%d\t%d\t%s\t%d\t%.4f\t%.4f\t%.2f\n' % (R[i, 0], R[i, 1], cls[i], grounded[i], low[i], surf[i], gap[i]))
     lines = [f'# Tyre to visible surface {a.label} ({"original renderer: the N64 track" if a.original else "render2"})', '',
-             f'grounded wheel samples {int(valid.sum())} of {len(R)} (the game\'s road codes); gap = the tyre\'s lowest drawn point minus the '
+             f'grounded wheel samples {int(valid.sum())} of {len(R)} (the game\'s flag with the frame, else its road codes); gap = the tyre\'s lowest drawn point minus the '
              'surface drawn under it (cm; + floating, - sunk)', '', '| surface | samples | p50 | abs p95 | abs max | gate (p95 <= 2, max <= 5) |', '|---|---|---|---|---|---|']
     res = {'label': a.label, 'original': a.original, 'classes': {}}
     res['obstruction_samples'] = int(obstruction.sum())
