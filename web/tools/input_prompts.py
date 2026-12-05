@@ -16,28 +16,61 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # symbol id -> the pack's file (relative to the zip's top folder)
+K = 'Keyboard & Mouse/Vector/keyboard_'
+X = 'Xbox Series/Vector/xbox_'
 GLYPHS = {
-    'key-arrows': 'Keyboard & Mouse/Vector/keyboard_arrows_all.svg',
-    'key-up': 'Keyboard & Mouse/Vector/keyboard_arrow_up_outline.svg',
-    'key-down': 'Keyboard & Mouse/Vector/keyboard_arrow_down_outline.svg',
-    'key-w': 'Keyboard & Mouse/Vector/keyboard_w_outline.svg',
-    'key-a': 'Keyboard & Mouse/Vector/keyboard_a_outline.svg',
-    'key-s': 'Keyboard & Mouse/Vector/keyboard_s_outline.svg',
-    'key-d': 'Keyboard & Mouse/Vector/keyboard_d_outline.svg',
-    'key-x': 'Keyboard & Mouse/Vector/keyboard_x_outline.svg',
-    'key-i': 'Keyboard & Mouse/Vector/keyboard_i_outline.svg',
-    'key-space': 'Keyboard & Mouse/Vector/keyboard_space_outline.svg',
-    'key-enter': 'Keyboard & Mouse/Vector/keyboard_enter_outline.svg',
-    'key-escape': 'Keyboard & Mouse/Vector/keyboard_escape_outline.svg',
-    'key-f1': 'Keyboard & Mouse/Vector/keyboard_f1_outline.svg',
-    'pad-stick-l': 'Xbox Series/Vector/xbox_stick_l.svg',
-    'pad-stick-r-up': 'Xbox Series/Vector/xbox_stick_r_up.svg',
-    'pad-rt': 'Xbox Series/Vector/xbox_rt.svg',
-    'pad-lt': 'Xbox Series/Vector/xbox_lt.svg',
-    'pad-a': 'Xbox Series/Vector/xbox_button_a_outline.svg',
-    'pad-b': 'Xbox Series/Vector/xbox_button_b_outline.svg',
-    'pad-y': 'Xbox Series/Vector/xbox_button_y_outline.svg',
-    'pad-menu': 'Xbox Series/Vector/xbox_button_menu_outline.svg',
+    'key-arrows': K + 'arrows_all.svg',
+    'key-up': K + 'arrow_up_outline.svg',
+    'key-down': K + 'arrow_down_outline.svg',
+    'key-left': K + 'arrow_left_outline.svg',
+    'key-right': K + 'arrow_right_outline.svg',
+    'key-space': K + 'space_outline.svg',
+    'key-enter': K + 'enter_outline.svg',
+    'key-numpad-enter': K + 'numpad_enter_outline.svg',
+    'key-escape': K + 'escape_outline.svg',
+    'key-backspace': K + 'backspace_outline.svg',
+    'key-tab': K + 'tab_outline.svg',
+    'key-shift': K + 'shift_outline.svg',
+    'key-ctrl': K + 'ctrl_outline.svg',
+    'key-alt': K + 'alt_outline.svg',
+    'key-capslock': K + 'capslock_outline.svg',
+    'key-delete': K + 'delete_outline.svg',
+    'key-insert': K + 'insert_outline.svg',
+    'key-home': K + 'home_outline.svg',
+    'key-end': K + 'end_outline.svg',
+    'key-page-up': K + 'page_up_outline.svg',
+    'key-page-down': K + 'page_down_outline.svg',
+    'key-minus': K + 'minus_outline.svg',
+    'key-equals': K + 'equals_outline.svg',
+    'key-bracket-open': K + 'bracket_open_outline.svg',
+    'key-bracket-close': K + 'bracket_close_outline.svg',
+    'key-semicolon': K + 'semicolon_outline.svg',
+    'key-apostrophe': K + 'apostrophe_outline.svg',
+    'key-comma': K + 'comma_outline.svg',
+    'key-period': K + 'period_outline.svg',
+    'key-slash': K + 'slash_forward_outline.svg',
+    'key-backslash': K + 'slash_back_outline.svg',
+    'key-tilde': K + 'tilde_outline.svg',
+    'key-numpad-plus': K + 'numpad_plus_outline.svg',
+    'key-asterisk': K + 'asterisk_outline.svg',
+    **{f'key-{c}': K + f'{c}_outline.svg' for c in 'abcdefghijklmnopqrstuvwxyz0123456789'},
+    **{f'key-f{n}': K + f'f{n}_outline.svg' for n in range(1, 13)},
+    'pad-stick-l': X + 'stick_l.svg',
+    **{f'pad-stick-{s}-{d}': X + f'stick_{s}_{d}.svg' for s in 'lr' for d in ('up', 'down', 'left', 'right')},
+    'pad-stick-l-press': X + 'stick_l_press.svg',
+    'pad-stick-r-press': X + 'stick_r_press.svg',
+    'pad-a': X + 'button_a_outline.svg',
+    'pad-b': X + 'button_b_outline.svg',
+    'pad-x': X + 'button_x_outline.svg',
+    'pad-y': X + 'button_y_outline.svg',
+    'pad-lb': X + 'lb_outline.svg',
+    'pad-rb': X + 'rb_outline.svg',
+    'pad-lt': X + 'lt.svg',
+    'pad-rt': X + 'rt.svg',
+    'pad-view': X + 'button_view_outline.svg',
+    'pad-menu': X + 'button_menu_outline.svg',
+    'pad-guide': X + 'guide_outline.svg',
+    **{f'pad-dpad-{d}': X + f'dpad_{d}.svg' for d in ('up', 'down', 'left', 'right')},
     'pad-controller': 'Xbox Series/Vector/controller_xboxseries.svg',
 }
 
@@ -47,10 +80,17 @@ def symbol(name, svg):
     height = re.search(r'<svg[^>]*\bheight="(\d+(?:\.\d+)?)"', svg)
     if not width or not height:
         raise ValueError(f'{name}: no width / height')
-    paths = re.findall(r'<path\b[^>]*\bd="([^"]+)"', svg)
+    paths = re.findall(r'<path\b[^>]*>', svg)
     if not paths:
         raise ValueError(f'{name}: no path')
-    body = ''.join(f'<path d="{d}"/>' for d in paths)
+    body = ''
+    for tag in paths:
+        d = re.search(r'\bd="([^"]+)"', tag).group(1)
+        fill = re.search(r'\bfill="([^"]+)"', tag)
+        # the white parts take the page's colour (currentColor, site.css .glyph); a coloured part (the pressed direction of a
+        # D-pad) is the game's gold
+        accent = fill and fill.group(1).upper() not in ('#FFFFFF', '#FFF', 'WHITE')
+        body += f'<path d="{d}" fill="#f5c211"/>' if accent else f'<path d="{d}"/>'
     return f'<symbol id="{name}" viewBox="0 0 {width.group(1)} {height.group(1)}">{body}</symbol>'
 
 

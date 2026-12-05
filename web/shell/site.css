@@ -141,6 +141,51 @@ body.pointer-active .chrome, .chrome:focus-within { opacity: 1; transform: none;
 .segmented button:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; }
 .panel-foot { margin-top: 6px; font-size: 11px; letter-spacing: 0.06em; color: #5d6370; }
 
+/* ---- the CONTROLS screen (web/online/src/browser/controls-screen.ts): in the settings overlay, in place of the settings panel */
+.setting-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.controls-panel { width: min(880px, 100%); padding: 20px 24px 16px; display: flex; flex-direction: column; overflow: hidden; }
+.controls-title { display: flex; align-items: center; gap: 12px; }
+.controls-title .icon-button { width: 36px; height: 36px; --cut: 7px; }
+.controls-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; margin: 6px 0 10px; }
+.controls-players button { min-width: 52px; font-size: 13px; }
+.controls-devices { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; letter-spacing: 0.06em; color: var(--muted); }
+.controls-devices .device::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 7px; vertical-align: 1px; background: var(--frame-lo); transform: rotate(45deg); }
+.controls-devices .device:first-child::before, .controls-devices .device.on::before { background: var(--gold); box-shadow: 0 0 6px rgba(245, 194, 17, 0.6); }
+.controls-prompt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 40px; margin-bottom: 8px; padding: 8px 14px; font-size: 13px; color: var(--muted); background: rgba(255, 255, 255, 0.035); border-left: 2px solid var(--frame-lo); }
+.controls-prompt.active { color: var(--gold); background: rgba(245, 194, 17, 0.07); border-left-color: var(--gold); }
+.controls-prompt span { margin-right: auto; }
+.remap { flex: 1 1 auto; min-height: 0; overflow: auto; padding-right: 4px; }
+.remap-row { display: grid; grid-template-columns: minmax(150px, 1.1fr) 1.4fr 1.4fr; gap: 10px; align-items: center; padding: 3px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); }
+.remap-head { position: sticky; top: 0; z-index: 1; padding: 0 0 6px; border-top: 0; background: linear-gradient(180deg, rgba(9, 12, 19, 0.98) 70%, rgba(9, 12, 19, 0)); }
+.remap-head .remap-cell { font-size: 11px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); }
+.remap-group { margin: 12px 0 4px; font: italic 800 13px/1 var(--font); letter-spacing: 0.2em; text-transform: uppercase; color: var(--gold); }
+.remap-group:first-of-type { margin-top: 4px; }
+.remap-action { display: grid; gap: 1px; }
+.remap-label { font-size: 13px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--silver); }
+.remap-n64 { font-size: 11px; letter-spacing: 0.06em; color: #6d7482; }
+.remap-bindings { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 42px; }
+.chip-wrap { position: relative; display: inline-flex; }
+.chip, .chip-add { --cut: 6px; position: relative; isolation: isolate; display: inline-grid; place-items: center; min-width: 44px; height: 40px; padding: 0 4px; border: 0; background: none; cursor: pointer; color: var(--silver); }
+.chip::before, .chip-add::before { content: ""; position: absolute; inset: 0; z-index: -1; clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); background: rgba(255, 255, 255, 0.04); transition: background 0.15s; }
+.chip:hover::before, .chip:focus-visible::before { background: rgba(80, 140, 255, 0.16); }
+.chip:focus-visible, .chip-add:focus-visible { outline: 1px solid var(--gold); outline-offset: 1px; }
+.chip .glyph { width: 32px; height: 32px; }
+.chip .glyph-wide { width: 42px; }
+.chip-add { min-width: 40px; padding: 0 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #6d7482; }
+.chip-add::before { background: none; outline: 1px dashed rgba(169, 176, 188, 0.28); outline-offset: -4px; clip-path: none; }
+.chip-add:hover { color: var(--gold); }
+.chip.waiting::before, .chip-add.waiting::before { background: rgba(245, 194, 17, 0.14); outline: 1px solid var(--gold); outline-offset: -1px; clip-path: none; }
+.chip-wait { padding: 0 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold); white-space: nowrap; animation: pulse 1.2s ease-in-out infinite; }
+.chip-remove { position: absolute; top: -5px; right: -5px; width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border: 1px solid var(--frame-lo); border-radius: 50%; background: #10141d; color: var(--muted); font: 700 12px/1 var(--font); cursor: pointer; opacity: 0; transition: opacity 0.15s, color 0.15s; }
+.chip-wrap:hover .chip-remove, .chip-remove:focus-visible, .chip-wrap:focus-within .chip-remove { opacity: 1; }
+.chip-remove:hover, .chip-remove:focus-visible { color: var(--red); border-color: var(--red); outline: none; }
+@media (hover: none) { .chip-remove { opacity: 1; } }
+.keycap { display: inline-grid; place-items: center; min-width: 30px; height: 28px; padding: 0 7px; border: 2px solid currentColor; border-radius: 6px; font: 700 11px/1 var(--font); letter-spacing: 0.04em; text-transform: uppercase; color: var(--silver); white-space: nowrap; box-shadow: 0 0 6px var(--blue-glow); }
+.controls .keycap { height: 26px; }
+.controls-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.controls-storage { margin-right: auto; font-size: 11px; letter-spacing: 0.06em; color: #6d7482; }
+.button:disabled { opacity: 0.4; cursor: default; color: var(--muted); }
+
 /* ---- the race menu of an online match (web/online/src/browser/race-menu.ts): over the race, which runs on underneath */
 .race-menu { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 16px; background: radial-gradient(ellipse at center, rgba(2, 3, 6, 0.55), rgba(2, 3, 6, 0.2) 70%); animation: fade 0.2s var(--ease) both; }
 .race-menu[hidden] { display: none; }
@@ -172,6 +217,11 @@ body.pointer-active .chrome, .chrome:focus-within { opacity: 1; transform: none;
 
 @media (max-width: 640px) {
   .setting { flex-direction: column; align-items: flex-start; }
+  .controls-panel { padding: 16px 12px 12px; }
+  .remap-row { grid-template-columns: 1fr 1fr; gap: 2px 8px; padding: 6px 0; }
+  .remap-row .remap-action { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; }
+  .remap-head .remap-cell:first-child { display: none; }
+  .remap-bindings { min-height: 40px; }
   .controls { gap: 6px 12px; }
   .panel { padding: 18px 16px 14px; }
 }

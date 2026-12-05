@@ -1,138 +1,51 @@
 /**
- * The local player's pad in a race, packed for the protocol (packInput): the keyboard map of the Windows app in a
- * race (Rush2049-Win/src/game.c pad_poll) and the first "standard" Gamepad API pad, as web/shell/shell.js maps it.
- * Keys: arrows / WASD steer, up / W gas (A), down / S brake (B), X = A, Escape / Backspace = B, Space / Z = Z,
- * Q / E (or R) = L / R, I J K L = C buttons, Return = START.
+ * The local player's pad in a race, packed for the protocol (packInput): player 1's controls (controls.ts: the keys and the first
+ * "standard" gamepad, as the player bound them on the CONTROLS screen; the defaults are the Windows app's keyboard map in a race,
+ * Rush2049-Win/src/game.c pad_poll, and web/shell/shell.js's gamepad map). Always read as in a race: gas and brake press A and B.
  */
 import { packInput, type PackedInput } from '../../../../online/lib/protocol/types.js';
-
-const N64 = {
-  A: 0x8000,
-  B: 0x4000,
-  Z: 0x2000,
-  START: 0x1000,
-  DU: 0x0800,
-  DD: 0x0400,
-  DL: 0x0200,
-  DR: 0x0100,
-  L: 0x0020,
-  R: 0x0010,
-  CU: 0x0008,
-  CD: 0x0004,
-  CL: 0x0002,
-  CR: 0x0001,
-} as const;
-
-const KEY_BUTTONS: Record<string, number> = {
-  KeyX: N64.A,
-  Escape: N64.B,
-  Backspace: N64.B,
-  Space: N64.Z,
-  KeyZ: N64.Z,
-  KeyQ: N64.L,
-  KeyE: N64.R,
-  KeyR: N64.R,
-  KeyI: N64.CU,
-  KeyK: N64.CD,
-  KeyJ: N64.CL,
-  KeyL: N64.CR,
-  Enter: N64.START,
-  NumpadEnter: N64.START,
-};
-
-/** Seconds of a held steering key to full lock (pad_poll ramps over ~0.15 s: 9 fields). */
-const STEER_RAMP_FIELDS = 9;
+import { actionHeld, inputValue, isAxis, N64, PadReader, pageControls, type PageControls } from './controls.js';
 
 export class LocalPad {
-  private readonly held = new Set<string>();
-  private steer = 0;
+  private readonly reader = new PadReader();
   enabled = true;
 
-  constructor(target: EventTarget = window) {
-    target.addEventListener('keydown', (e) => this.held.add((e as KeyboardEvent).code));
-    target.addEventListener('keyup', (e) => this.held.delete((e as KeyboardEvent).code));
-    target.addEventListener('blur', () => this.held.clear());
-  }
+  constructor(private readonly page: PageControls = pageControls()) {}
 
   /** A spectator's car switch now (sidewaysPress). */
   sideways(): number {
-    return this.enabled ? sidewaysPress(this.held) : 0;
-  }
-
-  private key(...codes: string[]): boolean {
-    return codes.some((c) => this.held.has(c));
+    return this.enabled ? sidewaysPress(this.page) : 0;
   }
 
   /** The pad now (one call per host frame: the steering ramp advances per call). */
   read(): PackedInput {
-    if (!this.enabled) return 0;
-    let buttons = 0;
-    for (const [code, bit] of Object.entries(KEY_BUTTONS)) if (this.held.has(code)) buttons |= bit;
-    const up = this.key('ArrowUp', 'KeyW');
-    const down = this.key('ArrowDown', 'KeyS');
-    const left = this.key('ArrowLeft', 'KeyA');
-    const right = this.key('ArrowRight', 'KeyD');
-    if (up) buttons |= N64.A;
-    if (down) buttons |= N64.B;
-    const target = (right ? 1 : 0) - (left ? 1 : 0);
-    const rate = 1 / STEER_RAMP_FIELDS;
-    if (target === 0) this.steer = 0;
-    else {
-      if (Math.sign(this.steer) !== target) this.steer = 0;
-      this.steer = Math.max(-1, Math.min(1, this.steer + target * rate));
+    if (!this.enabled || this.page.suspended) {
+      this.reader.reset();
+      return 0;
     }
-    let sx = this.steer * 80;
-    let sy = (up ? 80 : 0) - (down ? 80 : 0);
-    const pad = firstStandardPad();
-    if (pad) {
-      const pressed = (i: number) => !!pad.buttons[i]?.pressed;
-      const value = (i: number) => pad.buttons[i]?.value ?? 0;
-      if (pressed(0) || value(7) > 0.3) buttons |= N64.A;
-      if (pressed(1) || value(6) > 0.3) buttons |= N64.B;
-      if (pressed(4)) buttons |= N64.L;
-      if (pressed(5)) buttons |= N64.R;
-      if (pressed(2)) buttons |= N64.CL;
-      if (pressed(3)) buttons |= N64.Z;
-      if (pressed(9)) buttons |= N64.START;
-      if (pressed(12)) buttons |= N64.DU;
-      if (pressed(13)) buttons |= N64.DD;
-      if (pressed(14)) buttons |= N64.DL;
-      if (pressed(15)) buttons |= N64.DR;
-      const ax = (i: number) => pad.axes[i] ?? 0;
-      if (-ax(3) > 0.5) buttons |= N64.CU;
-      if (-ax(3) < -0.5) buttons |= N64.CD;
-      if (ax(2) < -0.5) buttons |= N64.CL;
-      if (ax(2) > 0.5) buttons |= N64.CR;
-      if (Math.abs(ax(0)) > Math.abs(sx / 80)) sx = ax(0) * 80;
-      if (Math.abs(ax(1)) > Math.abs(sy / 80)) sy = -ax(1) * 80;
-    }
-    const clamp = (v: number) => Math.max(-127, Math.min(127, Math.round(v)));
-    return packInput(buttons, clamp(sx), clamp(sy));
+    const p = this.reader.read(this.page.controls.player(0), this.page.devices(0), true);
+    padTrace.push(p);
+    if (padTrace.length > 1200) padTrace.splice(0, padTrace.length - 600);
+    return p;
   }
 }
+
+/** The pads LocalPad read last (up to 1200, oldest first): tests (window.rushControls.racePads) check what a key made of the pad. */
+export const padTrace: PackedInput[] = [];
 
 /**
- * A spectator's car switch: -1 (left), +1 (right) or 0, from the keyboard (left / right arrows, A / D, Q / E) or the first "standard" pad
- * (D-pad left / right, the shoulders, the left stick past half way). The caller acts on its changes.
+ * A spectator's car switch: -1 (left), +1 (right) or 0, from player 1's steering, L / R and D-pad left / right controls (keys or
+ * gamepad; a stick past 0.6). The caller acts on its changes.
  */
-export function sidewaysPress(held: { has(code: string): boolean }): number {
+export function sidewaysPress(page: PageControls = pageControls()): number {
+  const c = page.controls.player(0);
+  const state = page.devices(0);
+  const steering = (action: 'steer_left' | 'steer_right') =>
+    [...c.keys[action], ...c.pad[action]].some((i) => inputValue(i, state) > (isAxis(i) ? 0.6 : 0));
   let dir = 0;
-  if (['ArrowLeft', 'KeyA', 'KeyQ'].some((c) => held.has(c))) dir -= 1;
-  if (['ArrowRight', 'KeyD', 'KeyE'].some((c) => held.has(c))) dir += 1;
-  const pad = firstStandardPad();
-  if (pad && dir === 0) {
-    const pressed = (i: number) => !!pad.buttons[i]?.pressed;
-    const x = pad.axes[0] ?? 0;
-    if (pressed(14) || pressed(4) || x < -0.6) dir -= 1;
-    if (pressed(15) || pressed(5) || x > 0.6) dir += 1;
-  }
+  if (steering('steer_left') || actionHeld(c, 'l', state) || actionHeld(c, 'd_left', state)) dir -= 1;
+  if (steering('steer_right') || actionHeld(c, 'r', state) || actionHeld(c, 'd_right', state)) dir += 1;
   return dir;
-}
-
-function firstStandardPad(): Gamepad | null {
-  const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
-  for (const p of pads) if (p && p.connected && p.mapping === 'standard') return p;
-  return null;
 }
 
 /** The test driver: gas held and the drone pilot's steering (RUSH_ONLINE_AUTOPILOT=1). */

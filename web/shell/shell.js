@@ -414,6 +414,15 @@
   sizeCanvas(firstCanvas);
   window.addEventListener('resize', () => sizeCanvas(firstCanvas));
 
+  // ---- the player's controls (web/online/src/browser/controls.ts, bundled in online-page.js): keys and gamepads to the game's ports,
+  // and the CONTROLS screen (RushSite). Installed before the first instance starts; without online-page.js the game keeps its own map.
+  let padPorts = null;
+  function loadControls() {
+    return import('./online-page.js').then((page) => {
+      page.installControls({ setPadPorts: (ports) => { padPorts = ports; } }, site);
+    }).catch((e) => console.warn('[controls] not installed: ' + e));
+  }
+
   // ---- the Gamepad API, "standard" mapping -> HostGamepad (Rush2049-Win/src/game.h HOST_PAD_* bit order)
   // standard indices: 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 LT, 7 RT, 9 Start, 12-15 D-pad up / down / left / right; axes 0-3 LX LY RX RY (down +)
   const STANDARD_TO_HOST = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [9, 6], [12, 7], [13, 8], [14, 9], [15, 10]];
@@ -678,6 +687,10 @@
         print: (text) => console.log(text),
         printErr: (text) => console.log((label === 'game' ? '' : '[' + label + '] ') + text),
         webRumble: rumble,
+        // the game's four ports from the player's controls (Rush2049-Win/src/game.c page_pads_poll; web/online controls.ts): the
+        // number of ports, then each port's pad (packInput). 0 until the controls are installed: game.c's own map then.
+        webPadsPoll: (racing) => (padPorts ? padPorts.poll(!!racing) : 0),
+        webPad: (port) => (padPorts ? padPorts.port(port) : 0),
         // a fault: its own stack (the C functions with WEB_PROFILING=1 builds), for the logs
         onAbort: (what) => console.log(`[${label}] abort: ${what && what.stack ? what.stack : what}`),
         webShot: (path, frame, field) => saveShot(module, label, path, frame, field),
@@ -716,7 +729,7 @@
   site.deviceCheck().then(() => {
     compiledWasm = fetchWasm();   // the module's code downloads alongside the page's own checks
     compiledWasm.catch(() => {});
-    return Promise.all([loadTexturePack(), dropInviteFromUrl(), loadBundledPack()]);
+    return Promise.all([loadTexturePack(), dropInviteFromUrl(), loadBundledPack(), loadControls()]);
   }).then(([files]) => {
     texturePack = files;
     texturePackControls();

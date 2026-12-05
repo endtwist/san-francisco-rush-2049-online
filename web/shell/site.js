@@ -1,6 +1,6 @@
 // web/shell/site.js -- the page around the game (index.html, site.css): the loading screen and its progress, the start gate,
 // the touch-only device note, the corner buttons (fullscreen, settings), the settings panel, the controls help (Kenney's glyphs,
-// prompts.svg), toasts. No game logic: shell.js drives it through window.RushSite.
+// prompts.svg; the player's own controls once web/online's controls-screen.ts is installed, with its CONTROLS screen), toasts. No game logic: shell.js drives it through window.RushSite.
 //
 // ?dev=1 shows the developer controls instead of hiding them (the status line, the texture pack picker, High quality).
 'use strict';
@@ -189,11 +189,30 @@
     }
     return grid;
   }
+  // the player's own controls (web/online controls-screen.ts, RushSite.setControls): the tables follow them, and the settings panel
+  // opens the CONTROLS screen. Until then (or without the online page) the tables are the default map above.
+  let controls = null;
   const card = $('controls-card');
   const cardTitle = document.createElement('h2'); cardTitle.textContent = 'Controls';
   const cardHint = document.createElement('p'); cardHint.className = 'hint'; cardHint.textContent = 'F1 shows or hides this.';
-  card.append(cardTitle, controlsTable(), cardHint);
-  $('settings-controls').append(controlsTable());
+  let cardTable = controlsTable();
+  card.append(cardTitle, cardTable, cardHint);
+  let settingsTable = controlsTable();
+  $('settings-controls').append(settingsTable);
+  function showControlsTables() {
+    if (!controls) return;
+    const a = controls.summary(), b = controls.summary();
+    cardTable.replaceWith(a); cardTable = a;
+    settingsTable.replaceWith(b); settingsTable = b;
+  }
+  function setControls(api) {
+    controls = api;
+    $('settings').append(api.panel);
+    $('settings-customize').hidden = false;
+    $('settings-customize').addEventListener('click', () => api.open());
+    api.subscribe(showControlsTables);
+    showControlsTables();
+  }
   let cardTimer = 0;
   function showControls(ms) {
     clearTimeout(cardTimer);
@@ -252,6 +271,7 @@
     $('close-settings').focus({ preventScroll: true });
   }
   function closeSettings(canvas) {
+    if (controls) controls.hide();
     $('settings').hidden = true;
     const game = canvas || document.querySelector('#stage > canvas:not([style*="display: none"])');
     if (game) game.focus({ preventScroll: true });
@@ -265,6 +285,11 @@
   window.addEventListener('keydown', (ev) => {
     if (!revealed) return;
     if (!$('settings').hidden) {
+      if (controls && controls.isOpen() && controls.key(ev)) {   // the CONTROLS screen: a key for a control, or Escape back
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
       if (ev.key === 'Escape') closeSettings();
       if (!['Tab', 'Enter', ' '].includes(ev.key)) ev.preventDefault();   // Tab moves, Enter / Space press the focused button
       ev.stopImmediatePropagation();
@@ -281,5 +306,7 @@
     dev, progress, step, toast, fatal, deviceCheck, gate, reveal, showControls, hideControls, openSettings,
     setGraphics(handlers) { graphics = handlers; },
     setPlayerNames(handlers) { playerNames = handlers; },
+    setControls,
+    openControls() { if (controls) controls.open(); },
   };
 })();

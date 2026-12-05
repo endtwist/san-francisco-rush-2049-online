@@ -24,6 +24,7 @@ import path from 'node:path';
 import { packFiles, storePack } from './pack_store.mjs';
 import { checkInviteTaken, inviteCodeFor, openInvite } from './invite_link.mjs';
 import { audioTap, loudest } from './audio_tap.mjs';
+import { useRemap } from './remap_keys.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 const N = Number(args.pages || 2);
@@ -94,13 +95,15 @@ const randomNames = args['random-names'] === '1';
 const debugTick = args['debug-tick'];   // digests of the state in 4 KB blocks after that tick on every page: where they differ
 // --park 0,1: those pages do not drive (no autopilot, no input): their cars stay on the grid, as a player who stops
 const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number);
+// --remap 1: player 1's controls remapped on every page (web/test/remap_keys.mjs); the pages in a race (pageInRace) press the race map
+const pageInRace = new Set();
 // --throttle I:R[,I:R]: page I's CPU runs R times slower (DevTools Emulation.setCPUThrottlingRate; Chromium only), a weaker laptop; its
 // simulation worker gets RUSH_SIM_SLOWDOWN=R (the throttle does not reach workers)
 // --race-wait S: how long a page may take from START RACE to racing (default 120 s; a starved page on a loaded machine takes longer)
 const raceWaitS = Number(args['race-wait'] || 120);
 const throttles = new Map(String(args.throttle ?? '').split(',').filter(Boolean).map((t) => t.split(':').map(Number)));
 // Every page's net stats (web/online/src/net-stats.ts) and sound queue (shell.js window.rushAudioStats) are in the report (netStats).
-// --keys-page I --keys-at T --keys K1,K2,..: keys page I presses mid-race (see the race below)
+// --keys-page I --keys-at T --keys K1,K2,..: keys page I presses mid-race (see the race below); hold<ms>:<K>[+<K>]: keys held together
 // --join-how code|link: how pages 1.. join page 0's room (default: BROWSE ROOMS). code: JOIN BY CODE, typing the code the room lobby
 // shows (ROOM CODE) on the game's letter grid. link: page 0's "Copy invite" link (web/online browser/room-invite.ts), opened in a fresh
 // browser context that never had the site's invite: the page must be let in by the link, join the room, and land on its lobby by itself
@@ -305,6 +308,9 @@ for (let i = 0; i < N; i++) {
   // --pack DIR: the pack in every page's store (view only: the match must hash the same with it); --pack-pages 0,1 for some only
   if (args.pack && (!args['pack-pages'] || args['pack-pages'].split(',').map(Number).includes(i))) await storePack(page, webUrl, pack);
   if (sound) await page.addInitScript(audioTap, { gate: false });
+  // --remap 1: player 1's keys remapped on every page (remap_keys.mjs); every key the test presses is pressed as the remapped one (in a
+  // race: the arrows as Gas / Brake)
+  if (args.remap === '1') await useRemap(page, () => pageInRace.has(i));
   const inviteHow = i % 2 ? 'page' : 'link';
   const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
@@ -1179,6 +1185,21 @@ try {
     let k = 1;
     for (const key of keyList) {
       if (key.startsWith('wait')) await sleep(Number(key.slice(4)));
+      else if (key.startsWith('hold')) {   // hold<ms>:<Key>[+<Key>..]: the keys held together for that long (a parked page driving)
+        const [ms, combo] = key.slice(4).split(':');
+        pageInRace.add(p.i);
+        const keys = combo.split('+');
+        for (const kk of keys) await p.page.keyboard.down(kk);
+        await sleep(Number(ms));
+        // what the race's pad read while they were held (local-pad.ts padTrace: packInput words, counted)
+        const pads = await p.page.evaluate(() => window.rushControls?.racePads().slice(-60) ?? []).catch(() => []);
+        const counts = {};
+        for (const w of pads) counts[w] = (counts[w] || 0) + 1;
+        (report.holdPads ||= []).push({ key, counts });
+        say(`page${p.i}: ${key}: the race's pad read ${JSON.stringify(counts)} (last 60 reads)`);
+        for (const kk of keys.reverse()) await p.page.keyboard.up(kk);
+        await sleep(500);
+      }
       else {
         await p.page.keyboard.down(key);
         await sleep(250);
