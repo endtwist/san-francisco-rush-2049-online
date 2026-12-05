@@ -3922,7 +3922,9 @@ def build1():
         res = F2.build('of_' + src.name, src, key, tex, eye, mats, seed=seed, street=street.get(src.name),
                        outward=outward.get(src.name), room_ray=room_ray, roles=roles.get(src.name))
         print('BUILD1', src.name, 'roles', roles.get(src.name), 'result', None if not res else (len(res[0].polygons), res[1], len(res[2])))
+        cols_ = []
         for old in [o for o in sc.objects if o.get('replaces') == src.name and o.get('facade_kind') and not o.get('banner')]:
+            cols_ += [c for c in old.users_collection if c not in cols_]
             bpy.data.objects.remove(old)
         if res:
             ob = bpy.data.objects.new('of_' + src.name, res[0])
@@ -3932,7 +3934,8 @@ def build1():
             ob['facade_kind'] = kind
             if src.get('stretch_only'):
                 ob['stretch_only'] = 1
-            bpy.data.collections['of_facade_receivers_1b'].objects.link(ob)
+            for c_ in (cols_ or [bpy.data.collections['of_facade_receivers_1b']]):   # (the old object's collections: it renders as it did)
+                c_.objects.link(ob)
     bpy.ops.wm.save_as_mainfile(filepath=opt('--save', os.path.join(OUT, 'build1.blend')))
 
 if STAGE == 'remaster':

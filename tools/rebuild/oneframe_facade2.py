@@ -61,12 +61,16 @@ def _emit(name, rgb, strength, base=0.2):
 # 2c83, ca5a): a higher floor in the texture's own hue
 # (phase 1h: 8b83 out of it -- GL draws its walls dark navy, at its texels' value (identify/8b8345bfae5d6daa.png, fields 1378 and
 # 1498); the floor read them pale grey-blue. 616c out of it: its spec keeps its black wall black.)
-HUE_FLOOR = {0x50c6bc2ae14c4b7e, 0x7e8693591d8c0e69, 0x34e389b39cea1786, 0xb171acf1d4ecd7ed, 0xc360b1a8164d6808,
+HUE_FLOOR = {0x50c6bc2ae14c4b7e, 0x7e8693591d8c0e69, 0x34e389b39cea1786, 0xb171acf1d4ecd7ed,
              0xea1640eaf3aaad87, 0x2c834e2e79643014, 0xca5a7d5f82036f7f}
 # (phase 1h: a key GL draws in another key's texels. 7e86 and 50c6 are one index image (the same texel CRC, 98D2D263) under two
 # palettes; the dump pairs 7e86's with the maroon TLUT, but GL draws every 7e86 piece in 50c6's teal (identify/7e86: fields 1366,
 # 1381, 1396), so its colours are read from 50c6's texels.)
-DRAWN_AS = {0x7e8693591d8c0e69: 0x50c6bc2ae14c4b7e}
+# (phase 1h lane 5: c360 likewise. c360, 24bf, 68a1 and 6eec are one index image (6654A168) under four palettes; GL draws c360's
+# B133 (n64_c360b1a8164d6808_000, the near building over the chevron wall at fields 1381-1402) dark brown with warm yellow lights,
+# which is 24bf's palette (its texels' median (24,16,8) and lights (231,215,148)), not the dump's green (8,24,16); it is out of
+# HUE_FLOOR, at its texels' own dark value.)
+DRAWN_AS = {0x7e8693591d8c0e69: 0x50c6bc2ae14c4b7e, 0xc360b1a8164d6808: 0x24bf94243e9083f5}
 HUE_FLOOR_WALL = 0.05
 NIGHT_WALL, NIGHT_TRIM = 0.024, 0.03   # linear luminance: the night floors of an SF building's wall and trim (phase 1f)
 
@@ -1068,11 +1072,15 @@ def bay(M, world, n, B, H, el, xs4u, umin, umax, vr, lit_of, rnd, rooms, room_ra
         xa, xb = (x0, xf0) if f == 0 else ((xf0, xf1) if f == 1 else (xf1, x1))
         rects = []
         flen = (Pf(1, v_lo) - Pf(0, v_lo)).length
-        for (sr0, sr1) in storeys:
+        for st_ in storeys:
+            # (phase 1h: a storey refitted to the face's height carries the texture's own light rows for it (bay_house_face): its
+            # lit state is read there, where the texture draws that storey's window, never at the refitted rows)
+            sr0, sr1 = st_[:2]
+            lr0, lr1 = st_[2:4] if len(st_) >= 4 else (sr0, sr1)
             w0, w1 = max(inset, s0), min(1 - inset, s1)
             if (w1 - w0) >= 0.4 * (1 - 2 * inset) and (w1 - w0) * flen >= 0.45:
                 q0, q1 = zv(sr0), zv(sr1)
-                rects.append((w0, min(q0, q1), w1, max(q0, q1), lit_of(xa, xb, sr0, sr1)))
+                rects.append((w0, min(q0, q1), w1, max(q0, q1), lit_of(xa, xb, lr0, lr1)))
         ss = sorted(set([s0, s1] + [r[0] for r in rects] + [r[2] for r in rects]))
         ys = sorted(set([v_lo, v_hi] + [r[1] for r in rects] + [r[3] for r in rects]))
         ys = [y for y in ys if min(v_lo, v_hi) - 1e-9 <= y <= max(v_lo, v_hi) + 1e-9]
@@ -1377,7 +1385,10 @@ BAY_PITCH = 4.6   # m: one canted bay to a flat (Marina / Richmond flats: a bay 
 HOUSE_STOREYS = 3   # (the texture: three storeys of bays over the garage storey, a cornice -- 24bf, 68a1, 6eec, c360 alike)
 
 
-def bay_house_face(Hm, Wm, ntex=None):
+HOUSE_LIGHTS = [(48, 64), (73, 89), (97, 113)]   # (the texture's own three storeys of bay lights, rows from the foot: identify/c360 etc.)
+
+
+def bay_house_face(Hm, Wm, ntex=None, vtiles=None):
     """(phase 1g) the canted-bay flats (oneframe_specs BAY_HOUSE) as the texture draws them, whatever the piece's height: the garage
     storey at the face's foot (its door between pilasters, a header over it), the bay on its bulging corbel through the texture's
     three storeys (2.6-3.5 m each), a panelled spandrel and a sill course between them, the bay's cap under a bracketed cornice.
@@ -1394,7 +1405,14 @@ def bay_house_face(Hm, Wm, ntex=None):
     corn = 1.1
     n = HOUSE_STOREYS
     S = (Hm - corn - foot) / n
-    if S < 2.6:
+    if vtiles and vtiles >= 1.8 and (Hm - corn - foot) / n > 3.5:
+        # (phase 1h: a piece the game lays the tile on two or more times up its height (c360's B133: three tiles over 22.9 m) draws
+        # its bay lights on every floor to the top -- the owner's "rows of lit windows on every floor and a cornice at the top". It
+        # is a taller building of the same type: storeys of the texture's height all the way up, its one cornice at the top, never
+        # a plain block over a three-storey house and never a cornice per tile)
+        n = max(HOUSE_STOREYS, int(round((Hm - corn - foot) / 3.1)))
+        S = (Hm - corn - foot) / n
+    elif S < 2.6:
         n = 2
         S = max(2.2, (Hm - corn - foot) / n)
     S = min(3.5, S)
@@ -1404,7 +1422,7 @@ def bay_house_face(Hm, Wm, ntex=None):
         b0 = foot + k * S
         w0 = b0 + min(0.6, S * 0.2)
         w1 = min(b0 + S - 0.4, w0 + 2.2)
-        storeys.append((r(w0), r(w1)))
+        storeys.append((r(w0), r(w1)) + HOUSE_LIGHTS[k % len(HOUSE_LIGHTS) if n > len(HOUSE_LIGHTS) else min(len(HOUSE_LIGHTS) - 1, k * len(HOUSE_LIGHTS) // n)])
         if k < n - 1:
             bands.append((r(w1 + 0.08), r(b0 + S + min(0.6, S * 0.2) - 0.08)))
     els = [('garage', 4.5, 27.5, r(0.12), r(g - 0.1)), ('pilaster', 2, 4.5, 0, r(g + 0.05), 0.12), ('band', r(g), r(g + hb), 0.16)]
@@ -1416,7 +1434,7 @@ def bay_house_face(Hm, Wm, ntex=None):
         else:
             nb = max(1, int(round(ntex)))
     else:
-        els += [('win', 8, 24, a, b, {'surround': 0.08, 'hood': 0.1}) for (a, b) in storeys]
+        els += [('win', 8, 24, a, b, {'surround': 0.08, 'hood': 0.1, 'lit_rows': (la, lb)}) for (a, b, la, lb) in storeys]
     els.append(('cornice', r(body), min(128.0, r(body + corn)), 0.55))
     if Hm - (body + corn) > 0.6:   # (the plain wall above the house to the piece's top: a coping on it)
         els.append(('band', r(Hm - 0.35), 128.0, 0.12))
@@ -1792,7 +1810,7 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
             ztp = min(tops) if tops else ztop
             if ztp - zhi < 7.0:   # (a foot so steep the house would not fit: from the lowest corner, as before)
                 zhi, ztp = zfoot, ztop
-            els_f, pitch = bay_house_face(ztp - zhi, Wm, ntex=(umax - umin) / 2.0)   # (the texture is half a bay, mirrored: a bay to two tiles)
+            els_f, pitch = bay_house_face(ztp - zhi, Wm, ntex=(umax - umin) / 2.0, vtiles=vmax - vmin)   # (the texture is half a bay, mirrored: a bay to two tiles)
             vat = lambda z_: (z_ - O.z - T.z * (umin + umax) / 2) / B.z
             vfoot, vtop = vat(zhi), vat(ztp)
             if zhi - zfoot > 0.3:   # (the garages down to the street at the low end, at most 1.6 m more)
@@ -1803,6 +1821,16 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                 nb = pitch
                 kk = 2 * nb / (umax - umin)
                 periods = lambda nb=nb, kk=kk: [(i, (lambda x, i=i: umin + (2 * i + x / W) / kk)) for i in range(-1, nb + 1)]
+        # (phase 1h lane 5: a bay house of its own element list (8b83) on a face that is not a whole number of the texture's mirrored
+        # periods -- B100, 8b83_003: 3.03 tiles across 12.2 m -- had the bays the face's edges cut (half a bay at each end, as the
+        # game's wrap draws them) dropped, which left most of the front a blank wall; the face takes the whole bays that fit at the
+        # texture's pitch instead, evenly across it, as bay_house_face does for the canted-bay flats)
+        if st.get('house') != 'bay' and any(e[0] == 'bay' for e in els_f) and not st.get('tower2049'):
+            nper = (umax - umin) / 2.0
+            nb_ = max(1, int(math.floor(nper + 0.5)))
+            if abs(nper - nb_) > 0.15:
+                kk_ = 2 * nb_ / (umax - umin)
+                periods = lambda nb=nb_, kk=kk_: [(i, (lambda x, i=i: umin + (2 * i + x / W) / kk)) for i in range(-1, nb + 1)]
         # (phase 1g: an SF building is its texture's house once, at the foot -- a piece taller than the house is laid with the tile
         # again over itself, and those upper tiles were built as more storeys with a cornice at each tile's top (b171's doubled
         # cornice mid-facade): only the tile at the face's foot carries features; above it the plain wall)
@@ -2001,7 +2029,8 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                 nwin += 1
                 continue
             x0, x1, r0, r1 = el[1], el[2], el[3], el[4]
-            lm = lit_of(x0, x1, r0, r1) if kind not in ('garage', 'louvre') else None
+            _lr = el[-1].get('lit_rows') if isinstance(el[-1], dict) else None   # (the texture's own rows for a refitted window)
+            lm = lit_of(x0, x1, *(_lr or (r0, r1))) if kind not in ('garage', 'louvre') else None
             if os.environ.get('RB_DEBUG') and name in os.environ['RB_DEBUG'].split(','):
                 print('RBDBG el', name, kind, (x0, x1, r0, r1), 'z', round(world(u0, lo_v).z, 2), round(world(u0, hi_v).z, 2), 'lit', lm)
             if kind == 'shop' and lm is None and rnd.random() < 0.6:
