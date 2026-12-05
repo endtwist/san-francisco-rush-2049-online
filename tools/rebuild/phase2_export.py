@@ -1499,6 +1499,12 @@ def stage_export():
     man['lightmap'] = 'lightmap.ktx2'
     # Blender's glare as the phase 1f render has it (oneframe.py glare: Bloom, threshold 0.3, strength 1.2), render2's bloom_* settings
     man.setdefault('settings', {}).update({'bloom_threshold': float(opt('--glare-threshold', '0.3')), 'bloom_add': float(opt('--glare', '1.2'))})
+    # render2's light for the stretch in game (online/r2light): the area lights' (the board's) emitter size for their sheen on the wet
+    # road, the street's fill under the bake where it holds no lamp (the road between the pools as readable as the original's), and
+    # reflection probes along the drive (render2 space, radius: every off-screen reflection was the open sky without them)
+    man['settings'].update({'area_light_radius': float(opt('--area-light-radius', '22')), 'street_fill': float(opt('--street-fill', '2.6'))})
+    man['probes'] = [[-77.71, -35.03, 126.22, 69.2], [-36.61, -35.03, 137.81, 69.2], [3.86, -34.92, 125.93, 69.2], [12.09, -26.67, 87.77, 69.2],
+                     [2.09, -12.68, 48.47, 69.2], [0.16, 1.98, 7.84, 69.2], [0.17, 11.49, -34.3, 69.2], [2.19, 26.25, -74.87, 69.2]]
     man['note'] = 'tools/rebuild/phase2_export.py: the approved phase 1f scene, its materials and light baked, cut back into the game\'s segments'
     json.dump(man, open(os.path.join(OUT, 'render2.json'), 'w'), indent=1)
     for f in ('lightmap_0.png', 'lightmap_1.png', 'lightmap_2.png', 'lightmap_3.png'):
