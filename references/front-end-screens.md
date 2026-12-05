@@ -461,6 +461,14 @@ quality) the backdrop covers the target with it and shows the background's under
 picture and mirrored about its edges) through its holes; a 4:3 target draws the game's own strips. Without the files, or with high
 quality off, the sides are as before.
 
+The track-select background (SELECT TRACK): the same construction with another picture, BACKGROUND2_A / _B (a map of San
+Francisco, its coastline, freeways, bridges and circuit callouts as holes over the glow, the emblem on the right), under the
+game's track outlines, preview disc, fog strips, pills and text (remaster-art/trackmap/NOTES.md). The pack redraws it
+(`tools/remaster/trackmap.py`: the picture at 8x, the city's streets and parks from OpenStreetMap fitted to the picture's own coast,
+the black patches, lines and emblem traced from the texels) and its wide picture `local/wide/148F5538BCFC1B8E.png` + `.cover`
+("layers 1", as the menus'). The backdrop looks a wide picture up by the picture's own draws only, not the glow quads under it,
+which every menu screen shares (keyed by those, the track-select screen found the main menu's wide picture).
+
 ## AUDIO (0x800)
 
 `audio_options_input` (0x800D7634): pending flag 0x8011062C, row 0x80110638 (0..4), song number

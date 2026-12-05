@@ -266,7 +266,10 @@ extension RHLERenderer {
               let background = backdrop.background(of: frame) else { return }
         let keep = background.keep
         let wider = Float(width) > Float(height) * 4 / 3 + 1
-        backdrop.wideLookup(frame: frame, keep: keep, folder: textures.localFolder?.textures.deletingLastPathComponent()
+        // looked up by the picture's own draws, not the layers under it (the menus' glow quads are the same on every screen
+        // that has them: the track-select picture would find the main menu's wide picture)
+        let own = zip(keep, background.under).map { $0 && !$1 }
+        backdrop.wideLookup(frame: frame, keep: own, folder: textures.localFolder?.textures.deletingLastPathComponent()
                                 .appendingPathComponent("wide"), device: device)
         backdrop.useWide = backdrop.wide != nil
         let layered = backdrop.useWide && backdrop.cover?.layers == true

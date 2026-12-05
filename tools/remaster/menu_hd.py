@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """tools/remaster/menu_hd.py -- the menus' art from high-resolution copies of it, into a pack's local/ folder.
 
-  tools/remaster/menu_hd.py --out PACK_DIR [--background FILE] [--background2 FILE] [--pieces DIR] [--scale 8] [--fit]
+  tools/remaster/menu_hd.py --out PACK_DIR [--background FILE] [--background2 FILE] [--pieces DIR] [--wide FILE] [--wide2 FILE]
+                            [--scale 8] [--fit]
 
 The menus' pictures and pieces, all in resource 54 (tools/content/screens/screens_textures.json):
   --background FILE   the background of every menu: images BACKGROUND_A (256 texels wide, at x 0) and BACKGROUND_B (64 wide, at
@@ -21,6 +22,7 @@ the decoded ones). --fit fits and checks them as the title's.
 --wide FILE: the background's wide picture and FILE's .cover (tools/remaster/menubg.py) copied to PACK_DIR/local/wide/<KEY>.png
 and .cover, KEY the background's first strip: what the renderers draw over a target wider than 4:3 (hle_backdrop.c,
 RHLEBackdrop.swift: the "layers" cover, the glow under its holes).
+--wide2 FILE: the track-select background's wide picture (tools/remaster/trackmap.py), the same way, KEY BACKGROUND2's first strip.
 
 A piece is cut into every texture of its record (the record's whole image, or a part of it the game loads on its own: the
 table's x, y, w, h) at --scale times that texture's N64 size, resized when the piece is at another multiple. Each piece is
@@ -67,11 +69,11 @@ def record_palette(key):
     return json.load(open(TABLE))['textures'][key].get('n64', {}).get('palette')
 
 
-def write_wide(path, out):
-    """the menus' wide background (tools/remaster/menubg.py: PNG + .cover beside it) -> PACK/local/wide/<KEY>.png + .cover,
-    KEY the background's first strip (the renderers look a wide picture up by the keys of the background's textures)"""
+def write_wide(path, out, images=BACKGROUND_IMAGES):
+    """a background's wide picture (tools/remaster/menubg.py, trackmap.py: PNG + .cover beside it) -> PACK/local/wide/<KEY>.png
+    + .cover, KEY the background's first strip (the renderers look a wide picture up by the keys of the background's textures)"""
     from title_hd import picture_strips
-    key = picture_strips(BACKGROUND_IMAGES)[0][0]
+    key = picture_strips(images)[0][0]
     cover = os.path.splitext(path)[0] + '.cover'
     if not os.path.exists(cover):
         sys.exit(f'error: {cover}: no such file (the picture\'s place in the wide picture)')
@@ -143,20 +145,24 @@ def main():
     ap.add_argument('--own-palette-only', action='store_true',
                     help='leave out the textures of a piece\'s record that are drawn with another palette (table palette "other")')
     ap.add_argument('--wide', help='the menus\' wide background (PNG with a .cover beside it; tools/remaster/menubg.py)')
+    ap.add_argument('--wide2', help='the track-select background\'s wide picture (PNG with a .cover beside it; '
+                                    'tools/remaster/trackmap.py)')
     ap.add_argument('--scale', type=int, default=8, help='output texels per N64 texel (default 8)')
     ap.add_argument('--fit', action='store_true', help='fit the pictures\' framing to the N64 picture (as title_hd.py)')
     ap.add_argument('--no-flip-check', action='store_true',
                     help='report the pieces\' correlation with the N64 texels but do not refuse a better flipped one (pieces '
                          'rendered from the model\'s own texture map, tools/remaster/ui_blender, whose lighting is not the N64 art\'s)')
     a = ap.parse_args()
-    if not (a.background or a.background2 or a.pieces or a.wide):
-        sys.exit('error: nothing to do: give --background, --background2, --pieces and/or --wide')
+    if not (a.background or a.background2 or a.pieces or a.wide or a.wide2):
+        sys.exit('error: nothing to do: give --background, --background2, --pieces, --wide and/or --wide2')
     if a.background:
         write_picture(a.background, a.out, a.scale, BACKGROUND_IMAGES, fit_to_n64=a.fit, label='menu_hd')
     if a.background2:
         write_picture(a.background2, a.out, a.scale, BACKGROUND2_IMAGES, fit_to_n64=a.fit, label='menu_hd')
     if a.wide:
         write_wide(a.wide, a.out)
+    if a.wide2:
+        write_wide(a.wide2, a.out, BACKGROUND2_IMAGES)
     if a.pieces:
         files = sorted(f for f in os.listdir(a.pieces) if f.lower().endswith('.png'))
         if not files:
