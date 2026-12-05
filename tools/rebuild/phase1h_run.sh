@@ -25,8 +25,12 @@ mkdir -p $O
 [ -n "$SKIP_CROPS" ] || run --python tools/rebuild/oneframe.py -- crops1b $O --samples 48 --threads $T
 [ -n "$SKIP_SV" ] || run --python tools/rebuild/oneframe.py -- structviews $O --samples 32 --threads $T ${SV_ONLY:+--only $SV_ONLY}
 [ -n "$SKIP_FRAME" ] || run --python tools/rebuild/oneframe.py -- render $O --samples 256 --threads $T
-for f in 1150 1381 1600; do
-  [ -n "$SKIP_DRIVE" ] || run --python tools/rebuild/oneframe.py -- render $O --samples 256 --threads $T --stretch --camera tools/rebuild/oneframe_camera_f$f.json --tag _f$f --context-fill 3.0
+# (phase 1h lane 5: the drive frames' light retargeted to the original GL frames' levels (tools/rebuild/lum_check.py; context fill 3.0
+# read about 2x GL on walls and sky and 3.5-4.5x on the road): a dim fill, the ground's fill alone, 0.7 EV down, the sky's light 0.8,
+# the lit windows 2x -- the walls dark and the lit windows the accents)
+DRIVE_LIGHT=${DRIVE_LIGHT:-"--context-fill 0.8 --ground-fill 0.3 --exposure -0.4 --world-scale 0.8 --window-glow 2.0"}
+for f in ${DRIVE_FIELDS:-1150 1381 1387 1429 1600}; do
+  [ -n "$SKIP_DRIVE" ] || run --python tools/rebuild/oneframe.py -- render $O --samples 256 --threads $T --stretch --camera tools/rebuild/oneframe_camera_f$f.json --tag _f$f $DRIVE_LIGHT
 done
 [ -n "$SKIP_MASKS" ] || { run $O/remaster.blend --python tools/rebuild/v2b_regions.py -- $O/regions_v2plus.png && run $O/remaster.blend --python tools/rebuild/phase1_masks.py -- $O/buildings.png; }
 [ -n "$SKIP_REVIEW" ] || "$REBUILD_PYTHON" -I tools/rebuild/phase1f_review.py $O rebuild-assets/oneframe/phase1 rebuild-assets/oneframe/v2 rebuild-assets/ingame/captures "$R"

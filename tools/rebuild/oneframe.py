@@ -1755,7 +1755,7 @@ def render_stage(clay=False):
             if ob.type == 'MESH' and any(m and (m.name.startswith('of_road') or m.name.startswith('of_standin')) for m in ob.data.materials):
                 gc.objects.link(ob)
         gd = bpy.data.lights.new('of_context_ground_fill', 'SUN')
-        gd.energy = float(opt("--context-fill", "0.6")) * 1.5
+        gd.energy = float(opt('--ground-fill', str(float(opt("--context-fill", "0.6")) * 1.5)))   # (phase 1h lane 5: settable alone)
         gd.angle = math.radians(80)
         gd.color = (0.85, 0.88, 1.0)
         go = bpy.data.objects.new('of_context_ground_fill', gd)
