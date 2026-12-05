@@ -36,6 +36,7 @@ import oneframe_facade as F  # noqa: E402
 argv = sys.argv[sys.argv.index('--') + 1:]
 STAGE, OUT = argv[0], argv[1]
 os.makedirs(OUT, exist_ok=True)
+bpy.context.preferences.filepaths.save_version = 0   # (no remaster.blend1 beside the scene)
 
 
 def opt(name, default):
@@ -2092,6 +2093,54 @@ def append_stretch(base_col, keys):
     return added
 
 
+STANDIN_GREY = 0.16
+
+
+def standin_ground(base_col, col, keys):
+    """the ground and road beyond v2's frame, for the drive's other cameras (v2's scene holds no ground past its own frame, so they
+    showed sky under the buildings): every piece of the stretch's base (--stretch-base) that lies mostly flat, is not a building or
+    prop key and is not already in the scene, as the original's own geometry in one neutral matte grey (of_standin_ground: a
+    stand-in, labelled as such in the review, not a rebuild), tagged stretch_only (not in field 1429)"""
+    path = opt('--stretch-base', '')
+    if not path:
+        return []
+    have = {}
+    for o in base_col.objects:
+        vs = [o.matrix_world @ v.co for v in o.data.vertices]
+        if vs:
+            have.setdefault(o['n64_tex'], []).append(sum(vs, Vector()) / len(vs))
+    with bpy.data.libraries.load(path, link=False) as (src, dst):
+        dst.objects = [n for n in src.objects if n.startswith('n64_') and int(n[4:20], 16) not in keys and int(n[4:20], 16) != FENCE_KEY]
+    m = bpy.data.materials.new('of_standin_ground')
+    m.use_nodes = True
+    b = m.node_tree.nodes['Principled BSDF']
+    b.inputs['Base Color'].default_value = (STANDIN_GREY, STANDIN_GREY, STANDIN_GREY * 1.03, 1)
+    b.inputs['Roughness'].default_value = 0.92
+    n = 0
+    for o in dst.objects:
+        if o is None:
+            continue
+        me = o.data
+        area = sum(p.area for p in me.polygons)
+        flat = sum(p.area for p in me.polygons if abs((o.matrix_world.to_3x3() @ p.normal).normalized().z) > 0.6)
+        vs = [o.matrix_world @ v.co for v in me.vertices]
+        c = sum(vs, Vector()) / max(1, len(vs))
+        if area < 1e-3 or flat < 0.7 * area or any((c - q).length < 1.0 for q in have.get(o['n64_tex'], [])):
+            bpy.data.objects.remove(o)
+            continue
+        o.name = 'of_standin_%s_%03d' % (o['n64_tex'], n)
+        me.materials.clear()
+        me.materials.append(m)
+        o['stretch_only'] = 1
+        o['standin'] = 1
+        o.hide_render = True
+        o.hide_viewport = False
+        col.objects.link(o)
+        n += 1
+    print('STANDIN ground pieces', n)
+    return n
+
+
 def outward_faces(pieces, street):
     """each building face's outside: the game's drivable ground on one side of it (street), else away from the middle of its
     building (its pieces joined by shared corners, 0.3 m), else not known (None: the camera's side)"""
@@ -2288,6 +2337,8 @@ def phase1b_buildings(sc, base_col, col, d):
     from mathutils.bvhtree import BVHTree
     import oneframe_facade2 as F2
     F2.SIGN_DIR = ART
+    F2.TEX_DIR = TEX
+    F2.PACK_DIR = PACK_TEX
     keys = set(F2.STRUCT) | set(F2.PROPS)
     # the chain-link fence, modelled (v2's perforated panel and its posts replaced)
     for ob in list(col.objects):
@@ -2296,6 +2347,7 @@ def phase1b_buildings(sc, base_col, col, d):
     for src in [o for o in base_col.objects if o['n64_tex'] == '%016x' % FENCE_KEY]:
         chainlink_fence(src, col)
     added = append_stretch(base_col, keys)
+    standin_ground(base_col, col, keys)
     # (v2's facades and the props it built as facades: replaced)
     for ob in list(col.objects):
         if 'facade_kind' in ob.keys() and int(ob['n64_tex'], 16) in keys:

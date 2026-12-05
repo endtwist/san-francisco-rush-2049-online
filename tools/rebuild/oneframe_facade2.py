@@ -245,6 +245,56 @@ def sign_material(name, path, glow, strength=2.0):
     return m
 
 
+def grime(m, streaks=0.25, seed=0):
+    """non-repeating world-space weathering over an image-based material's colour (its CC0 image repeats every tile; this does
+    not): broad patches of soiling (noise at 4 m) and runoff streaks (noise stretched 25x down the wall), multiplied in"""
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    lk = [l for l in nt.links if l.to_socket == b.inputs['Base Color']]
+    if not lk:
+        return
+    src = lk[0].from_socket
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    # (the image's own repeat broken: its lookup warped by a slow world-space noise, a fraction of a tile, so no two tiles match)
+    for mp0 in [n_ for n_ in nt.nodes if n_.type == 'MAPPING']:
+        tile = 1.0 / max(mp0.inputs['Scale'].default_value[0], 1e-6)
+        wn = nt.nodes.new('ShaderNodeTexNoise')
+        wn.inputs['Scale'].default_value = 0.6 / tile
+        wn.inputs['Detail'].default_value = 1.0
+        nt.links.new(tc.outputs['Object'], wn.inputs['Vector'])
+        sub = nt.nodes.new('ShaderNodeVectorMath'); sub.operation = 'SUBTRACT'
+        nt.links.new(wn.outputs['Color'], sub.inputs[0]); sub.inputs[1].default_value = (0.5, 0.5, 0.5)
+        sc_ = nt.nodes.new('ShaderNodeVectorMath'); sc_.operation = 'SCALE'
+        nt.links.new(sub.outputs[0], sc_.inputs[0]); sc_.inputs['Scale'].default_value = 0.9 * tile
+        add = nt.nodes.new('ShaderNodeVectorMath'); add.operation = 'ADD'
+        nt.links.new(tc.outputs['Object'], add.inputs[0]); nt.links.new(sc_.outputs[0], add.inputs[1])
+        nt.links.new(add.outputs[0], mp0.inputs['Vector'])
+
+    def noise(scale, stretch, detail):
+        mp = nt.nodes.new('ShaderNodeMapping')
+        mp.inputs['Location'].default_value = (seed * 0.137 % 50, seed * 0.071 % 50, 0)
+        mp.inputs['Scale'].default_value = stretch
+        nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+        nz = nt.nodes.new('ShaderNodeTexNoise')
+        nz.inputs['Scale'].default_value = scale
+        nz.inputs['Detail'].default_value = detail
+        nt.links.new(mp.outputs['Vector'], nz.inputs['Vector'])
+        return nz
+    patch = noise(0.25, (1, 1, 1), 4.0)
+    strk = noise(1.2, (1, 1, 1 / 25.0), 3.0)
+    ramp = lambda a, b_, lo, hi: (lambda r: (setattr(r.color_ramp.elements[0], 'position', a), setattr(r.color_ramp.elements[1], 'position', b_),
+                                             setattr(r.color_ramp.elements[0], 'color', (lo, lo, lo, 1)), setattr(r.color_ramp.elements[1], 'color', (hi, hi, hi, 1)), r)[-1])(nt.nodes.new('ShaderNodeValToRGB'))
+    r1 = ramp(0.35, 0.7, 0.78, 1.0)
+    r2 = ramp(0.5, 0.75, 1.0, 1.0 - 0.5 * streaks)
+    nt.links.new(patch.outputs['Fac'], r1.inputs['Fac'])
+    nt.links.new(strk.outputs['Fac'], r2.inputs['Fac'])
+    m1 = nt.nodes.new('ShaderNodeMix'); m1.data_type = 'RGBA'; m1.blend_type = 'MULTIPLY'; m1.inputs['Factor'].default_value = 1.0
+    m2 = nt.nodes.new('ShaderNodeMix'); m2.data_type = 'RGBA'; m2.blend_type = 'MULTIPLY'; m2.inputs['Factor'].default_value = 1.0
+    nt.links.new(src, m1.inputs['A']); nt.links.new(r1.outputs['Color'], m1.inputs['B'])
+    nt.links.new(m1.outputs['Result'], m2.inputs['A']); nt.links.new(r2.outputs['Color'], m2.inputs['B'])
+    nt.links.new(m2.outputs['Result'], b.inputs['Base Color'])
+
+
 def struct_materials(key, tex, st, pbr, art, tex_dir):
     """phase 1's materials (wall, glass, lit, frame, trim, garage, door, rooms) with the colour floors, metals and roughness the
     spec asks for; then steel, foliage, the building's own sign, the bay's body (the wall's siding), one lit material per lit element"""
@@ -279,6 +329,7 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
                        st.get('streaks', 0.25), st.get('pour', 0.0))
     else:
         wall = pbr(f'of_fac1b_{key}_wall', tid, tile, tint(wall_l, tid), st.get('wall_rough', 0.75), st.get('wall_metal', 0.0))
+        grime(wall, st.get('streaks', 0.25), seed)
     tid2, tile2 = st['trim_tex']
     tp = np.asarray(st['trim_paint']) if st.get('trim_paint') else trim_paint(trim_l, wall_l)
     if painted:   # (SF trim: painted, kept)
@@ -1244,23 +1295,35 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
 
 # ------------------------------------------------------------------ the pieces that are not buildings
 # what each is (read off its texture: rebuild-assets/oneframe/phase1b/specs and the review's crops)
+BANNERS = (0x1da770802cfb5786, 0x38271ea1e50daffe, 0x3f2bed2e58469e47, 0x83630aab62d7ebab, 0x869706328386eea0, 0x9247c2ce3f426c09,
+           0xb0783c9a64a0f7d2, 0xd73ed64e98a1df57, 0xf467f76f9ef164ec, 0xaa30779771c63b24, 0xdd625388a5341cb2, 0x7e8c976d300b5f41,
+           0xa2d6f0d493e56618, 0xbf8420514c9fe819, 0xc09d4db064f46d5a)
 PROPS = {
-    # signs and logos: a lit box sign of ours in the original's colours and shape, on its steel case
-    0x1da770802cfb5786: 'sign', 0x38271ea1e50daffe: 'sign', 0x3f2bed2e58469e47: 'sign', 0x83630aab62d7ebab: 'sign',
-    0x869706328386eea0: 'sign', 0x9247c2ce3f426c09: 'sign', 0xb0783c9a64a0f7d2: 'sign', 0xd73ed64e98a1df57: 'sign',
-    0xf467f76f9ef164ec: 'sign', 0xaa30779771c63b24: 'sign', 0xdd625388a5341cb2: 'sign', 0x7e8c976d300b5f41: 'sign',
-    0xa2d6f0d493e56618: 'sign', 0xbf8420514c9fe819: 'sign', 0xc09d4db064f46d5a: 'sign', 0x75be46f09e35ba2e: 'sign',
-    0x5fd44c26d46081fb: 'sign', 0xd096ff03d9a7be32: 'sign',
-    # ground the facade builder took for walls
-    0x544f439721d01748: 'ground:pavement_03:1.2', 0xbbca9801b5e05d2d: 'ground:brushed_concrete:3.0',
-    0x71fc78d0d9e9d6d4: 'ground:herringbone_pavement_02:1.2', 0xed0b7e05a64d7220: 'flowers', 0x1576954f5b089d6f: 'roof',
-    # planting
-    0xfb526b3c2ef189b1: 'hedge', 0x242a93adb14823b5: 'verge',
+    # the trackside sponsor banners (identify/: banners on the start straight's barriers; common.KEEP_ORIGINAL): the original's own
+    # art, upscaled cleanly, printed on a vinyl banner laced to a steel pipe frame; the track marker (31) and the mural likewise
+    **{k: 'banner' for k in BANNERS}, 0x75be46f09e35ba2e: 'banner', 0x5fd44c26d46081fb: 'banner',
+    # the start area: the checker (banners and the line on the road: the original's squares), the start lights (a housing of
+    # green lamps), the gantry's dark steel panels, the green-lit strip, the hazard bollards
+    0x5c07b56ad05c8a36: 'banner', 0xd096ff03d9a7be32: 'startlights', 0x0b719a62e1cd37a1: 'shadow', 0x242a93adb14823b5: 'glowstrip',
+    0x3927ac27ceccac03: 'bollards',
+    # ground
+    0x544f439721d01748: 'ground:pavement_03:1.2', 0xbbca9801b5e05d2d: 'ground:brushed_concrete:3.0', 0x1576954f5b089d6f: 'roof',
+    # planting: the planted bank (a slope of grass with flowering shrubs), the hedge
+    0xed0b7e05a64d7220: 'bank', 0xfb526b3c2ef189b1: 'hedge',
+    # the brick retaining wall (identify: 82 x 27 m, standing; the game's piece is one triangle lying at 18 degrees, so the wall is
+    # stood on its lowest edge, up to the piece's top)
+    0x71fc78d0d9e9d6d4: 'brickwall',
+    # the elevated rail beam with its cyan-lit edge
+    0x59d7fcaeeb1ba710: 'railbeam',
     # props and trims
-    0x3927ac27ceccac03: 'hazard', 0x5c07b56ad05c8a36: 'checker', 0x59d7fcaeeb1ba710: 'rail', 0xbcdfd03f914522bb: 'grille',
-    0x5db7e6207f1d03c5: 'barrier', 0xd3869261ad5f68ee: 'paint', 0xa811d7c45f0ca659: 'skylight', 0x63ad8b2f991ffec4: 'timber',
-    0x0b719a62e1cd37a1: 'shadow', 0x0000000000000000: 'plain',
+    0xbcdfd03f914522bb: 'grille', 0x5db7e6207f1d03c5: 'barrier', 0xd3869261ad5f68ee: 'paint',
+    # the kiosk (with 1dc5 its door, e68f its jambs and bf48 its frieze, in STRUCT): its timber boarding and its glazed band, in the
+    # kiosk's one palette (KIOSK)
+    0xa811d7c45f0ca659: 'kiosk_glass', 0x63ad8b2f991ffec4: 'kiosk_timber',
+    0x0000000000000000: 'plain',
 }
+# the kiosk's palette (one object: the door, jambs, frieze, boarding and glass share it): its timber, its brass trim
+KIOSK = {'timber': (0.30, 0.13, 0.05), 'brass': (0.55, 0.40, 0.12)}
 
 
 def _tint_of(tex, tid, art, pct=50):
@@ -1301,6 +1364,411 @@ def _proc(name, kind, c1, c2, scale):
     b.inputs['Roughness'].default_value = 0.5
     return m
 
+# ------------------------------------------------------------------ phase 1c: the props as identified
+TEX_DIR = ''
+PACK_DIR = ''
+
+
+def _eq(a, b):
+    return np.abs(a - b).sum(-1) < 0.09
+
+
+def scale2x(a):
+    """EPX / Scale2x on an (h, w, c) image (colours equal within a small tolerance): edges stay clean, flats stay flat"""
+    p = np.pad(a, ((1, 1), (1, 1), (0, 0)), mode='edge')
+    B, D, E, F_, H = p[:-2, 1:-1], p[1:-1, :-2], p[1:-1, 1:-1], p[1:-1, 2:], p[2:, 1:-1]
+    bh, df = _eq(B, H), _eq(D, F_)
+    ok = ~bh & ~df
+    e0 = np.where((ok & _eq(D, B))[..., None], D, E)
+    e1 = np.where((ok & _eq(B, F_))[..., None], F_, E)
+    e2 = np.where((ok & _eq(D, H))[..., None], D, E)
+    e3 = np.where((ok & _eq(H, F_))[..., None], F_, E)
+    h, w, c = a.shape
+    o = np.empty((h * 2, w * 2, c), a.dtype)
+    o[0::2, 0::2], o[0::2, 1::2], o[1::2, 0::2], o[1::2, 1::2] = e0, e1, e2, e3
+    return o
+
+
+def _soften(a):
+    p = np.pad(a, ((1, 1), (1, 1), (0, 0)), mode='edge')
+    return (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:] + 4 * p[1:-1, 1:-1]) / 8
+
+
+def original_art(key, tex):
+    """the original's art for key, upscaled cleanly: the remaster pack's (the Dreamcast's) where it has it at the same aspect, else
+    the N64's; Scale2x until it is at least 512 texels across, softened by a texel; saved to TEX_DIR as a PNG (row 0 the top, as
+    the game's uv read it); returns the bpy image"""
+    k = '%016x' % key
+    a = tex.astype(np.float32)
+    for nm in (k.upper(), k):
+        pp = os.path.join(PACK_DIR, nm + '.png')
+        if PACK_DIR and os.path.exists(pp):
+            im = bpy.data.images.load(pp, check_existing=True)
+            w, h = im.size
+            if abs(w / h - tex.shape[1] / tex.shape[0]) < 0.02 * w / h:
+                px = np.asarray(im.pixels[:], np.float32).reshape(h, w, 4)[::-1]
+                a = px
+            break
+    while a.shape[1] < 512:
+        a = scale2x(a)
+    a = _soften(a)
+    h, w = a.shape[:2]
+    out = bpy.data.images.new(f'of_art_{k}', w, h, alpha=True)
+    out.pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
+    out.filepath_raw = os.path.join(TEX_DIR, f'of_art_{k}.png')
+    out.file_format = 'PNG'
+    out.save()
+    return out
+
+
+def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None):
+    """printed art: the image as the colour (the original's own uv), matte vinyl; glow: emission from the image (glow_mask: 'green' /
+    'cyan' -- only those pixels, a lamp's or a lit edge's)"""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    t = nt.nodes.new('ShaderNodeTexImage')
+    t.image = image
+    t.interpolation = 'Cubic'
+    nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+    b.inputs['Roughness'].default_value = rough
+    if glow:
+        src = t.outputs['Color']
+        if glow_mask:
+            sp = nt.nodes.new('ShaderNodeSeparateColor')
+            nt.links.new(t.outputs['Color'], sp.inputs['Color'])
+            d = nt.nodes.new('ShaderNodeMath'); d.operation = 'SUBTRACT'
+            nt.links.new(sp.outputs['Green'], d.inputs[0])
+            nt.links.new(sp.outputs['Red'], d.inputs[1])
+            g = nt.nodes.new('ShaderNodeMath'); g.operation = 'MULTIPLY'; g.use_clamp = True
+            nt.links.new(d.outputs[0], g.inputs[0]); g.inputs[1].default_value = 4.0
+            mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.inputs['A'].default_value = (0, 0, 0, 1)
+            nt.links.new(g.outputs[0], mx.inputs['Factor']); nt.links.new(t.outputs['Color'], mx.inputs['B'])
+            src = mx.outputs['Result']
+        nt.links.new(src, b.inputs['Emission Color'])
+        b.inputs['Emission Strength'].default_value = glow
+    return m
+
+
+def flat_material(name, rgb, rough=0.5, metal=0.0, emit=None, strength=0.0):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = m.node_tree.nodes['Principled BSDF']
+    b.inputs['Base Color'].default_value = (*rgb, 1)
+    b.inputs['Roughness'].default_value = rough
+    b.inputs['Metallic'].default_value = metal
+    if emit:
+        b.inputs['Emission Color'].default_value = (*emit, 1)
+        b.inputs['Emission Strength'].default_value = strength
+    return m
+
+
+def _planes(me):
+    """the mesh's vertical planes: [(normal, right, a0, a1, z0, z1, polys)]"""
+    up = Vector((0, 0, 1))
+    out, seen = [], set()
+    for p in me.polygons:
+        if p.index in seen or abs(p.normal.z) > 0.7:
+            continue
+        same = [q for q in me.polygons if abs(abs(q.normal.dot(p.normal)) - 1) < 1e-3 and abs((q.center - p.center).dot(p.normal)) < 0.05]
+        seen |= {q.index for q in same}
+        hz = Vector((p.normal.x, p.normal.y, 0)).normalized()
+        r_ = up.cross(hz)
+        vs = [me.vertices[vi].co for q in same for vi in q.vertices]
+        out.append((hz, r_, min(v.dot(r_) for v in vs), max(v.dot(r_) for v in vs), min(v.z for v in vs), max(v.z for v in vs),
+                    p.center.dot(hz), [q.index for q in same]))
+    return out
+
+
+def _add_box(bm_v, bm_f, c, ax, ay, az, mi):
+    """a box centred c with half-axes ax, ay, az (Vectors), into the vertex / face lists (faces carry material mi)"""
+    b = len(bm_v)
+    for sz in (-1, 1):
+        for sy in (-1, 1):
+            for sx in (-1, 1):
+                bm_v.append(c + ax * sx + ay * sy + az * sz)
+    for f in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)):
+        bm_f.append((tuple(b + i for i in f), mi))
+
+
+def _add_cyl(bm_v, bm_f, p0, p1, r, mi, seg=10, caps=True):
+    ax = (p1 - p0)
+    ln = ax.length
+    if ln < 1e-6:
+        return
+    ax /= ln
+    u = ax.orthogonal().normalized()
+    v = ax.cross(u)
+    b = len(bm_v)
+    for k in range(seg):
+        a = 2 * math.pi * k / seg
+        d = u * math.cos(a) * r + v * math.sin(a) * r
+        bm_v.append(p0 + d)
+        bm_v.append(p1 + d)
+    for k in range(seg):
+        k2 = (k + 1) % seg
+        bm_f.append(((b + 2 * k, b + 2 * k2, b + 2 * k2 + 1, b + 2 * k + 1), mi))
+    if caps:
+        bm_f.append((tuple(b + 2 * k for k in reversed(range(seg))), mi))
+        bm_f.append((tuple(b + 2 * k + 1 for k in range(seg)), mi))
+
+
+def _sphere(bm_v, bm_f, c, r, mi, seg=8, ring=5, squash=1.0, axis=None):
+    b = len(bm_v)
+    z = axis or Vector((0, 0, 1))
+    u = z.orthogonal().normalized()
+    v = z.cross(u)
+    for i in range(1, ring):
+        th = math.pi * i / ring
+        for k in range(seg):
+            ph = 2 * math.pi * k / seg
+            bm_v.append(c + (u * math.cos(ph) + v * math.sin(ph)) * r * math.sin(th) + z * r * math.cos(th) * squash)
+    top, bot = len(bm_v), len(bm_v) + 1
+    bm_v.append(c + z * r * squash)
+    bm_v.append(c - z * r * squash)
+    for k in range(seg):
+        k2 = (k + 1) % seg
+        bm_f.append(((top, b + k2, b + k), mi))
+        bm_f.append(((bot, b + (ring - 2) * seg + k, b + (ring - 2) * seg + k2), mi))
+        for i in range(ring - 2):
+            bm_f.append(((b + i * seg + k, b + i * seg + k2, b + (i + 1) * seg + k2, b + (i + 1) * seg + k), mi))
+
+
+def _append_geo(me, vs, fs):
+    """append vertices and faces (with material indices) to me"""
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    vv = [bm.verts.new(v) for v in vs]
+    for f, mi in fs:
+        try:
+            ff = bm.faces.new([vv[i] for i in f])
+            ff.material_index = mi
+        except ValueError:
+            pass
+    bm.to_mesh(me)
+    bm.free()
+
+
+def _toward(eye, me):
+    """flip the mesh's vertical planes' normals info: the side facing the eye (for the planes' frames)"""
+    return eye
+
+
+def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
+    """phase 1c's props, as identified (identify/<key>.md): (me, mods, kind) or None"""
+    k = '%016x' % key
+    mods = []
+    rgb = tex[..., :3].reshape(-1, 3)
+    if kind == 'banner':
+        im = original_art(key, tex)
+        me.materials.append(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.35))
+        steel = flat_material(f'of_fac1c_{k}_frame', (0.32, 0.33, 0.35), 0.35, 0.9)
+        me.materials.append(steel)
+        flat = all(abs(p.normal.z) > 0.7 for p in me.polygons)
+        if flat:   # (the line on the road: paint, a hair above it)
+            for v in me.vertices:
+                v.co.z += 0.004
+            return me, mods, 'paint'
+        # (a banner laced to a steel pipe frame: a pipe along its head and its foot, a post at each end, the banner a vinyl skin)
+        vs, fs = [], []
+        for hz, r_, a0, a1, z0, z1, dpl, polys in _planes(me):
+            nn = hz if hz.dot(eye - me.polygons[polys[0]].center) > 0 else -hz
+            back = -nn * 0.04
+            base = hz * dpl
+            pa = lambda a, z: base + r_ * a + Vector((0, 0, z)) + back
+            for z in ((z1 - 0.02,) if key == 0x5c07b56ad05c8a36 else (z0 + 0.02, z1 - 0.02)):
+                _add_cyl(vs, fs, pa(a0, z), pa(a1, z), 0.024, 1)
+            if key != 0x5c07b56ad05c8a36:   # (the checker hangs from its head pipe on the gantry: no posts)
+                for a in (a0, a1):
+                    _add_cyl(vs, fs, pa(a, z0 - 0.0), pa(a, z1 + 0.05), 0.03, 1)
+        _append_geo(me, vs, fs)
+        return me, mods, 'banner'
+    if kind == 'startlights':
+        # (a steel housing; the original's panel on its face; a round green lens at each of its lamps, standing out under a hood)
+        im = original_art(key, tex)
+        me.materials.append(art_material(f'of_fac1c_{k}_panel', im, 0.4, 1.5, 'green'))
+        me.materials.append(flat_material(f'of_fac1c_{k}_housing', (0.03, 0.03, 0.035), 0.4, 0.8))
+        me.materials.append(flat_material(f'of_fac1c_{k}_lens', (0.05, 0.4, 0.08), 0.1, 0.0, (0.15, 1.0, 0.25), 6.0))
+        g = (tex[..., 1] - tex[..., 0] > 0.25) & (tex[..., 1] > 0.45)
+        H, W = g.shape
+        lab = -np.ones(g.shape, int)
+        blobs = []
+        for y in range(H):
+            for x in range(W):
+                if g[y, x] and lab[y, x] < 0:
+                    st_, pts = [(y, x)], []
+                    lab[y, x] = len(blobs)
+                    while st_:
+                        cy, cx = st_.pop()
+                        pts.append((cy, cx))
+                        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                            ny_, nx_ = cy + dy, cx + dx
+                            if 0 <= ny_ < H and 0 <= nx_ < W and g[ny_, nx_] and lab[ny_, nx_] < 0:
+                                lab[ny_, nx_] = len(blobs)
+                                st_.append((ny_, nx_))
+                    if len(pts) >= 3:
+                        blobs.append((np.mean([p[1] for p in pts]) / W, 1 - np.mean([p[0] for p in pts]) / H, math.sqrt(len(pts) / math.pi)))
+        vs, fs = [], []
+        for hz, r_, a0, a1, z0, z1, dpl, polys in _planes(me):
+            nn = hz if hz.dot(eye - me.polygons[polys[0]].center) > 0 else -hz
+            base = hz * dpl
+            for (bu, bv, br) in blobs:
+                c = base + r_ * (a0 + bu * (a1 - a0)) + Vector((0, 0, z0 + bv * (z1 - z0)))
+                rr = max(0.04, br / W * (a1 - a0) * 0.9)
+                _sphere(vs, fs, c + nn * 0.01, rr, 2, squash=0.45, axis=nn)
+                _add_box(vs, fs, c + nn * 0.06 + Vector((0, 0, rr * 1.1)), r_ * rr * 1.2, nn * 0.06, Vector((0, 0, 0.008)), 1)
+            _add_box(vs, fs, base + r_ * ((a0 + a1) / 2) + Vector((0, 0, (z0 + z1) / 2)) - nn * 0.135, r_ * ((a1 - a0) / 2 + 0.03),
+                     nn * 0.13, Vector((0, 0, (z1 - z0) / 2 + 0.03)), 1)
+        _append_geo(me, vs, fs)
+        return me, mods, 'startlights'
+    if kind == 'glowstrip':
+        # (a green-lit strip in a steel channel: the original's gradient, lit)
+        im = original_art(key, tex)
+        me.materials.append(art_material(f'of_fac1c_{k}_strip', im, 0.3, 2.0))
+        me.materials.append(flat_material(f'of_fac1c_{k}_channel', (0.05, 0.05, 0.055), 0.4, 0.85))
+        mods.append(('SOLIDIFY', {'thickness': 0.08, 'offset': -1.0, 'use_rim': True, 'material_offset_rim': 1}))
+        return me, mods, 'glowstrip'
+    if kind == 'bollards':
+        # (two round steel bollards per piece at the texture's posts, hazard-banded yellow and black, on their own; the grey round
+        # them in the texture is what is behind)
+        yl = (tex[..., 0] > 0.5) & (tex[..., 1] > 0.4) & (tex[..., 2] < 0.3)
+        cols = yl.mean(0)
+        W = tex.shape[1]
+        posts, inrun, x0 = [], False, 0
+        for x in range(W + 1):
+            on = x < W and cols[x] > 0.15
+            if on and not inrun:
+                x0, inrun = x, True
+            elif not on and inrun:
+                posts.append(((x0 + x) / 2 / W, (x - x0) / W))
+                inrun = False
+        if not posts:
+            posts = [(0.25, 0.2), (0.75, 0.2)]
+        me2 = bpy.data.meshes.new(name)
+        me2.materials.append(_proc(f'of_fac1c_{k}_hazard', 'hazard', (0.55, 0.38, 0.02), (0.015, 0.015, 0.015), 0.12))
+        me2.materials.append(flat_material(f'of_fac1c_{k}_cap', (0.03, 0.03, 0.03), 0.4, 0.6))
+        vs, fs = [], []
+        for hz, r_, a0, a1, z0, z1, dpl, polys in _planes(me):
+            base = hz * dpl
+            for (pu, pw) in posts:
+                c = base + r_ * (a0 + pu * (a1 - a0))
+                r = max(0.06, min(0.15, pw * (a1 - a0) / 2))
+                _add_cyl(vs, fs, c + Vector((0, 0, z0)), c + Vector((0, 0, z1 - 0.03)), r, 0, 14)
+                _add_cyl(vs, fs, c + Vector((0, 0, z1 - 0.03)), c + Vector((0, 0, z1)), r * 1.06, 1, 14)
+        me2.from_pydata(vs, [], [f for f, _ in fs])
+        for p, (f, mi) in zip(me2.polygons, fs):
+            p.material_index = mi
+        me2.update()
+        bpy.data.meshes.remove(me)
+        return me2, mods, 'bollards'
+    if kind == 'bank':
+        # (a planted bank standing as a slope: the piece's top edge laid back away from the street by its height, grass on it, and
+        # shrubs in flower -- the texture's pink and orange)
+        up = Vector((0, 0, 1))
+        zs = [v.co.z for v in me.vertices]
+        z0, z1 = min(zs), max(zs)
+        # (the game's piece already lies at the bank's slope, about 30 degrees: kept as it is)
+        sat = np.ptp(rgb, 1)
+        hot = rgb[(sat > 0.25) & (rgb[:, 0] > rgb[:, 1])]
+        pink = srgb2lin(np.median(hot[hot[:, 2] > hot[:, 1]], 0)) if (hot[:, 2] > hot[:, 1]).any() else np.array([0.6, 0.15, 0.3])
+        orng = srgb2lin(np.median(hot[hot[:, 2] <= hot[:, 1]], 0)) if (hot[:, 2] <= hot[:, 1]).any() else np.array([0.7, 0.25, 0.03])
+        grn = rgb[(rgb[:, 1] > rgb[:, 0]) & (rgb[:, 1] > rgb[:, 2])]
+        gl = srgb2lin(np.median(grn, 0)) if len(grn) else np.array([0.05, 0.12, 0.03])
+        me.materials.append(pbr(f'of_fac1c_{k}_grass', 'leafy_grass', 1.2, _tint_of(tex, 'leafy_grass', art), 0.85))
+        me.materials.append(pbr(f'of_fac1c_{k}_shrub', 'foliage', 0.6, tuple(float(x) for x in np.clip(gl / np.maximum(tex_mean(f'{art}/foliage_albedo.png'), 1e-3), 0, 3)), 0.8))
+        me.materials.append(flat_material(f'of_fac1c_{k}_pink', tuple(float(x) for x in pink), 0.6))
+        me.materials.append(flat_material(f'of_fac1c_{k}_orange', tuple(float(x) for x in orng), 0.6))
+        rnd = random.Random(key & 0xffff)
+        vs, fs = [], []
+        for p in list(me.polygons):
+            vv = [me.vertices[i].co.copy() for i in p.vertices]
+            n_ = max(1, int(p.area / 1.6))
+            for _ in range(n_):
+                w_ = [rnd.random() for _ in vv]
+                sw = sum(w_)
+                c = sum((v * (w / sw) for v, w in zip(vv, w_)), Vector())
+                r = rnd.uniform(0.3, 0.6)
+                _sphere(vs, fs, c + up * r * 0.5, r, 1, seg=7, ring=4, squash=0.7)
+                for _ in range(rnd.randint(4, 8)):
+                    d = Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(0.2, 1))).normalized()
+                    _sphere(vs, fs, c + up * r * 0.5 + d * r * 0.85, rnd.uniform(0.05, 0.09), 2 + (rnd.random() < 0.45), seg=5, ring=3)
+        _append_geo(me, vs, fs)
+        return me, mods, 'bank'
+    if kind == 'brickwall':
+        # (running-bond brick, a concrete coping; the wall stood on the piece's lowest edge, its top level with the piece's top)
+        pts = [v.co.copy() for v in me.vertices]
+        ztop = max(p.z for p in pts)
+        edges = sorted({tuple(sorted(e)) for p in me.polygons for e in p.edge_keys}, key=lambda e: (pts[e[0]].z + pts[e[1]].z))
+        a_, b_ = pts[edges[0][0]], pts[edges[0][1]]
+        tint = tuple(float(x) for x in np.clip(srgb2lin(np.median(rgb, 0)) / np.maximum(tex_mean(f'{art}/brick_wall_10_albedo.png'), 1e-3), 0, 3))
+        wall = pbr(f'of_fac1c_{k}_brick', 'brick_wall_10', 1.8, tint, 0.8)
+        grime(wall, 0.35, key & 0xffff)
+        me2 = bpy.data.meshes.new(name)
+        me2.materials.append(wall)
+        me2.materials.append(surface(f'of_fac1c_{k}_coping', np.array([0.2, 0.2, 0.2]), 'concrete', key & 0xffff, 0.3))
+        along = (b_ - a_)
+        along.z = 0
+        nn = Vector((0, 0, 1)).cross(along.normalized())
+        cen = sum(pts, Vector()) / len(pts)
+        if nn.dot(cen - a_) > 0:   # (its face away from the slope it holds up)
+            nn = -nn
+        vs, fs = [], []
+        t = 0.45
+        vs += [a_, b_, Vector((b_.x, b_.y, ztop)), Vector((a_.x, a_.y, ztop))]
+        vs += [q - nn * t for q in vs[:4]]
+        for f in ((0, 1, 2, 3), (5, 4, 7, 6), (0, 3, 7, 4), (1, 5, 6, 2)):
+            fs.append((f, 0))
+        _add_box(vs, fs, (a_ + b_) / 2 * 1 + Vector((0, 0, ztop - (a_.z + b_.z) / 2 + 0.12)) - nn * (t / 2), along / 2 * 1.0, nn * (t / 2 + 0.08), Vector((0, 0, 0.12)), 1)
+        me2.from_pydata(vs, [], [f for f, _ in fs])
+        for p, (f, mi) in zip(me2.polygons, fs):
+            p.material_index = mi
+        me2.update()
+        bpy.data.meshes.remove(me)
+        return me2, mods, 'brickwall'
+    if kind == 'railbeam':
+        # (the guideway beam: a grey box girder, the original's slotted face on it, a cyan-lit strip along its lower edge)
+        im = original_art(key, tex)
+        me.materials.append(art_material(f'of_fac1c_{k}_beam', im, 0.45, 0.0))
+        me.materials.append(flat_material(f'of_fac1c_{k}_body', (0.18, 0.19, 0.2), 0.45, 0.5))
+        me.materials.append(flat_material(f'of_fac1c_{k}_edge', (0.1, 0.5, 0.6), 0.2, 0.0, (0.2, 0.85, 1.0), 14.0))
+        vs, fs = [], []
+        for hz, r_, a0, a1, z0, z1, dpl, polys in _planes(me):
+            nn = hz if hz.dot(eye - me.polygons[polys[0]].center) > 0 else -hz
+            base = hz * dpl
+            _add_cyl(vs, fs, base + r_ * a0 + Vector((0, 0, z0 + 0.015)) + nn * 0.03, base + r_ * a1 + Vector((0, 0, z0 + 0.015)) + nn * 0.03, 0.03, 2, 8)
+            _add_box(vs, fs, base + r_ * ((a0 + a1) / 2) + Vector((0, 0, (z0 + z1) / 2)) - nn * 0.305, r_ * ((a1 - a0) / 2),
+                     nn * 0.3, Vector((0, 0, (z1 - z0) / 2)), 1)
+        _append_geo(me, vs, fs)
+        return me, mods, 'railbeam'
+    if kind == 'kiosk_timber':
+        # (the kiosk's vertical tongue-and-groove boarding in its timber, a brass-capped edge)
+        me.materials.append(pbr(f'of_fac1c_{k}_board', 'distressed_painted_planks', 0.6,
+                                tuple(float(x) for x in np.clip(np.asarray(KIOSK['timber']) / np.maximum(tex_mean(f'{art}/distressed_painted_planks_albedo.png'), 1e-3), 0, 3)), 0.6))
+        me.materials.append(flat_material(f'of_fac1c_{k}_brass', KIOSK['brass'], 0.35, 0.9))
+        mods.append(('SOLIDIFY', {'thickness': 0.08, 'offset': -1.0, 'use_rim': True, 'material_offset_rim': 1}))
+        return me, mods, 'kiosk_timber'
+    if kind == 'kiosk_glass':
+        # (the kiosk's glazed band: pale blue glass, lit softly from inside as the texture paints it, brass glazing bars every 0.9 m)
+        c = srgb2lin(np.median(rgb, 0))
+        me.materials.append(flat_material(f'of_fac1c_{k}_glass', tuple(float(x) * 0.5 for x in c), 0.05, 0.3, tuple(float(x) for x in c), 0.6))
+        me.materials.append(flat_material(f'of_fac1c_{k}_bar', KIOSK['brass'], 0.35, 0.9))
+        vs, fs = [], []
+        for hz, r_, a0, a1, z0, z1, dpl, polys in _planes(me):
+            nn = hz if hz.dot(eye - me.polygons[polys[0]].center) > 0 else -hz
+            base = hz * dpl
+            nb = max(2, int((a1 - a0) / 0.9))
+            for i in range(nb + 1):
+                a = a0 + (a1 - a0) * i / nb
+                _add_box(vs, fs, base + r_ * a + Vector((0, 0, (z0 + z1) / 2)) + nn * 0.03, r_ * 0.03, nn * 0.03, Vector((0, 0, (z1 - z0) / 2)), 1)
+            for z in (z0, z1):
+                _add_box(vs, fs, base + r_ * ((a0 + a1) / 2) + Vector((0, 0, z)) + nn * 0.03, r_ * ((a1 - a0) / 2), nn * 0.04, Vector((0, 0, 0.04)), 1)
+        _append_geo(me, vs, fs)
+        return me, mods, 'kiosk_glass'
+    return None
+
+
 
 def prop(name, src, key, kind, tex, pbr, art, eye, outward=None):
     """the piece src as what it is (PROPS): a new object's mesh (the piece's own faces, its uv for a sign across each face) and
@@ -1312,6 +1780,9 @@ def prop(name, src, key, kind, tex, pbr, art, eye, outward=None):
     mods = []
     k = '%016x' % key
     up = Vector((0, 0, 1))
+    r1c = prop1c(name, src, key, kind, tex, pbr, art, eye, me)
+    if r1c:
+        return r1c
     if kind == 'sign':
         rgb = tex[..., :3].reshape(-1, 3)
         l_ = rgb @ LUM
@@ -1365,7 +1836,7 @@ def prop(name, src, key, kind, tex, pbr, art, eye, outward=None):
         'paint': ('painted_metal_shutter', 1.0, 0.5, 0.3, 0.05),
         'skylight': (None, 1.0, 0.05, 0.6, 0.04),
         'timber': ('distressed_painted_planks', 1.0, 0.7, 0.0, 0.06),
-        'shadow': ('concrete_wall_003', 2.0, 0.9, 0.0, 0.0),
+        'shadow': ('metal_plate', 1.0, 0.5, 0.7, 0.05),
         'plain': ('concrete_wall_003', 2.5, 0.8, 0.0, 0.0),
     }
     if kind in ('hazard', 'checker'):
