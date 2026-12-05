@@ -1029,7 +1029,9 @@ def build_lamps(lamps, col):
 
 
 def tex_array(d, key):
-    """the original's texels (as a reference for structure and colour only)"""
+    """the original's texels (as a reference for structure and colour only), in the palette GL draws them in (F2.DRAWN_AS)"""
+    import oneframe_facade2 as F2
+    key = F2.DRAWN_AS.get(key, key)
     for k, w, h, hx in zip(d['texkeys'], d['texw'], d['texh'], d['texhex']):
         if int(k) == key:
             return np.frombuffer(bytes.fromhex(str(hx)), np.uint8).reshape(int(h), int(w), 4).astype(np.float32) / 255
@@ -2856,6 +2858,8 @@ def phase1b_buildings(sc, base_col, col, d):
     import clip_lots
     clip_lots.clip(fac + props, lot_owners(base_col), mains=main_faces(), structs={o.name for o in fac})
     clip_lots.clear_road(fac + props, [o for o in base_col.objects if ROLE_PIECE.get(o.name, ROLE.get(int(o['n64_tex'], 16))) == 'road'])
+    # (phase 1h) a structure's wall below the street round it (the original's buried face corners) cut off
+    clip_lots.trim_buried(fac, os.path.join(OUT, 'structures.json'))
     # (phase 1h) what the clip left of a structure that nothing holds up -- a cut-off bay, frame or panel -- is removed
     clip_lots.prune_floating(fac + props, os.path.join(OUT, 'structures.json'))
     for lt, src, extra in lamps_:
@@ -2981,7 +2985,22 @@ def restore_builds(fac, props, col):
             n += 1
         else:
             bpy.data.objects.remove(o)
-    print('RESTORED', n, 'objects of', len(ids), 'structures from', RESTORE_FROM)
+    # (phase 1h: a restored build takes this build's materials of the same name -- its geometry is the earlier phase's, its colours
+    # are this phase's (7e86 drawn in GL's teal, 8b83 at its texels' navy), not the earlier phase's copies, imported as NAME.001)
+    nm_ = 0
+    for lst in out:
+        for o in lst:
+            if not o.get('restored_from') or o.type != 'MESH':
+                continue
+            for sl in o.material_slots:
+                m_ = sl.material
+                if m_ is None:
+                    continue
+                base, _, suf = m_.name.rpartition('.')
+                if base and suf.isdigit() and base in bpy.data.materials:
+                    sl.material = bpy.data.materials[base]
+                    nm_ += 1
+    print('RESTORED', n, 'objects of', len(ids), 'structures from', RESTORE_FROM, '; material slots on this build\'s materials:', nm_)
     return out[0], out[1]
 
 

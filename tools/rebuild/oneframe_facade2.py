@@ -59,8 +59,14 @@ def _emit(name, rgb, strength, base=0.2):
 
 # (phase 1g) the walls that still read near-black at night (the audit: 50c6, 34e3, 616c, 8b83's B107, b171's B113, c360's B133, ea16,
 # 2c83, ca5a): a higher floor in the texture's own hue
-HUE_FLOOR = {0x50c6bc2ae14c4b7e, 0x34e389b39cea1786, 0x616cae9c6cfa6c27, 0x8b8345bfae5d6daa, 0xb171acf1d4ecd7ed, 0xc360b1a8164d6808,
+# (phase 1h: 8b83 out of it -- GL draws its walls dark navy, at its texels' value (identify/8b8345bfae5d6daa.png, fields 1378 and
+# 1498); the floor read them pale grey-blue. 616c out of it: its spec keeps its black wall black.)
+HUE_FLOOR = {0x50c6bc2ae14c4b7e, 0x7e8693591d8c0e69, 0x34e389b39cea1786, 0xb171acf1d4ecd7ed, 0xc360b1a8164d6808,
              0xea1640eaf3aaad87, 0x2c834e2e79643014, 0xca5a7d5f82036f7f}
+# (phase 1h: a key GL draws in another key's texels. 7e86 and 50c6 are one index image (the same texel CRC, 98D2D263) under two
+# palettes; the dump pairs 7e86's with the maroon TLUT, but GL draws every 7e86 piece in 50c6's teal (identify/7e86: fields 1366,
+# 1381, 1396), so its colours are read from 50c6's texels.)
+DRAWN_AS = {0x7e8693591d8c0e69: 0x50c6bc2ae14c4b7e}
 HUE_FLOOR_WALL = 0.05
 NIGHT_WALL, NIGHT_TRIM = 0.024, 0.03   # linear luminance: the night floors of an SF building's wall and trim (phase 1f)
 
@@ -1989,6 +1995,8 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                 continue
             x0, x1, r0, r1 = el[1], el[2], el[3], el[4]
             lm = lit_of(x0, x1, r0, r1) if kind not in ('garage', 'louvre') else None
+            if os.environ.get('RB_DEBUG') and name in os.environ['RB_DEBUG'].split(','):
+                print('RBDBG el', name, kind, (x0, x1, r0, r1), 'z', round(world(u0, lo_v).z, 2), round(world(u0, hi_v).z, 2), 'lit', lm)
             if kind == 'shop' and lm is None and rnd.random() < 0.6:
                 lm = LIT0 + 1
             opts = dict(el[-1]) if isinstance(el[-1], dict) else {}

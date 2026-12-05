@@ -250,3 +250,73 @@ def prune_floating(objs, structs_path, log=print):
         log('PRUNE round %d: %d faces of floating leftovers removed; %d larger floating parts kept' % (rnd, removed, kept))
         if not removed:
             break
+
+
+BURY_MARGIN = 1.0   # m: how far below the lowest ground round it a building's wall still runs (its foot set into the ground; past a slope's dips between the samples)
+BURY_REACH = 1.5    # m: how far out from the building's footprint the ground round it is read
+
+
+def trim_buried(objs, structs_path, log=print):
+    """(phase 1h) the wall the original's face carries below the street (8b83's wedges under B000 and B104: a face's corner run 7 m
+    down past the pavement, buried in the game, a bare wedge on the sheets and from any open side): each rebuilt structure is cut
+    BURY_MARGIN below the lowest ground round its footprint (read BURY_REACH outside its bounds, down from above). A structure with
+    no ground round it, or none of it below that level, is left as it is. Objects with modifiers are skipped."""
+    import bpy
+    import intersections as I
+    objs = [o for o in objs if o.type == 'MESH' and o.data and len(o.data.polygons) and not o.get('game_object')
+            and not str(o.get('facade_kind', '')).startswith('prop_') and not len(o.modifiers)]
+    ground, _ = I.ground_tree(objs, set())
+    if ground is None:
+        return 0
+    n_cut = 0
+    before = {}
+    for o in objs:
+        mw = o.matrix_world
+        vs = [mw @ v.co for v in o.data.vertices]
+        x0, x1 = min(v.x for v in vs) - BURY_REACH, max(v.x for v in vs) + BURY_REACH
+        y0, y1 = min(v.y for v in vs) - BURY_REACH, max(v.y for v in vs) + BURY_REACH
+        zmin, zmax = min(v.z for v in vs), max(v.z for v in vs)
+        hits = []
+        pts = []
+        for k in range(9):
+            t = k / 8
+            pts += [(x0 + (x1 - x0) * t, y0), (x0 + (x1 - x0) * t, y1), (x0, y0 + (y1 - y0) * t), (x1, y0 + (y1 - y0) * t)]
+            pts += [(x0 + (x1 - x0) * t, y0 + (y1 - y0) * j / 8) for j in range(1, 8)]   # (and under it: ground it stands over)
+        for x, y in pts:
+            h = ground.ray_cast(Vector((x, y, zmax + 30)), Vector((0, 0, -1)))
+            if h[0] is not None and h[0].z < zmax:
+                hits.append(h[0].z)
+        if not hits:
+            continue
+        cut = min(hits) - BURY_MARGIN
+        if zmin > cut - 0.2:
+            continue
+        before[o.name] = o.data.copy()
+        mi = mw.inverted()
+        co = mi @ Vector((0, 0, cut))
+        no = (mi.to_3x3() @ Vector((0, 0, 1))).normalized()
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no, clear_inner=True)
+        bm.to_mesh(o.data)
+        bm.free()
+        o.data.update()
+        n_cut += 1
+        log('BURIED_TRIM %s: below %.2f (ground %.2f..%.2f round it; its foot was %.2f)' % (o.name, cut, min(hits), max(hits), zmin))
+    # (a cut that leaves the structure floating -- the buried wall was what held it, against a neighbour or the ground beside it --
+    # is undone: B102's party wall)
+    if before:
+        meshes, sidn, ground_, _ = I.scene_meshes(structs_path, objs)
+        fp = I.floating_parts(meshes, sidn, ground_, min_area=0.05)
+        for nm, me0 in before.items():
+            o = bpy.data.objects[nm]
+            if fp.get(nm):
+                me1 = o.data
+                o.data = me0
+                bpy.data.meshes.remove(me1)
+                n_cut -= 1
+                log('BURIED_TRIM_UNDONE %s: the cut left it floating' % nm)
+            else:
+                bpy.data.meshes.remove(me0)
+    log('BURIED_TRIMMED', n_cut)
+    return n_cut

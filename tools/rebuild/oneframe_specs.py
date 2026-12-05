@@ -84,8 +84,11 @@ STRUCT = {
     # blue house: a double entry door in a raised surround at the foot, a shallow canted bay through two storeys on a corbel, a tall
     # top-storey light in an architrave, a cornice
     0x8b8345bfae5d6daa: {
-        'skip_prisms': True,   # (phase 1d: its own narrow bay prisms in front of the front that carries the bay: built once)
-        'wall_px': (0, 6, 40, 90), 'trim_px': (8, 10, 36, 62), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0),
+        'skip_prisms': True,
+        'wall_mode': True,   # (phase 1h: its wall the texels' commonest navy (16,24,41), not the channel median's grey-blue (24,33,41))   # (phase 1d: its own narrow bay prisms in front of the front that carries the bay: built once)
+        # (phase 1h: its trim read from the cornice and sill courses, rows 113-128 -- their greys (41-66) -- not x 8-10 / rows 36-62,
+        # the bay's canted side in shadow, which painted every frame, sill and cap black: the "black-framed glass stack")
+        'wall_px': (0, 6, 40, 90), 'trim_px': (0, 16, 113, 128), 'trim_pct': 70, 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0),
         # (read again for phase 1b: the black columns at x 6-10 and 22-26 are the bay's canted sides in shadow, the black rows
         # 32-40 its corbel's underside; the bay rises through all three storeys to the cornice; its front lights at 11-21, its
         # side lights at 8-10 / 22-24 (lit in the middle storey); the entry below it between grey jambs at 10-12 / 21-23)
@@ -100,7 +103,9 @@ STRUCT = {
         ('cornice', 117, 128, 0.5)]),
     # (phase 1d: the maroon is its texels' commonest wall colour, not the painted black between; its blue held down so it reads the
     # texture's maroon under the night's blue sky light rather than magenta)
-    0x7e8693591d8c0e69: dict(ITAL, wall_mode=True, wall_bias=(1.0, 1.4, 0.35), floors=(0.012, 0.02), trim_paint=(0.2, 0.19, 0.17), elements=[
+    # (phase 1h: GL draws it in 50c6's teal (oneframe_facade2.DRAWN_AS), so its colours are 50c6's: phase 1d's maroon wall_mode,
+    # blue bias, floors and trim paint dropped)
+    0x7e8693591d8c0e69: dict(ITAL, elements=[
         ('garage', 3, 12.5, 2, 20), ('door', 14.5, 17.5, 2, 28, {'panelled': True}), ('band', 21, 30, 0.14),
         ('win', 6, 10, 40, 60, S_), ('win', 1, 2, 46, 58), ('win', 15, 17, 44, 58, {'surround': 0.06}), ('band', 63, 66, 0.1),
         ('win', 6, 10, 70, 90, S_), ('win', 1, 2, 72, 86), ('win', 15, 17, 72, 84, {'surround': 0.06}), ('band', 93, 96, 0.1),
