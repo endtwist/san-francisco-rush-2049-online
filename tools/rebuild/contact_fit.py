@@ -346,6 +346,7 @@ def lay(prim, t, poly, col, steps, reach=REACH):
 
 
 SMOOTH_CELL = 0.5
+STEP_HEIGHTS = []
 SMOOTH_PENDING = []
 
 
@@ -372,7 +373,43 @@ def smooth_finish(col, space):
     return len(SMOOTH_PENDING)
 
 
-def add_steps(steps, col):
+class KerbFaces:
+    """the drawn kerb's own faces (kerb_stone triangles that are not up-facing): a step face takes its material and its texture's
+    projection from the nearest of them, so a kerb reads as kerb, not as the road's asphalt turned up"""
+    def __init__(self, prims):
+        self.items = []
+        for pr in prims:
+            if pr.mat != 'kerb_stone':
+                continue
+            for t in np.flatnonzero(~pr.top):
+                self.items.append((pr, t))
+        self.cen = np.array([pr.world[pr.idx[t]].mean(0) for pr, t in self.items]) if self.items else np.zeros((0, 3))
+
+    def near(self, p, lim=0.6):
+        if not len(self.cen):
+            return None
+        d = np.linalg.norm(self.cen[:, [0, 2]] - p[None, [0, 2]], axis=1)
+        i = int(np.argmin(d))
+        return self.items[i] if d[i] < lim else None
+
+
+def vertices_on_face(prim, t, pts):
+    """vertex attribute dicts of triangle t of prim at 3D points (projected onto its plane; its attributes extrapolated affinely)"""
+    T = prim.world[prim.idx[t]]
+    e1, e2 = T[1] - T[0], T[2] - T[0]
+    G = np.array([[e1 @ e1, e1 @ e2], [e1 @ e2, e2 @ e2]])
+    vs = []
+    for p in pts:
+        r = p - T[0]
+        l1, l2 = np.linalg.solve(G + np.eye(2) * 1e-12, np.array([r @ e1, r @ e2]))
+        B = np.array([1 - l1 - l2, l1, l2])
+        v = {name: B @ arr[prim.idx[t]] for name, arr in prim.attrs.items() if name != 'POSITION'}
+        v['POSITION_W'] = np.asarray(p, float)
+        vs.append(v)
+    return vs
+
+
+def add_steps(steps, col, kerbs=None):
     """vertical faces where a laid piece's edge runs along its collision poly's edge and the ground across it is lower"""
     n = 0
     for prim, t, cp, k in steps:
@@ -414,13 +451,21 @@ def add_steps(steps, col):
             if lower is None:
                 continue
             nrm3 = np.array([outn[0], 0.0, outn[1]])
-            ta, tb = vertices_at(prim, t, np.array([a, b]), np.array([ya, yb]))
-            qa, qb = vertices_at(prim, t, np.array([a, b]), lower)
+            P3 = [np.array([a[0], ya, a[1]]), np.array([b[0], yb, b[1]]), np.array([a[0], lower[0], a[1]]), np.array([b[0], lower[1], b[1]])]
+            kf = kerbs.near((P3[0] + P3[1]) / 2) if kerbs is not None else None
+            target = prim
+            if kf is not None:
+                target = kf[0]
+                ta, tb, qa, qb = vertices_on_face(kf[0], kf[1], P3)
+            else:
+                ta, tb = vertices_at(prim, t, np.array([a, b]), np.array([ya, yb]))
+                qa, qb = vertices_at(prim, t, np.array([a, b]), lower)
             for w in (qa, qb, ta, tb):
                 w['NORMAL_W'] = nrm3   # (the face's own normal, outward)
             # outward-facing quad: seen from outside (the lower side), counter-clockwise
-            prim.emit([ta, qa, qb])
-            prim.emit([ta, qb, tb])
+            STEP_HEIGHTS.append((prim.mat, float(max(ya - lower[0], yb - lower[1])), float(a[0]), float(a[1])))
+            target.emit([ta, qa, qb])
+            target.emit([ta, qb, tb])
             n += 1
     return n
 
@@ -447,7 +492,7 @@ def write(g, bins, prims, path_gltf):
         g['accessors'].append(a)
         return len(g['accessors']) - 1
     for prim in prims:
-        if not prim.replaced.any():
+        if not prim.replaced.any() and not prim.out_tris:
             continue
         names = list(prim.attrs)
         cols = {n: [] for n in names}
@@ -652,7 +697,7 @@ def main():
             stats['decal_triangles'] += 1
             lay(pr, t, ccw(T[:, [0, 2]].copy()), col, None)
     stats['smoothed_pieces'] = smooth_finish(col, space)
-    stats['steps'] = add_steps(steps, col)
+    stats['steps'] = add_steps(steps, col, KerbFaces(prims))
     for m in g['materials']:
         if m.get('name') in DECAL:
             m.setdefault('extras', {})['r2_decal'] = 1
