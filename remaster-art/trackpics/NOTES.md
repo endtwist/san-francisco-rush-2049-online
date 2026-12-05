@@ -20,14 +20,15 @@ from its texels with the same draw params (`tools/remaster/trackpics.py`, `texpa
 - `fal-in/`: those, flattened to RGB and **edge-filled**: the transparent texels outside the disc filled with the disc's edge
   colours, so the upscaler sees no hard edge against a background colour and the colour under the transparent pixels is the
   edge's (no dark fringe where the renderer filters across the edge).
-- `final-8x/`: the pictures the pack is made from, 1024 x 1024 RGBA, upright, with the **circle alpha**: an antialiased circle,
-  the same for every record, centre (512, 520), radius 496.4 pixels (in texels (64.0, 65.0), radius 62.05: the N64 records'
-  1-bit disc, identical in all 19). (Not here yet: the replacement set is pending.)
-- `fal-out/`: the first attempt: SeedVR2 x8 straight from `fal-in/`, seed 2049, RGB. It left the pixel staircase visible on
-  SPIC1, DPIC3, TPIC5 and DPIC4.
-- `rejected/`: the second attempt, rejected by the owner: `fal-in2/` (`fal-in/` resized bicubic to 512 x 512, then a Gaussian
-  blur of 2.2 px), `fal-out2/` (SeedVR2 factor 2, noise_scale 0.3, seed 2049, raw RGB 1024 x 1024) and `final-8x/` (`fal-out2/`
-  with the circle alpha).
+- `fal-out/`: the raw fal.ai outputs of `fal-in/`, RGB, 1024 x 1024: SeedVR2 upscale, x8, seed 2049, default noise.
+- `final-8x/`: the pictures the pack is made from: `fal-out/` with the **circle alpha**, 1024 x 1024 RGBA, upright. The alpha is
+  an antialiased circle, the same for every record, centre (512, 520), radius 496.4 pixels (in texels (64.0, 65.0), radius
+  62.05: the N64 records' 1-bit disc, identical in all 19). The recipe: `fal-in/` (edge-filled 128 px) -> SeedVR2 x8 -> circle
+  alpha.
+- `rejected/`: attempts the owner did not pick:
+  - `fal-in2/`, `fal-out2/`, `final-8x/`: the smoothed attempt: `fal-in/` resized bicubic to 512 x 512, Gaussian blur 2.2 px,
+    then SeedVR2 factor 2, noise_scale 0.3, seed 2049 (raw RGB 1024 x 1024), then the circle alpha;
+  - `topaz/`: Topaz trials on SPIC1 (S1) and TPIC5 (T5): `*_cgi`, `*_low` (512 x 512 RGB, 4x).
 
 ## Into the pack
 

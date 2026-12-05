@@ -41,7 +41,7 @@ RESOURCE = 60
 RECORDS = ([f'TPIC{i}' for i in range(1, 7)] + ['OPIC1'] + [f'SPIC{i}' for i in range(1, 5)]
            + [f'DPIC{i}' for i in range(1, 9)])
 SIZE = 128
-MIN_CORRELATION = 0.9   # the art is blurred before upscaling (remaster-art/trackpics/NOTES.md): 0.92-0.99 measured; flipped, about 0
+MIN_CORRELATION = 0.9   # measured 0.979-0.998 for final-8x (0.92-0.99 for the blurred attempt in rejected/); flipped, about 0
 
 
 def strip_params():
