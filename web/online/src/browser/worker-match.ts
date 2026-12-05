@@ -47,6 +47,11 @@ interface ViewModule extends AppModule {
 /** Where things are in a frame message's header (web_frame_transfer.c W_*). */
 const HEADER = { tick: 5, carCount: 25, cars: 26, carState: 90 } as const;
 const LINGER_MS = 3000;
+/**
+ * The input delay's ceiling (ticks): the local car answers its pad within this many ticks at any round trip; a longer trip is taken by
+ * deeper rollbacks (the adaptive window) and the host's longer wait for the late input, not by a later car.
+ */
+export const MAX_INPUT_DELAY = 3;
 /** The slowest match clock (RUSH_MIN_RATE): 5 % slower than real time at most, a pitch the sound takes without notice. */
 const DEFAULT_MIN_RATE = 0.95;
 /** The renderer's warm-up before tick 0: up to this many of the race's first ticks, ending this long before tick 0 at the latest. */
@@ -209,6 +214,8 @@ export class WorkerMatch {
       minRate: Number(s.RUSH_MIN_RATE || DEFAULT_MIN_RATE),
       adaptiveInputDelay: s.RUSH_ADAPTIVE_DELAY !== '0',
       rollbackWindow: Number(s.RUSH_ROLLBACK_WINDOW || 8),
+      adaptiveWindow: s.RUSH_ADAPTIVE_WINDOW !== '0',
+      maxInputDelay: Number(s.RUSH_MAX_INPUT_DELAY || MAX_INPUT_DELAY),
       hostTimeoutMs: Number(s.RUSH_HOST_TIMEOUT_MS || 1200),
       gatherTimeoutMs: Number(s.RUSH_GATHER_TIMEOUT_MS || 1500),
       startGraceMs: Number(s.RUSH_START_GRACE_MS || 6000),
@@ -268,6 +275,7 @@ export class WorkerMatch {
       hostSeat: request.hostSeat,
       players,
       iceServers: ice,
+      ...(settings.RUSH_ICE === 'relay' ? { iceTransportPolicy: 'relay' as const } : {}),
       matchId: request.matchId,
       onHostTerm: (t) => this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'lobby signal'),
       onMessage: (from, bytes) => {
@@ -406,6 +414,7 @@ export class WorkerMatch {
       matchId: request.matchId,
       hostPlayerId: this.playerOfSeat(this.watchHost.seat),
       iceServers: ice,
+      ...(settings.RUSH_ICE === 'relay' ? { iceTransportPolicy: 'relay' as const } : {}),
       onOpen: () => {
         console.log(`[online] spectator link to seat ${this.watchHost.seat}: open`);
         this.lastDatagramAt = Date.now();

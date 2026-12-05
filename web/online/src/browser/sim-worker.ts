@@ -372,6 +372,8 @@ class SimCore extends WorkerInstance {
         hostArbiter: 'lobby',
         adaptiveInputDelay: s.adaptiveInputDelay,
         rollbackWindow: s.rollbackWindow,
+        adaptiveWindow: s.adaptiveWindow,
+        maxInputDelay: s.maxInputDelay,
         hostTimeoutMs: s.hostTimeoutMs,
         gatherTimeoutMs: s.gatherTimeoutMs,
         relinkGraceMs: 10000,
@@ -454,7 +456,7 @@ class SimCore extends WorkerInstance {
     const t = session.tickNow(Date.now());
     // behind: the last step simulated and there is more to run now (a step that ran nothing, held at the rollback window or waiting
     // for the host's first canonical tick, waits for the next tick instead of spinning; targetTick would count a hold of its own)
-    const behind = this.lastStepTicks > 0 && Math.min(Math.floor(t), session.log.last + session.cfg.rollbackWindow) > this.run.timeline.simulatedTick;
+    const behind = this.lastStepTicks > 0 && Math.min(Math.floor(t), session.log.last + session.rollbackWindow) > this.run.timeline.simulatedTick;
     // the next tick's time (a little after it, so the clock has passed it), or at once (a message turn) when there is a tick to run now
     const waitMs = behind ? 0 : Math.max(0, (Math.floor(t) + 1 - t) / session.ticksPerMs + 0.25);
     if (waitMs <= 0) queueMicrotaskTurn(this.loop);

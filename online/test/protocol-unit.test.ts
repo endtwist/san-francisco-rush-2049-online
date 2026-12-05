@@ -391,6 +391,44 @@ describe('a peer whose clock is off the host\'s', () => {
   }
 });
 
+describe('adaptive window (a 400 ms round trip)', () => {
+  const base: MatchInfo = { matchId: 'm', seatCount: 2, seatKinds: ['human', 'human'], hostSeat: 0, migrationOrder: [0, 1], aiTakeover: true, startMs: 10_000 };
+  function run(adaptiveWindow: boolean) {
+    const config = { adaptiveWindow, rollbackWindow: 8, inputDelay: 2, maxInputDelay: 3, adaptiveInputDelay: true };
+    const host = new NetSession({ match: base, seat: 0, now: 10_000, config });
+    const peer = new NetSession({ match: base, seat: 1, now: 10_000, config });
+    const q: { at: number; to: NetSession; bytes: Uint8Array }[] = [];
+    let held = 0, steps = 0, sim = -1;
+    for (let t = 10_000; t < 25_000; t += 16) {
+      for (const m of q.filter((m) => m.at <= t)) {
+        q.splice(q.indexOf(m), 1);
+        m.to.receive(m.to === peer ? 0 : 1, m.bytes, t);
+      }
+      host.setLocalInput(1 + (Math.floor(t / 300) % 7), t);
+      for (const o of host.update(t)) q.push({ at: t + 200, to: peer, bytes: o.bytes });
+      peer.setLocalInput(1 + (Math.floor(t / 500) % 5), t);
+      for (const o of peer.update(t)) q.push({ at: t + 200, to: host, bytes: o.bytes });
+      if (peer.takeRollback() !== null) sim = Math.min(sim, peer.log.last);
+      const target = peer.targetTick(t);
+      if (t > 13_000) {
+        steps++;
+        if (target < Math.floor(peer.tickNow(t))) held++;
+      }
+      sim = Math.max(sim, target);
+    }
+    const subs = host.hostStats!.substituted[1];
+    return { heldShare: held / steps, window: peer.rollbackWindow, inputDelay: peer.cfg.inputDelay, substituted: subs };
+  }
+  it('predicts deep enough that the local car is never held, with the input delay at most 3 ticks and the inputs used, not repeated', () => {
+    const fixed = run(false), adaptive = run(true);
+    expect(fixed.heldShare).toBeGreaterThan(0.5);
+    expect(adaptive.heldShare).toBeLessThan(0.02);
+    expect(adaptive.window).toBeGreaterThan(8);
+    expect(adaptive.inputDelay).toBeLessThanOrEqual(3);
+    expect(adaptive.substituted).toBeLessThan(fixed.substituted / 5);
+  });
+});
+
 describe('time sync (NetSession.simLagTicks)', () => {
   const match: MatchInfo = {
     matchId: 'm', seatCount: 2, seatKinds: ['human', 'human'], hostSeat: 0, migrationOrder: [0, 1], aiTakeover: true, startMs: 0,

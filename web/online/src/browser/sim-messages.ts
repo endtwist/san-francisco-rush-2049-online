@@ -22,6 +22,9 @@ export interface SimRunSettings {
   minRate: number;
   adaptiveInputDelay: boolean;
   rollbackWindow: number;
+  /** ProtocolConfig.adaptiveWindow (RUSH_ADAPTIVE_WINDOW=0: off) and the input delay's ceiling (RUSH_MAX_INPUT_DELAY). */
+  adaptiveWindow: boolean;
+  maxInputDelay: number;
   hostTimeoutMs: number;
   gatherTimeoutMs: number;
   startGraceMs: number;

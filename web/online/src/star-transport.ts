@@ -89,7 +89,7 @@ export interface LinkPath {
   protocol: string;
 }
 
-export type PeerConnectionFactory = (config: { iceServers: IceServer[] }) => PeerConnectionLike;
+export type PeerConnectionFactory = (config: { iceServers: IceServer[]; iceTransportPolicy?: 'all' | 'relay' }) => PeerConnectionLike;
 
 export const browserPeerConnection: PeerConnectionFactory = (config) =>
   new globalThis.RTCPeerConnection(config) as unknown as PeerConnectionLike;
@@ -108,6 +108,8 @@ export interface StarTransportOptions {
   /** Every human seat of the match, this one included. */
   players: SeatPlayer[];
   iceServers: IceServer[];
+  /** 'relay': TURN relay candidates only (tests: RUSH_ICE=relay, the path a strict NAT forces). Default: every candidate. */
+  iceTransportPolicy?: 'all' | 'relay';
   peerConnection?: PeerConnectionFactory;
   onMessage: (seat: number, bytes: Uint8Array) => void;
   /** A link's state changed; `reason` says why a link closed. */
@@ -314,7 +316,7 @@ export class StarTransport {
   }
 
   private newLink(seat: number, watcherPlayer?: string): Link {
-    const pc = this.factory({ iceServers: this.opts.iceServers });
+    const pc = this.factory({ iceServers: this.opts.iceServers, ...(this.opts.iceTransportPolicy ? { iceTransportPolicy: this.opts.iceTransportPolicy } : {}) });
     const early = this.earlyIce.get(seat) ?? [];
     this.earlyIce.delete(seat);
     const link: Link = {

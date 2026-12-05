@@ -92,6 +92,16 @@ export interface ProtocolConfig {
   maxLateTicks: number;
   /** A peer never predicts more than this many ticks past its last canonical tick (it stalls instead). */
   rollbackWindow: number;
+  /**
+   * Adaptive rollback window: a peer predicts as far past the newest canonical tick as the canonical ticks have recently been
+   * arriving behind its clock (the largest lag of the last ADAPT_SAMPLES arrivals, plus a margin), between rollbackWindow and
+   * maxRollbackWindow, so a high round trip deepens the rollbacks instead of holding the local car. The host waits for a late seat's
+   * input up to as long as that seat's recent inputs have been arriving late (between maxLateTicks and maxLateTicksAdaptive) before it
+   * repeats the seat's last input. Off: both fixed. Prediction depth and the host's wait change no simulation: determinism holds.
+   */
+  adaptiveWindow: boolean;
+  maxRollbackWindow: number;
+  maxLateTicksAdaptive: number;
   /** Hash every N ticks (plans/online.md: 30). */
   hashInterval: number;
   /** Peer -> host: resend this many most recent unconfirmed inputs in each packet. */
@@ -145,6 +155,9 @@ export const DEFAULT_CONFIG: ProtocolConfig = {
   maxInputDelay: 8,
   maxLateTicks: 5,
   rollbackWindow: 10,
+  adaptiveWindow: false,
+  maxRollbackWindow: 24,
+  maxLateTicksAdaptive: 16,
   hashInterval: 30,
   inputRedundancy: 8,
   canonRedundancy: 3,

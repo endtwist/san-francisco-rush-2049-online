@@ -258,6 +258,7 @@ const browser = await chromium.launch({
          ...String(args['chrome-flags'] || '').split(' ').filter(Boolean)],
 });
 
+// --ice relay: TURN relay candidates only (RUSH_ICE=relay; the lobby must hand out TURN servers)
 // --remote-page I: page I runs in a remote Chromium (a cloud browser) reached over CDP at $RUSH_E2E_REMOTE_CDP (an environment variable:
 // the URL carries the session's credentials); --url and --lobby must then be public (a tunnel), and --ice stun lets WebRTC cross NATs
 const remotePage = args['remote-page'] !== undefined ? Number(args['remote-page']) : -1;
@@ -307,7 +308,7 @@ for (let i = 0; i < N; i++) {
   const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
     ...inviteQuery,
-    RUSH_ONLINE_LOBBY: lobbyUrl, ...(randomNames ? {} : { RUSH_ONLINE_NAME: `P${i}` }), ...(args.ice === 'stun' ? {} : { RUSH_ICE: 'none' }), RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1',
+    RUSH_ONLINE_LOBBY: lobbyUrl, ...(randomNames ? {} : { RUSH_ONLINE_NAME: `P${i}` }), ...(args.ice === 'stun' ? {} : args.ice === 'relay' ? { RUSH_ICE: 'relay' } : { RUSH_ICE: 'none' }), RUSH_ONLINE_AUTOPILOT: parkPages.includes(i) ? '0' : '1',
     // the sample hash's capture simulates the race on the page; a spectator's machine runs in a worker, as every page's does by default, and
     // a page's state matches only machines of its own kind (the page's renderer takes its view memory first): with --spectate-page none captures
     ...(sound || spectatePage >= 0 ? {} : { RUSH_AUDIO_CAPTURE: '1' }), RUSH_PAK: 'none',

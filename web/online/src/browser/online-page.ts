@@ -46,7 +46,7 @@ import { RecordsHost } from '../records-host.js';
 import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port.js';
 import { BoardRuns, type BoardRunLog } from './records-run.js';
 import type { SoloApp, SoloModule } from './solo-session.js';
-import { WorkerMatch } from './worker-match.js';
+import { MAX_INPUT_DELAY, WorkerMatch } from './worker-match.js';
 import { SpectatorService } from '../spectator-service.js';
 import { isSpectatorLink } from '../../../../online/lib/protocol/spectate.js';
 import { RoomInviteButton, takeRoomLink } from './room-invite.js';
@@ -701,6 +701,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         hostSeat: request.hostSeat,
         players,
         iceServers: ice,
+      ...(settings.RUSH_ICE === 'relay' ? { iceTransportPolicy: 'relay' as const } : {}),
         matchId: request.matchId,
         // the lobby moved the host term: the star has moved already; the session follows
         onHostTerm: (t) => this.hostTerm(t.hostSeat, t.term, t.resumeAt, 'lobby signal'),
@@ -758,6 +759,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           // how far a peer predicts past its newest canonical tick before it holds (?RUSH_ROLLBACK_WINDOW=N): 8, the usual rollback cap; a
           // slow peer stays within it by the time sync (timeSync) rather than by predicting deeper
           rollbackWindow: Number(settings.RUSH_ROLLBACK_WINDOW || 8),
+          // deeper with the round trip, and the input delay at most MAX_INPUT_DELAY (worker-match.ts)
+          adaptiveWindow: settings.RUSH_ADAPTIVE_WINDOW !== '0',
+          maxInputDelay: Number(settings.RUSH_MAX_INPUT_DELAY || MAX_INPUT_DELAY),
           hostTimeoutMs: Number(settings.RUSH_HOST_TIMEOUT_MS || 1200),
           gatherTimeoutMs: Number(settings.RUSH_GATHER_TIMEOUT_MS || 1500),   // late peers catch up after (the new host's ticks win)
           relinkGraceMs: 10000,

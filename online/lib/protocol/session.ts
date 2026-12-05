@@ -132,6 +132,10 @@ const LAG_FRESH_MS = 1000;
 /** Below this silence the host waits for a seat's input; above it the seat's ticks finalise at the deadline. */
 const CONNECTED_MS = 300;
 
+/** Adaptive window: the samples it looks back over (about 2 s of canonical batches or inputs), and the margin past the largest. */
+const ADAPT_SAMPLES = 120;
+const WINDOW_MARGIN = 2;
+
 export class NetSession {
   readonly cfg: ProtocolConfig;
   readonly log: CanonLog;
@@ -209,6 +213,8 @@ export class NetSession {
   constructor(opts: { match: MatchInfo; seat: number; now: number; config?: Partial<ProtocolConfig>; clockOffsetMs?: number }) {
     this.cfg = { ...DEFAULT_CONFIG, ...opts.config };
     this.baseInputDelay = this.cfg.inputDelay;
+    this.baseMaxLate = this.cfg.maxLateTicks;
+    this.adaptedWindow = this.cfg.rollbackWindow;
     this.match = opts.match;
     this.timeline = { anchorClock: opts.match.startMs, anchorTick: 0, rate: 1 };
     this.seat = opts.seat;
@@ -258,14 +264,14 @@ export class NetSession {
   setLocalInput(input: PackedInput, now: number): void {
     const t = this.currentTick(now) + this.cfg.inputDelay;
     if (t < 0 || t <= this.lastScheduled) return;
-    const from = Math.max(this.lastScheduled + 1, t - 3 * this.cfg.rollbackWindow, 0);
+    const from = Math.max(this.lastScheduled + 1, t - 3 * this.rollbackWindow, 0);
     for (let k = from; k <= t; k++) {
       this.localInputs.set(k, input);
       if (this.role === 'host') this.host!.submit(this.seat, k, input);
       else if (this.role === 'gathering') this.buffered.push({ seat: this.seat, tick: k, input });
     }
     this.lastScheduled = t;
-    if (this.localInputs.size > 8 * this.cfg.rollbackWindow + 64) {
+    if (this.localInputs.size > 8 * this.cfg.maxRollbackWindow + 64) {
       const keepFrom = Math.min(this.log.next, this.predictor.simTick + 1) - 2;
       for (const k of this.localInputs.keys()) if (k < keepFrom) this.localInputs.delete(k);
     }
@@ -283,7 +289,7 @@ export class NetSession {
   /** Highest tick the game may simulate now (it stalls rather than predict past the rollback window). */
   targetTick(now: number): number {
     const t = Math.floor(this.tickNow(now));
-    const cap = this.log.last + this.cfg.rollbackWindow;
+    const cap = this.log.last + this.rollbackWindow;
     if (t > cap) {
       this.stats.stalls++;
       return cap;
@@ -403,6 +409,36 @@ export class NetSession {
   /** Measurement hooks (SessionObserver), or null. */
   observer: SessionObserver | null = null;
 
+  /** How far past the newest canonical tick this peer predicts now (ticks): ProtocolConfig.adaptiveWindow. */
+  get rollbackWindow(): number {
+    return this.cfg.adaptiveWindow ? this.adaptedWindow : this.cfg.rollbackWindow;
+  }
+  private adaptedWindow = 0;
+  /** Peer: how far behind its clock each recent canonical tick arrived (ticks). Host: each seat's recent input lateness (ticks). */
+  private canonLags: number[] = [];
+  private seatLateness = new Map<number, number[]>();
+
+  /** Peer, adaptive window: a CANON grew the log; the lag of its newest tick behind this peer's clock sets the window. */
+  private adaptWindow(now: number) {
+    if (!this.cfg.adaptiveWindow) return;
+    this.canonLags.push(this.tickNow(now) - this.log.last);
+    if (this.canonLags.length > ADAPT_SAMPLES) this.canonLags.shift();
+    const need = Math.ceil(Math.max(...this.canonLags)) + WINDOW_MARGIN;
+    this.adaptedWindow = Math.min(this.cfg.maxRollbackWindow, Math.max(this.cfg.rollbackWindow, need));
+  }
+
+  /** Host, adaptive window: an INPUT's newest tick arrived `lead` ticks before the host's tick (negative: late); the wait follows. */
+  private adaptLateWait(seat: number, lead: number) {
+    if (!this.cfg.adaptiveWindow) return;
+    let l = this.seatLateness.get(seat);
+    if (!l) this.seatLateness.set(seat, (l = []));
+    l.push(Math.max(0, -lead));
+    if (l.length > ADAPT_SAMPLES) l.shift();
+    let worst = 0;
+    for (const v of this.seatLateness.values()) for (const x of v) if (x > worst) worst = x;
+    this.cfg.maxLateTicks = Math.min(this.cfg.maxLateTicksAdaptive, Math.max(this.baseMaxLate, Math.ceil(worst) + 1));
+  }
+
   /** The tick this peer's simulation and view are at now, fractional: the timeline's tick less the time sync's lag (simLagTicks). */
   tickNow(now: number): number {
     return this.timelineTick(now) - this.simLagTicks;
@@ -465,6 +501,7 @@ export class NetSession {
         {
           const before = this.log.last;
           this.onCanon(from, m.epoch, m.base, m.ticks);
+          if (this.log.last > before) this.adaptWindow(now);
           const observer = this.observer;
           if (observer?.canonArrived && this.log.last > before) {
             const at = this.tickNow(now);
@@ -527,9 +564,11 @@ export class NetSession {
         if (this.gather) this.gather.hellos.set(from, m.next); // it follows us: as good as a HELLO
         this.seatLags.set(from, { lag: m.lag, at: now });
         this.maybeReturn(from);
-        if (m.inputs.length && this.observer?.inputArrived) {
+        if (m.inputs.length) {
           const newest = m.first + m.inputs.length - 1;
-          this.observer.inputArrived(from, newest, newest - this.tickNow(now));
+          // the newest input's tick against the host's tick now: how late this seat's inputs come (its inputDelay ticks early on time)
+          if (this.role === 'host') this.adaptLateWait(from, newest - this.currentTick(now));
+          this.observer?.inputArrived?.(from, newest, newest - this.tickNow(now));
         }
         for (let i = 0; i < m.inputs.length; i++) {
           if (this.role === 'host') this.host!.submit(from, m.first + i, m.inputs[i]);
@@ -934,6 +973,7 @@ export class NetSession {
 
   /** The starting input delay (the floor of the adaptive one), and the adaptive delay's bookkeeping. */
   private readonly baseInputDelay: number;
+  private readonly baseMaxLate: number;
   private late = { recent: [] as number[], since: 0, settledFrom: 0 };
   private rttFloor = 0;
 
