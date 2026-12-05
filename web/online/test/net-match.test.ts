@@ -211,6 +211,29 @@ describe('NetMatch', () => {
     expect(matches[1].desyncs[0].recovered).toBe(true);
   });
 
+  it('a re-sync from the start that leaves the peer outside the majority is not run again at every hash tick', () => {
+    // a state that goes wrong again every time the start is run from (the late start's rollback did that to the browser's game)
+    class AlwaysWrong extends TimelineGame {
+      override resetToStart(): void {
+        super.resetToStart();
+        this.game.corrupted = false;
+      }
+    }
+    const { matches, games } = runPeers({
+      game: (s) => {
+        const g = s === 1 ? new AlwaysWrong(s) : new TimelineGame(s);
+        if (s === 1) g.game.corruptAt = 100;
+        return g;
+      },
+      allowDesync: true,
+      frames: 1500,   // 25 s
+    });
+    // the first from the start, then one 15 s later: not one every 30 ticks (about 40 in 25 s)
+    expect(games[1].game.resyncs).toBe(2);
+    expect(matches[1].desyncs.every((d) => d.how === 'start' && d.recovered === false)).toBe(true);
+    expect(matches[1].desyncsDeferred).toBeGreaterThan(10);
+  });
+
   it('at 20 host frames a second the ticks per step grow with the frame interval (up to 3 times), so the game keeps up', () => {
     const { matches, games, maxSimulated } = runPeers({
       game: (s) => new TimelineGame(s),
