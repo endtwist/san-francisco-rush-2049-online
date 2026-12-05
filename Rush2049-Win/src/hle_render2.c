@@ -165,7 +165,7 @@ static int car_draw_skipped(const HleRenderer *r, const HleFrame *f, const HleDr
 }
 
 static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const HleCall *call, const float frameToModel[16], int blended,
-                                 size_t *length, int *triangles)
+                                 int wheel, size_t *length, int *triangles)
 {
     int nv = 0, nparts = 0;
     size_t pixelBytes = 0;
@@ -208,7 +208,11 @@ static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const 
         if (texels) {
             w = iw[j]; h = ih[j];
             memcpy(px, texels, (size_t)w * h * 4);
-            for (int i = 0; i < w * h; i++)
+            /* a wheel's texels as they are: its combiner tint is the game's light at its car (0.39 grey in the dark, sodium orange
+             * under the lamps), which render2's fill gives the wheel from its car (r2_passes.c: a part takes its car's tint). Baked in
+             * too, the tyres took it twice (near black), and every change of the light was a new set of texels: the part library
+             * gathered a copy of the wheel per light it passed, drawn over each other */
+            for (int i = 0; i < w * h && !wheel; i++)
                 for (int c = 0; c < 3; c++) px[i * 4 + c] = (unsigned char)(px[i * 4 + c] * tint[c] + 0.5f);
         } else {
             texels = NULL;
@@ -923,7 +927,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
                 if (look && m4_invert(call->mv, toModel)) {   /* the frame's positions are the model's times mv */
                     size_t len = 0;
                     int triangles = 0;
-                    unsigned char *blob = wheel_mesh(r, f, call, toModel, sheen || wheel, &len, &triangles);   /* (a wheel's tyre is alpha blended with soft edges: kept, not taken for smoke) */
+                    unsigned char *blob = wheel_mesh(r, f, call, toModel, sheen || wheel, wheel, &len, &triangles);   /* (a wheel's tyre is alpha blended with soft edges: kept, not taken for smoke) */
                     if (blob && lib) {
                         if (part_lib_merge(lib, blob)) lib->quiet = 0; else lib->quiet++;
                         if (lib->ntris > lib->sent) {

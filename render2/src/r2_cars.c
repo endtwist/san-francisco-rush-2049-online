@@ -559,10 +559,15 @@ void r2_cars_frame(R2Renderer *r)
         /* tail and brake: a small red point light behind each rear corner */
         for (int side = -1; side <= 1; side += 2) {
             float p[3] = { cx + side * half * 0.6f, lo[1] + height * 0.55f, lo[2] - length * 0.02f }, back[3] = { 0, 0, -1 };
-            float red[3] = { 1.0f, 0.05f, 0.025f }, k = 0.06f * running + 0.45f * c->brake;   /* a tail lamp's spill, not a flood (round 2's 0.25 / 2.0 pooled red over the grid) */
+            float red[3] = { 1.0f, 0.05f, 0.025f }, k = 0.03f * running + 0.06f * c->brake;   /* a tail lamp's spill, not a flood (round 2's 0.25 / 2.0
+            pooled red over the grid; round 5's 0.06 / 0.45 lit the fence beside the car red through the whole scrape at fields 1481-1509, where
+            the game shows nothing: braking against it, the lamp a metre or two from the wire, the only light on it) */
             if (k <= 0) continue;
             for (int a = 0; a < 3; a++) red[a] *= k;
-            car_light(r, world, p, back, red, 0, 90, 60);
+            R2GpuLight *tl = car_light(r, world, p, back, red, 0, 90, 60);
+            /* (a lamp behind its lens, not a point: backed against a wall a few cm away its inverse square is a hot red blot; no
+             * brighter than at 1 m) */
+            if (tl) tl->near = 1.0f;
         }
         /* headlights: spots ahead, a little down */
         if (c->headlights > 0)
