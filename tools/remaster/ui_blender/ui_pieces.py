@@ -8,10 +8,8 @@ Each RENDER_DIR/<record>.png is the piece as the camera saw it (display orientat
 its rows put in texel order (t grows with the model's z, which is down the render), and, for the opaque textures, the pixels
 the render left empty (outside the piece's outline: corners the game's mesh never shows, the rows above the pills) filled
 from the nearest drawn ones (push-pull), so filtering at the outline never mixes in black. The arrow keeps its alpha, its
-empty pixels coloured the same way. A pill texture's rows above the pill (t < 9, which its face never shows) are painted
-for the smooth pills' walls, which sample them (ui_meshes.py WALL_T): the render's wall_rgb [light, dark] (the colours of the
-N64 pill's walls as the game shows them) light at t 0..1, dark from t 7, a ramp between; near black without it. Writes
-PIECES_DIR/<record>.png for `menu_hd.py --pieces PIECES_DIR`.
+empty pixels coloured the same way. A pill texture's rows above the pill (t < 9, which its face never shows) are made
+near black: the smooth pills' walls sample them (ui_meshes.py). Writes PIECES_DIR/<record>.png for `menu_hd.py --pieces PIECES_DIR`.
 Needs numpy and Pillow (as menu_hd.py).
 """
 import argparse
@@ -66,10 +64,7 @@ def piece(render_png, meta, texels):
         rgb = rgb * alpha[..., None] + filled * (1 - alpha[..., None])
         out = np.concatenate([rgb, np.ones_like(alpha)[..., None]], -1)
     if meta.get('dark_rows'):     # texel rows the model's own surface never shows: the pills' walls sample them (ui_meshes.py)
-        light, dark = (np.asarray(c, np.float32) for c in meta.get('wall_rgb', (DARK, DARK)))
-        t = (np.arange(meta['dark_rows'] * texels) + 0.5) / texels       # each pixel row's t, in texels
-        f = np.clip((t - 1) / 6, 0, 1)[:, None, None]
-        out[:meta['dark_rows'] * texels, :, :3] = light * (1 - f) + dark * f
+        out[:meta['dark_rows'] * texels, :, :3] = DARK
     return Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA')
 
 

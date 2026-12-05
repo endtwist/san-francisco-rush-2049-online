@@ -97,21 +97,12 @@ class UiMeshes(unittest.TestCase):
                     inward += sum(n[i] * m[i] for i in range(3)) < 0
                 self.assertGreater(inward, 0.99 * len(ix) / 3, name)
 
-    def test_pill_walls_take_the_rows_above_the_pill(self):
-        """the walls between a pill's rims sample the rows above the pill (ui_pieces.py paints them): the light row on the
-        pill's high-t side, the dark row on its low-t side"""
+    def test_pill_walls_take_the_dark_texel(self):
+        """the walls between a pill's rims sample one texel of the rows above the pill (ui_pieces.py makes them dark)"""
         for name in ['BUTTON_S1G1', 'BUTTON_S8G1']:
             parts = {p['part']: p for p in self.smooth(name)['parts']}
-            edge = parts['edge']
-            self.assertEqual({st[0] for st in edge['st']}, {ui_meshes.WALL_S})
-            wall_t = [st[1] for st in edge['st']]
-            self.assertAlmostEqual(min(wall_t), min(ui_meshes.WALL_T))
-            self.assertAlmostEqual(max(wall_t), max(ui_meshes.WALL_T))
-            self.assertLess(max(wall_t), 8)
-            z = [q[2] for q in edge['positions']]
-            high = [t for t, q in zip(wall_t, z) if q == max(z)]      # the wall at the pill's largest z: its high-t side
-            for t in high:
-                self.assertAlmostEqual(t, ui_meshes.WALL_T[0], 5)
+            self.assertEqual({tuple(st) for st in parts['edge']['st']}, {ui_meshes.WALL_ST})
+            self.assertLess(ui_meshes.WALL_ST[1], 9)
             face = [st[1] for st in parts['front']['st']]
             self.assertGreater(min(face), 9)
 
