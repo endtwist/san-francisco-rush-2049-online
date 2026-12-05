@@ -7,11 +7,17 @@ stands on the other inside its outline: a stacked storey), and no wall-plane bre
 walls stand more than 0.5 m apart are two fronts). Pairs identified by hand (HAND: d086 the podium of the 33e8 civic block) join
 across their textures.
 
-Face roles. A face's outside is the side the game draws it on (its winding; the original's pieces are drawn back-face culled: 78
+Face roles (phase 1f: every street, not only the course). A face is a street face when the venue's own road, pavement or plaza
+geometry (the original's flat polygons of those textures, the stretch's too) lies in front of it within 18 m, nearer than any wall
+-- at its middle and at least one of two points 0.6 of the way to its ends (street_ahead, oneframe.structure_roles): a corner
+house's face on a cross street the course does not use is a street facade. A large lone face (100 m2 or more, against no other
+wall) the game lays the texture's whole facade on (its full height) is a facade too. A face the same as another piece's face of
+the same texture (the same plane and outline: the game draws it twice) is 'duplicate' and built once, on the first piece.
+A face's outside is the side the game draws it on (its winding; the original's pieces are drawn back-face culled: 78
 of the 87 built pieces' winding agrees with the street side the game's ground query finds). Against the game's road centreline,
 the whole lap (keepout_flags.py --road): a face is a street face when the road near it (within 1.5 times its nearest distance,
 plus 15 m) lies in front of it (within 60 degrees of its outside); a side when it lies across it; a back when it lies behind
-it. The building's main facade is its largest face with the road in front, else its largest face (a wall the game draws faces
+it. The building's main facade is its largest face with the course in front, else its largest street face, else its largest face (a wall the game draws faces
 someone on the course); every other face is read against that front -- facing the road too, or the
 front's way, a street face; across it a side; turned from it a back. A face with another piece's wall within 1.2 m in front of it
 is a party wall. Roofs face up, soffits down. The builder (oneframe_facade2.build) puts the texture's features on street faces only; side,
@@ -34,6 +40,7 @@ sys.path.insert(0, HERE)
 
 # pieces identified by hand as one building across their textures
 HAND = [({0xd086f93477b1c34c, 0x33e8f37f8cd3c0bd}, 'S-d086: the civic block, d086 its cast-concrete podium, 33e8 its dressed-stone upper part')]
+LONE_FACADE_M2 = 100.0   # m2: a face this large with the texture's full facade on it, against no other wall, is a facade
 ROLE_ORDER = ['main facade', 'street', 'side', 'back', 'party']
 
 
@@ -46,9 +53,11 @@ def _area(pts, nn):
     return abs(s.dot(nn)) / 2
 
 
-def analyse(pieces, road, face_groups2, convex_hull, ray=None):
+def analyse(pieces, road, face_groups2, convex_hull, ray=None, street_ahead=None):
     """pieces: [(object, key int)]; road: [Vector] the road centreline in Blender metres (densified); ray(origin, dir, dist, ob) ->
-    distance or None against every piece but ob. Returns {'buildings': [...], 'roles': {piece name: [role per face_groups2 face]}}"""
+    distance or None against every piece but ob; street_ahead(pts, n, ob) -> the distance to the venue's road or pavement in front
+    of the face (any street, not only the course), or None. Returns {'buildings': [...], 'roles': {piece name: [role per
+    face_groups2 face]}}"""
     info = []
     for o, k in pieces:
         mw = o.matrix_world
@@ -127,6 +136,24 @@ def analyse(pieces, road, face_groups2, convex_hull, ray=None):
                 best = max(best, ((x - c.x) * nh.x + (y - c.y) * nh.y) / d)
         return ('street' if best > 0.5 else ('side' if best > -0.3 else 'back')), best, dmin
 
+    # (the original's doubled faces: a face of one piece the same as a face of another piece of the same texture -- the same plane,
+    # the same outline: the game draws it twice, once per piece. It is built once, on the first piece; on the others it is
+    # 'duplicate', not built -- two facades built in each other shade and hide each other's walls: 7e86 B003, 8b83 B000 / B005)
+    dupf = set()
+    firsts = []
+    for i, a in enumerate(info):
+        for fi, (g, pts) in enumerate(a['faces']):
+            if len(pts) < 3 or abs(g['n'].z) > 0.7:
+                continue
+            lo = Vector([min(p[k] for p in pts) for k in range(3)])
+            hi = Vector([max(p[k] for p in pts) for k in range(3)])
+            hit = next((1 for (k2, i2, n2, lo2, hi2) in firsts if k2 == a['k'] and i2 != i and n2.dot(g['n']) > 0.995
+                        and (lo - lo2).length < 0.3 and (hi - hi2).length < 0.3), None)
+            if hit:
+                dupf.add((i, fi))
+            else:
+                firsts.append((a['k'], i, g['n'], lo, hi))
+
     roles = {}
     blds = []
     for bi, (r, idx) in enumerate(sorted(groups.items(), key=lambda kv: (-len(kv[1]), min(info[i]['o'].name for i in kv[1])))):
@@ -139,6 +166,8 @@ def analyse(pieces, road, face_groups2, convex_hull, ray=None):
                 nn = g['n']
                 if len(pts) < 3:
                     rl.append('none')
+                elif (i, fi) in dupf:
+                    rl.append('duplicate')
                 elif nn.z > 0.7:
                     rl.append('roof')
                 elif nn.z < -0.7:
@@ -155,8 +184,15 @@ def analyse(pieces, road, face_groups2, convex_hull, ray=None):
                             q.z = zlo + (zhi - zlo) * s_
                             hits += ray(q + nn * 0.05, nn, 1.2, a['o']) is not None
                         party = hits >= 2
+                    sa = street_ahead(pts, nn, a['o']) if street_ahead is not None else None
+                    if sa is not None:
+                        rr = 'street'
                     rl.append(rr)
-                    f = [a['o'].name, '%016x' % a['k'], fi, rr, round(_area(pts, nn), 1), [round(x, 2) for x in nn], round(cs, 2), round(dmin, 1)]
+                    # (the whole facade on it: the texture's full height laid up the face -- its vertical uv axis spans 0.9 of a tile)
+                    ax = [x for u_, v_ in g['uv'] for x in ((v_,) if abs(g['B'].z) >= abs(g['T'].z) else (u_,))]
+                    full = bool(ax) and max(ax) - min(ax) >= 0.9
+                    f = [a['o'].name, '%016x' % a['k'], fi, rr, round(_area(pts, nn), 1), [round(x, 2) for x in nn], round(cs, 2), round(dmin, 1),
+                         None if sa is None else round(sa, 1), full]
                     fl.append(f)
                     walls.append((f, nn, party))
             roles[a['o'].name] = rl
@@ -164,8 +200,10 @@ def analyse(pieces, road, face_groups2, convex_hull, ray=None):
         # wall the game draws faces someone on the course; then each other face by the way it stands to that front: facing the road
         # too, or the front's way, a street face; across it a side; turned from it a back; a wall against another piece a party wall)
         if walls:
-            good = [w for w in walls if w[0][6] > 0.5 and not w[2]]
-            main = max(good or [w for w in walls if not w[2]] or walls, key=lambda w: w[0][4])
+            # (the front: the largest face looking at the course, else the largest looking at any street, else the largest)
+            course = [w for w in walls if w[0][6] > 0.5 and not w[2]]
+            anyst = [w for w in walls if w[0][8] is not None and not w[2]]
+            main = max(course or anyst or [w for w in walls if not w[2]] or walls, key=lambda w: w[0][4])
             nm = Vector((main[1].x, main[1].y, 0)).normalized() if Vector((main[1].x, main[1].y, 0)).length > 1e-6 else Vector((1, 0, 0))
             for f, nn, party in walls:
                 nh = Vector((nn.x, nn.y, 0))
@@ -174,7 +212,9 @@ def analyse(pieces, road, face_groups2, convex_hull, ray=None):
                     rr = 'main facade'
                 elif party:
                     rr = 'party'
-                elif f[6] > 0.35 or rel > 0.5:
+                elif f[6] > 0.35 or f[8] is not None or rel > 0.5:
+                    rr = 'street'
+                elif f[9] and f[4] >= LONE_FACADE_M2:   # (a large lone face the game lays the whole facade on is a facade)
                     rr = 'street'
                 elif rel >= -0.5:
                     rr = 'side'
@@ -223,18 +263,20 @@ def write_md(js, idd):
         rows.append('| %s | %d | %s | %.0f x %.0f x %.0f m | %s%s | %s |' % (b['id'], len(b['pieces']), ', '.join(k[:4] for k in ks), *b['size_m'],
                     what, (' **' + b['hand'] + '**') if b['hand'] else '', roles))
     nb = len(js['buildings'])
-    hdr = ['# Structures (phase 1e)', '',
+    hdr = ['# Structures (phase 1f)', '',
            'The stretch\'s facade and prop pieces split into individual buildings by tools/rebuild/structures.py (game objects left out):',
            'pieces join one building only when they are one lot -- the same texture, touching (within 0.6 m), no roofline step between',
            'them (tops within 1.5 m, or one stacked on the other), no wall-plane break (fronts facing the same way more than 0.5 m apart',
            'are two buildings). d086 and 33e8 are joined by hand (the civic block: d086 its podium, 33e8 its stone upper part).', '',
-           'Face roles: a face\'s outside is the side the game draws it on (its winding). Against the game\'s road centreline (the whole',
-           'lap): the **main facade** is the building\'s largest face with the road in front of it (else its largest face); a **street**',
-           'face has the road in front too (within 70 degrees), or faces the front\'s way; a **side** stands across the front, a **back**',
+           'Face roles (phase 1f): a face\'s outside is the side the game draws it on (its winding). A **street** face has the venue\'s road,',
+           'pavement or plaza in front of it within 18 m, nearer than any wall (any street, not only the course), or the course\'s',
+           'centreline in front (within 70 degrees), or faces the front\'s way, or is a large lone face (100 m2+) carrying the texture\'s',
+           'whole facade; the **main facade** is the largest face toward the course, else the largest street face, else the largest',
+           'face; a **side** stands across the front, a **back**',
            'is turned from it; a **party** wall has another piece\'s wall within 1.2 m in front. The builder puts the texture\'s features',
            'on street faces only; side, back and party walls are the plain wall in its colour (a 2049 structure\'s collars and ledges wrap',
            'onto its sides). Per-face detail (piece, face, role, area, outside normal, the road\'s direction cosine, its distance):',
-           '../../phase1e/structures.json. Each building\'s 3/4 view beside the original GL frame: ../../phase1e/structures/<id>.png.', '',
+           '../../phase1f/structures.json. Each building\'s 3/4 view beside the original GL frame: ../../phase1f/review/structures/<id>.png. Doubled faces (the game draws them twice) are built once.', '',
            '%d buildings from %d pieces.' % (nb, sum(len(b['pieces']) for b in js['buildings'])), '',
            '| building | pieces | keys | size | what it is (key: identification, class) | face roles |', '|---|---|---|---|---|---|']
     open(os.path.join(idd, 'STRUCTURES.md'), 'w').write('\n'.join(hdr + rows) + '\n')

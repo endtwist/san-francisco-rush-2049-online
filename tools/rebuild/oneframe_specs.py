@@ -120,7 +120,7 @@ STRUCT = {
     # lights so it reads at night), a window in each storey with a hood, narrow lights beside, a cornice
     0x616cae9c6cfa6c27: {
         'wall_px': (0, 3, 40, 90), 'trim_px': (8, 10, 40, 90), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('distressed_painted_planks', 1.2),
-        'floors': (0.008, 0.06),
+        'floors': (0.008, 0.06), 'wall_black': True,   # (its texture paints the wall black: kept so, phase 1f's night floor not applied)
         'elements': [('garage', 4, 28, 2, 24), ('pilaster', 2, 4, 0, 26, 0.12), ('band', 24, 28, 0.14), ('frame', 8, 24, 46, 118, 0.2),
                      ('win', 13, 19, 62, 80, {'hood': 0.14, 'surround': 0.08}), ('win', 2.5, 5.5, 52, 68, {'surround': 0.06}), ('band', 80, 84, 0.12),
                      ('win', 12.5, 19.5, 94, 112, {'hood': 0.14, 'surround': 0.08}), ('win', 2.5, 5.5, 94, 112, {'surround': 0.06}),
@@ -186,11 +186,14 @@ STRUCT = {
                      ('beacon', 0, 1.5, 108, 112), ('beacon', 15, 17, 108, 112), ('glowband', 0, 32, 122, 128, 0.2)]},
     # the collared glass towers (W 16, 24 m high): lit entrance, lit collars (the third flared) between bands of office glass
     0x8966676b4b2d5701: {'tower2049': True, 'wall_px': (0, 3, 0, 120), 'trim_px': (0, 4, 40, 80), 'wall_tex': ('metal_plate', 1.6), 'trim_tex': ('metal_plate', 1.0),
-                         'wall_metal': 0.5, 'trim_metal': 0.6, 'collar_hue_shift': 0.05, 'office_dim': 0.25, 'collar_glow': 1.8,
+                         'wall_metal': 0.5, 'trim_metal': 0.6, 'collar_hue_shift': 0.061, 'collar_sat': 0.36, 'collar_glass_sat': 0.2, 'office_dim': 0.25, 'collar_glow': 1.8,
+                         # (phase 1f: the collars' emission set so the square-on crop's lit band measures the texture's own band:
+                         # hue 240, saturation 0.21 -> ours 239.7 / 0.20; AgX and the glass turn the emission's hue back ~22 degrees)
                          'elements': _tower(((24, 38), (38, 56), (56, 70, 5, 27), (70, 86), (86, 98), (98, 112), (112, 124)), True)},
     0xb38008d1b5954549: {'tower2049': True, 'wall_px': (0, 3, 0, 120), 'trim_px': (0, 4, 40, 80), 'wall_tex': ('metal_plate', 1.6), 'trim_tex': ('metal_plate', 1.0),
                          'wall_metal': 0.5, 'trim_metal': 0.6, 'floors': (0.01, 0.01), 'metal_floor': 0.012,
-                         'collar_hue_shift': 0.08, 'collar_sat': 0.8, 'collar_glow': 0.8,
+                         'collar_hue_shift': 0.072, 'collar_sat': 0.8, 'collar_glow': 0.8,
+                         # (phase 1f: measured, the texture's lit band hue 237.6, saturation 0.57 -> ours 236.9 / 0.53)
                          'elements': _tower(((28, 40), (40, 56), (56, 72, 6, 26), (72, 86), (86, 98), (98, 114), (114, 124)), False, glazed=False)},
     # white modern block (W 16): a shop window at the street, two storeys of frosted lit glazing in a grey frame, a cornice
     0xde80b2529910de6e: {

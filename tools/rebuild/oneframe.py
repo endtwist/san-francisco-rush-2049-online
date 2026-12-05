@@ -2226,7 +2226,64 @@ def structure_roles(base_col, pieces, tri_owner, bvh):
             if left <= 0:
                 return None
         return None
-    res = STR.analyse(pieces, road, F2.face_groups2, F.convex_hull, ray)
+    # (phase 1f: every street, not only the course -- the venue's own road, pavement and plaza geometry (ROLE), the original's and
+    # the stretch's stand-in pieces, its flat polygons: a face with any of it in front, nearer than any wall, faces a street)
+    from mathutils.bvhtree import BVHTree
+    gv, gt = [], []
+    for o in list(base_col.objects) + [o for o in bpy.data.objects if o.get('standin')]:
+        if ROLE_PIECE.get(o.name, ROLE.get(int(o['n64_tex'], 16))) not in ('road', 'pavement', 'plaza', 'sidewalk_road'):
+            continue
+        mw, m3 = o.matrix_world, o.matrix_world.to_3x3()
+        b0 = len(gv)
+        gv += [mw @ v.co for v in o.data.vertices]
+        gt += [tuple(b0 + i for i in p.vertices) for p in o.data.polygons if abs((m3 @ p.normal).normalized().z) > 0.6]
+    gbvh = BVHTree.FromPolygons(gv, gt) if gt else None
+    STREET_REACH = 18.0   # m: a street face's pavement or road starts within this of it
+
+    def wall_ray(q, dirn, dist, ob):   # (the nearest wall in front: any piece but this one, flat ground skipped -- a hill's road)
+        o0, left, run = q.copy(), dist, 0.0
+        for _ in range(8):
+            hit = bvh.ray_cast(o0, dirn, left)
+            if hit[0] is None:
+                return None
+            run += hit[3]
+            if tri_owner[hit[2]] != ob.name and abs(hit[1].z) <= 0.6:
+                return run
+            left -= hit[3] + 0.01
+            run += 0.01
+            o0 = hit[0] + dirn * 0.01
+            if left <= 0:
+                return None
+        return None
+
+    def street_ahead(pts, nn, ob):
+        if gbvh is None:
+            return None
+        nh = Vector((nn.x, nn.y, 0))
+        if nh.length < 1e-6:
+            return None
+        nh.normalize()
+        side = Vector((-nh.y, nh.x, 0))
+        c = sum(pts, Vector()) / len(pts)
+        zlo = min(p.z for p in pts)
+        w = max(abs((p - c).dot(side)) for p in pts)
+        found = []
+        for s_ in (-0.6, 0.0, 0.6):
+            q = c + side * (s_ * w)
+            q.z = zlo + 1.5
+            block = wall_ray(q + nh * 0.05, nh, STREET_REACH, ob) or STREET_REACH
+            d = 0.5
+            while d <= block:
+                p = q + nh * d
+                hit = gbvh.ray_cast(Vector((p.x, p.y, zlo + 12.0)), Vector((0, 0, -1)), 24.0)
+                if hit[0] is not None:
+                    found.append((s_, d))
+                    break
+                d += 0.5
+        if len(found) >= 2 and any(s_ == 0.0 for s_, _ in found):
+            return min(d for _, d in found)
+        return None
+    res = STR.analyse(pieces, road, F2.face_groups2, F.convex_hull, ray, street_ahead)
     json.dump({'buildings': res['buildings']}, open(os.path.join(OUT, 'structures.json'), 'w'), indent=1)
     cnt = {}
     for b in res['buildings']:
@@ -2639,11 +2696,23 @@ def phase1b_buildings(sc, base_col, col, d):
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'remaster.blend'))
 
 
-def lowcam(vs, c, nrm, along):
-    """a low camera along the fence: 7 m back along it, 3 m out on its street side, 1.2 m over its foot there"""
+def small_prop(o):
+    """a neighbour left out of another key's 3/4 view (phase 1f): a banner, or a prop under 15 m its longest way (signs, bollards,
+    grilles, barriers) -- they crowded the views of the buildings beside them"""
+    fk = str(o.get('facade_kind', ''))
+    if not fk.startswith('prop_'):
+        return False
+    if 'banner' in fk:
+        return True
+    bb = [o.matrix_world @ Vector(q) for q in o.bound_box]
+    return max(max(q[k] for q in bb) - min(q[k] for q in bb) for k in range(3)) < 15.0
+
+
+def lowcam(vs, c, nrm, along, out=3.0):
+    """a low camera along the fence: 7 m back along it, `out` m out on the side nrm gives, 1.2 m over its foot there"""
     a0 = (c - along * 7.0)
     near = [v for v in vs if abs((v - a0).dot(along)) < 3.0] or vs
-    return Vector((a0.x, a0.y, min(v.z for v in near) + 1.2)) + nrm * 3.0
+    return Vector((a0.x, a0.y, min(v.z for v in near) + 1.2)) + nrm * out
 
 
 def crops1b():
@@ -2795,7 +2864,8 @@ def crops1b():
             for o in srcs:
                 o.hide_render = o.name not in show
         shoot('night', show, c + nrm * dist, c, int(opt('--samples', '48')))
-        near = {o.name for o in new if o.get('facade_kind') and o.type == 'MESH' and (Vector(o.bound_box[0]).lerp(Vector(o.bound_box[6]), 0.5) - c).length < 20}
+        near = {o.name for o in new if o.get('facade_kind') and o.type == 'MESH' and (Vector(o.bound_box[0]).lerp(Vector(o.bound_box[6]), 0.5) - c).length < 20
+                and not small_prop(o)}
         a = math.radians(40)
         hz = Vector((nrm.x, nrm.y, 0)).normalized() if not flatp else nrm
         rot = Matrix.Rotation(a, 3, 'Z')
@@ -2821,8 +2891,18 @@ def crops1b():
             along = Vector((-nrm.y, nrm.x, 0)).normalized()
             foot = min(vs, key=lambda v: (v - c).dot(along) ** 2 + v.z * 0.0)
             zc = c.z
+            # (phase 1f: the low camera on the fence's lit side -- the side the drive passes it on, toward field 1429's camera, where
+            # the lamp and the board light it -- 6 m out, low, looking along it as the drive sees it; phase 1e's looked at the side no
+            # lamp lights)
+            # (the drive's own line to it: on the way from the fence's middle to field 1429's eye, 14 m out, at the eye's height --
+            # low, below the fence's top, the lamp and the board on this side)
+            eye_ = camera()[0]
+            to = eye_ - c
+            lowpos = c + to.normalized() * min(14.0, to.length)
+            lowpos.z = min(eye_.z, c.z)
+            print('FENCE low camera on the lit side (toward field 1429\'s eye)', 'square-on side' if to.dot(nrm) >= 0 else 'opposite the square-on side')
             for tag, pos, look in (('close', c + nrm * 4.0, c),
-                                   ('low', lowcam(vs, c, nrm, along), c + along * 3.0 - Vector((0, 0, (c.z - min(v.z for v in vs)) * 0.35)))):
+                                   ('low', lowpos, c + Vector((0, 0, (c.z - min(v.z for v in vs)) * 0.2)))):
                 sc.render.resolution_x, sc.render.resolution_y = 1280, 960
                 cam.data.angle_y = math.radians(40)
                 shoot(tag, allv | {o.name for o in mine}, pos, look, int(opt('--samples', '48')) * 2)
@@ -2895,8 +2975,11 @@ def structviews():
             bb_ = [o.matrix_world @ Vector(q) for q in o.bound_box]
             lo_ = Vector((min(q.x for q in bb_), min(q.y for q in bb_), min(q.z for q in bb_))) - Vector((0.3, 0.3, 0.3))
             hi_ = Vector((max(q.x for q in bb_), max(q.y for q in bb_), max(q.z for q in bb_))) + Vector((0.3, 0.3, 0.3))
-            return any(all(lo_[k_] <= p34.lerp(c, i_ / 20)[k_] <= hi_[k_] for k_ in range(3)) for i_ in range(19))
-        near = {o.name for o in new if o.get('facade_kind') and o.type == 'MESH' and o.name not in show
+            # (phase 1f: the lines to the building's middle and to points round it, 70% of the way to its box's corners -- a neighbour
+            # beside the line to the middle still filled half the view, B005)
+            tg = [c] + [c.lerp(Vector((x_, y_, z_)), 0.7) for x_ in (lo.x, hi.x) for y_ in (lo.y, hi.y) for z_ in (lo.z, hi.z)]
+            return any(all(lo_[k_] <= p34.lerp(t_, i_ / 20)[k_] <= hi_[k_] for k_ in range(3)) for t_ in tg for i_ in range(17))
+        near = {o.name for o in new if o.get('facade_kind') and o.type == 'MESH' and o.name not in show and not small_prop(o)
                 and (Vector(o.bound_box[0]).lerp(Vector(o.bound_box[6]), 0.5) - c).length < 25 + ext and not blocks(o)}
         for o in meshes:
             o.hide_render = o.name not in (show | near)

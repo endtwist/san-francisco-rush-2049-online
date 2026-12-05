@@ -56,6 +56,9 @@ def _emit(name, rgb, strength, base=0.2):
     return m
 
 
+NIGHT_WALL, NIGHT_TRIM = 0.024, 0.03   # linear luminance: the night floors of an SF building's wall and trim (phase 1f)
+
+
 def _floor(lin, f):
     l_ = float(lin @ np.array([0.2126, 0.7152, 0.0722]))
     return lin * (f / l_) if l_ < f and l_ > 1e-5 else (np.maximum(lin, f) if l_ <= 1e-5 else lin)
@@ -445,6 +448,11 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
     wf, tf = st.get('floors', (0.006, 0.02))
     wl0 = srgb2lin(wall_c) * np.asarray(st.get('wall_bias', (1.0, 1.0, 1.0)))
     wall_l, trim_l = _floor(wl0, wf), _floor(srgb2lin(trim_c), tf)
+    if not st.get('tower2049') and not st.get('wall_black'):
+        # (phase 1f: an SF building's wall and trim kept readable by night under the street's light and the wash, in the texture's
+        # own hue -- a dark painted wall (8b83's navy, 7e86's maroon, 50c6's teal) lifted to NIGHT_WALL's luminance, its trim to
+        # NIGHT_TRIM; a lighter wall or trim is left as it is. The bay houses read at 0.031-0.036.)
+        wall_l, trim_l = _floor(wall_l, NIGHT_WALL), _floor(trim_l, NIGHT_TRIM)
     tint = lambda lin, tid: tuple(float(x) for x in (np.clip(lin / np.maximum(tex_mean(f'{art}/{tid}_albedo.png'), 1e-3), 0, 4) if tid else lin))
     tid, tile = st['wall_tex']
     painted = not st.get('ribbons') and not st.get('ashlar') and not st.get('trim_metal') and st.get('paint', True)
@@ -615,8 +623,8 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
                 bb_.inputs['Emission Color'].default_value = (*[float(x) for x in c], 1)
                 bb_.inputs['Base Color'].default_value = (*[float(x) * 0.2 for x in c], 1)
                 bb_.inputs['Emission Strength'].default_value = st.get('collar_glow', 2.4)
-        hh = float(np.median(hues)) if hues else 0.68
-        out.append(collar_glass(f'of_fac1e_{key}_collarglass', np.array(colorsys.hsv_to_rgb(hh, 0.6, 1.0)) ** 2.2))
+        hh = (float(np.median(hues)) if hues else 0.68) + st.get('collar_hue_shift', 0.0)
+        out.append(collar_glass(f'of_fac1e_{key}_collarglass', np.array(colorsys.hsv_to_rgb(hh % 1.0, st.get('collar_glass_sat', 0.6), 1.0)) ** 2.2))
         # (the offices the texture shows lit: two levels, its bright texels and its dim ones, in their own hue)
         lit_px = tex[..., :3][(tex[..., :3] @ LUM) > st.get('office_dim', 0.2)]
         oc = srgb2lin(np.median(lit_px, 0)) if len(lit_px) else np.array([0.6, 0.6, 0.8])
@@ -1566,6 +1574,8 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
     for fi_, g in enumerate(_gall):
         gi = g['old'][0]
         role = roles[fi_] if roles and fi_ < len(roles) else 'street'
+        if role == 'duplicate':   # (the original's doubled face: built on the piece that drew it first, structures.py)
+            continue
         plain = role in ('side', 'back', 'party')
         side2049 = plain and st.get('tower2049') and role == 'side'
         v_start = len(M.v)
