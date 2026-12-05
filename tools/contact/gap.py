@@ -203,6 +203,10 @@ def main():
     # a lamp): not the road the tyre meets but scenery in the car's way (the parity judge's keep-out): counted apart
     drivable_mat = np.array([surface_class(mats[t]) != 'other' or mats[t].startswith('grass') if t >= 0 else False for t in vis_t])
     obstruction = ~use_track & (vis_t >= 0) & ~drivable_mat & (vis - col_gl > 0.10)
+    # the game's own draws over the wheel more than 10 cm over the ground (its sparks and dust as the car scrapes a wall, a sign's
+    # base): not a road it stands on either
+    obstruction_track = use_track & (vis - col_gl > 0.10)
+    obstruction |= obstruction_track
     cls[obstruction] = 'obstruction'
     gap = (col_gl - vis) * 100
     tyre = (R[:, 5] - np.where(use_track, track_top, R[:, 15])) * 100
@@ -235,7 +239,8 @@ def main():
     res = {'label': a.label, 'contacts': a.contacts, 'scene': os.path.abspath(a.scene), 'samples': int(len(R)), 'frames': int(len(fields)),
            'matched': int(matched.sum()), 'grounded': int(grounded.sum()), 'measured': int(valid.sum()),
            'no_visible_surface': int((grounded & ~np.isfinite(vis)).sum()), 'classes': {}, 'worst': []}
-    res['obstruction'] = {'samples': int((grounded & obstruction).sum()), 'materials': sorted({mats[t] for t in vis_t[grounded & obstruction]})}
+    res['obstruction'] = {'samples': int((grounded & obstruction).sum()), 'materials': sorted({mats[t] for t in vis_t[grounded & obstruction & ~obstruction_track]}
+                                                                                       | ({'the game\'s own draws (sparks, dust)'} if (grounded & obstruction_track).any() else set()))}
     lines = [f'# Wheel contact gaps {a.label}', '', f'render2 wheel samples {len(R)} in {len(fields)} frames; matched to the game\'s wheels '
              f'{int(matched.sum())}; on the ground (the game\'s road code and compression) {int(grounded.sum())}; measured {int(valid.sum())}; '
              f'no visible surface under a grounded wheel: {res["no_visible_surface"]}', '',

@@ -6,7 +6,7 @@
  * (hle_render2.c). Per wheel: its centre, its lowest point (the wheel model's bounds through its placement), the highest visible
  * surface under its centre at most 0.6 m over its lowest point (the rebuilt world's; the game track's), how many surfaces that are not
  * decals lie within 1.5 cm of that top (2 or more: a depth fight), the tyre's radius and half width, and the contact shadow's strength
- * (full on the ground, gone 25 cm over it: a wheel in the air casts none). View only: nothing here moves a car. */
+ * (full up to 12 cm over the ground, where the game draws its wheels on its road, gone at 35 cm: a wheel in the air casts none). View only: nothing here moves a car. */
 #include "r2_internal.h"
 #include "r2_math.h"
 
@@ -146,7 +146,8 @@ void r2_contact_frame(R2Renderer *r)
         int near = 0;
         if (!isnan(top))
             for (int h = 0; h < col.nh; h++) if (!col.decal[h] && fabsf(col.heights[h] - top) < FIGHT) near++;
-        float strength = isnan(top) ? 0 : 1.0f - fminf(fmaxf((low - top - 0.02f) / 0.23f, 0.0f), 1.0f);
+        /* (the game draws its wheels ~10 cm over its road, in its own renderer too: full strength up to 12 cm, none past 35 cm) */
+        float strength = isnan(top) ? 0 : 1.0f - fminf(fmaxf((low - top - 0.12f) / 0.23f, 0.0f), 1.0f);
         o[1] = c[0]; o[2] = c[1]; o[3] = c[2]; o[4] = low; o[5] = col.worldTop; o[6] = col.trackTop; o[7] = (float)near;
         o[8] = (float)source; o[9] = halfWidth; o[10] = radius; o[11] = strength; o[12] = fx; o[13] = fz; o[14] = top;
         o[15] = (float)col.nworld + 100.0f * (float)col.ntrack;

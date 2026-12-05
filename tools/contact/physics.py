@@ -49,3 +49,33 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+def bodies(r2dir, trace_json):
+    """the player's car body as render2 placed it in each captured frame (r2_f<field>.json) against the native trace's car position
+    (tools/parity/record.sh .json), per field shift, as tools/rebuild/ingame_review.py's physics.json"""
+    import glob
+    import os
+    tr = {x['field']: x for x in json.load(open(trace_json))['fields']}
+    cams = [json.load(open(p)) for p in sorted(glob.glob(os.path.join(r2dir, 'r2_f*.json')))]
+    res = {}
+    for shift in range(0, 7):
+        ds = []
+        for cam in cams:
+            t = tr.get(cam['want'] - shift)
+            if not t or not cam.get('cars'):
+                continue
+            rc = np.array([(O[0] - c['world'][12] / FT, O[2] + c['world'][14] / FT) for c in cam['cars']])
+            ds.append(float(np.min(np.linalg.norm(rc - np.array(t['pos'])[[0, 2]], axis=1))))
+        if ds:
+            res[shift] = {'n': len(ds), 'median_ft': float(np.median(ds)), 'p95_ft': float(np.percentile(ds, 95)), 'max_ft': float(np.max(ds))}
+    best = min(res, key=lambda k: res[k]['median_ft'])
+    return {'best_shift': best, 'best': res[best], 'by_shift': res}
+
+
+if __name__ == '__main__' and len(sys.argv) > 4:
+    r = bodies(sys.argv[4], sys.argv[5])
+    out = json.load(open(sys.argv[3]))
+    out['bodies'] = r
+    json.dump(out, open(sys.argv[3], 'w'), indent=1)
+    print('PHYSICS bodies best shift', r['best_shift'], json.dumps(r['best']))

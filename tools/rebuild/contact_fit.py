@@ -41,6 +41,9 @@ EDGE_TOL = 0.1 * 0.3048 # m: the game's wheel query takes a poly for a point wit
 BASE = ['road_asphalt', 'kerb_stone', 'pavement', 'pavement_b', 'pavement_c', 'plaza', 'grass']
 PAINT = 'cut_paint_yellow'
 DECAL = ['rail_steel', 'slot_dark']
+GROUND_REACH = 0.03     # m: any other opaque up-facing face this close to the collision is ground too (a building piece laid flat in the
+                        # street, the start's platform): laid like the base surfaces, after them
+NOT_GROUND = ('tree', 'bark', 'leaves', 'grass_cards', 'lamp', 'glass', '_lit', 'sign', 'chevron', 'chainlink', 'hazard')
 EPS = 1e-9
 # CONTACT_FIT_PROBE=x,z (glTF metres): print every piece laid over that point (which triangle, which collision poly)
 _pr = os.environ.get('CONTACT_FIT_PROBE')
@@ -286,7 +289,7 @@ def piece_vertices(prim, t, poly, heights):
     return tris
 
 
-def lay(prim, t, poly, col, steps):
+def lay(prim, t, poly, col, steps, reach=REACH):
     """a convex piece of a drawn triangle cut along the collision polys under it and laid on them; the rest at its own heights. Where
     two of them overlap (a pavement's poly over the road's, 15 cm up) the higher takes the ground, as the game's wheel query does"""
     T = prim.world[prim.idx[t]]
@@ -296,7 +299,7 @@ def lay(prim, t, poly, col, steps):
         if not len(cp):
             continue
         pts = np.r_[cp, cp.mean(0, keepdims=True)]   # (anywhere on it: a long sloped kerb piece meets the ground at one end)
-        if np.abs(col.height(k, pts) - tri_plane_y(T, pts)).min() > REACH:
+        if np.abs(col.height(k, pts) - tri_plane_y(T, pts)).min() > reach:
             continue
         cands.append(k)
     rest = [poly]
@@ -571,6 +574,48 @@ def main():
                     a, b = lay(pr, t, pc, col, steps)
                     stats['pieces_laid'] += a
                     stats['pieces_kept'] += b
+    # any other opaque face lying on the drivable ground within GROUND_REACH (after the base surfaces, less what they cover)
+    extra = 0
+    for ni, n in enumerate(g['nodes']):
+        if 'mesh' not in n or ni not in Ms:
+            continue
+        for pi, p in enumerate(g['meshes'][n['mesh']]['primitives']):
+            m = g['materials'][p['material']] if 'material' in p else {}
+            name = m.get('name', '')
+            if name in BASE or name == PAINT or name in DECAL or m.get('alphaMode') in ('MASK', 'BLEND') or any(w in name for w in NOT_GROUND):
+                continue
+            pr = Prim(g, bins, ni, Ms[ni], n['mesh'], pi)
+            pr.replaced = np.zeros(len(pr.idx), bool)
+            used = False
+            for t in np.flatnonzero(pr.top):
+                T = pr.world[pr.idx[t]]
+                cen = T.mean(0)
+                ks = [k for k in col.near(np.r_[cen[[0, 2]], cen[[0, 2]]]) if col.contains(k, cen[[0, 2]])]
+                if not ks or min(abs(col.height(k, cen[None, [0, 2]])[0] - cen[1]) for k in ks) > GROUND_REACH:
+                    continue
+                tri = ccw(T[:, [0, 2]].copy())
+                bx = bbox(tri)
+                pieces = [tri]
+                hits = np.flatnonzero(~((cboxes[:, 2] < bx[0]) | (bx[2] < cboxes[:, 0]) | (cboxes[:, 3] < bx[1]) | (bx[3] < cboxes[:, 1])))
+                for h in hits:
+                    cxz, cb, CT = covered[h]
+                    nxt = []
+                    for pc in pieces:
+                        inter = clip_convex(pc, cxz)
+                        cc = inter.mean(0, keepdims=True) if len(inter) else None
+                        if cc is None or abs(tri_plane_y(T, cc)[0] - tri_plane_y(CT, cc)[0]) > LAYER:
+                            nxt.append(pc)
+                        else:
+                            nxt += subtract_convex(pc, cxz)
+                    pieces = nxt
+                pr.replaced[t] = True
+                used = True
+                extra += 1
+                for pc in pieces:
+                    lay(pr, t, pc, col, None, reach=GROUND_REACH)
+            if used:
+                prims.append(pr)
+    stats['other_ground_triangles'] = extra
     # the paint: each triangle as its road triangle (the same x, z) was cut
     road_index = {}
     for (ip, t), pcs in road_pieces.items():
