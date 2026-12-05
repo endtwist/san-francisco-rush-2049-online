@@ -8,8 +8,10 @@
  * the leaderboard function's limit (vercel.json), so a submission is verified within its own request.
  *
  * Configured by RUSH_MATCH_MODULE (the module's .mjs) and RUSH_RESOURCES (the game's resources folder,
- * Rush2049-Mac/Resources). The build id is the module's own rush2049_match.build-id.json (web/build.sh write_build_id).
+ * Rush2049-Mac/Resources), or a deployment's staged copy (verifierFromEnv). The build id is the module's own
+ * rush2049_match.build-id.json (web/build.sh write_build_id).
  */
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -73,9 +75,21 @@ export class WasmRunVerifier implements RunVerifier {
   }
 }
 
-/** The verifier the environment configures, or null (the leaderboards then take no submissions). */
+/**
+ * A deployment's verifier, staged beside the functions by scripts/stage_verifier.sh (verifier/: the match module, its build id and the
+ * game's resources) and shipped with the leaderboards function (vercel.json includeFiles). Paths from the function's working directory.
+ */
+export const STAGED_MATCH_MODULE = 'verifier/rush2049_match.mjs';
+export const STAGED_RESOURCES = 'verifier/res';
+
+/**
+ * The verifier the environment configures (RUSH_MATCH_MODULE), else the staged one when it is there, or null (the leaderboards then
+ * take no submissions).
+ */
 export function verifierFromEnv(env: Record<string, string | undefined>): RunVerifier | null {
-  const modulePath = env.RUSH_MATCH_MODULE;
-  if (!modulePath) return null;
-  return new WasmRunVerifier(modulePath, env.RUSH_RESOURCES ?? 'Rush2049-Mac/Resources');
+  if (env.RUSH_MATCH_MODULE)
+    return new WasmRunVerifier(env.RUSH_MATCH_MODULE, env.RUSH_RESOURCES ?? 'Rush2049-Mac/Resources');
+  if (env.RUSH_MATCH_MODULE !== '' && existsSync(STAGED_MATCH_MODULE))
+    return new WasmRunVerifier(STAGED_MATCH_MODULE, env.RUSH_RESOURCES ?? STAGED_RESOURCES);
+  return null;
 }

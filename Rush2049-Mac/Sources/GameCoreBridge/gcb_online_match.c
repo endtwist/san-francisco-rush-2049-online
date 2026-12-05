@@ -46,6 +46,7 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
     if (humans < 1) return -1;
     gcb_set_view_seat(m->your_seat);   /* this machine watches its own seat (-1: not seated, the game's own view) */
     out->direct = 1;
+    out->online = 1;
     out->car = out->seat_car[0].car;
     out->humans = humans;
     out->players = humans;

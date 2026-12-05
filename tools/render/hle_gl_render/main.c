@@ -3,7 +3,10 @@
  * tools/render/rhle_render (Metal). Development tool: renders of ROM-derived frames are never committed.
  *
  *   hle_gl_render FRAMEDIR OUT.png [--size WxH] [--resources DIR] [--pack DIR] [--hq] [--race-layout] [--look] [--no-models]
- *                 [--no-reflections] [--aspect W:H] [--stats] [--calls PREFIX]
+ *                 [--no-reflections] [--aspect W:H] [--stats] [--calls PREFIX] [--frames N]
+ *   --frames N: render the frame N times and keep the last (the texture cache loads a few pack files per frame, HLE_TEX_FILE_BUDGET_MS:
+ *   a big replacement set, the menus' background strips, is all in after a few frames, as in the app)
+ *   --hq also turns on the front end's backdrop on a target wider than 4:3, as the GL host does (hle.c: config.backdrop)
  *   --look: the high-quality look's passes (hle_look.c; with --hq and --race-layout, as the race view of the web build)
  *   --stats: the car bodies with a GLB substitute and how many were drawn (hle_car_bodies), and the substituted calls' drawn pixels
  *   --calls PREFIX: each call of an object whose name starts with PREFIX: its level, substitute and screen box (tools/render/gl_test.sh)
@@ -20,7 +23,7 @@
 static void usage(void)
 {
     fprintf(stderr, "usage: hle_gl_render FRAMEDIR OUT.png [--size WxH] [--resources DIR] [--pack DIR] [--hq] [--race-layout] [--look] "
-                    "[--no-models] [--no-reflections] [--aspect W:H] [--stats] [--calls PREFIX]\n");
+                    "[--no-models] [--no-reflections] [--aspect W:H] [--stats] [--calls PREFIX] [--frames N]\n");
 }
 
 /* the paint index of a colour comes from the game's paint table (gcb_paint_index), which a frame file does not carry: none, so a car body
@@ -34,7 +37,7 @@ int main(int argc, char **argv)
     if (argc < 3) { usage(); return 2; }
     const char *frameDir = argv[1], *outPath = argv[2];
     const char *resources = "Rush2049-Mac/Resources", *pack = NULL, *callsPrefix = NULL;
-    int width = 640, height = 480, highQuality = 0, raceLayout = 0, look = 0, models = 1, reflections = 1, stats = 0;
+    int width = 640, height = 480, highQuality = 0, raceLayout = 0, look = 0, models = 1, reflections = 1, stats = 0, frames = 1;
     float aspect = 4.0f / 3.0f;
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "--size") && i + 1 < argc) sscanf(argv[++i], "%dx%d", &width, &height);
@@ -47,6 +50,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--no-reflections")) reflections = 0;
         else if (!strcmp(argv[i], "--stats")) stats = 1;
         else if (!strcmp(argv[i], "--calls") && i + 1 < argc) callsPrefix = argv[++i];
+        else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--aspect") && i + 1 < argc) {
             float aw = 4, ah = 3;
             if (sscanf(argv[++i], "%f:%f", &aw, &ah) == 2 && ah > 0) aspect = aw / ah;
@@ -79,6 +83,7 @@ int main(int argc, char **argv)
     r.config.highQuality = highQuality;
     hle_tex_set_high_quality(&r.textures, highQuality);
     r.config.raceLayout = raceLayout;
+    r.config.backdrop = highQuality && !raceLayout;
     r.config.substituteModels = models;
     r.config.reflections = reflections;
     r.config.smoothBodies = 1;
@@ -123,6 +128,7 @@ int main(int argc, char **argv)
         free(up);
         hle_look_free(L);
     } else {
+        for (int k = 1; k < frames; k++) free(hle_renderer_render(&r, frame, width, height));
         px = hle_renderer_render(&r, frame, width, height);
     }
     if (!px) { fprintf(stderr, "hle_gl_render: render failed\n"); return 1; }

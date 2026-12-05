@@ -216,6 +216,19 @@ describe('rooms', () => {
     expect(v2.room.match.matchId).not.toBe(m.matchId);
   });
 
+  it('ends a stunt race whose scores run into the thousands', async () => {
+    const h = await player('HOST');
+    const { room } = await h.ok('POST', '/api/rooms', { settings: { mode: 'stunt', track: 1, maxSeats: 2 } });
+    const g = await player('GUEST');
+    await g.ok('POST', `/api/rooms/${room.id}/join`);
+    await g.ok('POST', `/api/rooms/${room.id}/ready`);
+    const { room: r } = await h.ok('POST', `/api/rooms/${room.id}/start`);
+    const { room: end } = await h.ok('POST', `/api/rooms/${room.id}/finish`, {
+      results: { raceNo: r.match.raceNo, places: [{ seat: 0, timeMs: -1, score: 48250 }, { seat: 1, timeMs: -1, score: 12900 }] },
+    });
+    expect(end.phase).toBe('lobby');
+  });
+
   it('runs a circuit series: one match per race, the standings carried from race to race', async () => {
     const h = await player('HOST');
     const { room } = await h.ok('POST', '/api/rooms', {

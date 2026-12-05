@@ -86,7 +86,7 @@ describe('RecordsHost', () => {
     host.publish();
     expect(screens.last.connection).toBe(1);
     expect(screens.last.player_name).toBe('TINA');
-    screens.queue.push({ kind: RecordsActionKind.ShowBoard, key: { metric: 0, track: 0, direction: 0 }, value: 0, run_id: '' });
+    screens.queue.push({ kind: RecordsActionKind.ShowBoard, key: { metric: 0, track: 0, direction: 0 }, value: 0, run_id: '', paint: -1 });
     host.pump();
     expect(screens.last.status).toBe(RecordsBoardStatus.Loading);
     expect(lobby.asked).toEqual(['race-time.t1.forward']);
@@ -127,11 +127,38 @@ describe('RecordsHost', () => {
     lobby.answer('race-time.t1.forward');
     await tick();
     const key = { metric: 0, track: 0, direction: 0 };
-    screens.queue.push({ kind: RecordsActionKind.RaceGhost, key, value: 2, run_id: 'run0000000000000002' });
-    screens.queue.push({ kind: RecordsActionKind.RaceGhost, key, value: 3, run_id: 'run0000000000000003' });
-    screens.queue.push({ kind: RecordsActionKind.RaceGhost, key, value: 3, run_id: 'not-a-run' });
+    screens.queue.push({ kind: RecordsActionKind.RaceGhost, key, value: 2, run_id: 'run0000000000000002', paint: -1 });
+    screens.queue.push({ kind: RecordsActionKind.RaceGhost, key, value: 3, run_id: 'run0000000000000003', paint: -1 });
+    screens.queue.push({ kind: RecordsActionKind.RaceGhost, key, value: 3, run_id: 'not-a-run', paint: -1 });
     host.pump();
     expect(asked).toEqual([{ key, boardId: 'race-time.t1.forward', runId: 'run0000000000000002', car: 2 }]);
+  });
+
+  it('TIME TRIAL: offered only with a trial handler; hands the board, car, paint and ghost (or none) to the page', async () => {
+    const off = new Screens();
+    new RecordsHost([off], new Lobby(), { buildId: 'B1', playerName: 'x', raceGhost: () => {} }).publish();
+    expect(off.last.trials).toBe(0);
+    const screens = new Screens();
+    const lobby = new Lobby();
+    const trials: unknown[] = [];
+    const host = new RecordsHost([screens], lobby, { buildId: 'B1', playerName: 'x', raceGhost: () => {}, trial: (r) => trials.push(r) });
+    host.publish();
+    expect(screens.last.trials).toBe(1);
+    const key = { metric: RecordsMetric.Time, track: 0, direction: 0 };
+    void host.showBoard(key);
+    lobby.answer('race-time.t1.forward');
+    await tick();
+    screens.queue.push({ kind: RecordsActionKind.Trial, key, value: 5, run_id: 'run0000000000000001', paint: 1 }); // #1
+    screens.queue.push({ kind: RecordsActionKind.Trial, key, value: 5, run_id: 'run0000000000000009', paint: 9 }); // your best
+    screens.queue.push({ kind: RecordsActionKind.Trial, key: { metric: RecordsMetric.Stunt, track: 2, direction: 0 }, value: 40, run_id: '', paint: -1 });
+    screens.queue.push({ kind: RecordsActionKind.Trial, key, value: 5, run_id: 'run0000000000000003', paint: -1 }); // not valid on B1
+    screens.queue.push({ kind: RecordsActionKind.Trial, key: { metric: RecordsMetric.Lap, track: 0, direction: 0 }, value: 5, run_id: '', paint: -1 });
+    host.pump();
+    expect(trials).toEqual([
+      { key, boardId: 'race-time.t1.forward', runId: 'run0000000000000001', ghost: { name: 'ACE', value: 180001 }, car: 5, paint: 1 },
+      { key, boardId: 'race-time.t1.forward', runId: 'run0000000000000009', ghost: { name: 'ME', value: 180009 }, car: 5, paint: -1 },
+      { key: { metric: 2, track: 2, direction: 0 }, boardId: 'stunt.a3', runId: null, ghost: null, car: 2, paint: -1 },
+    ]);
   });
 
   it('a board run: board_run on, the posting shown, the rank counted from 1', () => {

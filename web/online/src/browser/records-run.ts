@@ -13,13 +13,19 @@
  *      into both instances; the match instance plays on through the game's post-race screens until the game leaves them;
  *   5. the match instance goes, the screens' instance carries on at RECORDS, which shows the posting and the board fetched again.
  * A run that did not finish, or was quit, posts nothing (NOT RANKED).
+ *
+ * TIME TRIAL (the MAIN MENU's row, boot_online.c) is the same run from the board the player picked (a race track's race time board in a
+ * direction, or a stunt arena), with the car picked and the ghost picked: a board entry's run, the player's own best, or none. On a race
+ * track a trial is the player's car alone (RunSetup.drones false: no drones; the ghost is drawn beside it), posted to the same boards. Without
+ * a ghost, or when the ghost's run cannot be had, it is a plain run, posted all the same. Both kinds publish the ghost's name and result
+ * on the board with the posting (RecordsPost.has_ghost), which the post-race table and TIME TRIAL show against the run's.
  */
 import { boardsOfRun, type RunResult, type RunSetup } from '../../../../online/lib/leaderboards/boards.js';
 import { decodeInputLog, encodeInputLog } from '../../../../online/lib/leaderboards/input-log.js';
 import { packInput } from '../../../../online/lib/protocol/types.js';
-import { LeaderboardClient, LeaderboardError, type SubmitResult } from '../leaderboard-client.js';
-import { RecordsHost, type RaceGhostRequest } from '../records-host.js';
-import { RecordsPostState } from '../records-layout.js';
+import { LeaderboardClient, LeaderboardError, type StoredRun, type SubmitResult } from '../leaderboard-client.js';
+import { RecordsHost, boardKeyOf, screenText, type RaceGhostRequest, type TrialRequest } from '../records-host.js';
+import { RecordsMetric, RecordsPostState, type RecordsBoardKey } from '../records-layout.js';
 import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port.js';
 import { runSoloSession, type SoloApp, type SoloModule } from './solo-session.js';
 
@@ -28,8 +34,28 @@ const PAD_A = packInput(0x8000, 0, 0);
 /** The post-race screens: at most this many ticks (about 2 minutes). */
 const POST_RACE_MAX_TICKS = 7200;
 
+/** A board run as the page plays it: RACE GHOST (a run with an entry's ghost) or TIME TRIAL. */
+export interface BoardRunRequest {
+  kind: 'ghost' | 'trial';
+  key: RecordsBoardKey;
+  boardId: string;
+  /** The ghost's run, or null (a trial without one). */
+  runId: string | null;
+  /** The ghost's name as the screens listed it. */
+  ghostName: string | null;
+  car: number;
+  paint: number;
+}
+
+/** A stored run's result on a board of the screens. */
+function resultOn(key: RecordsBoardKey, r: RunResult): number {
+  return key.metric === RecordsMetric.Stunt ? r.stuntScore : key.metric === RecordsMetric.Lap ? r.bestLapMs : r.timeMs;
+}
+
 export interface BoardRunLog {
-  request: RaceGhostRequest;
+  request: BoardRunRequest;
+  /** The ghost raced (its name and result on the board), or null. */
+  ghost: { name: string; value: number } | null;
   setup: RunSetup | null;
   ticks: number;
   result: RunResult | null;
@@ -39,7 +65,33 @@ export interface BoardRunLog {
   /** Live: the post-race screen's mode now (results_screen_mode; 0 before the post-race screens). */
   resultsMode: number;
   ghostModelsDrawn: number;
+  /** The cars in the run's race at its tick CARS_PROBE_TICK (web_car_body_state): every car in the game and the drones among them. */
+  carsInRace: { cars: number; drones: number } | null;
   error: string | null;
+}
+
+/** The tick the cars in a run's race are counted at (BoardRunLog.carsInRace): past the start, every car on the grid. */
+const CARS_PROBE_TICK = 120;
+/** The game's car slots (RACE_SEATS) and web_car_body_state's record: 16 i32, [0] Car.in_game (-1: no such car), [12] the slot's kind
+ * (0 a drone, 6 a human). */
+const CAR_SLOTS = 16;
+const CAR_BODY_WORDS = 16;
+
+/** Count the cars in the race of a run's instance (BoardRunLog.carsInRace). */
+function carsInRace(m: SoloModule): { cars: number; drones: number } | null {
+  const probe = (m as unknown as { _web_car_body_state?(car: number, out: number): void })._web_car_body_state;
+  if (!probe) return null;
+  const buf = m._malloc(CAR_BODY_WORDS * 4);
+  let cars = 0;
+  let drones = 0;
+  for (let car = 0; car < CAR_SLOTS; car++) {
+    probe.call(m, car, buf);
+    const o = new Int32Array(m.memory.buffer, buf, CAR_BODY_WORDS);
+    if (o[0] <= 0) continue;
+    cars++;
+    if (o[12] === 0) drones++;
+  }
+  return { cars, drones };
 }
 
 export interface BoardRunsOptions {
@@ -68,7 +120,16 @@ export class BoardRuns {
   constructor(private readonly opts: BoardRunsOptions) {}
 
   /** RECORDS_ACT_RACE_GHOST from the screens (RecordsHost.raceGhost). */
-  raceGhost(request: RaceGhostRequest): void {
+  raceGhost(r: RaceGhostRequest): void {
+    this.start({ kind: 'ghost', key: r.key, boardId: r.boardId, runId: r.runId, ghostName: null, car: r.car, paint: -1 });
+  }
+
+  /** RECORDS_ACT_TRIAL from the screens (RecordsHost.trial): TIME TRIAL. */
+  trial(r: TrialRequest): void {
+    this.start({ kind: 'trial', key: r.key, boardId: r.boardId, runId: r.runId, ghostName: r.ghost?.name ?? null, car: r.car, paint: r.paint });
+  }
+
+  private start(request: BoardRunRequest): void {
     if (this.active) return;
     this.active = true;
     this.opts.takeScreen();
@@ -78,11 +139,12 @@ export class BoardRuns {
     });
   }
 
-  private async play(request: RaceGhostRequest): Promise<void> {
+  private async play(request: BoardRunRequest): Promise<void> {
     const { client } = this.opts;
     const host = this.opts.host();
     const log: BoardRunLog = {
       request,
+      ghost: null,
       setup: null,
       ticks: 0,
       result: null,
@@ -91,6 +153,7 @@ export class BoardRuns {
       postRaceModes: [],
       resultsMode: 0,
       ghostModelsDrawn: 0,
+      carsInRace: null,
       error: null,
     };
     this.runs.push(log);
@@ -99,19 +162,47 @@ export class BoardRuns {
     let answeredAt = -1;
     let tableAt = -1;
     try {
-      const { run: stored } = await client.run(request.runId);
+      // the ghost's run (RACE GHOST: always; TIME TRIAL: when one was picked; a trial whose ghost cannot be had runs without one)
+      let stored: StoredRun | null = null;
+      if (request.runId) {
+        try {
+          stored = (await client.run(request.runId)).run;
+        } catch (e) {
+          if (request.kind === 'ghost') throw e;
+          this.opts.log(`[records] TIME TRIAL: the ghost's run ${request.runId} cannot be had (${String(e)}): no ghost`);
+        }
+      }
+      const board = boardKeyOf(request.key);
       const setup: RunSetup = {
-        mode: stored.setup.mode,
-        track: stored.setup.track,
-        direction: stored.setup.direction,
+        mode: stored && request.kind === 'ghost' ? stored.setup.mode : board.metric === 'stunt' ? 'stunt' : 'race',
+        track: stored && request.kind === 'ghost' ? stored.setup.track : board.track,
+        direction: stored && request.kind === 'ghost' ? stored.setup.direction : (board.direction ?? 'forward'),
         car: request.car,
-        paint: -1,
+        paint: request.paint,
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
+        // TIME TRIAL on a race track: the player's car alone (no drones); RACE GHOST: the entry's own setup
+        ...(request.kind === 'trial'
+          ? board.metric === 'stunt'
+            ? {}
+            : { drones: false }
+          : stored?.setup.drones === false
+            ? { drones: false }
+            : {}),
       };
       log.setup = setup;
-      const ghost = { setup: stored.setup, pads: await decodeInputLog(stored.log) };
-      this.opts.log(`[records] RACE GHOST: ${stored.name}'s run ${stored.runId} on ${request.boardId}, car ${setup.car}`);
-      host.setPost({ state: RecordsPostState.None, key: request.key });
+      const ghost = stored ? { setup: stored.setup, pads: await decodeInputLog(stored.log) } : null;
+      log.ghost = stored ? { name: screenText(request.ghostName ?? stored.name), value: resultOn(request.key, stored.result) } : null;
+      this.opts.log(
+        `[records] ${request.kind === 'trial' ? 'TIME TRIAL' : 'RACE GHOST'} on ${request.boardId}, car ${setup.car}` +
+          (stored ? `, ${stored.name}'s run ${stored.runId} as the ghost` : ', no ghost'),
+      );
+      host.setPost({
+        state: RecordsPostState.None,
+        key: request.key,
+        has_ghost: log.ghost ? 1 : 0,
+        ghost_name: log.ghost?.name ?? '',
+        ghost_value: log.ghost?.value ?? -1,
+      });
       const session = await runSoloSession(this.opts.app, {
         setup,
         ghost,
@@ -125,7 +216,10 @@ export class BoardRuns {
           host.setBoardRun(request.key);
         },
         onFrame: (m) => this.opts.onFrame?.(m),
-        onTick: (t) => (log.ticks = t + 1),
+        onTick: (t, m) => {
+          log.ticks = t + 1;
+          if (t === CARS_PROBE_TICK) log.carsInRace = carsInRace(m);
+        },
         postRace: {
           maxTicks: POST_RACE_MAX_TICKS,
           onRunOver: (result, pads) => {
@@ -167,7 +261,7 @@ export class BoardRuns {
   }
 
   /** Post a finished run (the lobby replays it); the screens see POSTING, then the answer. */
-  private async post(setup: RunSetup, request: RaceGhostRequest, result: RunResult, pads: number[], log: BoardRunLog): Promise<void> {
+  private async post(setup: RunSetup, request: BoardRunRequest, result: RunResult, pads: number[], log: BoardRunLog): Promise<void> {
     const host = this.opts.host();
     const value = setup.mode === 'stunt' ? result.stuntScore : result.timeMs;
     if (result.overTick === null || boardsOfRun(setup, result).length === 0) {
@@ -190,7 +284,7 @@ export class BoardRuns {
     } catch (e) {
       const le = e instanceof LeaderboardError ? e : null;
       log.submit = { error: le?.code ?? String(e), status: le?.status ?? 0 };
-      host.setPost({ state: RecordsPostState.Failed, key: request.key, value, message: le ? (le.code === 'invite_required' ? 'YOU NEED AN INVITE LINK' : le.code.replace(/_/g, ' ')) : 'THE LOBBY CANNOT BE REACHED' });
+      host.setPost({ state: RecordsPostState.Failed, key: request.key, value, message: le ? le.code.replace(/_/g, ' ') : 'THE LOBBY CANNOT BE REACHED' });
       this.opts.log(`[records] not posted: ${String(e)}`);
     }
   }

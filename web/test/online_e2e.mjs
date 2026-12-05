@@ -327,7 +327,7 @@ async function state(p) {
   return p.page.evaluate(() => {
     const o = window.rushOnline;
     if (!o) return null;
-    return { phase: o.phase, error: o.error, where: o.where, field: o.field, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps, createTrack: o.createTrack, createMax: o.createMax,
+    return { phase: o.phase, error: o.error, where: o.where, field: o.field, name: o.name, matches: o.matches.length, yourPlace: o.yourPlace, createLaps: o.createLaps, createTrack: o.createTrack, createMax: o.createMax, createMode: o.createMode, createMinutes: o.createMinutes,
              lobby: o.lobby(), last: o.matches.length ? o.matches[o.matches.length - 1] : null };
   });
 }
@@ -407,11 +407,12 @@ async function act(p, key, what, cond, tries = 4, ms = 10000) {
 /** Down until the row is selected on this screen, one press at a time. */
 async function selectRow(p, screen, row) {
   const seen = [];
-  for (let n = 0; n < 20; n++) {
+  for (let n = 0; n < 40; n++) {
     const s = await state(p);
     seen.push(s.where);
     if (screenOf(s.where) === screen && rowOf(s.where) === row) return;
-    await press(p, 'ArrowDown');
+    // toward the row (a loaded page's key repeat can move two rows a press: down past it, then up to it)
+    await press(p, screenOf(s.where) === screen && rowOf(s.where) > row && n >= 10 ? 'ArrowUp' : 'ArrowDown');
     await whereChanges(p, s.where);   // one press at a time: the row has moved before the next
   }
   throw new Error(`page${p.i}: row ${row} of screen ${screen} not reached (where before each press: ${seen.join(' ')})`);
@@ -587,10 +588,9 @@ try {
   await act(host, 'KeyX', 'CREATE ROOM', (s) => screenOf(s.where) === SC.CREATE);
   if (mode !== 'race') {   // the screen opens on RACE; the room's settings show the mode it got (checked below)
     await selectRow(host, SC.CREATE, CREATE_ROW.MODE);
-    for (let k = 0; k < ROOM_MODES.indexOf(mode); k++) {
-      await press(host, 'ArrowRight', 90);
-      await sleep(500);
-    }
+    // by the value the screen shows: a held key's repeat can step the mode past the one wanted (then the MINUTES row is off)
+    await setByPresses(host, 'createMode', ROOM_MODES.indexOf(mode));
+    if ((await state(host)).createMode !== ROOM_MODES.indexOf(mode)) throw new Error(`the CREATE ROOM screen shows mode ${(await state(host)).createMode}, not ${mode}`);
   }
   if (track !== null) {
     await selectRow(host, SC.CREATE, CREATE_ROW.TRACK);
@@ -611,10 +611,7 @@ try {
   }
   if (minutes !== null && (mode === 'battle' || mode === 'stunt')) {   // from the screen's 3 (checked in the room's settings below)
     await selectRow(host, SC.CREATE, CREATE_ROW.MINUTES);
-    for (let k = 0; k < Math.abs(minutes - 3); k++) {
-      await press(host, minutes < 3 ? 'ArrowLeft' : 'ArrowRight', 90);
-      await sleep(500);
-    }
+    await setByPresses(host, 'createMinutes', minutes);
   }
   await selectRow(host, SC.CREATE, CREATE_ROW.CREATE);
   const hs = await act(host, 'KeyX', 'the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 10000);
@@ -945,6 +942,21 @@ try {
 
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', raceWaitS * 1000)));
   say('every page is racing');
+  // the race's own end screen, drawn while the page lingers after the end (phase 'finishing', LINGER_MS): page<i>_race_end.png
+  // the page asks for the captures itself, on its first frame past the end and 1.5 s later (a loaded test machine's state polls come late)
+  await Promise.all(pages.filter((p) => !p.closed).map((p) => p.page.evaluate(() => {
+    const watch = () => {
+      if (window.rushOnline.phase !== 'finishing') { requestAnimationFrame(watch); return; }
+      window.rushOnline.captureNext('race_end');
+      setTimeout(() => window.rushOnline.captureNext('race_end_later'), 1500);
+    };
+    requestAnimationFrame(watch);
+  })));
+  const raceEnd = Promise.all(pages.filter((p) => !p.closed).map(async (p) => {
+    await waitFor(p, 'the race end', (s) => s.phase !== 'racing' && s.phase !== 'starting', timeoutS * 1000);
+    await capture(p, 'race_end', true);
+    await capture(p, 'race_end_later', true);
+  })).catch((e) => say(`no race end capture: ${e.message || e}`));
   if (resizeMidRace) {
     // the screens' canvas is resized while the race has the screen (as a window resize or the frame governor's density step does)
     setTimeout(() => {
@@ -1158,6 +1170,7 @@ try {
   } else {
     try {
       await Promise.all(live.map((p) => waitFor(p, 'the results', (s) => s.phase === 'screens' && s.matches > (p.matchesBefore || 0), timeoutS * 1000)));
+      await raceEnd;
     } finally {
       clearInterval(progress);
     }
@@ -1396,6 +1409,14 @@ const resultKey = (r) => JSON.stringify(r && r.places ? r.places.slice(0, r.coun
 const results = matches.map((m) => resultKey(m.results));
 if (new Set(results).size > 1) report.failures.push('the pages finished with different results');
 if (!raceSeconds && matches.some((m) => !m.results || !m.results.count)) report.failures.push('a page has no results');
+// the game's own post-race screens (four players a page: race and circuit results, stunt and battle GAME OVER) are not drawn online
+// (gcb.c online_post_race_hidden): every page that saw the race end counted the post-race fields it did not draw, and showed none
+report.postRaceHidden = logs.map((l) => (l.match ? { page: l.page, hidden: l.match.stats?.postRaceHidden ?? null } : null)).filter(Boolean);
+// --expect-post-race-hidden 1 (with --settings RUSH_LINGER_MS=6000: the game reaches its post-race state 3 s after a race's end, as the
+// default linger ends): every page held post-race fields back
+if (args['expect-post-race-hidden'] === '1')
+  for (const r of report.postRaceHidden)
+    if (!(r.hidden > 0)) report.failures.push(`page${r.page}: no post-race field was held back (postRaceHidden ${r.hidden}): the game's own results table may have been drawn`);
 // ONLINE RESULTS' "YOU FINISHED" line: each page's own seat's place
 for (const l of logs) {
   const r = l.match && l.match.results;

@@ -263,6 +263,12 @@ void fe_players_row_flags(s32 p)
  * cursor rows 3..10 -> 0; listed: selection = the profile, pad = its pad, cursor rows 3..10 -> 3 + the number of earlier
  * listed profiles on the same pad (at most 10); the "confirmed" byte = 0. k 3: the name buffer, key and length cleared,
  * profile 0. k 4: car row 1, name pending / answer / dialog 0, profile 0. Then sub-state = k, snap flag 1, the row flags. */
+/* NEW (online, boot_online.c front_end_start_is_a): the row player p's cursor is on while it chooses (sub-state 0), else -1 */
+s32 fe_players_choosing_row(s32 p)
+{
+    return ARRAY_AT(player_substate, p) == SUB_CHOOSE ? ARRAY_AT(cursor_row, p) : -1;
+}
+
 void fe_players_set_substate(s32 p, s32 k)
 {
     if (k == 0) {

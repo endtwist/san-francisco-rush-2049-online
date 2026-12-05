@@ -191,12 +191,13 @@ Solo runs played in the browser (web/README.md "Leaderboards"), verified by repl
 ## Invites (private preview, `lib/server/invites.ts`)
 
 The deployment is public, with no Vercel password or deployment protection. Online play is not: a tester gets in with an invite
-link. Opening the link sets a cookie in that browser, and the lobby then lets that browser play online and post to the boards.
+link. Opening the link sets a cookie in that browser, and the lobby then lets that browser play online.
 
-**What is public:** the page and the game, offline play, the boards and their ghosts (reads), and `/api/health`. **What needs an
-invite:** a lobby session (`POST /api/session`), and with it everything a session does: rooms, quick match, signalling and TURN
-credentials (the paid resource: never minted without a session); the room list and room reads; the boards' writes (claiming a name,
-submitting a run). Without an invite the ONLINE screens show YOU NEED AN INVITE LINK, and a board post shows the same.
+**What is public:** the page and the game, offline play, the boards: their reads, their ghosts, and their writes (claiming a name,
+submitting a run: TIME TRIAL and RACE GHOST post without an invite; rate limited per IP and per player, every run verified by a
+replay), and `/api/health`. **What needs an invite:** a lobby session (`POST /api/session`), and with it everything a session does:
+rooms, quick match, signalling and TURN credentials (the paid resource: never minted without a session); the room list and room
+reads. Without an invite the ONLINE screens show YOU NEED AN INVITE LINK.
 
 **Links:** `https://<host>/i/<code>`; `https://<host>/?invite=<code>` and `https://<host>/#invite=<code>` work too, through the
 page's script (`web/shell/shell.js`), which also drops the code from the address bar. The `#invite=` form never reaches a server
@@ -408,7 +409,7 @@ What the tests cover:
   clock sync, and 2-peer sessions (takeover and return, split-brain merge).
 - **Invites (`test/invites.test.ts`):** codes (192 bits, unique, stored only as a hash); the link's cookie and redirect; `?invite=`
   and `POST /api/invite`; bad links; the per-IP rate limit; max uses; expiry; the gate on sessions, rooms, signalling, TURN (no
-  upstream call without a session) and the boards' writes; revocation ending cookie and token sessions, also on another instance
+  upstream call without a session), the boards' writes open without one; revocation ending cookie and token sessions, also on another instance
   after `inviteCacheMs`; `ONLINE_INVITES=off` and Vercel; CORS with credentials; no code or session id in any log line; and
   `scripts/invites.mjs` create / list / revoke against a stand-in for Upstash's REST API, with the lobby taking its link. Every
   other HTTP test opens an invite link first (`test/helpers/client.ts`).
@@ -456,6 +457,10 @@ RUSH_RESOURCES=../Rush2049-Mac/Resources npx vitest run test/leaderboards-real.t
    with the CLI (`vercel deploy --prod`): the upload is the working tree (`.vercelignore` does not exclude `public/`), and Vercel
    compiles `api/`. A Git-integration build would not have `public/`, since the web build needs emsdk. CLI uploads are capped at
    100 MB of source files on Hobby and 1 GB on Pro (https://vercel.com/docs/limits).
+   The leaderboards' run verifier ships with the function: `online/scripts/stage_verifier.sh <deploy folder>` (after `web/build.sh
+   match`) writes `verifier/` (the match module, its build id, the game's resources), which `vercel.json` includes with
+   `api/leaderboards.ts` and `lib/server/run-verifier.ts` uses when `RUSH_MATCH_MODULE` is unset. Without it submissions answer 503
+   `verifier_not_configured`. The app and the match module must come from the same build (the same build id).
 5. Deploy. `GET /api/health` should show `"store":"upstash","turnConfigured":true,"invitesRequired":true`. Leave the deployment
    public (no Vercel password or deployment protection): invites guard online play. Make the testers' links with
    `scripts/invites.mjs` ("Invites" above).

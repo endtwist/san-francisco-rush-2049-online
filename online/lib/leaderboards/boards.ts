@@ -4,7 +4,8 @@
  *
  * A run is played solo in the browser from the game's direct start (web/src/web_match.c "leaderboard runs"):
  *   race      single race, 6 cars (the player and 5 drones), the game's default laps; on track 1-6, forward, mirrored or
- *             backward. It posts to two boards of its track and direction: the race time and the best lap.
+ *             backward. It posts to two boards of its track and direction: the race time and the best lap. A TIME TRIAL run
+ *             (setup.drones false) is the same race with the player's car alone: no drones (its ghost is drawn, not raced).
  *   stunt     the player's car alone in stunt arena 1-4 until the game's time limit. It posts its score.
  *   practice  the game's PRACTICE (one car, no drones). The game keeps no lap or race time in practice (game/race/race.c:
  *             game mode 1 counts no laps), so a practice run posts nothing; it is there to race a ghost alone.
@@ -84,6 +85,11 @@ export interface RunSetup {
   paint: number;
   /** The game's generator at the race load (MatchRequest.seed's role). */
   seed: number;
+  /**
+   * race only: false runs the player's car alone, without the 5 drones (TIME TRIAL on a race track: the player and the ghost). Absent
+   * (every run before it, RACE GHOST, the leaderboard page): the drones race.
+   */
+  drones?: boolean;
 }
 
 /** What the game reports at a run's end (web_solo_result), the values the boards rank. */
@@ -121,6 +127,13 @@ export function boardsOfRun(setup: RunSetup, result: RunResult): { board: BoardI
 
 /** The mode number of web_match_begin_solo (SOLO_RACE, SOLO_PRACTICE, SOLO_STUNT) and its direction number. */
 export const SOLO_MODE: Record<RunMode, number> = { race: 0, practice: 1, stunt: 2 };
+/** web_match_begin_solo's SOLO_RACE_ALONE: a race of the player's car alone (RunSetup.drones false). */
+export const SOLO_RACE_ALONE = 3;
+
+/** The mode number web_match_begin_solo starts a run's setup with. */
+export function soloModeOf(setup: RunSetup): number {
+  return setup.mode === 'race' && setup.drones === false ? SOLO_RACE_ALONE : SOLO_MODE[setup.mode];
+}
 export const SOLO_DIRECTION: Record<Direction, number> = { forward: 0, mirror: 1, backward: 2 };
 
 /** The longest run the lobby verifies: 15 minutes of fields (a race left running; a stunt ends at its 5-minute limit). */

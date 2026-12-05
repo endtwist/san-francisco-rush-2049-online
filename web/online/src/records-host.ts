@@ -5,6 +5,8 @@
  * The screens post SHOW_BOARD (a track, direction and board) and RACE_GHOST (an entry); the host answers with RecordsStates:
  *   - SHOW_BOARD: LOADING at once, then the board's top 10, the player's own row and rank (the lobby's GET /api/leaderboards/<id>);
  *     an entry's ghost is offered when the entry is valid on this page's build (validBuilds, the re-validation);
+ *   - TRIAL (TIME TRIAL, the MAIN MENU's row): handed to the page (`trial`) as RACE_GHOST is, with the board, the car and the
+ *     ghost the player picked (an entry's run, or none); the screens offer it while `trials` is published (the page runs them);
  *   - RACE_GHOST: handed to the page (`raceGhost`), which plays the run in a fresh match instance with the entry's ghost and
  *     posts its result; the page reports the posting back (setPost), which the screens show under the board and in the
  *     post-race table.
@@ -48,6 +50,19 @@ export interface RaceGhostRequest {
   runId: string;
   /** The entry's car: the run is raced with it (the ghost is drawn with the player's car model). */
   car: number;
+}
+
+/** TIME TRIAL: a solo run of a board (its race time board, or a stunt board), with a ghost or none. */
+export interface TrialRequest {
+  key: RecordsBoardKey;
+  boardId: string;
+  /** The ghost's run (a board entry's, the player's own best), or null: no ghost. */
+  runId: string | null;
+  /** The ghost's name and result on the board as the screens listed it (the post-race comparison); null without a ghost. */
+  ghost: { name: string; value: number } | null;
+  car: number;
+  /** -1: the car's own paint; 0-2. */
+  paint: number;
 }
 
 const DIRECTIONS: Direction[] = ['forward', 'mirror', 'backward'];
@@ -95,6 +110,8 @@ export interface RecordsHostOptions {
   playerName: string;
   /** RACE GHOST on an entry the ghost of which replays here. */
   raceGhost(request: RaceGhostRequest): void;
+  /** TIME TRIAL from the MAIN MENU (absent: the screens do not offer it). */
+  trial?(request: TrialRequest): void;
   /** Log lines (tests read them). */
   log?(line: string): void;
 }
@@ -112,6 +129,7 @@ export class RecordsHost {
   ) {
     this.state.connection = RecordsConnection.Connected;
     this.state.player_name = screenText(opts.playerName);
+    this.state.trials = opts.trial ? 1 : 0;
   }
 
   /** Publish to every port (the screens' instance; while a board run is on, its match instance too). */
@@ -135,6 +153,7 @@ export class RecordsHost {
       for (const a of port.takeActions()) {
         if (a.kind === RecordsActionKind.ShowBoard) void this.showBoard(a.key);
         else if (a.kind === RecordsActionKind.RaceGhost) this.raceGhost(a);
+        else if (a.kind === RecordsActionKind.Trial) this.trial(a);
       }
   }
 
@@ -199,6 +218,25 @@ export class RecordsHost {
     this.requests.push(request);
     this.opts.log?.(`[records] RACE GHOST ${request.runId} on ${request.boardId}`);
     this.opts.raceGhost(request);
+  }
+
+  private trial(a: RecordsAction): void {
+    if (!this.opts.trial || !validKey(a.key) || a.key.metric === RecordsMetric.Lap) return;
+    const runId = /^run[0-9a-f]{16}$/.test(a.run_id) ? a.run_id : null;
+    // the ghost's name and result as listed: the board on screen, or the player's own row
+    const sameBoard = sameKey(this.state.key, a.key);
+    const entry = runId && sameBoard ? [...this.state.entries, ...(this.state.has_you ? [this.state.you] : [])].find((e) => e.run_id === runId) : undefined;
+    if (entry && !entry.ghost) return;
+    const request: TrialRequest = {
+      key: { ...a.key },
+      boardId: boardId(boardKeyOf(a.key)),
+      runId,
+      ghost: runId ? { name: entry?.name ?? 'GHOST', value: entry ? entry.value : -1 } : null,
+      car: a.value >= 0 && a.value <= 12 ? a.value : 2,
+      paint: a.paint >= 0 && a.paint <= 2 ? a.paint : -1,
+    };
+    this.opts.log?.(`[records] TIME TRIAL on ${request.boardId}, car ${request.car}, ghost ${runId ?? 'none'}`);
+    this.opts.trial(request);
   }
 
   /** A board run's state for the post-race table: on (its key) or off. */

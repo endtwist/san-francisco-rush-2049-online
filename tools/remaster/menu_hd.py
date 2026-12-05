@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """tools/remaster/menu_hd.py -- the menus' art from high-resolution copies of it, into a pack's local/ folder.
 
-  tools/remaster/menu_hd.py --out PACK_DIR [--background FILE] [--background2 FILE] [--pieces DIR] [--scale 8] [--fit]
+  tools/remaster/menu_hd.py --out PACK_DIR [--background FILE] [--background2 FILE] [--pieces DIR] [--wide FILE] [--wide2 FILE]
+                            [--scale 8] [--fit]
 
 The menus' pictures and pieces, all in resource 54 (tools/content/screens/screens_textures.json):
   --background FILE   the background of every menu: images BACKGROUND_A (256 texels wide, at x 0) and BACKGROUND_B (64 wide, at
@@ -17,6 +18,11 @@ the stored order. They are taken as framed on the texel grid: the background's t
 (tools/content/screens/textures) draw the circuit traces light where the game shows them dark, so the title's intensity fit to
 that picture does not apply (ECC correlation 0.21 for a 2x copy of the background as the game shows it, whose traces lie on
 the decoded ones). --fit fits and checks them as the title's.
+
+--wide FILE: the background's wide picture and FILE's .cover (tools/remaster/menubg.py) copied to PACK_DIR/local/wide/<KEY>.png
+and .cover, KEY the background's first strip: what the renderers draw over a target wider than 4:3 (hle_backdrop.c,
+RHLEBackdrop.swift: the "layers" cover, the glow under its holes).
+--wide2 FILE: the track-select background's wide picture (tools/remaster/trackmap.py), the same way, KEY BACKGROUND2's first strip.
 
 A piece is cut into every texture of its record (the record's whole image, or a part of it the game loads on its own: the
 table's x, y, w, h) at --scale times that texture's N64 size, resized when the piece is at another multiple. Each piece is
@@ -57,6 +63,29 @@ def record_textures(record):
     return sorted(textures), size
 
 
+def record_palette(key):
+    """'own' when the texture's colours are its record's palette, 'other' when its texels are drawn with another palette (a
+    piece's colours do not apply to it)"""
+    return json.load(open(TABLE))['textures'][key].get('n64', {}).get('palette')
+
+
+def write_wide(path, out, images=BACKGROUND_IMAGES):
+    """a background's wide picture (tools/remaster/menubg.py, trackmap.py: PNG + .cover beside it) -> PACK/local/wide/<KEY>.png
+    + .cover, KEY the background's first strip (the renderers look a wide picture up by the keys of the background's textures)"""
+    from title_hd import picture_strips
+    key = picture_strips(images)[0][0]
+    cover = os.path.splitext(path)[0] + '.cover'
+    if not os.path.exists(cover):
+        sys.exit(f'error: {cover}: no such file (the picture\'s place in the wide picture)')
+    dst = os.path.join(out, 'local', 'wide')
+    os.makedirs(dst, exist_ok=True)
+    import shutil
+    shutil.copyfile(path, os.path.join(dst, key + '.png'))
+    shutil.copyfile(cover, os.path.join(dst, key + '.cover'))
+    w, h = Image.open(path).size
+    print(f'[menu_hd] {path} {w}x{h} -> {dst}/{key}.png + .cover ({open(cover).read().strip()})')
+
+
 def on_grey(image):
     """luminance over mid-grey (the colour under transparent texels does not count)"""
     grey = Image.new('RGBA', image.size, (128, 128, 128, 255))
@@ -69,7 +98,7 @@ def correlation(a, b):
     return float((a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-9))
 
 
-def write_piece(path, out, scale, flip_check=True):
+def write_piece(path, out, scale, flip_check=True, own_palette_only=False):
     record = os.path.splitext(os.path.basename(path))[0].upper()
     textures, (rw, rh) = record_textures(record)
     if not textures:
@@ -95,12 +124,16 @@ def write_piece(path, out, scale, flip_check=True):
     rgba = np.asarray(piece)
     dst = os.path.join(out, 'local', 'textures')
     os.makedirs(dst, exist_ok=True)
+    skipped = [t[0] for t in textures if own_palette_only and record_palette(t[0]) == 'other']
     for key, x, y, w, h in textures:
+        if key in skipped:
+            continue
         part = rgba[y * scale:(y + h) * scale, x * scale:(x + w) * scale]
         img = Image.fromarray(part, 'RGBA') if part[..., 3].min() < 255 else Image.fromarray(part[..., :3], 'RGB')
         img.save(os.path.join(dst, key + '.png'), compress_level=9)
-    print(f'[menu_hd] {path} {pw}x{ph} ({k}x) -> {record}: {len(textures)} texture(s) at {scale}x '
-          f'({", ".join(t[0] for t in textures)}){check}')
+    print(f'[menu_hd] {path} {pw}x{ph} ({k}x) -> {record}: {len(textures) - len(skipped)} texture(s) at {scale}x '
+          f'({", ".join(t[0] for t in textures if t[0] not in skipped)}){check}'
+          + (f'; left out (another record\'s palette on these texels): {", ".join(skipped)}' if skipped else ''))
 
 
 def main():
@@ -109,24 +142,34 @@ def main():
     ap.add_argument('--background', help='the menus\' background picture (any size of the 320 x 220 aspect)')
     ap.add_argument('--background2', help='the track-select background picture')
     ap.add_argument('--pieces', help='a folder of <record>.png pieces (each the record\'s whole image)')
+    ap.add_argument('--own-palette-only', action='store_true',
+                    help='leave out the textures of a piece\'s record that are drawn with another palette (table palette "other")')
+    ap.add_argument('--wide', help='the menus\' wide background (PNG with a .cover beside it; tools/remaster/menubg.py)')
+    ap.add_argument('--wide2', help='the track-select background\'s wide picture (PNG with a .cover beside it; '
+                                    'tools/remaster/trackmap.py)')
     ap.add_argument('--scale', type=int, default=8, help='output texels per N64 texel (default 8)')
     ap.add_argument('--fit', action='store_true', help='fit the pictures\' framing to the N64 picture (as title_hd.py)')
     ap.add_argument('--no-flip-check', action='store_true',
                     help='report the pieces\' correlation with the N64 texels but do not refuse a better flipped one (pieces '
                          'rendered from the model\'s own texture map, tools/remaster/ui_blender, whose lighting is not the N64 art\'s)')
     a = ap.parse_args()
-    if not (a.background or a.background2 or a.pieces):
-        sys.exit('error: nothing to do: give --background, --background2 and/or --pieces')
+    if not (a.background or a.background2 or a.pieces or a.wide or a.wide2):
+        sys.exit('error: nothing to do: give --background, --background2, --pieces, --wide and/or --wide2')
     if a.background:
         write_picture(a.background, a.out, a.scale, BACKGROUND_IMAGES, fit_to_n64=a.fit, label='menu_hd')
     if a.background2:
         write_picture(a.background2, a.out, a.scale, BACKGROUND2_IMAGES, fit_to_n64=a.fit, label='menu_hd')
+    if a.wide:
+        write_wide(a.wide, a.out)
+    if a.wide2:
+        write_wide(a.wide2, a.out, BACKGROUND2_IMAGES)
     if a.pieces:
         files = sorted(f for f in os.listdir(a.pieces) if f.lower().endswith('.png'))
         if not files:
             sys.exit(f'error: no .png pieces in {a.pieces}')
         for f in files:
-            write_piece(os.path.join(a.pieces, f), a.out, a.scale, flip_check=not a.no_flip_check)
+            write_piece(os.path.join(a.pieces, f), a.out, a.scale, flip_check=not a.no_flip_check,
+                        own_palette_only=a.own_palette_only)
 
 
 if __name__ == '__main__':

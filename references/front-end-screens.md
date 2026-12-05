@@ -452,6 +452,23 @@ game's, as before. Wider than 16:9 the picture stays as high as at 16:9 (9/11 of
 extended (mirrored, blurred and darkened outward). 4:3 shows the whole height. Measured against the page at 1920 x 1080: mean
 difference 2.7 / 255 outside the text, no offset. Without the files, or with high quality off, the title is the ROM's 4:3 picture.
 
+The menus' background (every front-end screen but track select): four mirrored quads of the scrolling cloud texture
+BACKGROUND_SFX (`view_frame_quads_create`, scrolled by `screen_point_lists_scroll` from `fe_screen_dispatch`), and over them the
+320 x 220 picture BACKGROUND_A / _B in 35 texture-rectangle strips whose transparent texels are the circuit traces, so the glow
+moves in them (remaster-art/menubg/NOTES.md). The pack redraws both (`tools/remaster/menubg.py`: the picture at 8x with its holes,
+the glow at 8x) and a wide picture of it, `local/wide/<KEY>.png` + `.cover` with "layers 1": on a target wider than 4:3 (high
+quality) the backdrop covers the target with it and shows the background's under-layers (the glow quads, drawn alone into the 4:3
+picture and mirrored about its edges) through its holes; a 4:3 target draws the game's own strips. Without the files, or with high
+quality off, the sides are as before.
+
+The track-select background (SELECT TRACK): the same construction with another picture, BACKGROUND2_A / _B (a map of San
+Francisco, its coastline, freeways, bridges and circuit callouts as holes over the glow, the emblem on the right), under the
+game's track outlines, preview disc, fog strips, pills and text (remaster-art/trackmap/NOTES.md). The pack redraws it
+(`tools/remaster/trackmap.py`: the picture at 8x, the city's streets and parks from OpenStreetMap fitted to the picture's own coast,
+the black patches, lines and emblem traced from the texels) and its wide picture `local/wide/148F5538BCFC1B8E.png` + `.cover`
+("layers 1", as the menus'). The backdrop looks a wide picture up by the picture's own draws only, not the glow quads under it,
+which every menu screen shares (keyed by those, the track-select screen found the main menu's wide picture).
+
 ## AUDIO (0x800)
 
 `audio_options_input` (0x800D7634): pending flag 0x8011062C, row 0x80110638 (0..4), song number
@@ -647,3 +664,11 @@ lobby's leaderboards, the Mac app's RUSH_RECORDS_DEMO=1 a development one with m
   run): "ONLINE <board>", the posting (POSTING, POSTED with the rank and NEW BEST, NOT POSTED with why, RUN NOT FINISHED), the
   board's top 5 and the player's line. R switches to the pak's table and back (results_screen_step, before its left / right).
 - The view's statics and the mailbox are view regions (gcb_view_regions), as the ONLINE screens' are.
+
+- **TIME TRIAL** (NEW): MAIN MENU row 8, the ROM's hidden PATH EDITOR (an empty jump-table case like WEB SITE's), is enabled and
+  labelled TIME TRIAL while the online option is on and a records host publishes `trials` (boot_online.c main_menu_row5,
+  boot_online_row_label). A on it opens the online screens' TIME TRIAL screen (state 0x10000000, OPTIONS-style label / value rows):
+  TRACK, DIRECTION, CAR (the game's car select, state 0x100, as CHANGE CAR; player 1's car choice is put back after), GHOST, START
+  TRIAL, with the board's lines under them; B goes back to the MAIN MENU. START posts RECORDS_ACT_TRIAL. A trial on a race track is
+  the player's car alone (the web host's run setup leaves the 5 drones out; a normal race is unchanged). The post-race table of a
+  board run shows the run against its ghost on a line under the posting.

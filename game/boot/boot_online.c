@@ -31,6 +31,7 @@
 #include "native/lang_table.h"
 #include "native/mutex_ids.h"
 #include "online_link.h"
+#include "frontend/records_link.h"
 
 void view_frame_quads_free(void);
 void pp_view_records_reset_all(void);
@@ -307,6 +308,19 @@ static void obj_free_all(void)
  * goes back as actions. With no host installed when the screens open, the demo provider (online_demo.c) serves them. */
 static OnlineState g_state;
 static u32 g_state_serial;
+/* NEW (TIME TRIAL): the records host's latest state (records_link.h): its boards, the posting of the last run, whether it runs trials */
+static RecordsState g_rs;
+static u32 g_rs_serial;
+static void records_refresh(void)
+{
+    if (records_link_has_host() && records_link_read(&g_rs, g_rs_serial)) g_rs_serial = g_rs.serial;
+}
+/* the host runs TIME TRIAL (the web page over the lobby's boards): the MAIN MENU offers it */
+static int trials_on(void)
+{
+    records_refresh();
+    return records_link_has_host() && g_rs.trials != 0;
+}
 void (*boot_online_match_start)(const OnlineMatch *match);   /* the match start of the game (NULL: wait for the host's results) */
 
 static int result_is_you(const OnlineResults *res, int p);
@@ -322,7 +336,7 @@ static void post_kind(int kind, int value, int value2)
 }
 
 /* ---- screen state ---------------------------------------------------------- */
-enum { SC_ONLINE, SC_CREATE, SC_BROWSE, SC_LOBBY, SC_RESULTS, SC_COUNT };
+enum { SC_ONLINE, SC_CREATE, SC_BROWSE, SC_LOBBY, SC_RESULTS, SC_TRIAL, SC_COUNT };
 typedef struct { int kind; char label[24]; char value[24]; } Row;   /* kind 0 action, 1 label + value */
 /* NEW (the online version): the screens' state is this machine's (its player, its room, the fields it saw the match at), so it is a view
  * region (boot_online_view_regions): out of the match's snapshots and sim hash */
@@ -353,6 +367,15 @@ static struct {
     int lobby_acts[MAXROWS];          /* the room lobby's rows as their actions (LB_*: lobby_act) */
     const char *title;
     char titlebuf[32];
+    /* NEW: TIME TRIAL (the MAIN MENU's TIME TRIAL row): the board raced (a race track 0-5 in a direction, or a stunt arena 6-9), the
+     * car, and the ghost: the board entry's run raced against ("" none); ghost_you: the player's own best */
+    int ttrack, tdir, tcar, tpaint;
+    char tghost[RECORDS_RUN_ID_LEN];
+    int tghost_you;
+    int tghost_chosen;                /* the player picked the ghost on this board (else the board's best is taken when it arrives) */
+    int tasked;                       /* tkey was asked of the host */
+    RecordsBoardKey tkey;
+    int tstarted;                     /* a trial was started from this screen: its posting is shown */
 } screens = { .sc = SC_ONLINE, .built = -1, .cname = "RACER ROOM", .fmode = -1, .fregion = -1, .lobby_from = SC_ONLINE, .title = "ONLINE" };
 #define g_sc screens.sc
 #define g_built screens.built
@@ -500,10 +523,13 @@ static void screen_free(void);
  * The screens hand the frame to the car-select state and take it back when that screen leaves: on confirm (it asks
  * for the race, 0x40000) the chosen car and colour go to the room, on B (it asks for SELECT TRACK, 0x80) nothing
  * changes. Either way the next state becomes the online screens again. The mode the car select reads is the room's. */
-static int g_car_select;
+static int g_car_select;               /* 1: CHANGE CAR for the room; 2 (NEW): the TIME TRIAL's car */
 static s32 g_car_saved_mode;
+static s8 g_car_saved_choice;          /* TIME TRIAL: player 1's car choice, put back after (the local game's own stays as it was) */
 static ProfileRef *g_car_saved_profile;
-static void car_change_open(void)
+static void car_change_open_for(int purpose);
+static void car_change_open(void) { car_change_open_for(1); }
+static void car_change_open_for(int purpose)
 {
     screen_free();
     g_car_saved_mode = game_mode;
@@ -512,8 +538,11 @@ static void car_change_open(void)
     g_car_saved_profile = ARRAY_AT(players, 0).profile;
     if (g_car_saved_profile == NULL) ARRAY_AT(players, 0).profile = &ARRAY_AT(default_car, 0);
     unl_recompute();                           /* the car list's unlocks from that profile, as the PLAYERS screen does */
-    game_mode = room()->settings.mode == ONLINE_MODE_BATTLE ? 6 : 0;   /* SELECT MODE rows: 0 single race, 6 battle */
-    g_car_select = 1;
+    /* SELECT MODE rows: 0 single race, 6 battle (a TIME TRIAL's car: a single race's) */
+    game_mode = purpose == 1 && room()->settings.mode == ONLINE_MODE_BATTLE ? 6 : 0;
+    g_car_saved_choice = ARRAY_AT(car_choice, 0);
+    if (purpose == 2) ARRAY_AT(car_choice, 0) = (s8)screens.tcar;
+    g_car_select = purpose;
     pp_set_next_game_state(0x100);
 }
 /* the dispatcher's post hook, while the car select runs */
@@ -521,7 +550,13 @@ static void car_select_watch(void)
 {
     u32 next = (u32)gstate_next;
     if (gstate != 0x100u || next == 0x100u) return;
-    if (next == 0x40000u && match_counting_down())   /* confirmed after the host started the race: the room's cars are set */
+    if (next == 0x40000u && g_car_select == 2) {     /* NEW: the TIME TRIAL's car */
+        s32 car = ARRAY_AT(car_choice, 0);
+        s32 colour = car_colour.current[array_index(car, 13, __LINE__)];
+        screens.tcar = car >= 0 && car <= 12 ? car : 0;
+        screens.tpaint = colour >= 0 && colour <= 2 ? colour : -1;
+        fprintf(stderr, "[online] TIME TRIAL car %d colour %d (field %u)\n", car, colour, boot_os_field());
+    } else if (next == 0x40000u && match_counting_down())   /* confirmed after the host started the race: the room's cars are set */
         fprintf(stderr, "[online] car select: confirmed during the race countdown, not sent (field %u)\n", boot_os_field());
     else if (next == 0x40000u) {               /* confirmed */
         s32 car = ARRAY_AT(car_choice, 0);
@@ -530,6 +565,7 @@ static void car_select_watch(void)
         fprintf(stderr, "[online] car select: car %d colour %d (field %u)\n", car, colour, boot_os_field());
     }
     game_mode = g_car_saved_mode;
+    if (g_car_select == 2) ARRAY_AT(car_choice, 0) = g_car_saved_choice;
     ARRAY_AT(players, 0).profile = g_car_saved_profile;
     unl_recompute();
     g_car_select = 0;
@@ -563,6 +599,138 @@ static int can_watch(void)
     const OnlineRoomState *r = &g_state.room;
     return race_running() && r->your_seat >= 0 && r->your_seat < ONLINE_MAX_SEATS && !((r->race_seats >> r->your_seat) & 1);
 }
+/* ---- TIME TRIAL (NEW, not original behaviour) ------------------------------------------------------------------------------
+ * A solo run of one of the lobby's boards with a ghost, from the MAIN MENU's TIME TRIAL row (row 8, the ROM's hidden PATH EDITOR, whose
+ * jump-table case is empty like WEB SITE's): the board (TRACK 1-6 in a direction, or STUNT 1-4), the car (the game's car select, or
+ * LEFT / RIGHT), the ghost (the board's best, the player's own best, any entry of its top 10, or none), START TRIAL. START posts
+ * RECORDS_ACT_TRIAL; the host (web/online records-host.ts) plays the run in a match instance of its own, posts it and gives the screen
+ * back here, where the posting and the run against its ghost are shown. Offered only while a records host runs trials. */
+enum { TR_TRACK, TR_DIR, TR_CAR, TR_GHOST, TR_START };
+static int wrap(int v, int d, int lo, int hi);
+#define TRIAL_TRACKS (RECORDS_RACE_TRACKS + RECORDS_STUNT_ARENAS)
+static int trial_stunt(void) { return screens.ttrack >= RECORDS_RACE_TRACKS; }
+static RecordsBoardKey trial_key(void)
+{
+    RecordsBoardKey k;
+    if (trial_stunt()) { k.metric = RECORDS_METRIC_STUNT; k.track = screens.ttrack - RECORDS_RACE_TRACKS; k.direction = RECORDS_DIR_FORWARD; }
+    else { k.metric = RECORDS_METRIC_TIME; k.track = screens.ttrack; k.direction = screens.tdir; }
+    return k;
+}
+static int key_same(const RecordsBoardKey *a, const RecordsBoardKey *b)
+{
+    return a->metric == b->metric && a->track == b->track && a->direction == b->direction;
+}
+/* the host has the trial's board */
+static int trial_board_ready(void)
+{
+    RecordsBoardKey k = trial_key();
+    return g_rs.status == RECORDS_BOARD_READY && key_same(&g_rs.key, &k);
+}
+/* the ghosts the board offers, in the order LEFT / RIGHT steps over them: its entries from #1 down (the player's own best second when it
+ * is not among them), then NONE. An entry whose ghost does not replay on this build (RecordsEntry.ghost 0) is not offered. */
+typedef struct { const RecordsEntry *e; int you; } TrialGhost;
+static int trial_ghosts(TrialGhost *out)
+{
+    int n = 0, you_listed = 0;
+    if (trial_board_ready()) {
+        for (int i = 0; i < g_rs.count && i < RECORDS_ROWS; i++) {
+            const RecordsEntry *e = &g_rs.entries[i];
+            int mine = g_rs.has_you && e->rank == g_rs.you.rank;
+            if (!e->ghost) continue;
+            out[n].e = e; out[n].you = mine; n++;
+            you_listed |= mine;
+            if (n == 1 && g_rs.has_you && g_rs.you.ghost && !mine && g_rs.you.rank > 1) { out[n].e = &g_rs.you; out[n].you = 1; n++; you_listed = 1; }
+        }
+        if (!you_listed && g_rs.has_you && g_rs.you.ghost) { out[n].e = &g_rs.you; out[n].you = 1; n++; }
+    }
+    out[n].e = NULL; out[n].you = 0; n++;          /* NONE */
+    return n;
+}
+/* the ghost picked now: its index in trial_ghosts, or the board's best (the first) when none was picked on this board */
+static int trial_ghost_index(const TrialGhost *g, int n)
+{
+    if (!screens.tghost_chosen) return 0;
+    for (int i = 0; i < n; i++) {
+        if (g[i].e == NULL) { if (!screens.tghost[0]) return i; continue; }
+        if (strcmp(g[i].e->run_id, screens.tghost) == 0) return i;
+    }
+    return n - 1;                                  /* the picked run is not on the board any more: none */
+}
+static void trial_ghost_pick(const TrialGhost *g)
+{
+    snprintf(screens.tghost, sizeof screens.tghost, "%s", g->e ? g->e->run_id : "");
+    screens.tghost_you = g->you;
+}
+static void trial_ghost_label(const TrialGhost *g, char *out, size_t n)
+{
+    if (g->e == NULL) snprintf(out, n, "NONE");
+    else if (g->you) snprintf(out, n, "YOUR BEST");
+    else snprintf(out, n, "#%d %s", (int)g->e->rank, g->e->name);
+}
+/* ask the host for the trial's board when it is not the one asked for last */
+static void trial_ask_board(void)
+{
+    RecordsBoardKey k = trial_key();
+    RecordsAction a;
+    if (screens.tasked && key_same(&k, &screens.tkey)) return;
+    memset(&a, 0, sizeof a);
+    a.kind = RECORDS_ACT_SHOW_BOARD;
+    a.key = k;
+    records_link_post(&a);
+    screens.tkey = k;
+    screens.tasked = 1;
+    screens.tghost_chosen = 0;                     /* a new board: its best is the ghost until the player picks another */
+    screens.tstarted = 0;
+}
+static const char *trial_track_name(int t, char *buf, size_t n)
+{
+    if (t >= RECORDS_RACE_TRACKS) snprintf(buf, n, "STUNT %d", t - RECORDS_RACE_TRACKS + 1);
+    else snprintf(buf, n, "TRACK %d", t + 1);
+    return buf;
+}
+static const char *trial_dir_name(int d) { return d == RECORDS_DIR_MIRROR ? "MIRROR" : d == RECORDS_DIR_BACKWARD ? "BACKWARD" : "FORWARD"; }
+static void trial_open(void)
+{
+    s32 car = ARRAY_AT(car_choice, 0);
+    if (screens.tcar < 0 || screens.tcar > 12) screens.tcar = car >= 0 && car <= 12 ? car : 0;
+    screens.tasked = 0;
+    g_sel[SC_TRIAL] = 0;
+    trial_ask_board();
+}
+static void trial_change(int row, int d)
+{
+    switch (row) {
+    case TR_TRACK: screens.ttrack = wrap(screens.ttrack, d, 0, TRIAL_TRACKS - 1); break;
+    case TR_DIR: screens.tdir = wrap(screens.tdir, d, 0, RECORDS_DIR_COUNT - 1); break;
+    case TR_CAR: screens.tcar = wrap(screens.tcar, d, 0, 12); screens.tpaint = -1; break;
+    case TR_GHOST: {
+        TrialGhost g[RECORDS_ROWS + 2];
+        int n = trial_ghosts(g), i = trial_ghost_index(g, n);
+        i = (i + d + n) % n;
+        trial_ghost_pick(&g[i]);
+        screens.tghost_chosen = 1;
+        break; }
+    }
+    trial_ask_board();
+}
+/* START TRIAL: the host plays the run (the screens' instance waits on this screen meanwhile) */
+static void trial_start(void)
+{
+    TrialGhost g[RECORDS_ROWS + 2];
+    int n = trial_ghosts(g), i = trial_ghost_index(g, n);
+    RecordsAction a;
+    memset(&a, 0, sizeof a);
+    a.kind = RECORDS_ACT_TRIAL;
+    a.key = trial_key();
+    a.value = screens.tcar;
+    a.paint = screens.tpaint;
+    if (g[i].e) snprintf(a.run_id, sizeof a.run_id, "%s", g[i].e->run_id);
+    records_link_post(&a);
+    screens.tstarted = 1;
+    fprintf(stderr, "[online] TIME TRIAL: %s %s, car %d, ghost %s (field %u)\n", trial_stunt() ? "stunt" : "race",
+            trial_stunt() ? "" : trial_dir_name(screens.tdir), screens.tcar, a.run_id[0] ? a.run_id : "none", boot_os_field());
+}
+
 enum { RS_NEXT, RS_CAR, RS_LEAVE };
 static void build_rows(void)
 {
@@ -613,6 +781,16 @@ static void build_rows(void)
         if (you_host()) add_lobby_row(LB_SETTINGS, "ROOM SETTINGS", !race_running());
         add_lobby_row(LB_LEAVE, "LEAVE ROOM", 1);
         break;
+    case SC_TRIAL: {
+        TrialGhost gh[RECORDS_ROWS + 2];
+        int n = trial_ghosts(gh);
+        g_title = "TIME TRIAL";
+        gval(t, sizeof t, 13); add_row(1, t, trial_track_name(screens.ttrack, v, sizeof v), 1);     /* TRACK */
+        add_row(1, "DIRECTION", trial_dir_name(screens.tdir), !trial_stunt());
+        gcopy(v, sizeof v, ARRAY_AT(car_name_strings, array_index(screens.tcar, 13, __LINE__))); add_row(1, "CAR", v, 1);
+        trial_ghost_label(&gh[trial_ghost_index(gh, n)], v, sizeof v); add_row(1, "GHOST", v, 1);
+        add_row(0, "START TRIAL", 0, 1);
+        break; }
     case SC_RESULTS:
         gval(g_titlebuf, sizeof g_titlebuf, 301); g_title = g_titlebuf;                            /* RACE RESULTS */
         g_hrow = 1;
@@ -666,7 +844,7 @@ static void screen_build(void)
     g_spd[0] = 0.0f; g_spd[1] = 180.0f;
     g_snap = 1;
     g_built = g_sc;
-    static const char *const nm[] = { "ONLINE", "CREATE ROOM", "BROWSE ROOMS", "ROOM LOBBY", "ONLINE RESULTS" };
+    static const char *const nm[] = { "ONLINE", "CREATE ROOM", "BROWSE ROOMS", "ROOM LOBBY", "ONLINE RESULTS", "TIME TRIAL" };
     fprintf(stderr, "[online] screen %s (field %u)\n", nm[g_sc], boot_os_field());
 }
 static void go(int sc)
@@ -1024,7 +1202,7 @@ static void input(void)
     }
     if (b & B_B) {
         snd_ok(b);
-        if (g_sc == SC_ONLINE) { screen_free(); g_sc = SC_ONLINE; pp_set_next_game_state(0x10); }
+        if (g_sc == SC_ONLINE || g_sc == SC_TRIAL) { screen_free(); g_sc = SC_ONLINE; pp_set_next_game_state(0x10); }
         else if (g_sc == SC_LOBBY) leave_room(g_lobby_from == SC_CREATE ? SC_ONLINE : g_lobby_from);
         else if (g_sc == SC_RESULTS) go(SC_LOBBY);
         else if (g_sc == SC_CREATE && g_edit_room) go(SC_LOBBY);
@@ -1037,6 +1215,7 @@ static void input(void)
         int d = (rp & B_LEFT) ? -1 : 1;
         snd_side(rp);
         if (g_sc == SC_CREATE && sel != CR_NAME) create_change(sel, d);
+        if (g_sc == SC_TRIAL) trial_change(sel, d);
         build_rows();
         return;
     }
@@ -1064,6 +1243,11 @@ static void input(void)
         else if (lobby_act(sel) == LB_SETTINGS) create_open(1);
         else if (lobby_act(sel) == LB_LEAVE) leave_room(g_lobby_from == SC_CREATE ? SC_ONLINE : g_lobby_from);
         else if (lobby_act(sel) == LB_WATCH) post_kind(ONLINE_ACT_WATCH, 0, 0);   /* the host takes the screen with the race (web/online) */
+        break;
+    case SC_TRIAL:
+        if (sel == TR_START) trial_start();
+        else if (sel == TR_CAR) car_change_open_for(2);
+        else { trial_change(sel, 1); build_rows(); }
         break;
     case SC_RESULTS:
         if (sel == RS_NEXT) { post_kind(ONLINE_ACT_REMATCH, 0, 0); go(SC_LOBBY); }
@@ -1182,6 +1366,8 @@ static void online_frame(void)
     if (gstate_latch != 1) gstate_latch = 1;
     if ((u32)gstate_next != 0x10000000u) return;   /* leaving (the main menu, the car select): the screen is already freed */
     if (online_link_read(&g_state, g_state_serial)) { g_state_serial = g_state.serial; screens.state_field = boot_os_field(); }
+    records_refresh();
+    if (g_sc == SC_TRIAL) trial_ask_board();
     open_on_request();
     if (g_built != g_sc) screen_build();
     input();
@@ -1482,6 +1668,8 @@ static void draw_results(void)
     const s32 ty = 40, rh = 10;
     const u8 *place = lang_table_string(lang_text.strs, 0x58), *time = lang_table_string(lang_text.strs, 0x340);
     int your_place = -1;
+    /* battle and stunt rank by points (the kills, the stunt score), which the results carry with no time: that column shows the points */
+    const int by_points = room()->settings.mode == ONLINE_MODE_BATTLE || room()->settings.mode == ONLINE_MODE_STUNT;
     /* eight places or fewer: one column, centred on the 320-wide screen; nine to sixteen: two columns of eight */
     const int ncols = res->count > 8 ? 2 : 1;
     for (int c = 0; c < ncols; c++) {
@@ -1500,7 +1688,7 @@ static void draw_results(void)
         colour(C_YELLOW);
         text_at(x + 4, ty + 5, place);
         text_at(x + 40, ty + 5, hstr("DRIVER"));
-        text_r(x + 149, ty + 5, time);
+        text_r(x + 149, ty + 5, by_points ? hstr("POINTS") : time);
         for (int r = 0; r < 8; r++) {
             int p = c * 8 + r;
             if (p >= res->count) break;
@@ -1512,6 +1700,7 @@ static void draw_results(void)
             colour(you ? C_YELLOW : C_WHITE); text_at(x + 6, y, hstr(t));
             colour(you ? C_YELLOW : human ? C_WHITE : C_GREY); text_at(x + 40, y, hstr(res->places[p].name));
             s32 ms = res->places[p].time_ms;
+            if (by_points) { snprintf(b, sizeof b, "%d", (int)res->places[p].score); text_r(x + 149, y, hstr(b)); continue; }
             /* a car still racing when the last human finished has no time: "DNF" is a player's who left or dropped, a drone shows "-" */
             if (ms < 0) snprintf(b, sizeof b, human ? "DNF" : "-");
             else snprintf(b, sizeof b, "%d:%02d.%03d", ms / 60000, (ms / 1000) % 60, ms % 1000);
@@ -1543,6 +1732,57 @@ static void draw_hint(void)
     snprintf(b, sizeof b, "%s - %s - %s", g_state.player_name, g_state.region_name, connection_name());
     line_c(208, b, 3);
 }
+/* NEW: TIME TRIAL's lines under its rows: the ghost picked (its name and result) or why there is none, the last run's posting and the
+ * run against its ghost, and the keys */
+static void draw_trial(void)
+{
+    char b[96], val[24];
+    TrialGhost gh[RECORDS_ROWS + 2];
+    int n = trial_ghosts(gh), gi = trial_ghost_index(gh, n);
+    RecordsBoardKey k = trial_key();
+    s32 y = 180;
+    depth(0.0f);
+    if (g_rs.status == RECORDS_BOARD_ERROR && key_same(&g_rs.key, &k)) {
+        line_s(y, g_rs.message[0] ? g_rs.message : "THE BOARD CANNOT BE HAD", C_RED);
+        line_s(y + 11, "RACE WITHOUT A GHOST - THE RUN MAY NOT BE POSTED", 3);
+    } else if (!trial_board_ready()) {
+        line_s(y, "LOADING THE BOARD", 3);
+    } else if (g_rs.count == 0) {
+        line_s(y, "NO ENTRIES ON THIS BOARD YET", C_YELLOW);
+        line_s(y + 11, "NO GHOST TO RACE - SET THE FIRST ONE", 3);
+    } else {
+        const RecordsEntry *e = gh[gi].e;
+        if (e) {
+            records_value_text(val, sizeof val, k.metric, e->value);
+            snprintf(b, sizeof b, "GHOST %s %s  -  RANK %d OF %d", gh[gi].you ? "YOUR BEST" : e->name, val, (int)e->rank, (int)g_rs.total);
+            line_s(y, b, C_YELLOW);
+        } else {
+            records_value_text(val, sizeof val, k.metric, g_rs.entries[0].value);
+            snprintf(b, sizeof b, "NO GHOST  -  BOARD BEST %s %s", g_rs.entries[0].name, val);
+            line_s(y, b, 3);
+        }
+        if (g_rs.has_you) {
+            records_value_text(val, sizeof val, k.metric, g_rs.you.value);
+            snprintf(b, sizeof b, "YOUR BEST %s  -  RANK %d", val, (int)g_rs.you.rank);
+        } else snprintf(b, sizeof b, "%s: NO ENTRY ON THIS BOARD YET", g_rs.player_name);
+        line_s(y + 11, b, 3);
+    }
+    /* the last run of this screen on this board: its posting and the run against its ghost */
+    if (screens.tstarted && g_rs.post.state != RECORDS_POST_NONE && key_same(&g_rs.post.key, &k)) {
+        const RecordsPost *p = &g_rs.post;
+        records_value_text(val, sizeof val, k.metric, p->value);
+        switch (p->state) {
+        case RECORDS_POST_POSTING: snprintf(b, sizeof b, "LAST RUN %s  -  POSTING", val); break;
+        case RECORDS_POST_POSTED: snprintf(b, sizeof b, "LAST RUN %s  -  POSTED, RANK %d%s", val, (int)p->rank, p->improved ? "  NEW BEST" : ""); break;
+        case RECORDS_POST_FAILED: snprintf(b, sizeof b, "LAST RUN %s  -  NOT POSTED", val); break;   /* why: the line below */
+        default: snprintf(b, sizeof b, "LAST RUN NOT FINISHED  -  NOTHING POSTED"); break;
+        }
+        line_s(y - 26, b, p->state == RECORDS_POST_FAILED ? C_RED : C_GREEN);
+        records_vs_ghost_text(b, sizeof b, p);
+        if (b[0]) line_s(y - 15, b, C_GREEN);
+    }
+    line_s(y + 26, "LEFT RIGHT CHANGE   A SELECT   B BACK", 1);
+}
 static void draw_entry(void)
 {
     static const char *const what[] = { "", "NAME", "ROOM NAME", "ROOM CODE" };
@@ -1573,6 +1813,7 @@ s32 online_draw(Blit *elem)
     else if (g_sc == SC_LOBBY) { draw_lobby(); draw_room_code(); }
     else if (g_sc == SC_RESULTS) draw_results();
     draw_rows();
+    if (g_sc == SC_TRIAL && g_entry == ENTRY_NONE) draw_trial();
     if (g_sc == SC_ONLINE && !g_wait_room) draw_hint();
     if (g_entry != ENTRY_NONE) draw_entry();
     else draw_wait();
@@ -1589,11 +1830,17 @@ static void main_menu_row5(void)
 {
     /* row 5 enabled (as if the image's table byte were 1); its label is boot_online_row_label's */
     menu_row_enabled[5] = 1;
+    /* NEW: row 8 (the ROM's hidden PATH EDITOR, an empty case like WEB SITE's) is TIME TRIAL while a records host runs trials */
+    menu_row_enabled[8] = (s8)trials_on();
 }
-/* the label of main-menu row 5 while the online option is on (boot_menu.c row_label), else NULL */
+/* the label of main-menu rows 5 (ONLINE) and 8 (TIME TRIAL) while the online option is on (boot_menu.c row_label), else NULL */
+static const char S_TRIAL_LABEL[] = "TIME TRIAL";
 const u8 *boot_online_row_label(s32 row)
 {
-    return boot_online_on && row == 5 ? (const u8 *)S_ONLINE_LABEL : NULL;
+    if (!boot_online_on) return NULL;
+    if (row == 5) return (const u8 *)S_ONLINE_LABEL;
+    if (row == 8 && trials_on()) return (const u8 *)S_TRIAL_LABEL;
+    return NULL;
 }
 static int g_init;
 static void host_init(void)                 /* once the machine is powered on */
@@ -1601,6 +1848,32 @@ static void host_init(void)                 /* once the machine is powered on */
     for (int i = 0; i < NREC; i++) g_rec[i].handle = -1;
     if (!online_link_has_host()) online_demo_install();   /* no host: the demo provider */
     g_init = 1;
+}
+/* NEW: START is A on the front-end screens whose START handler ignores the highlighted row (Return is START on the keyboard; X is
+ * A). Each case leaves START alone where it means something of its own: a name entry, an open dialog, a confirm.
+ *   PLAYERS (0x20): a player choosing (sub-state 0) on NAME, CAR CHOICE or OPTIONS (rows 11-13): START took the car and left the row
+ *     unopened; on the car rows and DEFAULT CAR it stays the quick accept it is.
+ *   CIRCUIT (0x4000), no dialog and no trophy: START started the first circuit (or did nothing) whatever row was highlighted.
+ *   RECORDS (0x2000), the profile list with no dialog or confirm: START left for the MAIN MENU instead of opening the profile.
+ * OPTIONS, AUDIO and VIDEO keep START as B's "done" (A selects nothing there); the title, mode, track and car select and the results
+ * already take START as A. */
+s32 fe_players_choosing_row(s32 p);   /* boot_players.c */
+static void front_end_start_is_a(u32 s)
+{
+    if ((u32)gstate_next != s) return;
+    if (s == 0x20u) {
+        for (s32 p = 0; p < num_humans && p < 4; p++) {
+            PlayerRec *pl = &ARRAY_AT(players, p);
+            s32 row = fe_players_choosing_row(p);
+            if (row >= 11 && row <= 13 && (pl->edge & B_START)) pl->edge = (pl->edge & ~B_START) | B_A;
+        }
+    } else if (s == 0x4000u) {
+        if (cir_spin == 0 && cir_code_dialog == 0 && cir_confirm_dialog == 0 && (any_edge & B_START))
+            any_edge = (any_edge & ~B_START) | B_A;
+    } else if (s == 0x2000u) {
+        if (records_page == 0 && dlg_a == 0 && dlg_c == 0 && records_confirm == 0 && (any_edge & B_START))
+            any_edge = (any_edge & ~B_START) | B_A;
+    }
 }
 /* the front-end dispatcher's pre hook (game/input/fe_screen_dispatch.c): the online screens' frame, or the main menu's row 5 */
 static int online_frame_pre(int *menu)
@@ -1620,9 +1893,9 @@ static int online_frame_pre(int *menu)
     *menu = s == 0x10u && boot_res_overlay == 1;
     if (*menu) {
         main_menu_row5();
-        /* START on row 5 is A there: the menu's own START handler picks row 0 and starts a local game (PLAYERS, the
-         * mode select, a race), which is not what a player on ONLINE means by it (Return is START on the keyboard) */
-        if (menu_sel == 5u && (any_edge & B_START)) any_edge = (any_edge & ~B_START) | B_A;
+        /* START is A on every row: the menu's own START handler picks row 0 (PLAYERS) whatever row is highlighted, and Return is
+         * START on the keyboard, so Return on OPTIONS or ONLINE opened PLAYERS. On row 0 the two are the same confirm. */
+        if (any_edge & B_START) any_edge = (any_edge & ~B_START) | B_A;
         /* NEW: the open request, once the menu is up and at rest: its ONLINE row's confirm (the post hook then opens the screens); the
          * frame's presses are the request's */
         if (open && menu_ready != 0 && gstate_latch == 1 && (u32)gstate_next == 0x10u) {
@@ -1630,6 +1903,8 @@ static int online_frame_pre(int *menu)
             menu_sel = 5u;
             menu_action = 1;
         }
+    } else {
+        front_end_start_is_a(s);
     }
     return 0;
 }
@@ -1642,6 +1917,11 @@ static void online_frame_post(int menu)
     if (menu && menu_ready == 0 && menu_sel == 5u &&
         gstate == 0x10u && (u32)gstate_next == 0x10u) {
         g_sc = SC_ONLINE; g_built = -1; g_sel[SC_ONLINE] = 0;
+        pp_set_next_game_state(0x10000000u);
+    } else if (menu && menu_ready == 0 && menu_sel == 8u && gstate == 0x10u && (u32)gstate_next == 0x10u && trials_on()) {
+        /* NEW: TIME TRIAL: the ROM's case is empty as row 5's; the online screens' TIME TRIAL */
+        g_sc = SC_TRIAL; g_built = -1;
+        trial_open();
         pp_set_next_game_state(0x10000000u);
     }
 }
@@ -1723,6 +2003,9 @@ void boot_online_view_regions(void (*add)(void *user, const void *p, size_t n), 
     add(user, &g_car_select, sizeof g_car_select);
     add(user, &g_car_saved_mode, sizeof g_car_saved_mode);
     add(user, &g_car_saved_profile, sizeof g_car_saved_profile);
+    add(user, &g_car_saved_choice, sizeof g_car_saved_choice);
+    add(user, &g_rs, sizeof g_rs);
+    add(user, &g_rs_serial, sizeof g_rs_serial);
     add(user, &g_desc, sizeof g_desc);
     add(user, g_rowy, sizeof g_rowy);
     add(user, g_rowx, sizeof g_rowx);

@@ -47,11 +47,18 @@
 #             committed with the pack; run the script alone for the repository's pack:
 #             tools/remaster/title_hd.py --art remaster-art/title.jpg --out Rush2049-Mac/Resources/pack
 #
-#   menu      tools/remaster/menu_hd.py (with menu art in remaster-art/menu/: background.png, background2.png, pieces/): the
-#             menus' background strips and pieces (pills, A/B balls, cursor, arrow, swirl texture) at 8x into OUT/local/textures,
-#             likewise committed:
+#   menu      tools/remaster/menu_hd.py (with menu art in remaster-art/menu/: background.png, background2.png, pieces/,
+#             wide/background.png): the menus' background strips and pieces (pills, A/B balls, cursor, arrow, the glow texture)
+#             at 8x into OUT/local/textures and the background's wide picture into OUT/local/wide, likewise committed. The
+#             glowing blue background, its glow and its wide picture are drawn by tools/remaster/menubg.py (render --pack OUT):
 #             tools/remaster/menu_hd.py --out Rush2049-Mac/Resources/pack --background remaster-art/menu/background.png \
-#               --background2 remaster-art/menu/background2.png --pieces remaster-art/menu/pieces
+#               --pieces remaster-art/menu/pieces --own-palette-only --wide remaster-art/menu/wide/background.png
+#             The track-select screen's map of San Francisco (background2.png, wide/background2.png) is drawn by
+#             tools/remaster/trackmap.py (render --pack OUT): menu_hd.py --background2 ... --wide2 remaster-art/menu/wide/background2.png
+#
+#   trackpics tools/remaster/trackpics.py (with remaster-art/trackpics/final-8x): the select screens' round track and arena
+#             previews (resource 60: TPIC1-6, OPIC1, SPIC1-4, DPIC1-8) at 8x, each cut into its 8 strips, into OUT/local/textures,
+#             likewise committed: tools/remaster/trackpics.py --art remaster-art/trackpics/final-8x --out Rush2049-Mac/Resources/pack
 #
 # Use: RUSH_PACK=OUT (Mac app, Windows app), or the user default `defaults write Rush2049 Pack OUT` (Mac);
 # the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
@@ -80,7 +87,7 @@ while [ $# -gt 0 ]; do
     --work) WORK=$2; shift 2;;
     --jobs) JOBS=$2; shift 2;;
     --rematch) REMATCH=--force; shift;;
-    -h|--help) sed -n '2,48p' "$0"; exit 0;;
+    -h|--help) sed -n '2,52p' "$0"; exit 0;;
     *) echo "unknown option $1 (--help)"; exit 2;;
   esac
 done
@@ -127,8 +134,15 @@ if [ -d "$MENU" ]; then
   MENU_ARGS=()
   [ -f "$MENU/background.png" ] && MENU_ARGS+=(--background "$MENU/background.png")
   [ -f "$MENU/background2.png" ] && MENU_ARGS+=(--background2 "$MENU/background2.png")
-  [ -d "$MENU/pieces" ] && MENU_ARGS+=(--pieces "$MENU/pieces")
+  [ -d "$MENU/pieces" ] && MENU_ARGS+=(--pieces "$MENU/pieces" --own-palette-only)
+  [ -f "$MENU/wide/background.png" ] && MENU_ARGS+=(--wide "$MENU/wide/background.png")
+  [ -f "$MENU/wide/background2.png" ] && MENU_ARGS+=(--wide2 "$MENU/wide/background2.png")
   [ ${#MENU_ARGS[@]} -eq 0 ] || "$PY3" "$HERE/menu_hd.py" --out "$OUT" "${MENU_ARGS[@]}"
+fi
+PICS="$HERE/../../remaster-art/trackpics/final-8x"
+if [ -d "$PICS" ]; then
+  echo "[pack] trackpics: the track and arena previews at 8x from $PICS -> $OUT/local/textures"
+  "$PY3" "$HERE/trackpics.py" --art "$PICS" --out "$OUT"
 fi
 echo "[pack] done: $OUT (coverage: $WORK/survey.md, review sheets: $WORK/review)"
 echo "[pack] use it: RUSH_PACK=\"$OUT\" (or: defaults write Rush2049 Pack \"$OUT\")"

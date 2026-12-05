@@ -24,6 +24,13 @@
 // less than R of its height, then as high as R of it; never less than the target's height; its top on the target's top, its
 // middle on the target's middle (the wide picture's sides past the picture fill a wider target). The background's own draws are
 // not drawn (encode), the rest of the frame is. A 4:3 target too. tools/remaster/title_wide.py writes the title screen's.
+//
+// NEW: with "layers 1" at the end of the .cover (the menus' background, tools/remaster/menubg.py) the wide picture has holes (its
+// circuit traces) and covers only a target wider than 4:3 (a 4:3 target draws the game's own strips, whose holes show the game's
+// own glow); behind its holes it shows the background's under-layers (RHLEWidescreenBackdrop.background: the four quads of the
+// moving glow and the clears), drawn alone into the 4:3 picture and mirrored about the picture's left and right edges outside it
+// (the glow's quads are mirror images of each other, so the mirror continues them): the glow moves on the whole target as in the
+// 4:3 frame. hle_backdrop.c likewise.
 
 import Foundation
 import Metal
@@ -37,6 +44,7 @@ struct RHLEBackdropU {
     var wide = SIMD4<Float>()      // a wide picture: x its width / height, y 1 when it is drawn (2: covering), z 1: the page's look
     var cover = SIMD4<Float>()     // covering: the picture's left edge on the target (px), its scale, the wide picture's size
     var coverPic = SIMD4<Float>()  // the picture's rectangle in the wide picture (x, y, width, height; its pixels)
+    var layers = SIMD4<Float>()    // x 1: the wide picture's holes show the 4:3 picture of the under-layers (mirrored outside it)
 }
 
 final class RHLEBackdrop {
@@ -55,7 +63,7 @@ final class RHLEBackdrop {
     private var pipelineState: MTLRenderPipelineState?
     private var pipelineSamples = 0
     /// The background draws of the last frame looked at.
-    private var drawsCache: (frame: RHLEFrame, keep: [Bool]?)?
+    private var drawsCache: (frame: RHLEFrame, background: (keep: [Bool], under: [Bool])?)?
     /// The frame and target size `art` was drawn for (nil: nothing to draw).
     var ready: (frame: RHLEFrame, width: Int, height: Int)?
     /// True while the background is encoded into `art` (the renderer's encode draws no sides then).
@@ -67,7 +75,7 @@ final class RHLEBackdrop {
     /// This frame's sides show the wide picture.
     var useWide = false
     /// <KEY>.cover: the wide picture covers the target (the picture's rectangle in it, the share of its height kept, the page's look).
-    private(set) var cover: (picture: SIMD4<Float>, rows: Float, look: Bool)?
+    private(set) var cover: (picture: SIMD4<Float>, rows: Float, look: Bool, layers: Bool)?
     /// The background draws a covering picture stands for (encode leaves them out).
     var coverKeep: [Bool]?
     private var mipQueue: MTLCommandQueue?
@@ -119,19 +127,23 @@ final class RHLEBackdrop {
                     return v.count == n ? v : nil
                 }
                 if let p = num(after: "picture", 4), let r = num(after: "rows", 1), p[2] > 0, p[3] > 0, r[0] > 0 {
-                    cover = (SIMD4(p[0], p[1], p[2], p[3]), r[0], (num(after: "look", 1)?[0] ?? 0) > 0.5)
+                    cover = (SIMD4(p[0], p[1], p[2], p[3]), r[0], (num(after: "look", 1)?[0] ?? 0) > 0.5,
+                             (num(after: "layers", 1)?[0] ?? 0) > 0.5)
                 }
             }
-            FileHandle.standardError.write(Data("[hle] front-end backdrop: wide picture \(url.path) (\(png.w)x\(png.h))\(cover != nil ? ", covering" : "")\n".utf8))
+            let how = cover == nil ? "" : cover!.layers ? ", covering, the under-layers in its holes" : ", covering"
+            FileHandle.standardError.write(Data("[hle] front-end backdrop: wide picture \(url.path) (\(png.w)x\(png.h))\(how)\n".utf8))
             return
         }
     }
 
-    func draws(of frame: RHLEFrame) -> [Bool]? {
-        if let c = drawsCache, c.frame === frame { return c.keep }
-        let keep = RHLEWidescreenBackdrop.draws(of: frame)
-        drawsCache = (frame, keep)
-        return keep
+    func draws(of frame: RHLEFrame) -> [Bool]? { background(of: frame)?.keep }
+
+    func background(of frame: RHLEFrame) -> (keep: [Bool], under: [Bool])? {
+        if let c = drawsCache, c.frame === frame { return c.background }
+        let b = RHLEWidescreenBackdrop.background(of: frame)
+        drawsCache = (frame, b)
+        return b
     }
 
     /// The picture and its draw targets for a width x height picture drawn with `samples` samples per pixel.
@@ -177,7 +189,7 @@ final class RHLEBackdrop {
     static let shaderSource = """
 
     // ---- the front end's background on a wider target (RHLEBackdrop.swift) ----
-    struct RHLEBackdropU { float4 picture; float4 blur; float4 shade; float4 wide; float4 cover; float4 coverPic; };
+    struct RHLEBackdropU { float4 picture; float4 blur; float4 shade; float4 wide; float4 cover; float4 coverPic; float4 layers; };
     struct RHLEBackdropOut { float4 pos [[position]]; };
     vertex RHLEBackdropOut rhle_backdrop_vs(uint vid [[vertex_id]]) {
         float2 p = float2(float((vid << 1) & 2), float(vid & 2));
@@ -188,7 +200,16 @@ final class RHLEBackdrop {
                                      texture2d<float> wideArt [[texture(1)]]) {
         if (u.wide.y > 1.5) {   // covering: the wide picture over the whole target
             float2 q = float2(u.coverPic.x + (in.pos.x - u.cover.x) / u.cover.y, u.coverPic.y + in.pos.y / u.cover.y);
-            float3 c = wideArt.sample(s, q / u.cover.zw).rgb;
+            float4 wa = wideArt.sample(s, q / u.cover.zw);
+            float3 c = wa.rgb;
+            if (u.layers.x > 0.5) {   // the under-layers behind the holes: the 4:3 picture, mirrored about its left and right edges
+                float2 pq = (q - u.coverPic.xy) / u.coverPic.zw;
+                float m = fmod(pq.x, 2.0);
+                if (m < 0.0) m += 2.0;
+                pq.x = m > 1.0 ? 2.0 - m : m;
+                float3 under = art.sample(s, float2(pq.x, clamp(pq.y, 0.0, 1.0)), level(0.0)).rgb;
+                c = mix(under, wa.rgb, wa.a);
+            }
             if (u.wide.z > 0.5) {   // the page's look (site.css .loader-art), in the target's terms
                 float ty = in.pos.y / u.picture.z;
                 float2 e = float2((in.pos.x - 0.5 * u.picture.w) / (0.70711 * u.picture.w), (ty - 0.35) / 0.91924);
@@ -242,18 +263,24 @@ extension RHLERenderer {
         backdrop.ready = nil
         backdrop.coverKeep = nil
         guard config.highQuality, config.backdrop, !config.raceLayout, pass == .normal, width > 0, height > 0,
-              let keep = backdrop.draws(of: frame) else { return }
+              let background = backdrop.background(of: frame) else { return }
+        let keep = background.keep
         let wider = Float(width) > Float(height) * 4 / 3 + 1
-        backdrop.wideLookup(frame: frame, keep: keep, folder: textures.localFolder?.textures.deletingLastPathComponent()
+        // looked up by the picture's own draws, not the layers under it (the menus' glow quads are the same on every screen
+        // that has them: the track-select picture would find the main menu's wide picture)
+        let own = zip(keep, background.under).map { $0 && !$1 }
+        backdrop.wideLookup(frame: frame, keep: own, folder: textures.localFolder?.textures.deletingLastPathComponent()
                                 .appendingPathComponent("wide"), device: device)
         backdrop.useWide = backdrop.wide != nil
-        if backdrop.useWide && backdrop.cover != nil {   // covering: the background's own draws are left out of the encode
+        let layered = backdrop.useWide && backdrop.cover?.layers == true
+        if backdrop.useWide && backdrop.cover != nil && !layered {   // covering: the background's own draws are left out of the encode
             backdrop.coverKeep = keep
             backdrop.ready = (frame, width, height)
             return
         }
-        guard wider else { return }   // a 4:3 target: only a covering picture
-        if backdrop.useWide { backdrop.ready = (frame, width, height); return }   // the wide picture: no 4:3 picture to encode
+        guard wider else { return }   // a 4:3 target: only a covering picture without layers
+        if backdrop.useWide && !layered { backdrop.ready = (frame, width, height); return }   // the wide picture: no 4:3 picture to encode
+        let drawn = layered ? background.under : keep   // layered: the under-layers alone, the wide picture is drawn over them
         let pw = Int(RHLERenderer.pictureSpan(width: width, height: height).width.rounded())
         guard let t = backdrop.targets(device: device, colorFormat: colorFormat, depthFormat: depthFormat, width: pw, height: height,
                                        samples: sampleCount) else { return }
@@ -274,7 +301,7 @@ extension RHLERenderer {
         guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
         let aspect = config.aspect, filter = drawFilter
         config.aspect = 4.0 / 3.0
-        drawFilter = { keep[$0] }
+        drawFilter = { drawn[$0] }
         backdrop.encoding = true
         encode(frame, into: enc, width: pw, height: height, vertices: vertices)
         backdrop.encoding = false
@@ -284,6 +311,7 @@ extension RHLERenderer {
         guard let art = backdrop.art, let blit = cb.makeBlitCommandEncoder() else { return }
         blit.generateMipmaps(for: art)
         blit.endEncoding()
+        if layered { backdrop.coverKeep = keep }   // the wide picture covers: the background's own draws are left out of the encode
         backdrop.ready = (frame, width, height)
     }
 
@@ -291,7 +319,8 @@ extension RHLERenderer {
     /// before the frame's draws).
     func encodeBackdropSides(_ frame: RHLEFrame, into enc: MTLRenderCommandEncoder, width: Int, height: Int) {
         guard !backdrop.encoding, pass == .normal, config.backdrop, let r = backdrop.ready, r.frame === frame,
-              r.width == width, r.height == height, let art = backdrop.useWide ? backdrop.wide : backdrop.art,
+              r.width == width, r.height == height,
+              let art = backdrop.useWide && backdrop.cover?.layers != true ? backdrop.wide : backdrop.art,
               let ps = backdrop.pipeline(device: device, library: library, colorFormat: colorFormat, depthFormat: depthFormat,
                                          samples: sampleCount),
               let samp = sampler(modeS: 2, modeT: 2, linear: true, mip: true) else { return }
@@ -306,6 +335,7 @@ extension RHLERenderer {
         if let place, let c = backdrop.cover, let w = backdrop.wide {
             u.cover = SIMD4(place.x0, place.scale, Float(w.width), Float(w.height))
             u.coverPic = c.picture
+            u.layers = SIMD4(c.layers ? 1 : 0, 0, 0, 0)
         }
         enc.setRenderPipelineState(ps)
         enc.setDepthStencilState(depthState(compare: false, update: false))

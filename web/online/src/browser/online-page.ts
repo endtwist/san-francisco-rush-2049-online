@@ -70,6 +70,8 @@ export type AppModule = ScreensModuleExports &
     _web_online_your_place(): number;
     _web_online_create_laps(): number;
     _web_online_create_track(): number;
+    _web_online_create_mode(): number;
+    _web_online_create_minutes(): number;
     _web_online_create_max(): number;
     _web_snapshot_exclude(pairsPtr: number, count: number): number;
     _web_heap_zone(zone: number, outPtr: number): void;
@@ -144,6 +146,10 @@ export interface PageState {
   createTrack: number;
   /** The MAX PLAYERS the CREATE ROOM screen shows (2-16). */
   createMax: number;
+  /** The MODE the CREATE ROOM screen shows (0 race, 1 circuit, 2 battle, 3 stunt). */
+  createMode: number;
+  /** The MINUTES the CREATE ROOM screen shows (a battle or stunt room's). */
+  createMinutes: number;
   /** The game's state word (0x10: the MAIN MENU). */
   gameState: number;
   /** The screens' instance's field counter (a test holds a key until the game has run fields with it down, and up). */
@@ -241,7 +247,7 @@ interface MemoryReport {
 
 const HEAVY_FRAMES_KEPT = 400;
 /** The u32 counts web_view_counts writes. */
-const VIEW_COUNTS = 8;
+const VIEW_COUNTS = 9;
 const round2 = (x: number) => Math.round(x * 100) / 100;
 /** The i32 counts web_car_bodies writes (render/ghost_car.h CAR_BODIES_COUNTS: 11, then two per band of GRACE_BANDS). */
 const GRACE_BANDS = 4;
@@ -271,6 +277,8 @@ function startHeartbeat(beat: () => void): { stop(): void } {
 }
 
 const LINGER_MS = 3000; // after the end: keep the session running so the other peers get every canonical tick and hash
+/** The linger after the end: LINGER_MS, or RUSH_LINGER_MS (tests: a longer one reaches the game's post-race state, which is not drawn online). */
+export const lingerMs = (settings: Record<string, string>) => Number(settings.RUSH_LINGER_MS || LINGER_MS);
 
 export async function startOnlinePage(app: RushApp): Promise<void> {
   const settings = app.settings;
@@ -299,6 +307,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     createLaps: 0,
     createTrack: 0,
     createMax: 0,
+    createMode: 0,
+    createMinutes: 0,
     matches: [],
     captureNext: (name) => pendingCaptures.push(name),
     shotCar: (name) => shotCars[name] ?? null,
@@ -366,6 +376,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     buildId,
     playerName: firstName,
     raceGhost: (request) => boardRuns.raceGhost(request),
+    trial: (request) => boardRuns.trial(request),
     log: (line) => console.log(line),
   });
   records.publish();
@@ -454,6 +465,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       page.createLaps = screens._web_online_create_laps();
       page.createTrack = screens._web_online_create_track();
       page.createMax = screens._web_online_create_max();
+      page.createMode = screens._web_online_create_mode();
+      page.createMinutes = screens._web_online_create_minutes();
       page.name = host.state.player_name;
       records.pump();
       page.recordsWhere = recordsPort.where();
@@ -904,7 +917,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           page.phase = 'finishing';
           console.log(`[online] race over at tick ${run.overTick}: ${JSON.stringify(run.results)}`);
         }
-        if (this.finishedAt && now - this.finishedAt >= LINGER_MS) {
+        if (this.finishedAt && now - this.finishedAt >= lingerMs(settings)) {
           void this.finish();
           return;
         }
@@ -1234,7 +1247,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       const p = m._web_malloc(VIEW_COUNTS * 4);
       m._web_view_counts(p);
       const v = new Uint32Array(m.HEAPU8.buffer, p, VIEW_COUNTS);
-      const out = { framesRecorded: v[0], framesSkipped: v[1], audioMixed: v[2], audioSkipped: v[3], texHits: v[5], texMisses: v[6], texResets: v[7] };
+      const out = { framesRecorded: v[0], framesSkipped: v[1], audioMixed: v[2], audioSkipped: v[3], texHits: v[5], texMisses: v[6], texResets: v[7], postRaceHidden: v[8] };
       m._web_free(p);
       return out;
     }

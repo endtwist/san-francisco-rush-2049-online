@@ -83,7 +83,7 @@ export function invitesRequired(env: Ctx['env']): boolean {
 }
 
 export const inviteRequired = () =>
-  new HttpError(403, 'invite_required', 'you need an invite link to play online or post to the boards');
+  new HttpError(403, 'invite_required', 'you need an invite link to play online');
 
 function inviteStatus(inv: InviteRecord, uses: number, now: number): InviteSummary['status'] {
   if (inv.revoked) return 'revoked';

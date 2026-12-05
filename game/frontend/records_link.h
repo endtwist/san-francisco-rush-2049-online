@@ -5,7 +5,7 @@
  * The screens never talk to a network. RECORDS (fe10_ptrec.c / fe10_ptpg.c, through records_online.c) and the post-race
  * top-5 table (postrace_screen_draw.c) read one RecordsState that a host publishes (the board asked for with its top
  * rows, the player's own best and rank, the posting of the last run) and post RecordsActions (show a board, race an
- * entry's ghost). The host is the web page (web/online/src/records-host.ts): it fetches the lobby's boards, and for
+ * entry's ghost, run a TIME TRIAL). The host is the web page (web/online/src/records-host.ts): it fetches the lobby's boards, and for
  * RACE GHOST it starts a solo run of the board in a fresh match instance with the entry's ghost, posts the result and
  * hands the screens back the outcome.
  *
@@ -73,6 +73,9 @@ typedef struct {
     int32_t improved;         /* a new personal best */
     int32_t best;             /* the player's best on that board after the post */
     char    message[RECORDS_MESSAGE_LEN];
+    int32_t has_ghost;        /* the run raced a ghost: its name and its result on `key` */
+    char    ghost_name[RECORDS_NAME_LEN];
+    int32_t ghost_value;
 } RecordsPost;
 
 /* everything the screens show */
@@ -90,12 +93,15 @@ typedef struct {
     RecordsEntry you;
     int32_t board_run;        /* this instance is racing a run of the boards: the post-race table shows `post` */
     RecordsPost post;
+    int32_t trials;           /* the host runs TIME TRIAL (RECORDS_ACT_TRIAL): the MAIN MENU offers it */
 } RecordsState;
 
 typedef enum {
     RECORDS_ACT_NONE,
     RECORDS_ACT_SHOW_BOARD,   /* key: fetch and publish this board */
     RECORDS_ACT_RACE_GHOST,   /* key, run_id, value (the entry's car): a solo run on the board with that entry's ghost */
+    RECORDS_ACT_TRIAL,        /* key (a race time board or a stunt board), value (the car), paint, run_id (the ghost's run; "" none):
+                               * TIME TRIAL, a solo run on the board, posted at its end */
     RECORDS_ACT_COUNT
 } RecordsActionKind;
 
@@ -104,6 +110,7 @@ typedef struct {
     RecordsBoardKey key;
     int32_t value;
     char    run_id[RECORDS_RUN_ID_LEN];
+    int32_t paint;            /* TRIAL: -1 the car's own, 0-2 */
 } RecordsAction;
 
 /* ---- the host side ---------------------------------------------------------------------------------------------- */
@@ -125,6 +132,11 @@ int  records_link_post(const RecordsAction *action);
 void records_link_reset(void);
 /* the mailbox's statics: this machine's own view (gcb_view_regions: out of an online match's snapshots and sim hash) */
 void records_link_view_regions(void (*add)(void *user, const void *p, size_t n), void *user);
+
+/* a board's value as the screens print it: a time "01:23.456" (ms), or a stunt score */
+void records_value_text(char *out, size_t size, int32_t metric, int32_t value);
+/* the posting's run against the ghost it raced, one line ("" when it raced none or has no result yet) */
+void records_vs_ghost_text(char *out, size_t size, const RecordsPost *post);
 
 /* where the records screens' online view is, for hosts that drive them unattended (the web host's end-to-end test):
  * -1 not shown; else 0 the board's two header rows, 1 + i the board's entry i, + 16 while the RACE GHOST prompt is open */

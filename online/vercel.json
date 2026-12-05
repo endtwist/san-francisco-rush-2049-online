@@ -4,7 +4,8 @@
   "outputDirectory": "public",
   "functions": {
     "api/leaderboards.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "verifier/**"
     },
     "api/!(leaderboards).ts": {
       "maxDuration": 15

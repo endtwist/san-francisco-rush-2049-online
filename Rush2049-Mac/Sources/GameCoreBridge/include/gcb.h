@@ -273,7 +273,8 @@ void gcb_boot_info(GcbBootInfo *out);
 typedef struct { const void *p; size_t n; } GcbRegion;
 /* build_us: the host time spent recording (and, with gcb_hle_set_build_on_record, building) the recorded frames, in microseconds */
 /* tex_*: the decoded-texture cache of the builds (rdl_tmem.c): the tiles found there, the tiles decoded, the times a full cache started over */
-typedef struct { long frames_recorded, frames_skipped, audio_mixed, audio_skipped; long long build_us; long long tex_hits, tex_misses, tex_resets; } GcbViewCounts;
+/* post_race_hidden: of frames_skipped, the online match's post-race fields whose frame was not recorded (gcb.c online_post_race_hidden) */
+typedef struct { long frames_recorded, frames_skipped, audio_mixed, audio_skipped; long long build_us; long long tex_hits, tex_misses, tex_resets; long post_race_hidden; } GcbViewCounts;
 void gcb_set_resimulating(int on);
 void gcb_set_frame_recording(int on);   /* 0: fields run now record no frame for the renderer (the audio is still mixed); default 1 */
 int  gcb_resimulating(void);
@@ -354,6 +355,9 @@ typedef struct {
      * (the humans in seat order, then the drones) */
     int32_t circuit_race;
     int32_t circuit_points[GCB_MATCH_SEATS];
+    /* 1: an online match (gcb_match_config_from_online: a racer's or a spectator's machine). The game's own post-race tables are not drawn
+     * there (gcb.c online_post_race_hidden); a leaderboard run or a local game (0) draws them */
+    int32_t online;
 } GcbMatchConfig;
 int  gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, const GcbSnapshotOps *ops);   /* 0: at tick -1; -1 (stderr says why) for a match the game cannot run: a mode on another mode's venue, more than 4 local views, more than 16 seats */
 long gcb_match_simulated_tick(void);
@@ -386,6 +390,7 @@ uint32_t gcb_battle_pilot(int car);
  * has no Rumble Pak, so the host drives the controller's haptics from this, once per frame */
 int  gcb_view_rumble(void);
 int  gcb_match_over(void);                                /* 1 once every human seat's car finished */
+int  gcb_match_online(void);                              /* 1 while an online match runs (GcbMatchConfig.online) */
 long gcb_match_start_field(void);                         /* the field of tick -1 */
 int  gcb_player_car_of(int port);                         /* the car of the local player on controller port `port` */
 /* the scores the game's results screen orders by (game/frontend/results_sort.c): battle kills, the car's team's kills, the stunt score */

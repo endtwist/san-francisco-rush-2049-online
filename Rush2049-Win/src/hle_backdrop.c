@@ -17,7 +17,13 @@
  * picture as wide as the target unless that would show less than R of its height, then as high as R of it; never less than the
  * target's height; its top on the target's top, its middle on the target's middle (the wide picture's sides past the picture fill a
  * wider target). The background's own draws are not drawn (hle_renderer_encode), the rest of the frame is, as before. A 4:3 target
- * too. */
+ * too.
+ * NEW: with "layers 1" at the end of the .cover (the menus' background, tools/remaster/menubg.py) the wide picture has holes (its
+ * circuit traces) and covers only a target wider than 4:3 (a 4:3 target draws the game's own strips, whose holes show the game's own
+ * glow); behind its holes it shows the background's under-layers (hle_wide_backdrop_draws: keep 2, the four quads of the moving
+ * glow and the clears), drawn alone into the 4:3 picture as before and mirrored about the picture's left and right edges outside
+ * it (the glow's quads are mirror images of each other, so the mirror continues them): the glow moves on the whole target as it
+ * does in the 4:3 frame. Its rows are the target's height (rows 1). */
 #include "hle_internal.h"
 #include "util.h"
 #include <math.h>
@@ -45,11 +51,20 @@ static const char *backdrop_fs =
 "uniform sampler2D u_wideArt;\n"
 "uniform vec4 u_cover;     // the cover: the picture's left edge on the target (px), its scale, the wide picture's width and height\n"
 "uniform vec4 u_coverPic;  // the picture's rectangle in the wide picture (x, y, width, height; its pixels)\n"
+"uniform vec4 u_layers;    // x 1: the wide picture's holes show the 4:3 picture of the under-layers (mirrored outside it)\n"
 "layout(location = 0) out vec4 o_color;\n"
 "void main() {\n"
 "    if (u_wide.y > 1.5) {   // the cover: the wide picture over the whole target (its rows top down)\n"
 "        vec2 q = vec2(u_coverPic.x + (gl_FragCoord.x - u_cover.x) / u_cover.y, u_coverPic.y + (u_picture.z - gl_FragCoord.y) / u_cover.y);\n"
-"        vec3 c = texture(u_wideArt, q / u_cover.zw).rgb;\n"
+"        vec4 wa = texture(u_wideArt, q / u_cover.zw);\n"
+"        vec3 c = wa.rgb;\n"
+"        if (u_layers.x > 0.5) {   // the under-layers behind the holes: the 4:3 picture, mirrored about its left and right edges\n"
+"            vec2 pq = (q - u_coverPic.xy) / u_coverPic.zw;\n"
+"            float m = mod(pq.x, 2.0);\n"
+"            pq.x = m > 1.0 ? 2.0 - m : m;\n"
+"            vec3 under = textureLod(u_art, vec2(pq.x, 1.0 - clamp(pq.y, 0.0, 1.0)), 0.0).rgb;\n"
+"            c = mix(under, wa.rgb, wa.a);\n"
+"        }\n"
 "        if (u_wide.z > 0.5) {   // the page's look (site.css .loader-art), in the target's terms\n"
 "            float ty = (u_picture.z - gl_FragCoord.y) / u_picture.z;\n"
 "            vec2 e = vec2((gl_FragCoord.x - 0.5 * u_picture.w) / (0.70711 * u_picture.w), (ty - 0.35) / (0.91924));\n"
@@ -149,6 +164,7 @@ static int program_ready(HleBackdrop *b)
     b->locWide = glGetUniformLocation(b->prog, "u_wide");
     b->locCover = glGetUniformLocation(b->prog, "u_cover");
     b->locCoverPic = glGetUniformLocation(b->prog, "u_coverPic");
+    b->locLayers = glGetUniformLocation(b->prog, "u_layers");
     glUseProgram(b->prog);
     glUniform1i(glGetUniformLocation(b->prog, "u_art"), 0);
     glUniform1i(glGetUniformLocation(b->prog, "u_wideArt"), 1);
@@ -158,20 +174,21 @@ static int program_ready(HleBackdrop *b)
 }
 
 /* the wide picture of the background whose draws are b->keep: <pack>/local/wide/<KEY>.png for the first of their textures' keys
- * that has one, loaded once per key (0: none) */
+ * that has one, loaded once per key (0: none). Only the picture's own draws (keep 1) count, not the layers under it (keep 2): the
+ * menus' glow quads are the same on every screen that has them, and the track-select picture would find the main menu's. */
 static void wide_lookup(HleRenderer *r, const HleFrame *f, HleBackdrop *b)
 {
     const char *root = r->textures.local.root;
     uint64_t first = 0;
     for (int i = 0; i < f->ndraws && !first; i++)
-        if (b->keep[i] && f->draws[i].tex[0] >= 0 && f->draws[i].tex[0] < f->ntex) first = f->tex[f->draws[i].tex[0]].key;
+        if (b->keep[i] == 1 && f->draws[i].tex[0] >= 0 && f->draws[i].tex[0] < f->ntex) first = f->tex[f->draws[i].tex[0]].key;
     if (b->wideLooked && b->wideKey == first) return;
     if (b->wide) { glDeleteTextures(1, &b->wide); b->wide = 0; }
-    b->cover = 0;
+    b->cover = 0; b->coverLayers = 0;
     b->wideLooked = 1; b->wideKey = first;
     if (!root || !first) return;
     for (int i = 0; i < f->ndraws; i++) {
-        if (!b->keep[i] || f->draws[i].tex[0] < 0 || f->draws[i].tex[0] >= f->ntex) continue;
+        if (b->keep[i] != 1 || f->draws[i].tex[0] < 0 || f->draws[i].tex[0] >= f->ntex) continue;
         char path[1200];
         snprintf(path, sizeof path, "%s/wide/%016llX.png", root, (unsigned long long)f->tex[f->draws[i].tex[0]].key);
         int w = 0, h = 0;
@@ -195,15 +212,18 @@ static void wide_lookup(HleRenderer *r, const HleFrame *f, HleBackdrop *b)
         FILE *cf = fopen(path, "r");
         if (cf) {
             float x, y, pw, ph, rows;
-            int look = 0;
-            if (fscanf(cf, " picture %f %f %f %f rows %f look %d", &x, &y, &pw, &ph, &rows, &look) >= 5 && pw > 0 && ph > 0 && rows > 0) {
+            int look = 0, layers = 0;
+            if (fscanf(cf, " picture %f %f %f %f rows %f look %d layers %d", &x, &y, &pw, &ph, &rows, &look, &layers) >= 5 && pw > 0 &&
+                ph > 0 && rows > 0) {
                 b->cover = 1;
                 b->coverLook = look;
+                b->coverLayers = layers;
                 b->coverPic[0] = x; b->coverPic[1] = y; b->coverPic[2] = pw; b->coverPic[3] = ph; b->coverRows = rows;
             }
             fclose(cf);
         }
-        fprintf(stderr, "[hle] front-end backdrop: wide picture %s (%dx%d)%s\n", path, w, h, b->cover ? ", covering" : "");
+        fprintf(stderr, "[hle] front-end backdrop: wide picture %s (%dx%d)%s\n", path, w, h,
+                b->cover ? (b->coverLayers ? ", covering, the under-layers in its holes" : ", covering") : "");
         return;
     }
 }
@@ -227,8 +247,9 @@ void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, co
     if (!b->keepFound || !program_ready(b)) return;
     wide_lookup(r, f, b);
     b->useWide = b->wide != 0;
-    if (!wider && !(b->useWide && b->cover)) return;   /* a 4:3 target: only a covering picture */
-    if (b->useWide) {   /* the wide picture covers the sides: no 4:3 picture to encode */
+    int layered = b->useWide && b->cover && b->coverLayers;
+    if (!wider && !(b->useWide && b->cover && !layered)) return;   /* a 4:3 target: only a covering picture without layers */
+    if (b->useWide && !layered) {   /* the wide picture covers the sides: no 4:3 picture to encode */
         b->ready = 1;
         b->readyFrame = f->serial; b->readyW = width; b->readyH = height;
         return;
@@ -237,6 +258,14 @@ void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, co
     picture_span(width, height, &x0, &pwf);
     int pw = (int)lroundf(pwf);
     if ((b->artW != pw || b->artH != height || !b->fbo) && !targets_make(b, pw, height)) return;
+    if (layered) {
+        if (b->underCap < f->ndraws) {
+            unsigned char *u = realloc(b->under, (size_t)f->ndraws);
+            if (!u) return;
+            b->under = u; b->underCap = f->ndraws;
+        }
+        for (int i = 0; i < f->ndraws; i++) b->under[i] = b->keep[i] == 2;
+    }
     /* the background's draws alone, at 4:3, into the picture */
     GLint prevFbo = 0, vp[4] = { 0 };
     GLfloat cc[4] = { 0 };
@@ -256,6 +285,7 @@ void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, co
     int samples = r->samples;
     memset(&r->pass, 0, sizeof r->pass);
     r->pass.filter = b->keep;
+    if (layered) r->pass.filter = b->under;   /* the under-layers alone (keep 2): the wide picture is drawn over them */
     r->pass.filterKeep = 1;
     r->config.aspect = 4.0f / 3.0f;
     r->samples = 1;
@@ -312,6 +342,7 @@ void hle_backdrop_draw_sides(HleRenderer *r, const HleFrame *f, int width, int h
     glUniform4f(b->locShade, SHADE_NEAR, SHADE_FAR, 0, 0);
     int cover = b->useWide && b->cover;
     glUniform4f(b->locWide, b->wideAspect, cover ? 2.0f : b->useWide ? 1.0f : 0.0f, cover && b->coverLook ? 1.0f : 0.0f, 0);
+    glUniform4f(b->locLayers, cover && b->coverLayers ? 1.0f : 0.0f, 0, 0, 0);
     if (cover) {
         float cx, cs;
         hle_backdrop_cover_place(b, width, height, &cx, &cs);
@@ -351,5 +382,6 @@ void hle_backdrop_free(HleRenderer *r)
     if (b->vao) glDeleteVertexArrays(1, &b->vao);
     if (b->wide) glDeleteTextures(1, &b->wide);
     free(b->keep);
+    free(b->under);
     memset(b, 0, sizeof *b);
 }

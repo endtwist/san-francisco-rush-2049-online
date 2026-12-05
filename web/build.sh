@@ -120,9 +120,11 @@ build_runner() {
   # Node runs it on the host file system (NODERAWFS): the same arguments and files as the native run_bin
   # shellcheck disable=SC2086
   # (wasm-ld resolves archives in command-line order, unlike ld64: every object goes before the library)
+  # the game library after the ports: the frame dump (run.c --frame-dump-at) builds the frame with the render lane's rdl_* (rdl_interp,
+  # rdl_mem, rdl_pack, rdl_driver*), which only libgamecore.a holds
   $CC $CF -o "$OUT/run_bin.js" $SRCS "$GC/core/core.c" "$GC/core/test/rdram_mirror.c" \
      "$GC/physics/pa_flag_reset.c" "$GC/physics/pa_input_smooth.c" "$GC/physics/pa_pre_sub.c" $NATIVE_SRCS "$GC_BUILD_DIR/ported/libgamecore_ported.a" \
-     $LINK_COMMON -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sENVIRONMENT=node 2>"$OUT/link_runner.log" || { cat "$OUT/link_runner.log"; exit 1; }
+     "$GC_BUILD_DIR/lib/libgamecore.a" $LINK_COMMON -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sENVIRONMENT=node 2>"$OUT/link_runner.log" || { cat "$OUT/link_runner.log"; exit 1; }
   ls -l "$OUT/run_bin.wasm" | awk '{print "[web] runner: run_bin.wasm " $5 " bytes"}'
 }
 
@@ -198,7 +200,7 @@ PY
   local EXPORTS="_main,_web_frame,_web_set_gamepad,_web_audio_start,_web_audio_buffer_address,_web_audio_buffered,_web_audio_pull,_web_field,_web_pak_writes"
   EXPORTS="$EXPORTS,_web_match_frame,_web_input_flush,_web_set_high_quality,_web_render_car_bodies,_web_heap_zone,_web_online_publish,_web_online_take_action,_web_online_match_pending,_web_online_open_screens"
   EXPORTS="$EXPORTS,_web_records_publish,_web_records_take_action,_web_records_record_size,_web_records_where"
-  EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_online_create_track,_web_online_create_max,_web_game_state,_web_instance_release,_web_capture_next,_web_match_set_present_tick,_web_view_frame_clock,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
+  EXPORTS="$EXPORTS,_web_online_screens_where,_web_online_your_place,_web_online_create_laps,_web_online_create_track,_web_online_create_max,_web_online_create_mode,_web_online_create_minutes,_web_game_state,_web_instance_release,_web_capture_next,_web_match_set_present_tick,_web_view_frame_clock,$MATCH_EXPORTS,$ONLINE_MATCH_EXPORTS,_web_snapshot_exclude"
   # an online match split over a Worker that simulates and the page that draws (web/src/web_frame_transfer.c)
   EXPORTS="$EXPORTS,_web_sim_take_frame,_web_sim_frame_bytes,_web_sim_build_bench,_web_view_put_frame,_web_view_keep_texels,_web_view_take_frame,_web_frame_header_words,_web_view_build_settings,_web_sim_set_build_settings"
   EXPORTS="$EXPORTS,_web_track_paths_max_bytes,_web_sim_track_paths,_web_view_set_track_paths,_web_sim_paint_colors,_web_view_set_paint_colors"

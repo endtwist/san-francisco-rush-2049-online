@@ -60,7 +60,7 @@ interface SimModule extends OnlineMatchModule, SpectatorModule {
 }
 
 const post = (m: FromSim, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
-const VIEW_COUNTS = 8;
+const VIEW_COUNTS = 9;
 const CAR_BODIES_COUNTS = 19;   // online-page.ts CAR_BODIES_COUNTS
 const AUDIO_PULL_FRAMES = 2048; // web_main.c WEB_AUDIO_FRAMES
 const LOG_EVERY_STEPS = 30;
@@ -202,7 +202,7 @@ class WorkerInstance {
     const m = this.m;
     m._web_view_counts(this.countsPtr);
     const v = new Uint32Array(m.HEAPU8.buffer, this.countsPtr, VIEW_COUNTS);
-    return { frames: v[0], skipped: v[1], audioMixed: v[2], audioSkipped: v[3], us: v[4], texHits: v[5], texMisses: v[6], texResets: v[7] };
+    return { frames: v[0], skipped: v[1], audioMixed: v[2], audioSkipped: v[3], us: v[4], texHits: v[5], texMisses: v[6], texResets: v[7], postRaceHidden: v[8] };
   }
 
   setAudio(port: MessagePort, rate: number, sinc: boolean) {
@@ -704,7 +704,7 @@ class SimCore extends WorkerInstance {
         longSteps: this.longSteps,
         stats: { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing,
                  steps: this.steps, framesRecorded: v.frames, framesSkipped: v.skipped, audioMixed: v.audioMixed, audioSkipped: v.audioSkipped,
-                 texHits: v.texHits, texMisses: v.texMisses, texResets: v.texResets, frameBuildMs: v.us / 1000, hashesNotHeld: run.net.hashesNotHeld,
+                 texHits: v.texHits, texMisses: v.texMisses, texResets: v.texResets, postRaceHidden: v.postRaceHidden, frameBuildMs: v.us / 1000, hashesNotHeld: run.net.hashesNotHeld,
                  desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: snaps.agreedTick ?? -2, agreedPromotions: snaps.agreedPromotions,
                  agreedMissed: snaps.agreedMissed, agreedDropped: snaps.agreedDropped, snapshotPeakKept: snaps.peakKept,
                  snapshotPeakUndoBytes: snaps.peakUndoBytes, snapshotPeakKeptBytes: snaps.peakKeptBytes, snapshotBytesKept: snaps.keptBytes,

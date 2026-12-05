@@ -276,15 +276,11 @@ async function route(req: Request, ctx: Ctx): Promise<Response> {
 
   if (area === 'leaderboards') {
     if (a === undefined && m === 'GET') return json(await listBoards(ctx));
-    // the boards' writes need an invite; their reads and the ghosts' runs are public
-    if (a === 'player' && b === undefined && m === 'POST') {
-      await requireInvite(ctx, req);
-      return json(await setPlayer(ctx, req, await body()));
-    }
-    if (a === 'submit' && b === undefined && m === 'POST') {
-      await requireInvite(ctx, req);
+    // the boards are open to everyone, invite or not (TIME TRIAL posting, owner decision 2026-12-05): reads, the ghosts' runs, and
+    // the writes (a name, a run), which are rate limited per IP and per player and verified by a replay (leaderboards.ts)
+    if (a === 'player' && b === undefined && m === 'POST') return json(await setPlayer(ctx, req, await body()));
+    if (a === 'submit' && b === undefined && m === 'POST')
       return json(await submitRun(ctx, req, await readJson(req, MAX_SUBMISSION_BODY)), 201);
-    }
     if (a === 'run' && b !== undefined && m === 'GET') return json(await readRun(ctx, b));
     if (a === 'revalidate' && b === undefined && (m === 'POST' || m === 'GET'))
       return json(await revalidateRequest(ctx, req, m === 'POST' ? await body() : {}));
