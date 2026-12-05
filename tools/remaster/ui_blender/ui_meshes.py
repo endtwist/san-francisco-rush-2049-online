@@ -24,7 +24,9 @@ flipping pill, A1 or B1 on the ball) with the call's state: references/remaster-
 
 Winding as the N64's: cross(b - a, c - a) points into the solid (game axes). Positions are model units (the call's matrix
 places them), so the size, pivot and orientation are the N64's and the cursor's spin and the pills' flip work unchanged.
-The pills' walls (the band between their two rims) take one dark texel of the rows above the pill instead (WALL_ST).
+The pills' walls (the band between their two rims) sample the rows above the pill instead (WALL_S, WALL_T): the wall on the
+pill's high-t side takes a light row, the one on its low-t side a dark row, the ends going from one to the other, as the N64's
+pills show them (a pale band over each blue pill, a dark one under the title pill and over the selected pill: ui_pieces.py).
 
 --json DIR also writes DIR/<NAME>.json ({"name", "parts": [{"part", "positions", "st", "normals", "indices"}]}) for the Blender
 scripts. The models are made from measurements of the game's; they go to the pack's local/ folder (committed).
@@ -311,8 +313,9 @@ def pill(m, segments, knots):
 
 # ------------------------------------------------------------------ output
 
-WALL_ST = (32.0, 4.0)    # the pills' walls: a texel of the rows above the pill (t < 9), which the face never shows: ui_pieces.py
-                         # makes them near black (the N64's walls take the rim's outermost rows: a light band under a pill)
+WALL_S = 32.0            # the pills' walls sample the rows above the pill (t < 9), which the face never shows: ui_pieces.py
+WALL_T = (0.5, 7.5)      # paints them light at t 0..1 and dark at t 7..9; a wall vertex on the pill's high-t side takes the first
+                         # (light) t, one on the low-t side the second (dark), in between by its own t (the ends)
 
 
 def write_glb(path, name, parts, st_of):
@@ -369,10 +372,14 @@ def write_glb(path, name, parts, st_of):
 
 
 def part_st(part, st_of):
-    """the part's texture coordinates: the texture map's, or the dark texel for a pill's wall"""
+    """the part's texture coordinates: the texture map's, or for a pill's wall a texel of the rows above the pill, light on the
+    high-t side and dark on the low-t side (WALL_T)"""
+    st = [st_of(q) for q in part.positions]
     if part.name == 'edge':
-        return [WALL_ST] * len(part.positions)
-    return [st_of(q) for q in part.positions]
+        ts = [t for _, t in st]
+        lo, hi = min(ts), max(ts)
+        return [(WALL_S, WALL_T[1] + (WALL_T[0] - WALL_T[1]) * (t - lo) / (hi - lo)) for t in ts]
+    return st
 
 
 PILLS = ['BUTTONG1'] + ['BUTTON_S%dG1' % k for k in range(9)]

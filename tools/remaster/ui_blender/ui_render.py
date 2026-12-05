@@ -15,15 +15,19 @@ shapes are smooth whatever the N64 mesh is: the A / B ball is a true sphere (the
 always painted), the pills and arrow are height fields of their outlines.
 
 Pieces (original designs in Rush's colours):
-  a1, b1          blue / green enamel ball under a clear coat, a chrome ring at the rim, the letter inlaid in a pale tint
-                  with a bevelled groove (bump from a signed distance field of the letter drawn here);
-  button          the blue pill: a dark outline, a chrome bead rim, a glossy blue enamel face swelling to the middle;
-  button_select   the same in yellow; the selected pill is seen from its back after its half turn, so its lights are mirrored
-                  top to bottom (display = the texture unflipped, references/front-end-screens.md "OPTIONS");
-  button_title    the title pill: the blue pill with a brighter chrome rim and a deeper face;
-  cursor          a machined chrome coin (concentric brushing, rounded bevel, a raised inner ring);
+  a1, b1          blue / green ball, its light painted in its own hue as the N64's (a cool lit top left, a deep shade lower
+                  right, BALL_COLOURS), a faint tinted glint, a ring in the shade's tint, the letter engraved in the body's
+                  colour with a bevelled groove (bump from a signed distance field of the letter drawn here);
+  button          the blue pill, its colours sampled from the N64's (PILL_COLOURS): a dark outline, a pale grey-cyan bevel on
+                  top and a thicker teal lower lip, a royal blue face with a lighter teal middle band (the original's sheen),
+                  deeper at the ends, painted light plus a faint glossy layer tinted by the pill's hue (never white);
+  button_select   the same in olive yellow with an amber bevel and a khaki lower lip; the selected pill is seen from its back
+                  after its half turn, so its lights and lip are mirrored top to bottom (display = the texture unflipped,
+                  references/front-end-screens.md "OPTIONS");
+  button_title    the title pill: the blue pill, a teal stud at each end;
+  cursor          a machined silver coin (concentric brushing, rounded bevel, a raised inner ring), its glints kept grey;
   cursor_b        the same, blue anodised;
-  arrow_lrg_lr_fg the left arrow: a bevelled blue metal frame around a glowing green glass core, cut out (alpha).
+  arrow_lrg_lr_fg the left arrow: a bevelled frame in the N64 arrow's blue around a glowing green glass core, cut out (alpha).
 """
 import json
 import math
@@ -434,13 +438,76 @@ def chrome(m, tint=(0.92, 0.94, 0.98), roughness=0.12, aniso=0.0, normal=None):
     return p.outputs['BSDF']
 
 
+def srgb(hexcode):
+    """'#rrggbb' (the N64 art's colours as sampled) -> linear RGB for Blender's colour sockets"""
+    c = [int(hexcode.lstrip('#')[k:k + 2], 16) / 255 for k in (0, 2, 4)]
+    return tuple(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c)
+
+
+def lambert(m, direction, lo, hi, normal=None):
+    """a socket: lo .. hi with the surface normal's turn towards `direction` (Blender axes; display up is +Y), the painted
+    light of the N64 art: a surface facing the light gets hi, one facing away lo, one facing the camera the middle. normal: a
+    socket (a bump's) in place of the geometry's"""
+    d = Vector(direction).normalized()
+    dot = m.nt.nodes.new('ShaderNodeVectorMath')
+    dot.operation = 'DOT_PRODUCT'
+    if normal is None:
+        normal = m.nt.nodes.new('ShaderNodeNewGeometry').outputs['Normal']
+    m.link(normal, dot.inputs[0])
+    dot.inputs[1].default_value = tuple(d)
+    mr = m.node('ShaderNodeMapRange', **{'From Min': -1.0, 'From Max': 1.0, 'To Min': lo, 'To Max': hi})
+    m.link(dot.outputs['Value'], mr.inputs['Value'])
+    return mr.outputs['Result']
+
+
+def painted(m, colour, gloss_tint, gloss=0.3, roughness=0.14, normal=None):
+    """the N64 art's way of lighting, kept in the piece's own hue: the colour as painted light (emission: the camera sees it
+    as given, so the face and bevel keep the original's tones) plus a clear glossy layer tinted by the piece's hue (the rig's
+    strips and the dome show in it as coloured sheen, never white)"""
+    em = m.node('ShaderNodeEmission', Strength=1.0)
+    if isinstance(colour, bpy.types.NodeSocket):
+        m.link(colour, em.inputs['Color'])
+    else:
+        em.inputs['Color'].default_value = (*colour, 1)
+    gl = m.node('ShaderNodeBsdfGlossy', Roughness=roughness)
+    gl.inputs['Color'].default_value = (*(c * gloss for c in gloss_tint), 1)
+    if normal is not None:
+        m.link(normal, gl.inputs['Normal'])
+    add = m.node('ShaderNodeAddShader')
+    m.link(em.outputs['Emission'], add.inputs[0])
+    m.link(gl.outputs['BSDF'], add.inputs[1])
+    return add.outputs['Shader']
+
+
+def scale_colour(m, colour, fac):
+    """a socket: colour (a socket or an RGB tuple) times fac (a socket)"""
+    n = m.nt.nodes.new('ShaderNodeMix')
+    n.data_type = 'RGBA'
+    n.blend_type = 'MULTIPLY'
+    n.inputs['Factor'].default_value = 1.0
+    if isinstance(colour, bpy.types.NodeSocket):
+        m.link(colour, n.inputs[6])
+    else:
+        n.inputs[6].default_value = (*colour, 1)
+    comb = m.node('ShaderNodeCombineColor')
+    for k in range(3):
+        m.link(fac, comb.inputs[k])
+    m.link(comb.outputs['Color'], n.inputs[7])
+    return n.outputs[2]
+
+
 # ---------------------------------------------------------------- the pieces
 
-BALL_COLOURS = {'a1': ((0.010, 0.060, 0.95), 'A'), 'b1': ((0.03, 0.62, 0.06), 'B')}
+# the balls' colours, sampled from the N64 balls as the game shows them (1920 x 1080, the pack off): the body, its lit top
+# left (the original's highlight: a cool tint of the body, never white) and its shaded lower right
+BALL_COLOURS = {'a1': (dict(body='2828d4', light='7ba8d6', shade='120a3e'), 'A'),
+                'b1': (dict(body='22cc38', light='73d6c0', shade='0e3c08'), 'B')}
 
 
 def piece_ball(record):
-    colour, letter = BALL_COLOURS[record]
+    pal, letter = BALL_COLOURS[record]
+    pal = {k: srgb(v) for k, v in pal.items()}
+    colour = pal['body']
     sc = reset()
     world()
     rect = texture_rect('AB_BUTTONG1', (64, 64))
@@ -455,7 +522,8 @@ def piece_ball(record):
                                      minor_segments=48, location=(0, 0, 0))
     ring = bpy.context.active_object
     bpy.ops.object.shade_smooth()
-    # the letter: inlaid in a pale tint of the ball, sunk in a bevelled groove (bump), a soft shadow at its inner edge
+    # the letter: engraved, the body's own colour in a bevelled groove (bump from the letter's distance field) with a dark line
+    # at its inner edge, as the N64 ball's
     field = image_from_array('letter_' + letter, letter_field(letter))
     m = M('ball_' + record)
     tc = m.nt.nodes.new('ShaderNodeTexCoord')
@@ -469,24 +537,46 @@ def piece_ball(record):
     tex.interpolation = 'Cubic'
     m.link(mp.outputs['Vector'], tex.inputs['Vector'])
     sep = m.node('ShaderNodeSeparateColor', Color=tex.outputs['Color'])
-    height, edge, inlay = sep.outputs[0], sep.outputs[1], sep.outputs[2]
+    height, edge = sep.outputs[0], sep.outputs[1]
     bump = m.node('ShaderNodeBump', Strength=0.9, Distance=0.035)
     m.link(m.math('MULTIPLY', height, -1.0), bump.inputs['Height'])
-    pale = tuple(0.30 + 0.62 * c for c in colour)
-    base = m.mix(inlay, colour, pale)
-    shadow = m.mix(m.math('MULTIPLY', edge, 0.75), base, tuple(c * 0.25 for c in colour))
-    # a deeper tone towards the rim (the enamel is thicker there), as a glass ball reads
-    lw = m.nt.nodes.new('ShaderNodeLayerWeight')
-    lw.inputs['Blend'].default_value = 0.35
-    m.link(bump.outputs['Normal'], lw.inputs['Normal'])
-    deep = m.mix(m.math('MULTIPLY', lw.outputs['Facing'], 0.55), shadow, tuple(c * 0.35 for c in colour))
-    shader = enamel(m, deep, roughness=0.18, normal=bump.outputs['Normal'], sss=0.2)
+    # painted light in the body's hue (the N64 ball's): the shade on the lower right, the body, a cool lit top left, no white
+    light = (-0.55, 0.62, 0.56)
+    turn = lambert(m, light, 0.0, 1.0, normal=bump.outputs['Normal'])
+    lit = m.mix(m.math('POWER', turn, 6.0), colour, pal['light'])
+    tone = m.mix(m.math('POWER', m.math('SUBTRACT', 1.0, turn), 1.2), lit, pal['shade'])
+    tone = m.mix(m.math('MINIMUM', m.math('MULTIPLY', edge, 1.6), 1.0), tone, pal['shade'])   # the letter's line, plainly drawn
+    shader = painted(m, tone, pal['light'], gloss=0.012, roughness=0.25, normal=bump.outputs['Normal'])
     ball.data.materials.append(m.done(shader))
     mr = M('rim')
-    ring.data.materials.append(mr.done(chrome(mr, tint=(0.85, 0.88, 0.95), roughness=0.1)))
+    ring.data.materials.append(mr.done(painted(mr, scale_colour(mr, pal['shade'], lambert(mr, light, 0.6, 1.6)),
+                                               pal['light'], gloss=0.01, roughness=0.2)))
     lights(R)
     camera(rect, 'cam')
     render(record, rect, (64, 64), {'flip_rows': True})
+
+
+# the pills' colours, sampled from the N64 pills as the game shows them (1920 x 1080, the pack off; track select and main
+# menu): the face's middle band, long edges and end (the original's sheen is that lighter middle band, in the face's own hue),
+# the bevel on the display's top side (pale grey-cyan, amber on the selected pill) and the thicker lower lip (teal, khaki),
+# the dark grooves, the walls (wall_hi on the pill's high-t side: the pale band over each blue pill; wall_lo on its low-t
+# side: the dark band under the title pill and over the selected pill; ui_pieces.py, ui_meshes.py WALL_T) and the hue of the
+# glossy layer
+PILL_COLOURS = {
+    'button': dict(face_mid='0073a5', face_edge='0026a0', face_end='001890', bevel_top='94a2a3', bevel_low='3a7c86',
+                   groove_top='061428', groove_low='00147e', outline='010309', wall_hi='93b0b0', wall_lo='152126',
+                   sheen='2a9ec0'),
+    'button_title': dict(face_mid='006ba0', face_edge='0028a3', face_end='001890', bevel_top='94a2a3', bevel_low='3a7c86',
+                         groove_top='061428', groove_low='00147e', outline='010309', wall_hi='93b0b0', wall_lo='152126',
+                         sheen='2a9ec0'),
+    'button_select': dict(face_mid='a8a82a', face_edge='8c8c00', face_end='4e1a00', bevel_top='7a5226', bevel_low='8e8a7c',
+                          groove_top='231804', groove_low='3e3500', outline='070400', wall_hi='7c776a', wall_lo='261a0a',
+                          sheen='c8a838'),
+}
+# the bands across the rim, distances in from the outline (Blender units; the pill's radius is 2.72), on the lit top and on the
+# lower lip, from the N64 art's rows (a texel is 0.244 here): the top a narrow lit bevel and a dark line before the face, the
+# bottom a dark outline, a wide teal (amber) lip and a dark groove, so the pill reads as a raised lozenge with a bevelled lip
+PILL_BANDS = {'top': (0.05, 0.36, 0.58), 'low': (0.14, 0.64, 0.86)}
 
 
 def piece_pill(record):
@@ -500,21 +590,20 @@ def piece_pill(record):
     co = max(abs(p[0]) for p in vs) * SCALE - ro         # 13.27
     select = record == 'button_select'
     title = record == 'button_title'
+    # the selected pill is seen from its back after its half turn about the screen's horizontal axis (row_pill: the X tilt by
+    # its angle), which shows its texture upside down: its rig, its painted light and its lower lip are mirrored top to bottom
+    # (flip) so that on the screen they sit where the blue pills' do
     flip = -1.0 if select else 1.0
-    if select:
-        face, rim_tint = (0.50, 0.32, 0.003), (1.0, 0.78, 0.35)
-    elif title:
-        face, rim_tint = (0.005, 0.09, 0.62), (0.75, 0.92, 1.0)
-    else:
-        face, rim_tint = (0.004, 0.10, 0.78), (0.50, 0.88, 1.0)
-
-    # the bands across the rim follow the N64 pill's: the mesh's rim slope is d 0 .. 0.62 (radius 272 to the inner face's
-    # 210), the face inside it (texels t 12 .. 29, the label centred on it): a dark edge line (it parts pills stacked close,
-    # as the N64's black line), a chrome bead, a dark groove at the face's edge, then the face
-    edge_w, bead_in, face_in = 0.12, 0.50, 0.62
+    pal = {k: srgb(v) for k, v in PILL_COLOURS[record].items()}
+    (e_t, b_t, f_t), (e_l, b_l, f_l) = PILL_BANDS['top'], PILL_BANDS['low']
 
     def fn(X, Y):
         d = stadium_sdf(X, Y, co, ro)
+        # 0 on the display's top side, 1 on the lower lip; the selected pill's amber runs further round its ends (the N64's)
+        low = smoothstep(0.25, 0.85, -flip * Y / ro) if select else smoothstep(-0.45, 0.45, -flip * Y / ro)
+        edge_w = e_t + (e_l - e_t) * low
+        bead_in = b_t + (b_l - b_t) * low
+        face_in = f_t + (f_l - f_t) * low
         bc, bh = (edge_w + bead_in) / 2, (bead_in - edge_w) / 2
         bead = 0.16 * np.sqrt(np.clip(1 - ((d - bc) / bh) ** 2, 0, 1))
         pillow = 0.05 + 0.55 * np.sqrt(np.clip(1 - (1 - np.clip(d / ro, 0, 1)) ** 2, 0, 1))
@@ -523,60 +612,75 @@ def piece_pill(record):
         groove = smoothstep(bead_in - 0.02, bead_in + 0.01, d) * (1 - smoothstep(face_in - 0.03, face_in + 0.01, d))
         rimm = smoothstep(edge_w - 0.01, edge_w + 0.03, d) * (1 - smoothstep(bead_in - 0.02, bead_in + 0.01, d))
         inside = (d >= 0).astype(np.float32)
-        return Z, {'mask': np.stack([outline, rimm, groove], -1).reshape(-1, 3), 'inside': inside.reshape(-1)}
+        return Z, {'mask': np.stack([outline, rimm, groove], -1).reshape(-1, 3), 'inside': inside.reshape(-1),
+                   'side': np.broadcast_to(low, d.shape).reshape(-1),
+                   'end': (smoothstep(co - 0.5 * ro, co + 0.9 * ro, np.abs(X)) ** 1.5).reshape(-1)}
 
     x0, x1, y0, y1 = rect
     hf = heightfield('pill', (x0 - 0.05, x1 + 0.05, -ro - 0.05, ro + 0.05), 0.012, fn)
     m = M(record)
     mk = m.attr('mask')
     ins = m.attr('inside')
+    side = m.attr('side').outputs[0]
+    end = m.attr('end').outputs[0]
     outline, rimm, groove = mk.outputs[0], mk.outputs[1], mk.outputs[2]
-    # the face: enamel, a little deeper in colour away from the light band
+    light = (-0.45, 0.80 * flip, 0.45)       # the painted light: top left on the screen
+    # the face: the original's soft vertical gradient, a deeper royal blue (olive) at both long edges to a lighter middle band,
+    # centred on the face between its two bands
     tc = m.nt.nodes.new('ShaderNodeTexCoord')
     sxyz = m.node('ShaderNodeSeparateXYZ', Vector=tc.outputs['Object'])
-    yy = m.math('MULTIPLY', sxyz.outputs['Y'], 1.0 / ro)
-    # deeper towards both long edges (a tube's falloff, centred on the face so the label sits in the middle of the light)
-    falloff = 0.62
-    tone = m.mix(m.math('MULTIPLY', m.math('MULTIPLY', yy, yy), falloff), face, tuple(c * 0.30 for c in face))
-    face_sh = enamel(m, tone, roughness=0.16, sss=0.1)
-    rim_sh = chrome(m, tint=rim_tint, roughness=0.22)
-    dark = m.node('ShaderNodeBsdfPrincipled', **{'Roughness': 0.25, 'Coat Weight': 1.0, 'Coat Roughness': 0.05})
-    dark.inputs['Base Color'].default_value = (0.004, 0.006, 0.012, 1)
+    f_top, f_low = ro - f_t, -(ro - f_l)
+    yc, yh = flip * (f_top + f_low) / 2, (f_top - f_low) / 2
+    yy = m.math('ABSOLUTE', m.math('MULTIPLY', m.math('SUBTRACT', sxyz.outputs['Y'], yc), 1.0 / yh))
+    ramp = m.node('ShaderNodeMapRange', **{'From Min': 0.12, 'From Max': 1.0, 'To Min': 0.0, 'To Max': 1.0})
+    ramp.interpolation_type = 'SMOOTHSTEP'
+    m.link(yy, ramp.inputs['Value'])
+    tone = m.mix(ramp.outputs['Result'], pal['face_mid'], pal['face_edge'])
+    # the face deepens towards the pill's end, to a dark royal blue (an orange brown on the selected pill), as the N64's
+    tone = m.mix(end, tone, pal['face_end'])
+    face_sh = painted(m, scale_colour(m, tone, lambert(m, light, 0.95, 1.0)), pal['sheen'], gloss=0.015, roughness=0.35)
+    # the bevel: lit top, the thicker lower lip a deeper tint; shaded by its slope (the bead's upper side catches the light)
+    bevel = m.mix(side, pal['bevel_top'], pal['bevel_low'])  # side: fn's lower-lip weight
+    rim_sh = painted(m, scale_colour(m, bevel, lambert(m, light, 0.40, 1.40)), pal['sheen'], gloss=0.04, roughness=0.28)
+    darkc = m.mix(side, pal['groove_top'], pal['groove_low'])
+    groove_sh = painted(m, darkc, pal['sheen'], gloss=0.03, roughness=0.3)
+    out_sh = painted(m, pal['outline'], pal['sheen'], gloss=0.02, roughness=0.3)
     s1 = m.mix_shader(rimm, face_sh, rim_sh)
-    s2 = m.mix_shader(m.math('MAXIMUM', outline, groove), s1, dark.outputs['BSDF'])
+    s2 = m.mix_shader(groove, s1, groove_sh)
+    s2 = m.mix_shader(outline, s2, out_sh)
     hold = m.node('ShaderNodeHoldout')
     s3 = m.mix_shader(ins.outputs[0], hold.outputs['Holdout'], s2)
     hf.data.materials.append(m.done(s3))
     if title:
-        # the title pill's stud: a pearl-white ball in a chrome collar on the centre of each end (the pack's title art has
-        # one there; the game mirrors the texture, so both ends get it)
+        # the title pill's stud: a ball in a collar on the centre of each end (the pack's title art has one there; the game
+        # mirrors the texture, so both ends get it), in the lower lip's teal (no pale or white glint: the original pill
+        # has no stud)
         kx, kr = -co, 0.30 * ro
         bpy.ops.mesh.primitive_uv_sphere_add(segments=96, ring_count=48, radius=kr, location=(kx, 0, 0.42))
         knob = bpy.context.active_object
         bpy.ops.object.shade_smooth()
         mk = M('stud')
-        knob.data.materials.append(mk.done(enamel(mk, (0.62, 0.66, 0.75), roughness=0.2, sss=0.25)))
+        knob.data.materials.append(mk.done(painted(mk, scale_colour(mk, pal['bevel_low'], lambert(mk, light, 0.35, 1.30)),
+                                                   pal['sheen'], gloss=0.03, roughness=0.25)))
         bpy.ops.mesh.primitive_torus_add(major_radius=kr * 1.08, minor_radius=kr * 0.14, major_segments=128,
                                          minor_segments=32, location=(kx, 0, 0.56))
         collar = bpy.context.active_object
         bpy.ops.object.shade_smooth()
         mc = M('collar')
-        collar.data.materials.append(mc.done(chrome(mc, tint=(0.75, 0.85, 1.0), roughness=0.12)))
-    # one rig for every pill (only the materials' colours differ). The selected pill is seen from its back after its half turn
-    # about the screen's horizontal axis (row_pill: the X tilt by its angle), which shows its texture upside down: its rig is
-    # mirrored top to bottom (flip) so that on the screen its lights sit where the blue pills' do (key top left, the same bands)
+        collar.data.materials.append(mc.done(painted(mc, scale_colour(mc, pal['bevel_low'], lambert(mc, light, 0.25, 1.0)),
+                                                     pal['sheen'], gloss=0.03, roughness=0.25)))
+    # one rig for every pill (only the colours differ), mirrored with the selected pill (flip); the lights show only in the
+    # glossy layer, tinted by the pill's hue
     lights(ro * 1.3, flip=flip, strip_len=2 * (co + ro) * 1.1, key=0.28, strip=200)
-    # a weaker strip below (display), so the face's light is balanced about its middle
-    area('strip_low', (0, -flip * 1.6 * ro * 1.3, 2.4 * ro * 1.3), (2 * (co + ro) * 1.1, 0.5 * ro * 1.3),
-         150 * (ro * 1.3) ** 2, shape='RECTANGLE', target=(0, -flip * 0.2 * ro * 1.3, 0))
     camera(rect, 'cam')
-    render(record, rect, (64, 32), {'flip_rows': True, 'dark_rows': 9})
+    wall = [[round(v / 255, 4) for v in bytes.fromhex(PILL_COLOURS[record][k])] for k in ('wall_hi', 'wall_lo')]
+    render(record, rect, (64, 32), {'flip_rows': True, 'dark_rows': 9, 'wall_rgb': wall})
 
 
 def piece_coin(record):
     sc = reset()
     # brushed metal shows its surroundings: a brighter dome overhead than the enamel pieces get
-    world(1.0, zenith=(0.16, 0.17, 0.20), horizon=(0.45, 0.5, 0.6))
+    world(1.0, zenith=(0.16, 0.17, 0.20), horizon=(0.32, 0.35, 0.42))
     rect = texture_rect('CURSORG1', (16, 16))
     m64 = ui_meshes.load(os.path.join(MESH_DIR, 'CURSORG1.json'))
     R = max(math.hypot(p[0], p[2]) for t in m64['triangles'] for p in t['p']) * SCALE      # 3.2
@@ -603,14 +707,15 @@ def piece_coin(record):
     ripple = m.math('SINE', m.math('MULTIPLY', ln.outputs['Value'], 70.0))
     bump = m.node('ShaderNodeBump', Strength=0.03, Distance=0.004)
     m.link(ripple, bump.inputs['Height'])
-    tint = (0.10, 0.32, 1.0) if blue else (0.55, 0.57, 0.62)
+    tint = (0.08, 0.26, 0.85) if blue else (0.30, 0.31, 0.34)     # the N64 coin's silver peaks at c7c7c8: never white
     sh = chrome(m, tint=tint, roughness=0.24 if blue else 0.2, aniso=0.6, normal=bump.outputs['Normal'])
     hold = m.node('ShaderNodeHoldout')
     hf.data.materials.append(m.done(m.mix_shader(ins.outputs[0], hold.outputs['Holdout'], sh)))
-    lights(R, key=0.25)
+    lights(R, key=0.10)     # the N64 coin's silver peaks at c7c7c8: the key's and the rim light's glints on its edge kept grey
+    bpy.data.objects['rim'].data.energy *= 0.3
     # two diagonal light streaks across the face (the coin's look in the N64 art), from thin strips straight above
     for k, off in enumerate((-0.35, 0.35)):
-        st = area('streak%d' % k, (off * R, -off * R, 4 * R), (5 * R, 0.22 * R), 22 * R * R, shape='RECTANGLE',
+        st = area('streak%d' % k, (off * R, -off * R, 4 * R), (5 * R, 0.22 * R), 8 * R * R, shape='RECTANGLE',
                   target=(off * R, -off * R, 0))
         st.rotation_euler[2] += math.pi / 4
     camera(rect, 'cam')
@@ -642,8 +747,11 @@ def piece_arrow(record):
     m = M(record)
     mk = m.attr('mask')
     ins = m.attr('inside')
-    frame_sh = enamel(m, (0.01, 0.12, 0.95), roughness=0.2, sss=0.0)
-    glass = m.node('ShaderNodeBsdfPrincipled', **{'Roughness': 0.1, 'Coat Weight': 0.6, 'Coat Roughness': 0.03,
+    # the frame painted in the N64 arrow's blue, lit from the top left, a faint glint in its own hue (the original's frame has
+    # no white); the glass a glowing green with a light coat
+    frame_sh = painted(m, scale_colour(m, srgb('2c54cc'), lambert(m, (-0.45, 0.8, 0.45), 0.55, 1.30)), srgb('5a8ae0'),
+                       gloss=0.08, roughness=0.22)
+    glass = m.node('ShaderNodeBsdfPrincipled', **{'Roughness': 0.1, 'Coat Weight': 0.15, 'Coat Roughness': 0.05,
                                                   'Emission Strength': 0.9})
     glass.inputs['Base Color'].default_value = (0.01, 0.55, 0.02, 1)
     glass.inputs['Emission Color'].default_value = (0.02, 0.70, 0.03, 1)
