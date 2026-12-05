@@ -188,6 +188,18 @@ EMSCRIPTEN_KEEPALIVE int web_match_results(unsigned online_match, unsigned out)
     return gcb_match_results((const OnlineMatch *)(uintptr_t)online_match, (OnlineResults *)(uintptr_t)out);
 }
 
+/* the battle team of each car slot and whether its paint is that team's colour, as i32 pairs at out (16 slots): team_table[slot] and
+ * 1 when SlotStatus.car_type is rgb_four[team] (the team colour a battle's car wears), else 0; tests of the online team pick */
+EMSCRIPTEN_KEEPALIVE void web_match_car_teams(unsigned out)
+{
+    int32_t *o = (int32_t *)(uintptr_t)out;
+    for (int s = 0; s < 16; s++) {
+        int t = team_table[s];
+        o[2 * s] = t;
+        o[2 * s + 1] = t >= 0 && t < 4 && slots[s].car_type == rgb_four[t];
+    }
+}
+
 /* the drone pilot's stick X for the car of the local player on controller `port` (a test driver of the page: RUSH_ONLINE_AUTOPILOT) */
 EMSCRIPTEN_KEEPALIVE int web_autopilot_stick(int port) { return gcb_autopilot_stick_car(gcb_player_car_of(port), 12); }
 

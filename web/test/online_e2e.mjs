@@ -143,6 +143,12 @@ if (settingsMode && !['race', 'circuit', 'battle', 'stunt'].includes(settingsMod
 // fe10_car.c option_team with one local player). Each team's frame is <out>/page<i>_team_<when>_<team>.png; report.teamChanges.
 const teamChange = args['team-change'] === '1';
 if (teamChange && mode !== 'battle' && settingsMode !== 'battle') throw new Error('--team-change needs a battle room (--mode battle)');
+// --team-pick T0,T1,..: a battle room with TEAMS on in which page i picks team T_i (0 BLUE, 1 RED, 2 YELLOW, 3 GREEN) in CHANGE CAR's TEAM
+// row (page 0 before the others join, the others after joining). Every page's room lobby must show every player's team (the seat list's
+// swatch: <out>/page<i>_lobby_teams.png), the match request must carry them, and the race runs as usual (each page's own car in its team's
+// colour: page<i>_race.png). The CREATE ROOM screen of the battle room must have no CATCH UP row (<out>/page0_create_battle.png).
+const teamPicks = args['team-pick'] !== undefined ? String(args['team-pick']).split(',').map(Number) : null;
+if (teamPicks && mode !== 'battle') throw new Error('--team-pick needs --mode battle');
 const keysPage = args['keys-page'] !== undefined ? Number(args['keys-page']) : -1;
 const keysAt = Number(args['keys-at'] || 600);
 const keyList = String(args.keys ?? 'Enter').split(',').filter(Boolean);
@@ -193,7 +199,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the ONLINE screens (game/boot/online_link.h online_screens_where): screen * 16 + row, + 256 with a name entry open
 const SC = { ONLINE: 0, CREATE: 1, BROWSE: 2, LOBBY: 3, RESULTS: 4 };
 const ONLINE_ROW = { BROWSE: 0, CREATE: 1, CODE: 2, QUICK: 3, NAME: 4 };
-const CREATE_ROW = { MAX: 2, MODE: 3, TRACK: 4, LAPS: 5, MINUTES: 8, CREATE: 12 };
+const CREATE_ROW = { MAX: 2, MODE: 3, TRACK: 4, LAPS: 5, TEAMS: 6, MINUTES: 8, CATCH_UP: 11, CREATE: 12 };   // CR_* (where reports them)
 // --race-seconds S: compare the hashes after S s of racing instead of awaiting the results (a battle's drone pilots never score)
 const raceSeconds = Number(args['race-seconds'] || 0);
 
@@ -601,6 +607,26 @@ async function changeTeam(p, when) {
   say(`page${p.i}: TEAM ${when}: ${steps.map((x) => `${x.from}->${x.to}`).join(' ')}; back in the room lobby`);
 }
 
+/** --team-pick: CHANGE CAR, down to TEAM, D-right until the TEAM row shows `want`, A back to the room lobby. */
+async function pickTeam(p, want) {
+  await selectRow(p, SC.LOBBY, LOBBY_ROW.CAR);
+  await act(p, 'KeyX', 'the car select', (s) => s.where === -1 && s.carRowKind >= 0, 4, 30000);
+  await fieldsPass(p, await fieldOf(p), 120, 30000);
+  for (let k = 0; k < 20 && (await state(p)).carRowKind !== CAR_ROW_TEAM; k++) { await press(p, 'ArrowDown'); await fieldsPass(p, await fieldOf(p), 10); }
+  for (let k = 0; k < 12 && (await state(p)).carTeam !== want; k++) { await press(p, 'ArrowRight'); await fieldsPass(p, await fieldOf(p), 10); }
+  if ((await state(p)).carTeam !== want) throw new Error(`page${p.i}: the TEAM row shows ${(await state(p)).carTeam}, not ${want}`);
+  await capture(p, `team_pick_${want}`);
+  await act(p, 'KeyX', 'back to the room lobby', (s) => screenOf(s.where) === SC.LOBBY && s.lobby.room.in_room, 4, 15000);
+  const end = Date.now() + 10000;
+  for (;;) {
+    const s = await state(p);
+    if (s.lobby.room.seats[s.lobby.room.your_seat]?.team === want) break;
+    if (Date.now() > end) throw new Error(`page${p.i}: the room has team ${s.lobby.room.seats[s.lobby.room.your_seat]?.team} for this player, not ${want}`);
+    await sleep(200);
+  }
+  say(`page${p.i}: TEAM ${want} picked; the room has it`);
+}
+
 /** Mid-race memory of every live page: the renderer processes' resident sizes, and each page's JS heap (CDP) and Wasm memories. */
 async function memoryProbe(live) {
   const perPage = await Promise.all(live.map(async (p) => {
@@ -654,6 +680,19 @@ try {
     await selectRow(host, SC.CREATE, CREATE_ROW.LAPS);
     await setByPresses(host, 'createLaps', laps);
   }
+  if (teamPicks) {
+    // TEAMS on; the rows the screen offers (CR_* as `where` reports them): a battle room has no CATCH UP (the drones' catch-up acts in races only)
+    await selectRow(host, SC.CREATE, CREATE_ROW.TEAMS);
+    await press(host, 'ArrowRight');
+    const rows = new Set();
+    for (let k = 0; k < 16; k++) { rows.add(rowOf((await state(host)).where)); await press(host, 'ArrowDown'); await sleep(120); }
+    report.createRows = [...rows].sort((a, b) => a - b);
+    if (rows.has(CREATE_ROW.CATCH_UP)) report.failures.push(`the battle room's CREATE ROOM screen offers CATCH UP (rows ${report.createRows.join(',')})`);
+    if (!rows.has(CREATE_ROW.CREATE)) report.failures.push(`the battle room's CREATE ROOM screen has no CREATE ROOM row (rows ${report.createRows.join(',')})`);
+    await selectRow(host, SC.CREATE, CREATE_ROW.CREATE);   // the list's foot on screen: AI FILL, AI LEVEL, then CREATE ROOM
+    await sleep(800);
+    report.createShot = await capture(host, 'create_battle');
+  }
   if (minutes !== null && (mode === 'battle' || mode === 'stunt')) {   // from the screen's 3 (checked in the room's settings below)
     await selectRow(host, SC.CREATE, CREATE_ROW.MINUTES);
     await setByPresses(host, 'createMinutes', minutes);
@@ -671,6 +710,11 @@ try {
   if (minutes !== null && hs.lobby.room.settings.minutes !== minutes) throw new Error(`the room has ${hs.lobby.room.settings.minutes} minutes, not ${minutes}`);
   if (carOf(host.i) !== null) await changeCar(host, carOf(host.i));
   if (teamChange) await changeTeam(host, 'host_before_join');
+  if (teamPicks) {
+    if (hs.lobby.room.settings.teams !== 1) throw new Error('the battle room has TEAMS off');
+    if (hs.lobby.room.settings.catch_up !== 1) report.failures.push(`the battle room has CATCH UP ${hs.lobby.room.settings.catch_up}, not the default`);
+    await pickTeam(host, teamPicks[0]);
+  }
   await capture(host, 'lobby');
 
   // the others browse and join it, then READY
@@ -684,6 +728,7 @@ try {
     await capture(p, `lobby_joined_${joinHow}`);
     if (carOf(p.i) !== null) await changeCar(p, carOf(p.i));
     if (teamChange) await changeTeam(p, 'guest_after_join');
+    if (teamPicks) await pickTeam(p, teamPicks[Math.min(p.i, teamPicks.length - 1)]);
     if (joined.lobby.room.seats[joined.lobby.room.your_seat]?.ready !== 1) {   // a seat taken back may be ready already
       await selectRow(p, SC.LOBBY, LOBBY_ROW.READY);
       await act(p, 'KeyX', 'READY', (s) => s.lobby.room.seats[s.lobby.room.your_seat]?.ready === 1, 4, 15000);   // a press toggles: give a busy page time to show it
@@ -961,6 +1006,25 @@ try {
     for (const p of pages) p.matchesBefore = (await state(p)).matches;
     say(`page${late.i}: ready for the next race`);
   }
+  if (teamPicks) {
+    // every page's room lobby shows every player's pick (the seat list's swatch draws online_battle_team: the pick, with TEAMS on)
+    const want = pages.map((p) => teamPicks[Math.min(p.i, teamPicks.length - 1)]);
+    const end = Date.now() + 15000;
+    let seen = null;
+    for (;;) {
+      seen = await Promise.all(pages.map(async (q) => {
+        const room = (await state(q)).lobby.room;
+        return pages.map((p) => room.seats.find((x) => x.kind === 1 && x.name === report.names[p.i])?.team);
+      }));
+      if (seen.every((row) => row.every((t, k) => t === want[k])) || Date.now() > end) break;
+      await sleep(500);
+    }
+    report.lobbyTeams = seen;
+    if (!seen.every((row) => row.every((t, k) => t === want[k]))) report.failures.push(`the room lobbies show teams ${JSON.stringify(seen)}, not ${want.join(',')} on every page`);
+    await sleep(1500);   // the screens draw the last poll
+    for (const p of pages) await capture(p, 'lobby_teams');
+    say(`every page's room lobby shows the teams ${want.join(',')}`);
+  }
   if (teamChange) {
     await changeTeam(host, 'host_after_join');
     await waitFor(host, 'everyone still ready', (s) => s.lobby.room.humans === seatedAtStart &&
@@ -994,6 +1058,16 @@ try {
 
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', raceWaitS * 1000)));
   say('every page is racing');
+  if (teamPicks) {
+    // the match request every page started from carries the picks, the same on every page
+    const want = pages.map((p) => teamPicks[Math.min(p.i, teamPicks.length - 1)]);
+    report.matchTeams = await Promise.all(pages.map(async (q) => {
+      const m = (await state(q)).lobby.match;
+      return pages.map((p) => m.seats.find((x) => x.kind === 1 && x.name === report.names[p.i])?.team);
+    }));
+    for (const [k, row] of report.matchTeams.entries())
+      if (!row.every((t, j) => t === want[j])) report.failures.push(`page${k}: the match request has teams ${row.join(',')}, not ${want.join(',')}`);
+  }
   // the race's own end screen, drawn while the page lingers after the end (phase 'finishing', LINGER_MS): page<i>_race_end.png
   // the page asks for the captures itself, on its first frame past the end and 1.5 s later (a loaded test machine's state polls come late)
   await Promise.all(pages.filter((p) => !p.closed).map((p) => p.page.evaluate(() => {

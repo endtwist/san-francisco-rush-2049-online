@@ -88,6 +88,7 @@ describe('the C layout of online_link.h', () => {
       ready: 1,
       is_host: 0,
       is_you: 1,
+      team: 2,
     };
     s.match.seed = 0xfedcba98;
     s.results.places[3].time_ms = 123456;
@@ -100,6 +101,7 @@ describe('the C layout of online_link.h', () => {
     a.text = 'FRIDAY NIGHT';
     a.settings.points = 9;
     a.filter_mode = -1;
+    a.team = 3;
     const mem = new Uint8Array(ACTION_SIZE + 16);
     encodeAction(a, mem, 16);
     expect(decodeAction(mem, 16)).toEqual(a);

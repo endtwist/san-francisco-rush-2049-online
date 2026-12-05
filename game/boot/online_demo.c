@@ -104,6 +104,7 @@ static void seat_human(OnlineSeat *seat, const char *name, int car, int ready, i
     seat->car = car;
     seat->ready = ready;
     seat->is_you = you;
+    seat->team = -1;
 }
 
 static void enter_demo_room(int index)
@@ -261,7 +262,7 @@ static void handle(const OnlineAction *a)
         publish_match(0);
         break;
     case ONLINE_ACT_CHANGE_CAR:
-        if (you) { you->car = a->value; you->colour = a->value2; }
+        if (you) { you->car = a->value; you->colour = a->value2; you->team = a->team; }
         break;
     case ONLINE_ACT_KICK:
         if (demo.room.you_are_host && a->value >= 0 && a->value < ONLINE_MAX_SEATS && a->value != demo.room.your_seat) {

@@ -193,6 +193,41 @@ describe('rooms', () => {
     expect((await h.call('POST', `/api/rooms/${room.id}/settings`, { laps: 2 })).body.error).toBe('not_host');
   });
 
+  it("keeps each player's battle team pick and puts it in the match seats", async () => {
+    const h = await player('HOST');
+    const { room } = await h.ok('POST', '/api/rooms', {
+      settings: { mode: 'battle', teams: true, maxSeats: 4 },
+    });
+    expect(room.members[0].team).toBe(-1); // no pick yet
+    const g = await player('GUEST');
+    await g.ok('POST', `/api/rooms/${room.id}/join`);
+    await h.ok('POST', `/api/rooms/${room.id}/ready`, { ready: false, car: 2, colour: 0, team: 3 });
+    const { room: r1 } = await g.ok('POST', `/api/rooms/${room.id}/ready`, { ready: true, car: 4, team: 1 });
+    expect(r1.members.map((m: any) => m.team)).toEqual([3, 1]);
+    // the pick stays when a later call leaves it out (READY alone)
+    await g.ok('POST', `/api/rooms/${room.id}/ready`, { ready: true });
+    for (const bad of [4, -2, 1.5, 'red']) {
+      expect(
+        (await g.call('POST', `/api/rooms/${room.id}/ready`, { ready: true, team: bad })).body.error,
+        String(bad),
+      ).toBe('bad_team');
+    }
+    const { room: r } = await h.ok('POST', `/api/rooms/${room.id}/start`);
+    expect(r.match.teams).toBe(true);
+    expect(r.match.seats.map((s: any) => s.team)).toEqual([3, 1, undefined, undefined]);
+  });
+
+  it('keeps CATCH UP at its default where no drones race (battle, stunt)', async () => {
+    expect(mergeSettings(DEFAULT_SETTINGS, { mode: 'battle', catchUp: false }).catchUp).toBe(
+      DEFAULT_SETTINGS.catchUp,
+    );
+    expect(mergeSettings(DEFAULT_SETTINGS, { mode: 'stunt', catchUp: false }).catchUp).toBe(
+      DEFAULT_SETTINGS.catchUp,
+    );
+    expect(mergeSettings(DEFAULT_SETTINGS, { mode: 'race', catchUp: false }).catchUp).toBe(false);
+    expect(mergeSettings(DEFAULT_SETTINGS, { mode: 'circuit', catchUp: false }).catchUp).toBe(false);
+  });
+
   it('starts a race when everyone is ready and builds the match request', async () => {
     const h = await player('HOST');
     const { room } = await h.ok('POST', '/api/rooms', {
