@@ -34,6 +34,9 @@ import common as P  # noqa: E402  (tools/parity/common: the road resource, glTF 
 
 VERSION = 1
 REACH = 0.45            # m: a drawn surface this close to a collision poly's plane is laid on it
+ROAD_REACH = 0.05       # m: the road and its paint are laid only on a poly this close to them: where the collision steps up under the
+                        # N64's road (its ramp up to a kerb, its painted edge line), the road stays as the game drew it (the cars' wheels
+                        # meet it there: render2/src/r2_contact.c settles them on what is drawn)
 LAYER = 0.25            # m: two drawn surfaces this close where they overlap are one layer (the later one gives way)
 STEP_MIN = 0.015        # m: a lower ground across a poly edge by more than this gets a face down to it
 EDGE_TOL = 0.1 * 0.3048 # m: the game's wheel query takes a poly for a point within 0.1 ft outside its edge (trk_poly_test: the
@@ -519,13 +522,28 @@ def write(g, bins, prims, path_gltf):
             for n in names:
                 cols[n] = [prim.attrs[n][prim.idx[0, 0]]] * 3
             nv = 3
-        for n in names:
-            arr = np.asarray(cols[n], np.float32)
+        # indexed: each distinct vertex (all its attributes the same) once
+        arrs = [np.asarray(cols[n], np.float32) for n in names]
+        allv = np.ascontiguousarray(np.concatenate(arrs, 1))
+        uniq, inv = np.unique(allv.view(np.dtype((np.void, allv.dtype.itemsize * allv.shape[1]))).ravel(), return_inverse=True)
+        first = np.full(len(uniq), -1, np.int64)
+        first[inv[::-1]] = np.arange(len(inv))[::-1]
+        nu = len(uniq)
+        for n, arr in zip(names, arrs):
+            arr = arr[first]
             typ = {1: 'SCALAR', 2: 'VEC2', 3: 'VEC3', 4: 'VEC4'}[arr.shape[1]]
             prim.p['attributes'][n] = add_acc(arr, typ, 5126, 34962, minmax=(n == 'POSITION'))
-        ind = np.arange(nv, dtype=np.uint32 if nv > 65535 else np.uint16)
-        prim.p['indices'] = add_acc(ind, 'SCALAR', 5125 if nv > 65535 else 5123, 34963)
-    # compact: keep the views the accessors use
+        ind = inv.astype(np.uint32 if nu > 65535 else np.uint16)
+        prim.p['indices'] = add_acc(ind, 'SCALAR', 5125 if nu > 65535 else 5123, 34963)
+    # compact: only the accessors the meshes use (the changed primitives' old ones go), only the views those and the images use
+    keep_acc = sorted({a for m in g['meshes'] for pr in m['primitives'] for a in list(pr['attributes'].values()) + ([pr['indices']] if 'indices' in pr else [])})
+    amap = {a: i for i, a in enumerate(keep_acc)}
+    g['accessors'] = [g['accessors'][a] for a in keep_acc]
+    for m in g['meshes']:
+        for pr in m['primitives']:
+            pr['attributes'] = {k: amap[v] for k, v in pr['attributes'].items()}
+            if 'indices' in pr:
+                pr['indices'] = amap[pr['indices']]
     used = sorted({a['bufferView'] for a in g['accessors'] if 'bufferView' in a} | {im['bufferView'] for im in g.get('images', []) if 'bufferView' in im})
     out = bytearray()
     remap = {}
@@ -616,7 +634,7 @@ def main():
                 if cls == 'road_asphalt':
                     road_pieces[(ip, t)] = pieces
                 for pc in pieces:
-                    a, b = lay(pr, t, pc, col, steps)
+                    a, b = lay(pr, t, pc, col, steps, reach=ROAD_REACH if cls == 'road_asphalt' else REACH)
                     stats['pieces_laid'] += a
                     stats['pieces_kept'] += b
     # any other opaque face lying on the drivable ground within GROUND_REACH (after the base surfaces, less what they cover)
@@ -686,7 +704,7 @@ def main():
                 lay(pr, t, ccw(T[:, [0, 2]].copy()), col, None)
                 continue
             for pc in road_pieces[(best[1], best[2])]:
-                lay(pr, t, pc, col, None)
+                lay(pr, t, pc, col, None, reach=ROAD_REACH)
     # the rails and the slot: laid on the collision, drawn as decals
     for pr in prims:
         if pr.mat not in DECAL:

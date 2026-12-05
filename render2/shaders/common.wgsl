@@ -48,7 +48,7 @@ struct Light {
     spotOffset: f32,                // -cos outer * spotScale
     radius: f32,                    // the emitter's radius (soft specular)
     pad0: f32,
-    pad1: f32,
+    near: f32,                      // the distance (m) its light stops growing at, nearer than which it is not brighter (0: 10 cm)
 };
 
 struct ClusterRange { offset: u32, count: u32 };
@@ -83,12 +83,13 @@ fn light_vector(l: Light, p: vec3f, r: vec3f) -> vec4f {
     return vec4f(normalize(closest), length(toLight));
 }
 
-fn falloff(distance: f32, range: f32) -> f32 {
-    let d2 = distance * distance;
+fn falloff_near(distance: f32, range: f32, near: f32) -> f32 {
+    let d2 = max(distance * distance, near * near);
     let x = distance / range;
     let w = clamp(1.0 - x * x * x * x, 0.0, 1.0);
     return w * w / max(d2, 0.01);
 }
+fn falloff(distance: f32, range: f32) -> f32 { return falloff_near(distance, range, 0.0); }
 
 // a light's intensity towards p (W/sr times the cone), without the 1 / d^2
 fn emission_towards(l: Light, fromLight: vec3f) -> vec3f {
@@ -118,7 +119,7 @@ fn shade_light(s: Surface, l: Light) -> vec3f {
     let ld = toLight / max(d, 1e-4);
     let nl = dot(s.normal, ld);
     if (nl <= 0.0) { return vec3f(0.0); }
-    let intensity = emission_towards(l, -ld) * falloff(d, l.range);
+    let intensity = emission_towards(l, -ld) * falloff_near(d, l.range, l.near);
     let a = max(s.roughness * s.roughness, 0.002);
     let r = reflect(-s.view, s.normal);
     let lv = light_vector(l, s.position, r);

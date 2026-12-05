@@ -147,7 +147,7 @@ typedef struct {
     float position[3]; float range;
     float radiance[3]; uint32_t kind;
     float direction[3]; float spotScale;
-    float spotOffset; float radius; float pad0, pad1;
+    float spotOffset; float radius; float pad0, near;   /* near: nearer than this it is no brighter (scene.wgsl falloff_near; 0: 10 cm) */
 } R2GpuLight;   /* = common.wgsl Light (64 bytes) */
 
 /* the game's own track (r2_track.c) */
@@ -220,6 +220,9 @@ struct R2Renderer {
     uint32_t *solidStart, *solidTris; int solidBuilt;    /* every world triangle but the level ground, same cells as the ground's */
     int clipEye, clipCar; float clipEyeAt[3], clipCarAt[3];
     float wheelRec[R2_MAX_WHEELS][R2_WHEEL_FLOATS]; int nwheels;   /* each wheel's contact with the visible ground this frame (r2_contact.c) */
+    int wheelPart[R2_MAX_WHEELS];                                   /* its part (R2_OBJECT_PARTS + k) */
+    float settleAt[R2_MAX_CARS][3], settleDrop[R2_MAX_CARS]; int nsettle;
+    float wheelAt[R2_MAX_WHEELS][3], wheelDrop[R2_MAX_WHEELS]; int nwheelDrop;   /* last frame's wheels: where, how far each was let down */   /* last frame's settled cars: where, how far down (r2_contact_settle) */
     unsigned char *contactDecal; int contactDecalBuilt;            /* per world triangle: a decal (no depth fight with what it lies on) */
     int groundValid; float groundAt[3], groundGap;   /* the player's car: its body's bottom against the rebuilt ground under it (before the lift) */   /* this frame: the eye / the player's car inside the rebuilt street's solids */
     R2Texture2 overlay; int overlayOn;                 /* the host's 2D layer (render2_overlay_texture), this frame */
@@ -262,7 +265,7 @@ struct R2Renderer {
     float exposureEv, giScale, emissiveScale, fogDensity, fogSkyShare, bloomIntensity, specularIntensity, probeDiffuse,
           lightRadius, wetness, taaBlend, ssrMaxRoughness, lightThreshold, contrast, saturation, moonScale, skyScale, lightScale,
           aoRadius, aoStrength, reflectionResolve, trackLight, roadWet, trackGlow, trackLights, trackLightsNear, carFill, tailCards, carConform,
-          contactShadow;
+          contactShadow, contactSettle;
     int debugView;
 };
 
@@ -278,6 +281,7 @@ void r2_cars_init(R2Renderer *r);
 void r2_cars_frame(R2Renderer *r);
 /* r2_contact.c */
 void r2_contact_frame(R2Renderer *r);
+void r2_contact_settle(R2Renderer *r);
 int r2_contact_shadows(const R2Renderer *r, float info[4], float (*out)[4], int max);
 
 /* r2_track.c */

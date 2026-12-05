@@ -81,6 +81,38 @@
     // the ground render2 draws (render2/src/r2_contact.c, 16 floats each), as globalThis.rushContacts [{field, w: [...]}]
     const contactLog = new URLSearchParams(location.search).get('RUSH_CONTACT_LOG') === '1';
     const wheelBuf = M._malloc(64 * 16 * 4);
+    // RUSH_R2_LOWCAM=1 (debug, off by default; review clips only): render2 draws from a low camera beside the car nearest the game's
+    // eye, 35 cm over the ground under its wheels, 3.2 m to its side and a little behind, looking at its wheels (the game's camera and
+    // everything it decides are untouched; the game draws from its own camera, render2 only looks from elsewhere)
+    const lowCam = new URLSearchParams(location.search).get('RUSH_R2_LOWCAM') === '1';
+    const lowState = { pos: null, dir: null, ground: null };
+    const lowCamera = (eye, n) => {
+      let best = -1, bd = 1e9;
+      for (let i = 0; i < n; i++) {
+        const w = state.cars[i].world, d = (w[12] - eye[0]) ** 2 + (w[13] - eye[1]) ** 2 + (w[14] - eye[2]) ** 2;
+        if (state.cars[i].model >= 0 && d < bd) { bd = d; best = i; }
+      }
+      if (best < 0) return null;
+      const w = state.cars[best].world, p = [w[12], w[13], w[14]];
+      if (lowState.pos) {
+        const d = [p[0] - lowState.pos[0], 0, p[2] - lowState.pos[2]], l = Math.hypot(d[0], d[2]);
+        if (l > 0.02) { const nd = [d[0] / l, 0, d[2] / l]; lowState.dir = lowState.dir ? [lowState.dir[0] * 0.9 + nd[0] * 0.1, 0, lowState.dir[2] * 0.9 + nd[2] * 0.1] : nd; }
+      }
+      lowState.pos = p;
+      if (!lowState.dir) return null;
+      const dl = Math.hypot(lowState.dir[0], lowState.dir[2]), f = [lowState.dir[0] / dl, 0, lowState.dir[2] / dl], r = [-f[2], 0, f[0]];
+      const nw = M._r2web_wheel_contacts(wheelBuf, 64), wc = M.HEAPF32.subarray(wheelBuf >> 2, (wheelBuf >> 2) + 16 * nw);
+      let g = null;
+      for (let k = 0; k < nw; k++) {
+        const o = wc.subarray(16 * k, 16 * k + 16);
+        if (Math.hypot(o[1] - p[0], o[3] - p[2]) < 3 && Number.isFinite(o[14])) g = g === null ? o[14] : Math.min(g, o[14]);
+      }
+      if (g !== null) lowState.ground = lowState.ground === null ? g : lowState.ground * 0.8 + g * 0.2;
+      const gy = lowState.ground === null ? p[1] - 0.5 : lowState.ground;
+      const e = [p[0] + r[0] * 3.2 - f[0] * 1.2, gy + 0.35, p[2] + r[2] * 3.2 - f[2] * 1.2];
+      const t = [p[0], gy + 0.25, p[2]], fw = [t[0] - e[0], t[1] - e[1], t[2] - e[2]], fl = Math.hypot(...fw);
+      return { eye: e, forward: fw.map((v) => v / fl), up: [0, 1, 0] };
+    };
     if (contactLog) globalThis.rushContacts = [];
     requestAnimationFrame(watch);
     globalThis.rushRender2 = {
@@ -97,13 +129,14 @@
       },
       // the last car's lights: the game's brake lights (0 / 1), the headlights (night)
       carLights: (brake, headlights) => { const c = state.cars[state.cars.length - 1]; if (c) { c.brake = brake; c.headlights = headlights; } },
-      // the game's wheels (Rush2049-Win/src/hle_render2.c): a mesh per object and level of detail, sent again when a frame has more of
-      // its triangles (one the game clipped), then placed each frame
+      // the game's wheels (Rush2049-Win/src/hle_render2.c): a mesh per object and level of detail, sent again as the host gathers more of
+      // its triangles over frames (a frame holds only the faces turned to the camera), rebuilt in its own slot; then placed each frame
       hasMesh: (key, triangles) => { const m = state.meshes.get(key); return m && m.triangles >= triangles ? 1 : 0; },
       mesh: (key, triangles, bytes, kind) => {
         const p = M._malloc(bytes.length);
         M.HEAPU8.set(bytes, p);
-        const id = M._r2web_mesh(p, bytes.length, kind);
+        const old = state.meshes.get(key);
+        const id = old ? M._r2web_mesh_replace(old.id, p, bytes.length, kind) : M._r2web_mesh(p, bytes.length, kind);
         M._free(p);
         if (id >= 0) state.meshes.set(key, { id, triangles });
       },
@@ -116,6 +149,7 @@
       },
       // player: the car nearest the eye drawn this frame (1), not (0), no car near the eye (-1): stats() counts them
       frame: (eye, forward, up, fovY, player, projection, field) => {
+        if (lowCam) { const lc = lowCamera(eye, Math.min(state.cars.length, 16)); if (lc) { eye = lc.eye; forward = lc.forward; up = lc.up; projection = [0, 0, 0]; } }
         stats.r2++;
         if (player === 1) stats.playerDrawn++; else if (player === 0) { stats.playerMissing++; if (stats.missingLog++ < 20) console.log('[render2] player car missing: render2 frame ' + stats.r2); }
         else { stats.noCarNear++; if (player === -1) stats.noCarCalls++; else if (player === -2) stats.noCarWithin60m++; else stats.noCarOnGameScreen++; }

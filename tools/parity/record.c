@@ -12,7 +12,7 @@
  *                camera's eye (views[0]) and every 6th field every car's position
  *   OUT.wheels.tsv  with RECORD_WHEELS=1 (tools/contact/gap.py): per field, each car in the race (kind 1, 2) and wheel, the physics'
  *                tyre contact point (Car TIRERWR, world feet), its suspension compression (suscomp: negative off the ground) and its road
- *                codes (roadcode, sviscode: 8 airborne); read only, the drive is the same
+ *                codes (roadcode, sviscode: 8 airborne) and its tyre radius (tire*_tradius); read only, the drive is the same
  *   record OUT_PREFIX [max_seconds]
  */
 #include "gcb_drive.h"
@@ -51,7 +51,7 @@ int main(int argc, char **argv)
     if (getenv("RECORD_WHEELS") && atoi(getenv("RECORD_WHEELS"))) {
         snprintf(path, sizeof path, "%s.wheels.tsv", argv[1]);
         wt = fopen(path, "w");
-        if (wt) fprintf(wt, "field\tcar\twheel\tx\ty\tz\tsuscomp\troadcode\tsviscode\n");
+        if (wt) fprintf(wt, "field\tcar\twheel\tx\ty\tz\tsuscomp\troadcode\tsviscode\ttradius\n");
     }
     GcbBootInfo bi;
     int goField = -1, held = 0, cur = 0, lastLap = -1, lapStart = 0, stuck = 0, reverseUntil = -1, finished = 0, crashes = 0, respawns = 0;
@@ -127,9 +127,10 @@ int main(int argc, char **argv)
                 const Car *m = &cars[i];
                 const float *tp = &m->TIRERWR_0_x, *sc = &m->suscomp_0;
                 const int32_t *rc = &m->roadcode_0;
+                const float tr[4] = { m->tire0_tradius, m->tire1_tradius, m->tire2_tradius, m->tire3_tradius };
                 for (int k = 0; k < 4; k++)
-                    fprintf(wt, "%ld\t%d\t%d\t%.4f\t%.4f\t%.4f\t%.4f\t%d\t%d\n", f, i, k, tp[3 * k], tp[3 * k + 1], tp[3 * k + 2], sc[k], (int)rc[k],
-                            (int)(&m->sviscode[0])[k]);
+                    fprintf(wt, "%ld\t%d\t%d\t%.4f\t%.4f\t%.4f\t%.4f\t%d\t%d\t%.4f\n", f, i, k, tp[3 * k], tp[3 * k + 1], tp[3 * k + 2], sc[k], (int)rc[k],
+                            (int)(&m->sviscode[0])[k], tr[k]);
             }
         gcb_set_pad(0, (uint16_t)buttons, (int8_t)sx, 0);
         gd_tick(1);

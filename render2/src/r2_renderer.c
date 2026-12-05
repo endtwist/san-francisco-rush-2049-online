@@ -176,7 +176,6 @@ void render2_frame(R2Renderer *r, const R2Camera *camera, WGPUTextureView target
     if (resized || r->frameGroupsDirty) { r2_passes_bind(r); r->frameGroupsDirty = 0; r->historyValid = 0; }
     camera_matrices(r, camera);
     r2_cars_frame(r);
-    r2_contact_frame(r);
     r2_shadow_cascades(r);
     for (int c = 0; c < R2_CASCADES; c++) wgpuQueueWriteBuffer(r->queue, r->shadowPassUniforms, (uint64_t)c * 256, r->cascades[c], 64);
     r2_write_frame_uniforms(r, r->view, r->proj, r->unjittered, 0, r->out.width, r->out.height);

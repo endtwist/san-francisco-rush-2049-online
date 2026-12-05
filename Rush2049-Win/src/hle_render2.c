@@ -265,6 +265,135 @@ static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const 
     *triangles = nv / 3;
     return blob;
 }
+
+/* ---- a car part's whole mesh, gathered over frames ----
+ * A frame holds only the triangles the game kept: the ones facing the camera and on screen (game/render rdl_interp.c emit_tri culls
+ * the back faces and the ones off screen, as the N64's microcode does). A spinning wheel shows a different half of its tyre from one
+ * frame to the next, so one frame's triangles drew render2 a slab of a tyre. Each mesh (by key) keeps every triangle it has been seen
+ * with, in its model space, and its parts' texels; render2 gets the mesh again whenever it grows, until it has not grown for a while. */
+enum { PART_LIBS = 512, LIB_PARTS = 32, LIB_STABLE = 90 };
+typedef struct { int w, h, clamp; unsigned char *px; float *tri; int ntri, cap; } LibPart;   /* tri: 3 x (pos 3, uv 2) per triangle */
+typedef struct { char key[64]; LibPart part[LIB_PARTS]; int nparts, ntris, sent, quiet; } PartLib;
+static PartLib *g_libs; static int g_nlibs;
+
+static PartLib *part_lib(const char *key)
+{
+    if (!g_libs) g_libs = calloc(PART_LIBS, sizeof *g_libs);
+    if (!g_libs) return NULL;
+    for (int i = 0; i < g_nlibs; i++) if (!strcmp(g_libs[i].key, key)) return &g_libs[i];
+    if (g_nlibs >= PART_LIBS) return NULL;
+    PartLib *l = &g_libs[g_nlibs++];
+    snprintf(l->key, sizeof l->key, "%s", key);
+    return l;
+}
+
+static int same_tri(const float *a, const float *b)
+{
+    for (int r = 0; r < 3; r++) {   /* the same three corners, in any rotation */
+        int ok = 1;
+        for (int k = 0; k < 3 && ok; k++)
+            for (int c = 0; c < 3 && ok; c++) ok = fabsf(a[5 * k + c] - b[5 * ((k + r) % 3) + c]) < 2e-3f;
+        if (ok) return 1;
+    }
+    return 0;
+}
+
+/* this frame's mesh blob (wheel_mesh's) into the library; 1 when the library grew */
+static int part_lib_merge(PartLib *l, const unsigned char *blob)
+{
+    uint32_t nv, np;
+    memcpy(&nv, blob + 4, 4); memcpy(&np, blob + 8, 4);
+    const unsigned char *vb = blob + 12, *pb = vb + (size_t)nv * 32, *px = pb + (size_t)np * 20;
+    int grew = 0;
+    for (uint32_t p = 0; p < np; p++) {
+        uint32_t first, count, w, h, clamp;
+        memcpy(&first, pb + p * 20, 4); memcpy(&count, pb + p * 20 + 4, 4); memcpy(&w, pb + p * 20 + 8, 4); memcpy(&h, pb + p * 20 + 12, 4);
+        memcpy(&clamp, pb + p * 20 + 16, 4);
+        size_t bytes = (size_t)w * h * 4;
+        LibPart *lp = NULL;
+        for (int q = 0; q < l->nparts; q++)
+            if (l->part[q].w == (int)w && l->part[q].h == (int)h && l->part[q].clamp == (int)clamp && !memcmp(l->part[q].px, px, bytes)) { lp = &l->part[q]; break; }
+        if (!lp && l->nparts < LIB_PARTS) {
+            lp = &l->part[l->nparts];
+            memset(lp, 0, sizeof *lp);
+            lp->w = (int)w; lp->h = (int)h; lp->clamp = (int)clamp;
+            lp->px = malloc(bytes);
+            if (lp->px) { memcpy(lp->px, px, bytes); l->nparts++; } else lp = NULL;
+        }
+        px += bytes;
+        if (!lp) continue;
+        for (uint32_t t = 0; t + 2 < count; t += 3) {
+            float tri[15];
+            for (int k = 0; k < 3; k++) { memcpy(tri + 5 * k, vb + (size_t)(first + t + k) * 32, 12); memcpy(tri + 5 * k + 3, vb + (size_t)(first + t + k) * 32 + 24, 8); }
+            int dup = 0;
+            for (int u = 0; u < lp->ntri && !dup; u++) dup = same_tri(lp->tri + 15 * u, tri);
+            if (dup) continue;
+            if (lp->ntri >= lp->cap) {
+                int cap = lp->cap ? lp->cap * 2 : 64;
+                float *nt = realloc(lp->tri, sizeof(float) * 15 * (size_t)cap);
+                if (!nt) continue;
+                lp->tri = nt; lp->cap = cap;
+            }
+            memcpy(lp->tri + 15 * lp->ntri++, tri, sizeof tri);
+            l->ntris++;
+            grew = 1;
+        }
+    }
+    return grew;
+}
+
+/* the library as a mesh blob (render2.h render2_mesh), normals welded away from the centre as wheel_mesh makes them */
+static unsigned char *part_lib_blob(const PartLib *l, size_t *length)
+{
+    int nv = 3 * l->ntris;
+    size_t pixelBytes = 0;
+    for (int q = 0; q < l->nparts; q++) pixelBytes += (size_t)l->part[q].w * l->part[q].h * 4;
+    size_t len = 12 + (size_t)nv * 32 + (size_t)l->nparts * 20 + pixelBytes;
+    unsigned char *blob = malloc(len);
+    float *pos = malloc(sizeof(float) * 3 * (size_t)nv + 1), *face = malloc(sizeof(float) * (size_t)nv + 1);
+    if (!blob || !pos || !face || nv == 0) { free(blob); free(pos); free(face); return NULL; }
+    memcpy(blob, "R2MS", 4); put32(blob + 4, (uint32_t)nv); put32(blob + 8, (uint32_t)l->nparts);
+    unsigned char *vb = blob + 12, *pb = vb + (size_t)nv * 32, *px = pb + (size_t)l->nparts * 20;
+    float centre[3] = { 0, 0, 0 };
+    int at = 0;
+    for (int q = 0; q < l->nparts; q++) {
+        const LibPart *lp = &l->part[q];
+        put32(pb + q * 20, (uint32_t)at); put32(pb + q * 20 + 4, (uint32_t)(3 * lp->ntri)); put32(pb + q * 20 + 8, (uint32_t)lp->w);
+        put32(pb + q * 20 + 12, (uint32_t)lp->h); put32(pb + q * 20 + 16, (uint32_t)lp->clamp);
+        memcpy(px, lp->px, (size_t)lp->w * lp->h * 4);
+        px += (size_t)lp->w * lp->h * 4;
+        for (int u = 0; u < 3 * lp->ntri; u++, at++) {
+            memcpy(pos + 3 * at, lp->tri + 5 * u, 12);
+            memcpy(vb + (size_t)at * 32 + 24, lp->tri + 5 * u + 3, 8);
+            for (int c = 0; c < 3; c++) centre[c] += lp->tri[5 * u + c] / (float)nv;
+        }
+    }
+    for (int tri = 0; tri < nv / 3; tri++) {
+        const float *a = pos + 9 * tri, *b = a + 3, *c = a + 6;
+        float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+        float n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+        float ln = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        float out[3] = { (a[0] + b[0] + c[0]) / 3 - centre[0], (a[1] + b[1] + c[1]) / 3 - centre[1], (a[2] + b[2] + c[2]) / 3 - centre[2] };
+        float sign = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0 ? -1.0f : 1.0f;
+        for (int k = 0; k < 3; k++) face[3 * tri + k] = ln > 1e-12f ? n[k] / ln * sign : 0;
+    }
+    for (int v = 0; v < nv; v++) {
+        const float *fv = face + 3 * (v / 3), *q = pos + 3 * v;
+        float sum[3] = { 0, 0, 0 };
+        for (int u = 0; u < nv; u++) {
+            const float *pu = pos + 3 * u, *fu = face + 3 * (u / 3);
+            if (fabsf(pu[0] - q[0]) + fabsf(pu[1] - q[1]) + fabsf(pu[2] - q[2]) > 1e-3f) continue;
+            if (fu[0] * fv[0] + fu[1] * fv[1] + fu[2] * fv[2] < 0.5f) continue;
+            for (int k = 0; k < 3; k++) sum[k] += fu[k];
+        }
+        float ln = sqrtf(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]), nrm[3];
+        for (int k = 0; k < 3; k++) nrm[k] = ln > 0 ? sum[k] / ln : fv[k];
+        memcpy(vb + (size_t)v * 32, q, 12); memcpy(vb + (size_t)v * 32 + 12, nrm, 12);
+    }
+    free(pos); free(face);
+    *length = len;
+    return blob;
+}
 #endif
 
 #ifdef __EMSCRIPTEN__
@@ -436,7 +565,9 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
                 if (!seen && nwarned < 64) { warned[nwarned++] = key; fprintf(stderr, "[render2] track texture %016llx (%dx%d) has no texels: its draws left out\n", (unsigned long long)key, ti < f->ntex ? f->tex[ti].w : 0, ti < f->ntex ? f->tex[ti].h : 0); }
                 continue;
             }
-            int blendKind = st.blend == 2 ? 16 : st.blend == 1 && (soft || fading) ? 32 : 0;   /* additive glows; smoke, soft glows, fades: blended */
+            /* additive glows; smoke, soft glows, fades, and an alpha-blended draw that writes no depth (an effect: the sparks and dust of a car
+             * scraping a wall; drawn as a cut-out they were big opaque shapes): blended, as the game draws them */
+            int blendKind = st.blend == 2 ? 16 : st.blend == 1 && (soft || fading || !st.zupd) ? 32 : 0;
             const HleTile *t = &d->tiles[d->texTile >= 0 && d->texTile < 8 ? d->texTile : 0];
             float fs = shift_factor(t->shifts), ft = shift_factor(t->shiftt), us = (float)t->uls / 4, ut = (float)t->ult / 4;
             float w = tex >= 0 ? (float)f->tex[ti].w : 1, h = tex >= 0 ? (float)f->tex[ti].h : 1;
@@ -762,11 +893,22 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
                     if (f->draws[k].kind == 0) tris += (int)(f->draws[k].n / 3);
                 if (tris == 0) continue;
                 float toModel[16];
-                if (!r2bridge_has_mesh(key, tris) && m4_invert(call->mv, toModel)) {   /* the frame's positions are the model's times mv */
+                PartLib *lib = part_lib(key);
+                /* (gathered over frames: every frame while it grows, then every 8th until it has stopped growing for LIB_STABLE looks) */
+                int look = !lib ? !r2bridge_has_mesh(key, tris) : (lib->quiet < LIB_STABLE && (lib->quiet < 8 || (f->serial & 7) == 0));
+                if (look && m4_invert(call->mv, toModel)) {   /* the frame's positions are the model's times mv */
                     size_t len = 0;
                     int triangles = 0;
                     unsigned char *blob = wheel_mesh(r, f, call, toModel, sheen, &len, &triangles);
-                    if (blob) { r2bridge_mesh(key, tris, blob, (int)len, wheel ? 2 : sheen ? 7 : 0); free(blob); }
+                    if (blob && lib) {
+                        if (part_lib_merge(lib, blob)) lib->quiet = 0; else lib->quiet++;
+                        if (lib->ntris > lib->sent) {
+                            size_t ll = 0;
+                            unsigned char *lb = part_lib_blob(lib, &ll);
+                            if (lb) { r2bridge_mesh(key, lib->ntris, lb, (int)ll, wheel ? 2 : sheen ? 7 : 0); lib->sent = lib->ntris; free(lb); }
+                        }
+                    } else if (blob) r2bridge_mesh(key, tris, blob, (int)len, wheel ? 2 : sheen ? 7 : 0);
+                    free(blob);
                 }
                 r2bridge_part(key, world[0], world[1], world[2], world[3], world[4], world[5], world[6], world[7], world[8], world[9], world[10],
                               world[11], world[12], world[13], world[14], world[15]);

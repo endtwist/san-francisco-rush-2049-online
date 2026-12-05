@@ -138,7 +138,7 @@ def main():
         byf[f] = G[G[:, 0] == f]
     centre_game = S.game(R[:, 2:5])
     match = np.full(len(R), -1, np.int64)
-    gw = np.full((len(R), 9), np.nan)
+    gw = np.full((len(R), G.shape[1]), np.nan)
     for i in range(len(R)):
         f = int(R[i, 0])
         best = 1.2 / C.FT
@@ -230,12 +230,12 @@ def main():
     s_ft = ss[k]
     valid = grounded & np.isfinite(gap) & np.isfinite(col_y)
     with open(os.path.join(a.out, 'gap.tsv'), 'w') as f:
-        f.write('field\tcar\twheel\tgame_x\tgame_y\tgame_z\ts_ft\tclass\tcollision_y_m\tvisible_y_m\tgap_cm\ttyre_cm\tgrounded\tfight\tnear\tsource\tgltf_x\tgltf_z\n')
+        f.write('field\tcar\twheel\tgame_x\tgame_y\tgame_z\ts_ft\tclass\tcollision_y_m\tvisible_y_m\tgap_cm\ttyre_cm\tgrounded\tfight\tnear\tsource\tgltf_x\tgltf_z\tsuscomp_ft\n')
         for i in range(len(R)):
-            f.write('%d\t%d\t%d\t%.2f\t%.3f\t%.2f\t%.0f\t%s\t%.4f\t%.4f\t%.2f\t%.2f\t%d\t%d\t%d\t%d\t%.2f\t%.2f\n' % (
+            f.write('%d\t%d\t%d\t%.2f\t%.3f\t%.2f\t%.0f\t%s\t%.4f\t%.4f\t%.2f\t%.2f\t%d\t%d\t%d\t%d\t%.2f\t%.2f\t%.4f\n' % (
                 R[i, 0], R[i, 1], gw[i, 2] if matched[i] else -1, cp[i, 0], cp[i, 1], cp[i, 2], s_ft[i], cls[i], col_gl[i], vis[i],
                 gap[i], tyre[i], grounded[i], fight[i], near_rt[i] if np.isfinite(near_rt[i]) else -1, src[i] if np.isfinite(src[i]) else -1,
-                contact_gl[i, 0], contact_gl[i, 2]))
+                contact_gl[i, 0], contact_gl[i, 2], gw[i, 6]))
     res = {'label': a.label, 'contacts': a.contacts, 'scene': os.path.abspath(a.scene), 'samples': int(len(R)), 'frames': int(len(fields)),
            'matched': int(matched.sum()), 'grounded': int(grounded.sum()), 'measured': int(valid.sum()),
            'no_visible_surface': int((grounded & ~np.isfinite(vis)).sum()), 'classes': {}, 'worst': []}

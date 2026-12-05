@@ -83,6 +83,7 @@ EMSCRIPTEN_KEEPALIVE void r2web_cars(const float *records, int count)
 
 /* a mesh blob (render2.h render2_mesh) at blob: its index, -1 on failure */
 EMSCRIPTEN_KEEPALIVE int r2web_mesh(const uint8_t *blob, int length, int kind) { return render2_mesh(g_renderer, blob, (size_t)length, kind); }
+EMSCRIPTEN_KEEPALIVE int r2web_mesh_replace(int id, const uint8_t *blob, int length, int kind) { return render2_mesh_replace(g_renderer, id, blob, (size_t)length, kind); }
 
 /* parts: count records of 17 floats (mesh index, world[16]) */
 EMSCRIPTEN_KEEPALIVE void r2web_parts(const float *records, int count)
