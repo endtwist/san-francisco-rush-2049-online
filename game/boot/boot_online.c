@@ -1336,6 +1336,15 @@ int online_screens_your_place(void)
     return -1;
 }
 
+int online_screens_car_row_kind(void)
+{
+    if (gstate != 0x100u || (u32)gstate_next != 0x100u) return -1;
+    s32 row = ARRAY_AT(car_row_cursor, 0);
+    if (row < 0 || row >= ARRAY_AT(car_row_count, 0)) return -1;
+    return (int)ARRAY_AT(ARRAY_AT(car_rows, 0).kind, row);
+}
+int online_screens_car_team(void) { return ARRAY_AT(team_table, 0); }
+
 int online_screens_where(void)
 {
     if (gstate == 0x10u && (u32)gstate_next == 0x10u && boot_res_overlay == 1) return 512 + (int)menu_sel;   /* the MAIN MENU */

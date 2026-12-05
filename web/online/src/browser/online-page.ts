@@ -73,6 +73,8 @@ export type AppModule = ScreensModuleExports &
     _web_online_create_mode(): number;
     _web_online_create_minutes(): number;
     _web_online_create_max(): number;
+    _web_online_car_row_kind(): number;
+    _web_online_car_team(): number;
     _web_snapshot_exclude(pairsPtr: number, count: number): number;
     _web_heap_zone(zone: number, outPtr: number): void;
     _web_view_counts(outPtr: number): void;
@@ -150,6 +152,9 @@ export interface PageState {
   createMode: number;
   /** The MINUTES the CREATE ROOM screen shows (a battle or stunt room's). */
   createMinutes: number;
+  /** The game's car select (CHANGE CAR): the kind of the row under the cursor (10: TEAM), -1 while it is not on screen; the player's team (0-3). */
+  carRowKind: number;
+  carTeam: number;
   /** The game's state word (0x10: the MAIN MENU). */
   gameState: number;
   /** The screens' instance's field counter (a test holds a key until the game has run fields with it down, and up). */
@@ -309,6 +314,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     createMax: 0,
     createMode: 0,
     createMinutes: 0,
+    carRowKind: -1,
+    carTeam: 0,
     matches: [],
     captureNext: (name) => pendingCaptures.push(name),
     shotCar: (name) => shotCars[name] ?? null,
@@ -467,6 +474,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       page.createMax = screens._web_online_create_max();
       page.createMode = screens._web_online_create_mode();
       page.createMinutes = screens._web_online_create_minutes();
+      page.carRowKind = screens._web_online_car_row_kind();
+      page.carTeam = screens._web_online_car_team();
       page.name = host.state.player_name;
       records.pump();
       page.recordsWhere = recordsPort.where();

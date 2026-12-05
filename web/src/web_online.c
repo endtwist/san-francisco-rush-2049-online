@@ -32,6 +32,10 @@ EMSCRIPTEN_KEEPALIVE void web_online_open_screens(void) { gcb_online_request_ope
 /* where the screens are (online_link.h online_screens_where) */
 EMSCRIPTEN_KEEPALIVE int web_online_screens_where(void) { return online_screens_where(); }
 
+/* the car select's row kind under player 1's cursor (-1: not on screen) and player 1's team (online_link.h) */
+EMSCRIPTEN_KEEPALIVE int web_online_car_row_kind(void) { return online_screens_car_row_kind(); }
+EMSCRIPTEN_KEEPALIVE int web_online_car_team(void) { return online_screens_car_team(); }
+
 /* the game's state word (gcb_game_state: 0x10 the MAIN MENU, 0x10000000 the ONLINE screens), for unattended drivers of the page */
 EMSCRIPTEN_KEEPALIVE unsigned web_game_state(void) { return gcb_game_state(); }
 
