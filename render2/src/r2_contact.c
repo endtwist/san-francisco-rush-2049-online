@@ -47,7 +47,7 @@ static int tri_height(const float *a, const float *b, const float *c, float x, f
     return 1;
 }
 
-typedef struct { float worldTop, trackTop; int nworld, ntrack; float heights[16]; int decal[16]; int nh; } Column;
+typedef struct { float worldTop, trackTop; int nworld, ntrack; float heights[16]; int decal[16]; int nh; int worldId, trackId; } Column;   /* (ids: the world triangle, the track batch's texture of each top) */
 
 static void column_add(Column *c, float y, int decal)
 {
@@ -59,6 +59,7 @@ static void column(const R2Renderer *r, float x, float z, float top, Column *col
 {
     memset(col, 0, sizeof *col);
     col->worldTop = col->trackTop = NAN;
+    col->worldId = col->trackId = -1;
     const R2Model *m = &r->world.model;
     if (r->groundStart) {
         int i = (int)floorf((x - r->groundX0) / CONTACT_CELL), j = (int)floorf((z - r->groundZ0) / CONTACT_CELL);
@@ -72,7 +73,7 @@ static void column(const R2Renderer *r, float x, float z, float top, Column *col
                 int decal = r->contactDecal ? r->contactDecal[t] : 0;
                 column_add(col, y, decal);
                 col->nworld++;
-                if (!decal && !(y <= col->worldTop)) col->worldTop = y;
+                if (!decal && !(y <= col->worldTop)) { col->worldTop = y; col->worldId = (int)t; }
             }
         }
     }
@@ -92,9 +93,55 @@ static void column(const R2Renderer *r, float x, float z, float top, Column *col
             if (!tri_height(a, bb, c, x, z, &y) || y > top) continue;
             column_add(col, y, 0);
             col->ntrack++;
-            if (!(y <= col->trackTop)) col->trackTop = y;
+            if (!(y <= col->trackTop)) { col->trackTop = y; col->trackId = tb->texture; }
         }
     }
+}
+
+/* the weighted least squares plane v = p[0] + p[1] x + p[2] z through n points; 0 when they do not span one */
+static int plane_fit(int n, const float *x, const float *z, const float *v, const float *w, float p[3])
+{
+    double a[3][4] = { { 0 } };
+    for (int i = 0; i < n; i++) {
+        double row[3] = { 1, x[i], z[i] };
+        for (int j = 0; j < 3; j++) {
+            for (int k = 0; k < 3; k++) a[j][k] += w[i] * row[j] * row[k];
+            a[j][3] += w[i] * row[j] * v[i];
+        }
+    }
+    for (int c = 0; c < 3; c++) {   /* (Gauss-Jordan with partial pivoting: 3 x 3) */
+        int piv = c;
+        for (int j = c + 1; j < 3; j++) if (fabs(a[j][c]) > fabs(a[piv][c])) piv = j;
+        if (fabs(a[piv][c]) < 1e-9) return 0;
+        for (int k = 0; k < 4; k++) { double tmp = a[c][k]; a[c][k] = a[piv][k]; a[piv][k] = tmp; }
+        for (int j = 0; j < 3; j++) {
+            if (j == c) continue;
+            double f = a[j][c] / a[c][c];
+            for (int k = 0; k < 4; k++) a[j][k] -= f * a[c][k];
+        }
+    }
+    for (int c = 0; c < 3; c++) p[c] = (float)(a[c][3] / a[c][c]);
+    return 1;
+}
+
+/* the ground under wheel record o (its centre o[1], o[3], its lowest point o[4]): the highest visible surface no higher than top, whether
+ * from the rebuilt world or the game's track, the surfaces within FIGHT of it, the contact shadow's strength; o[24] the top's id (a world
+ * triangle; -2 - the texture of a game track batch; -1 none) */
+static void ground_under(const R2Renderer *r, float *o, float limit)
+{
+    Column col;
+    column(r, o[1], o[3], limit, &col);
+    float top = col.worldTop, low = o[4];
+    int source = isnan(top) ? 0 : 1, id = col.worldId;
+    if (!isnan(col.trackTop) && (isnan(top) || col.trackTop > top)) { top = col.trackTop; source = 2; id = -2 - col.trackId; }
+    int near = 0;
+    if (!isnan(top))
+        for (int h = 0; h < col.nh; h++) if (!col.decal[h] && fabsf(col.heights[h] - top) < FIGHT) near++;
+    /* (full on the ground, gone 25 cm over it: a wheel in the air casts none) */
+    o[11] = isnan(top) ? 0 : 1.0f - fminf(fmaxf((low - top - 0.02f) / 0.23f, 0.0f), 1.0f);
+    o[5] = col.worldTop; o[6] = col.trackTop; o[7] = (float)near; o[8] = (float)source; o[14] = top;
+    o[15] = (float)col.nworld + 100.0f * (float)col.ntrack;
+    o[24] = isnan(top) ? -1.0f : (float)id;
 }
 
 void r2_contact_frame(R2Renderer *r)
@@ -139,20 +186,11 @@ void r2_contact_frame(R2Renderer *r)
         float ax = pw[4 * thin], az = pw[4 * thin + 2], al = sqrtf(ax * ax + az * az);
         float fx = 1, fz = 0;
         if (al > 1e-6f) { fx = -az / al; fz = ax / al; }
-        Column col;
-        column(r, c[0], c[2], low + REACH, &col);
-        float top = col.worldTop;
-        int source = isnan(top) ? 0 : 1;
-        if (!isnan(col.trackTop) && (isnan(top) || col.trackTop > top)) { top = col.trackTop; source = 2; }
-        int near = 0;
-        if (!isnan(top))
-            for (int h = 0; h < col.nh; h++) if (!col.decal[h] && fabsf(col.heights[h] - top) < FIGHT) near++;
-        /* (full on the ground, gone 25 cm over it: a wheel in the air casts none) */
-        float strength = isnan(top) ? 0 : 1.0f - fminf(fmaxf((low - top - 0.02f) / 0.23f, 0.0f), 1.0f);
-        o[1] = c[0]; o[2] = c[1]; o[3] = c[2]; o[4] = low; o[5] = col.worldTop; o[6] = col.trackTop; o[7] = (float)near;
-        o[8] = (float)source; o[9] = halfWidth; o[10] = radius; o[11] = strength; o[12] = fx; o[13] = fz; o[14] = top;
-        o[15] = (float)col.nworld + 100.0f * (float)col.ntrack;
+        o[1] = c[0]; o[2] = c[1]; o[3] = c[2]; o[4] = low;
+        o[9] = halfWidth; o[10] = radius; o[12] = fx; o[13] = fz;
         o[17] = 0; o[18] = -1; o[19] = 0;
+        ground_under(r, o, low + REACH);
+        o[20] = o[14]; o[21] = o[24];
         r->wheelGame[n] = -1;
         n++;
     }
@@ -212,6 +250,24 @@ void r2_contact_frame(R2Renderer *r)
             r->wheelRec[q][16] = r->gameWheel[t][3];
             r->wheelGame[q] = t;
         }
+    }
+    /* a wheel stands on nothing more than contact_reach over the game's road under it (the plane through its car's four tyres' roads:
+     * the physics' tyre and the drawn wheel stand apart, on a hill some cm in height): scenery in its way, the game's own smoke drawn
+     * with its track, is not its road ([20], [21]: the highest surface within REACH and its id, for the obstruction list) */
+    for (int q = 0; q < n; q++) {
+        float *o = r->wheelRec[q];
+        o[22] = NAN;
+        int t = r->wheelGame[q];
+        if (t < 0) continue;
+        int g = t / 4;
+        float x[4], z[4], v[4], w[4] = { 1, 1, 1, 1 }, pl[3];
+        for (int k = 0; k < 4; k++) {
+            const float *gw = r->gameWheel[4 * g + k];
+            x[k] = gw[0] - o[1]; z[k] = gw[2] - o[3]; v[k] = gw[1] - gw[3];
+        }
+        if (!plane_fit(4, x, z, v, w, pl)) continue;
+        o[22] = pl[0];
+        if (r->contactReach > 0 && !isnan(o[14]) && o[14] > pl[0] + r->contactReach) ground_under(r, o, pl[0] + r->contactReach);
     }
 }
 
@@ -281,9 +337,40 @@ int r2_contact_shadows(const R2Renderer *r, float info[4], float (*out)[4], int 
  * render2 draws (laid on the collision: tools/rebuild/contact_fit.py). With the game's tyres (render2_game_wheels) the amount is the
  * mean of its wheels' gaps over the visible ground less the game's height of each tyre over its road (0 on the ground), within -1 m ..
  * +30 cm (so it stays the same few cm through a jump, and a car the game's frame shows sunk into a ramp comes out of it); without them,
- * its lowest tyre's gap while within the game's wheel offsets (-5 .. +16 cm), a car further up keeping the amount it had. View only: the
- * game's cars, their physics and the camera are untouched. Setting contact_settle 0 turns it off. */
+ * its lowest tyre's gap while within the game's wheel offsets (-5 .. +16 cm), a car further up keeping the amount it had. Then the body
+ * tilted onto its wheels and each wheel's travel against it (body_onto_wheels). View only: the game's cars, their physics and the camera
+ * are untouched. Setting contact_settle 0 turns it off. */
 static float air_of(const float *o) { return isnan(o[16]) ? 0.0f : o[16]; }
+
+/* m (an object's placement, column major) turned by rot about pivot, then down by down */
+static void rigid_apply(float *m, const float rot[9], const float pivot[3], float down)
+{
+    for (int c = 0; c < 3; c++) {
+        float v[3] = { m[4 * c], m[4 * c + 1], m[4 * c + 2] };
+        for (int a = 0; a < 3; a++) m[4 * c + a] = rot[a] * v[0] + rot[3 + a] * v[1] + rot[6 + a] * v[2];
+    }
+    float p[3] = { m[12] - pivot[0], m[13] - pivot[1], m[14] - pivot[2] };
+    for (int a = 0; a < 3; a++) m[12 + a] = rot[a] * p[0] + rot[3 + a] * p[1] + rot[6 + a] * p[2] + pivot[a];
+    m[13] -= down;
+}
+
+static void rigid_point(const float rot[9], const float pivot[3], float down, const float in[3], float out[3])
+{
+    float p[3] = { in[0] - pivot[0], in[1] - pivot[1], in[2] - pivot[2] };
+    for (int a = 0; a < 3; a++) out[a] = rot[a] * p[0] + rot[3 + a] * p[1] + rot[6 + a] * p[2] + pivot[a];
+    out[1] -= down;
+}
+
+typedef struct { int rec[R2_MAX_CARS], n; float centre[3]; int game; } SettleGroup;   /* (game: its game car, -1 none known) */
+
+/* wheel q is the group's: by its game tyre where it has one and the group its game car, else by its car record */
+static int wheel_of(const R2Renderer *r, int q, const SettleGroup *sg)
+{
+    if (sg->game >= 0 && r->wheelGame[q] >= 0) return r->wheelGame[q] / 4 == sg->game;
+    int mine = 0;
+    for (int g = 0; g < sg->n; g++) mine |= (int)r->wheelRec[q][0] == sg->rec[g];
+    return mine;
+}
 
 void r2_contact_settle(R2Renderer *r)
 {
@@ -293,23 +380,42 @@ void r2_contact_settle(R2Renderer *r)
     r->nsettle = 0;
     if (!(r->contactSettle > 0)) { r->nwheelDrop = 0; return; }
     int done[R2_MAX_CARS] = { 0 };
+    SettleGroup groups[R2_MAX_CARS];
+    int ngroups = 0;
+    /* each car record's game car: the one whose four tyres' middle is nearest it (within 2.5 m); two cars side by side are told apart
+     * by the game's own, not by distance */
+    int recGame[R2_MAX_CARS], ngame = r->ngameWheels / 4;
+    for (int i = 0; i < r->ncars; i++) {
+        const float *w = r->objectModel[1 + i];
+        float best = 2.5f * 2.5f;
+        recGame[i] = -1;
+        for (int g = 0; g < ngame; g++) {
+            float mx = 0, mz = 0;
+            for (int k = 0; k < 4; k++) { mx += 0.25f * r->gameWheel[4 * g + k][0]; mz += 0.25f * r->gameWheel[4 * g + k][2]; }
+            float d = (mx - w[12]) * (mx - w[12]) + (mz - w[14]) * (mz - w[14]);
+            if (d < best) { best = d; recGame[i] = g; }
+        }
+    }
     for (int i = 0; i < r->ncars && r->nsettle < R2_MAX_CARS; i++) {
         if (done[i]) continue;
         const float *w = r->objectModel[1 + i];
         float c[3] = { w[12], w[13], w[14] };
-        /* its group: the car records within 2.5 m (a body and its hood), its wheels (the records nearest one of them) */
+        /* its group: the car records of its game car (a body and its hood), else the records within 2.5 m that have none; its wheels
+         * (wheel_of) */
         int group[R2_MAX_CARS], ng = 0;
         for (int j = 0; j < r->ncars; j++) {
             const float *v = r->objectModel[1 + j];
-            if (!done[j] && (v[12] - c[0]) * (v[12] - c[0]) + (v[14] - c[2]) * (v[14] - c[2]) < 2.5f * 2.5f) { group[ng++] = j; done[j] = 1; }
+            int same = recGame[i] >= 0 ? recGame[j] == recGame[i]
+                                       : recGame[j] < 0 && (v[12] - c[0]) * (v[12] - c[0]) + (v[14] - c[2]) * (v[14] - c[2]) < 2.5f * 2.5f;
+            if (!done[j] && same) { group[ng++] = j; done[j] = 1; }
         }
+        SettleGroup *sg = &groups[ngroups];
+        memcpy(sg->rec, group, sizeof(int) * (size_t)ng); sg->n = ng; sg->game = recGame[i];
         float lowest = 1e30f, sum = 0;
         int known = 0;
         for (int q = 0; q < r->nwheels; q++) {
             const float *o = r->wheelRec[q];
-            int mine = 0;
-            for (int g = 0; g < ng; g++) mine |= (int)o[0] == group[g];
-            if (!mine || isnan(o[14])) continue;
+            if (!wheel_of(r, q, sg) || isnan(o[14])) continue;
             if (o[4] - o[14] - air_of(o) < lowest) lowest = o[4] - o[14] - air_of(o);
             if (!isnan(o[16]) && r->wheelGame[q] >= 0) { sum += o[4] - o[14] - o[16]; known++; }
         }
@@ -330,27 +436,45 @@ void r2_contact_settle(R2Renderer *r)
         drop *= r->contactSettle;
         r->settleAt[r->nsettle][0] = c[0]; r->settleAt[r->nsettle][1] = c[1]; r->settleAt[r->nsettle][2] = c[2];
         r->settleDrop[r->nsettle++] = drop;
+        ngroups++;
+        sg->centre[0] = c[0]; sg->centre[1] = c[1] - drop; sg->centre[2] = c[2];
         if (drop == 0) continue;
         for (int g = 0; g < ng; g++) { r->objectModel[1 + group[g]][13] -= drop; r->carState[group[g]].world[13] -= drop; }
-        for (int k = 0; k < r->nparts; k++) {   /* its parts: the wheels and anything else of it within 3 m */
-            float *pw = r->objectModel[R2_OBJECT_PARTS + k];
-            if ((pw[12] - c[0]) * (pw[12] - c[0]) + (pw[14] - c[2]) * (pw[14] - c[2]) < 3.0f * 3.0f) pw[13] -= drop;
-        }
-        for (int q = 0; q < r->nwheels; q++) {
-            float *o = r->wheelRec[q];
-            int mine = 0;
-            for (int g = 0; g < ng; g++) mine |= (int)o[0] == group[g];
-            if (mine) { o[2] -= drop; o[4] -= drop; }
-        }
     }
-    /* then each wheel: the game draws its four wheels fixed to the body (no suspension travel), so with the body rolled or pitched by the
-     * physics one or two of them stood off the road (up to 60 cm on a kerb or a bump while the physics has the tyre on it). While the game
-     * has the tyre on the ground the wheel is let down (or up) onto the surface under it; in the air, near the road, it is drawn the game's
-     * height over that surface (the physics' own: it leaves and lands as the game has it), higher up it goes back to where the game draws
-     * it on its body. The step at a takeoff or a landing (the physics' tyre and the drawn wheel stand a little apart, so the road under one
-     * is not the surface under the other) eases out over a few frames: halved each frame (once on the ground at most 3 cm of it is left). Without the game's tyres: onto the
-     * surface within 30 cm, further off the amount it had. */
-    float pAt[R2_MAX_WHEELS][3], pDrop[R2_MAX_WHEELS];
+    /* each part's car: a wheel's by its game tyre (wheel_of), anything else the nearest car record within 3 m; then each car's drop */
+    int partGroup[R2_MAX_PARTS];
+    for (int k = 0; k < r->nparts && k < R2_MAX_PARTS; k++) {
+        const float *pw = r->objectModel[R2_OBJECT_PARTS + k];
+        float best = 3.0f * 3.0f;
+        partGroup[k] = -1;
+        for (int gi = 0; gi < ngroups; gi++)
+            for (int j = 0; j < groups[gi].n; j++) {
+                const float *v = r->objectModel[1 + groups[gi].rec[j]];
+                float d = (pw[12] - v[12]) * (pw[12] - v[12]) + (pw[14] - v[14]) * (pw[14] - v[14]);
+                if (d < best) { best = d; partGroup[k] = gi; }
+            }
+    }
+    for (int q = 0; q < r->nwheels; q++) {
+        int k = r->wheelPart[q];
+        if (k < 0 || k >= r->nparts || k >= R2_MAX_PARTS) continue;
+        for (int gi = 0; gi < ngroups; gi++) if (wheel_of(r, q, &groups[gi])) { partGroup[k] = gi; break; }
+    }
+    for (int k = 0; k < r->nparts && k < R2_MAX_PARTS; k++)
+        if (partGroup[k] >= 0) r->objectModel[R2_OBJECT_PARTS + k][13] -= r->settleDrop[partGroup[k]];
+    for (int q = 0; q < r->nwheels; q++) {
+        int k = r->wheelPart[q];
+        if (k < 0 || k >= r->nparts || k >= R2_MAX_PARTS || partGroup[k] < 0) continue;
+        r->wheelRec[q][2] -= r->settleDrop[partGroup[k]]; r->wheelRec[q][4] -= r->settleDrop[partGroup[k]];
+    }
+    /* then each wheel: where it should stand. The game draws its four wheels fixed to the body, so with the body rolled or pitched by the
+     * physics one or two of them stood off the road (up to 60 cm on a kerb, a bump, a ramp it lands on, while the physics has the tyre on
+     * it). While the game has the tyre on the ground the wheel belongs on the surface under it; in the air, near the road, the game's height
+     * over that surface (the physics' own: it leaves and lands as the game has it), higher up where the game draws it on its body. The
+     * step at a takeoff or a landing (the physics' tyre and the drawn wheel stand a little apart, so the road under one is not the surface
+     * under the other) eases out over a few frames: halved each frame (once on the ground at most 3 cm of it is left). Without the game's
+     * tyres: onto the surface within 30 cm, further off the amount it had. Where each should stand is how far below where the game has
+     * it: want[] (the body then takes what it can of that, body_onto_wheels below; a wheel of a car it cannot tilt is moved by it all) */
+    float pAt[R2_MAX_WHEELS][3], pDrop[R2_MAX_WHEELS], want[R2_MAX_WHEELS];
     int np = r->nwheelDrop;
     memcpy(pAt, r->wheelAt, sizeof pAt); memcpy(pDrop, r->wheelDrop, sizeof pDrop);
     r->nwheelDrop = 0;
@@ -415,12 +539,138 @@ void r2_contact_settle(R2Renderer *r)
             }
         } else
             target = !isnan(g) && g >= -0.30f && g <= 0.30f ? g : (!isnan(held) ? held : 0.0f);
-        float drop = (target + ease) * r->contactSettle;
+        want[q] = (target + ease) * r->contactSettle;
         r->wheelAt[r->nwheelDrop][0] = o[1]; r->wheelAt[r->nwheelDrop][1] = o[2]; r->wheelAt[r->nwheelDrop][2] = o[3];
-        r->wheelDrop[r->nwheelDrop++] = drop;
+        r->wheelDrop[r->nwheelDrop++] = want[q];
+        o[19] = ease;
+        for (int k = 20; k < R2_WHEEL_FLOATS; k++) if (k != 20 && k != 21 && k != 22) o[k] = NAN;
+    }
+    /* the body onto its wheels: the game draws a car rigid, its wheels fixed to the body, while the physics has each tyre on its own road
+     * (on a ramp it lands on the game's frame shows the nose sunk 60 cm into the ramp and the tail as far over it, for a few frames; over
+     * bumps a wheel each way). Moving each wheel onto its road against the body made it jump against the body (52 cm at a landing). Now
+     * the body takes what a rigid car can: the plane through where its wheels should stand (a drop and a tilt: a small turn about its
+     * middle on top of the game's own orientation, at most contact_tilt degrees, changing by at most contact_tilt_rate a frame, so it
+     * comes in and goes out smoothly over a takeoff and a landing; the wheels on the ground count fully, those in the air a quarter); each
+     * wheel then travels along its body's up axis for the rest, within contact_travel_up / _down of where the game has it on the body,
+     * at most contact_travel_rate a frame. What neither takes is left: [26] */
+    int moved[R2_MAX_WHEELS] = { 0 };
+    float maxSlope = tanf(fmaxf(r->contactTilt, 0.0f) * 3.14159265f / 180.0f), rate = tanf(fmaxf(r->contactTiltRate, 0.0f) * 3.14159265f / 180.0f);
+    for (int gi = 0; gi < ngroups && r->contactTilt > 0; gi++) {
+        SettleGroup *sg = &groups[gi];
+        /* its wheels: one per game tyre (the lead part), of one game car */
+        int tw[4], nt = 0, gcar = -1;
+        for (int q = 0; q < r->nwheels; q++) {
+            const float *o = r->wheelRec[q];
+            if (!wheel_of(r, q, sg) || lead[q] != q || r->wheelGame[q] < 0 || isnan(o[16])) continue;
+            int dup = 0;
+            for (int k = 0; k < nt; k++) dup |= r->wheelGame[tw[k]] == r->wheelGame[q];
+            if (dup || nt == 4) continue;
+            if (gcar < 0) gcar = r->wheelGame[q] / 4;
+            if (r->wheelGame[q] / 4 != gcar) continue;
+            tw[nt++] = q;
+        }
+        if (nt < 3) continue;
+        const float *c = sg->centre;
+        float x[4], z[4], v[4], w[4], pl[3];
+        for (int k = 0; k < nt; k++) {
+            const float *o = r->wheelRec[tw[k]];
+            x[k] = o[1] - c[0]; z[k] = o[3] - c[2]; v[k] = want[tw[k]]; w[k] = o[16] < 0.02f ? 1.0f : 0.25f;
+        }
+        if (!plane_fit(nt, x, z, v, w, pl)) continue;
+        float fitted[2] = { pl[1], pl[2] }, sl = sqrtf(fitted[0] * fitted[0] + fitted[1] * fitted[1]), slope[2] = { fitted[0], fitted[1] };
+        if (sl > maxSlope) { slope[0] *= maxSlope / sl; slope[1] *= maxSlope / sl; }
+        /* (the rate is the body's as drawn: the game's frame swings the car's pitch on a landing faster than that and the tilt follows
+         * it at once, the car as drawn turning no faster than contact_tilt_rate more than the game turns it) */
+        const float *gb = r->objectModel[1 + sg->rec[0]];
+        float gup[3] = { gb[4], gb[5], gb[6] }, game[2] = { 0, 0 };
+        v3_normalize(gup);
+        if (gup[1] > 0.5f) { game[0] = gup[0] / gup[1]; game[1] = gup[2] / gup[1]; }
+        R2BodyTilt *bt = &r->bodyTilt[gcar];
+        if (bt->stamp == r->settleFrame - 1) {
+            float aim[2] = { game[0] + slope[0], game[1] + slope[1] }, d0 = aim[0] - bt->world[0], d1 = aim[1] - bt->world[1], dl = sqrtf(d0 * d0 + d1 * d1);
+            float gd0 = game[0] - bt->game[0], gd1 = game[1] - bt->game[1], allow = rate + sqrtf(gd0 * gd0 + gd1 * gd1);
+            if (dl > allow) {
+                slope[0] = bt->world[0] + d0 * allow / dl - game[0]; slope[1] = bt->world[1] + d1 * allow / dl - game[1];
+                float s3 = sqrtf(slope[0] * slope[0] + slope[1] * slope[1]);
+                if (s3 > maxSlope) { slope[0] *= maxSlope / s3; slope[1] *= maxSlope / s3; }
+            }
+        }
+        bt->world[0] = game[0] + slope[0]; bt->world[1] = game[1] + slope[1]; bt->game[0] = game[0]; bt->game[1] = game[1]; bt->stamp = r->settleFrame;
+        /* its drop: where the wheels on the ground best stand with that tilt */
+        float sw = 0, down = 0;
+        for (int k = 0; k < nt; k++) { sw += w[k]; down += w[k] * (v[k] - slope[0] * x[k] - slope[1] * z[k]); }
+        down /= sw;
+        /* the turn: about the horizontal axis (slope z, 0, -slope x), by atan |slope| (a point at (x, z) from the middle goes down by
+         * slope . (x, z)) */
+        float rot[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+        float s2 = sqrtf(slope[0] * slope[0] + slope[1] * slope[1]);
+        if (s2 > 1e-7f) {
+            float ux = slope[1] / s2, uz = -slope[0] / s2, th = atanf(s2), cs = cosf(th), sn = sinf(th), ic = 1 - cs;
+            /* (Rodrigues, column major: rot[3 * col + row]) */
+            float R[3][3] = { { cs + ux * ux * ic, -uz * sn, ux * uz * ic }, { uz * sn, cs, -ux * sn }, { ux * uz * ic, ux * sn, cs + uz * uz * ic } };
+            for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++) rot[3 * col + row] = R[row][col];
+        }
+        /* the wheels' rest positions on the turned body (before it moves), then the body and its parts */
+        float before[R2_MAX_WHEELS][3];
+        for (int q = 0; q < r->nwheels; q++) { before[q][0] = r->wheelRec[q][1]; before[q][1] = r->wheelRec[q][2]; before[q][2] = r->wheelRec[q][3]; }
+        for (int j = 0; j < sg->n; j++) { rigid_apply(r->objectModel[1 + sg->rec[j]], rot, c, down); rigid_apply(r->carState[sg->rec[j]].world, rot, c, down); }
+        for (int k = 0; k < r->nparts && k < R2_MAX_PARTS; k++) if (partGroup[k] == gi) rigid_apply(r->objectModel[R2_OBJECT_PARTS + k], rot, c, down);
+        const float *bw = r->objectModel[1 + sg->rec[0]];
+        float up[3] = { bw[4], bw[5], bw[6] };
+        v3_normalize(up);
+        if (up[1] < 0.5f) { up[0] = 0; up[1] = 1; up[2] = 0; }
+        float tiltDeg = atanf(s2) * 180.0f / 3.14159265f, fitDeg = atanf(sl) * 180.0f / 3.14159265f;
+        for (int q = 0; q < r->nwheels; q++) {
+            float *o = r->wheelRec[q];
+            int k = r->wheelPart[q];
+            if (k < 0 || k >= r->nparts || partGroup[k] != gi) continue;
+            float p[3];
+            rigid_point(rot, c, down, before[q], p);
+            float bodyDrop = before[q][1] - p[1];   /* how far the body took this wheel down */
+            /* its travel: the rest of where it should stand, as its tyre's (the lead part's) */
+            int t = r->wheelGame[q];
+            float travel = 0, aim = want[lead[q]];
+            if (t >= 0) {
+                R2TyreSettle *st = &r->gameWheelState[t];
+                if (st->travelStamp == r->settleFrame) travel = st->travel;   /* (its second part) */
+                else {
+                    float lp[3];
+                    rigid_point(rot, c, down, before[lead[q]], lp);
+                    travel = fminf(fmaxf(aim - (before[lead[q]][1] - lp[1]), -r->contactTravelUp), r->contactTravelDown);
+                    if (st->travelStamp == r->settleFrame - 1) travel = st->travel + fminf(fmaxf(travel - st->travel, -r->contactTravelRate), r->contactTravelRate);
+                    st->travel = travel; st->travelStamp = r->settleFrame;
+                }
+            } else
+                travel = fminf(fmaxf(want[q] - bodyDrop, -r->contactTravelUp), r->contactTravelDown);
+            float *pw = r->objectModel[R2_OBJECT_PARTS + k];
+            for (int a = 0; a < 3; a++) pw[12 + a] -= travel * up[a];
+            float nc[3] = { p[0] - travel * up[0], p[1] - travel * up[1], p[2] - travel * up[2] };
+            float dy = o[2] - nc[1];
+            o[1] = nc[0]; o[2] = nc[1]; o[3] = nc[2]; o[4] -= dy;
+            o[17] = travel; o[23] = dy; o[24] = tiltDeg; o[25] = fitDeg; o[26] = want[q] - dy; o[27] = down;
+            moved[q] = 1;
+        }
+    }
+    /* the wheels of a car not tilted (fewer than three of its game tyres seen: a car at the edge of the view; no game tyres): each moved
+     * by all of it, as before; a game tyre's wheel no faster than contact_travel_rate a frame from where it was */
+    for (int q = 0; q < r->nwheels; q++) {
+        if (moved[q]) continue;
+        float *o = r->wheelRec[q], m = want[q];
+        int t = r->wheelGame[q];
+        if (t >= 0) {
+            R2TyreSettle *st = &r->gameWheelState[t];
+            if (st->travelStamp == r->settleFrame) m = st->travel;
+            else {
+                if (st->travelStamp == r->settleFrame - 1) m = st->travel + fminf(fmaxf(m - st->travel, -r->contactTravelRate), r->contactTravelRate);
+                st->travel = m; st->travelStamp = r->settleFrame;
+            }
+        }
         int k = r->wheelPart[q];
-        if (k >= 0 && k < r->nparts) r->objectModel[R2_OBJECT_PARTS + k][13] -= drop;
-        o[2] -= drop; o[4] -= drop; o[17] = drop; o[19] = ease;
+        if (k >= 0 && k < r->nparts) r->objectModel[R2_OBJECT_PARTS + k][13] -= m;
+        o[2] -= m; o[4] -= m; o[17] = m; o[23] = m; o[26] = want[q] - m;
+    }
+    for (int q = 0; q < r->nwheels; q++) {   /* the contact shadows by where the wheels now are */
+        float *o = r->wheelRec[q];
         o[11] = isnan(o[14]) ? 0 : 1.0f - fminf(fmaxf((o[4] - o[14] - 0.02f) / 0.23f, 0.0f), 1.0f);
     }
 }

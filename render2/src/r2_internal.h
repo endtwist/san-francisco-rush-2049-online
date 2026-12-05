@@ -22,7 +22,7 @@ enum {
     R2_FROXEL_X = 160, R2_FROXEL_Y = 90, R2_FROXEL_Z = 64,
     R2_BLOOM_LEVELS = 6,
     R2_CAR_CARDS = 4,             /* light cards per car (r2_cars.c) */
-    R2_MAX_WHEELS = 64, R2_WHEEL_FLOATS = 20,   /* the wheels' contact with the visible ground (r2_contact.c) */
+    R2_MAX_WHEELS = 64, R2_WHEEL_FLOATS = 28,   /* the wheels' contact with the visible ground (r2_contact.c) */
     R2_CONTACT_SHADOWS = 32,      /* contact shadows in the frame's uniforms (two vec4 each: common.wgsl Frame.contacts) */
     /* objects: 0 the world, 1.. the cars, then the host's parts (the wheels), then the cars' light cards */
     R2_OBJECT_PARTS = 1 + R2_MAX_CARS, R2_OBJECT_CARDS = R2_OBJECT_PARTS + R2_MAX_PARTS,
@@ -160,8 +160,11 @@ typedef struct { uint32_t first, count; int texture, kind; float lo[3], hi[3]; }
 
 /* ---------------------------------------------------------------- the renderer */
 /* a game tyre's wheel as render2 last settled it (r2_contact.c): how far let down, its aim, the step still easing out, the game's height
- * of the tyre over its road, the settle frame it was set in */
-typedef struct { float drop, target, ease, air; unsigned stamp; } R2TyreSettle;
+ * of the tyre over its road, the settle frame it was set in; its suspension's travel against its body (+ down) and the frame that was set */
+typedef struct { float drop, target, ease, air; unsigned stamp; float travel; unsigned travelStamp; } R2TyreSettle;
+/* a game car's body as render2 last tilted it onto its wheels (r2_contact.c): its plane's slope (drop over x and z) as drawn and as the
+ * game had it, the frame */
+typedef struct { float world[2], game[2]; unsigned stamp; } R2BodyTilt;
 
 struct R2Renderer {
     WGPUInstance instance;
@@ -231,7 +234,8 @@ struct R2Renderer {
     float settleAt[R2_MAX_CARS][3], settleDrop[R2_MAX_CARS]; int nsettle;
     float wheelAt[R2_MAX_WHEELS][3], wheelDrop[R2_MAX_WHEELS]; int nwheelDrop;   /* last frame's wheels: where, how far each was let down */
     int wheelGame[R2_MAX_WHEELS];                                  /* each wheel's game tyre (an index into gameWheel; -1 none) */
-    R2TyreSettle gameWheelState[R2_MAX_WHEELS]; unsigned settleFrame;   /* per game tyre: how its wheel was settled last (r2_contact_settle) */
+    R2TyreSettle gameWheelState[R2_MAX_WHEELS]; unsigned settleFrame;
+    R2BodyTilt bodyTilt[R2_MAX_WHEELS / 4];                         /* per game car: its body's tilt onto its wheels (r2_contact_settle) */   /* per game tyre: how its wheel was settled last (r2_contact_settle) */
     float gameWheel[R2_MAX_WHEELS][4]; int ngameWheels;           /* the game's tyres this frame (render2_game_wheels): contact point, height over the road */
     unsigned char *contactDecal; int contactDecalBuilt;            /* per world triangle: a decal (no depth fight with what it lies on) */
     int groundValid; float groundAt[3], groundGap;   /* the player's car: its body's bottom against the rebuilt ground under it (before the lift) */   /* this frame: the eye / the player's car inside the rebuilt street's solids */
@@ -275,7 +279,8 @@ struct R2Renderer {
     float exposureEv, giScale, emissiveScale, fogDensity, fogSkyShare, bloomIntensity, specularIntensity, probeDiffuse,
           lightRadius, wetness, taaBlend, ssrMaxRoughness, lightThreshold, contrast, saturation, moonScale, skyScale, lightScale,
           aoRadius, aoStrength, reflectionResolve, trackLight, roadWet, trackGlow, trackLights, trackLightsNear, carFill, tailCards, carConform,
-          contactShadow, contactSettle;
+          contactShadow, contactSettle, contactTilt, contactTiltRate, contactTravelUp, contactTravelDown, contactTravelRate,
+          contactReach;
     float bloomThreshold, bloomAdd;   /* Blender's glare (Bloom) where bloom_add > 0: highlights over the threshold, blurred, added */
     int debugView;
 };

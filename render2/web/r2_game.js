@@ -80,7 +80,7 @@
     // RUSH_CONTACT_LOG=1 (tools/contact/gap.py through tools/parity/replay.mjs): every render2 frame, each game wheel near the eye against
     // the ground render2 draws (render2/src/r2_contact.c, WF floats each), as globalThis.rushContacts [{field, w: [...]}]
     const contactLog = new URLSearchParams(location.search).get('RUSH_CONTACT_LOG') === '1';
-    const WF = 20;   // floats per wheel (render2_wheel_contacts)
+    const WF = 28;   // floats per wheel (render2_wheel_contacts)
     const wheelBuf = M._malloc(64 * WF * 4), gameWheelBuf = M._malloc(64 * 4 * 4);
     // RUSH_R2_LOWCAM=1 (debug, off by default; review clips only): render2 draws from a low camera beside the car nearest the game's
     // eye, 35 cm over the ground under its wheels (and at least 25 cm over the ground drawn under the camera), 3.2 m to its side and a little behind, looking at its wheels (the game's camera and
@@ -247,6 +247,15 @@
         M.HEAPU8.set(texels, p);
         const id = M._r2web_track_texture(p, w, h);
         M._free(p);
+        // (RUSH_CONTACT_LOG=1: each game track texture as render2 numbered it, for the obstruction list: tools/contact/obstructions.py)
+        if (contactLog && id >= 0) {
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(texels), w, h), 0, 0);
+          let fnv = 0x811c9dc5;
+          for (let i = 0; i < texels.length; i++) fnv = Math.imul(fnv ^ texels[i], 0x01000193) >>> 0;
+          (globalThis.rushTrackTextures ||= []).push({ id, w, h, fnv: fnv.toString(16).padStart(8, '0'), png: c.toDataURL('image/png') });
+        }
         return id;
       },
       track: (verts, nverts, batches, nbatches) => {
