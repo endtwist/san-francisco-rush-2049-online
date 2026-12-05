@@ -462,6 +462,17 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
     } else {
         indirect = probe_radiance(in.world, s.normal, 1.0) * frame.probeInfo.z * PI;
     }
+    // the street's fill (street_fill, W/m2): a floor under the world's indirect light (not the cars': they have their own) -- what a
+    // night street gets from what the scene does not model (the city's windows, signs and lamps beyond the stretch). The baked light
+    // holds only the stretch's own lamps, so away from them the road was black (1-9 / 255 under the AgX look, the original 30-60). Where
+    // the bake is already brighter (the lamps' pools, v2b's own frame) it adds nothing: the pools keep their light, the dark between
+    // them comes up to the floor. Warm white, a little more from above.
+    // (not on the game's own track around the stretch either: its baked shade is the original's light, readable as it is)
+    if (in.object == 0u && frame.cars.z > 0.0 && (material.flags.x & 32u) == 0u && material.flags.w != 6u) {
+        let fill = vec3f(1.0, 0.86, 0.72) * frame.cars.z * (0.6 + 0.4 * max(s.normal.y, 0.0));
+        let short = max(1.0 - luminance(indirect) / max(luminance(fill), 1e-4), 0.0);
+        indirect += fill * short * short;
+    }
     let diffuseIndirect = s.albedo / PI * indirect * ao;
 
     // the environment's specular weight (split sum): the reflections pass multiplies its radiance by it
@@ -469,6 +480,11 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
     let dfg = textureSampleLevel(brdfLut, linearClamp, vec2f(nv, s.roughness), 0.0).rg;
     let specOcclusion = clamp(pow(nv + ao, exp2(-16.0 * s.roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
     var specWeight = (s.f0 * dfg.x + dfg.y) * specOcclusion * frame.probeInfo.y;
+    if ((material.flags.x & 1u) != 0u && m.metallic > 0.5) {
+        // an alpha-tested metal (the chain link's wire): its reflection of the surroundings kept to what it was approved with (the
+        // probes' blue night sky on every strand turned the fence into a bright blue grid close up)
+        specWeight *= 0.12;
+    }
     if (material.flags.w == 1u) {
         // car paint: the environment's reflection kept to the game's look's (its cars reflect a dim cube of the N64 street; the rebuilt
         // street's probes at the chase camera's grazing angle mirrored silver over the paint): the base lobe at a third, the coat at a tenth

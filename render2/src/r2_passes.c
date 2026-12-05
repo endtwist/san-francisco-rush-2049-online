@@ -64,7 +64,7 @@ void r2_write_frame_uniforms(R2Renderer *r, const float view[16], const float pr
     u.probeInfo[0] = r->probesCaptured ? (float)r->nprobes : 0.0f; u.probeInfo[1] = r->specularIntensity; u.probeInfo[2] = r->probeDiffuse;
     u.probeInfo[3] = r->lightRadius;
     memcpy(u.probes, r->probePos, sizeof u.probes);
-    u.cars[0] = r->carFill; u.cars[1] = (float)R2_OBJECT_CARDS;
+    u.cars[0] = r->carFill; u.cars[1] = (float)R2_OBJECT_CARDS; u.cars[2] = r->streetFill;
     if (!capture && r->contactShadow > 0) r2_contact_shadows(r, u.contactInfo, u.contacts, 2 * R2_CONTACT_SHADOWS);
     wgpuQueueWriteBuffer(r->queue, r->frameUniforms, 0, &u, sizeof u);
 }
