@@ -128,17 +128,20 @@ def area(name, loc, size, energy, color=(1, 1, 1), target=(0, 0, 0), shape='ELLI
     return o
 
 
-def lights(r, flip=1.0, strip_len=None, key=1.0, strip=0.0):
+def lights(r, flip=1.0, strip_len=None, key=1.0, strip=0.0, tint=(1.0, 1.0, 1.0), rim=1.0, fill=1.0):
     """the light rig, scaled by the piece's size r: a large soft key top left (display), a cool rim light low at the bottom
     right, a soft fill from the right and, for the pills, a long strip above the top edge (their glossy band).
-    flip = -1 mirrors it top to bottom (a piece seen from its back)."""
+    flip = -1 mirrors it top to bottom (a piece seen from its back). tint colours the key, the strip and the rim light (the
+    piece's own hue: its highlights take that colour, never white); rim and fill scale the rim and fill lights (the fill
+    lights the body without a highlight)."""
     s = r
-    area('key', (-2.3 * s, flip * 2.7 * s, 2.3 * s), (2.2 * s, 1.5 * s), 900 * key * s * s)
+    area('key', (-2.3 * s, flip * 2.7 * s, 2.3 * s), (2.2 * s, 1.5 * s), 900 * key * s * s, color=tint)
     if strip:
         area('strip', (0, flip * 1.6 * s, 2.4 * s), (strip_len or 4.0 * s, 0.5 * s), strip * s * s, shape='RECTANGLE',
-             target=(0, flip * 0.2 * s, 0))
-    area('rim', (2.5 * s, -flip * 2.5 * s, 0.4 * s), (0.8 * s, 0.5 * s), 260 * s * s, color=(0.72, 0.86, 1.0))
-    fill = area('fill', (3.0 * s, flip * 0.4 * s, 2.4 * s), (3.0 * s, 3.0 * s), 90 * s * s)
+             target=(0, flip * 0.2 * s, 0), color=tint)
+    area('rim', (2.5 * s, -flip * 2.5 * s, 0.4 * s), (0.8 * s, 0.5 * s), 260 * rim * s * s,
+         color=tuple(0.5 * a + 0.5 * b for a, b in zip(tint, (0.72, 0.86, 1.0))))
+    fill = area('fill', (3.0 * s, flip * 0.4 * s, 2.4 * s), (3.0 * s, 3.0 * s), 90 * fill * s * s)
     fill.visible_glossy = False     # light only: no second highlight
 
 
@@ -407,10 +410,14 @@ class M:
         return self.mat
 
 
-def enamel(m, color, roughness=0.22, coat=1.0, normal=None, sss=0.12):
-    p = m.node('ShaderNodeBsdfPrincipled', **{'Roughness': roughness, 'Coat Weight': coat, 'Coat Roughness': 0.03,
-                                              'Coat IOR': 1.55, 'Specular IOR Level': 0.5, 'Subsurface Weight': sss,
+def enamel(m, color, roughness=0.22, coat=1.0, normal=None, sss=0.12, spec_tint=None, spec=0.5, coat_roughness=0.03):
+    """spec_tint: the colour of the enamel's own specular reflection (the piece's hue: a coloured sheen, not white); coat and
+    spec: the clear coat's weight and the specular level"""
+    p = m.node('ShaderNodeBsdfPrincipled', **{'Roughness': roughness, 'Coat Weight': coat, 'Coat Roughness': coat_roughness,
+                                              'Coat IOR': 1.55, 'Specular IOR Level': spec, 'Subsurface Weight': sss,
                                               'Subsurface Scale': 0.05})
+    if spec_tint is not None:
+        p.inputs['Specular Tint'].default_value = (*spec_tint, 1)
     if isinstance(color, bpy.types.NodeSocket):
         m.link(color, p.inputs['Base Color'])
     else:
@@ -424,6 +431,7 @@ def enamel(m, color, roughness=0.22, coat=1.0, normal=None, sss=0.12):
 def chrome(m, tint=(0.92, 0.94, 0.98), roughness=0.12, aniso=0.0, normal=None):
     p = m.node('ShaderNodeBsdfPrincipled', **{'Metallic': 1.0, 'Roughness': roughness, 'Anisotropic': aniso})
     p.inputs['Base Color'].default_value = (*tint, 1)
+    p.inputs['Specular Tint'].default_value = (*tint, 1)     # the metal's edge colour too: a tinted metal stays its hue
     if aniso:
         t = m.nt.nodes.new('ShaderNodeTangent')
         t.direction_type = 'RADIAL'
@@ -437,6 +445,8 @@ def chrome(m, tint=(0.92, 0.94, 0.98), roughness=0.12, aniso=0.0, normal=None):
 # ---------------------------------------------------------------- the pieces
 
 BALL_COLOURS = {'a1': ((0.010, 0.060, 0.95), 'A'), 'b1': ((0.03, 0.62, 0.06), 'B')}
+# each ball's shine: the hue of its specular highlights and its ring's metal, never white
+BALL_SHINE = {'a1': ((0.50, 0.72, 1.0), (0.16, 0.30, 0.85)), 'b1': ((0.58, 1.0, 0.66), (0.20, 0.66, 0.28))}
 
 
 def piece_ball(record):
@@ -480,10 +490,11 @@ def piece_ball(record):
     lw.inputs['Blend'].default_value = 0.35
     m.link(bump.outputs['Normal'], lw.inputs['Normal'])
     deep = m.mix(m.math('MULTIPLY', lw.outputs['Facing'], 0.55), shadow, tuple(c * 0.35 for c in colour))
-    shader = enamel(m, deep, roughness=0.18, normal=bump.outputs['Normal'], sss=0.2)
+    hue, ring_tint = BALL_SHINE[record]
+    shader = enamel(m, deep, roughness=0.18, normal=bump.outputs['Normal'], sss=0.2, coat=0.0, spec=0.45, spec_tint=hue)
     ball.data.materials.append(m.done(shader))
     mr = M('rim')
-    ring.data.materials.append(mr.done(chrome(mr, tint=(0.85, 0.88, 0.95), roughness=0.1)))
+    ring.data.materials.append(mr.done(chrome(mr, tint=ring_tint, roughness=0.18)))
     lights(R)
     camera(rect, 'cam')
     render(record, rect, (64, 64), {'flip_rows': True})
@@ -502,11 +513,11 @@ def piece_pill(record):
     title = record == 'button_title'
     flip = -1.0 if select else 1.0
     if select:
-        face, rim_tint = (0.50, 0.32, 0.003), (1.0, 0.78, 0.35)
+        face, rim_tint, hue = (0.50, 0.32, 0.003), (0.62, 0.30, 0.04), (1.0, 0.80, 0.40)
     elif title:
-        face, rim_tint = (0.005, 0.09, 0.62), (0.75, 0.92, 1.0)
+        face, rim_tint, hue = (0.005, 0.09, 0.62), (0.16, 0.50, 0.62), (0.45, 0.80, 1.0)
     else:
-        face, rim_tint = (0.004, 0.10, 0.78), (0.50, 0.88, 1.0)
+        face, rim_tint, hue = (0.004, 0.10, 0.78), (0.16, 0.52, 0.62), (0.45, 0.80, 1.0)
 
     # the bands across the rim follow the N64 pill's: the mesh's rim slope is d 0 .. 0.62 (radius 272 to the inner face's
     # 210), the face inside it (texels t 12 .. 29, the label centred on it): a dark edge line (it parts pills stacked close,
@@ -538,9 +549,11 @@ def piece_pill(record):
     # deeper towards both long edges (a tube's falloff, centred on the face so the label sits in the middle of the light)
     falloff = 0.62
     tone = m.mix(m.math('MULTIPLY', m.math('MULTIPLY', yy, yy), falloff), face, tuple(c * 0.30 for c in face))
-    face_sh = enamel(m, tone, roughness=0.16, sss=0.1)
-    rim_sh = chrome(m, tint=rim_tint, roughness=0.22)
-    dark = m.node('ShaderNodeBsdfPrincipled', **{'Roughness': 0.25, 'Coat Weight': 1.0, 'Coat Roughness': 0.05})
+    # the shine in the pill's own hue, never white, under main's lights (they keep main's colours): no clear coat (its
+    # reflection is white), the enamel's own specular tinted by the pill's hue, the rim a metal in a saturated teal (amber)
+    face_sh = enamel(m, tone, roughness=0.16, sss=0.1, coat=0.0, spec=0.45, spec_tint=hue)
+    rim_sh = chrome(m, tint=rim_tint, roughness=0.26)
+    dark = m.node('ShaderNodeBsdfPrincipled', **{'Roughness': 0.25, 'Coat Weight': 0.3, 'Coat Roughness': 0.08})
     dark.inputs['Base Color'].default_value = (0.004, 0.006, 0.012, 1)
     s1 = m.mix_shader(rimm, face_sh, rim_sh)
     s2 = m.mix_shader(m.math('MAXIMUM', outline, groove), s1, dark.outputs['BSDF'])
@@ -555,13 +568,14 @@ def piece_pill(record):
         knob = bpy.context.active_object
         bpy.ops.object.shade_smooth()
         mk = M('stud')
-        knob.data.materials.append(mk.done(enamel(mk, (0.62, 0.66, 0.75), roughness=0.2, sss=0.25)))
+        knob.data.materials.append(mk.done(enamel(mk, (0.62, 0.66, 0.75), roughness=0.2, sss=0.25, coat=0.0, spec=0.45,
+                                                  spec_tint=hue)))
         bpy.ops.mesh.primitive_torus_add(major_radius=kr * 1.08, minor_radius=kr * 0.14, major_segments=128,
                                          minor_segments=32, location=(kx, 0, 0.56))
         collar = bpy.context.active_object
         bpy.ops.object.shade_smooth()
         mc = M('collar')
-        collar.data.materials.append(mc.done(chrome(mc, tint=(0.75, 0.85, 1.0), roughness=0.12)))
+        collar.data.materials.append(mc.done(chrome(mc, tint=rim_tint, roughness=0.2)))
     # one rig for every pill (only the materials' colours differ). The selected pill is seen from its back after its half turn
     # about the screen's horizontal axis (row_pill: the X tilt by its angle), which shows its texture upside down: its rig is
     # mirrored top to bottom (flip) so that on the screen its lights sit where the blue pills' do (key top left, the same bands)
@@ -607,10 +621,10 @@ def piece_coin(record):
     sh = chrome(m, tint=tint, roughness=0.24 if blue else 0.2, aniso=0.6, normal=bump.outputs['Normal'])
     hold = m.node('ShaderNodeHoldout')
     hf.data.materials.append(m.done(m.mix_shader(ins.outputs[0], hold.outputs['Holdout'], sh)))
-    lights(R, key=0.25)
+    lights(R, key=0.18, rim=0.6)
     # two diagonal light streaks across the face (the coin's look in the N64 art), from thin strips straight above
     for k, off in enumerate((-0.35, 0.35)):
-        st = area('streak%d' % k, (off * R, -off * R, 4 * R), (5 * R, 0.22 * R), 22 * R * R, shape='RECTANGLE',
+        st = area('streak%d' % k, (off * R, -off * R, 4 * R), (5 * R, 0.22 * R), 16 * R * R, shape='RECTANGLE',
                   target=(off * R, -off * R, 0))
         st.rotation_euler[2] += math.pi / 4
     camera(rect, 'cam')
@@ -642,8 +656,8 @@ def piece_arrow(record):
     m = M(record)
     mk = m.attr('mask')
     ins = m.attr('inside')
-    frame_sh = enamel(m, (0.01, 0.12, 0.95), roughness=0.2, sss=0.0)
-    glass = m.node('ShaderNodeBsdfPrincipled', **{'Roughness': 0.1, 'Coat Weight': 0.6, 'Coat Roughness': 0.03,
+    frame_sh = enamel(m, (0.01, 0.12, 0.95), roughness=0.2, sss=0.0, coat=0.0, spec=0.45, spec_tint=(0.45, 0.75, 1.0))
+    glass = m.node('ShaderNodeBsdfPrincipled', **{'Roughness': 0.1, 'Coat Weight': 0.2, 'Coat Roughness': 0.06,
                                                   'Emission Strength': 0.9})
     glass.inputs['Base Color'].default_value = (0.01, 0.55, 0.02, 1)
     glass.inputs['Emission Color'].default_value = (0.02, 0.70, 0.03, 1)
