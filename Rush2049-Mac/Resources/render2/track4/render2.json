@@ -13,7 +13,7 @@
   "bloom_threshold": 0.3,
   "bloom_add": 1.2,
   "area_light_radius": 22.0,
-  "street_fill": 2.0
+  "street_fill": 2.6
  },
  "moon": {
   "direction": [
