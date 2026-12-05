@@ -2525,7 +2525,7 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         b_ = Vector((ex.x, ex.y, z1)) + wn * 0.04
         _add_cyl(vs, fs, a_, b_, 0.035, 1)
         for zz in (z0 + 0.2 * (z1 - z0), z0 + 0.8 * (z1 - z0)):
-            _add_cyl(vs, fs, Vector((ex.x, ex.y, zz)) - wn * 0.12, Vector((ex.x, ex.y, zz)) + wn * 0.06, 0.03, 1)
+            _add_cyl(vs, fs, Vector((ex.x, ex.y, zz)) - wn * 0.03, Vector((ex.x, ex.y, zz)) + wn * 0.08, 0.03, 1)
         _append_geo(me, vs, fs)
         return me, mods, 'banner'
     if kind == 'banner' and src.name in BANNER_PANEL:

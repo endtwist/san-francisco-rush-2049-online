@@ -2168,6 +2168,8 @@ STANDIN_GREY = 0.16
 # (phase 1h) the street the drive looks down at field 1600, past the stretch's base: the lit 2049 towers at its end (1699 and its
 # neighbours, 430-680 m off, up to 390 m tall), game feet: x, z boxes
 FAR_BOXES = [((5250.0, 5650.0), (-2000.0, -1300.0))]
+FAR_KEYS = {0x1699839b604819b7}   # (only the identified 2049 tower: the box's other keys -- an olive mass over the street in the first
+# render, not in the GL frame -- are not drawn)
 
 
 def far_skyline(base_col, col, d):
@@ -2182,7 +2184,7 @@ def far_skyline(base_col, col, d):
     sel = np.zeros(len(T), bool)
     for (x0, x1), (z0, z1) in FAR_BOXES:
         sel |= (c[:, 0] >= x0) & (c[:, 0] <= x1) & (c[:, 2] >= z0) & (c[:, 2] <= z1)
-    sel &= (M[:, 2] == 0) & ~np.isin(M[:, 0], np.array(EFFECTS, np.uint64))
+    sel &= (M[:, 2] == 0) & np.isin(M[:, 0], np.array(sorted(FAR_KEYS), np.uint64))
     have = {}
     for o in base_col.objects:
         mw = o.matrix_world
