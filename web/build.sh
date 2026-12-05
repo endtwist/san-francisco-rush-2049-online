@@ -120,9 +120,11 @@ build_runner() {
   # Node runs it on the host file system (NODERAWFS): the same arguments and files as the native run_bin
   # shellcheck disable=SC2086
   # (wasm-ld resolves archives in command-line order, unlike ld64: every object goes before the library)
+  # the game library after the ports: the frame dump (run.c --frame-dump-at) builds the frame with the render lane's rdl_* (rdl_interp,
+  # rdl_mem, rdl_pack, rdl_driver*), which only libgamecore.a holds
   $CC $CF -o "$OUT/run_bin.js" $SRCS "$GC/core/core.c" "$GC/core/test/rdram_mirror.c" \
      "$GC/physics/pa_flag_reset.c" "$GC/physics/pa_input_smooth.c" "$GC/physics/pa_pre_sub.c" $NATIVE_SRCS "$GC_BUILD_DIR/ported/libgamecore_ported.a" \
-     $LINK_COMMON -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sENVIRONMENT=node 2>"$OUT/link_runner.log" || { cat "$OUT/link_runner.log"; exit 1; }
+     "$GC_BUILD_DIR/lib/libgamecore.a" $LINK_COMMON -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sENVIRONMENT=node 2>"$OUT/link_runner.log" || { cat "$OUT/link_runner.log"; exit 1; }
   ls -l "$OUT/run_bin.wasm" | awk '{print "[web] runner: run_bin.wasm " $5 " bytes"}'
 }
 
