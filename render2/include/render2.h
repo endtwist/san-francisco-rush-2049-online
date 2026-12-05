@@ -110,7 +110,8 @@ int render2_ground_gap(const R2Renderer *r, float at[3], float *gap);
 #define R2_CONTACT_FLOATS 26
 int render2_car_contacts(const R2Renderer *r, float *out, int max);
 /* each game wheel near the eye against the ground render2 draws (16 floats: car, centre xyz, lowest y, world top y, track top y, surfaces
- * within 1.5 cm of the top, top source 1 world / 2 track, half width, radius, shadow strength, forward xz, top y, counts); returns how many */
+ * within 1.5 cm of the top, top source 1 world / 2 track, half width, radius, shadow strength, forward xz, top y, surfaces counted (world + 100 x track));
+ * returns how many */
 int render2_wheel_contacts(const R2Renderer *r, float *out, int max);
 /* render2_mesh's mesh `id` rebuilt from a new blob (the same object seen with more of its triangles); returns id, -1 when it fails */
 int render2_mesh_replace(R2Renderer *r, int id, const uint8_t *blob, size_t length, int kind);

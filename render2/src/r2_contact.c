@@ -267,7 +267,9 @@ void r2_contact_settle(R2Renderer *r)
             float d = (pAt[p][0] - o[1]) * (pAt[p][0] - o[1]) + (pAt[p][2] - o[3]) * (pAt[p][2] - o[3]);
             if (d < bd) { bd = d; held = pDrop[p]; }
         }
-        float drop = !isnan(g) && g >= -0.16f && g <= 0.20f ? g : (!isnan(held) ? held : 0.0f);   /* (up to a kerb's height out of a surface drawn over the collision: the original track's pavement) */
+        /* onto the surface under it within 30 cm (the game's body roll lifts a wheel up to 25 cm off its road while the physics has it
+         * on the ground; a kerb's height out of a surface drawn over the collision); further off (a jump): the amount it had */
+        float drop = !isnan(g) && g >= -0.30f && g <= 0.30f ? g : (!isnan(held) ? held : 0.0f);
         drop *= r->contactSettle;
         r->wheelAt[r->nwheelDrop][0] = o[1]; r->wheelAt[r->nwheelDrop][1] = o[2]; r->wheelAt[r->nwheelDrop][2] = o[3];
         r->wheelDrop[r->nwheelDrop++] = drop;

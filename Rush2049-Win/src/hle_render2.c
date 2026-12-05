@@ -966,3 +966,4 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
     return 0;
 #endif
 }
+

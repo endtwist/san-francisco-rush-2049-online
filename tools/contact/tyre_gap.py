@@ -9,7 +9,8 @@ WHEELS.tsv        tools/parity/record.sh RECORD_WHEELS=1: the game's road codes 
 --original        the surface is the original renderer's instead: the N64 track's ground triangles (tools/rebuild/track4_layout.json
                   ground: the game's own road, pavement, plaza, grass as its renderer draws them), the game's track render2 drew where the
                   layout has none; the wheels as the game places them (record the contacts with render2's setting contact_settle 0)
-Gap cm = the tyre's lowest point minus the surface (+ floating, - sunk). Writes tyre.tsv and tyre.md: p50, |gap| p95 and max per surface
+Gap cm = the tyre's lowest point minus the surface (+ floating, - sunk); a surface more than 10 cm over the game's collision under the
+wheel is scenery in the way (obstruction), counted apart. Writes tyre.tsv and tyre.md: p50, |gap| p95 and max per surface
 class (the original's classes from the layout; render2's from the scene under it is not needed: one table, all grounded wheels).
 """
 import argparse
@@ -74,7 +75,13 @@ def main():
         surf = np.where(have, top, R[:, 7])
         cls = np.where(have, tc, 'game track')
     gap = (low - surf) * 100
-    valid = grounded & np.isfinite(gap) & (np.abs(gap) < 60)   # (a wheel over a hole or a ledge 60 cm off: not standing on it)
+    # a surface drawn more than 10 cm over the game's collision under the wheel is not a road it stands on but something in its way (a
+    # facade's ledge beside the start's grid, a hedge's base, the game's own smoke): counted apart (the parity judge's keep-out)
+    q = C.game_ground(S.game(R[:, 2:5]) + np.array([0, 1.5, 0]))
+    coll = S.gltf(np.c_[S.game(R[:, 2:5])[:, 0], q['y'], S.game(R[:, 2:5])[:, 2]])[:, 1]
+    obstruction = grounded & q['hit'] & np.isfinite(surf) & (surf - coll > 0.10)
+    cls = np.where(obstruction, 'obstruction', cls)
+    valid = grounded & np.isfinite(gap) & ~obstruction
     with open(os.path.join(a.out, 'tyre.tsv'), 'w') as f:
         f.write('field\tcar\tclass\tgrounded\ttyre_low_y_m\tsurface_y_m\tgap_cm\n')
         for i in range(len(R)):
@@ -83,6 +90,7 @@ def main():
              f'grounded wheel samples {int(valid.sum())} of {len(R)} (the game\'s road codes); gap = the tyre\'s lowest drawn point minus the '
              'surface drawn under it (cm; + floating, - sunk)', '', '| surface | samples | p50 | abs p95 | abs max | gate (p95 <= 2, max <= 5) |', '|---|---|---|---|---|---|']
     res = {'label': a.label, 'original': a.original, 'classes': {}}
+    res['obstruction_samples'] = int(obstruction.sum())
     for c in sorted(set(cls[valid])) + ['all']:
         m = valid & ((cls == c) if c != 'all' else True)
         g = gap[m]
@@ -90,6 +98,7 @@ def main():
         r['pass'] = r['abs_p95'] <= 2 and r['abs_max'] <= 5
         res['classes'][c] = r
         lines.append(f"| {c} | {r['samples']} | {r['p50']:+.2f} | {r['abs_p95']:.2f} | {r['abs_max']:.2f} | {'pass' if r['pass'] else 'FAIL'} |")
+    lines += ['', f"obstruction (a surface drawn more than 10 cm over the collision under a grounded wheel, not a road): {int(obstruction.sum())} samples"]
     json.dump(res, open(os.path.join(a.out, 'tyre.json'), 'w'), indent=1)
     open(os.path.join(a.out, 'tyre.md'), 'w').write('\n'.join(lines) + '\n')
     print('\n'.join(lines))
