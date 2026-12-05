@@ -41,16 +41,15 @@ static void default_material(R2Material *mt, const char *name)
     mt->doubleSided = 1;
 }
 
-int render2_mesh(R2Renderer *r, const uint8_t *blob, size_t length, int kind)
+static int mesh_build(R2Renderer *r, R2GpuModel *g, const uint8_t *blob, size_t length, int kind)
 {
-    if (r->nmeshes >= R2_MAX_MESHES || length < 12 || memcmp(blob, "R2MS", 4)) return -1;
+    if (length < 12 || memcmp(blob, "R2MS", 4)) return -1;
     uint32_t nv = rd32(blob + 4), nparts = rd32(blob + 8);
     if (nv == 0 || nparts == 0 || nparts > 64 || nv > (1u << 20)) return -1;
     size_t at = 12 + (size_t)nv * 32;
     const uint8_t *parts = blob + at;
     at += (size_t)nparts * 20;
     if (at > length) return -1;
-    R2GpuModel *g = &r->meshes[r->nmeshes];
     memset(g, 0, sizeof *g);
     snprintf(g->path, sizeof g->path, "mesh %d", r->nmeshes);
     R2Model *m = &g->model;
@@ -93,7 +92,25 @@ int render2_mesh(R2Renderer *r, const uint8_t *blob, size_t length, int kind)
         mt->shading = kind;
     }
     if (r2_model_upload(r, g) != 0) { r2_model_release(g); return -1; }
+    return 0;
+}
+
+int render2_mesh(R2Renderer *r, const uint8_t *blob, size_t length, int kind)
+{
+    if (r->nmeshes >= R2_MAX_MESHES || mesh_build(r, &r->meshes[r->nmeshes], blob, length, kind) != 0) return -1;
     return r->nmeshes++;
+}
+
+/* a mesh grown since it was made (the host gathers a part's triangles over frames: hle_render2.c part_lib): rebuilt in its own slot,
+ * the old one released; -1 (the old one kept) when the new one does not build */
+int render2_mesh_replace(R2Renderer *r, int id, const uint8_t *blob, size_t length, int kind)
+{
+    if (id < 0 || id >= r->nmeshes) return -1;
+    R2GpuModel g;
+    if (mesh_build(r, &g, blob, length, kind) != 0) return -1;
+    r2_model_release(&r->meshes[id]);
+    r->meshes[id] = g;
+    return id;
 }
 
 void render2_set_parts(R2Renderer *r, const R2Part *parts, int count)
@@ -521,6 +538,8 @@ int render2_clips(const R2Renderer *r, float eyeAt[3], float carAt[3])
 void r2_cars_frame(R2Renderer *r)
 {
     cars_to_ground(r);
+    r2_contact_frame(r);
+    r2_contact_settle(r);
     clip_check(r);
     r->nlights = r->nstaticLights;
     int cards = 0;
@@ -550,7 +569,10 @@ void r2_cars_frame(R2Renderer *r)
             for (int side = -1; side <= 1; side += 2) {
                 float p[3] = { cx + side * half * 0.5f, lo[1] + height * 0.42f, hi[2] - length * 0.08f }, ahead[3] = { 0, -0.1f, 1 };
                 float white[3] = { 28.0f * c->headlights, 26.0f * c->headlights, 23.0f * c->headlights };
-                car_light(r, world, p, ahead, white, 1, 30, 12);
+                R2GpuLight *hl = car_light(r, world, p, ahead, white, 1, 30, 12);
+                /* (a headlamp's pool is the size of its lens and reflector, not a point: driven into a fence or a wall at a few cm its
+                 * inverse square lit a hard-edged white blot over everything; no brighter than at 1.5 m) */
+                if (hl) hl->near = 1.5f;
             }
         /* light cards at the rear: only on a body that has neither tail-light materials nor its own texels' lamps (the pack's bodies all
          * carry their lamps in their texels: the cards were extra pink slabs over them; render2_set("tail_cards", 1) brings them back) */

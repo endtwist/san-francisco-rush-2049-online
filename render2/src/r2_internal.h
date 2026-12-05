@@ -22,6 +22,8 @@ enum {
     R2_FROXEL_X = 160, R2_FROXEL_Y = 90, R2_FROXEL_Z = 64,
     R2_BLOOM_LEVELS = 6,
     R2_CAR_CARDS = 4,             /* light cards per car (r2_cars.c) */
+    R2_MAX_WHEELS = 64, R2_WHEEL_FLOATS = 16,   /* the wheels' contact with the visible ground (r2_contact.c) */
+    R2_CONTACT_SHADOWS = 32,      /* contact shadows in the frame's uniforms (two vec4 each: common.wgsl Frame.contacts) */
     /* objects: 0 the world, 1.. the cars, then the host's parts (the wheels), then the cars' light cards */
     R2_OBJECT_PARTS = 1 + R2_MAX_CARS, R2_OBJECT_CARDS = R2_OBJECT_PARTS + R2_MAX_PARTS,
     R2_MAX_OBJECTS = R2_OBJECT_CARDS + R2_MAX_CARS * R2_CAR_CARDS,
@@ -148,7 +150,7 @@ typedef struct {
     float position[3]; float range;
     float radiance[3]; uint32_t kind;
     float direction[3]; float spotScale;
-    float spotOffset; float radius; float pad0, pad1;
+    float spotOffset; float radius; float pad0, near;   /* near: nearer than this it is no brighter (scene.wgsl falloff_near; 0: 10 cm) */
 } R2GpuLight;   /* = common.wgsl Light (64 bytes) */
 
 /* the game's own track (r2_track.c) */
@@ -220,6 +222,11 @@ struct R2Renderer {
     float carContact[R2_MAX_CARS][3];                 /* render2_car_contacts: the lift, the body's lowest point after it, the ground under it */
     uint32_t *solidStart, *solidTris; int solidBuilt;    /* every world triangle but the level ground, same cells as the ground's */
     int clipEye, clipCar; float clipEyeAt[3], clipCarAt[3];
+    float wheelRec[R2_MAX_WHEELS][R2_WHEEL_FLOATS]; int nwheels;   /* each wheel's contact with the visible ground this frame (r2_contact.c) */
+    int wheelPart[R2_MAX_WHEELS];                                   /* its part (R2_OBJECT_PARTS + k) */
+    float settleAt[R2_MAX_CARS][3], settleDrop[R2_MAX_CARS]; int nsettle;
+    float wheelAt[R2_MAX_WHEELS][3], wheelDrop[R2_MAX_WHEELS]; int nwheelDrop;   /* last frame's wheels: where, how far each was let down */   /* last frame's settled cars: where, how far down (r2_contact_settle) */
+    unsigned char *contactDecal; int contactDecalBuilt;            /* per world triangle: a decal (no depth fight with what it lies on) */
     int groundValid; float groundAt[3], groundGap;   /* the player's car: its body's bottom against the rebuilt ground under it (before the lift) */   /* this frame: the eye / the player's car inside the rebuilt street's solids */
     R2Texture2 overlay; int overlayOn;                 /* the host's 2D layer (render2_overlay_texture), this frame */
     R2TrackTexture trackTextures[R2_MAX_TRACK_TEXTURES]; int ntrackTextures;
@@ -260,7 +267,8 @@ struct R2Renderer {
     /* settings (r2_settings.c) */
     float exposureEv, giScale, emissiveScale, fogDensity, fogSkyShare, bloomIntensity, specularIntensity, probeDiffuse,
           lightRadius, wetness, taaBlend, ssrMaxRoughness, lightThreshold, contrast, saturation, moonScale, skyScale, lightScale,
-          aoRadius, aoStrength, reflectionResolve, trackLight, roadWet, trackGlow, trackLights, trackLightsNear, carFill, tailCards, carConform;
+          aoRadius, aoStrength, reflectionResolve, trackLight, roadWet, trackGlow, trackLights, trackLightsNear, carFill, tailCards, carConform,
+          contactShadow, contactSettle;
     float bloomThreshold, bloomAdd;   /* Blender's glare (Bloom) where bloom_add > 0: highlights over the threshold, blurred, added */
     int debugView;
 };
@@ -275,6 +283,10 @@ void r2_draw_model(R2Renderer *r, WGPURenderPassEncoder pass, const R2GpuModel *
 /* r2_cars.c: the cars' lights (cards, punctual lights) for this frame, after render2_set_cars */
 void r2_cars_init(R2Renderer *r);
 void r2_cars_frame(R2Renderer *r);
+/* r2_contact.c */
+void r2_contact_frame(R2Renderer *r);
+void r2_contact_settle(R2Renderer *r);
+int r2_contact_shadows(const R2Renderer *r, float info[4], float (*out)[4], int max);
 
 /* r2_track.c */
 void r2_track_init(R2Renderer *r);

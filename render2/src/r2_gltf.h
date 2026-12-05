@@ -29,6 +29,7 @@ typedef struct {
     int alphaMode, doubleSided;
     int lightmapped;               /* extras.rhle_lightmap: TEXCOORD_1 samples the scene's GI lightmap */
     int road;                      /* a road surface (name road_*): the wetness mask applies */
+    int decal;                     /* extras.r2_decal: laid on another surface at its height (rails in the road): depth biased like a cut_* decal */
     int paintImage;                /* extras.rhle_paint: a car's paint map (image index; -1 none): r, g, b the weights of the car's three paints */
     int shading;                   /* R2_SHADING_*: how the forward pass reads the material (scene.wgsl Material.flags.w) */
     int vertexColor;               /* its primitives carry COLOR_0 (in the vertices' tangent): the base colour is multiplied by it */

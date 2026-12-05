@@ -16,6 +16,8 @@ typedef struct {
     float clusterDepth[4], fog[4], fogBox[4], fogAlbedo[4], skyAmbient[4], settings[4], settings2[4], probeInfo[4];
     float probes[R2_MAX_PROBES][4];
     float cars[4];
+    float contactInfo[4];
+    float contacts[2 * R2_CONTACT_SHADOWS][4];
 } FrameUniforms;   /* = common.wgsl Frame */
 
 typedef struct { float model[16], prevModel[16], paint[3][4], lights[4]; } ObjectUniforms;   /* = scene.wgsl Object */
@@ -63,6 +65,7 @@ void r2_write_frame_uniforms(R2Renderer *r, const float view[16], const float pr
     u.probeInfo[3] = r->lightRadius;
     memcpy(u.probes, r->probePos, sizeof u.probes);
     u.cars[0] = r->carFill; u.cars[1] = (float)R2_OBJECT_CARDS;
+    if (!capture && r->contactShadow > 0) r2_contact_shadows(r, u.contactInfo, u.contacts, 2 * R2_CONTACT_SHADOWS);
     wgpuQueueWriteBuffer(r->queue, r->frameUniforms, 0, &u, sizeof u);
 }
 

@@ -204,6 +204,7 @@ static void read_material(const R2Json *m, R2Material *out)
     const R2Json *lm = r2_json_get(extras, "rhle_lightmap");
     out->lightmapped = lm ? (r2_json_int(lm, 1) == 2 ? 2 : 1) : 0;
     out->road = !strncmp(out->name, "road_", 5);
+    out->decal = r2_json_int(r2_json_get(extras, "r2_decal"), 0);
     out->paintImage = -1;
 }
 

@@ -51,7 +51,7 @@ R2Renderer *render2_create(WGPUInstance instance, WGPUDevice device, const R2Out
                               WGPUTextureViewDimension_2DArray);
     for (int c = 0; c < R2_CASCADES; c++) r->shadowLayers[c] = r2_view(r->shadowMap.texture, WGPUTextureViewDimension_2D, 0, 1, c, 1);
     WGPUBufferUsage storage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
-    r->frameUniforms = r2_buffer(device, "frame", 2048, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    r->frameUniforms = r2_buffer(device, "frame", 4096, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     r->lightBuffer = r2_buffer(device, "lights", sizeof(R2GpuLight) * R2_MAX_LIGHTS, storage);
     int clusters = R2_CLUSTER_X * R2_CLUSTER_Y * R2_CLUSTER_Z;
     r->clusterRanges = r2_buffer(device, "cluster ranges", 8 * (uint64_t)clusters, storage);

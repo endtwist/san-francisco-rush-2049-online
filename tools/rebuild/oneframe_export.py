@@ -25,8 +25,10 @@ The re-slicing (oneframe_reslice.md):
   5. materials: the new PBR sets in place of the original's textures. World-projected sets (Cycles' box projection on object
      coordinates) get real uvs of the same projection and scale; procedural ones are made textures or constants: the chain link's
      wire (its alpha), the lit rooms' glow (its mean), the wet road's puddle roughness (its mean). The road's paint is a decal layer
-     over the asphalt (the same triangles, 3 mm up, alpha cut out). The grass blades (Geometry Nodes tufts, millions of them)
+     over the asphalt (the same triangles at the same height, alpha cut out: render2 draws cut_* depth biased). The grass blades (Geometry Nodes tufts, millions of them)
      become crossed cards at a real-time budget, densest near the frame's eye
+  6. contact (tools/rebuild/contact_fit.py, on the written glTF): the drivable surfaces laid on the game's collision polys, overlapping
+     road pieces cut to one surface, the rails and slot drawn as decals, so the cars' tyres meet the road drawn
 """
 import json
 import math
@@ -530,11 +532,10 @@ def cut_by_segment(ob, segs, col):
 
 
 def road_decals(ob, paint_mat, col):
-    """the road's paint as a decal: the road's own triangles 3 mm up its normals, the paint on the original's uv, cut out"""
+    """the road's paint as a decal: the road's own triangles (no lift: render2 draws a cut_* material depth biased toward the eye), the
+    paint on the original's uv, cut out"""
     me = ob.data.copy()
     me.name = 'of_paint_' + ob.name[3:]
-    for v in me.vertices:
-        v.co += v.normal * 0.003
     me.materials.clear()
     me.materials.append(paint_mat)
     o2 = bpy.data.objects.new(me.name, me)
@@ -795,6 +796,7 @@ def main():
                               export_materials='EXPORT', export_image_format='AUTO', export_cameras=False, export_extras=True,
                               export_lights=True, export_import_convert_lighting_mode='SPEC', export_vertex_color='NONE')
     postprocess(path, segs)
+    contact_fit(OUT)
     manifest(sc)
 
 
@@ -939,6 +941,15 @@ def postprocess(path, segs):
     nl = len(j.get('extensions', {}).get('KHR_lights_punctual', {}).get('lights', []))
     print('GLTF', path, 'nodes', len(nodes), 'segments', len(roots), 'meshes', len(j.get('meshes', [])), 'materials',
           len(j.get('materials', [])), 'images', len(j.get('images', [])), 'lights', nl)
+
+
+def contact_fit(out):
+    """the drivable surfaces onto the game's collision surface (tools/rebuild/contact_fit.py, through a Python with numpy and scipy)"""
+    import subprocess
+    r = subprocess.run([PY, '-I', os.path.join(HERE, 'contact_fit.py'), out], capture_output=True, text=True)
+    print(r.stdout.strip() or r.stderr[-800:])
+    if r.returncode:
+        raise SystemExit('contact_fit failed')
 
 
 def manifest(sc):
