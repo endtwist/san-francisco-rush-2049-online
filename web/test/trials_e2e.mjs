@@ -12,6 +12,9 @@
 //   ~/Source/rush-2049-online-lanes/trials/servers.sh   (web :8464, lobby :8794)
 //   node web/test/trials_e2e.mjs --url http://localhost:8464/ --lobby http://localhost:8794 --out <dir> [--gl metal] [--fast 2] [--skip-records] [--stunt: only a stunt arena's two runs] [--offline: only a run with the boards unreachable]
 //        [--invite-gate: the lobby requires invites (ONLINE_DEV_INVITE, invites on) and the pages hold none: the runs must post all the same]
+//        [--remap: player 1's controls remapped (web/test/remap_keys.mjs): the menus are driven with the remapped keys; with --drive-key,
+//         that key (default map name, e.g. ArrowUp: Gas) is held through each run's grid hold (RUSH_ONLINE_AUTOPILOT_DELAY: the
+//         player's own pad until the drone pilot takes over), so the posted run's first ticks are the player's]
 //
 // Owner decisions 2026-12-05, checked on every run: a TIME TRIAL on a race track is the player's car alone (the cars in its race counted
 // at tick 120: one car, no drones; the run's setup has drones false), and its posting needs no invite (--invite-gate).
@@ -20,6 +23,7 @@
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
+import { useRemap } from './remap_keys.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1] && !all[i + 1].startsWith('--') ? all[i + 1] : '1']] : acc), []));
 const webUrl = args.url || 'http://localhost:8464/';
@@ -44,11 +48,17 @@ const browser = await chromium.launch({
 });
 
 const report = { webUrl, lobbyUrl, ok: false, frames: [], steps: {} };
+// --drive-key K (default map name; with --remap pressed as the remapped key): held through page A's run's first DRIVE_TICKS ticks
+const driveKey = args['drive-key'] && args['drive-key'] !== '1' ? args['drive-key'] : null;
+const DRIVE_TICKS = 240;
+let driving = false;
 const failed = [];
 
 async function newPage(label, name, delay) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 960 } });
   const page = await ctx.newPage();
+  // --remap: player 1's keys remapped (remap_keys.mjs); every key below is pressed as the remapped one
+  if (args.remap) await useRemap(page, () => driving);
   const log = [];
   page.on('console', (m) => {
     log.push(m.text());
@@ -276,7 +286,7 @@ try {
   if (args.stunt) { await stuntOnly(); throw null; }
   if (args.offline) { await boardsOffline(); throw null; }
   // ---- 1. page A: the empty board, a plain run
-  const a = await newPage('A', 'ALPHA', 0);
+  const a = await newPage('A', 'ALPHA', driveKey ? DRIVE_TICKS : 0);
   if (args['invite-gate']) await checkNoInvite(a);
   await toMainMenu(a);
   const menu = await state(a);
@@ -318,6 +328,21 @@ try {
   await trialSel(a, TR.START);
   await startRun(a, (await state(a)).runs);
   say('page A: a plain run (no ghost)');
+  if (driveKey) {
+    // the player's own pad for the run's first ticks: the drive key held, and what the race's pad read from it
+    driving = true;
+    await a.page.keyboard.down(driveKey);
+    await waitFor(a, 'the drive key held through the grid hold', (s) => s.run && s.run.ticks > DRIVE_TICKS - 20, 120000);
+    const pads = await a.page.evaluate(() => window.rushControls.racePads());
+    await a.page.keyboard.up(driveKey);
+    driving = false;
+    const counts = {};
+    for (const p of pads) counts[p] = (counts[p] || 0) + 1;
+    report.steps.drive = { key: driveKey, pads: counts };
+    say(`page A: ${driveKey} held for the run's first ${DRIVE_TICKS} ticks; the pads read: ${JSON.stringify(counts)}`);
+    // Gas: A with the stick up (packInput(0x8000, 0, 80) = 2147483728)
+    if (driveKey === 'ArrowUp' && !counts[2147483728]) failed.push(`drive key ${driveKey}: the race never read gas from it`);
+  }
   const aPosted = await runToEnd(a, 'a6', false);
   report.steps.runA = aPosted.run;
   if (aPosted.run.ghost !== null) failed.push('page A: a ghost was raced on the empty board');

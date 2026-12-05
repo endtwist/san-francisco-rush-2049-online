@@ -53,6 +53,7 @@ import { RoomInviteButton, takeRoomLink } from './room-invite.js';
 import { SLOW_DEVICE_BENCH_MS, deviceBench } from './device-bench.js';
 export { startRollbackTest } from './rollback-test-page.js';
 export { startLeaderboardPage } from './leaderboard-page.js';
+export { installControls } from './controls-screen.js';
 
 /** The app module as the page sees it (web/build.sh app exports). */
 export type AppModule = ScreensModuleExports &
@@ -350,7 +351,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     .catch(() => null);
   const leaderboards = new LeaderboardClient(lobbyUrl, identity);
   const recordsPort = new WasmRecordsPort(screens);
-  const pad = new LocalPad(window);
+  const pad = new LocalPad();
   let padModule: SoloModule | null = null;
   let padTicks = 0;
   const boardRuns: BoardRuns = new BoardRuns({
@@ -360,9 +361,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     buildId,
     pad: (m) => {
       if (settings.RUSH_ONLINE_AUTOPILOT !== '1') return pad.read();
-      // tests: RUSH_ONLINE_AUTOPILOT_DELAY=N holds the board run's car on the grid for N ticks (its ghost is then ahead, in view)
+      // tests: RUSH_ONLINE_AUTOPILOT_DELAY=N gives the board run's first N ticks the player's own pad (no key held: the car waits on the
+      // grid, its ghost then ahead, in view; a key held: the player drives those ticks), then the drone pilot drives
       if (m !== padModule) [padModule, padTicks] = [m, 0];
-      return padTicks++ < Number(settings.RUSH_ONLINE_AUTOPILOT_DELAY || 0) ? 0 : autopilotPad(m._gcb_web_autopilot_stick(0));
+      return padTicks++ < Number(settings.RUSH_ONLINE_AUTOPILOT_DELAY || 0) ? pad.read() : autopilotPad(m._gcb_web_autopilot_stick(0));
     },
     autopilot: settings.RUSH_ONLINE_AUTOPILOT === '1',
     fastTicks: Number(settings.RUSH_LB_TICKS_PER_FRAME || 0),

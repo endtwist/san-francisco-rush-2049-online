@@ -244,6 +244,26 @@ static PadState pad_poll(const Uint8 *k, int racing)
     return p;
 }
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+/* The web page's own mapping of keys and gamepads (web/online/src/browser/controls.ts: the player's bindings, players 1..4): the
+ * page answers Module.webPadsPoll(racing) with the number of console ports it fills (0: none, pad_poll's map stands), then
+ * Module.webPad(port) with each port's pad packed as the online protocol packs it (online/lib/protocol/types.ts packInput:
+ * buttons << 16 | stick x byte << 8 | stick y byte). One call per tick, as pad_poll: the keys' steering ramp advances per tick. */
+static int page_pads_poll(int racing, PadState out[4])
+{
+    int n = EM_ASM_INT({ return Module.webPadsPoll ? Module.webPadsPoll($0) | 0 : 0; }, racing);
+    if (n > 4) n = 4;
+    for (int port = 0; port < n; port++) {
+        uint32_t w = (uint32_t)EM_ASM_INT({ return Module.webPad($0) | 0; }, port);
+        out[port].buttons = (uint16_t)(w >> 16);
+        out[port].sx = (int8_t)(uint8_t)(w >> 8);
+        out[port].sy = (int8_t)(uint8_t)w;
+    }
+    return n;
+}
+#endif
+
 /* -------------------------------------------------------------------- Game */
 
 typedef enum { G_STARTING, G_BOOT } GState;
@@ -508,7 +528,15 @@ static void update_boot(const Uint8 *held)
         G.tickAccum -= ticks / 60.0;
     }
     for (int k = 0; k < ticks; k++) {
-        PadState pad = pad_poll(held, game_is_racing());
+        int racing = game_is_racing();
+#ifdef __EMSCRIPTEN__
+        PadState page[4];
+        int ports = page_pads_poll(racing, page);
+        PadState pad = ports > 0 ? page[0] : pad_poll(held, racing);
+        for (int port = 1; port < ports; port++) gcb_set_pad(port, page[port].buttons, page[port].sx, page[port].sy);
+#else
+        PadState pad = pad_poll(held, racing);
+#endif
         GcbBootInfo bi;
         gcb_boot_info(&bi);
         int f = (int)bi.granted;
