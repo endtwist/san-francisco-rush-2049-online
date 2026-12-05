@@ -83,6 +83,13 @@ def clip(objs, owners, log=print, mains=None, structs=None):
         bm = bmesh.new()
         bm.from_mesh(ob.data)
         removed = 0
+        # (its own walls -- the faces on its own original faces' planes -- are never cut: the original's walls do not pass through
+        # one another; only what the rebuild stood out of them or set behind them is)
+        own = [(mi @ vs[0], (mi.to_3x3().inverted().transposed() @ n).normalized())
+               for src, _ in owners.get(ob.name, []) for vs, n in _faces_of(src)]
+
+        def on_own(c):
+            return any(abs((c - p0).dot(nn)) < 0.03 for p0, nn in own)
         for sid, fl in cutters.items():
             if sid in mine:
                 continue
@@ -120,7 +127,7 @@ def clip(objs, owners, log=print, mains=None, structs=None):
                 for f in bm.faces:
                     c = f.calc_center_median()
                     if ll.x - 0.01 <= c.x <= lh.x + 0.01 and ll.y - 0.01 <= c.y <= lh.y + 0.01 and ll.z - 0.01 <= c.z <= lh.z + 0.01 \
-                            and in_prism(c):
+                            and in_prism(c) and not (abs(f.normal.dot(n_l)) > 0.98 and on_own(c)):
                         dead.append(f)
                 if dead:
                     removed += len(dead)
@@ -134,4 +141,57 @@ def clip(objs, owners, log=print, mains=None, structs=None):
             total += removed
         bm.free()
     log('CLIP faces removed behind other buildings\' faces: %d' % total)
+    return total
+
+
+CLEAR = 0.10   # m: nothing rebuilt within this of a drivable surface, above it or in it
+
+
+def clear_road(objs, road_objs, log=print):
+    """(phase 1g, the contact lane's scenery intrusions) the rebuilt structures and props kept off the drivable surfaces: a face of
+    theirs whose middle, or any corner, lies within CLEAR above the road (or under its surface, inside it) where a ray straight
+    down (or up) meets the road is removed. Only the rebuild's own objects are passed: v2's grass, trees, lamps and fence are
+    not touched here (the owner's protected set)."""
+    vs, fs = [], []
+    for o in road_objs:
+        mw = o.matrix_world
+        b = len(vs)
+        vs += [mw @ v.co for v in o.data.vertices]
+        fs += [tuple(b + i for i in p.vertices) for p in o.data.polygons]
+    if not fs:
+        return 0
+    road = BVHTree.FromPolygons(vs, fs)
+    rl, rh = _box(vs)
+    down, up = Vector((0, 0, -1)), Vector((0, 0, 1))
+
+    def near(p):
+        h = road.ray_cast(p + up * 0.001, down, CLEAR)
+        if h[0] is not None:
+            return True
+        h = road.ray_cast(p, up, 0.6)   # (under the road: inside it)
+        return h[0] is not None and h[1].z > 0.5
+    total = 0
+    for ob in objs:
+        if ob.type != 'MESH' or not len(ob.data.vertices):
+            continue
+        mw = ob.matrix_world
+        lo, hi = _box([mw @ v.co for v in ob.data.vertices])
+        if any(lo[k] > rh[k] + 0.2 or rl[k] > hi[k] + 0.2 for k in range(2)) or lo.z > rh.z + 0.2:
+            continue
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        dead = []
+        for f in bm.faces:
+            c = mw @ f.calc_center_median()
+            if c.z > rh.z + 0.2:
+                continue
+            if near(c) and all(near(mw @ v.co) for v in f.verts):
+                dead.append(f)
+        if dead:
+            bmesh.ops.delete(bm, geom=dead, context='FACES')
+            bm.to_mesh(ob.data)
+            ob.data.update()
+            total += len(dead)
+        bm.free()
+    log('ROADCLEAR faces removed on or in a drivable surface: %d' % total)
     return total

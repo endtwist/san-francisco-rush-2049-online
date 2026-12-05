@@ -13,7 +13,7 @@ R=~/Source/rush-2049-online-lanes/rebuild
 WT=$R/wt
 P=${P:-$HOME/Downloads/rush-rebuild-review/phase2}
 B=/Applications/Blender.app/Contents/MacOS/Blender
-F=$WT/rebuild-assets/oneframe/phase1f
+F=$WT/rebuild-assets/oneframe/${PHASE:-phase1g}   # (the current phase's scene; PHASE=phase1h etc.)
 export REBUILD_ROOT=$R REBUILD_PYTHON=$R/tools/venv/bin/python
 export PLAYWRIGHT_DIR=${PLAYWRIGHT_DIR:-$HOME/Source/rush-2049-online-lanes/hostfix/tools/pw} PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Source/rush-2049-online-lanes/hostfix/tools/pw/browsers}
 mkdir -p $R/logs $R/p2/work $P

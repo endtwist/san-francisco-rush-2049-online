@@ -27,6 +27,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 D, P1, V2D, CAP, OUT = sys.argv[1:6]
+PH = os.environ.get('REVIEW_PHASE', os.path.basename(os.path.normpath(D)).replace('phase', 'phase '))   # (the label: the scene's own phase)
 REG = {'rails': (255, 0, 0), 'road': (0, 0, 255), 'sidewalk': (255, 255, 0), 'grass': (0, 255, 0), 'trees': (0, 128, 0),
        'fence': (255, 0, 255), 'board': (255, 128, 0), 'buildings': (0, 255, 255), 'lamps': (255, 255, 255)}
 CHECK = ['road', 'rails', 'grass', 'trees', 'lamps', 'sky']
@@ -85,11 +86,11 @@ p1 = Image.open(os.path.join(P1, 'remaster_1920x1080.png')).convert('RGB')
 v2 = Image.open(os.path.join(V2D, 'remaster_1920x1080.png')).convert('RGB')
 gl = full(os.path.join(CAP, 'gl', 'gl_f001429.png'))
 plus.save(os.path.join(OUT, 'v2_plus_f1429.png'))
-row([label(v2, 'v2 (field 1429)'), label(plus, 'phase 1f (v2 + sidewalks, wash, every building and prop as identified, built by its role in its building)')]).save(os.path.join(OUT, 'v2_vs_v2plus_f1429.png'))
+row([label(v2, 'v2 (field 1429)'), label(plus, PH + ' (v2 + sidewalks, wash, every building and prop as identified, built by its role in its building)')]).save(os.path.join(OUT, 'v2_vs_v2plus_f1429.png'))
 for f in (1150, 1381, 1600):
     p = os.path.join(D, f'remaster_f{f}_1920x1080.png')
     if os.path.exists(p):
-        row([label(Image.open(p).convert('RGB'), f'phase 1f, the drive at field {f} (ground/road past v2 frame: original geometry, neutral grey STAND-IN; CONTEXT FILL: an even fill for these frames only, not v2 lighting)'), label(full(os.path.join(CAP, 'gl', f'gl_f{f:06d}.png')), f'original GL, field {f}')]).save(os.path.join(OUT, f'drive_f{f}.png'))
+        row([label(Image.open(p).convert('RGB'), f'{PH}, the drive at field {f} (ground/road past v2 frame: original geometry, neutral grey STAND-IN; CONTEXT FILL: an even fill for these frames only, not v2 lighting)'), label(full(os.path.join(CAP, 'gl', f'gl_f{f:06d}.png')), f'original GL, field {f}')]).save(os.path.join(OUT, f'drive_f{f}.png'))
         shutil.copy(p, os.path.join(OUT, f'phase1f_f{f}.png'))
 
 # ---- unchanged regions (phase 1b vs v2, as phase 1's check)
@@ -178,18 +179,18 @@ for k in keys:
             box = (max(0, xs.min() - pad), max(0, ys.min() - pad), min(1920, xs.max() + pad + 1), min(1080, ys.max() + pad + 1))
             s = min(4.0, 300.0 / (box[3] - box[1]), 470.0 / (box[2] - box[0]))
             sz = (max(1, int((box[2] - box[0]) * s)), max(1, int((box[3] - box[1]) * s)))
-            parts.append(row([label(im.crop(box).resize(sz, Image.LANCZOS), t) for im, t in ((plus, 'field 1429: phase 1f'), (p1, 'phase 1'), (v2, 'v2'), (gl, 'original GL'))]))
+            parts.append(row([label(im.crop(box).resize(sz, Image.LANCZOS), t) for im, t in ((plus, 'field 1429: ' + PH), (p1, 'phase 1'), (v2, 'v2'), (gl, 'original GL'))]))
     col(parts).save(os.path.join(OUT, 'crops', k + '.png'))
     print('CROP', k)
 
 # ---- the chain-link fence
 FK = '88860846c4b67f2d'
 box = (380, 190, 1120, 470)
-row([label(plus.crop(box), 'phase 1f: the chain-link, modelled'), label(v2.crop(box), 'v2: the perforated panel')]).save(os.path.join(OUT, 'fence_f1429.png'))
+row([label(plus.crop(box), PH + ': the chain-link, modelled'), label(v2.crop(box), 'v2: the perforated panel')]).save(os.path.join(OUT, 'fence_f1429.png'))
 for t in ('close', 'low'):
     a_, b_ = os.path.join(cd, f'{FK}_{t}.png'), os.path.join(cd, f'{FK}_{t}_base.png')
     if os.path.exists(a_):
-        row([label(Image.open(a_).convert('RGB'), f'phase 1f, {t}: wire, posts, rails, the scene through it (night + fill)'),
+        row([label(Image.open(a_).convert('RGB'), f'{PH}, {t}: wire, posts, rails, the scene through it (night + fill)'),
              label(Image.open(b_).convert('RGB'), 'the original piece from the same camera, its texels flat')]).save(os.path.join(OUT, f'fence_{t}.png'))
 gd = os.path.join(D, 'gate')
 if os.path.isdir(gd):
