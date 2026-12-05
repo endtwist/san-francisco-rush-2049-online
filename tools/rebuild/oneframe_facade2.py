@@ -468,6 +468,13 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
     if int(key, 16) in HUE_FLOOR:
         # (phase 1g: the near-black walls the audit could not read at night -- lifted further, in the texture's own hue)
         wall_l, trim_l = _floor(wall_l, HUE_FLOOR_WALL), _floor(trim_l, HUE_FLOOR_WALL * 1.25)
+    if st.get('keep_contrast'):
+        # (phase 1h lane 4: the texture's trim-to-wall contrast kept through the night floors -- 8b83's cornice and sill greys (41-66)
+        # are 3x its navy wall's luminance; floored to NIGHT_WALL, the wall overtook the trim and every bay frame read black (B107))
+        L_ = np.array([0.2126, 0.7152, 0.0722])
+        ratio = float(srgb2lin(trim_c) @ L_) / max(float(wl0 @ L_), 1e-5)
+        if ratio > 1.0:
+            trim_l = _floor(trim_l, float(wall_l @ L_) * ratio)
     tint = lambda lin, tid: tuple(float(x) for x in (np.clip(lin / np.maximum(tex_mean(f'{art}/{tid}_albedo.png'), 1e-3), 0, 4) if tid else lin))
     tid, tile = st['wall_tex']
     painted = not st.get('ribbons') and not st.get('ashlar') and not st.get('trim_metal') and st.get('paint', True)

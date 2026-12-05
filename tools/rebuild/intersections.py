@@ -26,9 +26,21 @@ from mathutils.bvhtree import BVHTree
 
 PEN = 0.10      # m each side of the other's plane
 TOUCH = 0.06    # m: parts this close are in contact
+TOUCH_FINE = 0.02   # m: (phase 1h lane 4) the all-vertex contact test's tolerance
 GROUND_GAP = 0.35   # m: a part's lowest point this close to the ground stands on it
 NEAR_GROUND = 12.0  # m
+FAR_GROUND = 50.0   # m: (phase 1h lane 4) with no ground within NEAR_GROUND, the lowest ground level within this
 BURIED = 4.0        # m: a part whose lowest point is under the ground by up to this, and that comes up through it, stands
+# (phase 1h lane 4) designed contact joins: one structure built into another on purpose, as the original's pieces meet -- reported as
+# 'join' rows with the reason, not counted as overlaps. Each entry names what is built into what.
+DESIGNED_JOINS = {
+    frozenset(('B052', 'B055')): 'the guideway girder 59d7_s121 seated into the 5db7_s091 gantry beam',
+    frozenset(('B052', 'B128')): 'the guideway girder 59d7_s121 seated on the bcdf_s026 gantry leg head',
+    frozenset(('B055', 'B128')): 'the 5db7_s091 gantry beam framed into the bcdf_s026 leg',
+    frozenset(('B053', 'B130')): 'the guideway girder 59d7_s122 seated on the bcdf_s028 gantry leg head',
+    frozenset(('B053', 'B057')): 'the guideway girder 59d7_s122 seated into the 5db7_s093 gantry beam',
+    frozenset(('B057', 'B130')): 'the 5db7_s093 gantry beam framed into the bcdf_s028 leg',
+}
 # (phase 1h) the rebuilt pieces that are ground themselves: what stands on them stands
 GROUND_KINDS = ('prop_ground', 'prop_bank', 'prop_hedge', 'prop_verge', 'prop_flowers')
 
@@ -191,10 +203,17 @@ def floating_parts(meshes, sidn, ground, bvh=None, box=None, min_area=0.05):
         for r in plist:
             vi = sorted({k for fi in parts[r] for k in fs[fi]})
             step = max(1, len(vi) // 160)
-            pverts.append([vs[k] for k in vi[::step]])
+            # (phase 1h lane 4: the part's lowest vertex always among the sample -- B138's carried walls' feet were stepped over)
+            pverts.append([vs[k] for k in vi[::step]] + [vs[min(vi, key=lambda k: vs[k].z)]])
         def near_z_ok(low, pv):
             near_z = [co.z for (co, nr, fi, d) in ground.find_nearest_range(low, NEAR_GROUND) if abs(nr.z) > 0.5]
             return bool(near_z) and max(near_z) - BURIED <= low.z <= max(near_z) + GROUND_GAP and max(v.z for v in pv) > max(near_z)
+        def lowest_ok(low, pv):
+            # (phase 1h lane 4, the coordinator's ruling: with no ground anywhere under it, a part whose foot is
+            # at the lowest ground level within FAR_GROUND (or under it by no more than BURIED), and that rises above it, stands --
+            # the level its walls are carried down to)
+            far = [co.z for (co, nr, fi, d) in ground.find_nearest_range(low, FAR_GROUND) if abs(nr.z) > 0.5]
+            return bool(far) and min(far) - BURIED <= low.z <= min(far) + GROUND_GAP and max(v.z for v in pv) > min(far)
         for i, pv in enumerate(pverts):
             low = min(pv, key=lambda v: v.z)
             if ground:
@@ -214,10 +233,19 @@ def floating_parts(meshes, sidn, ground, bvh=None, box=None, min_area=0.05):
                 elif near_z_ok(low, pv):
                     held[i] = True
                     continue
+                elif lowest_ok(low, pv):
+                    held[i] = True
+                    continue
             for ob_ in others:
                 if any(ob_.find_nearest(v, TOUCH)[0] is not None for v in pv[::4]):
                     held[i] = True
                     break
+            if not held[i] and others:
+                # (phase 1h lane 4: every vertex of the part, not a sample of them, against the others at TOUCH_FINE -- a contact at one
+                # corner (B102's party wall on B069, 0.0 m) was missed by the sample)
+                full = [vs[k] for k in sorted({k for fi in parts[plist[i]] for k in fs[fi]})]
+                if any(ob_.find_nearest(v, TOUCH_FINE)[0] is not None for ob_ in others for v in full):
+                    held[i] = True
         own = bvh[n_]
         touch = [set() for _ in plist]
         for i, pv in enumerate(pverts):
@@ -269,8 +297,12 @@ def main(structs_path, outp):
     box = boxes(meshes)
     rows = []
     pairs = overlap_pairs(meshes, sidn, bvh, box)
+    joins = {k: v for k, v in pairs.items() if frozenset(k) in DESIGNED_JOINS}
+    pairs = {k: v for k, v in pairs.items() if frozenset(k) not in DESIGNED_JOINS}
     for (s1, s2), (n, (w, a, b), _) in sorted(pairs.items()):
         rows.append(('overlap', s1, s2, n, '%.1f,%.1f,%.1f' % tuple(w), a, b))
+    for (s1, s2), (n, (w, a, b), _) in sorted(joins.items()):
+        rows.append(('join', s1, s2, n, '%.1f,%.1f,%.1f' % tuple(w), a, b + '  (' + DESIGNED_JOINS[frozenset((s1, s2))] + ')'))
     fp = floating_parts(meshes, sidn, ground, bvh, box)
     nfloat = 0
     for n_, res in sorted(fp.items()):
@@ -280,6 +312,7 @@ def main(structs_path, outp):
         f.write('kind\tstructure\tother\tcount\twhere\ta\tb\n')
         for r in rows:
             f.write('\t'.join(str(x) for x in r) + '\n')
+    print('DESIGNED_JOINS', len(joins), 'JOIN_TRIS', sum(v[0] for v in joins.values()))
     print('OVERLAP_PAIRS', len(pairs), 'OVERLAP_TRIS', sum(v[0] for v in pairs.values()), 'FLOATING_PARTS', nfloat,
           'FLOATING_STRUCTS', len({r[1] for r in rows if r[0] == 'floating'}))
     return len(pairs), nfloat, fp

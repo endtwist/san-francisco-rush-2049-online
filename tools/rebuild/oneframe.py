@@ -16,6 +16,7 @@ A piece: the original's triangles of one texture joined by shared corners (the d
 texture key and its index among that key's pieces, and the road segment of the collision resource nearest it: n64_tex, n64_piece,
 n64_seg). See oneframe_reslice.md.
 """
+import glob
 import json
 import math
 import zlib
@@ -26,6 +27,7 @@ import bpy
 import bmesh
 import numpy as np
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -757,13 +759,14 @@ def fence_posts(src, col):
     tagged(pm.name, pm, m, src, col)
 
 
-def chevron_light(ob, col):
+def chevron_light(ob, col, eye=None):
     """the board's light on the wet road: an area light in front of it, its size and colour"""
     bb = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
     c = sum(bb, Vector()) / 8
     me = ob.data
     n = sum((p.normal * p.area for p in me.polygons), Vector()).normalized()
-    eye, *_ = camera()
+    if eye is None:
+        eye, *_ = camera()
     if (eye - c).dot(n) < 0:
         n = -n
     ld = bpy.data.lights.new('of_chevron_light', 'AREA')
@@ -2178,6 +2181,84 @@ def append_stretch(base_col, keys):
     return added
 
 
+VENUE_MESH = os.path.join(HERE, '..', 'content', 'meshes', 'track4_mesh.json')
+CHEVRON_REACH = 150.0   # m: the venue's chevron boards this close to one of the drive frames' cameras
+
+
+def venue_chevrons(base_col, col):
+    """(phase 1h lane 4) the chevron boards the stretch's base lacks (field 1150's right-hand sign: the board run from beside the
+    camera along the shopfronts to 4171_000, which the dump of the stretch never held): every 4171 board of the venue's own mesh
+    (tools/content/meshes/track4_mesh.json, the game's display lists in game feet) within CHEVRON_REACH of a drive frame's camera
+    and not already in the scene, as the game's own triangles and uv (u = s/512 across its height, v = 1 - t/4096 along it, as the
+    dump's 4171 pieces), built as the chevron board is (of_chevron, its light), tagged stretch_only"""
+    if not os.path.exists(VENUE_MESH) or 'of_chevron' not in bpy.data.materials:
+        print('VENUE_CHEVRONS none (no venue mesh or no chevron material)')
+        return 0
+    vm = json.load(open(VENUE_MESH))
+    mi = {i for i, m in enumerate(vm['materials']) if (m['tex'] or '').lower() == '%016x' % 0x41711a7a961379d0}
+    eyes = []
+    for f in glob.glob(os.path.join(HERE, 'oneframe_camera_f*.json')):
+        e = json.load(open(f))['eye']
+        eyes.append(Vector(S.b(r2_to_game(e))))
+    have = [o for o in bpy.data.objects if o.type == 'MESH' and o.get('n64_tex') == '%016x' % 0x41711a7a961379d0]
+    hv, hf = [], []
+    for o in have:
+        b = len(hv)
+        hv += [o.matrix_world @ v.co for v in o.data.vertices]
+        hf += [tuple(b + i for i in p.vertices) for p in o.data.polygons]
+    ht = BVHTree.FromPolygons(hv, hf) if hf else None
+    tris = []
+    for t in vm['triangles']:
+        if t['m'] not in mi:
+            continue
+        P = [Vector(S.b(tuple(q))) for q in t['p']]
+        c = sum(P, Vector()) / 3
+        if min((c - e).length for e in eyes) > CHEVRON_REACH:
+            continue
+        if ht is not None and ht.find_nearest(c, 0.5)[0] is not None:
+            continue
+        tris.append(t)
+    # (one board per run of triangles sharing corners: each its own light)
+    par = list(range(len(tris)))
+
+    def find(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+    corner = {}
+    for i, t in enumerate(tris):
+        for q in t['p']:
+            k = tuple(round(x) for x in q)
+            if k in corner:
+                par[find(i)] = find(corner[k])
+            else:
+                corner[k] = i
+    runs = {}
+    for i in range(len(tris)):
+        runs.setdefault(find(i), []).append(tris[i])
+    n = 0
+    for run in runs.values():
+        me = mesh_from('of_n64_41711a7a961379d0_v%03d' % n, [t['p'] for t in run], [t['uv'] for t in run], (512, 4096))
+        me.materials.append(bpy.data.materials['of_chevron'])
+        ob = bpy.data.objects.new(me.name, me)
+        ob['n64_tex'] = '%016x' % 0x41711a7a961379d0
+        ob['n64_piece'] = me.name[3:]
+        ob['n64_seg'] = 0
+        ob['replaces'] = me.name[3:]
+        ob['stretch_only'] = 1
+        ob['venue_board'] = 1
+        col.objects.link(ob)
+        c = sum((ob.matrix_world @ v.co for v in me.vertices), Vector()) / len(me.vertices)
+        chevron_light(ob, col, eye=min(eyes, key=lambda e: (e - c).length))
+        for lo in col.objects:
+            if lo.type == 'LIGHT' and lo.get('replaces') == ob['replaces']:
+                lo['stretch_only'] = 1
+        n += 1
+    print('VENUE_CHEVRONS %d boards (%d triangles) the stretch lacked' % (n, len(tris)))
+    return n
+
+
 STANDIN_GREY = 0.16
 # (phase 1h) the street the drive looks down at field 1600, past the stretch's base: the lit 2049 towers at its end (1699 and its
 # neighbours, 430-680 m off, up to 390 m tall), game feet: x, z boxes
@@ -2674,6 +2755,7 @@ def phase1b_buildings(sc, base_col, col, d):
     added = append_stretch(base_col, keys)
     standin_ground(base_col, col, keys, d)
     far_skyline(base_col, col, d)
+    venue_chevrons(base_col, col)
     # (v2's facades and the props it built as facades: replaced)
     for ob in list(col.objects):
         if 'facade_kind' in ob.keys() and int(ob['n64_tex'], 16) in keys:
@@ -2862,6 +2944,11 @@ def phase1b_buildings(sc, base_col, col, d):
     clip_lots.trim_buried(fac, os.path.join(OUT, 'structures.json'))
     # (phase 1h) what the clip left of a structure that nothing holds up -- a cut-off bay, frame or panel -- is removed
     clip_lots.prune_floating(fac + props, os.path.join(OUT, 'structures.json'))
+    # (phase 1h lane 4) what still floats whole: its own walls carried down to the surface under it (no plinths), or a mounted
+    # piece seated on the structure beside it
+    clip_lots.carry_down(fac + props, os.path.join(OUT, 'structures.json'))
+    # (phase 1h lane 4) what still passes through a neighbour: the lesser side cut where it crosses, its loose end pruned
+    clip_lots.resolve_overlaps(fac + props, os.path.join(OUT, 'structures.json'))
     for lt, src, extra in lamps_:
         ld = bpy.data.lights.new('of_fac1b_lamp_%s' % src.name, 'SPOT' if lt['down'] else 'POINT')
         ld.energy = lt['power']

@@ -88,6 +88,7 @@ STRUCT = {
         'wall_mode': True,   # (phase 1h: its wall the texels' commonest navy (16,24,41), not the channel median's grey-blue (24,33,41))   # (phase 1d: its own narrow bay prisms in front of the front that carries the bay: built once)
         # (phase 1h: its trim read from the cornice and sill courses, rows 113-128 -- their greys (41-66) -- not x 8-10 / rows 36-62,
         # the bay's canted side in shadow, which painted every frame, sill and cap black: the "black-framed glass stack")
+        'keep_contrast': True,   # (phase 1h lane 4: its trim kept 3x its wall's luminance, as the texels have it -- B107's black bays)
         'wall_px': (0, 6, 40, 90), 'trim_px': (0, 16, 113, 128), 'trim_pct': 70, 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0),
         # (read again for phase 1b: the black columns at x 6-10 and 22-26 are the bay's canted sides in shadow, the black rows
         # 32-40 its corbel's underside; the bay rises through all three storeys to the cornice; its front lights at 11-21, its
