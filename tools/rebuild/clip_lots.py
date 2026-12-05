@@ -502,7 +502,7 @@ def carry_down(objs, structs_path, log=print):
 
 
 RESOLVE_FACE_MAX = 4.0    # m2: a face this large or larger is never cut away (a wall's own quad: a hole, not a trim)
-RESOLVE_SIDE_MAX = 40.0   # m2: at most this much of one object cut away at one contact
+RESOLVE_SIDE_MAX = 15.0   # m2: at most this much of one object cut away at one contact
 RESOLVE_SIDE_FRAC = 0.3   # and at most this share of the object
 
 
@@ -526,10 +526,13 @@ def resolve_overlaps(objs, structs_path, log=print):
             if frozenset(key) in I.DESIGNED_JOINS:
                 continue
             best = None
+            banner_pair = any(str(byname[nm].get('facade_kind', '')).startswith('prop_banner') for nm in fsets if nm in byname)
             for nm, fl in fsets.items():
                 o = byname.get(nm)
                 if o is None or len(o.modifiers):
                     continue
+                if banner_pair and not str(o.get('facade_kind', '')).startswith('prop_banner'):
+                    continue   # (a board seated on a building: never the building cut for it)
                 vs, fs = meshes[nm]
                 ar = [I._area(vs, fs[fi]) for fi in fl]
                 tot = sum(I._area(vs, f) for f in fs)

@@ -2756,6 +2756,7 @@ def phase1b_buildings(sc, base_col, col, d):
     standin_ground(base_col, col, keys, d)
     far_skyline(base_col, col, d)
     venue_chevrons(base_col, col)
+    F2.STREET_EYES[:] = [Vector(S.b(r2_to_game(json.load(open(f_))['eye']))) for f_ in sorted(glob.glob(os.path.join(HERE, 'oneframe_camera_f*.json')))]
     # (v2's facades and the props it built as facades: replaced)
     for ob in list(col.objects):
         if 'facade_kind' in ob.keys() and int(ob['n64_tex'], 16) in keys:

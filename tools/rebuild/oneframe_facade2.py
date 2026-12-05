@@ -2286,17 +2286,30 @@ def print_wrap(me, key):
     return False
 
 
+STREET_EYES = []   # (phase 1h lane 4) the drive frames' cameras (set by oneframe before the build): where the street is
+
+
 def read_side(me):
-    """(phase 1h) a print's front is the side it reads from: the game draws a banner from both sides, and a face whose uv run mirrored
-    against its normal shows its print the right way round only from behind (8697 "GONZO" and 75be "31" read backwards on our front,
-    the print's backing toward the street). Such a face is turned round, its uv kept"""
+    """(phase 1h) a print's front is the side the street sees, and it reads the right way round from there.
+    (phase 1h lane 2 turned a face whose uv ran mirrored against its normal: that fixed 8697 "GONZO" and 75be "31" but turned the
+    Dickies panels s133 / s135 away from the street at field 1150 -- build 6 showed them reading right, toward the road. Lane 4: each
+    face is turned to the nearest drive camera (STREET_EYES); a print whose uv then runs mirrored as seen from the street has its u
+    mirrored over its own range, so it reads as GL shows it.)"""
     uvl = me.uv_layers.active
     if uvl is None:
         return 0
     n = 0
+    eyes = STREET_EYES
+    mir = 0.0
     for p in me.polygons:
         if len(p.loop_indices) < 3:
             continue
+        if eyes:
+            c = p.center
+            e = min(eyes, key=lambda q: (q - c).length)
+            if p.normal.dot(e - c) < 0:
+                p.flip()
+                n += 1
         li = list(p.loop_indices)
         P = [me.vertices[me.loops[i].vertex_index].co for i in li[:3]]
         U = [uvl.data[i].uv for i in li[:3]]
@@ -2307,9 +2320,17 @@ def read_side(me):
             continue
         dpdu = (e1 * dv2 - e2 * dv1) / det
         dpdv = (e2 * du1 - e1 * du2) / det
-        if dpdu.cross(dpdv).dot(p.normal) < 0:
-            p.flip()
-            n += 1
+        if not eyes:
+            if dpdu.cross(dpdv).dot(p.normal) < 0:
+                p.flip()
+                n += 1
+            continue
+        mir += p.area * (1 if dpdu.cross(dpdv).dot(p.normal) < 0 else -1)
+    if eyes and mir > 0:
+        us = [d.uv[0] for d in uvl.data]
+        u0, u1 = min(us), max(us)
+        for d in uvl.data:
+            d.uv[0] = u0 + u1 - d.uv[0]
     me.update()
     return n
 
