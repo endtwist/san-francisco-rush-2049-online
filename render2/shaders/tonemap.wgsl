@@ -30,7 +30,8 @@ fn fs_tonemap(in: FullscreenOut) -> @location(0) vec4f {
     let pixel = vec2i(in.clip.xy);
     var c = textureLoad(scene, pixel, 0).rgb;
     let b = textureSampleLevel(bloom, linearClamp, in.uv, 0.0).rgb / max(params.bloomLevels, 1.0);   // the chain sums its levels
-    c = mix(c, b, params.bloom);
+    // Blender's glare (bloom_add > 0: the highlights' blur added at that strength), else a share of the whole image's blur mixed in
+    c = select(mix(c, b, params.bloom), c + b * params.pad0, params.pad0 > 0.0);
     c *= frame.settings.x;
     var out: vec3f;
     if (params.raw > 0.5) {

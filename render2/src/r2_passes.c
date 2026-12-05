@@ -419,6 +419,7 @@ void r2_passes_init(R2Renderer *r)
     r->fogParams = r2_buffer(r->device, "fog params", 16, u);
     r->taaParams = r2_buffer(r->device, "taa params", 16, u);
     r->toneParams = r2_buffer(r->device, "tone params", 48, u);
+    r->bloomParams = r2_buffer(r->device, "bloom params", 16, u);
     float fp[4] = { FOG_NEAR, FOG_FAR, (float)R2_FROXEL_Z, 0 };
     wgpuQueueWriteBuffer(r->queue, r->fogParams, 0, fp, sizeof fp);
 }
@@ -503,8 +504,8 @@ void r2_passes_bind(R2Renderer *r)
     }
     for (int parity = 0; parity < 2; parity++) {
         if (r->bloomFirstGroup[parity]) wgpuBindGroupRelease(r->bloomFirstGroup[parity]);
-        R2Bind b[3] = { R2_SMP(0, r->linearClamp), R2_TEX(1, R2_RES(r, r->resTaa[parity])->view), R2_TEX(2, r->bloomDownViews[0]) };
-        r->bloomFirstGroup[parity] = compute_group(r, r->bloomFirstPipeline, b, 3);
+        R2Bind b[4] = { R2_SMP(0, r->linearClamp), R2_TEX(1, R2_RES(r, r->resTaa[parity])->view), R2_TEX(2, r->bloomDownViews[0]), R2_BUF(4, r->bloomParams) };
+        r->bloomFirstGroup[parity] = compute_group(r, r->bloomFirstPipeline, b, 4);
     }
     for (int i = 1; i < r->bloomLevels; i++) {
         R2Bind b[3] = { R2_SMP(0, r->linearClamp), R2_TEX(1, r->bloomDownViews[i - 1]), R2_TEX(2, r->bloomDownViews[i]) };
@@ -542,8 +543,10 @@ void r2_pass_params(R2Renderer *r)
     float taa[4] = { r->taaBlend, r->historyValid ? 1.0f : 0.0f, 0, 0 };
     wgpuQueueWriteBuffer(r->queue, r->taaParams, 0, taa, sizeof taa);
     float tone[12] = { r->bloomIntensity, r->lutLogMin, r->lutLogMax, (float)r->lutSize, r->contrast, r->saturation, r->lutSize ? 0.0f : 1.0f,
-                       (float)r->bloomLevels, r->overlayOn ? 1.0f : 0.0f, 0, 0, 0 };
+                       (float)r->bloomLevels, r->overlayOn ? 1.0f : 0.0f, r->bloomAdd, 0, 0 };
     wgpuQueueWriteBuffer(r->queue, r->toneParams, 0, tone, sizeof tone);
+    float bp[4] = { r->bloomThreshold, 0, 0, 0 };
+    wgpuQueueWriteBuffer(r->queue, r->bloomParams, 0, bp, sizeof bp);
     static ObjectUniforms o[R2_MAX_OBJECTS];
     memset(o, 0, sizeof o);
     int n = R2_OBJECT_CARDS + r->ncards;

@@ -199,7 +199,10 @@ static void read_material(const R2Json *m, R2Material *out)
     if (r2_json_int(r2_json_get(extras, "cut"), 0) || r2_json_int(r2_json_get(extras, "rhle_cut"), 0)) out->alphaMode = R2_ALPHA_MASK;
     out->alphaCutoff = (float)r2_json_number(r2_json_get(m, "alphaCutoff"), 0.5);
     out->doubleSided = r2_json_int(r2_json_get(m, "doubleSided"), 0);
-    out->lightmapped = r2_json_get(extras, "rhle_lightmap") != NULL;
+    /* extras.rhle_lightmap: 1 the diffuse light from the lightmap (TEXCOORD_1); 2 likewise, and the metallic-roughness texture is the
+     * lightmap's own layout too (sampled on TEXCOORD_1: a tiled surface's baked roughness, the wet road's puddles) */
+    const R2Json *lm = r2_json_get(extras, "rhle_lightmap");
+    out->lightmapped = lm ? (r2_json_int(lm, 1) == 2 ? 2 : 1) : 0;
     out->road = !strncmp(out->name, "road_", 5);
     out->paintImage = -1;
 }

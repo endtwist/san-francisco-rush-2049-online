@@ -10,7 +10,7 @@
   if (!navigator.gpu) { window.r2State = 'error: no WebGPU'; say('This browser has no WebGPU.'); return; }
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) { window.r2State = 'error: no adapter'; say('No WebGPU adapter.'); return; }
-  const wanted = ['timestamp-query', 'float32-filterable', 'rg11b10ufloat-renderable'].filter((f) => adapter.features.has(f));
+  const wanted = ['timestamp-query', 'float32-filterable', 'texture-compression-bc', 'rg11b10ufloat-renderable'].filter((f) => adapter.features.has(f));
   const device = await adapter.requestDevice({ requiredFeatures: wanted });
   device.addEventListener('uncapturederror', (e) => console.error('[webgpu] ' + e.error.message));
   const canvas = document.getElementById('render2');
