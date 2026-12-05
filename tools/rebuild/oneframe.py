@@ -1642,6 +1642,46 @@ def facade_lights(obs, col):
     print('FACADE_LIGHTS', nl, 'on', len(obs), 'facades')
 
 
+# (phase 1g) the moon the original shows over the start (gl_f001150: its disc at (1090, 260), 65 px across the radius): its direction
+# (Blender's axes) and angular radius; a pale grey disc, mottled, in the world
+MOON_DIR = (0.6882, -0.7087, 0.1555)
+MOON_RADIUS_DEG = 4.73
+MOON_RGB = (0.30, 0.30, 0.32)
+
+
+def moon_disc(nt):
+    """the world's background plus the moon's disc (phase 1g)"""
+    bg = nt.nodes['Background']
+    src_ = bg.inputs['Color'].links[0].from_socket if bg.inputs['Color'].is_linked else None
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    dot = nt.nodes.new('ShaderNodeVectorMath')
+    dot.operation = 'DOT_PRODUCT'
+    nt.links.new(tc.outputs['Generated'], dot.inputs[0])
+    dot.inputs[1].default_value = MOON_DIR
+    disc = nt.nodes.new('ShaderNodeMapRange')
+    c = math.cos(math.radians(MOON_RADIUS_DEG))
+    disc.inputs['From Min'].default_value = c - 0.0004
+    disc.inputs['From Max'].default_value = c + 0.0004
+    nt.links.new(dot.outputs['Value'], disc.inputs['Value'])
+    nz = nt.nodes.new('ShaderNodeTexNoise')
+    nz.inputs['Scale'].default_value = 60.0
+    nt.links.new(tc.outputs['Generated'], nz.inputs['Vector'])
+    tone = nt.nodes.new('ShaderNodeMix')
+    tone.data_type = 'RGBA'
+    tone.inputs['A'].default_value = (MOON_RGB[0] * 0.7, MOON_RGB[1] * 0.7, MOON_RGB[2] * 0.7, 1)
+    tone.inputs['B'].default_value = (*MOON_RGB, 1)
+    nt.links.new(nz.outputs['Fac'], tone.inputs['Factor'])
+    mix = nt.nodes.new('ShaderNodeMix')
+    mix.data_type = 'RGBA'
+    nt.links.new(disc.outputs['Result'], mix.inputs['Factor'])
+    if src_ is not None:
+        nt.links.new(src_, mix.inputs['A'])
+    else:
+        mix.inputs['A'].default_value = bg.inputs['Color'].default_value
+    nt.links.new(tone.outputs['Result'], mix.inputs['B'])
+    nt.links.new(mix.outputs['Result'], bg.inputs['Color'])
+
+
 def lighting(sc):
     """the original's night, enhanced: a deep blue sky (lighter toward the horizon, a city glow low), a faint cool moon; the lamps',
     the board's and the windows' light are their own"""
@@ -1661,6 +1701,7 @@ def lighting(sc):
     nt.links.new(sep.outputs['Z'], ramp.inputs['Fac'])
     nt.links.new(ramp.outputs['Color'], bg.inputs['Color'])
     bg.inputs['Strength'].default_value = 1.0
+    moon_disc(nt)
     sun = bpy.data.lights.new('of_moon', 'SUN')
     sun.energy = 0.35
     sun.color = (0.55, 0.65, 1.0)
@@ -1978,6 +2019,8 @@ def phase1():
     bpy.ops.wm.open_mainfile(filepath=opt('--from', ''), load_ui=False)
     os.makedirs(TEX, exist_ok=True)
     sc = bpy.context.scene
+    if sc.world and sc.world.node_tree and 'Background' in sc.world.node_tree.nodes:   # (phase 1g: the moon over the start)
+        moon_disc(sc.world.node_tree)
     base_col = bpy.data.collections['n64_base']
     col = bpy.data.collections['remaster']
     d = np.load(DUMP, allow_pickle=True)
@@ -2440,6 +2483,43 @@ def chainlink_fence(src, col):
 ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: (2.2, (0.18, 1.0, 0.3))}   # the start rockets' GREENFLAME thrusters
 
 
+def game_material(name, im):
+    """(phase 1g) a game object as the game draws it: the texels as they are (unlit), cut out by their alpha; both sides"""
+    m = bpy.data.materials.get(name)
+    if m:
+        return m
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    for nd in list(nt.nodes):
+        if nd.type != 'OUTPUT_MATERIAL':
+            nt.nodes.remove(nd)
+    out = next(nd for nd in nt.nodes if nd.type == 'OUTPUT_MATERIAL')
+    ti = nt.nodes.new('ShaderNodeTexImage')
+    ti.image = im
+    ti.interpolation = 'Closest'
+    a = np.empty(len(im.pixels), np.float32)
+    im.pixels.foreach_get(a)
+    al = a[3::4]
+    binary = bool(((al > 0.02) & (al < 0.98)).mean() < 0.02)
+    em = nt.nodes.new('ShaderNodeEmission')
+    nt.links.new(ti.outputs['Color'], em.inputs['Color'])
+    tr = nt.nodes.new('ShaderNodeBsdfTransparent')
+    mix = nt.nodes.new('ShaderNodeMixShader')
+    if binary:
+        gt = nt.nodes.new('ShaderNodeMath')
+        gt.operation = 'GREATER_THAN'
+        gt.inputs[1].default_value = 0.5
+        nt.links.new(ti.outputs['Alpha'], gt.inputs[0])
+        nt.links.new(gt.outputs[0], mix.inputs[0])
+    else:
+        nt.links.new(ti.outputs['Alpha'], mix.inputs[0])
+    nt.links.new(tr.outputs[0], mix.inputs[1])
+    nt.links.new(em.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs['Surface'])
+    return m
+
+
 def additive_material(name, im, spec):
     """an additive game object: its texels' alpha in its colour as light over a fully transparent surface, both sides"""
     strength, tint = spec
@@ -2555,13 +2635,11 @@ def phase1b_buildings(sc, base_col, col, d):
                 if gimg[src['n64_tex']] is not None:
                     gimg[src['n64_tex']].pack()
             im_ = gimg[src['n64_tex']]
-            if im_ is not None:
-                for m_ in src.data.materials:
-                    if m_ and m_.node_tree:
-                        for nd in m_.node_tree.nodes:
-                            if nd.type == 'TEX_IMAGE':
-                                nd.image = im_
-                                nd.interpolation = 'Closest'
+            if im_ is not None and int(src['n64_tex'], 16) not in ADDITIVE_OBJECTS:
+                # (phase 1g: as the game blends it -- its texels unlit, their alpha cut out (an alpha of only 0 and 1: tested) or
+                # blended, never an opaque card, never its alpha read as black)
+                src.data.materials.clear()
+                src.data.materials.append(game_material('of_go_' + src['n64_tex'], im_))
             if im_ is not None and int(src['n64_tex'], 16) in ADDITIVE_OBJECTS:
                 # (phase 1e: the start rockets' thrusters, GREENFLAME -- the game draws them additively, light added to what is
                 # behind: an emission of the texels' green over a fully transparent surface, never a dark shape)
@@ -2590,6 +2668,7 @@ def phase1b_buildings(sc, base_col, col, d):
     roles = structure_roles(base_col, [(o, int(o['n64_tex'], 16)) for o in sorted(base_col.objects, key=lambda o: o.name)
                                        if int(o['n64_tex'], 16) in keys and int(o['n64_tex'], 16) not in F2.CABLECAR
                                        and o.name not in dup and o.name not in gobj], tri_owner, bvh)
+    signs_on_buildings(base_col, keys, dup, gobj)
     for src in sorted(base_col.objects, key=lambda o: o.name):
         key = int(src['n64_tex'], 16)
         if key not in keys or key in F2.CABLECAR or src.name in dup or src.name in gobj:
@@ -2694,6 +2773,70 @@ def phase1b_buildings(sc, base_col, col, d):
             nl += 1
     print('WASH', nl, 'lamp washes on', len(fac), 'building pieces (%d skipped: the lamp behind the face or at its edge)' % nskip)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'remaster.blend'))
+
+
+def signs_on_buildings(base_col, keys, dup, gobj):
+    """(phase 1g) each banner, sign or mural piece standing on a building's street storey: parallel to one of the building's faces
+    (within 32 degrees), within 1.6 m of its plane, over its width, its foot within 3 m of the face's foot -> F2.SIGN_BANDS, F2.BANNER_FLUSH
+    (oneframe_facade2.build keeps that storey for the sign; the banner is laid on the face)"""
+    import oneframe_facade2 as F2
+    F2.SIGN_BANDS.clear()
+    F2.BANNER_FLUSH.clear()
+    blds, faces = [], {}
+    for o in base_col.objects:
+        k = int(o['n64_tex'], 16)
+        if k in keys and k in F2.STRUCT and k not in F2.CABLECAR and o.name not in dup and o.name not in gobj:
+            blds.append(o)
+    for o in base_col.objects:
+        k = int(o['n64_tex'], 16)
+        if k not in keys or F2.PROPS.get(k) != 'banner' or k in (0x5c07b56ad05c8a36, 0x75be46f09e35ba2e) or o.name in dup or o.name in gobj:
+            continue
+        mw = o.matrix_world
+        vs = [mw @ v.co for v in o.data.vertices]
+        if not o.data.polygons or all(abs(p.normal.z) > 0.7 for p in o.data.polygons):
+            continue
+        big = max(o.data.polygons, key=lambda p: p.area)
+        nb = (mw.to_3x3() @ big.normal).normalized()
+        c = sum(vs, Vector()) / len(vs)
+        zb = min(v.z for v in vs)
+        best, hits = None, []
+        for b in blds:
+            if b.name not in faces:
+                faces[b.name] = F2.face_groups2(b)
+            bm = b.matrix_world
+            for g in faces[b.name]:
+                n = (bm.to_3x3() @ g['n']).normalized()
+                if abs(n.z) > 0.7 or abs(n.dot(nb)) < 0.95:
+                    continue
+                O = bm @ g['O']
+                dist = abs((c - O).dot(n))
+                if dist > 1.6:
+                    continue
+                pts = [bm @ (g['O'] + g['T'] * u + g['B'] * v) for u, v in g['uv']]
+                zf = min(p_.z for p_ in pts)
+                if zb > zf + 3.0:
+                    continue
+                ax = Vector((-n.y, n.x, 0)).normalized()
+                pu = [p_.dot(ax) for p_ in pts]
+                bu = [v.dot(ax) for v in vs]
+                ov = min(max(pu), max(bu)) - max(min(pu), min(bu))
+                if ov < min(1.0, 0.5 * (max(pu) - min(pu))):
+                    continue
+                hits.append((b, min(pu), max(pu)))
+                if best is None or dist < best[0]:
+                    best = (dist, b, O, n, ax)
+        if best is None:
+            continue
+        _, b, O, n, ax = best
+        # (a banner across several houses' street storeys: each of them keeps that storey; the banner stays over their faces only)
+        pu0 = min(h[1] for h in hits)
+        pu1 = max(h[2] for h in hits)
+        n_out = n if (c - O).dot(n) > 0.005 else -n if (c - O).dot(n) < -0.005 else n
+        for h in hits:
+            F2.SIGN_BANDS.setdefault(h[0].name, []).append(vs)
+        F2.BANNER_FLUSH[o.name] = (O, n_out, ax, pu0, pu1)
+    print('SIGNS on buildings (phase 1g):', len(F2.BANNER_FLUSH), sorted((k[4:20] + k[20:], ) for k in F2.BANNER_FLUSH)[:30],
+          '-> buildings', sorted(F2.SIGN_BANDS))
 
 
 def small_prop(o):

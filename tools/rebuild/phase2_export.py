@@ -156,7 +156,7 @@ def orient(col):
 def relink_images():
     """every file image found: by its path (from the repository's root), else by its file name under the tree pack's textures and phase
     1f's tex folder; the ones still missing listed (Cycles renders them magenta)"""
-    roots = [os.path.join(C.ROOT, 'rebuild-assets', 'oneframe', 'phase1f', 'tex'),
+    roots = [os.path.join(os.path.dirname(BLEND), 'tex'), os.path.join(C.ROOT, 'rebuild-assets', 'oneframe', 'phase1f', 'tex'),
              os.path.join(os.environ.get('REBUILD_ROOT', os.path.join(C.ROOT, '..')), 'trees_src')]
     index = {}
     for r in roots:
@@ -1597,7 +1597,7 @@ def hide_list(col):
     covered = set()
     # a building's pieces are all covered when its rebuild is exported (phase 1f builds a doubled face once, on one piece: the others'
     # triangles are the same face; structures.json)
-    bld = json.load(open(os.path.join(C.ROOT, 'rebuild-assets', 'oneframe', 'phase1f', 'structures.json')))['buildings']
+    bld = json.load(open(os.path.join(os.path.dirname(BLEND), 'structures.json')))['buildings']   # (the scene's own phase's)
     for o in exported:
         for k in ('replaces', 'replaces_all'):
             v = o.get(k)

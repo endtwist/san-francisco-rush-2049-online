@@ -1,5 +1,5 @@
 {
- "note": "tools/rebuild/oneframe_export.py: the one-frame scene v2b (field 1429) cut back into the game's segments",
+ "note": "tools/rebuild/phase2_export.py: the approved phase 1f scene, its materials and light baked, cut back into the game's segments",
  "model": "track4_stretch.gltf",
  "sky": "sky.r2hdr",
  "sky_intensity": 1.0,
@@ -9,7 +9,9 @@
  "settings": {
   "track_lights": 0,
   "bloom": 0.04,
-  "emissive": 1.0
+  "emissive": 1.0,
+  "bloom_threshold": 0.3,
+  "bloom_add": 1.2
  },
  "moon": {
   "direction": [
@@ -23,10 +25,5 @@
    0.35
   ]
  },
- "lightmap": [
-  "lightmap_0.png",
-  "lightmap_1.png",
-  "lightmap_2.png",
-  "lightmap_3.png"
- ]
+ "lightmap": "lightmap.ktx2"
 }

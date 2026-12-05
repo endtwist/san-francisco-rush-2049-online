@@ -20,6 +20,7 @@ import math
 import os
 import random
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Vector
@@ -1527,6 +1528,40 @@ def truss_face(M, pts, n, lamp_mi, steel_mi, plate_mi):
             sphere(M, c + ex * dx + n * 0.1, 0.06, lamp_mi, n=n)
 
 
+# (phase 1g) a banner, sign or mural piece standing on a building's street storey (oneframe.py signs_on_buildings): SIGN_BANDS[the
+# building piece's name] = the banners' corners (world); the building's face behind keeps its street storey for the sign -- no bay,
+# corbel, opening or relief of its own reaches below the sign's top there -- and BANNER_FLUSH[the banner piece's name] = (a point of
+# the face's plane, its outward normal): the banner laid on the face, flush, its print outward only, no pipe frame
+SIGN_BANDS = {}
+BANNER_FLUSH = {}
+SIGN_CLEAR = 0.9   # metres between a sign band's top and the foot of a bay over it (its corbels hang ~0.6 m under the bay)
+
+
+def _face_bands(bands, O, T, B, n, hull):
+    """the banners in front of this face: (u0, u1, z of the banner's top) in the face's uv"""
+    out = []
+    tt, tb, bb = T.dot(T), T.dot(B), B.dot(B)
+    det = tt * bb - tb * tb
+    if abs(det) < 1e-12:
+        return out
+    nn = n.normalized()
+    hu0, hu1 = min(p[0] for p in hull), max(p[0] for p in hull)
+    for vs in bands:
+        c = sum(vs, Vector()) / len(vs)
+        if abs((c - O).dot(nn)) > 1.6:
+            continue
+        uv = []
+        for p in vs:
+            q = p - O
+            a, b = q.dot(T), q.dot(B)
+            uv.append(((a * bb - b * tb) / det, (b * tt - a * tb) / det))
+        u0, u1 = min(u for u, _ in uv), max(u for u, _ in uv)
+        if u1 < hu0 + 0.05 or u0 > hu1 - 0.05:
+            continue
+        out.append((max(u0, hu0), min(u1, hu1), max(p.z for p in vs)))
+    return out
+
+
 def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room_ray=None, roles=None):
     """the new face(s) for the piece ob from its spec: (mesh, windows, lights) or None. roles: per face (face_groups2 order) its role
     in its building (tools/rebuild/structures.py): the texture's features on street faces only"""
@@ -1691,6 +1726,35 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                             boxes.append(item)
                         else:
                             openings.append(item)
+        # (phase 1g) the street storey under a banner on this face: nothing of the building's own below the banner's top there; a bay
+        # starts on its corbel above the sign band
+        fb = _face_bands(SIGN_BANDS.get(ob.name, []), O, T, B, n, hull)
+        if fb:
+            zat = lambda u, v: world(u, v).z
+
+            def under(rect, clear=0.0):
+                for u0_, u1_, zt_ in fb:
+                    if rect[2] > u0_ + 0.02 and rect[0] < u1_ - 0.02 and min(zat(rect[0], rect[1]), zat(rect[0], rect[3])) < zt_ + clear - 0.05:
+                        return zt_
+                return None
+            openings = [o_ for o_ in openings if under(o_[1]) is None]
+            boxes = [b_ for b_ in boxes if under(b_[1], SIGN_CLEAR) is None]
+            nb_ = []
+            for el, xsu, vr_, rect in bays:
+                zt_ = under(rect, SIGN_CLEAR)
+                if zt_ is None:
+                    nb_.append((el, xsu, vr_, rect))
+                    continue
+                r0_, r1_ = el[5], el[6]
+                z0_, z1_ = zat(rect[0], vr_(r0_)), zat(rect[0], vr_(r1_))
+                zs_ = zt_ + SIGN_CLEAR   # (the bay's foot: its corbels below it clear of the sign band)
+                if max(z0_, z1_) - zs_ < 1.5 or abs(z1_ - z0_) < 1e-6:   # (nothing of the bay left over the sign)
+                    continue
+                rr_ = r0_ + (zs_ - z0_) * (r1_ - r0_) / (z1_ - z0_)
+                el2 = el[:5] + ((rr_, r1_) if z0_ < z1_ else (r0_, rr_)) + tuple(el[7:])
+                rect2 = (rect[0], min(vr_(el2[5]), vr_(el2[6])), rect[2], max(vr_(el2[5]), vr_(el2[6])))
+                nb_.append((el2, xsu, vr_, rect2))
+            bays = nb_
         # the wall, with the openings' holes and the bays' (the wall behind a bay is open into the house)
         bay_holes = []
         for el, xsu, vr_, rect in bays:
@@ -2168,6 +2232,36 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
     k = '%016x' % key
     mods = []
     rgb = tex[..., :3].reshape(-1, 3)
+    if kind == 'banner' and src.name in BANNER_FLUSH:
+        # (phase 1g) on a building's street storey: laid on its face, 3 cm proud, its outward print only, no frame
+        O_, n_, ax_, u0_, u1_ = BANNER_FLUSH[src.name]
+        im = original_art(key, tex)
+        m_ = art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.35)
+        nt_ = m_.node_tree   # (seen from behind -- from inside a building it runs into: nothing)
+        out_ = next(nd for nd in nt_.nodes if nd.type == 'OUTPUT_MATERIAL')
+        src_sock = out_.inputs['Surface'].links[0].from_socket
+        geo_, tr_, mx_ = nt_.nodes.new('ShaderNodeNewGeometry'), nt_.nodes.new('ShaderNodeBsdfTransparent'), nt_.nodes.new('ShaderNodeMixShader')
+        nt_.links.new(geo_.outputs['Backfacing'], mx_.inputs[0])
+        nt_.links.new(src_sock, mx_.inputs[1])
+        nt_.links.new(tr_.outputs[0], mx_.inputs[2])
+        nt_.links.new(mx_.outputs[0], out_.inputs['Surface'])
+        me.materials.append(m_)
+        bm_ = bmesh.new()
+        bm_.from_mesh(me)
+        bm_.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm_, geom=[f for f in bm_.faces if f.normal.dot(n_) < -0.2], context='FACES')
+        # (only over its building's face: a banner piece longer than the face runs into the next building)
+        for co_, no_ in ((ax_ * u0_, -ax_), (ax_ * u1_, ax_)):
+            g_ = bm_.verts[:] + bm_.edges[:] + bm_.faces[:]
+            bmesh.ops.bisect_plane(bm_, geom=g_, dist=1e-4, plane_co=co_, plane_no=no_, clear_outer=True)
+        for f in bm_.faces:
+            if f.normal.dot(n_) < 0:
+                f.normal_flip()
+        for v in bm_.verts:
+            v.co = v.co - n_ * (v.co - O_).dot(n_) + n_ * 0.03
+        bm_.to_mesh(me)
+        bm_.free()
+        return me, mods, 'banner'
     if kind == 'banner':
         im = original_art(key, tex)
         me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.35)))
