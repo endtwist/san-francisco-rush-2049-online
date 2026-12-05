@@ -14,7 +14,8 @@
  *                (TRACK 4 and 6, where the game's light tables are its night ones)
  *   the wheels   each wheel call (WHEEL* / TIRE*): the game's own wheel geometry and textures, sent to render2 once per object and level of
  *                detail in the call's model space (the frame's triangles through the inverse of that transform), then placed each
- *                frame by its transform (the wheel's spin and steer are in it) */
+ *                frame by its transform (the wheel's spin and steer are in it); and each car's four tyres as the physics has them
+ *                (gcb_view_wheels: the contact point and its height over the road, 0 on the ground) */
 #include "hle_internal.h"
 #include "gcb.h"
 
@@ -48,6 +49,9 @@ EM_JS(void, r2bridge_part, (const char *key, float m0, float m1, float m2, float
 EM_JS(int, r2bridge_frame, (float ex, float ey, float ez, float fx, float fy, float fz, float ux, float uy, float uz, float fovY, int player,
                             float aspect, float offX, float offY, int field), {
     return globalThis.rushRender2 ? globalThis.rushRender2.frame([ex, ey, ez], [fx, fy, fz], [ux, uy, uz], fovY, player, [aspect, offX, offY], field) | 0 : 0;
+});
+EM_JS(void, r2bridge_wheels, (const float *records, int count), {
+    if (globalThis.rushRender2 && globalThis.rushRender2.wheels) globalThis.rushRender2.wheels(HEAPF32.subarray(Number(records) >> 2, (Number(records) >> 2) + count * 4), count);
 });
 EM_JS(void, r2bridge_game_frame, (void), { if (globalThis.rushRender2) globalThis.rushRender2.gameFrame(); });
 #endif
@@ -161,7 +165,7 @@ static int car_draw_skipped(const HleRenderer *r, const HleFrame *f, const HleDr
 }
 
 static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const HleCall *call, const float frameToModel[16], int blended,
-                                 size_t *length, int *triangles)
+                                 int wheel, size_t *length, int *triangles)
 {
     int nv = 0, nparts = 0;
     size_t pixelBytes = 0;
@@ -204,7 +208,11 @@ static unsigned char *wheel_mesh(const HleRenderer *r, const HleFrame *f, const 
         if (texels) {
             w = iw[j]; h = ih[j];
             memcpy(px, texels, (size_t)w * h * 4);
-            for (int i = 0; i < w * h; i++)
+            /* a wheel's texels as they are: its combiner tint is the game's light at its car (0.39 grey in the dark, sodium orange
+             * under the lamps), which render2's fill gives the wheel from its car (r2_passes.c: a part takes its car's tint). Baked in
+             * too, the tyres took it twice (near black), and every change of the light was a new set of texels: the part library
+             * gathered a copy of the wheel per light it passed, drawn over each other */
+            for (int i = 0; i < w * h && !wheel; i++)
                 for (int c = 0; c < 3; c++) px[i * 4 + c] = (unsigned char)(px[i * 4 + c] * tint[c] + 0.5f);
         } else {
             texels = NULL;
@@ -405,7 +413,7 @@ static unsigned char *part_lib_blob(const PartLib *l, size_t *length)
  * blended or alpha compared: tested at half), a decal; additive glows and soft-alpha smoke drawn blended after the opaque (render2's
  * r2_track_draw_blended); multiply passes (the blob shadows) left out.
  * Textures go to render2 once, by key. Record per vertex: 10 f32 (position, uv, rgba shade 0..1, wrap flags); per batch: 4 i32 (first
- * vertex, count, texture id, kind: 1 cut-out, 2 decal). */
+ * vertex, count, texture id, kind: 1 cut-out, 2 decal, 16 additive, 32 soft alpha, 64 an effect: never a surface a wheel stands on). */
 enum { TRACK_TEX_SLOTS = 8192 };
 static struct { uint64_t key[TRACK_TEX_SLOTS]; int id[TRACK_TEX_SLOTS]; int used[TRACK_TEX_SLOTS]; unsigned char soft[TRACK_TEX_SLOTS], mat[TRACK_TEX_SLOTS], mean[TRACK_TEX_SLOTS][3], level[TRACK_TEX_SLOTS], hot[TRACK_TEX_SLOTS], bright[TRACK_TEX_SLOTS], hotCol[TRACK_TEX_SLOTS][3]; float hotUV[TRACK_TEX_SLOTS][2]; } g_trackTex;
 static float g_glowLights[256][6]; static int g_nglowLights;
@@ -518,6 +526,20 @@ static int texture_soft(const HleFrame *f, int ti)
     return graded * 5 > n;
 }
 
+/* a draw of one of the game's effects or pickups, by its object's name: 2 its sparks (SPARK..), 1 smoke, fire, a rocket's flame, an
+ * explosion, a glow, a coin; 0 anything else (the track, its scenery and props) */
+static int effect_object(const HleFrame *f, const HleDraw *d)
+{
+    static const char *const effects[] = { "SMOKE", "EXP_", "FIRE", "NEXPLOSION", "ROKTFLAME", "COIN_GLOW", "GOLDCOIN", "SILVERCOIN", "BCOIN" };
+    if (d->call < 0 || d->call >= f->ncalls) return 0;
+    int o = f->calls[d->call].objectIndex;
+    if (o < 0 || o >= f->nobjs) return 0;
+    const char *n = f->objects[o].name;
+    if (!strncmp(n, "SPARK", 5)) return 2;
+    for (size_t k = 0; k < sizeof effects / sizeof effects[0]; k++) if (!strncmp(n, effects[k], strlen(effects[k]))) return 1;
+    return 0;
+}
+
 static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *verts, const uint8_t *allVerts, const unsigned char *scene,
                        const unsigned char *hidden, const unsigned char *carCall, float sx, float s, const float eye[3])
 {
@@ -568,6 +590,11 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
             /* additive glows; smoke, soft glows, fades, and an alpha-blended draw that writes no depth (an effect: the sparks and dust of a car
              * scraping a wall; drawn as a cut-out they were big opaque shapes): blended, as the game draws them */
             int blendKind = st.blend == 2 ? 16 : st.blend == 1 && (soft || fading || !st.zupd) ? 32 : 0;
+            /* the game's effects and pickups (effect_object): never a surface a wheel stands on. Its sparks: the game draws them as a
+             * texture-edge cut-out (opaque, coverage from the texel's alpha: dots of light); render2 adds them, by the texel's alpha
+             * (as a cut-out they came out a solid glowing slab, the texture's colour under its clear texels) */
+            const int effect = effect_object(f, d);
+            if (effect == 2) blendKind = 16;
             const HleTile *t = &d->tiles[d->texTile >= 0 && d->texTile < 8 ? d->texTile : 0];
             float fs = shift_factor(t->shifts), ft = shift_factor(t->shiftt), us = (float)t->uls / 4, ut = (float)t->ult / 4;
             float w = tex >= 0 ? (float)f->tex[ti].w : 1, h = tex >= 0 ? (float)f->tex[ti].h : 1;
@@ -680,7 +707,7 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
                     break;
                 }
             }
-            if ((blendKind == 16 || mat >= 2) && !carDraw && count >= 3) {
+            if ((blendKind == 16 || mat >= 2) && !carDraw && effect != 2 && count >= 3) {   /* (the sparks light nothing, as in the game) */
                 float c[3] = { 0, 0, 0 }, col[3] = { 0, 0, 0 }, extent = 0;
                 for (int v = first; v < nv; v++)
                     for (int k = 0; k < 3; k++) { c[k] += g_trackVerts[(size_t)v * 10 + k] / (float)count; col[k] += g_trackVerts[(size_t)v * 10 + 5 + k] / (float)count; }
@@ -709,6 +736,7 @@ static void send_track(const HleRenderer *r, const HleFrame *f, const uint8_t *v
         no_light:;
             int32_t *b = g_trackBatches + (size_t)nb * 4;
             b[0] = first; b[1] = count; b[2] = tex; b[3] = blendKind ? blendKind : (st.blend == 1 || (d->omL & 3) != 0 || forest ? 1 : 0) | (st.decal ? 2 : 0);   /* cut out: alpha blended, or alpha compared (a road line's stripe, a fence) */
+            if (effect) b[3] |= 64;
             nb++;
         }
         if (pass == 0) {
@@ -899,7 +927,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
                 if (look && m4_invert(call->mv, toModel)) {   /* the frame's positions are the model's times mv */
                     size_t len = 0;
                     int triangles = 0;
-                    unsigned char *blob = wheel_mesh(r, f, call, toModel, sheen || wheel, &len, &triangles);   /* (a wheel's tyre is alpha blended with soft edges: kept, not taken for smoke) */
+                    unsigned char *blob = wheel_mesh(r, f, call, toModel, sheen || wheel, wheel, &len, &triangles);   /* (a wheel's tyre is alpha blended with soft edges: kept, not taken for smoke) */
                     if (blob && lib) {
                         if (part_lib_merge(lib, blob)) lib->quiet = 0; else lib->quiet++;
                         if (lib->ntris > lib->sent) {
@@ -959,6 +987,20 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
             }
             fprintf(stderr, "\n");
         }
+    }
+    {   /* the cars' tyres as the game has them (gcb_view_wheels): the physics' contact point and its height over the road (0: on the
+         * ground), into glTF metres: render2 lets a wheel onto the surface it draws only while the game has it on the ground */
+        float wheels[16][4][4], recs[64][4];
+        int nw = gcb_view_wheels(wheels), n = 0;
+        for (int i = 0; i < nw && i < 16; i++)
+            for (int k = 0; k < 4; k++) {
+                const float *w = wheels[i][k];
+                if (w[0] == 0 && w[1] == 0 && w[2] == 0) continue;   /* no such car */
+                recs[n][0] = -(w[0] - origin[0]) * FT; recs[n][1] = (w[1] - origin[1]) * FT; recs[n][2] = (w[2] - origin[2]) * FT;
+                recs[n][3] = w[3] * FT;
+                n++;
+            }
+        r2bridge_wheels(&recs[0][0], n);
     }
     return r2bridge_frame(cam[0], cam[1], cam[2], fwd[0], fwd[1], fwd[2], up[0], up[1], up[2], fovY, player, 0.0f, offX, offY, field);
 #else

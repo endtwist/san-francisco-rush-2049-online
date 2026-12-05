@@ -347,6 +347,7 @@ int r2_model_upload(R2Renderer *r, R2GpuModel *g)
         gm->doubleSided = mt->doubleSided;
         gm->decal = (mt->alphaMode == R2_ALPHA_MASK && (!strncmp(mt->name, "cut_", 4) || mt->road) && strcmp(mt->name, "cut_leaves") != 0) || mt->decal;
         if (gm->decal) { u.flags[0] |= 2u; wgpuQueueWriteBuffer(r->queue, gm->uniforms, 0, &u, sizeof u); }
+        if (mt->noFill) { u.flags[0] |= 32u; wgpuQueueWriteBuffer(r->queue, gm->uniforms, 0, &u, sizeof u); }   /* no street fill */
         if (mt->vertexColor) { u.flags[0] |= 16u; wgpuQueueWriteBuffer(r->queue, gm->uniforms, 0, &u, sizeof u); }   /* COLOR_0 in the tangent */
         material_group(r, g, i);
     }

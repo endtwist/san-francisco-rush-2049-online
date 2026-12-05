@@ -66,7 +66,8 @@ while (Date.now() < deadline) {
       const a = (window.rushShots || []).splice(0, 2).map((s) => ({ name: s.name, field: s.field, png: b64(s.png) }));
       const b = (globalThis.rushR2Shots || []).splice(0, 2).map((s) => ({ ...s, png: b64(s.png) }));
       const c = (globalThis.rushContacts || []).splice(0);   // RUSH_CONTACT_LOG=1: each render2 frame's wheel contacts (r2_game.js)
-      return { a, b, c };
+      const d = (globalThis.rushTrackTextures || []).splice(0);   // and each game track texture render2 was given (its id, texels)
+      return { a, b, c, d };
     });
   } catch (e) {   // a context swap (the page's own instance restart) can interrupt one read: retry a few times
     if (++errors > 20) { console.log('page gone: ' + e.message); break; }
@@ -75,6 +76,11 @@ while (Date.now() < deadline) {
     continue;
   }
   if (got.c && got.c.length) fs.appendFileSync(path.join(out, 'contacts.ndjson'), got.c.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  if (got.d && got.d.length) {
+    fs.mkdirSync(path.join(out, 'track_textures'), { recursive: true });
+    for (const t of got.d) fs.writeFileSync(path.join(out, 'track_textures', `tex_${t.id}.png`), Buffer.from(t.png.split(',')[1], 'base64'));
+    fs.appendFileSync(path.join(out, 'track_textures.ndjson'), got.d.map((t) => JSON.stringify({ id: t.id, w: t.w, h: t.h, fnv: t.fnv })).join('\n') + '\n');
+  }
   for (const s of got.a) {
     if (!/^f\d+\.png$/.test(s.name)) continue;
     // the game's canvas: the whole picture in gl mode; in r2 mode the picture wherever render2 does not draw (outside the stretch,

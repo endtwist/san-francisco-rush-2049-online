@@ -821,13 +821,16 @@ static int gcb_hle_build_ex_unscoped(void *snap, uint32_t task, uint8_t **out, s
 /* build at the RSP start (gcb_hle_set_build_on_record): the newest built frame, until gcb_hle_take_built takes it (view state) */
 static int g_build_on_record;
 /* tick: the match tick of the state the frame shows (gcb_hle_built_retag); state_tick: that state's sim tick count (app_frame_state_tick) */
-static struct { uint8_t *blob; size_t len; void *blend; uint32_t task; int draws; GcbFrameViews views; long tick, state_tick; } g_built;
+static struct { uint8_t *blob; size_t len; void *blend; uint32_t task; int draws; GcbFrameViews views; long tick, state_tick;
+                int nwheels; float wheels[16][4][4]; } g_built;   /* wheels: every car's tyres when the frame was built (gcb_view_wheels) */
+/* the tyres of the frame gcb_hle_take_built took last: what the frame on screen shows of them (gcb_view_wheels; view state) */
+static struct { int valid, n; float wheels[16][4][4]; } g_taken_wheels;
 /* the match tick whose fields run now (gcb_hle_set_record_tick), and the tick of the frame gcb_hle_take_built took last (view state) */
 static struct { long recording, taken; } g_built_ticks = { -1, -1 };
 /* every car's position at the last FRAME_CARS_KEPT match ticks that recorded a frame (gcb_hle_note_frame_cars): what the frames on screen
  * show of the cars, for the net stats' jitter and correction measures (view state) */
 #define FRAME_CARS_KEPT 8
-static struct { long tick[FRAME_CARS_KEPT]; int ncars[FRAME_CARS_KEPT]; float pos[FRAME_CARS_KEPT][16][4]; int next; } g_frame_cars;
+static struct { long tick[FRAME_CARS_KEPT]; int ncars[FRAME_CARS_KEPT]; float pos[FRAME_CARS_KEPT][16][4]; float wheels[FRAME_CARS_KEPT][16][4][4]; int next; } g_frame_cars;
 void gcb_hle_set_build_on_record(int on) { g_build_on_record = on != 0; }
 void gcb_hle_set_record_tick(long tick) { g_built_ticks.recording = tick; }
 long gcb_hle_built_tick(void) { return g_built_ticks.taken; }
@@ -847,8 +850,18 @@ void gcb_hle_note_frame_cars(long tick)
         if (app_car_shown_pos(i, shown)) memcpy(c.pos, shown, sizeof shown);
         memcpy(g_frame_cars.pos[k][i], c.pos, sizeof c.pos);
         g_frame_cars.pos[k][i][3] = (float)c.kind;
+        if (!app_car_wheels(i, g_frame_cars.wheels[k][i])) memset(g_frame_cars.wheels[k][i], 0, sizeof g_frame_cars.wheels[k][i]);
     }
     view_pass_leave();
+}
+int gcb_hle_frame_wheels(long tick, float out[16][4][4])
+{
+    for (int k = 0; k < FRAME_CARS_KEPT; k++)
+        if (g_frame_cars.tick[k] == tick && g_frame_cars.ncars[k] > 0) {
+            memcpy(out, g_frame_cars.wheels[k], (size_t)g_frame_cars.ncars[k] * sizeof out[0]);
+            return g_frame_cars.ncars[k];
+        }
+    return 0;
 }
 int gcb_hle_frame_cars(long tick, float out[16][4])
 {
@@ -872,6 +885,9 @@ int gcb_hle_take_built_views(uint8_t **out, size_t *len, void **blend, uint32_t 
         if (task) *task = g_built.task;
         if (views) *views = g_built.views;
         g_built_ticks.taken = g_built.tick;
+        g_taken_wheels.valid = g_built.nwheels > 0;
+        g_taken_wheels.n = g_built.nwheels;
+        memcpy(g_taken_wheels.wheels, g_built.wheels, sizeof g_taken_wheels.wheels);
     }
     memset(&g_built, 0, sizeof g_built);
     pthread_mutex_unlock(&g_bm);
@@ -907,6 +923,15 @@ static void hle_boot_build(uint32_t task)
     g_built.blob = blob; g_built.len = len; g_built.blend = blend; g_built.task = task; g_built.draws = draws; g_built.views = views;
     g_built.tick = g_built_ticks.recording;
     g_built.state_tick = app_frame_state_tick();
+    {   /* the tyres as this frame shows them (render2's wheel contact draws them with the frame, not with the state a field or two on) */
+        int n = gcb_num_cars();
+        if (n > 16) n = 16;
+        g_built.nwheels = n;
+        view_pass_enter();
+        for (int i = 0; i < n; i++)
+            if (!app_car_wheels(i, g_built.wheels[i])) memset(g_built.wheels[i], 0, sizeof g_built.wheels[i]);
+        view_pass_leave();
+    }
 }
 
 /* The frame built in the fields of match tick `field_tick` shows the state of the tick before it, or, now and then, of that tick itself:
@@ -1261,6 +1286,33 @@ void gcb_view_cars_set(const float pos[16][3], int count, uint32_t brakeLit)
     g_remote_cars.brake = brakeLit;
 }
 
+/* each car's tyres (render2's wheel contact): the physics' contact point moved with the car to where it is shown, and its height over the
+ * road (0 on the ground); a view without a machine of its own answers with what the frame's message carried (gcb_view_wheels_set) */
+static struct { int n; float wheels[16][4][4]; } g_remote_wheels;
+int gcb_view_wheels(float out[16][4][4])
+{
+    if (g_remote_view.on) {
+        memcpy(out, g_remote_wheels.wheels, sizeof g_remote_wheels.wheels);
+        return g_remote_wheels.n;
+    }
+    if (g_taken_wheels.valid) {   /* the frame on screen's own */
+        memcpy(out, g_taken_wheels.wheels, sizeof g_taken_wheels.wheels);
+        return g_taken_wheels.n;
+    }
+    int n = gcb_num_cars();
+    if (n > 16) n = 16;
+    view_pass_enter();
+    for (int i = 0; i < n; i++)
+        if (!app_car_wheels(i, out[i])) memset(out[i], 0, sizeof out[i]);
+    view_pass_leave();
+    return n;
+}
+void gcb_view_wheels_set(const float wheels[16][4][4], int count)
+{
+    g_remote_wheels.n = count < 0 ? 0 : count > 16 ? 16 : count;
+    memcpy(g_remote_wheels.wheels, wheels, sizeof g_remote_wheels.wheels);
+}
+
 void gcb_set_view_detail(int on)
 {
     float scale = on ? 2.0f : 1.0f;
@@ -1476,6 +1528,8 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_built, sizeof g_built);
     region_add(&l, &g_built_ticks, sizeof g_built_ticks);
     region_add(&l, &g_frame_cars, sizeof g_frame_cars);
+    region_add(&l, &g_remote_wheels, sizeof g_remote_wheels);
+    region_add(&l, &g_taken_wheels, sizeof g_taken_wheels);
     region_add(&l, &g_tex_cache, sizeof g_tex_cache);
     region_add(&l, &g_build_on_record, sizeof g_build_on_record);
     region_add(&l, &g_boot_task, sizeof g_boot_task);

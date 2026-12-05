@@ -32,7 +32,8 @@ struct Frame {
     settings2: vec4f,               // time (s), frame index, capture mode (1: probe capture: no screen-space inputs), road wetness
     probeInfo: vec4f,               // probe count, specular intensity, diffuse from probes, light radius (m)
     probes: array<vec4f, 8>,        // probe position xyz, influence radius w
-    cars: vec4f,                    // x: the cars' fill (their albedo's own light, as the game's look lights its cars); y: first object of the cards
+    cars: vec4f,                    // x: the cars' fill (their albedo's own light, as the game's look lights its cars); y: first object of the cards;
+                                    // z: the street's fill (W/m2, scene.wgsl)
     contactInfo: vec4f,             // the tyres' contact shadows (r2_contact.c): x count, y darkness
     contacts: array<vec4f, 64>,     // per shadow: centre x, ground y, centre z, strength; forward x, forward z, half length, half width
 };
@@ -134,7 +135,15 @@ fn shade_light(s: Surface, l: Light) -> vec3f {
     let norm = (a / aPrime) * (a / aPrime);
     let spec = d_ggx(nh, a) * norm * v_smith(nv, nls, a) * f_schlick(s.f0, vh) * nls;
     let diffuse = s.albedo / PI * nl;
-    return intensity * (diffuse + spec);
+    var specular = intensity * spec;
+    if (l.kind == 2u) {
+        // an area light (a Blender area light exported as a spot): its reflection no brighter than its emitter's own radiance (a disc of
+        // its radius giving its intensity: I / (pi r^2)) times the Fresnel -- close to the wet road the point's 1 / d^2 glint blew out
+        // where Cycles shows the board's broad sheen
+        let cap = emission_towards(l, -ld) / (PI * l.radius * l.radius) * f_schlick(s.f0, vh);
+        specular = min(specular, cap);
+    }
+    return intensity * diffuse + specular;
 }
 
 // ---------------------------------------------------------------- sky: equirectangular HDR

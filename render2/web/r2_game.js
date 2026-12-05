@@ -78,11 +78,12 @@
       new URLSearchParams(location.search).get('RUSH_SHOT_FIELDS'));
     const contactBuf = M._malloc(16 * 26 * 4);
     // RUSH_CONTACT_LOG=1 (tools/contact/gap.py through tools/parity/replay.mjs): every render2 frame, each game wheel near the eye against
-    // the ground render2 draws (render2/src/r2_contact.c, 16 floats each), as globalThis.rushContacts [{field, w: [...]}]
+    // the ground render2 draws (render2/src/r2_contact.c, WF floats each), as globalThis.rushContacts [{field, w: [...]}]
     const contactLog = new URLSearchParams(location.search).get('RUSH_CONTACT_LOG') === '1';
-    const wheelBuf = M._malloc(64 * 16 * 4);
+    const WF = 30;   // floats per wheel (render2_wheel_contacts)
+    const wheelBuf = M._malloc(64 * WF * 4), gameWheelBuf = M._malloc(64 * 4 * 4);
     // RUSH_R2_LOWCAM=1 (debug, off by default; review clips only): render2 draws from a low camera beside the car nearest the game's
-    // eye, 35 cm over the ground under its wheels, 3.2 m to its side and a little behind, looking at its wheels (the game's camera and
+    // eye, 35 cm over the ground under its wheels (and at least 25 cm over the ground drawn under the camera), 3.2 m to its side and a little behind, looking at its wheels (the game's camera and
     // everything it decides are untouched; the game draws from its own camera, render2 only looks from elsewhere)
     const lowCam = new URLSearchParams(location.search).get('RUSH_R2_LOWCAM') === '1';
     const lowState = { pos: null, dir: null, ground: null };
@@ -101,15 +102,23 @@
       lowState.pos = p;
       if (!lowState.dir) return null;
       const dl = Math.hypot(lowState.dir[0], lowState.dir[2]), f = [lowState.dir[0] / dl, 0, lowState.dir[2] / dl], r = [-f[2], 0, f[0]];
-      const nw = M._r2web_wheel_contacts(wheelBuf, 64), wc = M.HEAPF32.subarray(wheelBuf >> 2, (wheelBuf >> 2) + 16 * nw);
+      const nw = M._r2web_wheel_contacts(wheelBuf, 64), wc = M.HEAPF32.subarray(wheelBuf >> 2, (wheelBuf >> 2) + WF * nw);
       let g = null;
       for (let k = 0; k < nw; k++) {
-        const o = wc.subarray(16 * k, 16 * k + 16);
+        const o = wc.subarray(WF * k, WF * k + WF);
         if (Math.hypot(o[1] - p[0], o[3] - p[2]) < 3 && Number.isFinite(o[14])) g = g === null ? o[14] : Math.min(g, o[14]);
       }
       if (g !== null) lowState.ground = lowState.ground === null ? g : lowState.ground * 0.8 + g * 0.2;
       const gy = lowState.ground === null ? p[1] - 0.5 : lowState.ground;
       const e = [p[0] + r[0] * 3.2 - f[0] * 1.2, gy + 0.35, p[2] + r[2] * 3.2 - f[2] * 1.2];
+      // never under the ground drawn where the camera stands (a kerb, a pavement, a bank beside the road is higher than the road under the
+      // wheels): at least 25 cm over the highest surface within 3 m over it, and over the surface a third and two thirds of the way to
+      // the car (the near plane would cut a rise between)
+      for (const t of [0, 1 / 3, 2 / 3]) {
+        const x = e[0] + (p[0] - e[0]) * t, z = e[2] + (p[2] - e[2]) * t;
+        const sy = M._r2web_surface_height(x, z, e[1] + 3);
+        if (Number.isFinite(sy) && e[1] < sy + 0.25) e[1] = sy + 0.25;
+      }
       const t = [p[0], gy + 0.25, p[2]], fw = [t[0] - e[0], t[1] - e[1], t[2] - e[2]], fl = Math.hypot(...fw);
       return { eye: e, forward: fw.map((v) => v / fl), up: [0, 1, 0] };
     };
@@ -139,6 +148,12 @@
         const id = old ? M._r2web_mesh_replace(old.id, p, bytes.length, kind) : M._r2web_mesh(p, bytes.length, kind);
         M._free(p);
         if (id >= 0) state.meshes.set(key, { id, triangles });
+      },
+      // the game's tyres this frame (Rush2049-Win/src/hle_render2.c: 4 floats each, glTF metres: contact point, height over the road)
+      wheels: (records, count) => {
+        const n = Math.min(count, 64);
+        M.HEAPF32.set(records.subarray(0, n * 4), gameWheelBuf >> 2);
+        M._r2web_game_wheels(gameWheelBuf, n);
       },
       // a part; a body (CAR*FRAME1: the game's own geometry) also stands for its car (its lights, its ground): carLights follow it
       part: (key, world) => {
@@ -210,8 +225,8 @@
           }
           if (contactLog && globalThis.rushContacts.length < 200000) {
             const nw = M._r2web_wheel_contacts(wheelBuf, 64);
-            const w = Array.from(M.HEAPF32.subarray(wheelBuf >> 2, (wheelBuf >> 2) + 16 * nw)).map((v) => (Number.isFinite(v) ? +v.toFixed(4) : null));
-            globalThis.rushContacts.push({ field, eye: eye.map((v) => +v.toFixed(3)), w });
+            const w = Array.from(M.HEAPF32.subarray(wheelBuf >> 2, (wheelBuf >> 2) + WF * nw)).map((v) => (Number.isFinite(v) ? +v.toFixed(4) : null));
+            globalThis.rushContacts.push({ field, eye: eye.map((v) => +v.toFixed(3)), n: WF, w });
           }
           M._r2web_clips(clipBuf);
           const cf = M.HEAPF32.subarray(clipBuf >> 2, (clipBuf >> 2) + 12);
@@ -232,6 +247,15 @@
         M.HEAPU8.set(texels, p);
         const id = M._r2web_track_texture(p, w, h);
         M._free(p);
+        // (RUSH_CONTACT_LOG=1: each game track texture as render2 numbered it, for the obstruction list: tools/contact/obstructions.py)
+        if (contactLog && id >= 0) {
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(texels), w, h), 0, 0);
+          let fnv = 0x811c9dc5;
+          for (let i = 0; i < texels.length; i++) fnv = Math.imul(fnv ^ texels[i], 0x01000193) >>> 0;
+          (globalThis.rushTrackTextures ||= []).push({ id, w, h, fnv: fnv.toString(16).padStart(8, '0'), png: c.toDataURL('image/png') });
+        }
         return id;
       },
       track: (verts, nverts, batches, nbatches) => {

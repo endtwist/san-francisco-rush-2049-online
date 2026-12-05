@@ -166,6 +166,12 @@ void gcb_view_look(GcbViewLook *out);
  * own (the frame's message carries them). View only. */
 int  gcb_view_cars(float pos[16][3], uint32_t *brakeLit);
 void gcb_view_cars_set(const float pos[16][3], int count, uint32_t brakeLit);
+/* NEW (render2): every car's four tyres as the frame shows them (app_car_wheels: the tyre's contact point, game feet, and its height
+ * over the road, feet: 0 on the ground); the number of cars. gcb_hle_frame_wheels: those recorded with the frame of match tick `tick`
+ * (gcb_hle_note_frame_cars); gcb_view_wheels_set: a view without a machine of its own (the frame's message carries them). View only. */
+int  gcb_view_wheels(float out[16][4][4]);
+int  gcb_hle_frame_wheels(long tick, float out[16][4][4]);
+void gcb_view_wheels_set(const float wheels[16][4][4], int count);
 /* NEW (web): a frame built in one instance of the module and drawn in another (the simulation in a worker, the drawing on the page).
  * The simulating instance takes each built frame (gcb_hle_take_built_views), its blend copy as bytes (gcb_hle_blend_pack: the bytes
  * needed, written when cap is enough) and what the renderer reads of the game with it (GcbViewState: the game state, the field, the

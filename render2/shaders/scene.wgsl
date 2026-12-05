@@ -188,12 +188,6 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
     m.occlusion = mix(1.0, occ, material.params.w);
     m.emission = em * material.emissive.rgb * frame.settings.z;
     let shading = material.flags.w;
-    // the cars (bodies and their parts, not the light cards): a fill of their own colour, as the game's look lights them
-    if (in.object >= 1u && f32(in.object) < frame.cars.y && shading != 3u) {
-        let o = objects[in.object];
-        let tint = select(vec3f(1.0), vec3f(o.paint[0].w, o.paint[1].w, o.paint[2].w), o.paint[0].w + o.paint[1].w + o.paint[2].w > 0.0);
-        m.emission += m.base.rgb * tint * frame.cars.x;
-    }
     if (shading == 6u) {
         // the game's track: the texel times the game's baked shade (sRGB-encoded) is its colour, and its own light (track_light)
         let shade = pow(clamp(in.tangent.rgb, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
@@ -250,17 +244,24 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         let odd = ((cell.x + cell.y) & 1) != 0;
         m.base = vec4f(select(vec3f(0.75, 0.75, 0.72), vec3f(0.03), odd), 1.0);
     }
+    var fillShape = 1.0;   // the cars' fill over a tyre's round: its rubber lit from above, as the original shades it (below)
     if (shading == 2u) {
         // a game wheel (its N64 texels): the bright texels are the rim's metal, the dark ones the tyre's rubber
         let l = luminance(m.base.rgb);
         let metal = smoothstep(0.12, 0.35, l);
         m.metallic = metal;
         m.roughness = mix(0.85, 0.32, metal);
-        // the rubber at least the dark grey the game's look shows its tyres in (its texels, near black, read as no tyre at all on the
-        // night road: the rims floated over it); the cars' fill (above) then lights it as the look does
         let rubber = 1.0 - metal;
-        let lifted = max(m.base.rgb, vec3f(0.06));
-        m.base = vec4f(mix(m.base.rgb, lifted, rubber), m.base.a);
+        // rubber: its albedo a tyre's (2.5 %: the N64 texels are near black, below any real rubber), a soft sheen (rough 0.6, not 0.85: the
+        // street lamps and headlights draw its round sidewall and tread as the original's shading does); it takes the cars' fill below with
+        // the game's light at its car (r2_passes.c: a part takes its car's tint), so the tyres read as dark rubber where the game's do
+        let tyre = max(m.base.rgb, vec3f(0.025));
+        m.base = vec4f(mix(m.base.rgb, tyre, rubber), m.base.a);
+        m.roughness = mix(m.roughness, 0.6, rubber);
+        // the fill on the rubber shaped by its normal (the tread on top and the upper sidewall lit, the underside dark): a round tyre, not
+        // a flat grey disc
+        let up = clamp(0.5 + 0.5 * m.normal.y, 0.0, 1.0);
+        fillShape = mix(1.0, 0.35 + 1.15 * up * up, rubber);
     } else if (shading == 3u) {
         // a car's light card: its object's colour and emission (r2_cars.c)
         let o = objects[in.object];
@@ -272,6 +273,13 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         let o = objects[in.object];
         let glow = 0.3 * o.lights.y + 6.0 * o.lights.x;   // running dim (the look's tail lights are small red spots), bright on the brake
         m.emission += vec3f(1.0, 0.04, 0.02) * glow * max(luminance(m.base.rgb), 0.15) * 2.0;
+    }
+    // the cars (bodies and their parts, not the light cards): a fill of their own colour, as the game's look lights them (after
+    // the wheels' rubber above: the fill lights the tyre's rubber, not its near-black texel)
+    if (in.object >= 1u && f32(in.object) < frame.cars.y && shading != 3u) {
+        let o = objects[in.object];
+        let tint = select(vec3f(1.0), vec3f(o.paint[0].w, o.paint[1].w, o.paint[2].w), o.paint[0].w + o.paint[1].w + o.paint[2].w > 0.0);
+        m.emission += m.base.rgb * tint * frame.cars.x * fillShape;
     }
     // the wet road (a global wetness, 0 in the Blender stills: their roads are wet by their own roughness maps): darker, glossier
     let wet = frame.settings2.w * f32(material.flags.z);
@@ -454,6 +462,17 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
     } else {
         indirect = probe_radiance(in.world, s.normal, 1.0) * frame.probeInfo.z * PI;
     }
+    // the street's fill (street_fill, W/m2): a floor under the world's indirect light (not the cars': they have their own) -- what a
+    // night street gets from what the scene does not model (the city's windows, signs and lamps beyond the stretch). The baked light
+    // holds only the stretch's own lamps, so away from them the road was black (1-9 / 255 under the AgX look, the original 30-60). Where
+    // the bake is already brighter (the lamps' pools, v2b's own frame) it adds nothing: the pools keep their light, the dark between
+    // them comes up to the floor. Warm white, a little more from above.
+    // (not on the game's own track around the stretch either: its baked shade is the original's light, readable as it is)
+    if (in.object == 0u && frame.cars.z > 0.0 && (material.flags.x & 32u) == 0u && material.flags.w != 6u) {
+        let fill = vec3f(1.0, 0.86, 0.72) * frame.cars.z * (0.6 + 0.4 * max(s.normal.y, 0.0));
+        let short = max(1.0 - luminance(indirect) / max(luminance(fill), 1e-4), 0.0);
+        indirect += fill * short * short;
+    }
     let diffuseIndirect = s.albedo / PI * indirect * ao;
 
     // the environment's specular weight (split sum): the reflections pass multiplies its radiance by it
@@ -461,6 +480,11 @@ fn fs_forward(in: VertexOut, @builtin(front_facing) frontFacing: bool) -> Forwar
     let dfg = textureSampleLevel(brdfLut, linearClamp, vec2f(nv, s.roughness), 0.0).rg;
     let specOcclusion = clamp(pow(nv + ao, exp2(-16.0 * s.roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
     var specWeight = (s.f0 * dfg.x + dfg.y) * specOcclusion * frame.probeInfo.y;
+    if ((material.flags.x & 1u) != 0u && m.metallic > 0.5) {
+        // an alpha-tested metal (the chain link's wire): its reflection of the surroundings kept to what it was approved with (the
+        // probes' blue night sky on every strand turned the fence into a bright blue grid close up)
+        specWeight *= 0.12;
+    }
     if (material.flags.w == 1u) {
         // car paint: the environment's reflection kept to the game's look's (its cars reflect a dim cube of the N64 street; the rebuilt
         // street's probes at the chase camera's grazing angle mirrored silver over the paint): the base lobe at a third, the coat at a tenth

@@ -6,6 +6,7 @@
 double r2_texture_bytes_total(void);   /* r2_gpu.c */
 
 #include <emscripten/emscripten.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <webgpu/webgpu.h>
@@ -114,6 +115,8 @@ EMSCRIPTEN_KEEPALIVE void r2web_clips(float *out)
 
 EMSCRIPTEN_KEEPALIVE int r2web_car_contacts(float *out, int max) { return render2_car_contacts(g_renderer, out, max); }
 /* each wheel's contact with the visible ground (render2/src/r2_contact.c: R2_WHEEL_FLOATS each) */
+EMSCRIPTEN_KEEPALIVE float r2web_surface_height(float x, float z, float top) { return g_renderer ? render2_surface_height(g_renderer, x, z, top) : NAN; }
+EMSCRIPTEN_KEEPALIVE void r2web_game_wheels(const float *records, int count) { if (g_renderer) render2_game_wheels(g_renderer, records, count); }
 EMSCRIPTEN_KEEPALIVE int r2web_wheel_contacts(float *out, int max) { return g_renderer ? render2_wheel_contacts(g_renderer, out, max) : 0; }
 EMSCRIPTEN_KEEPALIVE int r2web_track_texture(const uint8_t *rgba, int w, int h) { return render2_track_texture(g_renderer, rgba, w, h); }
 EMSCRIPTEN_KEEPALIVE void r2web_track_lights(const float *records, int count) { render2_track_lights(g_renderer, records, count); }

@@ -154,6 +154,24 @@ int app_car_shown_pos(int i, float out[3])
     return 1;
 }
 
+int app_car_wheels(int i, float out[4][4])
+{
+    float shown[3];
+
+    if (i < 0 || i >= CAR_COUNT || !app_car_shown_pos(i, shown))
+        return 0;
+    const Car *car = &cars[i];
+    const f32 *tire = &car->TIRERWR_0_x, *comp = &car->suscomp_0;
+    const s32 *road = &car->roadcode_0;
+    for (int k = 0; k < 4; k++) {
+        for (int a = 0; a < 3; a++)
+            out[k][a] = tire[3 * k + a] + (shown[a] - car->RWR[a]);
+        float air = car->wheel_gap[k] + (shown[1] - car->RWR[1]);   /* (moved with the car to its shown place too: the frame's time) */
+        out[k][3] = comp[k] >= 0.0f && road[k] != 8 ? 0.0f : (air > 1e-3f ? air : 1e-3f);
+    }
+    return 1;
+}
+
 int app_laps_to_win(void) { return total_laps; }
 
 void app_set_laps_to_win(int n) { total_laps = (s16)n; }

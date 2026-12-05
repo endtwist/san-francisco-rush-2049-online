@@ -64,7 +64,7 @@ void r2_write_frame_uniforms(R2Renderer *r, const float view[16], const float pr
     u.probeInfo[0] = r->probesCaptured ? (float)r->nprobes : 0.0f; u.probeInfo[1] = r->specularIntensity; u.probeInfo[2] = r->probeDiffuse;
     u.probeInfo[3] = r->lightRadius;
     memcpy(u.probes, r->probePos, sizeof u.probes);
-    u.cars[0] = r->carFill; u.cars[1] = (float)R2_OBJECT_CARDS;
+    u.cars[0] = r->carFill; u.cars[1] = (float)R2_OBJECT_CARDS; u.cars[2] = r->streetFill;
     if (!capture && r->contactShadow > 0) r2_contact_shadows(r, u.contactInfo, u.contacts, 2 * R2_CONTACT_SHADOWS);
     wgpuQueueWriteBuffer(r->queue, r->frameUniforms, 0, &u, sizeof u);
 }
@@ -545,7 +545,7 @@ void r2_pass_params(R2Renderer *r)
     wgpuQueueWriteBuffer(r->queue, r->reflResolveParams, 0, rr, sizeof rr);
     float taa[4] = { r->taaBlend, r->historyValid ? 1.0f : 0.0f, 0, 0 };
     wgpuQueueWriteBuffer(r->queue, r->taaParams, 0, taa, sizeof taa);
-    float tone[12] = { r->bloomIntensity, r->lutLogMin, r->lutLogMax, (float)r->lutSize, r->contrast, r->saturation, r->lutSize ? 0.0f : 1.0f,
+    float tone[12] = { r->bloomIntensity, r->lutLogMin, r->lutLogMax, (float)r->lutSize, r->contrast, r->saturation, (r->lutSize && r->rawOutput < 0.5f) ? 0.0f : 1.0f,
                        (float)r->bloomLevels, r->overlayOn ? 1.0f : 0.0f, r->bloomAdd, 0, 0 };
     wgpuQueueWriteBuffer(r->queue, r->toneParams, 0, tone, sizeof tone);
     float bp[4] = { r->bloomThreshold, 0, 0, 0 };
@@ -562,6 +562,16 @@ void r2_pass_params(R2Renderer *r)
             const R2Car *c = &r->carState[i - 1];
             for (int k = 0; k < 3; k++) { memcpy(o[i].paint[k], c->paints[k], 3 * sizeof(float)); o[i].paint[k][3] = c->tint[k] > 0 ? c->tint[k] : 1.0f; }
             o[i].lights[0] = c->brake; o[i].lights[1] = c->headlights; o[i].lights[2] = c->boost;
+        }
+        if (part) {   /* a car's part (its wheels): the game's light at its car (the nearest car's tint), for the cars' fill */
+            const float *pw = r->objectModel[i];
+            float best = 3.0f * 3.0f;
+            for (int k = 0; k < 3; k++) o[i].paint[k][3] = 0;
+            for (int ci = 0; ci < r->ncars; ci++) {
+                const float *cw = r->objectModel[1 + ci];
+                float dx = pw[12] - cw[12], dz = pw[14] - cw[14], d = dx * dx + dz * dz;
+                if (d < best && r->carState[ci].tint[0] > 0) { best = d; for (int k = 0; k < 3; k++) o[i].paint[k][3] = r->carState[ci].tint[k]; }
+            }
         }
         if (card) {   /* a light card: its colour and emission */
             const float *cc = r->cardColor[i - R2_OBJECT_CARDS];
