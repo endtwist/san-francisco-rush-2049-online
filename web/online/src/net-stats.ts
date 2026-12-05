@@ -347,13 +347,18 @@ export class NetStats {
   /** The overlay's lines: the last values and the race so far. */
   overlayLines(): string[] {
     const f = (x: number, d = 0) => x.toFixed(d);
+    // a quantile in the last bin is only known to be over its edge (Bins.quantile gives the max there)
+    const upTo = (b: Bins, q: number) => {
+      const v = b.quantile(q), last = b.edges[b.edges.length - 1];
+      return b.n && v >= last && v === b.max ? `>${last}` : f(v);
+    };
     const l = this.link;
     const a = this.audio;
     const lead = [...this.inputLead.entries()].map(([s, b]) => `s${s} p50 ${f(b.quantile(0.5), 1)} p5 ${f(b.quantile(0.05), 1)}`).join('  ');
     return [
       `frame p50 ${f(this.frameInterval.quantile(0.5))} p95 ${f(this.frameInterval.quantile(0.95))} ms  work p95 ${f(this.frameWork.quantile(0.95))} ms`,
       `rollbacks ${this.rollbacks}  depth p50 ${f(this.rollbackDepth.quantile(0.5))} p95 ${f(this.rollbackDepth.quantile(0.95))}  resim p95 ${f(this.resimMs.quantile(0.95))} ms`,
-      `stall frames ${this.stallFrames}  freeze max ${f(this.shownGap.n ? this.shownGap.max : 0)} ms  behind p95 ${f(this.behindTicks.quantile(0.95))} t`,
+      `stall frames ${this.stallFrames}  freeze max ${f(this.shownGap.n ? this.shownGap.max : 0)} ms  behind p95 ${upTo(this.behindTicks, 0.95)} max ${f(this.behindTicks.n ? this.behindTicks.max : 0)} t`,
       `input delay ${this.inputDelay} t  canon lag p50 ${f(this.canonLag.quantile(0.5), 1)} p95 ${f(this.canonLag.quantile(0.95), 1)} t` + (lead ? `  lead ${lead}` : ''),
       `link ${l ? `${l.local}/${l.remote}${l.relayed ? ' RELAY' : ''} rtt ${l.rttMs ?? '?'} ms` : 'host-local'}  clock steps ${this.clockSteps} (max ${f(this.clockStepMaxMs)} ms)`,
       `audio ${a ? `queue ${a.queuedMs} max ${a.queuedMaxMs} out ${a.outputLatencyMs ?? '?'} ms trims ${a.trims ?? 0} under ${a.underruns ?? 0}` : 'off'}`,

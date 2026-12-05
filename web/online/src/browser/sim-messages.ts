@@ -38,6 +38,9 @@ export interface SimRunSettings {
   viewWarmup: boolean;
   /** Tests: the conditioned link (LinkConditioner), applied here to every datagram (the channels the worker owns and those relayed). */
   conditions: { delayMs: number; jitterMs: number; loss: number; seed: number } | null;
+  /** Tests (RUSH_TEST_CLOCK_MS): this machine's wall clock (Date.now) runs this many ms off the true time, as two players' machines'
+   *  clocks differ; the page's own Date.now is shifted by the test harness (web/test/online_e2e.mjs --clock-skew). 0: none. */
+  clockSkewMs: number;
 }
 
 export type ToSim =
@@ -85,7 +88,7 @@ export type ToSim =
   | { type: 'watcher-gone'; link: number }
   | { type: 'stop' };
 
-/** The clock the page draws by: the session's tick at `at` (performance.timeOrigin + performance.now(), ms) and its rate. */
+/** The clock the page draws by: the session's tick at `at` (the wall clock at performance.now's resolution: wall-clock.ts wallNow, ms) and its rate. */
 export interface SimClock {
   tickAt: number;
   at: number;
@@ -141,7 +144,7 @@ export type FromSim =
       inputs: [number, number, number][];
       canons: [number, number][];
       notices: string[];
-      /** The local input's changes in this step: when (performance.timeOrigin + now, ms) and the tick it was scheduled for. */
+      /** The local input's changes in this step: when (wall-clock.ts wallNow, ms) and the tick it was scheduled for. */
       inputChanges: [number, number][];
     }
   /** The race's log fields the worker keeps (MatchLog's: hashes, rollbacks, ticks, stats, costs, desyncs...), every so often. */

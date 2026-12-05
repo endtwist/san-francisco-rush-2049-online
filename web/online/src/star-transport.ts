@@ -26,6 +26,16 @@ export const CHANNEL_LABEL = 'rush';
 export const CHANNEL_INIT = { ordered: false, maxRetransmits: 0 } as const;
 /** A spectator's link (watch-link.ts): reliable and ordered (a snapshot is large, and a spectator plays behind the newest tick anyway). */
 export const WATCH_CHANNEL_LABEL = 'watch';
+/**
+ * A datagram for the "rush" channel is dropped, not queued, while the channel already holds this many bytes unsent (bufferedAmount:
+ * the link is congested). Every INPUT carries the last inputRedundancy inputs and every CANON the unacknowledged ticks, so the next
+ * datagram says what this one did: queued, it would only wait in line and make every later one late as well.
+ */
+export const MAX_UNSENT_BYTES = 8 * 1024;
+/** Whether to drop a datagram for this channel now (MAX_UNSENT_BYTES; the "rush" channel only: a spectator's is reliable). */
+export function congested(channel: { label?: string; bufferedAmount?: number }): boolean {
+  return channel.label === CHANNEL_LABEL && (channel.bufferedAmount ?? 0) > MAX_UNSENT_BYTES;
+}
 export const WATCH_CHANNEL_INIT = { ordered: true } as const;
 
 /** A spectator's offer (the 'offer' signal's data): the match it would watch, and its session description. */
@@ -37,6 +47,8 @@ export interface WatchOffer {
 /** The subset of RTCDataChannel the transport uses. */
 export interface DataChannelLike {
   readonly readyState: string;
+  readonly label?: string;
+  readonly bufferedAmount?: number;
   binaryType: string;
   send(data: Uint8Array): void;
   close(): void;
@@ -159,6 +171,8 @@ export class StarTransport {
   private hostSeat: number;
   /** Signalling or WebRTC errors seen (they do not stop the other links). */
   readonly errors: string[] = [];
+  /** Datagrams dropped for a congested channel (MAX_UNSENT_BYTES). */
+  dropped = 0;
   /** Links offered again after they were lost (RELINK_DELAY_MS). */
   relinks = 0;
   /** Spectators' links answered so far (each one's id is SPECTATOR_LINK_BASE + its serial). */
@@ -226,6 +240,10 @@ export class StarTransport {
   send(seat: number, bytes: Uint8Array): boolean {
     const l = this.links.get(seat);
     if (!l?.channel || l.state !== 'open') return false;
+    if (congested(l.channel)) {
+      this.dropped++;
+      return false;
+    }
     try {
       l.channel.send(bytes);
       return true;

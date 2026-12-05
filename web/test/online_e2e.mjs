@@ -99,6 +99,9 @@ const parkPages = String(args.park ?? '').split(',').filter(Boolean).map(Number)
 // --race-wait S: how long a page may take from START RACE to racing (default 120 s; a starved page on a loaded machine takes longer)
 const raceWaitS = Number(args['race-wait'] || 120);
 const throttles = new Map(String(args.throttle ?? '').split(',').filter(Boolean).map((t) => t.split(':').map(Number)));
+// --clock-skew I:MS[,I:MS]: page I's machine clock (Date.now, on the page and in its simulation worker) runs MS ms off the others' (two
+// players' machines' clocks differ: a second or two is common); the lobby, the clock sync and the match must not care
+const clockSkews = new Map(String(args['clock-skew'] ?? '').split(',').filter(Boolean).map((t) => t.split(':').map(Number)));
 // Every page's net stats (web/online/src/net-stats.ts) and sound queue (shell.js window.rushAudioStats) are in the report (netStats).
 // --keys-page I --keys-at T --keys K1,K2,..: keys page I presses mid-race (see the race below)
 // --join-how code|link: how pages 1.. join page 0's room (default: BROWSE ROOMS). code: JOIN BY CODE, typing the code the room lobby
@@ -293,6 +296,13 @@ for (let i = 0; i < N; i++) {
   // --pack DIR: the pack in every page's store (view only: the match must hash the same with it); --pack-pages 0,1 for some only
   if (args.pack && (!args['pack-pages'] || args['pack-pages'].split(',').map(Number).includes(i))) await storePack(page, webUrl, pack);
   if (sound) await page.addInitScript(audioTap, { gate: false });
+  if (clockSkews.has(i)) {
+    await page.addInitScript((skew) => {
+      const realNow = Date.now.bind(Date);
+      Date.now = () => realNow() + skew;
+    }, clockSkews.get(i));
+    say(`page${i}: clock ${clockSkews.get(i)} ms off`);
+  }
   const inviteHow = i % 2 ? 'page' : 'link';
   const inviteQuery = await openInvite(page, lobbyUrl, inviteCode, inviteHow);
   const q = new URLSearchParams({
@@ -307,8 +317,12 @@ for (let i = 0; i < N; i++) {
     ...(i === desyncPage ? { RUSH_TEST_DESYNC_TICK: String(desyncAt) } : {}),
     // a throttled page's simulation worker is slowed as much (DevTools' CPU throttle slows the page's thread, not its workers)
     ...(throttles.has(i) ? { RUSH_SIM_SLOWDOWN: String(throttles.get(i)) } : {}),
+    ...(clockSkews.has(i) ? { RUSH_TEST_CLOCK_MS: String(clockSkews.get(i)) } : {}),
     // --settings K=V,K=V: more page settings for every page (RUSH_MAX_TICKS_PER_FRAME=6, ...)
     ...Object.fromEntries((args.settings || '').split(',').filter(Boolean).map((kv) => kv.split('='))),
+    // --page-settings I:K=V[,I:K=V]: more page settings for page I only (RUSH_VIEW_WARMUP=0 on one page, ...)
+    ...Object.fromEntries((args['page-settings'] || '').split(',').filter(Boolean).map((e) => e.split(':')).filter(([p]) => Number(p) === i)
+      .map(([, kv]) => kv.split('='))),
   });
   await page.goto(webUrl + '?' + q.toString());
   // the GPU the page's WebGL runs on (a cloud browser must not fall back to software GL: SwiftShader, llvmpipe)

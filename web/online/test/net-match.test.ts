@@ -243,3 +243,19 @@ describe('NetMatch', () => {
     for (const g of games) expect(g.stateHash(last)).toBe(truth);
   });
 });
+
+describe('a peer that starts late', () => {
+  it('simulates nothing before the host\'s first canonical tick (no prediction of the race\'s first ticks)', () => {
+    const request = {
+      matchId: 'm-late', seatCount: 2, seats: [{ seat: 0, kind: 'human' as const }, { seat: 1, kind: 'human' as const }],
+      hostSeat: 0, migrationOrder: [0, 1], aiTakeover: true, startAt: 0, startTick: 0, inputDelay: 2,
+    };
+    const game = new TimelineGame(1);
+    const sent: Uint8Array[] = [];
+    // a second after tick 0, no canonical tick yet
+    const peer = new NetMatch({ request, seat: 1, game, now: 1000, transport: { send: (_to, b) => void sent.push(b) } });
+    for (let t = 1000; t < 1200; t += 16) expect(peer.step(t).simulated).toBe(0);
+    expect(game.simulatedTick).toBe(-1);
+    expect(sent.length).toBeGreaterThan(0); // its inputs and pings still go out
+  });
+});

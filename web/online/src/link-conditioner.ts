@@ -7,7 +7,8 @@
  * Both ends of a link run one (every page of a test gets the same conditions). The sending end's hold is not a
  * timer on its own page: a page busy with a long frame would only send when the frame ends, which a real network
  * never does (the browser sends at once, off the page's thread). So the sender stamps the datagram with the time
- * its hold ends (8 bytes ahead of it, on the wall clock both pages of a local test share) and sends it at once;
+ * its hold ends (8 bytes ahead of it, on the clock both pages of a local test share: performance.timeOrigin + performance.now(), not
+ * Date.now, which a test may skew to stand for another machine's clock) and sends it at once;
  * the receiver adds its own hold to that time and delivers when it is reached, or at once when it has passed (a
  * busy receiver then takes it at its next free moment, as with a real network).
  *
@@ -40,7 +41,7 @@ export class LinkConditioner implements DatagramSender {
     private readonly inner: DatagramSender,
     private readonly onMessage: (seat: number, bytes: Uint8Array) => void,
     private readonly scheduler: Scheduler = globalThis,
-    private readonly clock: () => number = Date.now,
+    private readonly clock: () => number = () => performance.timeOrigin + performance.now(),
   ) {
     this.rng = (conditions.seed ?? 2049) >>> 0 || 1;
   }

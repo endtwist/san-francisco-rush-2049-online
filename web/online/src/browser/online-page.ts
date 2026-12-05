@@ -23,6 +23,7 @@
  * RUSH_VIEW_WARMUP=0 no renderer warm-up before tick 0; RUSH_START_GRACE_MS the race start's grace for a silent host (6000).
  * window.rushOnline is the page's state for tests (hashes, rollbacks, results, the screens' position, captures).
  */
+import { wallNow } from './wall-clock.js';
 import { LobbyClient, type MatchRequest } from '../lobby-client.js';
 import { LobbyScreensHost, matchFromBackend } from '../screens-host.js';
 import { SignalChannel } from '../signalling.js';
@@ -794,7 +795,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         await new Promise((r) => setTimeout(r, 50));
       // the match takes the screen at the request's tick 0 (the lobby's startAt, on this machine's clock)
       const startLocal = request.startAt + host.localMinusServerMs;
-      while (Date.now() < startLocal) await new Promise((r) => setTimeout(r, 10));
+      // tests (RUSH_TEST_LATE_START_MS): this page starts that much after tick 0, as a page whose start-up ran long does
+      const lateStart = startLocal + Number(settings.RUSH_TEST_LATE_START_MS || 0);
+      while (Date.now() < lateStart) await new Promise((r) => setTimeout(r, 10));
       this.log.lateMs = Date.now() - startLocal;
       this.onScreen = true;
       screensCanvas.style.display = 'none';
@@ -876,7 +879,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
         let pixels = 0;
         if (!skipDraw) {
           // the draw clock: the frames interpolate between the last two built at the timeline's tick now (?RUSH_VIEW_INTERP=0: drawn as built)
-          m._web_match_set_present_tick?.(viewInterp ? run.net.session.tickNow(performance.timeOrigin + performance.now()) : -1);
+          m._web_match_set_present_tick?.(viewInterp ? run.net.session.tickNow(wallNow()) : -1);
           pixels = m._web_match_frame(wantHash);
           if (carProbeEvery > 0 && ++carProbeFrames % carProbeEvery === 0) carProbeSamples.push(this.carBodies());
           this.countCarBodies();
@@ -1235,7 +1238,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       this.log.events = run.net.session.log.allEvents();
       this.log.desyncs = run.net.desyncs.map((d) => ({ ...d }));
       this.log.corrupted = run.corrupted;
-      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: run.snapshots.agreedTick ?? -2, agreedPromotions: run.snapshots.agreedPromotions, agreedMissed: run.snapshots.agreedMissed, agreedDropped: run.snapshots.agreedDropped, snapshotPeakKept: run.snapshots.peakKept, snapshotPeakUndoBytes: run.snapshots.peakUndoBytes, snapshotPeakKeptBytes: run.snapshots.peakKeptBytes, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
+      this.log.stats = { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing, ...this.frameWorkPercentiles(), ...this.viewCounts(), hashesNotHeld: run.net.hashesNotHeld, desyncsSuperseded: run.net.desyncsSuperseded, desyncsDeferred: run.net.desyncsDeferred, agreedTick: run.snapshots.agreedTick ?? -2, agreedPromotions: run.snapshots.agreedPromotions, agreedMissed: run.snapshots.agreedMissed, agreedDropped: run.snapshots.agreedDropped, snapshotPeakKept: run.snapshots.peakKept, snapshotPeakUndoBytes: run.snapshots.peakUndoBytes, snapshotPeakKeptBytes: run.snapshots.peakKeptBytes, snapshotBytesKept: run.snapshots.keptBytes, snapshotSaves: run.snapshots.saves, snapshotSaveMs: run.snapshots.saveMs, snapshotRestores: run.snapshots.restores, snapshotRestoreMs: run.snapshots.restoreMs, snapshotDeltaBytes: run.snapshots.deltaBytes, snapshotLastPieces: run.snapshots.lastSavePieces };
       this.log.heavyFrames = this.heavyFrames;
       this.log.spectators = this.spectators.summary();
       if (this.netStats && (this.frames % 30 === 0 || run.finished)) this.log.netStats = { ...this.netStats.stats.summary(), drawsSkipped: this.drawsSkipped };

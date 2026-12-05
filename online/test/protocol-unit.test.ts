@@ -333,6 +333,64 @@ describe('clock sync', () => {
   });
 });
 
+describe('clock sync: never stepped once locked', () => {
+  it('slews towards a new best sample, a fraction of a tick per step', () => {
+    const c = new ClockSync();
+    for (let i = 0; i < 3; i++) c.addSample(i * 250, 1000 + i * 250 + 20, i * 250 + 40); // rtt 40, offset 1000
+    expect(c.offset).toBe(1000);
+    c.addSample(1000, 1000 + 1000 + 30 + 10, 1020); // rtt 20, offset 1030: the new best
+    expect(c.estimate).toBe(1030);
+    let prev = c.offsetAt(1020);
+    for (let t = 1036; t <= 31_020; t += 16) {
+      const o = c.offsetAt(t);
+      expect(Math.abs(o - prev)).toBeLessThan(0.5); // under 0.5 ms a 16 ms frame
+      prev = o;
+    }
+    expect(c.offset).toBeCloseTo(1030, 0);
+    expect(c.steps).toBe(0);
+  });
+  it('leaves out a sample that waited in a queue', () => {
+    const c = new ClockSync();
+    for (let i = 0; i < 3; i++) c.addSample(i * 250, 500 + i * 250 + 20, i * 250 + 40);
+    c.addSample(1000, 5000, 1400); // rtt 400 > 40 x 1.8 + 25
+    expect(c.rejected).toBe(1);
+    expect(c.estimate).toBe(500);
+  });
+  it('takes a jump over 250 ms at once (a clock set)', () => {
+    const c = new ClockSync();
+    for (let i = 0; i < 3; i++) c.addSample(i * 250, i * 250 + 20, i * 250 + 40);
+    for (let i = 3; i < 20; i++) c.addSample(i * 250, i * 250 + 1656 + 20, i * 250 + 40);
+    c.offsetAt(20 * 250);
+    expect(c.offset).toBeCloseTo(1656, 0);
+    expect(c.steps).toBe(1);
+  });
+});
+
+describe('a peer whose clock is off the host\'s', () => {
+  // the browser's start: each machine's match start from the lobby's startAt and its own server offset (NetMatch)
+  const base: MatchInfo = { matchId: 'm', seatCount: 2, seatKinds: ['human', 'human'], hostSeat: 0, migrationOrder: [0, 1], aiTakeover: true, startMs: 10_000 };
+  for (const skew of [1656, -1656, 40]) {
+    it(`has the host's tick from its first step to the end (its clock ${skew} ms off)`, () => {
+      const host = new NetSession({ match: base, seat: 0, now: 10_000, clockOffsetMs: 0 });
+      const peer = new NetSession({ match: base, seat: 1, now: 10_000 + skew, clockOffsetMs: -skew });
+      const q: { at: number; to: NetSession; bytes: Uint8Array }[] = [];
+      let worst = 0;
+      for (let t = 10_000; t < 18_000; t += 4) {
+        for (const m of q.filter((m) => m.at <= t)) {
+          q.splice(q.indexOf(m), 1);
+          m.to.receive(m.to === peer ? 0 : 1, m.bytes, m.to === peer ? t + skew : t);
+        }
+        host.setLocalInput(0, t);
+        for (const o of host.update(t)) q.push({ at: t + 22, to: peer, bytes: o.bytes });
+        peer.setLocalInput(0, t + skew);
+        for (const o of peer.update(t + skew)) q.push({ at: t + 22, to: host, bytes: o.bytes });
+        worst = Math.max(worst, Math.abs(peer.timelineTick(t + skew) - host.timelineTick(t)));
+      }
+      expect(worst).toBeLessThan(0.5);
+    });
+  }
+});
+
 describe('time sync (NetSession.simLagTicks)', () => {
   const match: MatchInfo = {
     matchId: 'm', seatCount: 2, seatKinds: ['human', 'human'], hostSeat: 0, migrationOrder: [0, 1], aiTakeover: true, startMs: 0,

@@ -11,6 +11,8 @@
  * the page, which owns the WebRTC star; the pad comes from the page; the sound goes from the mixer here straight to the page's
  * AudioWorklet (a MessagePort the page hands over).
  */
+import { congested } from '../star-transport.js';
+import { wallNow } from './wall-clock.js';
 import { OnlineMatchRun, type OnlineMatchModule, type StepCost } from '../online-match-run.js';
 import { markLeftSeats } from '../left-seats.js';
 import { autopilotPad } from './local-pad.js';
@@ -73,7 +75,11 @@ const BENCH_EVERY = 600;
 /** web_sim_build_bench's fields (gcb.h GCB_BUILD_BENCH_FIELDS), each the mean of the builds */
 const BENCH_FIELDS = ['objmapMs', 'interpretMs', 'packMs', 'untexturedMs', 'texLookups', 'texStateHits', 'texMemoHits', 'texCacheHits',
                       'texDecodes', 'textures', 'loads', 'draws'];
-const nowPrecise = () => performance.timeOrigin + performance.now();
+/** Now on the wall clock at performance.now's resolution, as the page reads it (wall-clock.ts). */
+const nowPrecise = wallNow;
+/** The sound of a tick simulated more than this far behind the session's clock (a catch-up after a hold, a re-sync) is dropped, not
+ *  queued: it would play that late, and the worklet trims a long queue anyway. */
+const STALE_SOUND_TICKS = 30;
 
 /**
  * The app's instance in this worker and what every worker match does with it, racing or watching: the frames the game builds (to the
@@ -227,7 +233,9 @@ class WorkerInstance {
 
   /** The mixer's ring to the page's AudioWorklet (shell.js audioPump, from here). */
   protected soundFramesPosted = 0;
-  protected pumpAudio() {
+  /** Sound pulled and dropped as stale (frames): made by ticks simulated well behind the clock (a catch-up). */
+  protected soundFramesDropped = 0;
+  protected pumpAudio(stale = false) {
     const port = this.audioPort;
     if (!port) return;
     const m = this.m;
@@ -237,6 +245,11 @@ class WorkerInstance {
       const n = m._web_audio_pull(Math.min(avail, AUDIO_PULL_FRAMES));
       if (n <= 0) break;
       avail -= n;
+      if (stale) {
+        // seconds of sound made in a burst only queued at the worklet, which trimmed it, and every later sample came that much late
+        this.soundFramesDropped += n;
+        continue;
+      }
       const samples = new Float32Array(m.HEAPU8.buffer, base * 4, 2 * n).slice();
       port.postMessage(samples, [samples.buffer]);
       this.soundFramesPosted += n;
@@ -311,6 +324,9 @@ class SimCore extends WorkerInstance {
   private started = false;
   private stopped = false;
   private steps = 0;
+  private lastStepTicks = 0;
+  /** Datagrams dropped for a congested channel (star-transport.ts MAX_UNSENT_BYTES). */
+  private datagramsDropped = 0;
   /** Measurement hooks' events since the last step message. */
   private inputs: [number, number, number][] = [];
   private canons: [number, number][] = [];
@@ -378,9 +394,10 @@ class SimCore extends WorkerInstance {
     if (s.testDesyncTick !== null) this.run.corruptAfterTick = s.testDesyncTick;
     // the sound goes out after every tick, not after the step: a step of several ticks (a catch-up, a re-simulation) on a slow machine
     // otherwise held the sound back for its whole length and then sent it in one burst
-    this.run.onTick = () => {
+    this.run.onTick = (tick) => {
       this.slowSince();
-      this.pumpAudio();
+      const run = this.run;
+      this.pumpAudio(run.started && run.net.session.tickNow(Date.now()) - tick > STALE_SOUND_TICKS);
     };
     post({ type: 'ready', heapBytes: m.HEAPU8.buffer.byteLength });
   }
@@ -435,7 +452,9 @@ class SimCore extends WorkerInstance {
     }
     const session = this.run.net.session;
     const t = session.tickNow(Date.now());
-    const behind = session.targetTick(Date.now()) > this.run.timeline.simulatedTick;
+    // behind: the last step simulated and there is more to run now (a step that ran nothing, held at the rollback window or waiting
+    // for the host's first canonical tick, waits for the next tick instead of spinning; targetTick would count a hold of its own)
+    const behind = this.lastStepTicks > 0 && Math.min(Math.floor(t), session.log.last + session.cfg.rollbackWindow) > this.run.timeline.simulatedTick;
     // the next tick's time (a little after it, so the clock has passed it), or at once (a message turn) when there is a tick to run now
     const waitMs = behind ? 0 : Math.max(0, (Math.floor(t) + 1 - t) / session.ticksPerMs + 0.25);
     if (waitMs <= 0) queueMicrotaskTurn(this.loop);
@@ -450,6 +469,7 @@ class SimCore extends WorkerInstance {
     const s0 = performance.now();
     this.slowMark = performance.now();
     const r = run.step(now);
+    this.lastStepTicks = r.simulated;
     this.slowSince();
     const stepMs = performance.now() - s0;
     const stalled = session.stats.stalls !== stalls0;
@@ -556,6 +576,10 @@ class SimCore extends WorkerInstance {
   private sendRaw(to: number, bytes: Uint8Array): boolean {
     const channel = this.channels.get(to);
     if (channel && channel.readyState === 'open') {
+      if (congested(channel)) {
+        this.datagramsDropped++;
+        return false;
+      }
       channel.send(bytes as Uint8Array<ArrayBuffer>);
       return true;
     }
@@ -705,7 +729,7 @@ class SimCore extends WorkerInstance {
         stats: { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing,
                  steps: this.steps, framesRecorded: v.frames, framesSkipped: v.skipped, audioMixed: v.audioMixed, audioSkipped: v.audioSkipped,
                  texHits: v.texHits, texMisses: v.texMisses, texResets: v.texResets, postRaceHidden: v.postRaceHidden, frameBuildMs: v.us / 1000, hashesNotHeld: run.net.hashesNotHeld,
-                 desyncsSuperseded: run.net.desyncsSuperseded, agreedTick: snaps.agreedTick ?? -2, agreedPromotions: snaps.agreedPromotions,
+                 desyncsSuperseded: run.net.desyncsSuperseded, desyncsDeferred: run.net.desyncsDeferred, soundFramesDropped: this.soundFramesDropped, datagramsDropped: this.datagramsDropped, clockStepsTaken: run.net.session.clockSteps, clockPongsRejected: run.net.session.clockRejected, agreedTick: snaps.agreedTick ?? -2, agreedPromotions: snaps.agreedPromotions,
                  agreedMissed: snaps.agreedMissed, agreedDropped: snaps.agreedDropped, snapshotPeakKept: snaps.peakKept,
                  snapshotPeakUndoBytes: snaps.peakUndoBytes, snapshotPeakKeptBytes: snaps.peakKeptBytes, snapshotBytesKept: snaps.keptBytes,
                  snapshotSaves: snaps.saves, snapshotSaveMs: snaps.saveMs, snapshotRestores: snaps.restores, snapshotRestoreMs: snaps.restoreMs,
@@ -1002,6 +1026,12 @@ self.onmessage = (e: MessageEvent<ToSim>) => {
   const msg = e.data;
   try {
     if (msg.type === 'init') {
+      // tests: the worker's wall clock as skewed as its page's (RUSH_TEST_CLOCK_MS; the harness shifts the page's)
+      const skew = msg.settings?.clockSkewMs ?? 0;
+      if (skew) {
+        const realNow = Date.now.bind(Date);
+        Date.now = () => realNow() + skew;
+      }
       const made = msg.watch ? (watcher = new WatchCore()) : (core = new SimCore());
       made.init(msg).catch((err) => post({ type: 'error', message: `init: ${err instanceof Error ? err.stack : String(err)}` }));
       return;

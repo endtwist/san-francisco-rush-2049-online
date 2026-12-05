@@ -73,6 +73,8 @@ export interface DesyncRecord {
 }
 
 const hex = (h: bigint) => h.toString(16).padStart(16, '0');
+/** After a re-sync from the start that left this peer outside the majority, the next one from the start waits this long (doubling). */
+const RESYNC_FROM_START_BACKOFF_MS = 15_000;
 /** The hashes this peer reported, and the verdicts' majorities, kept for the desync records (the newest so many). */
 const HASH_LOG = 64;
 
@@ -166,6 +168,11 @@ export class NetMatch {
   private resyncedThrough = -1;
   private readonly reported = new Map<number, bigint>();
   private readonly majorities = new Map<number, bigint | null>();
+  /** Desync notices of this peer left without a re-sync: one from the start waits after one that failed (resyncFromStartAfter). */
+  desyncsDeferred = 0;
+  /** No re-sync from the start before this time (the step's clock, ms), and the wait after the next one that fails. */
+  private resyncFromStartAfter = -Infinity;
+  private resyncFromStartBackoffMs = RESYNC_FROM_START_BACKOFF_MS;
   /** The re-sync under way (its record), until the game is back at the tick it was at. */
   private resync: DesyncRecord | null = null;
   /** Called with each desync record when it is found and again when its re-sync is done (the page logs it). */
@@ -178,8 +185,12 @@ export class NetMatch {
     this.maxTicksWithFrame = opts.maxTicksWithFrame ?? Infinity;
     this.answerAtOnce = opts.answerAtOnce ?? false;
     this.timeSync = opts.timeSync ?? false;
+    // the timeline on the lobby server's clock (every machine's estimate of it): a peer's tick is right from its first step, before any
+    // PONG, whatever its own clock reads (two players' clocks a second or two apart made the first PONG and the first CANON each move
+    // the peer's tick by that much)
     this.session = new NetSession({
-      match: matchInfoFromRequest(opts.request, opts.serverOffsetMs ?? 0),
+      match: matchInfoFromRequest(opts.request, 0),
+      clockOffsetMs: -(opts.serverOffsetMs ?? 0),
       seat: opts.seat,
       now: opts.now,
       config: { inputDelay: opts.request.inputDelay ?? 2, ...opts.config },
@@ -219,7 +230,13 @@ export class NetMatch {
     const scale = Math.min(Math.max(this.frameIntervalMs / TICK_MS, 1), MAX_STEP_SCALE);
     const from = this.game.simulatedTick;
     const stalls0 = s.stats.stalls;
-    const sessionTarget = s.targetTick(now);
+    let sessionTarget = s.targetTick(now);
+    // a peer that starts late (a long start-up, a link slow to open: its first step past the rollback window) simulates nothing before
+    // the host's first canonical tick. It predicted the race's first ticks, rolled back to the start when the canonical ones came, and
+    // ran on from a state its peers never had: every hash after it outside the majority, and every re-sync from the start the same
+    // again. A peer on time predicts its first ticks as before (it holds at the rollback window until the first canonical tick).
+    if (s.role === 'peer' && s.log.last < 0 && this.game.simulatedTick < 0 && s.tickNow(now) > s.cfg.rollbackWindow)
+      sessionTarget = this.game.simulatedTick;
     const held = s.stats.stalls !== stalls0;
     this.stepTicksAllowed = Math.round(this.maxTicksPerStep * scale);
     let target = Math.min(sessionTarget, from + this.stepTicksAllowed);
@@ -285,7 +302,15 @@ export class NetMatch {
     const own = this.reported.get(tick);
     const majority = this.majorities.get(tick);
     const before = this.game.simulatedTick;
+    // a re-sync from the start that did not bring this peer back to the majority will not the next time either (it runs the same
+    // ticks on the same inputs): re-simulating the whole race again at every hash tick only kept the view frozen and the game ever
+    // further behind the clock. After one that failed, the next from the start waits RESYNC_FROM_START_BACKOFF_MS, doubling each time.
+    // (rewindToAgreed changes nothing when it returns null)
     const agreed = this.game.rewindToAgreed?.(tick) ?? null;
+    if (agreed === null && now < this.resyncFromStartAfter) {
+      this.desyncsDeferred++;
+      return;
+    }
     if (agreed !== null) s.rewindSim(agreed + 1);
     else {
       this.game.resetToStart();
@@ -320,6 +345,10 @@ export class NetMatch {
       const h = hex(this.game.stateHash(t));
       d.resimulatedHash = h;
       d.recovered = d.majorityHash === '?' ? null : h === d.majorityHash;
+      if (d.how === 'start' && d.recovered === false) {
+        this.resyncFromStartAfter = (this.lastStepAt ?? d.foundAt) + this.resyncFromStartBackoffMs;
+        this.resyncFromStartBackoffMs *= 2;
+      } else if (d.recovered) this.resyncFromStartBackoffMs = RESYNC_FROM_START_BACKOFF_MS;
     }
     d.differences = this.game.describeDesync?.(t) ?? null;
   }

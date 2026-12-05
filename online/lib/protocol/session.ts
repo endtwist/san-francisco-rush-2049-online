@@ -200,7 +200,13 @@ export class NetSession {
     otherVersion: 0,
   };
 
-  constructor(opts: { match: MatchInfo; seat: number; now: number; config?: Partial<ProtocolConfig> }) {
+  /**
+   * `clockOffsetMs`: this machine's guess of the timeline clock minus its own clock before any PONG (the lobby server's clock less
+   * this one's: the match's startMs is then on the server's clock, which every machine's start was set by). The host's clock is its
+   * guess of the server's from then on (frozen); a peer's starts at its guess and locks onto the host's from the PONGs (ClockSync).
+   * 0 (the default): the machines' own clocks, startMs on the host's.
+   */
+  constructor(opts: { match: MatchInfo; seat: number; now: number; config?: Partial<ProtocolConfig>; clockOffsetMs?: number }) {
     this.cfg = { ...DEFAULT_CONFIG, ...opts.config };
     this.baseInputDelay = this.cfg.inputDelay;
     this.match = opts.match;
@@ -213,18 +219,19 @@ export class NetSession {
     this.lastUpdateMs = opts.now;
     if (opts.seat === opts.match.hostSeat) {
       this.role = 'host';
-      this.clock.freeze(0);
+      this.clock.freeze(opts.clockOffsetMs ?? 0);
       this.host = new HostTimeline(this.log, this.epoch, this.cfg);
       for (const s of this.humanSeats()) if (s !== this.seat) this.links.set(s, this.newLink(0, opts.now));
     } else {
       this.role = 'peer';
+      if (opts.clockOffsetMs !== undefined) this.clock.seed(opts.clockOffsetMs);
     }
   }
 
   // ------------------------------------------------------------------ clock
 
   hostClock(now: number): number {
-    return now + this.clock.offset;
+    return now + this.clock.offsetAt(now);
   }
   /** The timeline's tick at `now` (fractional): the timeline clock at the host's clock now (TimelineClock). */
   timelineTick(now: number): number {
@@ -401,9 +408,16 @@ export class NetSession {
     return this.timelineTick(now) - this.simLagTicks;
   }
 
-  /** The clock's offset to the timeline host (ms; 0 on the host). */
+  /** The clock's offset to the timeline clock (ms; on the host, its frozen guess of the server's clock: 0 without one). */
   get clockOffsetMs(): number {
     return this.clock.offset;
+  }
+  /** Clock offset changes taken at once (over 250 ms: ClockSync), and PONGs left out for their round trip. */
+  get clockSteps(): number {
+    return this.clock.steps;
+  }
+  get clockRejected(): number {
+    return this.clock.rejected;
   }
 
   /** Host-side counters (substitutions, invalid and stale inputs per seat), when hosting. */

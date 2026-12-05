@@ -16,6 +16,7 @@
  * new host through the lobby's host term when it goes quiet; no pad but left / right, which switch the watched car; the race menu's BACK TO
  * LOBBY. At the race's end its results go to ONLINE RESULTS as a racer's do, and nothing goes to the lobby.
  */
+import { wallAt, wallNow } from './wall-clock.js';
 import type { MatchRequest, LobbyClient } from '../lobby-client.js';
 import type { LobbyScreensHost } from '../screens-host.js';
 import { SignalChannel } from '../signalling.js';
@@ -58,7 +59,8 @@ const PRESENT_SNAP_TICKS = 6;
 const GRACE_BANDS = 4;
 /** The longest the page waits for the worker's last log after asking it to stop. */
 const STOP_WAIT_MS = 500;
-const nowPrecise = () => performance.timeOrigin + performance.now();
+/** Now on the wall clock at performance.now's resolution, as the worker reads it (wall-clock.ts). */
+const nowPrecise = wallNow;
 /** A spectator: its link to the host quiet this long, it asks the lobby for the host term (a host change, the race's end). */
 const WATCH_QUIET_MS = 3000;
 /** ... and gives up after this long with no word from any host. */
@@ -216,6 +218,7 @@ export class WorkerMatch {
       slowdown: Number(s.RUSH_SIM_SLOWDOWN || 1),
       buildBenchFrom: s.RUSH_BUILD_BENCH ? Number(s.RUSH_BUILD_BENCH) : null,
       viewWarmup: s.RUSH_VIEW_WARMUP !== '0',
+      clockSkewMs: Number(s.RUSH_TEST_CLOCK_MS || 0),
       conditions: Number(s.RUSH_NET_DELAY_MS || 0) > 0 || Number(s.RUSH_NET_JITTER_MS || 0) > 0 || Number(s.RUSH_NET_LOSS || 0) > 0
         ? { delayMs: Number(s.RUSH_NET_DELAY_MS || 0), jitterMs: Number(s.RUSH_NET_JITTER_MS || 0), loss: Number(s.RUSH_NET_LOSS || 0),
             seed: 2049 + this.log.seat }
@@ -321,7 +324,9 @@ export class WorkerMatch {
     while (Date.now() < linkDeadline && !transport.remoteSeats().every((s) => transport.linkState(s) === 'open'))
       await new Promise((r) => setTimeout(r, 50));
     const startLocal = request.startAt + host.localMinusServerMs;
-    while (Date.now() < startLocal) await new Promise((r) => setTimeout(r, 10));
+    // tests (RUSH_TEST_LATE_START_MS): this page starts that much after tick 0, as a page whose start-up ran long does
+    const lateStart = startLocal + Number(settings.RUSH_TEST_LATE_START_MS || 0);
+    while (Date.now() < lateStart) await new Promise((r) => setTimeout(r, 10));
     this.log.lateMs = Date.now() - startLocal;
     this.onScreen = true;
     this.ctx.screensCanvas.style.display = 'none';
@@ -712,7 +717,7 @@ export class WorkerMatch {
       const wantHash = settings.RUSH_PIXEL_HASH === '1' ? 1 : 0;
       const d0 = performance.now();
       // the draw clock: the session's tick now, from the worker's last step (?RUSH_VIEW_INTERP=0: drawn as built)
-      const present = settings.RUSH_VIEW_INTERP !== '0' ? this.presentTick(performance.timeOrigin + vsyncAt) : -1;
+      const present = settings.RUSH_VIEW_INTERP !== '0' ? this.presentTick(wallAt(vsyncAt)) : -1;
       m._web_match_set_present_tick?.(present);
       const pixels = m._web_match_frame(wantHash);
       const drawMs = performance.now() - d0;
