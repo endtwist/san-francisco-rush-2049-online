@@ -281,8 +281,8 @@ STRUCT = {
         'elements': [('box', 0, 32, 0, 8, 0.02), ('box', 2, 30, 10, 30, 0.03), ('box', 3, 29, 12, 28, 0.05),
                      ('win', 3, 7, 36, 60, {'mull': False, 'room': False}), ('win', 11, 15, 36, 60, {'mull': False, 'room': False})]},
     # a steel truss (W 32): a riveted plate at the foot, chords, the V of its diagonals, its open web, a lamp cluster at the centre
-    # (phase 1d: each face built as a steel truss panel, oneframe_facade2.truss_face -- chords, verticals, diagonals, gussets, the lamp
-    # cluster -- in the texture's light grey steel; the elements below are kept for the gate's reading of the texture)
+    # (phase 1d: eb43 is the start banner's floating rockets, a game object (identify/eb43...md, common.is_game_object): its pod pieces
+    # are not rebuilt. Its four flat venue pieces lie flat and are not built either (KEEP_ORIGINAL). truss_face stays unused)
     0xeb435b555fabb81c: {
         'truss': True, 'floors': (0.02, 0.18),
         'wall_px': (0, 64, 2, 14), 'trim_px': (8, 20, 30, 50), 'wall_tex': ('metal_plate', 1.0), 'trim_tex': ('metal_plate', 0.8), 'wall_metal': 0.6, 'trim_metal': 0.5,

@@ -1693,6 +1693,20 @@ def render_stage(clay=False):
         fwd = (cw.to_3x3() @ Vector((0, 0, -1))).normalized()
         fo.rotation_euler = (fwd + Vector((0, 0, -0.8))).normalized().to_track_quat('-Z', 'Y').to_euler()
         sc.collection.objects.link(fo)
+        # (and the ground alone -- v2's wet road past its frame and the stand-in -- a stronger even fill from above: its dark glossy
+        # asphalt takes little of the first)
+        gc = bpy.data.collections.new('of_context_ground')
+        for ob in sc.objects:
+            if ob.type == 'MESH' and any(m and (m.name.startswith('of_road') or m.name.startswith('of_standin')) for m in ob.data.materials):
+                gc.objects.link(ob)
+        gd = bpy.data.lights.new('of_context_ground_fill', 'SUN')
+        gd.energy = float(opt("--context-fill", "0.6")) * 1.5
+        gd.angle = math.radians(80)
+        gd.color = (0.85, 0.88, 1.0)
+        go = bpy.data.objects.new('of_context_ground_fill', gd)
+        go.rotation_euler = (fwd * 0.3 + Vector((0, 0, -1))).normalized().to_track_quat('-Z', 'Y').to_euler()
+        go.light_linking.receiver_collection = gc
+        sc.collection.objects.link(go)
     tag = opt('--tag', '')
     sc.render.resolution_x, sc.render.resolution_y = w, h
     if clay:
@@ -2399,17 +2413,20 @@ def phase1b_buildings(sc, base_col, col, d):
         vs = [src.matrix_world @ v.co for v in src.data.vertices]
         c = sum(vs, Vector()) / len(vs)
         ext = max((v - c).length for v in vs)
-        for c2, e2 in seen.get(key, []):
-            if (c - c2).length < 0.8 and abs(ext - e2) < 0.25 * max(ext, 1.0):
+        nn_ = sum(((src.matrix_world.to_3x3() @ p_.normal) * p_.area for p_ in src.data.polygons), Vector())
+        nn_ = nn_.normalized() if nn_.length > 1e-6 else Vector((0, 0, 1))
+        for c2, e2, n2 in seen.get(key, []):
+            # (the same piece twice: the same place, size and facing -- a copy facing the other way is the piece's other side, kept)
+            if (c - c2).length < 0.8 and abs(ext - e2) < 0.25 * max(ext, 1.0) and (nn_.dot(n2) > 0.9 or F2.PROPS.get(key) != 'banner'):
                 dup.add(src.name)
                 break
         else:
-            seen.setdefault(key, []).append((c, ext))
+            seen.setdefault(key, []).append((c, ext, nn_))
     print('DUPLICATES skipped', len(dup), sorted(dup)[:40])
     # (phase 1d: the game objects -- common.is_game_object: pieces the venue's display lists do not draw (the cable car, the gondolas,
     # the start flags and their gantry heads, the coins, the countdown numeral, effects) -- are not rebuilt; the original's piece
     # stands, as the game draws it, in the drive's context frames (--stretch), and is left out of field 1429)
-    gobj = set()
+    gobj, gimg = set(), {}
     for src in base_col.objects:
         mw_ = src.matrix_world
         cs_ = []
@@ -2420,12 +2437,20 @@ def phase1b_buildings(sc, base_col, col, d):
             gobj.add(src.name)
             src['game_object'] = 1
             src['stretch_only'] = 1
-            im_ = n64_image(d, int(src['n64_tex'], 16))[0]
-            for m_ in src.data.materials:
-                if m_ and m_.node_tree:
-                    for nd in m_.node_tree.nodes:
-                        if nd.type == 'TEX_IMAGE' and im_:
-                            nd.image = im_
+            # (as the original draws it: its own unlit material, the texels and their alpha cut, the image packed into the scene --
+            # an image made in memory and not packed is lost when the scene is saved, and the piece rendered black)
+            if src['n64_tex'] not in gimg:
+                gimg[src['n64_tex']] = n64_image(d, int(src['n64_tex'], 16))[0]
+                if gimg[src['n64_tex']] is not None:
+                    gimg[src['n64_tex']].pack()
+            im_ = gimg[src['n64_tex']]
+            if im_ is not None:
+                for m_ in src.data.materials:
+                    if m_ and m_.node_tree:
+                        for nd in m_.node_tree.nodes:
+                            if nd.type == 'TEX_IMAGE':
+                                nd.image = im_
+                                nd.interpolation = 'Closest'
             src.hide_render = True
     print('GAME OBJECTS left to the game', len(gobj), sorted({n[4:20] for n in gobj}))
     cc_src = [o for o in base_col.objects if int(o['n64_tex'], 16) in F2.CABLECAR and o.name not in gobj]

@@ -1994,6 +1994,9 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
     if kind == 'banner':
         im = original_art(key, tex)
         me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.35)))
+        for p_ in me.polygons:   # (each printed side 6 mm out along its own facing, so a two-sided banner's two prints never fight)
+            for vi in p_.vertices:
+                me.vertices[vi].co += p_.normal * 0.006
         steel = flat_material(f'of_fac1c_{k}_frame', (0.32, 0.33, 0.35), 0.35, 0.9)
         me.materials.append(steel)
         flat = all(abs(p.normal.z) > 0.7 for p in me.polygons)
