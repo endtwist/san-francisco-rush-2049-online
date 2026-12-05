@@ -52,8 +52,12 @@ OFFICE = {'depth': 0.12, 'mull': False, 'dots': 4}
 BAY_HOUSE = [('garage', 4.5, 27.5, 2, 23), ('pilaster', 2, 4.5, 0, 25, 0.12), ('band', 23, 28, 0.16),
              ('bay', 4, 9, 23, 28, 46, 115, 0.8, [(48, 64), (73, 89), (97, 113)], [(64, 73), (89, 97)], {'corbel': 29}),
              ('cornice', 115, 128, 0.55)]
-BAY_COLOURS = {'wall_px': (0, 3, 44, 110), 'trim_px': (0, 32, 115, 128), 'trim_pct': 85, 'wall_tex': ('distressed_painted_planks', 1.6),
-               'trim_tex': ('painted_plaster_wall', 2.0), 'floors': (0.012, 0.03)}
+# (phase 1d: each face built as the whole house, oneframe_facade2.bay_house_face: its wall the face's full height behind the bays,
+# its cornice along its top, one bay to each 4.6 m. The trim painted as the city paints it, cream (as b171), and the wall's own
+# colour lifted to a value that reads under the street's light: the texture's walls are near-black, its trim highlights grey)
+BAY_COLOURS = {'house': 'bay', 'wall_px': (0, 3, 44, 110), 'trim_px': (0, 32, 115, 128), 'trim_pct': 85,
+               'wall_tex': ('distressed_painted_planks', 1.6), 'trim_tex': ('painted_plaster_wall', 2.0), 'floors': (0.035, 0.03),
+               'trim_paint': (0.34, 0.31, 0.23), 'garage_lift': 2.2}
 
 # the Italianate fronts (50c6 teal, 7e86 maroon: one house type, each with its own openings), as phase 1 read them
 ITAL = {'wall_px': (3, 5, 36, 94), 'trim_px': (0, 16, 116, 126), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0)}
@@ -90,7 +94,9 @@ STRUCT = {
         ('win', 6, 10, 68, 88, S_), ('win', 15, 17, 72, 84, {'surround': 0.06}), ('band', 91, 94, 0.1),
         ('win', 6, 10, 98, 114, S_), ('win', 2, 3.5, 98, 114, {'surround': 0.05}), ('win', 12, 13.5, 98, 114, {'surround': 0.05}),
         ('cornice', 117, 128, 0.5)]),
-    0x7e8693591d8c0e69: dict(ITAL, elements=[
+    # (phase 1d: the maroon is its texels' commonest wall colour, not the painted black between; its blue held down so it reads the
+    # texture's maroon under the night's blue sky light rather than magenta)
+    0x7e8693591d8c0e69: dict(ITAL, wall_mode=True, wall_bias=(1.0, 1.4, 0.35), floors=(0.012, 0.02), elements=[
         ('garage', 3, 12.5, 2, 20), ('door', 14.5, 17.5, 2, 28, {'panelled': True}), ('band', 21, 30, 0.14),
         ('win', 6, 10, 40, 60, S_), ('win', 1, 2, 46, 58), ('win', 15, 17, 44, 58, {'surround': 0.06}), ('band', 63, 66, 0.1),
         ('win', 6, 10, 70, 90, S_), ('win', 1, 2, 72, 86), ('win', 15, 17, 72, 84, {'surround': 0.06}), ('band', 93, 96, 0.1),
@@ -118,9 +124,12 @@ STRUCT = {
     # steel and glass bay (W 32): two round silver columns, between them a curtain wall of 2 x 4 dark panes in a metal grid,
     # metal bands at its head and foot
     0xcaff2b85daa39150: {
-        'wall_px': (16, 48, 10, 54), 'trim_px': (4, 12, 10, 54), 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('metal_plate', 1.0), 'trim_metal': 0.85,
+        # (phase 1d: the columns as wide as the texture paints them, half-round out of the wall, brushed aluminium; the pane
+        # column at 17-31 only -- its mirror is the second column of panes; listing 33-47 as well built it twice)
+        'wall_px': (16, 48, 10, 54), 'trim_px': (4, 12, 10, 54), 'wall_tex': ('metal_plate', 2.0), 'trim_tex': (None, 1.0), 'trim_metal': 0.7,
+        'floors': (0.006, 0.25),
         'elements': [('column', 2, 14, 0, 64, 0.28), ('box', 15, 49, 59, 63, 0.12), ('box', 15, 49, 1, 5, 0.12)]
-        + [('win', a, b, r0, r1, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5}) for (r0, r1) in ((48, 58), (34, 46), (20, 32), (6, 18)) for (a, b) in ((17, 31), (33, 47))]},
+        + [('win', 17, 31, r0, r1, {'depth': 0.12, 'mull': False, 'lit': False, 'dots': 5}) for (r0, r1) in ((48, 58), (34, 46), (20, 32), (6, 18))]},
     0x1699839b604819b7: {'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
     0xc8a00e26dcd6c4ae: {'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
     0xb1989bd7fa0a3478: {'ribbons': True, 'wall_tex': ('metal_plate', 2.0), 'trim_tex': ('concrete_wall_003', 2.0)},
@@ -213,7 +222,9 @@ STRUCT = {
     # under its cornice; the cornice band near-black brown as the texture has it, its dentils reading the band's repeated motif)
     0xd086f93477b1c34c: {
         'wall_px': (0, 64, 10, 45), 'trim_px': (0, 64, 54, 62), 'wall_tex': ('concrete_wall_003', 2.0), 'trim_tex': ('concrete_wall_003', 1.5),
-        'streaks': 0.9, 'pour': 1.2,
+        # (phase 1d: the band near-black as the texture shows it, matte so the sky does not grey it; the runoff dark and long from
+        # under the band, each streak fading down at its own length)
+        'streaks': 1.0, 'pour': 1.2, 'streak_fade': True, 'trim_paint': (0.014, 0.012, 0.011), 'trim_rough': 0.85,
         'elements': [('band', 50, 53, 0.1), ('cornice', 53, 64, 0.3)]},
     # sandstone block (W 32, 10 m high): a door, hooded windows in two storeys, pilasters, a parapet cornice
     0x108981149ead6a27: {
@@ -230,7 +241,10 @@ STRUCT = {
     0x2c834e2e79643014: {
         'wall_px': (16, 22, 20, 36), 'trim_px': (20, 44, 40, 50), 'wall_tex': ('painted_plaster_wall', 2.0), 'trim_tex': ('metal_plate', 1.0),
         'floors': (0.01, 0.02),
+        # (phase 1d: the graffiti each side of the door, the original's own mural art -- its texels, upscaled cleanly -- painted on the
+        # wall, x 0-16 rows 0-40 and its mirror)
         'elements': [('door', 22, 42, 0, 20, {'metal': True}), ('signbox', 20, 44, 37, 52, 0.35), ('win', 0, 10, 42, 54, {'lit': True}),
+                     ('mural', 0, 16, 0, 40, 0.012),
                      ('cornice', 56, 64, 0.2)]},
     # a 2049 shopfront (W 32): lit glazed doors with a lamp over them, lit windows over vent grilles, pilasters, a canopy edge,
     # panels above
@@ -252,8 +266,12 @@ STRUCT = {
     # a glass pavilion (W 32): lit blue glazing in a green frame, a centre mullion pier, a planter of shrubs at its foot, a yellow
     # fascia, a coping
     0x97bdff802d14fbb9: {
-        'wall_px': (30, 34, 6, 26), 'trim_px': (0, 64, 27, 29), 'wall_tex': ('metal_plate', 1.0), 'trim_tex': ('painted_plaster_wall', 2.0), 'wall_metal': 0.3,
-        'elements': [('shop', 2, 30, 6, 26, {'mull': False, 'lit': True}), ('pilaster', 30, 34, 6, 26, 0.05), ('planter', 0, 64, 0, 6, 0.5),
+        'wall_px': (0, 2, 6, 26), 'trim_px': (0, 64, 27, 29), 'wall_tex': ('metal_plate', 1.0), 'trim_tex': ('painted_plaster_wall', 2.0), 'wall_metal': 0.3,
+        # (phase 1d: the pieces are the original's own pleated wall -- leaning glazed panels folded in a zig-zag, between them 5fd4's
+        # green panels, along two long rows (phase1d/origviews/pavilion_*): each face its glazing in the texture's blue, in a green
+        # frame, no room behind it (the glass reads as the texture paints it, lit blue), its planter at the foot, its fascia)
+        'glass_px': (4, 28, 8, 24),
+        'elements': [('win', 2, 30, 6, 26, {'mull': False, 'lit': False, 'room': False}), ('pilaster', 30, 34, 6, 26, 0.05), ('planter', 0, 64, 0, 6, 0.5),
                      ('band', 26, 29, 0.12), ('cornice', 29, 32, 0.15)]},
     # a kiosk's frieze strip (W 16, 0.5 m high): a gold-rimmed red panel, a run of small blind arches over it
     0xbf48d77a5c9392c4: {
@@ -261,8 +279,11 @@ STRUCT = {
         'elements': [('box', 0, 32, 0, 8, 0.02), ('box', 2, 30, 10, 30, 0.03), ('box', 3, 29, 12, 28, 0.05),
                      ('win', 3, 7, 36, 60, {'mull': False, 'room': False}), ('win', 11, 15, 36, 60, {'mull': False, 'room': False})]},
     # a steel truss (W 32): a riveted plate at the foot, chords, the V of its diagonals, its open web, a lamp cluster at the centre
+    # (phase 1d: each face built as a steel truss panel, oneframe_facade2.truss_face -- chords, verticals, diagonals, gussets, the lamp
+    # cluster -- in the texture's light grey steel; the elements below are kept for the gate's reading of the texture)
     0xeb435b555fabb81c: {
-        'wall_px': (0, 64, 2, 14), 'trim_px': (8, 20, 30, 50), 'wall_tex': ('metal_plate', 1.0), 'trim_tex': ('metal_plate', 0.8), 'wall_metal': 0.6, 'trim_metal': 0.7,
+        'truss': True, 'floors': (0.02, 0.18),
+        'wall_px': (0, 64, 2, 14), 'trim_px': (8, 20, 30, 50), 'wall_tex': ('metal_plate', 1.0), 'trim_tex': ('metal_plate', 0.8), 'wall_metal': 0.6, 'trim_metal': 0.5,
         'elements': [('void', 0, 64, 22, 56), ('box', 0, 64, 17, 22, 0.12), ('box', 0, 64, 56, 61, 0.12), ('strut', 6, 22, 22, 58, 0.14, {'w': 4}),
                      ('box', 24, 40, 26, 38, 0.1), ('beacon', 26, 30, 28, 32), ('beacon', 34, 38, 28, 32), ('rivets', 0, 64, 15, 16, 0.02)]},
 }

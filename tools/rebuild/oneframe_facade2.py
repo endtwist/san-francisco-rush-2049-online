@@ -38,7 +38,7 @@ GROUND_BOUND = ('garage', 'door', 'shop', 'bay', 'canopy', 'awning', 'balcony', 
 ROOM_DEPTH = {'win': 1.8, 'shop': 3.2, 'door': 1.2, 'ribbon': 2.6, 'arch': 1.8}
 LIT_MORE = 0.3
 GLOW_KINDS = ('glowband', 'lamp', 'beacon')
-RELIEF = ('box', 'pilaster', 'frame', 'column', 'panels', 'rivets', 'quoins', 'frieze', 'glowband', 'lamp', 'beacon', 'signbox',
+RELIEF = ('mural', 'box', 'pilaster', 'frame', 'column', 'panels', 'rivets', 'quoins', 'frieze', 'glowband', 'lamp', 'beacon', 'signbox',
           'signband', 'canopy', 'awning', 'balcony', 'planter', 'strut', 'studs')
 OPENINGS = ('win', 'door', 'garage', 'shop', 'louvre', 'arch', 'void', 'ribbon')
 
@@ -114,7 +114,7 @@ def siding(name, rgb, course=0.15):
     return m
 
 
-def surface(name, rgb, kind='concrete', seed=0, streaks=0.25, pour=0.0):
+def surface(name, rgb, kind='concrete', seed=0, streaks=0.25, pour=0.0, fade=False):
     """a wall with no repeat anywhere: its colour (the texture's) varied by world-space noise at three scales, moved per building;
     weathering as San Francisco's concrete and stucco weather -- runoff streaks, long and vertical, of random width and length,
     darker drips with cleaner washed bands between them (`streaks`: how strong); pour lines every `pour` m (cast concrete) or a fine
@@ -157,7 +157,20 @@ def surface(name, rgb, kind='concrete', seed=0, streaks=0.25, pour=0.0):
             nt.links.new(y, n_.inputs[1])
         return n_.outputs[0]
     f = mul(mr(noise(0.35, 2.0), 0.3, 0.7, 0.93, 1.06), mr(noise(2.5, 3.0), 0.35, 0.65, 0.96, 1.04))
-    if streaks > 0:   # (runoff: noise stretched 25x down the wall; dark drips where it is high, washed bands where it is low)
+    if streaks > 0 and fade:   # (runoff from under a coping: dark, long, densest at the wall's head and fading down it -- the
+        # wall's height share from the object's own box, its head at the top)
+        st_ = noise(1.4, 5.0, (3.2, 3.2, 0.1))
+        st2 = noise(2.5, 2.0, (4.0, 4.0, 0.15))
+        gen = nt.nodes.new('ShaderNodeSeparateXYZ')
+        nt.links.new(tc.outputs['Generated'], gen.inputs[0])
+        fd = mr(gen.outputs['Z'], -0.1, 0.75, 0.0, 1.0)
+        lenv = mr(st2, 0.3, 0.7, 0.0, 1.0)   # (each streak's own length: where this is low it stops higher up)
+        reach = mul(fd, mr(lenv, 0.0, 1.0, 0.7, 1.6))
+        dark = mul(mr(st_, 0.42, 0.56, 0.0, 1.0), mr(reach, 0.15, 0.9, 0.0, 1.0))
+        f = mul(f, mr(dark, 0.0, 1.0, 1.0, 1.0 - 0.85 * min(1.0, streaks)))
+        wash = mr(st_, 0.2, 0.35, 1.0 + 0.1 * streaks, 1.0)
+        f = mul(f, wash)
+    elif streaks > 0:   # (runoff: noise stretched 25x down the wall; dark drips where it is high, washed bands where it is low)
         st_ = noise(1.2, 4.0, (6.0, 6.0, 0.24))
         drip = mr(st_, 0.55, 0.75, 1.0, 1.0 - 0.45 * streaks)
         wash = mr(st_, 0.25, 0.4, 1.0 + 0.12 * streaks, 1.0)
@@ -316,9 +329,15 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
             trim_c = med(st['trim_px'])
         if st.get('ashlar'):
             wall_c = trim_c * 0.55
+    if st.get('wall_mode'):   # (the wall's colour: its texels' commonest colour that is not the painted black between them)
+        px = region(tex, *st['wall_px'])
+        px = px[(px @ LUM) > 0.03]
+        vals, cnt = np.unique(np.round(px, 3), axis=0, return_counts=True)
+        wall_c = vals[np.argmax(cnt)] if len(vals) else wall_c
     wf, tf = st.get('floors', (0.006, 0.02))
-    wall_l, trim_l = _floor(srgb2lin(wall_c), wf), _floor(srgb2lin(trim_c), tf)
-    tint = lambda lin, tid: tuple(float(x) for x in np.clip(lin / np.maximum(tex_mean(f'{art}/{tid}_albedo.png'), 1e-3), 0, 4))
+    wl0 = srgb2lin(wall_c) * np.asarray(st.get('wall_bias', (1.0, 1.0, 1.0)))
+    wall_l, trim_l = _floor(wl0, wf), _floor(srgb2lin(trim_c), tf)
+    tint = lambda lin, tid: tuple(float(x) for x in (np.clip(lin / np.maximum(tex_mean(f'{art}/{tid}_albedo.png'), 1e-3), 0, 4) if tid else lin))
     tid, tile = st['wall_tex']
     painted = not st.get('ribbons') and not st.get('ashlar') and not st.get('trim_metal') and st.get('paint', True)
     seed = int(key[:6], 16)
@@ -326,14 +345,14 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
         wall = siding(f'of_fac1b_{key}_wall', _floor(wall_l, wf))
     elif tid in ('painted_plaster_wall', 'concrete_wall_003', 'beige_wall_001'):   # (stucco, cast concrete, stone: no image, no repeat)
         wall = surface(f'of_fac1b_{key}_wall', _floor(wall_l, wf), 'stucco' if tid == 'painted_plaster_wall' else 'concrete', seed,
-                       st.get('streaks', 0.25), st.get('pour', 0.0))
+                       st.get('streaks', 0.25), st.get('pour', 0.0), st.get('streak_fade', False))
     else:
         wall = pbr(f'of_fac1b_{key}_wall', tid, tile, tint(wall_l, tid), st.get('wall_rough', 0.75), st.get('wall_metal', 0.0))
         grime(wall, st.get('streaks', 0.25), seed)
     tid2, tile2 = st['trim_tex']
     tp = np.asarray(st['trim_paint']) if st.get('trim_paint') else trim_paint(trim_l, wall_l)
     if painted:   # (SF trim: painted, kept)
-        trim = paint(f'of_fac1b_{key}_trim', tp)
+        trim = paint(f'of_fac1b_{key}_trim', tp, st.get('trim_rough', 0.42))
         trim_l = tp
     else:
         trim = pbr(f'of_fac1b_{key}_trim', tid2, tile2, tint(trim_l, tid2), 0.55, st.get('trim_metal', 0.0))
@@ -345,6 +364,12 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
     b.inputs['Base Color'].default_value = (*[float(x) * 0.6 + 0.004 for x in gl], 1)
     b.inputs['Roughness'].default_value = 0.04
     b.inputs['Metallic'].default_value = 0.6
+    if st.get('glass_px'):   # (glazing the texture paints in a colour of its own, lit: that colour, glowing softly through it)
+        gc = srgb2lin(np.median(region(tex, *st['glass_px']), 0))
+        b.inputs['Base Color'].default_value = (*[float(x) * 0.5 for x in gc], 1)
+        b.inputs['Metallic'].default_value = 0.3
+        b.inputs['Emission Color'].default_value = (*[float(x) for x in gc], 1)
+        b.inputs['Emission Strength'].default_value = 0.8
     out = [wall, glass]
     lum = tex[..., :3] @ LUM
     lits = tex[..., :3][lum > 0.45]
@@ -359,6 +384,8 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
              pbr(f'of_fac1b_{key}_frame', None, 1, tuple(float(x) for x in (trim_l if not st.get('ribbons') else (0.03, 0.03, 0.035))), 0.45, 0.0 if not st.get('ribbons') else 0.8))
     if st.get('wall_metal', 0) > 0.6:   # (a steel door's leaf: the wall's steel)
         garage = pbr(f'of_fac1b_{key}_garage', st['wall_tex'][0], st['wall_tex'][1], tint(wall_l, st['wall_tex'][0]), 0.45, st['wall_metal'])
+    elif painted and st.get('garage_lift'):   # (a panelled garage door painted a lighter shade of the wall, as the trim frames it)
+        garage = paint(f'of_fac1b_{key}_garage', _floor(np.asarray(wall_l) * st['garage_lift'], 0.06), 0.45)
     elif painted:   # (a panelled wood garage door, painted the wall's darker accent; the front door a deep shade of it, glossy)
         garage = paint(f'of_fac1b_{key}_garage', _floor(np.asarray(wall_l) * 0.7, 0.02), 0.45)
     else:
@@ -421,6 +448,10 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
     nt.links.new(mx_.outputs['Result'], bb.inputs['Emission Color'])
     bb.inputs['Emission Strength'].default_value = 2.2
     out += [steel, plant, sm, body, blind]
+    if any(el[0] == 'mural' for el in els):   # (the original's own mural art on the wall: its texels upscaled, matte paint)
+        out_m = art_material(f'of_fac1b_{key}_mural', original_art(int(key, 16), tex), 0.8, 0.0)
+    else:
+        out_m = None
     for i in glow_elements(els):
         el = els[i]
         px = region(tex, el[1], el[2], el[3], el[4])
@@ -428,6 +459,8 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
         c = srgb2lin(np.median(px[l_ >= np.percentile(l_, 60)], 0))
         c = np.clip(c / max(float(c.max()), 1e-3), 0, 1)
         out.append(_emit(f'of_fac1b_{key}_glow{i}', c, {'glowband': 1.1, 'lamp': 12.0, 'beacon': 8.0}[el[0]]))
+    if out_m is not None:
+        out.append(out_m)
     return out, ('ribbons' if st.get('ribbons') else 'struct'), wall_c
 
 
@@ -454,6 +487,59 @@ def face_groups2(ob):
                 break
         else:
             out.append({'O': g['O'], 'T': g['T'], 'B': g['B'], 'n': g['n'], 'uv': list(g['uv']), 'old': [i]})
+    wpts = lambda h: [h['O'] + h['T'] * u + h['B'] * v for (u, v) in h['uv']]
+    cen = lambda ps: sum(ps, Vector()) / max(1, len(ps))
+    # (the original's doubled layers: a second copy of a face in its own plane and place with a slightly different uv mapping -- the
+    # game draws the triangle twice; one face is built, not two in each other)
+    keep = []
+    for h in out:
+        ph = wpts(h)
+        for k in keep:
+            pk = wpts(k)
+            if (h['n'].dot(k['n']) > 0.995 and abs((h['O'] - k['O']).dot(k['n'])) < 0.1 and (cen(ph) - cen(pk)).length < 0.3
+                    and abs(max((p - cen(ph)).length for p in ph) - max((p - cen(pk)).length for p in pk)) < 0.3):
+                k['old'] += h['old']
+                break
+        else:
+            keep.append(h)
+    out = keep
+    # (one quad of the original's drawn as two triangles with two uv mappings -- a face that is not quite flat, or a trapezoid laid
+    # with a square of texture: the two halves joined into one face, its mapping the least-squares fit of both, so an element
+    # spanning the quad is built across it, not dropped at each half's diagonal)
+    merged = True
+    while merged:
+        merged = False
+        for a in range(len(out)):
+            for b in range(a + 1, len(out)):
+                ga, gb = out[a], out[b]
+                if ga['n'].dot(gb['n']) < 0.8:
+                    continue
+                pa, pb = wpts(ga), wpts(gb)
+                shared = 0
+                for (ua, pA) in zip(ga['uv'], pa):
+                    for (ub, pB) in zip(gb['uv'], pb):
+                        if abs(ua[0] - ub[0]) < 2e-3 and abs(ua[1] - ub[1]) < 2e-3 and (pA - pB).length < 0.05:
+                            shared += 1
+                            break
+                if shared < 2:
+                    continue
+                uvs = list(ga['uv']) + list(gb['uv'])
+                P = pa + pb
+                A = np.array([[1.0, u, v] for (u, v) in uvs])
+                X, *_ = np.linalg.lstsq(A, np.array([[p.x, p.y, p.z] for p in P]), rcond=None)
+                O, T, B = Vector(X[0]), Vector(X[1]), Vector(X[2])
+                nn = T.cross(B)
+                if nn.length < 1e-9:
+                    continue
+                nn.normalize()
+                if nn.dot(ga['n'] + gb['n']) < 0:
+                    nn = -nn
+                out[a] = {'O': O, 'T': T, 'B': B, 'n': nn, 'uv': uvs, 'old': ga['old'] + gb['old']}
+                del out[b]
+                merged = True
+                break
+            if merged:
+                break
     return out
 
 
@@ -920,10 +1006,10 @@ def relief(M, kind, el, rect, world, n, B, H, vr, mx, lights, glow_mi, up=Vector
         for dx, dy, sx_, sy_ in ((0, hgt / 2 - fw_ / 2, wd, fw_), (0, -hgt / 2 + fw_ / 2, wd, fw_), (wd / 2 - fw_ / 2, 0, fw_, hgt), (-wd / 2 + fw_ / 2, 0, fw_, hgt)):
             M.box(cc + ex * dx + up * dy + n * depth / 2, ex, up, n, sx_, sy_, depth, TRIM)
             M.box(cc + ex * dx + up * dy + n * (depth + 0.02), ex, up, n, sx_ * (0.6 if sx_ < wd else 1), sy_ * (0.6 if sy_ < hgt else 1), 0.04, TRIM)
-    elif kind == 'column':
-        r_ = min(wd / 2, depth)
+    elif kind == 'column':   # (a round column as wide as the texture paints it, half standing out of the wall)
+        r_ = min(wd / 2, 1.6)
         z0_, z1_ = pa.z, pa.z + hgt
-        axis = Vector((cc.x, cc.y, 0)) + n * (depth - r_)
+        axis = Vector((cc.x, cc.y, 0)) + n * 0.02
         ring = lambda z, rr: [axis + Vector((0, 0, z)) + (ex * math.cos(t) + n * math.sin(t)) * rr for t in [math.pi * k / 16 * 2 for k in range(16)]]
         lo_r, hi_r = ring(z0_ + 0.25, r_), ring(z1_ - 0.25, r_)
         for k in range(16):
@@ -1087,12 +1173,120 @@ def cornice(M, pa, pb, hgt, depth, n, up=Vector((0, 0, 1))):
 
 
 # ------------------------------------------------------------------ the face
+BAY_PITCH = 4.6   # m: one canted bay to a flat (Marina / Richmond flats: a bay 3.4 m across at its back on a 4.6 m pitch)
+
+
+def bay_house_face(Hm, Wm):
+    """the canted-bay flats (oneframe_specs BAY_HOUSE) as one whole house on a face Hm high and Wm across: rows 0..128 span the face
+    from its foot to its top (the game lays the tile at many heights, and many pieces stop part way up it: each face is built as the
+    whole house the identification says it is, its wall the face's full height behind the bays, its cornice along the face's top).
+    A garage storey (its door between pilasters, a header over it), the bay on its bulging corbel through as many storeys as the
+    height holds (3.0-3.6 m each), a panelled spandrel and a sill course between storeys, the bay's cap under a bracketed cornice.
+    A face too narrow for a bay (< 3.2 m: a side return) gets a window in each storey instead. Returns the element list (rows of 128)
+    and the bay pitch in metres (None: the game's own tiling across)."""
+    q = 128.0 / Hm
+    corn = min(1.3, max(0.9, Hm * 0.075))
+    body = Hm - corn
+    hb, cb = 0.55, 0.85
+    n = int(max(1, min(4, round((body - 4.3) / 3.3))))
+    g = min(3.4, 2.9 + max(0.0, (body - 4.3) - n * 3.6))
+    r = lambda m: m * q
+    foot = g + hb + cb
+    S = (body - foot) / n
+    storeys, bands = [], []
+    for k in range(n):
+        b0 = foot + k * S
+        w0 = b0 + min(0.7, S * 0.22)
+        w1 = min(b0 + S - 0.45, w0 + 2.3)
+        storeys.append((r(w0), r(w1)))
+        if k < n - 1:
+            bands.append((r(w1 + 0.08), r(b0 + S + min(0.7, S * 0.22) - 0.08)))
+    els = [('garage', 4.5, 27.5, r(0.12), r(g - 0.1)), ('pilaster', 2, 4.5, 0, r(g + 0.05), 0.12), ('band', r(g), r(g + hb), 0.16)]
+    if Wm >= 3.2:
+        els.append(('bay', 4, 9, 23, 28, r(foot), r(body), 0.8, storeys, bands, {'corbel': r(g + hb)}))
+        pitch = BAY_PITCH if Wm >= 0.7 * BAY_PITCH else None
+    else:
+        els += [('win', 8, 24, a, b, {'surround': 0.08, 'hood': 0.1}) for (a, b) in storeys]
+        els += [('band', a, b, 0.1) for (a, b) in bands[:0]]
+        pitch = None
+    els.append(('cornice', r(body), 128.0, 0.55))
+    return els, pitch
+
+
+def member(M, a, b, w, n, mi):
+    """a steel member (a square tube w across) from a to b, its flat faces to n"""
+    ax = b - a
+    L = ax.length
+    if L < 1e-4:
+        return
+    axn = ax / L
+    side = axn.cross(n)
+    if side.length < 1e-6:
+        side = axn.orthogonal()
+    side.normalize()
+    M.box((a + b) / 2, axn, side, side.cross(axn).normalized(), L + w * 0.5, w, w, mi)
+
+
+def truss_face(M, pts, n, lamp_mi, steel_mi, plate_mi):
+    """a steel truss panel on a face of the gantry (eb43 as identified: chords, verticals and the V of the diagonals, as its texture
+    draws them): top and bottom chords along the face's top and foot, a vertical at each end and every ~1.1 m, a diagonal in each
+    bay alternating (a Warren with verticals), gusset plates at the nodes, the face open between; the lamp cluster the texture
+    paints at its centre on the faces wide enough for it"""
+    zc = sum(p.z for p in pts) / len(pts)
+    low = [p for p in pts if p.z <= zc] or pts
+    high = [p for p in pts if p.z > zc] or pts
+    e = Vector((n.y, -n.x, 0))
+    e = e.normalized() if e.length > 1e-6 else Vector((1, 0, 0))
+    bl, br = min(low, key=lambda p: p.dot(e)), max(low, key=lambda p: p.dot(e))
+    tl, tr = min(high, key=lambda p: p.dot(e)), max(high, key=lambda p: p.dot(e))
+    off = n * 0.08
+    bl, br, tl, tr = bl + off, br + off, tl + off, tr + off
+    h = ((tl + tr) / 2 - (bl + br) / 2).length
+    wc, wv, wd_ = 0.16, 0.09, 0.08
+    inset = wc / 2
+    up_l, up_r = (tl - bl).normalized(), (tr - br).normalized()
+    b0, b1 = bl + up_l * inset, br + up_r * inset
+    t0, t1 = tl - up_l * inset, tr - up_r * inset
+    member(M, b0, b1, wc, n, steel_mi)
+    member(M, t0, t1, wc, n, steel_mi)
+    L = max((b1 - b0).length, (t1 - t0).length)
+    k = max(1, int(round(L / max(1.1, h * 0.8))))
+    nodes_b = [b0.lerp(b1, i / k) for i in range(k + 1)]
+    nodes_t = [t0.lerp(t1, i / k) for i in range(k + 1)]
+    for i in range(k + 1):
+        member(M, nodes_b[i], nodes_t[i], wv if 0 < i < k else wc * 0.85, n, steel_mi)
+    for i in range(k):
+        a, b = (nodes_b[i], nodes_t[i + 1]) if i % 2 == 0 else (nodes_t[i], nodes_b[i + 1])
+        member(M, a, b, wd_, n, steel_mi)
+    ex = (b1 - b0).normalized()
+    for q in nodes_b + nodes_t:   # (gusset plates)
+        M.box(q + n * (wc / 2 + 0.01), ex, n.cross(ex).normalized(), n, 0.32, 0.32, 0.015, plate_mi)
+    if L > 1.8 and h > 1.5:   # (the lamp cluster: a plate with four round lamps)
+        c = (nodes_b[k // 2] + nodes_t[k // 2]) / 2 + (nodes_b[min(k, k // 2 + 1)] - nodes_b[k // 2]) * (0.5 if k % 2 else 0.0)
+        vy = n.cross(ex).normalized()
+        if vy.z < 0:
+            vy = -vy
+        M.box(c + n * 0.05, ex, vy, n, 0.7, 0.42, 0.06, steel_mi)
+        for dx in (-0.24, -0.08, 0.08, 0.24):
+            sphere(M, c + ex * dx + n * 0.1, 0.06, lamp_mi, n=n)
+
+
 def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room_ray=None):
     """the new face(s) for the piece ob from its spec: (mesh, windows, lights) or None"""
     st = STRUCT.get(key)
     if st is None:
         return None
     H, W = tex.shape[0], tex.shape[1]
+    if st.get('house') == 'bay':
+        # (the original's own bay prisms -- narrow canted faces stood in front of a front that carries the bays in its texture: the
+        # front's bays are built from its texture at the bay's real depth; the prisms, a second bay in front of the first, are not)
+        ws = []
+        for g in face_groups2(ob):
+            if abs(g['n'].z) <= 0.7 and len(g['uv']) >= 3:
+                us_ = [p[0] for p in g['uv']]
+                ws.append((max(us_) - min(us_)) * g['T'].length)
+        if ws and max(ws) < 2.6:
+            return None
     els = ribbon_elements(tex) if st.get('ribbons') else (ashlar_elements(tex) if st.get('ashlar') else st['elements'])
     glow_of = {i: GLOW0 + k for k, i in enumerate(glow_elements(els))}
     rnd = random.Random(seed)
@@ -1130,19 +1324,36 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
             n = F.street_side(street, gi, n)
         flat = F.both_sides(street, gi)
         spans.append((v_start, n.copy(), cw.copy(), flat))
+        if st.get('truss'):
+            truss_face(M, [world(u_, v_) for u_, v_ in hull], n, LIT0, TRIM, STEEL)
+            continue
         umin, umax = min(p[0] for p in hull), max(p[0] for p in hull)
         vmin, vmax = min(p[1] for p in hull), max(p[1] for p in hull)
         openings, bays, boxes, strips = [], [], [], []
         zfoot = min(world(p[0], p[1]).z for p in hull)
-        for j in range(math.floor(vmin), math.ceil(vmax)):
-            vr, upright = tile_rows(j, B.z, H)
-            for el in els:
+        ztop = max(world(p[0], p[1]).z for p in hull)
+        els_f = els
+        # (the tiles the face shows: every tile it covers more than a sliver of -- a sliver of the next tile past the face's edge,
+        # a texel's snapping, is not a tile of its own: its elements would stand off the face)
+        tiles = [tile_rows(j, B.z, H) for j in range(math.floor(vmin + 0.04), math.ceil(vmax - 0.04))]
+        periods = lambda: [(i, (lambda x, i=i: 2 * i + x / W)) for i in range(math.floor(umin / 2) - 1, math.ceil(umax / 2) + 1)]
+        if st.get('house') == 'bay' and ztop - zfoot >= 7.0:
+            Wm = (umax - umin) * T.length
+            els_f, pitch = bay_house_face(ztop - zfoot, Wm)
+            vfoot = min((p[1] for p in hull), key=lambda v: world(0, v).z)
+            vtop = max((p[1] for p in hull), key=lambda v: world(0, v).z)
+            tiles = [((lambda r, a=vfoot, b=vtop: a + (b - a) * r / 128.0), True)]
+            if pitch:
+                nb = max(1, int(round(Wm / pitch)))
+                kk = 2 * nb / (umax - umin)
+                periods = lambda nb=nb, kk=kk: [(i, (lambda x, i=i: umin + (2 * i + x / W) / kk)) for i in range(-1, nb + 1)]
+        for vr, upright in tiles:
+            for el in els_f:
                 if el[0] in ('cornice', 'band'):
                     a_, b_ = sorted((vr(el[1]), vr(el[2])))
                     strips.append((el[0], a_, b_, min(el[3], STRIP_MAX)))
-            for i in range(math.floor(umin / 2) - 1, math.ceil(umax / 2) + 1):
-                ux = lambda x, i=i: 2 * i + x / W
-                for ei, el in enumerate(els):
+            for i, ux in periods():
+                for ei, el in enumerate(els_f):
                     kind = el[0]
                     if kind in ('cornice', 'band') or (not upright and kind in GROUND_BOUND):
                         continue
@@ -1175,6 +1386,8 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                             share = (rc_[2] - rc_[0]) / (rect[2] - rect[0])
                             vshare = (rc_[3] - rc_[1]) / (rect[3] - rect[1])
                             if kind in OPENINGS and (share < 0.3 or vshare < 0.6):
+                                continue
+                            if kind == 'column' and share < 0.6:   # (a sliver of a round column at the piece's edge: none)
                                 continue
                             if kind == 'arch' and (share < 0.99 or vshare < 0.99):
                                 kind_ = 'win'
@@ -1250,6 +1463,18 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                 continue
             nwin += unit(M, *g4, n, kind, lm, rnd, opts, rooms, W, xs_map)
         for kind, rect, el, ei, mir, mxx, full, vr, ux in boxes:
+            if kind == 'mural':   # (painted on the wall: the original's art on the face's own uv, folded where the game mirrors it)
+                mmi = next((ix for ix, m_ in enumerate(mats) if m_ and m_.name.endswith('_mural')), None)
+                if mmi is None:
+                    continue
+                u0, v0, u1, v1 = rect
+                fold = lambda u: (u % 2.0) if (u % 2.0) <= 1.0 else 2.0 - (u % 2.0)
+                cn_ = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+                um = (u0 + u1) / 2
+                base_ = math.floor(um / 2.0) * 2.0
+                fu = lambda u: (u - base_) if (um - base_) <= 1.0 else 2.0 - (u - base_)
+                _quad_uv(M, [world(u_, v_) + n * el[5] for u_, v_ in cn_], n, mmi, [(fu(u_), v_) for u_, v_ in cn_])
+                continue
             el2 = el
             if mir and kind == 'strut':
                 o = dict(el[6]) if len(el) > 6 and isinstance(el[6], dict) else {}
@@ -1301,7 +1526,10 @@ BANNERS = (0x1da770802cfb5786, 0x38271ea1e50daffe, 0x3f2bed2e58469e47, 0x83630aa
 PROPS = {
     # the trackside sponsor banners (identify/: banners on the start straight's barriers; common.KEEP_ORIGINAL): the original's own
     # art, upscaled cleanly, printed on a vinyl banner laced to a steel pipe frame; the track marker (31) and the mural likewise
-    **{k: 'banner' for k in BANNERS}, 0x75be46f09e35ba2e: 'banner', 0x5fd44c26d46081fb: 'banner',
+    **{k: 'banner' for k in BANNERS}, 0x75be46f09e35ba2e: 'banner',
+    # (phase 1d: 5fd4 is not a mural on a frame: its pieces stand in 97bd's pleated wall, the green panels with their lit red slots
+    # between the glazing (phase1d/origviews/pavilion_*); built as solid panels in the original's own art, the red slots lit)
+    0x5fd44c26d46081fb: 'pavpanel',
     # the start area: the checker (banners and the line on the road: the original's squares), the start lights (a housing of
     # green lamps), the gantry's dark steel panels, the green-lit strip, the hazard bollards
     0x5c07b56ad05c8a36: 'banner', 0xd096ff03d9a7be32: 'startlights', 0x0b719a62e1cd37a1: 'shadow', 0x242a93adb14823b5: 'glowstrip',
@@ -1317,8 +1545,7 @@ PROPS = {
     0x59d7fcaeeb1ba710: 'railbeam',
     # props and trims
     0xbcdfd03f914522bb: 'grille', 0x5db7e6207f1d03c5: 'barrier', 0xd3869261ad5f68ee: 'paint',
-    # the kiosk (with 1dc5 its door, e68f its jambs and bf48 its frieze, in STRUCT): its timber boarding and its glazed band, in the
-    # kiosk's one palette (KIOSK)
+    # (phase 1b's kiosk reading, kept for reference: phase 1d builds these five keys as one cable car, CABLECAR / cablecar())
     0xa811d7c45f0ca659: 'kiosk_glass', 0x63ad8b2f991ffec4: 'kiosk_timber',
     0x0000000000000000: 'plain',
 }
@@ -1439,8 +1666,9 @@ def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None):
             sp = nt.nodes.new('ShaderNodeSeparateColor')
             nt.links.new(t.outputs['Color'], sp.inputs['Color'])
             d = nt.nodes.new('ShaderNodeMath'); d.operation = 'SUBTRACT'
-            nt.links.new(sp.outputs['Green'], d.inputs[0])
-            nt.links.new(sp.outputs['Red'], d.inputs[1])
+            a_, b_ = ('Red', 'Green') if glow_mask == 'red' else ('Green', 'Red')
+            nt.links.new(sp.outputs[a_], d.inputs[0])
+            nt.links.new(sp.outputs[b_], d.inputs[1])
             g = nt.nodes.new('ShaderNodeMath'); g.operation = 'MULTIPLY'; g.use_clamp = True
             nt.links.new(d.outputs[0], g.inputs[0]); g.inputs[1].default_value = 4.0
             mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'; mx.inputs['A'].default_value = (0, 0, 0, 1)
@@ -1585,6 +1813,11 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
                     _add_cyl(vs, fs, pa(a, z0 - 0.0), pa(a, z1 + 0.05), 0.03, 1)
         _append_geo(me, vs, fs)
         return me, mods, 'banner'
+    if kind == 'pavpanel':
+        im = original_art(key, tex)
+        me.materials.append(art_material(f'of_fac1c_{k}_panel', im, 0.6, 1.2, 'red'))
+        mods.append(('SOLIDIFY', {'thickness': 0.12, 'offset': -1.0}))
+        return me, mods, 'pavpanel'
     if kind == 'startlights':
         # (a steel housing; the original's panel on its face; a round green lens at each of its lamps, standing out under a hood)
         im = original_art(key, tex)
@@ -1864,3 +2097,187 @@ def prop(name, src, key, kind, tex, pbr, art, eye, outward=None):
     if kind == 'hedge':
         mods.append(('BEVEL', {'width': 0.15, 'segments': 2, 'limit_method': 'ANGLE'}))
     return me, mods, kind
+
+
+# ------------------------------------------------------------------ phase 1d: the cable car (what the "kiosk" keys make together)
+# identify/cablecar.md: 1dc5 (its bulkhead doors), e68f (the brass grab poles of its open ends), bf48 (its red dash panels with gold
+# lining and the clerestory's frieze of small arched lights), 63ad (its timber running boards), a811 (its pale glazing) are one San
+# Francisco cable car standing on the hill, 182-186 m from the drive's path. It is built as one object on the frame of the pieces.
+CABLECAR = (0x1dc520157b154ac9, 0xe68f54a0b9b36b64, 0xbf48d77a5c9392c4, 0x63ad8b2f991ffec4, 0xa811d7c45f0ca659)
+
+
+def cablecar(name, srcs, texs):
+    """the cable car (CABLECAR keys) as one mesh: its frame from the pieces (the long axis the pieces' horizontal principal axis, its
+    length from the dash panels' and poles' uphill end to the running boards' downhill end, its width the two rows of poles, its floor
+    the poles' feet, tilted with the hill as the poles are); colours from the textures (the dash panels' red and gold lining, the
+    poles' brass, the boards' timber, the glazing's pale blue). Returns the mesh."""
+    tex_of = lambda k: texs[k]
+    P = {k: [] for k in CABLECAR}
+    for o in srcs:
+        k = int(o['n64_tex'], 16)
+        P[k].append([o.matrix_world @ v.co for v in o.data.vertices])
+    allp = [p for k in P for vs in P[k] for p in vs]
+    A = np.array([[p.x, p.y, p.z] for p in allp])
+    c = A.mean(0)
+    xy = A[:, :2] - c[:2]
+    w_, v_ = np.linalg.eigh(xy.T @ xy)
+    ax = v_[:, 1]
+    S = lambda p: float((np.array([p.x, p.y]) - c[:2]) @ ax)
+    Tt = lambda p: float((np.array([p.x, p.y]) - c[:2]) @ np.array([-ax[1], ax[0]]))
+    poles = P[0xe68f54a0b9b36b64]
+    feet = [(sum(S(p) for p in vs) / len(vs), min(p.z for p in vs)) for vs in poles]
+    ss, zz = np.array([f[0] for f in feet]), np.array([f[1] for f in feet])
+    b, a = np.polyfit(ss, zz, 1) if len(feet) > 1 else (0.0, float(zz[0]))
+    s_up = min(S(p) for k in (0xe68f54a0b9b36b64, 0xbf48d77a5c9392c4) for vs in P[k] for p in vs)
+    s_dn = max(S(p) for vs in P[0x63ad8b2f991ffec4] for p in vs) if P[0x63ad8b2f991ffec4] else max(ss) + 2
+    if b > 0:   # (+s downhill)
+        ax, b, a = -ax, -b, a
+        s_up, s_dn = -s_dn, -s_up
+        S = lambda p, S0=S: -S0(p)
+    tpole = [Tt(p) for vs in poles for p in vs]
+    tc = (max(tpole) + min(tpole)) / 2
+    hw = (max(tpole) - min(tpole)) / 2 - 0.05
+    X = Vector((float(ax[0]), float(ax[1]), float(b))).normalized()
+    Y = Vector((-float(ax[1]), float(ax[0]), 0.0)).normalized()
+    Z = X.cross(Y)
+    if Z.z < 0:
+        Y, Z = -Y, -Z
+    org2 = np.array(c[:2]) + ax * s_up + np.array([-ax[1], ax[0]]) * tc
+    O = Vector((float(org2[0]), float(org2[1]), float(a + b * (s_up if b <= 0 else s_up))))
+    O.z = float(np.polyval([b, a], s_up)) if True else O.z
+    L = (s_dn - s_up) * math.sqrt(1 + b * b)
+    Pw = lambda x, y, z: O + X * x + Y * y + Z * z
+
+    def med(k, sl=None):
+        t = tex_of(k)[..., :3]
+        t = t[sl] if sl is not None else t
+        return srgb2lin(np.median(t.reshape(-1, 3), 0))
+    red = med(0xbf48d77a5c9392c4, (slice(10, 30), slice(4, 12)))
+    gold = np.array([0.55, 0.36, 0.08])
+    brass = srgb2lin(np.median(tex_of(0xe68f54a0b9b36b64)[..., :3].reshape(-1, 3), 0)) * 1.4
+    timber = med(0x63ad8b2f991ffec4)
+    glass = med(0xa811d7c45f0ca659)
+    door = med(0x1dc520157b154ac9)
+    me = bpy.data.meshes.new(name)
+    mats = [paint(f'of_cc_red', red, 0.35), paint('of_cc_cream', np.array([0.42, 0.36, 0.22]), 0.4),
+            flat_material('of_cc_gold', tuple(gold), 0.3, 0.9), flat_material('of_cc_brass', tuple(float(x) for x in np.clip(brass, 0, 1)), 0.3, 0.7),
+            paint('of_cc_timber', timber, 0.6), flat_material('of_cc_glass', tuple(float(x) * 0.25 for x in glass), 0.05, 0.2, (1.0, 0.72, 0.42), 1.4),
+            flat_material('of_cc_iron', (0.025, 0.022, 0.02), 0.5, 0.6), flat_material('of_cc_lamp', (1, 0.9, 0.7), 0.2, 0.0, (1.0, 0.85, 0.6), 18.0),
+            paint('of_cc_roof', np.array([0.5, 0.48, 0.42]), 0.55), art_material('of_cc_frieze', original_art(0xbf48d77a5c9392c4, tex_of(0xbf48d77a5c9392c4)), 0.45, 0.0),
+            paint('of_cc_door', door, 0.35)]
+    for m in mats:
+        me.materials.append(m)
+    RED, CREAM, GOLD, BRASS, TIMBER, GLASSM, IRON, LAMP, ROOF, FRIEZE, DOORM = range(11)
+    vs, fs, uvf = [], [], {}
+
+    def bx(x0, x1, y0, y1, z0, z1, mi):
+        _add_box(vs, fs, Pw((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), X * ((x1 - x0) / 2), Y * ((y1 - y0) / 2), Z * ((z1 - z0) / 2), mi)
+
+    def cyl(p0, p1, r, mi, seg=10):
+        _add_cyl(vs, fs, p0, p1, r, mi, seg)
+
+    def quad_uv(pts, mi, uv):
+        k0 = len(vs)
+        vs.extend(pts)
+        uvf[len(fs)] = uv
+        fs.append((tuple(range(k0, k0 + 4)), mi))
+    Hb, Hw, Hl, Hr = 1.0, 2.75, 3.0, 3.15    # dash top, window head, letterboard top, roof
+    xa, xb = 0.27 * L, 0.73 * L              # the closed saloon between its bulkheads
+    # running gear: the underframe, two trucks, their wheels
+    bx(0.1, L - 0.1, -hw + 0.1, hw - 0.1, -0.4, 0.0, IRON)
+    for xt in (0.22 * L, 0.78 * L):
+        bx(xt - 0.9, xt + 0.9, -hw + 0.35, hw - 0.35, -0.85, -0.4, IRON)
+        for dx in (-0.55, 0.55):
+            for sy in (-1, 1):
+                cyl(Pw(xt + dx, sy * (hw - 0.45), -0.72), Pw(xt + dx, sy * (hw - 0.25), -0.72), 0.3, IRON, 14)
+    # the running boards and their brackets
+    for sy in (-1, 1):
+        bx(0.15, L - 0.15, sy * hw - (0.0 if sy > 0 else 0.42) + (0.0 if sy < 0 else 0.0), sy * hw + (0.42 if sy > 0 else 0.0), -0.32, -0.25, TIMBER)
+        for i in range(7):
+            x = 0.4 + (L - 0.8) * i / 6
+            bx(x - 0.04, x + 0.04, min(sy * hw, sy * (hw + 0.4)), max(sy * hw, sy * (hw + 0.4)), -0.42, -0.32, IRON)
+    # the body: red dash panels with a gold line inset, the cream belt rail, the floor's edge
+    for sy in (-1, 1):
+        y0, y1 = (hw - 0.06, hw) if sy > 0 else (-hw, -hw + 0.06)
+        bx(0.0, L, y0, y1, 0.0, Hb, RED)
+        yo = y1 + 0.004 if sy > 0 else y0 - 0.004
+        for x0_, x1_ in ((0.12, xa - 0.12), (xa + 0.12, xb - 0.12), (xb + 0.12, L - 0.12)):
+            for z_ in (0.15, Hb - 0.15):
+                bx(x0_, x1_, min(yo, yo + sy * 0.01), max(yo, yo + sy * 0.01), z_ - 0.015, z_ + 0.015, GOLD)
+            for xx in (x0_, x1_):
+                bx(xx - 0.015, xx + 0.015, min(yo, yo + sy * 0.01), max(yo, yo + sy * 0.01), 0.15, Hb - 0.15, GOLD)
+        bx(0.0, L, min(y0, y1 + sy * 0.05), max(y1, y0 + sy * 0.05), Hb, Hb + 0.12, CREAM)
+    for x0_, x1_ in ((0.0, 0.06), (L - 0.06, L)):   # the end dashes, a headlamp on each
+        bx(x0_, x1_, -hw, hw, 0.0, Hb, RED)
+        bx(x0_ - 0.03, x1_ + 0.03, -hw, hw, Hb, Hb + 0.12, CREAM)
+        xe = x0_ - 0.06 if x0_ < 1 else x1_ + 0.06
+        cyl(Pw(xe, 0, 0.75), Pw(xe + (0.06 if x0_ > 1 else -0.06), 0, 0.75), 0.13, LAMP, 14)
+        cyl(Pw((x0_ + x1_) / 2, 0, 0.75), Pw(xe, 0, 0.75), 0.15, BRASS, 14)
+    bx(0.0, L, -hw, hw, -0.02, 0.06, TIMBER)   # the floor
+    # the saloon: window posts (cream) and lit glazing between, the letterboard over them in red with a gold line
+    npost = max(4, int(round((xb - xa) / 0.78)))
+    for sy in (-1, 1):
+        yg = sy * (hw - 0.1)
+        bx(xa, xb, yg - 0.015, yg + 0.015, Hb + 0.12, Hw, GLASSM)
+        for i in range(npost + 1):
+            x = xa + (xb - xa) * i / npost
+            bx(x - 0.07, x + 0.07, min(sy * hw, sy * (hw - 0.14)), max(sy * hw, sy * (hw - 0.14)), Hb + 0.12, Hw, CREAM)
+        bx(xa, xb, min(sy * hw, sy * (hw - 0.12)), max(sy * hw, sy * (hw - 0.12)), (Hb + Hw) / 2 + 0.25, (Hb + Hw) / 2 + 0.3, CREAM)
+        bx(0.0, L, min(sy * hw, sy * (hw - 0.1)), max(sy * hw, sy * (hw - 0.1)), Hw, Hl, RED)
+        yo = sy * (hw + 0.004)
+        bx(0.1, L - 0.1, min(yo, yo + sy * 0.01), max(yo, yo + sy * 0.01), (Hw + Hl) / 2 - 0.015, (Hw + Hl) / 2 + 0.015, GOLD)
+    # the bulkheads: a timber door with its brass-framed glazed panel in the middle, glazing each side
+    for xx in (xa, xb):
+        bx(xx - 0.05, xx + 0.05, -hw, -0.55, Hb, Hw, CREAM)
+        bx(xx - 0.05, xx + 0.05, 0.55, hw, Hb, Hw, CREAM)
+        for y0, y1 in ((-hw + 0.15, -0.65), (0.65, hw - 0.15)):
+            bx(xx - 0.06, xx + 0.06, y0, y1, Hb + 0.35, Hw - 0.25, GLASSM)
+        bx(xx - 0.035, xx + 0.035, -0.55, 0.55, 0.06, Hw, DOORM)
+        bx(xx - 0.05, xx + 0.05, -0.38, 0.38, 1.35, Hw - 0.3, GLASSM)
+        for y_ in (-0.4, 0.4):
+            bx(xx - 0.06, xx + 0.06, y_ - 0.025, y_ + 0.025, 1.3, Hw - 0.25, BRASS)
+        bx(xx - 0.06, xx + 0.06, -0.42, 0.42, 1.3, 1.34, BRASS)
+        bx(xx - 0.06, xx + 0.06, -0.42, 0.42, Hw - 0.29, Hw - 0.25, BRASS)
+        bx(xx - 0.05, xx + 0.05, -hw, hw, Hw, Hl, RED)
+    # the open ends: the outward-facing bench down the middle, the brass grab poles along the sides, corner posts
+    for x0_, x1_ in ((0.1, xa - 0.1), (xb + 0.1, L - 0.1)):
+        bx(x0_, x1_, -0.32, 0.32, 0.06, 0.5, TIMBER)
+        bx(x0_, x1_, -0.36, 0.36, 0.5, 0.56, TIMBER)
+        bx(x0_, x1_, -0.05, 0.05, 0.56, 1.25, TIMBER)
+        k = max(2, int(round((x1_ - x0_) / 0.55)))
+        for i in range(k + 1):
+            x = x0_ + (x1_ - x0_) * i / k
+            for sy in (-1, 1):
+                cyl(Pw(x, sy * (hw - 0.04), Hb + 0.12), Pw(x, sy * (hw - 0.04), Hw), 0.025, BRASS, 8)
+        for sy in (-1, 1):
+            for xx in (x0_ - 0.06, x1_ + 0.06):
+                bx(xx - 0.06, xx + 0.06, sy * (hw - 0.06) - 0.06, sy * (hw - 0.06) + 0.06, Hb, Hw, CREAM)
+    # the roof: a low arch (three slabs), overhanging, the clerestory along the saloon with its frieze of small arched lights (the
+    # original's own frieze art), a cap
+    rw = hw + 0.18
+    bx(-0.25, L + 0.25, -rw * 0.45, rw * 0.45, Hl, Hr + 0.1, ROOF)
+    for sy in (-1, 1):
+        y0, y1 = sorted((sy * rw * 0.45, sy * rw))
+        bx(-0.2, L + 0.2, y0, y1, Hl, Hr, ROOF)
+    xc0, xc1, cw_, ch_ = 0.12 * L, 0.88 * L, 0.75, 0.55
+    th = tex_of(0xbf48d77a5c9392c4).shape
+    rep = max(1, int(round((xc1 - xc0) / (ch_ * th[1] / th[0] * 2.0))))
+    for sy in (-1, 1):
+        yy = sy * cw_
+        pts = [Pw(xc0, yy, Hr + 0.1), Pw(xc1, yy, Hr + 0.1), Pw(xc1, yy, Hr + 0.1 + ch_), Pw(xc0, yy, Hr + 0.1 + ch_)]
+        if sy < 0:
+            pts = [pts[1], pts[0], pts[3], pts[2]]
+        quad_uv(pts, FRIEZE, [(0, 0), (rep, 0), (rep, 1), (0, 1)] if sy > 0 else [(rep, 0), (0, 0), (0, 1), (rep, 1)])
+    bx(xc0, xc1, -cw_ + 0.01, cw_ - 0.01, Hr + 0.1, Hr + 0.1 + ch_, ROOF)
+    bx(xc0 - 0.15, xc1 + 0.15, -cw_ - 0.12, cw_ + 0.12, Hr + 0.1 + ch_, Hr + 0.22 + ch_, ROOF)
+    me.from_pydata([tuple(v) for v in vs], [], [f for f, _ in fs])
+    for p, (f, mi) in zip(me.polygons, fs):
+        p.material_index = mi
+    ul = me.uv_layers.new(name='UVMap')
+    for fi, uv in uvf.items():
+        p = me.polygons[fi]
+        for li, (u_, v__) in zip(p.loop_indices, uv):
+            ul.data[li].uv = (u_, v__)
+    me.update()
+    print('CABLECAR', name, 'length %.1f m, width %.1f m, slope %.1f deg' % (L, 2 * hw, math.degrees(math.atan(abs(b)))))
+    return me
