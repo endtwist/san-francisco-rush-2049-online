@@ -748,7 +748,7 @@ export class WorkerMatch {
         this.ctx.page.phase = 'finishing';
         console.log(`[online] race over at tick ${st.overTick}: ${JSON.stringify(st.results)}`);
       }
-      if (this.finishedAt && now - this.finishedAt >= LINGER_MS) {
+      if (this.finishedAt && now - this.finishedAt >= Number(this.ctx.settings.RUSH_LINGER_MS || LINGER_MS)) {
         void this.finish();
         return;
       }

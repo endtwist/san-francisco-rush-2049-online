@@ -1412,7 +1412,9 @@ if (!raceSeconds && matches.some((m) => !m.results || !m.results.count)) report.
 // the game's own post-race screens (four players a page: race and circuit results, stunt and battle GAME OVER) are not drawn online
 // (gcb.c online_post_race_hidden): every page that saw the race end counted the post-race fields it did not draw, and showed none
 report.postRaceHidden = logs.map((l) => (l.match ? { page: l.page, hidden: l.match.stats?.postRaceHidden ?? null } : null)).filter(Boolean);
-if (!raceSeconds)
+// --expect-post-race-hidden 1 (with --settings RUSH_LINGER_MS=6000: the game reaches its post-race state 3 s after a race's end, as the
+// default linger ends): every page held post-race fields back
+if (args['expect-post-race-hidden'] === '1')
   for (const r of report.postRaceHidden)
     if (!(r.hidden > 0)) report.failures.push(`page${r.page}: no post-race field was held back (postRaceHidden ${r.hidden}): the game's own results table may have been drawn`);
 // ONLINE RESULTS' "YOU FINISHED" line: each page's own seat's place

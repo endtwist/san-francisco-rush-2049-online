@@ -277,6 +277,8 @@ function startHeartbeat(beat: () => void): { stop(): void } {
 }
 
 const LINGER_MS = 3000; // after the end: keep the session running so the other peers get every canonical tick and hash
+/** The linger after the end: LINGER_MS, or RUSH_LINGER_MS (tests: a longer one reaches the game's post-race state, which is not drawn online). */
+export const lingerMs = (settings: Record<string, string>) => Number(settings.RUSH_LINGER_MS || LINGER_MS);
 
 export async function startOnlinePage(app: RushApp): Promise<void> {
   const settings = app.settings;
@@ -915,7 +917,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           page.phase = 'finishing';
           console.log(`[online] race over at tick ${run.overTick}: ${JSON.stringify(run.results)}`);
         }
-        if (this.finishedAt && now - this.finishedAt >= LINGER_MS) {
+        if (this.finishedAt && now - this.finishedAt >= lingerMs(settings)) {
           void this.finish();
           return;
         }

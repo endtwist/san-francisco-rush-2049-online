@@ -1472,6 +1472,7 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_view_frames_skipped, sizeof g_view_frames_skipped);
     region_add(&l, &g_view_audio_mixed, sizeof g_view_audio_mixed);
     region_add(&l, &g_view_audio_skipped, sizeof g_view_audio_skipped);
+    region_add(&l, &g_view_post_race_hidden, sizeof g_view_post_race_hidden);
     region_add(&l, &g_view_build_us, sizeof g_view_build_us);
     region_add(&l, &g_resimulating, sizeof g_resimulating);
     region_add(&l, &g_frames_off, sizeof g_frames_off);
