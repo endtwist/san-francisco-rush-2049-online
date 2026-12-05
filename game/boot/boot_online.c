@@ -1668,6 +1668,8 @@ static void draw_results(void)
     const s32 ty = 40, rh = 10;
     const u8 *place = lang_table_string(lang_text.strs, 0x58), *time = lang_table_string(lang_text.strs, 0x340);
     int your_place = -1;
+    /* battle and stunt rank by points (the kills, the stunt score), which the results carry with no time: that column shows the points */
+    const int by_points = room()->settings.mode == ONLINE_MODE_BATTLE || room()->settings.mode == ONLINE_MODE_STUNT;
     /* eight places or fewer: one column, centred on the 320-wide screen; nine to sixteen: two columns of eight */
     const int ncols = res->count > 8 ? 2 : 1;
     for (int c = 0; c < ncols; c++) {
@@ -1686,7 +1688,7 @@ static void draw_results(void)
         colour(C_YELLOW);
         text_at(x + 4, ty + 5, place);
         text_at(x + 40, ty + 5, hstr("DRIVER"));
-        text_r(x + 149, ty + 5, time);
+        text_r(x + 149, ty + 5, by_points ? hstr("POINTS") : time);
         for (int r = 0; r < 8; r++) {
             int p = c * 8 + r;
             if (p >= res->count) break;
@@ -1698,6 +1700,7 @@ static void draw_results(void)
             colour(you ? C_YELLOW : C_WHITE); text_at(x + 6, y, hstr(t));
             colour(you ? C_YELLOW : human ? C_WHITE : C_GREY); text_at(x + 40, y, hstr(res->places[p].name));
             s32 ms = res->places[p].time_ms;
+            if (by_points) { snprintf(b, sizeof b, "%d", (int)res->places[p].score); text_r(x + 149, y, hstr(b)); continue; }
             /* a car still racing when the last human finished has no time: "DNF" is a player's who left or dropped, a drone shows "-" */
             if (ms < 0) snprintf(b, sizeof b, human ? "DNF" : "-");
             else snprintf(b, sizeof b, "%d:%02d.%03d", ms / 60000, (ms / 1000) % 60, ms % 1000);
@@ -1846,6 +1849,32 @@ static void host_init(void)                 /* once the machine is powered on */
     if (!online_link_has_host()) online_demo_install();   /* no host: the demo provider */
     g_init = 1;
 }
+/* NEW: START is A on the front-end screens whose START handler ignores the highlighted row (Return is START on the keyboard; X is
+ * A). Each case leaves START alone where it means something of its own: a name entry, an open dialog, a confirm.
+ *   PLAYERS (0x20): a player choosing (sub-state 0) on NAME, CAR CHOICE or OPTIONS (rows 11-13): START took the car and left the row
+ *     unopened; on the car rows and DEFAULT CAR it stays the quick accept it is.
+ *   CIRCUIT (0x4000), no dialog and no trophy: START started the first circuit (or did nothing) whatever row was highlighted.
+ *   RECORDS (0x2000), the profile list with no dialog or confirm: START left for the MAIN MENU instead of opening the profile.
+ * OPTIONS, AUDIO and VIDEO keep START as B's "done" (A selects nothing there); the title, mode, track and car select and the results
+ * already take START as A. */
+s32 fe_players_choosing_row(s32 p);   /* boot_players.c */
+static void front_end_start_is_a(u32 s)
+{
+    if ((u32)gstate_next != s) return;
+    if (s == 0x20u) {
+        for (s32 p = 0; p < num_humans && p < 4; p++) {
+            PlayerRec *pl = &ARRAY_AT(players, p);
+            s32 row = fe_players_choosing_row(p);
+            if (row >= 11 && row <= 13 && (pl->edge & B_START)) pl->edge = (pl->edge & ~B_START) | B_A;
+        }
+    } else if (s == 0x4000u) {
+        if (cir_spin == 0 && cir_code_dialog == 0 && cir_confirm_dialog == 0 && (any_edge & B_START))
+            any_edge = (any_edge & ~B_START) | B_A;
+    } else if (s == 0x2000u) {
+        if (records_page == 0 && dlg_a == 0 && dlg_c == 0 && records_confirm == 0 && (any_edge & B_START))
+            any_edge = (any_edge & ~B_START) | B_A;
+    }
+}
 /* the front-end dispatcher's pre hook (game/input/fe_screen_dispatch.c): the online screens' frame, or the main menu's row 5 */
 static int online_frame_pre(int *menu)
 {
@@ -1864,9 +1893,9 @@ static int online_frame_pre(int *menu)
     *menu = s == 0x10u && boot_res_overlay == 1;
     if (*menu) {
         main_menu_row5();
-        /* START on row 5 is A there: the menu's own START handler picks row 0 and starts a local game (PLAYERS, the
-         * mode select, a race), which is not what a player on ONLINE means by it (Return is START on the keyboard) */
-        if ((menu_sel == 5u || menu_sel == 8u) && (any_edge & B_START)) any_edge = (any_edge & ~B_START) | B_A;
+        /* START is A on every row: the menu's own START handler picks row 0 (PLAYERS) whatever row is highlighted, and Return is
+         * START on the keyboard, so Return on OPTIONS or ONLINE opened PLAYERS. On row 0 the two are the same confirm. */
+        if (any_edge & B_START) any_edge = (any_edge & ~B_START) | B_A;
         /* NEW: the open request, once the menu is up and at rest: its ONLINE row's confirm (the post hook then opens the screens); the
          * frame's presses are the request's */
         if (open && menu_ready != 0 && gstate_latch == 1 && (u32)gstate_next == 0x10u) {
@@ -1874,6 +1903,8 @@ static int online_frame_pre(int *menu)
             menu_sel = 5u;
             menu_action = 1;
         }
+    } else {
+        front_end_start_is_a(s);
     }
     return 0;
 }

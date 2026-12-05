@@ -1,0 +1,8 @@
+# online screens (NEW, references/front-end-screens.md): run with --online, dump at the field below
+# dump 700
+# MAIN MENU: D-down x2 to OPTIONS, START (Return on the keyboard) -> OPTIONS (state 0x200), as A does; the ROM's START took PLAYERS
+300 1000 0 0 6
+360 1000 0 0 6
+420 0400 0 0 6
+440 0400 0 0 6
+500 1000 0 0 6

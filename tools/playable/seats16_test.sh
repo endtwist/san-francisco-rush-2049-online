@@ -27,6 +27,8 @@ CASES=(
     "circuit_16_16 seats16/circuit.txt    16:16:1  16 20000 0x02000000 1000"
     "battle_16_16  seats16/battle_hunt.txt 16:16:1 0  16000 0x00800000 3000"
     "stunt_16_16   seats16/stunt.txt      16:16:1  0  21000 0x00800000 1500"
+    "battle_8_8    seats16/battle_hunt.txt 8:8:1   0  16000 0x00800000 3000"
+    "stunt_8_8     seats16/stunt.txt      8:8:1    0  21000 0x00800000 1500"
 )
 
 [ -x "$BIN" ] || { echo "no runner at $BIN (tools/playable/run --build-only)"; exit 2; }

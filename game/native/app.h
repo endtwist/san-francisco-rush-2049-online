@@ -90,6 +90,7 @@ int app_track_index(void);
 float app_car_speed(int car);
 int app_car_on_boost_pad(int car);
 uint32_t app_game_state(void);
+int app_game_mode(void);                          /* game_mode: 0 single race .. 4 stunt, 6 battle */
 uint32_t app_race_panel(void);                   /* the walk-disable word the race panel code reads */
 int app_road_points(void);                       /* number of road points, 0 when there is no road */
 int app_road_point(int i, int *x, int *z);       /* the x and z of road point i */
