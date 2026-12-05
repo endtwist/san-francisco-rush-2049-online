@@ -89,7 +89,7 @@ STRUCT = {
         # (read again for phase 1b: the black columns at x 6-10 and 22-26 are the bay's canted sides in shadow, the black rows
         # 32-40 its corbel's underside; the bay rises through all three storeys to the cornice; its front lights at 11-21, its
         # side lights at 8-10 / 22-24 (lit in the middle storey); the entry below it between grey jambs at 10-12 / 21-23)
-        'elements': [('band', 0, 2, 0.12), ('pilaster', 9.5, 11.5, 0, 31, 0.1), ('door', 11.5, 21, 1, 30, {'entry': True}),
+        'elements': [('band', 0, 2, 0.12), ('pilaster', 9.5, 11.5, 0, 31, 0.1), ('door', 11.5, 21, 1, 30, {'entry': True, 'square': True}),
                      ('bay', 7, 10, 22, 25, 40, 121, 0.75, [(42, 62), (70, 90), (96, 118)], [(62, 70), (90, 96)], {'corbel': 32, 'lights': 2}),
                      ('cornice', 121, 128, 0.55)]},
     0x50c6bc2ae14c4b7e: dict(ITAL, elements=[

@@ -1715,7 +1715,9 @@ def original_replaced(o):
     """(phase 1h) an original piece of the stretch (n64_base) that the scene rebuilds, or leaves out on purpose (a doubled piece, the
     bay prisms its front's bays stand in for): hidden in the drive's frames as in field 1429 -- only the game objects, drawn as the game
     draws them, stand as the original's pieces (the black slabs at fields 1150 and 1381 were these pieces, unhidden and unlit)"""
-    return any(o.name in c.objects for c in o.users_collection if c.name == 'n64_base') and not o.get('game_object')
+    if o.get('game_copy'):
+        return True
+    return any(o.name in c.objects for c in o.users_collection if c.name == 'n64_base') and not (o.get('game_object') or o.get('game_drawn'))
 
 
 def render_stage(clay=False):
@@ -1726,7 +1728,7 @@ def render_stage(clay=False):
         if o.get('stretch_only'):
             o.hide_render = '--stretch' not in argv or original_replaced(o)
         if o.get('game_object'):   # (phase 1d: a game object, as the original draws it: the context frames only)
-            o.hide_render = '--stretch' not in argv
+            o.hide_render = '--stretch' not in argv or bool(o.get('game_copy'))
             o.hide_viewport = False
     if '--camera' in argv:   # (another of the drive's cameras)
         cam = add_camera('frame_' + os.path.basename(opt('--camera', '')).split('.')[0])
@@ -2134,6 +2136,9 @@ def phase1():
             col.objects.link(lo)
             nl += 1
     print('WASH', nl, 'lamp washes on', len(fac), 'facade pieces')
+    # (phase 1h: Cycles stops a ray after 8 transparent surfaces and returns black -- the thrusters' cone, seen through both its sides
+    # and its layers, drew a solid black band at its foot; 64 lets every layer the game blends add its light)
+    bpy.context.scene.cycles.transparent_max_bounces = 64
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'remaster.blend'))
 
 
@@ -2580,6 +2585,7 @@ def chainlink_fence(src, col):
 # (GREENFLAME is an intensity-alpha texture -- grey 17 everywhere, its flame in the alpha -- that the game colours green as it draws
 # it: the light is its alpha in the flame's green)
 ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: (2.2, (0.18, 1.0, 0.3))}   # the start rockets' GREENFLAME thrusters
+GAME_DRAWN = {0xd096ff03d9a7be32}   # (phase 1h) the start lights: venue geometry shown as the game draws it
 
 
 def game_material(name, im):
@@ -2749,6 +2755,35 @@ def phase1b_buildings(sc, base_col, col, d):
                 for vis in ('visible_diffuse', 'visible_glossy', 'visible_transmission', 'visible_shadow', 'visible_volume_scatter'):
                     setattr(src, vis, False)   # (a sprite the game adds to the frame: seen, lighting nothing, casting nothing)
             src.hide_render = True
+    # (phase 1h: a game object drawn twice -- the stretch's copy of a piece the frame already holds, in the same place at the same
+    # size -- is drawn once: the doubled thrusters, coins and flags of the drive frames were both copies shown together)
+    seen_go = {}
+    for src in sorted([o for o in base_col.objects if o.name in gobj], key=lambda o: (o.name[21:22] == 's', o.name)):
+        vs = [src.matrix_world @ v.co for v in src.data.vertices]
+        if not vs:
+            continue
+        c = sum(vs, Vector()) / len(vs)
+        ext = max((v - c).length for v in vs)
+        if any((c - c2).length < max(0.3, 0.25 * ext) and abs(ext - e2) < 0.25 * max(ext, 0.5) for c2, e2 in seen_go.get(src['n64_tex'], [])):
+            src['game_copy'] = 1
+            continue
+        seen_go.setdefault(src['n64_tex'], []).append((c, ext))
+    print('GAME OBJECT copies drawn once', sum(1 for o in base_col.objects if o.get('game_copy')))
+    # (phase 1h: the start lights -- venue geometry the game draws as it is, its texels in its own blend, never rebuilt: the original's
+    # piece with the game's material, in every frame)
+    for src in base_col.objects:
+        if int(src['n64_tex'], 16) in GAME_DRAWN and src.name not in gobj:
+            if src['n64_tex'] not in gimg:
+                gimg[src['n64_tex']] = n64_image(d, int(src['n64_tex'], 16))[0]
+                if gimg[src['n64_tex']] is not None:
+                    gimg[src['n64_tex']].pack()
+            one_copy(src)
+            if gimg[src['n64_tex']] is not None:
+                src.data.materials.clear()
+                src.data.materials.append(game_material('of_go_' + src['n64_tex'], gimg[src['n64_tex']]))
+            src['game_drawn'] = 1
+            src.hide_render = bool(src.get('stretch_only'))
+            gobj.add(src.name)
     print('GAME OBJECTS left to the game', len(gobj), sorted({n[4:20] for n in gobj}))
     cc_src = [o for o in base_col.objects if int(o['n64_tex'], 16) in F2.CABLECAR and o.name not in gobj]
     if cc_src:
@@ -2883,6 +2918,7 @@ def phase1b_buildings(sc, base_col, col, d):
             col.objects.link(lo)
             nl += 1
     print('WASH', nl, 'lamp washes on', len(fac), 'building pieces (%d skipped: the lamp behind the face or at its edge)' % nskip)
+    bpy.context.scene.cycles.transparent_max_bounces = 64   # (phase 1h: as phase1's save; the thrusters' black band)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'remaster.blend'))
 
 
@@ -3361,8 +3397,8 @@ def crops1b():
         shoot('base', {src.name}, c + nrm * dist, c, 4, flat=True)
         src.hide_render = True
         show = {o.name for o in mine}
-        if not mine and src.get('game_object'):   # (phase 1d: a game object -- left to the game: its own piece, as it draws it)
-            show = {o.name for o in srcs if o.get('game_object')} if len(srcs) < 40 else {src.name}
+        if not mine and (src.get('game_object') or src.get('game_drawn')):   # (phase 1d: a game object -- left to the game: its own piece, as it draws it)
+            show = {o.name for o in srcs if (o.get('game_object') or o.get('game_drawn')) and not o.get('game_copy')} if len(srcs) < 40 else {src.name}
             for o in srcs:
                 o.hide_render = o.name not in show
         shoot('night', show, c + nrm * dist, c, int(opt('--samples', '48')))
@@ -3484,7 +3520,13 @@ def structviews():
         ext = max((hi - lo).length / 2, 1.0)
         dist = ext / math.tan(math.radians(20)) * 1.05 + 1.0
         p34 = c + (Matrix.Rotation(math.radians(40), 3, 'Z') @ nrm) * dist - Vector((0, 0, ext * 0.2))
-        show = {o.name for o in mine}
+        # (phase 1h: a structure with nothing of its own built is framed on its original pieces but shows only the game's own (game
+        # objects, the start lights): the original's untextured pieces drawn in its place were the pure-black prisms and slabs of
+        # B064-B066, B099, B105 and B106 -- in the scene they are hidden, their house's front carries them)
+        show = {o.name for o in mine} if mine_built else {o.name for o in mine if (o.get('game_object') or o.get('game_drawn')) and not o.get('game_copy')}
+        for o in mine:
+            if not mine_built and o.name in show:
+                o.hide_render = False
 
         def blocks(o):
             bb_ = [o.matrix_world @ Vector(q) for q in o.bound_box]

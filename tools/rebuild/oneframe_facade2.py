@@ -947,18 +947,24 @@ def entry(M, p00, p10, p11, p01, n, lit_mat, rnd, opts, rooms):
     D = opts.get('entry_depth', 0.9)
     ex, ey = (p10 - p00).normalized(), (p01 - p00).normalized()
     wu, wv = (p10 - p00).length, (p01 - p00).length
-    rise = min(wu * 0.5, wv * 0.3)
+    # (phase 1h: opts square -- the texture draws the entry with a square head (8b83: rectangular, between grey jambs); the arch was
+    # invented there. A square entry: the same recess, a flat lintel soffit, a moulded head over it, no keystone)
+    square = opts.get('square')
+    rise = 0.0 if square else min(wu * 0.5, wv * 0.3)
     spring = 1 - rise / wv
     ps0, ps1 = p00 + (p01 - p00) * spring, p10 + (p11 - p10) * spring
     d = -n * D
-    for qa, qb in ((p00, p10), (p10, ps1), (ps0, p00)):   # floor and reveals
+    for qa, qb in ((p00, p10), (p10, ps1), (ps0, p00)) + (((p11, p01),) if square else ()):   # floor and reveals (and the soffit)
         _quad(M, [qa, qb, qb + d, qa + d], (p00 + p11) / 2 - (qa + qb) / 2, TRIM if qa is p00 and qb is p10 else WALL)
-    arch_head(M, p00, p10, ps0, ps1, p01, p11, n, D, WALL, TRIM)
-    crown = (ps0 + ps1) / 2 + ey * rise
-    M.box(crown + n * 0.05, ex, ey, n, 0.2, 0.32, 0.1, TRIM)                       # the keystone
-    M.box(crown + ey * 0.2 + n * 0.06, ex, ey, n, wu * 0.5, 0.06, 0.12, TRIM)        # (a little hood over it)
-    for sgn in (-1, 1):   # the arch's imposts
-        M.box((ps0 if sgn < 0 else ps1) + ex * (sgn * 0.06) + n * 0.03, ex, ey, n, 0.24, 0.1, 0.06, TRIM)
+    if square:
+        M.box((p01 + p11) / 2 + ey * 0.09 + n * 0.05, ex, ey, n, wu + 0.36, 0.18, 0.1, TRIM)   # the head
+    else:
+        arch_head(M, p00, p10, ps0, ps1, p01, p11, n, D, WALL, TRIM)
+        crown = (ps0 + ps1) / 2 + ey * rise
+        M.box(crown + n * 0.05, ex, ey, n, 0.2, 0.32, 0.1, TRIM)                       # the keystone
+        M.box(crown + ey * 0.2 + n * 0.06, ex, ey, n, wu * 0.5, 0.06, 0.12, TRIM)        # (a little hood over it)
+        for sgn in (-1, 1):   # the arch's imposts
+            M.box((ps0 if sgn < 0 else ps1) + ex * (sgn * 0.06) + n * 0.03, ex, ey, n, 0.24, 0.1, 0.06, TRIM)
     # the back: the door (to 0.78 of the springing), a transom over it lit from the hall
     b0 = p00 + d
     dh = wv * spring * 0.8
@@ -2252,6 +2258,34 @@ def original_art(key, tex):
     return out
 
 
+def read_side(me):
+    """(phase 1h) a print's front is the side it reads from: the game draws a banner from both sides, and a face whose uv run mirrored
+    against its normal shows its print the right way round only from behind (8697 "GONZO" and 75be "31" read backwards on our front,
+    the print's backing toward the street). Such a face is turned round, its uv kept"""
+    uvl = me.uv_layers.active
+    if uvl is None:
+        return 0
+    n = 0
+    for p in me.polygons:
+        if len(p.loop_indices) < 3:
+            continue
+        li = list(p.loop_indices)
+        P = [me.vertices[me.loops[i].vertex_index].co for i in li[:3]]
+        U = [uvl.data[i].uv for i in li[:3]]
+        e1, e2 = P[1] - P[0], P[2] - P[0]
+        du1, dv1, du2, dv2 = U[1][0] - U[0][0], U[1][1] - U[0][1], U[2][0] - U[0][0], U[2][1] - U[0][1]
+        det = du1 * dv2 - du2 * dv1
+        if abs(det) < 1e-12:
+            continue
+        dpdu = (e1 * dv2 - e2 * dv1) / det
+        dpdv = (e2 * du1 - e1 * du2) / det
+        if dpdu.cross(dpdv).dot(p.normal) < 0:
+            p.flip()
+            n += 1
+    me.update()
+    return n
+
+
 def backed(m, rgb=(0.05, 0.05, 0.055)):
     """the art on its front only: the back face a plain dark backing (phase 1d: a banner's back showed its art mirrored)"""
     nt = m.node_tree
@@ -2282,7 +2316,7 @@ def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None, repeat=False
     t.interpolation = 'Cubic'
     # (phase 1g: printed one-off art -- never repeated, its edge never bleeding the next row's texels: outside the print the board
     # carries the print's own ground colour (its border texels' median), not a smear of its edge)
-    t.extension = 'REPEAT' if repeat else 'CLIP'
+    t.extension = (repeat if isinstance(repeat, str) else 'REPEAT') if repeat else 'CLIP'
     try:
         w_, h_ = image.size
         px_ = np.asarray(image.pixels[:], np.float32).reshape(h_, w_, 4)
@@ -2292,7 +2326,7 @@ def art_material(name, image, rough=0.55, glow=0.0, glow_mask=None, repeat=False
         gc_ = np.array([0.5, 0.5, 0.5])
     mxg = nt.nodes.new('ShaderNodeMix'); mxg.data_type = 'RGBA'
     mxg.inputs['A'].default_value = (float(gc_[0]), float(gc_[1]), float(gc_[2]), 1)
-    tc_ = nt.nodes.new('ShaderNodeTexImage'); tc_.image = image; tc_.interpolation = 'Closest'; tc_.extension = 'REPEAT' if repeat else 'CLIP'
+    tc_ = nt.nodes.new('ShaderNodeTexImage'); tc_.image = image; tc_.interpolation = 'Closest'; tc_.extension = (repeat if isinstance(repeat, str) else 'REPEAT') if repeat else 'CLIP'
     nt.links.new(tc_.outputs['Alpha'], mxg.inputs['Factor'])
     nt.links.new(t.outputs['Color'], mxg.inputs['B'])
     nt.links.new(mxg.outputs['Result'], b.inputs['Base Color'])
@@ -2569,9 +2603,16 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         return me, mods, 'banner'
     if kind == 'banner':
         im = original_art(key, tex)
-        if key != 0x5c07b56ad05c8a36:
+        read_side(me)
+        # (phase 1h: a print the game repeats along its piece -- its uv over more than 1.3 tiles -- is drawn as the game draws it, in
+        # the game's mirrored wrap (8697's yellow / blue / blue / yellow run, b078's POWER MUSIK fascia over its mural): laid once, the
+        # rest of the board was the print's edge smeared into streaks)
+        uvl_ = me.uv_layers.active
+        span_ = max((max(d.uv[a] for d in uvl_.data) - min(d.uv[a] for d in uvl_.data)) for a in (0, 1)) if uvl_ is not None and len(uvl_.data) else 0.0
+        wrap_ = 'REPEAT' if key == 0x5c07b56ad05c8a36 else ('MIRROR' if span_ > 1.3 else False)
+        if not wrap_:
             once_uv(me)
-        me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12, repeat=(key == 0x5c07b56ad05c8a36))))
+        me.materials.append(backed(art_material(f'of_fac1c_{k}_banner', im, 0.55, 0.12, repeat=wrap_)))
         for p_ in me.polygons:   # (each printed side 6 mm out along its own facing, so a two-sided banner's two prints never fight)
             for vi in p_.vertices:
                 me.vertices[vi].co += p_.normal * 0.006
