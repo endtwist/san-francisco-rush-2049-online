@@ -899,7 +899,7 @@ int hle_render2_frame(HleRebuild *rebuild, const HleRenderer *r, const HleFrame 
                 if (look && m4_invert(call->mv, toModel)) {   /* the frame's positions are the model's times mv */
                     size_t len = 0;
                     int triangles = 0;
-                    unsigned char *blob = wheel_mesh(r, f, call, toModel, sheen, &len, &triangles);
+                    unsigned char *blob = wheel_mesh(r, f, call, toModel, sheen || wheel, &len, &triangles);   /* (a wheel's tyre is alpha blended with soft edges: kept, not taken for smoke) */
                     if (blob && lib) {
                         if (part_lib_merge(lib, blob)) lib->quiet = 0; else lib->quiet++;
                         if (lib->ntris > lib->sent) {

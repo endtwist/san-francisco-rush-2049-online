@@ -255,7 +255,7 @@ fn sample_material(in: VertexOut, frontFacing: bool) -> MaterialSample {
         // the rubber at least the dark grey the game's look shows its tyres in (its texels, near black, read as no tyre at all on the
         // night road: the rims floated over it); the cars' fill (above) then lights it as the look does
         let rubber = 1.0 - metal;
-        let lifted = max(m.base.rgb, vec3f(0.03));
+        let lifted = max(m.base.rgb, vec3f(0.06));
         m.base = vec4f(mix(m.base.rgb, lifted, rubber), m.base.a);
     } else if (shading == 3u) {
         // a car's light card: its object's colour and emission (r2_cars.c)
