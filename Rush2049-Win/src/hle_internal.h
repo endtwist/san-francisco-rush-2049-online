@@ -720,7 +720,8 @@ typedef struct {
     GLint locPicture, locBlur, locShade;
     GLuint fbo, art, depth;     /* the 4:3 background picture (RGBA8, mipmapped) and its depth */
     int artW, artH, levels;
-    unsigned char *keep;        /* per draw of keepFrame: 1 = a background draw */
+    unsigned char *keep;        /* per draw of keepFrame: nonzero = a background draw (1 the picture's rectangles, 2 a layer
+                                 * under them or a clear) */
     int keepCap, keepFound, keepValid;
     uint64_t keepFrame;
     int ready;                  /* the picture is drawn for readyFrame at readyW x readyH */
@@ -738,6 +739,12 @@ typedef struct {
     int cover, coverLook;       /* <KEY>.cover: it covers the whole target (the title screen); with the page's look */
     float coverPic[4], coverRows;   /* the game's picture's rectangle in it (px); the share of its height kept on the target */
     GLint locCover, locCoverPic;
+    /* NEW: "layers 1" in the .cover (the menus' background, tools/remaster/menubg.py): the wide picture has holes, and what shows in
+     * them is the background's under-layers (the moving glow), drawn alone into the 4:3 picture and mirrored about its edges */
+    int coverLayers;
+    GLint locLayers;
+    unsigned char *under;       /* per draw: an under-layer of the background (keep == 2) */
+    int underCap;
 } HleBackdrop;
 
 /* sampler key bits: modeS (2) | modeT (2) | linear | mip | anisotropic */

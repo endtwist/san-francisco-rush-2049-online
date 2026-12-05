@@ -47,11 +47,12 @@
 #             committed with the pack; run the script alone for the repository's pack:
 #             tools/remaster/title_hd.py --art remaster-art/title.jpg --out Rush2049-Mac/Resources/pack
 #
-#   menu      tools/remaster/menu_hd.py (with menu art in remaster-art/menu/: background.png, background2.png, pieces/): the
-#             menus' background strips and pieces (pills, A/B balls, cursor, arrow, swirl texture) at 8x into OUT/local/textures,
-#             likewise committed:
+#   menu      tools/remaster/menu_hd.py (with menu art in remaster-art/menu/: background.png, background2.png, pieces/,
+#             wide/background.png): the menus' background strips and pieces (pills, A/B balls, cursor, arrow, the glow texture)
+#             at 8x into OUT/local/textures and the background's wide picture into OUT/local/wide, likewise committed. The
+#             glowing blue background, its glow and its wide picture are drawn by tools/remaster/menubg.py (render --pack OUT):
 #             tools/remaster/menu_hd.py --out Rush2049-Mac/Resources/pack --background remaster-art/menu/background.png \
-#               --background2 remaster-art/menu/background2.png --pieces remaster-art/menu/pieces
+#               --pieces remaster-art/menu/pieces --own-palette-only --wide remaster-art/menu/wide/background.png
 #
 # Use: RUSH_PACK=OUT (Mac app, Windows app), or the user default `defaults write Rush2049 Pack OUT` (Mac);
 # the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
@@ -127,7 +128,8 @@ if [ -d "$MENU" ]; then
   MENU_ARGS=()
   [ -f "$MENU/background.png" ] && MENU_ARGS+=(--background "$MENU/background.png")
   [ -f "$MENU/background2.png" ] && MENU_ARGS+=(--background2 "$MENU/background2.png")
-  [ -d "$MENU/pieces" ] && MENU_ARGS+=(--pieces "$MENU/pieces")
+  [ -d "$MENU/pieces" ] && MENU_ARGS+=(--pieces "$MENU/pieces" --own-palette-only)
+  [ -f "$MENU/wide/background.png" ] && MENU_ARGS+=(--wide "$MENU/wide/background.png")
   [ ${#MENU_ARGS[@]} -eq 0 ] || "$PY3" "$HERE/menu_hd.py" --out "$OUT" "${MENU_ARGS[@]}"
 fi
 echo "[pack] done: $OUT (coverage: $WORK/survey.md, review sheets: $WORK/review)"

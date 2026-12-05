@@ -334,9 +334,9 @@ int hle_wide_backdrop_draws(const HleFrame *f, const uint8_t *verts, unsigned ch
         for (int k = 0; k < i;) {   /* under it: the clears, the layers that tile the frame without writing depth */
             const Box *b = &boxes[k];
             if (f->draws[k].kind == 2 && has[k] && b->x0 <= BACKDROP_EDGE && b->y0 <= BACKDROP_EDGE && b->x1 >= W - BACKDROP_EDGE &&
-                b->y1 >= H - BACKDROP_EDGE) { keep[k++] = 1; continue; }
+                b->y1 >= H - BACKDROP_EDGE) { keep[k++] = 2; continue; }
             int e = backdrop_fits(&s, k, FIT_LAYER) ? tiling_run(&s, k, FIT_LAYER) : -1;
-            if (e > k) { for (int m = k; m < e; m++) keep[m] = 1; k = e; } else k++;
+            if (e > k) { for (int m = k; m < e; m++) keep[m] = 2; k = e; } else k++;
         }
         found = 1;
     }

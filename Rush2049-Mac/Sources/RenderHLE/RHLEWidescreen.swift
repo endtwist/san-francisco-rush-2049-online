@@ -219,7 +219,10 @@ enum RHLEWidescreenBackdrop {
     /// state that tile the framebuffer (their areas add up to it; none overlaps another or leaves it), the runs before it that tile
     /// the framebuffer (clipped to it) without writing depth (the layers under it), and the full-framebuffer fills before it (the
     /// colour and depth clears). nil: the frame has no such background.
-    static func draws(of f: RHLEFrame) -> [Bool]? {
+    static func draws(of f: RHLEFrame) -> [Bool]? { background(of: f)?.keep }
+
+    /// draws(of:) and, of those, the layers under the run and the clears (`under`: what shows through the holes of the run's art).
+    static func background(of f: RHLEFrame) -> (keep: [Bool], under: [Bool])? {
         guard f.fbW > 0, f.fbH > 0, !f.draws.isEmpty else { return nil }
         typealias Box = RHLEWidescreenLayout.Box
         let W = Float(f.fbW), H = Float(f.fbH)
@@ -260,15 +263,18 @@ enum RHLEWidescreenBackdrop {
             guard rect(i) else { i += 1; continue }
             guard let end = tilingRun(from: i, fits: rect) else { i += 1; continue }
             var keep = [Bool](repeating: false, count: f.draws.count)
+            var under = keep
             for k in i..<end { keep[k] = true }
             var k = 0
             while k < i {   // under it: the clears, the layers that tile the frame without writing depth
                 let d = f.draws[k]
-                if d.kind == 2, let b = boxes[k], b.x0 <= edge, b.y0 <= edge, b.x1 >= W - edge, b.y1 >= H - edge { keep[k] = true; k += 1; continue }
+                if d.kind == 2, let b = boxes[k], b.x0 <= edge, b.y0 <= edge, b.x1 >= W - edge, b.y1 >= H - edge {
+                    keep[k] = true; under[k] = true; k += 1; continue
+                }
                 let layer = { (n: Int) in n < i && f.draws[n].omL & 0x20 == 0 }   // Z_UPD off
-                if layer(k), let e = tilingRun(from: k, fits: layer) { for n in k..<e { keep[n] = true }; k = e } else { k += 1 }
+                if layer(k), let e = tilingRun(from: k, fits: layer) { for n in k..<e { keep[n] = true; under[n] = true }; k = e } else { k += 1 }
             }
-            return keep
+            return (keep, under)
         }
         return nil
     }

@@ -16,7 +16,8 @@ aspect (the owner's copy is 2560 x 1760: 8x). It is committed in the repository'
      on the picture box-filtered to 320 x 220 (and an affine fit, to check it is not scaled or turned). The picture is moved by
      the translation rounded to whole pixels of the output (no resampling), its edge pixels repeated into the gap.
   3. Each strip is cut from it at its place (rows flipped back to the stored order) and written as
-     PACK_DIR/local/textures/<KEY>.png (8-bit RGB) at --scale times the strip's N64 size.
+     PACK_DIR/local/textures/<KEY>.png (8-bit RGB; RGBA when the picture has transparent pixels, as the menus' background,
+     whose traces are holes) at --scale times the strip's N64 size.
 
 The renderers search PACK_DIR/local before the pack's own textures (hle_tex.c, RHLETextureCache.swift); a replacement is drawn
 in the N64 texture's own texel space at whatever resolution its PNG has, so these strips at 8x sit beside a pack at 2x. The
@@ -88,7 +89,13 @@ def write_picture(art_path, out_dir, scale, images, screen=None, fit_to_n64=True
     if len(strips) == 0:
         sys.exit(f'error: no strips of {sorted(images)} in ' + TABLE)
 
-    art = np.asarray(Image.open(art_path).convert('RGB'), np.float32)
+    src = Image.open(art_path)
+    alpha = None
+    if src.mode in ('RGBA', 'LA', 'PA') or (src.mode == 'P' and 'transparency' in src.info):
+        a = np.asarray(src.convert('RGBA'))[..., 3]
+        if a.min() < 255:
+            alpha = a.astype(np.float32)   # a picture with holes (the menus' background: its traces show the glow under it)
+    art = np.asarray(src.convert('RGB'), np.float32)
     h0, w0 = art.shape[:2]
     if abs(w0 / h0 - PICTURE_W / PICTURE_H) > 0.01:
         sys.exit(f'error: {art_path} is {w0}x{h0}, not of the picture\'s {PICTURE_W}:{PICTURE_H} aspect')
@@ -96,6 +103,8 @@ def write_picture(art_path, out_dir, scale, images, screen=None, fit_to_n64=True
     if (w0, h0) != (W, H):
         art = cv2.resize(art, (W, H), interpolation=cv2.INTER_AREA if w0 > W else cv2.INTER_LANCZOS4)
         art = np.clip(art, 0, 255)
+        if alpha is not None:
+            alpha = np.clip(cv2.resize(alpha, (W, H), interpolation=cv2.INTER_AREA if w0 > W else cv2.INTER_LANCZOS4), 0, 255)
 
     if fit_to_n64:
         reference = n64_picture(strips, images)
@@ -111,6 +120,9 @@ def write_picture(art_path, out_dir, scale, images, screen=None, fit_to_n64=True
             sys.exit(f'error: {art_path} is framed {dx}, {dy} px from the N64 picture: more than two texels')
         padded = np.pad(art, ((max(dy, 0), max(-dy, 0)), (max(dx, 0), max(-dx, 0)), (0, 0)), mode='edge')
         art = padded[max(-dy, 0):max(-dy, 0) + H, max(-dx, 0):max(-dx, 0) + W]
+        if alpha is not None:
+            padded = np.pad(alpha, ((max(dy, 0), max(-dy, 0)), (max(dx, 0), max(-dx, 0))), mode='edge')
+            alpha = padded[max(-dy, 0):max(-dy, 0) + H, max(-dx, 0):max(-dx, 0) + W]
         cc_after, rest = fit(reference, art, cv2.MOTION_TRANSLATION)
         print(f'[{label}] {art_path} {w0}x{h0} -> {W}x{H} ({s}x); framing vs the N64 picture: '
               f'{float(shift[0, 2]):+.3f}, {float(shift[1, 2]):+.3f} texels (correlation {cc:.4f}, affine scale '
@@ -120,6 +132,8 @@ def write_picture(art_path, out_dir, scale, images, screen=None, fit_to_n64=True
         print(f'[{label}] {art_path} {w0}x{h0} -> {W}x{H} ({s}x); taken as framed on the texel grid (not fitted)')
 
     art = np.clip(np.round(art), 0, 255).astype(np.uint8)
+    if alpha is not None:
+        art = np.dstack([art, np.clip(np.round(alpha), 0, 255).astype(np.uint8)])
     out = os.path.join(out_dir, 'local', 'textures')
     os.makedirs(out, exist_ok=True)
     total = 0
@@ -128,7 +142,7 @@ def write_picture(art_path, out_dir, scale, images, screen=None, fit_to_n64=True
         left = images[image] * s
         strip = np.ascontiguousarray(art[top:bottom, left:left + w * s][::-1])
         path = os.path.join(out, key + '.png')
-        Image.fromarray(strip, 'RGB').save(path, compress_level=9)
+        Image.fromarray(strip, 'RGBA' if alpha is not None else 'RGB').save(path, compress_level=9)
         total += os.path.getsize(path)
     print(f'[{label}] {len(strips)} strips -> {out} ({total} bytes)')
 
