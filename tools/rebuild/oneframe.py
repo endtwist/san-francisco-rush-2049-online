@@ -2671,6 +2671,9 @@ ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: (2.2, (0.18, 1.0, 0.3))}   # the start r
 GAME_DRAWN = {0xd096ff03d9a7be32}   # (phase 1h) the start lights: venue geometry shown as the game draws it
 
 
+FLAG_KEY = 0x5c07b56ad05c8a36
+
+
 def game_material(name, im):
     """(phase 1g) a game object as the game draws it: the texels as they are (unlit), cut out by their alpha; both sides"""
     m = bpy.data.materials.get(name)
@@ -2685,13 +2688,28 @@ def game_material(name, im):
     out = next(nd for nd in nt.nodes if nd.type == 'OUTPUT_MATERIAL')
     ti = nt.nodes.new('ShaderNodeTexImage')
     ti.image = im
-    ti.interpolation = 'Closest'
+    # (phase 1h lane 5: the start flags' checker is filtered as the game filters it (its material: bilerp), soft-edged checks, never
+    # nearest-texel blocks)
+    ti.interpolation = 'Linear' if name.endswith('5c07b56ad05c8a36') else 'Closest'
     a = np.empty(len(im.pixels), np.float32)
     im.pixels.foreach_get(a)
     al = a[3::4]
     binary = bool(((al > 0.02) & (al < 0.98)).mean() < 0.02)
     em = nt.nodes.new('ShaderNodeEmission')
-    nt.links.new(ti.outputs['Color'], em.inputs['Color'])
+    if name.endswith('5c07b56ad05c8a36'):
+        # (the cloth's folds shade as GL draws them: darker where the cloth turns away from the eye, over smooth normals)
+        lw = nt.nodes.new('ShaderNodeLayerWeight')
+        lw.inputs['Blend'].default_value = 0.5
+        sh = nt.nodes.new('ShaderNodeMath'); sh.operation = 'MULTIPLY_ADD'
+        sh.inputs[1].default_value = -0.6; sh.inputs[2].default_value = 1.0
+        nt.links.new(lw.outputs['Facing'], sh.inputs[0])
+        mu = nt.nodes.new('ShaderNodeMix'); mu.data_type = 'RGBA'; mu.blend_type = 'MULTIPLY'
+        mu.inputs['Factor'].default_value = 1.0
+        nt.links.new(ti.outputs['Color'], mu.inputs['A'])
+        nt.links.new(sh.outputs[0], mu.inputs['B'])
+        nt.links.new(mu.outputs['Result'], em.inputs['Color'])
+    else:
+        nt.links.new(ti.outputs['Color'], em.inputs['Color'])
     tr = nt.nodes.new('ShaderNodeBsdfTransparent')
     mix = nt.nodes.new('ShaderNodeMixShader')
     if binary:
@@ -2853,6 +2871,28 @@ def phase1b_buildings(sc, base_col, col, d):
             src['game_copy'] = 1
             continue
         seen_go.setdefault(src['n64_tex'], []).append((c, ext))
+    # (phase 1h lane 5: the start flags (5c07) are the game's cloth animation: at each of the three flags the dump holds eight frames
+    # of the hanging cloth (6 to 216 vertices, 0.6 to 5.5 m long), and the game draws one of them a field. Drawn together they read
+    # as stiff stacked boards; each flag is drawn once, as its fully hung frame (the most triangles: the cloth's wave), the rest
+    # copies)
+    flag_at = {}
+    for src in [o for o in base_col.objects if o.name in gobj and int(o['n64_tex'], 16) == FLAG_KEY]:
+        vs = [src.matrix_world @ v.co for v in src.data.vertices]
+        if not vs:
+            continue
+        c = sum(vs, Vector()) / len(vs)
+        key_ = next((k_ for k_ in flag_at if (Vector((k_[0], k_[1])) - c.xy).length < 2.0), (c.x, c.y))
+        flag_at.setdefault(key_, []).append(src)
+    for grp in flag_at.values():
+        keep = max(grp, key=lambda o: (len(o.data.polygons), o.name))
+        for p_ in keep.data.polygons:
+            p_.use_smooth = True
+        for o in grp:
+            if o is keep:
+                o.pop('game_copy', None)
+            else:
+                o['game_copy'] = 1
+    print('GAME OBJECT start flags', len(flag_at), 'drawn as', sorted(max(g, key=lambda o: (len(o.data.polygons), o.name)).name[-4:] for g in flag_at.values()))
     print('GAME OBJECT copies drawn once', sum(1 for o in base_col.objects if o.get('game_copy')))
     # (phase 1h: the start lights -- venue geometry the game draws as it is, its texels in its own blend, never rebuilt: the original's
     # piece with the game's material, in every frame)
