@@ -401,10 +401,11 @@ def collar_glass(name, rgb):
             nt.nodes.remove(nd)
     out = next(nd for nd in nt.nodes if nd.type == 'OUTPUT_MATERIAL')
     tr = nt.nodes.new('ShaderNodeBsdfTransparent')
-    tr.inputs['Color'].default_value = (*[float(0.25 + 0.75 * x) for x in rgb], 1)
+    tr.inputs['Color'].default_value = (*[float(0.1 + 0.9 * x) for x in rgb], 1)
     gl = nt.nodes.new('ShaderNodeBsdfGlossy')
-    gl.inputs['Roughness'].default_value = 0.05
-    gl.inputs['Color'].default_value = (*[float(0.5 + 0.5 * x) for x in rgb], 1)
+    gl.inputs['Roughness'].default_value = 0.08
+    gl.inputs['Color'].default_value = (*[float(0.12 + 0.3 * x) for x in rgb], 1)   # (a dark gloss: the sky's and the fill's
+    # reflection must not wash the band's violet out to lavender)
     fr = nt.nodes.new('ShaderNodeFresnel')
     fr.inputs['IOR'].default_value = 1.5
     mx = nt.nodes.new('ShaderNodeMixShader')
@@ -592,6 +593,13 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
             if len(mid):
                 gt = tuple(float(x) * 0.35 for x in srgb2lin(np.median(mid, 0)))
         out.append(office_glass(f'of_fac1d_{key}_office', np.clip(lc / max(float(lc.max()), 1e-3), 0, 1), tint=gt, strength=0.0))
+        if st.get('ribbons'):   # (its coloured glass reads at night as the texture paints it: a faint glow of that colour)
+            bo = out[-1].node_tree.nodes['Principled BSDF']
+            for nd in list(bo.inputs['Emission Color'].links):
+                out[-1].node_tree.links.remove(nd)
+            gc_ = np.array(gt) / max(float(max(gt)), 1e-4)
+            bo.inputs['Emission Color'].default_value = (*[float(x) for x in gc_], 1)
+            bo.inputs['Emission Strength'].default_value = 0.12
         hues = []
         for i in glow_elements(els):   # (the collars in the texture's own hue, saturated: violet or cyan, lit behind tinted glass)
             el = els[i]
@@ -1414,15 +1422,17 @@ def collar(M, rect, world, n, el, glow_mi, umin, umax, up=Vector((0, 0, 1)), fre
     band under a steel cap"""
     u0, va, u1, vb = rect
     lo, hi = (va, vb) if world(u0, va).z < world(u0, vb).z else (vb, va)
-    depth = max(0.35, min(float(el[5]) if len(el) > 5 else 0.3, 1.2) * 1.4)
+    depth = max(0.7, min(float(el[5]) if len(el) > 5 else 0.3, 1.2) * 3.0)   # (thick enough to read as a ring from the street)
     opts = el[-1] if isinstance(el[-1], dict) else {}
     pa, pb = world(u0, lo), world(u1, lo)
     ex = (pb - pa).normalized()
-    ends = tuple(free[i] if abs((u0, u1)[i] - (umin, umax)[i]) < 1e-3 else None for i in (0, 1))
+    # (an end where the band stops short of the face's end -- the texture's dark strip between two rings -- turns back to the wall
+    # as a free end does: each band a wrapped ring, never a flat-ended plate)
+    ends = tuple(free[i] if abs((u0, u1)[i] - (umin, umax)[i]) < 1e-3 else True for i in (0, 1))
     h = abs(world(u0, hi).z - world(u0, lo).z)
     gmi = glass_mi if glass_mi is not None else glow_mi
     if opts.get('taper'):
-        depth = min(2.2, depth * 2.0)   # (the bowl flares well past the rings)
+        depth = min(2.6, depth * 2.0)   # (the bowl flares well past the rings)
         path = collar_path(pa, pb, ex, n, depth, ends, 10)
         K = 8
         zr = h * 0.72   # (the underside curves out to here; above it the lit rim)
@@ -1682,8 +1692,10 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
         oli = next((ix for ix, m_ in enumerate(mats) if m_ and m_.name.endswith('_officelit')), None)
         odi = next((ix for ix, m_ in enumerate(mats) if m_ and m_.name.endswith('_officedim')), None)
         _lum_all = tex[..., :3] @ LUM
-        lit_thr = st.get('office_lit', max(0.45, float(np.percentile(_lum_all, 96))) if st.get('ribbons') else 0.45)
-        dim_thr = st.get('office_dim', 9.0 if st.get('ribbons') else 0.2)
+        # (a ribbon tower's texture is its night windows: its brightest texels lit, its next brightest dim -- b198's blue speckle,
+        # c8a0's white bars, 1699's yellow lights over its blue)
+        lit_thr = st.get('office_lit', float(np.percentile(_lum_all, 92)) if st.get('ribbons') else 0.45)
+        dim_thr = st.get('office_dim', float(np.percentile(_lum_all, 75)) if st.get('ribbons') else 0.2)
         for kind, rect, el, ei, mir, mxx, full, vr, ux in openings:
             u0, v0, u1, v1 = rect
             lo_v, hi_v = (v0, v1) if world(0, v0).z < world(0, v1).z else (v1, v0)
@@ -2276,7 +2288,10 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         grn = rgb[(rgb[:, 1] > rgb[:, 0]) & (rgb[:, 1] > rgb[:, 2])]
         gl = srgb2lin(np.median(grn, 0)) if len(grn) else np.array([0.05, 0.12, 0.03])
         gl = _floor(gl, 0.13)   # (phase 1e: lifted -- it read too dark in its crops: the texture's greens at a value that reads)
-        me.materials.append(no_tangent(pbr(f'of_fac1c_{k}_grass', 'leafy_grass', 1.2, _tint_of(tex, 'leafy_grass', art, floor=0.16), 0.85)))
+        # (the grass in the texture's own grass green -- its green texels, not its brightest, which are the tan path -- lifted to read)
+        g_tint = tuple(float(x) for x in np.clip(_floor(srgb2lin(np.median(grn, 0)) if len(grn) else np.array([0.05, 0.12, 0.03]), 0.16)
+                                                  / np.maximum(tex_mean(f'{art}/leafy_grass_albedo.png'), 1e-3), 0, 4))
+        me.materials.append(no_tangent(pbr(f'of_fac1c_{k}_grass', 'leafy_grass', 1.2, g_tint, 0.85)))
         me.materials.append(paint(f'of_fac1c_{k}_shrub', gl, 0.85, 0.4))   # (the shrubs: the texture's green, matte leaves' bump)
         me.materials.append(flat_material(f'of_fac1c_{k}_pink', tuple(float(x) for x in pink), 0.6))
         me.materials.append(flat_material(f'of_fac1c_{k}_orange', tuple(float(x) for x in orng), 0.6))

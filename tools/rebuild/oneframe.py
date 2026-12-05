@@ -2378,11 +2378,14 @@ def chainlink_fence(src, col):
 
 
 # game objects the game draws additively (light added to the frame): key -> emission strength
-ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: 6.0}   # the start rockets' GREENFLAME thrusters
+# (GREENFLAME is an intensity-alpha texture -- grey 17 everywhere, its flame in the alpha -- that the game colours green as it draws
+# it: the light is its alpha in the flame's green)
+ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: (2.2, (0.18, 1.0, 0.3))}   # the start rockets' GREENFLAME thrusters
 
 
-def additive_material(name, im, strength):
-    """an additive game object: the texels' colour (times their alpha) as light over a fully transparent surface, both sides"""
+def additive_material(name, im, spec):
+    """an additive game object: its texels' alpha in its colour as light over a fully transparent surface, both sides"""
+    strength, tint = spec
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -2395,7 +2398,7 @@ def additive_material(name, im, strength):
     ti.interpolation = 'Linear'
     mul = nt.nodes.new('ShaderNodeMix'); mul.data_type = 'RGBA'; mul.blend_type = 'MULTIPLY'
     mul.inputs['Factor'].default_value = 1.0
-    nt.links.new(ti.outputs['Color'], mul.inputs['A'])
+    mul.inputs['A'].default_value = (*tint, 1.0)
     nt.links.new(ti.outputs['Alpha'], mul.inputs['B'])
     em = nt.nodes.new('ShaderNodeEmission')
     em.inputs['Strength'].default_value = strength
@@ -2507,6 +2510,8 @@ def phase1b_buildings(sc, base_col, col, d):
                 # behind: an emission of the texels' green over a fully transparent surface, never a dark shape)
                 src.data.materials.clear()
                 src.data.materials.append(additive_material('of_go_' + src['n64_tex'], im_, ADDITIVE_OBJECTS[int(src['n64_tex'], 16)]))
+                for vis in ('visible_diffuse', 'visible_glossy', 'visible_transmission', 'visible_shadow', 'visible_volume_scatter'):
+                    setattr(src, vis, False)   # (a sprite the game adds to the frame: seen, lighting nothing, casting nothing)
             src.hide_render = True
     print('GAME OBJECTS left to the game', len(gobj), sorted({n[4:20] for n in gobj}))
     cc_src = [o for o in base_col.objects if int(o['n64_tex'], 16) in F2.CABLECAR and o.name not in gobj]
@@ -2679,6 +2684,13 @@ def crops1b():
     sky = sc.world
     flat_w = bpy.data.worlds.new('of_crop_flat')
     flat_w.color = (0.08, 0.08, 0.09)
+    MAINF = {}
+    sp_ = os.path.join(OUT, 'structures.json')
+    if os.path.exists(sp_):
+        for b in json.load(open(sp_))['buildings']:
+            for f in b['faces']:
+                if f[3] == 'main facade':
+                    MAINF.setdefault(f[1], []).append(f)
     for key in keys:
         k = '%016x' % key
         srcs = [o for o in base_col.objects if o['n64_tex'] == k]
@@ -2688,11 +2700,17 @@ def crops1b():
         def wall_area(o):
             return sum(p.area for p in o.data.polygons if abs(p.normal.z) < 0.5) * (0.5 if o.get('stretch_only') else 1.0) + 1e-6 * sum(p.area for p in o.data.polygons)
         src = max([o for o in srcs if o.name in by_src] or srcs, key=wall_area)   # (a piece something was built for)
+        # (phase 1e: framed on the key's largest main facade (structures.json), not the piece's largest wall -- a side is plain now)
+        mf = [(f[4], f[0], f[5]) for f in MAINF.get(k, []) if f[0] in by_src and bpy.data.objects.get(f[0])]
+        if mf:
+            src = bpy.data.objects[max(mf)[1]]
         mw = src.matrix_world
         vs = [mw @ v.co for v in src.data.vertices]
         c = sum(vs, Vector()) / len(vs)
         mine = by_src.get(src.name, [])
         on = Vector(mine[0]['out_n']) if mine and mine[0].get('out_n') else None
+        if mf:
+            on = Vector(max(mf)[2])
         polys = sorted(src.data.polygons, key=lambda p_: -p_.area)
         flatp = abs((mw.to_3x3() @ polys[0].normal).normalized().z) > 0.7
         grp = [o for o in mine if o.get('replaces_all') or o.get('crop_whole')]
