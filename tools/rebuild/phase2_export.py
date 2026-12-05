@@ -110,6 +110,49 @@ def obj_class(o):
 
 
 # ---------------------------------------------------------------- prep
+def orient(col):
+    """faces built facing into their building turned outward (Cycles shades either side toward the camera, so phase 1f's frames never
+    showed them; a bake gathers light on the side the normal faces, and render2 culls back faces): per face of the built objects, two
+    rays from just off its middle, along its normal and against it, through the whole scene; a face whose normal side is enclosed
+    (a hit within 0.6 x the other side's free distance and under 25 m) is flipped"""
+    from mathutils.bvhtree import BVHTree
+    obs = [o for o in col.objects if o.type == 'MESH' and not o.name.startswith(('of_tree_', 'of_grasscards_', 'of_paint_', 'lamp_'))
+           and not o.get('p2_room') and len(o.data.polygons)]
+    verts, polys = [], []
+    for o in obs:
+        mw = o.matrix_world
+        b = len(verts)
+        verts += [mw @ v.co for v in o.data.vertices]
+        polys += [tuple(b + i for i in p.vertices) for p in o.data.polygons]
+    bv = BVHTree.FromPolygons(verts, polys)
+    flipped = 0
+    t0 = time.time()
+    for o in obs:
+        mw = o.matrix_world
+        nm = mw.to_3x3().inverted().transposed()
+        flip = []
+        for p in o.data.polygons:
+            if p.area < 1e-4:
+                continue
+            c = mw @ p.center
+            n = (nm @ p.normal).normalized()
+            d = []
+            for sgn in (1.0, -1.0):
+                hit = bv.ray_cast(c + n * (0.02 * sgn), n * sgn, 200.0)
+                d.append(hit[3] if hit[0] is not None else 200.0)
+            if d[0] < 25.0 and d[0] < 0.6 * d[1]:
+                flip.append(p.index)
+        if flip:
+            bm = bmesh.new()
+            bm.from_mesh(o.data)
+            bm.faces.ensure_lookup_table()
+            bmesh.ops.reverse_faces(bm, faces=[bm.faces[i] for i in flip])
+            bm.to_mesh(o.data)
+            bm.free()
+            flipped += len(flip)
+    say('ORIENT', flipped, 'faces turned outward of', len(polys), 'on', len(obs), 'objects', round(time.time() - t0), 's')
+
+
 def relink_images():
     """every file image found: by its path (from the repository's root), else by its file name under the tree pack's textures and phase
     1f's tex folder; the ones still missing listed (Cycles renders them magenta)"""
@@ -243,7 +286,8 @@ def stage_prep():
             shown += 1
     say('STRETCH shown', shown, 'stretch-only pieces; left out', gone, '(stand-ins, game objects, hidden)')
     # 2. as oneframe_export: the ground on the game's collision, grass cards, the road's paint decal, cut grown meshes, trees
-    OE.raise_ground(col)
+    # (no OE.raise_ground: the approved geometry as it is -- moved onto the game's collision vertex by vertex, the cable car's
+    # concrete bands rose over their rails in a sawtooth)
     for o in col.objects:
         for md in o.modifiers:
             if md.type == 'NODES' and md.node_group and md.node_group.name.startswith('of_grass'):
@@ -312,6 +356,7 @@ def stage_prep():
         if o.type == 'MESH' and len(o.data.polygons) == 0:
             bpy.data.objects.remove(o, do_unlink=True)
     say('ROOMS split off', nrooms, 'objects (bake scene only)')
+    orient(col)
     # 5. classes and uv sets
     obs = [o for o in col.objects if o.type == 'MESH' and not o.get('p2_room')]
     cls = {o.name: obj_class(o) for o in obs}
@@ -327,13 +372,15 @@ def stage_prep():
             if s.material and s.material.name not in specs:
                 specs[s.material.name] = OE.read_material(s.material)
     xmats = {n: OE.export_material(sp) for n, sp in specs.items()}
+    for n in specs:   # (the originals kept in the prep file: the bake reads their procedural roughness)
+        bpy.data.materials[n].use_fake_user = True
     for o in keep:
         OE.make_uvx(o, specs)
         for i, s in enumerate(o.data.materials):
             if s and s.name in xmats:
                 o.data.materials[i] = xmats[s.name]
     # 5b. the lightmap's islands: baked, tiled, tree objects (welded first)
-    lmobs = [o for o in obs if cls[o.name] in ('baked', 'tiled', 'tree')]
+    lmobs = [o for o in obs if cls[o.name] in ('baked', 'tiled', 'tree', 'fence')]
     t0 = time.time()
     bpy.ops.object.select_all(action='DESELECT')
     weld = [o for o in lmobs if cls[o.name] != 'tiled']   # (the tiled ones keep their loops)
@@ -464,6 +511,13 @@ def lm_from_surface(obs, grounds, down):
             u = sum(wi * luv[li].uv[0] for wi, li in zip(w, gp.loop_indices))
             v = sum(wi * luv[li].uv[1] for wi, li in zip(w, gp.loop_indices))
             return (u, v)
+        def lookup_face(pw):
+            best = None
+            for g, bv, inv in trees:
+                hit = bv.find_nearest(inv @ pw, 0.5)
+                if hit[0] is not None and (best is None or hit[3] < best[3]):
+                    best = (g, g.data.polygons[hit[2]], inv, hit[3])
+            return best[:3] if best else None
         for p in me.polygons:
             if down:
                 foot = mw @ (sum((me.vertices[v].co for v in p.vertices), Vector()) / len(p.vertices))
@@ -473,13 +527,18 @@ def lm_from_surface(obs, grounds, down):
                     miss += 1
                     continue
                 out[list(p.loop_indices)] = uv
-            else:
+            else:   # (every corner on the road face under the decal face's middle: one island, never across the atlas)
+                hit = lookup_face(mw @ p.center)
+                if hit is None:
+                    miss += 1
+                    continue
+                g, gp, inv = hit
+                luv = g.data.uv_layers['LM'].data
                 for li in p.loop_indices:
-                    uv = lookup(mw @ me.vertices[me.loops[li].vertex_index].co)
-                    if uv is None:
-                        miss += 1
-                        continue
-                    out[li] = uv
+                    pl = inv @ (mw @ me.vertices[me.loops[li].vertex_index].co)
+                    w = poly_3d_calc([g.data.vertices[v].co for v in gp.vertices], pl)
+                    out[li] = (sum(wi * luv[lj].uv[0] for wi, lj in zip(w, gp.loop_indices)),
+                               sum(wi * luv[lj].uv[1] for wi, lj in zip(w, gp.loop_indices)))
             n += 1
         (me.uv_layers.get('LM') or me.uv_layers.new(name='LM')).data.foreach_set('uv', out.ravel())
         o['p2_lm'] = 1
@@ -771,7 +830,8 @@ def fence_plane(col):
         w = 2 * r / spacing   # wire width in tile units (period = one spacing across and up)
         dist1 = np.abs(((u + v) % 1.0) - 0.5)
         dist2 = np.abs(((u - v) % 1.0) - 0.5)
-        cov = np.clip((w * 0.5 / math.sqrt(2) - np.minimum(dist1, dist2) + 0.5 / N) * N, 0, 1)
+        # (dist1, dist2 are along u + v and u - v: the perpendicular distance times sqrt 2; a wire's half width w / 2 there is w / sqrt 2)
+        cov = np.clip((w / math.sqrt(2) - np.minimum(dist1, dist2) + 0.5 / N) * N, 0, 1)
         img = np.zeros((N, N, 4), np.float32)
         img[..., :3] = OE.lin2srgb(np.array(base))
         img[..., 3] = cov
@@ -1041,7 +1101,7 @@ def stage_bake():
     for o in col.objects:
         if o.get('p2_class') in ('cards', 'decal', 'fence'):
             o.visible_shadow = o.visible_diffuse = o.visible_glossy = o.visible_transmission = o.visible_camera = False
-            o.hide_render = True
+            o.hide_render = o.get('p2_class') != 'fence'   # (the fence's plane a bake target only: the wire's curves are its light)
     # (light linking: the facade wash lights only its receivers' collection -- a proxy is joined from objects of the same receiver
     # collections and linked into them)
     recv = {l.light_linking.receiver_collection for l in bpy.data.objects if l.type == 'LIGHT' and l.light_linking.receiver_collection}
@@ -1088,12 +1148,27 @@ def stage_bake():
     tiled_p = join_proxy(tl_, 'p2_bake_tiled')
     tiled_p['p2_class'] = 'tiled'
     trees_p = [join_proxy([o for o in lmall if o.get('p2_class') == 'tree'], 'p2_bake_trees')]
-    lmobs = proxies + [tiled_p] + trees_p
+    lmobs = proxies + [tiled_p] + trees_p + [o for o in lmall if o.get('p2_class') == 'fence']
     if not os.path.exists(os.path.join(WORK, 'lightmap.npy')):
         img = float_image('p2_lightmap', LMSIZE)
         mats = {s.material for o in lmobs for s in o.material_slots if s.material}
         bake_pass(lmobs, 'DIFFUSE', LM_SAMPLES, {m: img for m in mats}, 'LM', pass_filter={'DIRECT', 'INDIRECT'}, margin=8)
         np.save(os.path.join(WORK, 'lightmap.npy'), pixels(img).astype(np.float32))
+        bpy.data.images.remove(img)
+    # 2b. two-sided surfaces (the trees' cards, the chain link's plane): their back side's light too (Cycles shades a card on the side
+    # the camera sees; the lightmap has one value per texel: export takes the mean of the two sides)
+    two = trees_p + [o for o in lmall if o.get('p2_class') == 'fence']
+    if two and not os.path.exists(os.path.join(WORK, 'lightmap_back.npy')):
+        for o in two:
+            bm = bmesh.new()
+            bm.from_mesh(o.data)
+            bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+            bm.to_mesh(o.data)
+            bm.free()
+        img = float_image('p2_lightmap_back', LMSIZE)
+        mats = {s.material for o in two for s in o.material_slots if s.material}
+        bake_pass(two, 'DIFFUSE', LM_SAMPLES // 2, {m: img for m in mats}, 'LM', pass_filter={'DIRECT', 'INDIRECT'}, margin=8)
+        np.save(os.path.join(WORK, 'lightmap_back.npy'), pixels(img).astype(np.float32))
         bpy.data.images.remove(img)
     # 3. the tiled surfaces' roughness and metallic in the lightmap's layout (render2 samples them on TEXCOORD_1)
     tiled = [tiled_p]
@@ -1217,6 +1292,10 @@ def stage_export():
             'disk MB', round((d1 + d2 + d3 + d4) / 2 ** 20, 1), 'gpu MB', round((g1 + g2 + g3 + g4) / 2 ** 20, 1))
     # the lightmap: x pi (render2: albedo / pi x it), denoised in the islands, RGBM range 16 in BC3
     lm = np.load(os.path.join(WORK, 'lightmap.npy'))
+    if os.path.exists(os.path.join(WORK, 'lightmap_back.npy')):   # (two-sided surfaces: the mean of their sides)
+        lb = np.load(os.path.join(WORK, 'lightmap_back.npy'))
+        two = lb[..., 3] > 0.5
+        lm[two, :3] = 0.5 * (lm[two, :3] + lb[two, :3])
     lmask = lm[..., 3] > 0.5
     px = denoise(lm[..., :3], lmask) * math.pi
     px = dilate(px, lmask, 4)
@@ -1321,7 +1400,7 @@ def stage_export():
             for nm_ in ('LMA', 'LM'):
                 me.uv_layers.new(name=nm_).data.foreach_set('uv', keep_[nm_])
             me.uv_layers['LMA'].active = True
-        elif c in ('tiled', 'tree', 'decal', 'cards') and 'LM' in me.uv_layers:
+        elif c in ('tiled', 'tree', 'decal', 'cards', 'fence') and 'LM' in me.uv_layers:
             for l in [l for l in me.uv_layers if l.name not in ('UVX', 'LM')]:
                 me.uv_layers.remove(l)
             for s in o.material_slots:
@@ -1379,10 +1458,10 @@ def stage_export():
             if 'emit' in page_mats[p]['files']:
                 m['emissiveFactor'] = [1, 1, 1]
                 m.setdefault('extensions', {})['KHR_materials_emissive_strength'] = {'emissiveStrength': page_mats[p]['emax']}
+            m['doubleSided'] = True   # (Cycles shades both sides: a banner, a thin plate seen from behind)
             if n.endswith('_mask'):
                 m['alphaMode'] = 'MASK'
                 m['alphaCutoff'] = 0.5
-                m['doubleSided'] = True
             else:
                 m.pop('alphaMode', None)
         if ex.get('p2_blend') or n.endswith('p2_chainlink'):
