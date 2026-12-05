@@ -53,6 +53,8 @@
 #             glowing blue background, its glow and its wide picture are drawn by tools/remaster/menubg.py (render --pack OUT):
 #             tools/remaster/menu_hd.py --out Rush2049-Mac/Resources/pack --background remaster-art/menu/background.png \
 #               --pieces remaster-art/menu/pieces --own-palette-only --wide remaster-art/menu/wide/background.png
+#             The track-select screen's map of San Francisco (background2.png, wide/background2.png) is drawn by
+#             tools/remaster/trackmap.py (render --pack OUT): menu_hd.py --background2 ... --wide2 remaster-art/menu/wide/background2.png
 #
 # Use: RUSH_PACK=OUT (Mac app, Windows app), or the user default `defaults write Rush2049 Pack OUT` (Mac);
 # the web page's "Choose folder…" (web/shell). Off unless set. View only: the game runs the same with or without it.
@@ -130,6 +132,7 @@ if [ -d "$MENU" ]; then
   [ -f "$MENU/background2.png" ] && MENU_ARGS+=(--background2 "$MENU/background2.png")
   [ -d "$MENU/pieces" ] && MENU_ARGS+=(--pieces "$MENU/pieces" --own-palette-only)
   [ -f "$MENU/wide/background.png" ] && MENU_ARGS+=(--wide "$MENU/wide/background.png")
+  [ -f "$MENU/wide/background2.png" ] && MENU_ARGS+=(--wide2 "$MENU/wide/background2.png")
   [ ${#MENU_ARGS[@]} -eq 0 ] || "$PY3" "$HERE/menu_hd.py" --out "$OUT" "${MENU_ARGS[@]}"
 fi
 echo "[pack] done: $OUT (coverage: $WORK/survey.md, review sheets: $WORK/review)"

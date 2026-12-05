@@ -174,20 +174,21 @@ static int program_ready(HleBackdrop *b)
 }
 
 /* the wide picture of the background whose draws are b->keep: <pack>/local/wide/<KEY>.png for the first of their textures' keys
- * that has one, loaded once per key (0: none) */
+ * that has one, loaded once per key (0: none). Only the picture's own draws (keep 1) count, not the layers under it (keep 2): the
+ * menus' glow quads are the same on every screen that has them, and the track-select picture would find the main menu's. */
 static void wide_lookup(HleRenderer *r, const HleFrame *f, HleBackdrop *b)
 {
     const char *root = r->textures.local.root;
     uint64_t first = 0;
     for (int i = 0; i < f->ndraws && !first; i++)
-        if (b->keep[i] && f->draws[i].tex[0] >= 0 && f->draws[i].tex[0] < f->ntex) first = f->tex[f->draws[i].tex[0]].key;
+        if (b->keep[i] == 1 && f->draws[i].tex[0] >= 0 && f->draws[i].tex[0] < f->ntex) first = f->tex[f->draws[i].tex[0]].key;
     if (b->wideLooked && b->wideKey == first) return;
     if (b->wide) { glDeleteTextures(1, &b->wide); b->wide = 0; }
     b->cover = 0; b->coverLayers = 0;
     b->wideLooked = 1; b->wideKey = first;
     if (!root || !first) return;
     for (int i = 0; i < f->ndraws; i++) {
-        if (!b->keep[i] || f->draws[i].tex[0] < 0 || f->draws[i].tex[0] >= f->ntex) continue;
+        if (b->keep[i] != 1 || f->draws[i].tex[0] < 0 || f->draws[i].tex[0] >= f->ntex) continue;
         char path[1200];
         snprintf(path, sizeof path, "%s/wide/%016llX.png", root, (unsigned long long)f->tex[f->draws[i].tex[0]].key);
         int w = 0, h = 0;
