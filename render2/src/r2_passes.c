@@ -545,7 +545,7 @@ void r2_pass_params(R2Renderer *r)
     wgpuQueueWriteBuffer(r->queue, r->reflResolveParams, 0, rr, sizeof rr);
     float taa[4] = { r->taaBlend, r->historyValid ? 1.0f : 0.0f, 0, 0 };
     wgpuQueueWriteBuffer(r->queue, r->taaParams, 0, taa, sizeof taa);
-    float tone[12] = { r->bloomIntensity, r->lutLogMin, r->lutLogMax, (float)r->lutSize, r->contrast, r->saturation, r->lutSize ? 0.0f : 1.0f,
+    float tone[12] = { r->bloomIntensity, r->lutLogMin, r->lutLogMax, (float)r->lutSize, r->contrast, r->saturation, (r->lutSize && r->rawOutput < 0.5f) ? 0.0f : 1.0f,
                        (float)r->bloomLevels, r->overlayOn ? 1.0f : 0.0f, r->bloomAdd, 0, 0 };
     wgpuQueueWriteBuffer(r->queue, r->toneParams, 0, tone, sizeof tone);
     float bp[4] = { r->bloomThreshold, 0, 0, 0 };

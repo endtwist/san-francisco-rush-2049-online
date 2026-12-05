@@ -281,7 +281,8 @@ struct R2Renderer {
           aoRadius, aoStrength, reflectionResolve, trackLight, roadWet, trackGlow, trackLights, trackLightsNear, carFill, tailCards, carConform,
           contactShadow, contactSettle, contactTilt, contactTiltEase, contactLift, contactTravelUp, contactTravelDown, contactTravelRate, contactTravelRateGround,
           contactReach;
-    float bloomThreshold, bloomAdd;   /* Blender's glare (Bloom) where bloom_add > 0: highlights over the threshold, blurred, added */
+    float bloomThreshold, bloomAdd;
+    float rawOutput;   /* 1: the output linear (no view transform: c^(1/2.2) after exposure), for measuring the HDR image against Cycles' passes */   /* Blender's glare (Bloom) where bloom_add > 0: highlights over the threshold, blurred, added */
     int debugView;
 };
 
