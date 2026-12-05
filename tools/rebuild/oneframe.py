@@ -1711,13 +1711,20 @@ def lighting(sc):
     sc.collection.objects.link(so)
 
 
+def original_replaced(o):
+    """(phase 1h) an original piece of the stretch (n64_base) that the scene rebuilds, or leaves out on purpose (a doubled piece, the
+    bay prisms its front's bays stand in for): hidden in the drive's frames as in field 1429 -- only the game objects, drawn as the game
+    draws them, stand as the original's pieces (the black slabs at fields 1150 and 1381 were these pieces, unhidden and unlit)"""
+    return any(o.name in c.objects for c in o.users_collection if c.name == 'n64_base') and not o.get('game_object')
+
+
 def render_stage(clay=False):
     bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'remaster.blend'), load_ui=False)
     sc = bpy.context.scene
     w, h = map(int, opt('--res', '1920x1080').split('x'))
     for o in sc.objects:   # (phase 1b: the stretch's pieces v2's scene lacks, only from the drive's other cameras)
         if o.get('stretch_only'):
-            o.hide_render = '--stretch' not in argv
+            o.hide_render = '--stretch' not in argv or original_replaced(o)
         if o.get('game_object'):   # (phase 1d: a game object, as the original draws it: the context frames only)
             o.hide_render = '--stretch' not in argv
             o.hide_viewport = False
@@ -2253,6 +2260,9 @@ def standin_ground(base_col, col, keys, d=None):
             bpy.data.objects.remove(o)
             continue
         o.name = 'of_standin_%s_%03d' % (o['n64_tex'], n)
+        # (phase 1h: 3 cm under v2's ground -- a stretch piece that only partly covers one of v2's (its centre elsewhere) lay in v2's
+        # plane, and the two shadowed each other: the black road under the camera at field 1381. v2's surface wins where both are)
+        o.matrix_world.translation.z -= 0.03
         me.materials.clear()
         # (phase 1h: the stretch's road, pavement, plaza and grass in the materials v2's frame gives them -- the road its paint over
         # wet asphalt, its cable car rails; the rest of the ground, which v2 never built, the neutral stand-in)
@@ -2415,7 +2425,8 @@ def structure_roles(base_col, pieces, tri_owner, bvh):
             return min(d for _, d in found)
         return None
     res = STR.analyse(pieces, road, F2.face_groups2, F.convex_hull, ray, street_ahead)
-    json.dump({'buildings': res['buildings']}, open(os.path.join(OUT, 'structures.json'), 'w'), indent=1)
+    if STAGE != 'build1':   # (the builder's check never rewrites the scene's structures)
+        json.dump({'buildings': res['buildings']}, open(os.path.join(OUT, 'structures.json'), 'w'), indent=1)
     cnt = {}
     for b in res['buildings']:
         for f in b['faces']:
@@ -3692,7 +3703,7 @@ def probe():
     sc = bpy.context.scene
     for o in sc.objects:
         if o.get('stretch_only'):
-            o.hide_render = '--stretch' not in argv
+            o.hide_render = '--stretch' not in argv or original_replaced(o)
         if o.type == 'MESH':
             o.hide_viewport = o.hide_render
     eye, fwd, up, fov = camera()
@@ -3717,6 +3728,64 @@ def poly_area(h):
     return abs(sum(h[i][0] * h[(i + 1) % len(h)][1] - h[(i + 1) % len(h)][0] * h[i][1] for i in range(len(h)))) / 2
 
 
+def build1():
+    """(phase 1h, a builder's check) rebuild only the named pieces (--pieces) in OUT's scene, as phase1b_buildings builds them (their
+    roles, street sides, outward faces and room rays from the scene's originals); the new objects replace the scene's for those pieces
+    and the scene is saved to --save (default OUT/build1.blend; never over remaster.blend). RB_DEBUG=<of_ names> prints the builder's
+    face and tile numbers"""
+    from mathutils.bvhtree import BVHTree
+    import oneframe_facade2 as F2
+    F2.SIGN_DIR, F2.TEX_DIR, F2.PACK_DIR = ART, TEX, PACK_TEX
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(OUT, 'remaster.blend'), load_ui=False)
+    sc = bpy.context.scene
+    d = np.load(DUMP, allow_pickle=True)
+    base_col = bpy.data.collections['n64_base']
+    names = [n for n in opt('--pieces', '').split(',') if n]
+    pieces = [o for o in base_col.objects if int(o['n64_tex'], 16) in F2.STRUCT]
+    street = street_sides(base_col)
+    outward = outward_faces(pieces, street)
+    vlist, tris, tri_owner = [], [], []
+    for o in base_col.objects:
+        mw = o.matrix_world
+        b = len(vlist)
+        vlist += [mw @ v.co for v in o.data.vertices]
+        tris += [tuple(b + vi for vi in p.vertices) for p in o.data.polygons]
+        tri_owner += [o.name] * len(o.data.polygons)
+    bvh = BVHTree.FromPolygons(vlist, tris)
+
+    def room_ray(pts, dirn, maxd):
+        best = maxd
+        for q in pts:
+            hit = bvh.ray_cast(q, dirn, maxd)
+            if hit[0] is not None:
+                best = min(best, hit[3])
+        return best
+    keys = set(F2.STRUCT) | set(F2.PROPS)
+    srcs = [base_col.objects[n] for n in names]
+    roles = structure_roles(base_col, [(o, int(o['n64_tex'], 16)) for o in sorted(base_col.objects, key=lambda o: o.name)
+                                       if int(o['n64_tex'], 16) in keys and not o.get('game_object')], tri_owner, bvh)
+    eye = camera()[0]
+    for src in srcs:
+        key = int(src['n64_tex'], 16)
+        tex = tex_array(d, key)
+        mats, kind = F2.struct_materials('%016x' % key, tex, F2.STRUCT[key], pbr, ART, TEX)[:2]
+        seed = zlib.crc32(src.name.encode()) & 0xffff
+        res = F2.build('of_' + src.name, src, key, tex, eye, mats, seed=seed, street=street.get(src.name),
+                       outward=outward.get(src.name), room_ray=room_ray, roles=roles.get(src.name))
+        print('BUILD1', src.name, 'roles', roles.get(src.name), 'result', None if not res else (len(res[0].polygons), res[1], len(res[2])))
+        for old in [o for o in sc.objects if o.get('replaces') == src.name and o.get('facade_kind') and not o.get('banner')]:
+            bpy.data.objects.remove(old)
+        if res:
+            ob = bpy.data.objects.new('of_' + src.name, res[0])
+            for k in ('n64_tex', 'n64_piece', 'n64_seg'):
+                ob[k] = src[k]
+            ob['replaces'] = src.name
+            ob['facade_kind'] = kind
+            if src.get('stretch_only'):
+                ob['stretch_only'] = 1
+            bpy.data.collections['of_facade_receivers_1b'].objects.link(ob)
+    bpy.ops.wm.save_as_mainfile(filepath=opt('--save', os.path.join(OUT, 'build1.blend')))
+
 if STAGE == 'remaster':
     remaster()
 elif STAGE == 'render':
@@ -3737,3 +3806,5 @@ elif STAGE == 'origviews':
     origviews()
 elif STAGE == 'probe':
     probe()
+elif STAGE == 'build1':
+    build1()

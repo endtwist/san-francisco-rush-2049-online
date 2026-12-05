@@ -139,6 +139,9 @@ def analyse(pieces, road, face_groups2, convex_hull, ray=None, street_ahead=None
     # (the original's doubled faces: a face of one piece the same as a face of another piece of the same texture -- the same plane,
     # the same outline: the game draws it twice, once per piece. It is built once, on the first piece; on the others it is
     # 'duplicate', not built -- two facades built in each other shade and hide each other's walls: 7e86 B003, 8b83 B000 / B005)
+    # (phase 1h: of a doubled face the one built is the whole one -- the original draws some faces once whole and once as one of its
+    # triangles (8b83 B098: the 8b83_000 piece is the lower right triangle of the front that its stretch copy _s062 draws whole); the
+    # outline's bounding box is the same, so the larger face is kept and the triangle is the duplicate, whichever piece comes first)
     dupf = set()
     firsts = []
     for i, a in enumerate(info):
@@ -147,12 +150,16 @@ def analyse(pieces, road, face_groups2, convex_hull, ray=None, street_ahead=None
                 continue
             lo = Vector([min(p[k] for p in pts) for k in range(3)])
             hi = Vector([max(p[k] for p in pts) for k in range(3)])
-            hit = next((1 for (k2, i2, n2, lo2, hi2) in firsts if k2 == a['k'] and i2 != i and n2.dot(g['n']) > 0.995
+            ar = _area(pts, g['n'])
+            hit = next((j for j, (k2, i2, n2, lo2, hi2, ar2, fi2) in enumerate(firsts) if k2 == a['k'] and i2 != i and n2.dot(g['n']) > 0.995
                         and (lo - lo2).length < 0.3 and (hi - hi2).length < 0.3), None)
-            if hit:
-                dupf.add((i, fi))
+            if hit is None:
+                firsts.append((a['k'], i, g['n'], lo, hi, ar, fi))
+            elif ar > firsts[hit][5] * 1.2:
+                dupf.add((firsts[hit][1], firsts[hit][6]))
+                firsts[hit] = (a['k'], i, g['n'], lo, hi, ar, fi)
             else:
-                firsts.append((a['k'], i, g['n'], lo, hi))
+                dupf.add((i, fi))
 
     roles = {}
     blds = []

@@ -1793,6 +1793,21 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
             vr0, up0 = min(tiles, key=foot_z)
             # (the house stands upright at the foot, whichever way up the game lays that tile)
             tiles = [(vr0, True) if up0 else ((lambda r, vr0=vr0, H_=st_H: vr0(H_ - r)), True)]
+            # (phase 1h: a foot tile that reaches below the face's foot -- the face is a tile and a sliver tall, and the sliver's tile
+            # is the lowest (8b83's B101 and B104 laid their house 16 m under the street, every bay dropped) -- is the house moved up to
+            # stand on the face's foot, at the texture's own storey height: one tile to |B.z| metres. On a sloping foot it stands on
+            # the foot's highest point, as the game's upright tile does there; down the slope the wall runs on below it)
+            feet_ = [z_ for z_ in (_hull_z(hull, world, umin + (umax - umin) * (0.03 + 0.94 * k_ / 8), False) for k_ in range(9)) if z_ is not None]
+            zfoot_hi = max(feet_) if feet_ else zfoot
+            if foot_z(tiles[0]) < zfoot_hi - 0.3:
+                um_ = (umin + umax) / 2
+                v_foot = (zfoot_hi - O.z - T.z * um_) / B.z
+                sgn = 1.0 if B.z > 0 else -1.0
+                tiles = [((lambda r, a=v_foot, s_=sgn, H_=st_H: a + s_ * r / H_), True)]
+        if os.environ.get('RB_DEBUG') and name in os.environ['RB_DEBUG'].split(','):
+            print('RBDBG', name, fi_, role, 'n', tuple(round(c, 2) for c in n), 'z', round(zfoot, 2), round(ztop, 2), 'u', round(umin, 3), round(umax, 3),
+                  'v', round(vmin, 3), round(vmax, 3), 'Wm', round((umax - umin) * T.length, 2), 'Bz', round(B.z, 3),
+                  'tiles', [(round(world(umin, vr_(0)).z, 2), round(world(umin, vr_(H)).z, 2), up_) for vr_, up_ in tiles])
         for vr, upright in tiles:
             for el in els_f:
                 if el[0] in ('cornice', 'band'):
@@ -1823,6 +1838,9 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
                                 # (a face that is only the upper part of a house -- the original stacks it on the building under
                                 # it: the bay starts at the face's foot where that building holds it up; over sky, none)
                                 el2 = _bay_on_foot(el, rect, vr, hull, world, room_ray, B, O, T)
+                                if os.environ.get('RB_DEBUG') and name in os.environ['RB_DEBUG'].split(','):
+                                    print('RBDBG bay', name, fi_, 'rect u', round(rect[0], 3), round(rect[2], 3), 'z', round(world(rect[0], rect[1]).z, 2),
+                                          round(world(rect[0], rect[3]).z, 2), 'kept' if el2 else 'dropped')
                                 if el2 is None:
                                     continue
                                 el = el2
