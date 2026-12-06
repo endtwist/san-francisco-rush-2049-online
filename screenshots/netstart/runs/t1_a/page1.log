@@ -1,0 +1,54 @@
+[screens] [gl] WebKit / WebKit WebGL / OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))
+[screens] [gl] EXT_depth_clamp on
+[screens] [resources] /res
+[screens] [resources] data/: 6 cartridge ranges mapped (boot.bin + raw resources)
+[screens] [font] ROM font loaded: big 68 glyphs, small 68 glyphs
+[screens] [boot] option Online on (NEW, not original behaviour): MAIN MENU row 5 ONLINE opens the online screens (demo data)
+[screens] [boot] option Start at the title on (NEW, not original behaviour): no MIDWAY legal screen
+[screens] [boot] option Unlock all on (NEW, not original behaviour): every track, arena, car and car part available (the game's ALL CARS / ALL TRACKS / ALL PARTS); nothing of it is saved
+[screens] [pak] RUSH_PAK=none: no accessories
+[screens] [boot] online screens on (NEW, not original behaviour): MAIN MENU row 5 ONLINE, state 0x10000000
+[screens] [boot] gcb_boot_start(/res) = 0; script steps 0
+[audio] running
+Failed to load resource: the server responded with a status of 409 (Conflict)
+[records] name P1: Error: the name P1 belongs to another player
+[screens] [audio] running at 48000 Hz (gamecore mixer -> AudioWorklet)
+[online] host statics left out of snapshots: 3 ranges, 2861644 bytes
+[screens] [texture pack] /res/pack: 1177 textures, 2798 aliases
+[screens] [texture pack] /res/pack/local: 279 textures, 0 aliases
+[screens] [pack] /res/pack: 51 models
+[screens] [hle] front-end backdrop: wide picture /res/pack/local/wide/22E45E1165D53B7D.cover (3456x1760), covering
+[screens] [hle] front-end backdrop: wide picture /res/pack/local/wide/920128BA2FB668BC.cover (4032x1680), covering, the under-layers in its holes
+[screens] [online] screen ONLINE (field 385)
+Failed to load resource: the server responded with a status of 409 (Conflict)
+[records] name P1AB: Error: the name P1AB belongs to another player
+[screens] [online] screen BROWSE ROOMS (field 1509)
+[screens] [online] screen ROOM LOBBY (field 1547)
+[screens] [shot] /shots/lobby_joined_browse.png frame 1365 game field 1555
+[screens] [online] match m72iz2utt8bv seat 1 of 8 (field 1863)
+[online] match m72iz2utt8bv: seat 1 of 8, host seat 0 (simulated in a worker)
+[online] CPU bench 30.6 ms
+[match] [gl] WebKit / WebKit WebGL / OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))
+[match] [gl] EXT_depth_clamp on
+[match] [resources] /res
+[match] [font] ROM font loaded: big 68 glyphs, small 68 glyphs
+[sim] [sim] the match's simulating instance: no renderer
+[online] link to seat 0: connecting
+[online] canonical start in 412 ms
+[match] [texture pack] /res/pack: 1177 textures, 2798 aliases
+[match] [texture pack] /res/pack/local: 279 textures, 0 aliases
+[match] [pack] /res/pack: 51 models
+[online] renderer warmed up before tick 0 in 897 ms (120 ticks, 1241 textures)
+[online] link to seat 0: open
+[online] racing (4.5 ms after tick 0)
+[sim] [audio] running at 48000 Hz (gamecore mixer -> AudioWorklet)
+[match] [shot] /shots/race.png frame 1329 game field 2806
+[online] race over at tick 6015: {"valid":1,"race_no":1,"count":8,"places":[{"seat":0,"kind":1,"name":"P0AB","time_ms":92855,"score":0},{"seat":3,"kind":2,"name":"DRONE","time_ms":95365,"score":0},{"seat":1,"kind":1,"name":"P1AB","time_ms":96909,"score":0},{"seat":4,"kind":2,"name":"DRONE","time_ms":98053,"score":0},{"seat":7,"kind":2,"name":"DRONE","time_ms":101773,"score":0},{"seat":6,"kind":2,"name":"DRONE","time_ms":102548,"score":0},{"seat":5,"kind":2,"name":"DRONE","time_ms":103411,"score":0},{"seat":2,"kind":2,"name":"DRONE","time_ms":104862,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0}],"circuit_races":0}
+[match] [shot] /shots/race_end.png frame 4176 game field 6250
+[match] [shot] /shots/race_end_later.png frame 4219 game field 6341
+[online] link to seat 0: closed - data channel closed
+[sim] local car crashes (tick canonical rollback-depth speed-before speed-after), respawns -1: 5172/5170/0/91/73
+[sim] steps held at the rollback window (ticks): 22 601 977
+[sim] posted frames' age (ticks 0..15+): behind the simulation 109 1933 648 0 0 0 0 0 0 0 0 0 0 0 0 0; behind the clock 94 567 945 757 249 43 11 9 3 2 2 0 1 1 1 5
+[sim] steps over 50 ms (tick:ms): 4:53 7:63 17:57 45:99 585:51 596:51 592:89 607:54 961:184 961:53 969:56 973:63 983:82 991:50 1086:55 1089:58 1093:71 1098:71 1102:64 1107:93 1112:53 1139:59 1142:52 1145:60 1149:52 1231:103 1277:60 1280:52 1499:54 1543:72 1593:54 1599:75 1603:59 1619:55 1623:58 1636:52 2413:67 2637:81 2722:60 2767:79 2772:72 2779:55 2815:63 2823:74 2829:52 2919:52 3124:51 3423:79 3456:52 3458:76 3462:70 3648:81 3652:85 3658:54 3661:53 3665:57 3669:69 3674:52 3745:58 3751:66 3761:56 3780:56 3785:55 4088:58 4243:71 4340:51 5229:65 5493:52 5501:50 5593:50
+[screens] [online] screen ONLINE RESULTS (field 2087)

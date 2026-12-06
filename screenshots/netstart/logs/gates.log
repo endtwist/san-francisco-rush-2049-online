@@ -1,0 +1,5 @@
+gate_battle: [e2e 105.7 s] PASS: 140 hash ticks compared, 0 mismatches; rollbacks 1061 / 1443, max depth 17 / 25; frames 4213 / 4209; over at  / 
+gate_stunt: [e2e 261.9 s] FAIL: 389 hash ticks compared, 0 mismatches; rollbacks 2609 / 2106, max depth 11 / 19; frames 11633 / 11571; over at 11509 / 11509
+[e2e 261.9 s]   page0: 3 of 660 runs of a ghosting car's body were shorter than two fields
+[e2e 261.9 s]   page1: 3 of 660 runs of a ghosting car's body were shorter than two fields
+gate_race_nyc: [e2e 152.0 s] PASS: 213 hash ticks compared, 0 mismatches; rollbacks 2197 / 2017, max depth 14 / 19; frames 6199 / 6221; over at 6215 / 6215

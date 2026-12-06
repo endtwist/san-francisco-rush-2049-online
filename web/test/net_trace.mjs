@@ -79,6 +79,16 @@ function summarise(trace) {
     const st = trace.steps.filter((s) => sec(s.at) >= lo && sec(s.at) < hi);
     const sm = st.map((s) => s.stepMs);
     const deps = st.filter((s) => s.depth > 0).map((s) => s.depth);
+    // the camera placed far off its path between two frames (over 50 ft: a cut the jitter measures leave out), and the longest wait for a
+    // newer game frame (a held picture)
+    let eyeSnaps = 0, held = 0, heldFrom = null;
+    // frames showing game time far ahead of the clock (the warm-up's frames of the countdown's fly-in, ~110 ticks on, at the race's start)
+    const future = fr.filter((f) => f[C.cur] - Math.max(f[C.present], 0) > 10).length;
+    for (let k = 1; k < fr.length; k++) {
+      const a = fr[k - 1], b = fr[k];
+      if (Number.isFinite(a[C.eyeX]) && Number.isFinite(b[C.eyeX]) && Math.hypot(b[C.eyeX] - a[C.eyeX], b[C.eyeY] - a[C.eyeY], b[C.eyeZ] - a[C.eyeZ]) > 50) eyeSnaps++;
+      if (b[C.cur] !== a[C.cur]) { if (heldFrom !== null) held = Math.max(held, b[C.at] - heldFrom); heldFrom = b[C.at]; }
+    }
     const lt = (trace.longTasks || []).filter(([a]) => sec(a) >= lo && sec(a) < hi);
     return {
       frames: fr.length,
@@ -87,7 +97,7 @@ function summarise(trace) {
       work: { p95: q(col('workMs'), 0.95), max: Math.max(...col('workMs')) },
       put: { p95: q(col('putMs'), 0.95), max: Math.max(...col('putMs')) },
       draw: { p95: q(col('drawMs'), 0.95), max: Math.max(...col('drawMs')) },
-      gc, gcMB, longTasks: lt.length, longTaskMax: lt.length ? Math.max(...lt.map((x) => x[1])) : 0,
+      eyeSnaps, future, heldMax: held, gc, gcMB, longTasks: lt.length, longTaskMax: lt.length ? Math.max(...lt.map((x) => x[1])) : 0,
       eye: jit(eye), local: jit(local), remote: jit(remote), eyePath: jit(eyePath), localPath: jit(localPath), remotePath: jit(remotePath),
       steps: st.length,
       step: { p50: q(sm, 0.5), p95: q(sm, 0.95), p99: q(sm, 0.99), max: sm.length ? Math.max(...sm) : NaN, over16: sm.filter((x) => x > 16.7).length },
@@ -128,7 +138,7 @@ if (json) {
   process.exit(0);
 }
 const head = ['run', 'page', 'part', 'frame p50/p95/p99/max ms', '>20 / >33 ms', 'work p95/max', 'put p95/max', 'GC / long tasks',
-  'eye jit p95/max ft', 'eye >0.5/>1/>2', 'eye path p95/max', 'eye path >0.5/>1/>2', 'local path >1/>2', 'remote path >1/>2', 'step p50/p95/p99/max', 'rollbacks (p95/max, >12)', 'saves p95/max ms', 'window max', 'simLag max'];
+  'frames of a future tick', 'camera snaps >50 ft', 'picture held max ms', 'eye jit p95/max ft', 'eye >0.5/>1/>2', 'eye path p95/max', 'eye path >0.5/>1/>2', 'local path >1/>2', 'remote path >1/>2', 'step p50/p95/p99/max', 'rollbacks (p95/max, >12)', 'saves p95/max ms', 'window max', 'simLag max'];
 console.log(`| ${head.join(' | ')} |`);
 console.log(`|${head.map(() => '---').join('|')}|`);
 for (const row of rows) {
@@ -137,7 +147,7 @@ for (const row of rows) {
     console.log(`| ${[row.run, row.page, part,
       `${r1(w.frame.p50)}/${r1(w.frame.p95)}/${r1(w.frame.p99)}/${r1(w.frame.max)}`, `${w.frame.over20} / ${w.frame.over33}`,
       `${r1(w.work.p95)}/${r1(w.work.max)}`, `${r1(w.put.p95)}/${r1(w.put.max)}`, `${w.gc} / ${w.longTasks}`,
-      `${r2(w.eye.p95)}/${r2(w.eye.max)}`, `${w.eye.over05}/${w.eye.over1}/${w.eye.over2}`, `${r2(w.eyePath.p95)}/${r2(w.eyePath.max)}`,
+      w.future, w.eyeSnaps, r1(w.heldMax), `${r2(w.eye.p95)}/${r2(w.eye.max)}`, `${w.eye.over05}/${w.eye.over1}/${w.eye.over2}`, `${r2(w.eyePath.p95)}/${r2(w.eyePath.max)}`,
       `${w.eyePath.over05}/${w.eyePath.over1}/${w.eyePath.over2}`, `${w.localPath.over1}/${w.localPath.over2}`, `${w.remotePath.over1}/${w.remotePath.over2}`,
       `${r1(w.step.p50)}/${r1(w.step.p95)}/${r1(w.step.p99)}/${r1(w.step.max)}`, `${w.rollbacks} (${w.depthP95}/${w.depthMax}, ${w.deep})`,
       `${r1(w.saveMs.p95)}/${r1(w.saveMs.max)}`, w.windowMax, r2(w.simLagMax)].join(' | ')} |`);

@@ -1,0 +1,9 @@
+native_match rc 0
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+race_sa1 rc 0 ROLLBACK remote_seats=0001 delay=8 rollbacks=63 forced=17 resimulated_fields=504 | view: frames_recorded=0 frames_skipped=1403 audio_mixed=0 audio_skipped=1404 | mismatches=0 ok ROLLBACK remote_seats=0002 delay=8 rollbacks=56 forced=17 resimulated_fields=448 | view: frames_recorded=0 frames_skipped=1348 audio_mixed=0 audio_skipped=1348 | mismatches=0 ok RESULT ok 
+race_sa60 rc 0 ROLLBACK remote_seats=0001 delay=8 rollbacks=63 forced=17 resimulated_fields=504 | view: frames_recorded=0 frames_skipped=1403 audio_mixed=0 audio_skipped=1404 | mismatches=0 ok ROLLBACK remote_seats=0002 delay=8 rollbacks=56 forced=17 resimulated_fields=448 | view: frames_recorded=0 frames_skipped=1348 audio_mixed=0 audio_skipped=1348 | mismatches=0 ok RESULT ok 
+jitter_sa1 rc 0 ROLLBACK remote_seats=000d delay=6 rollbacks=126 forced=0 resimulated_fields=756 | view: frames_recorded=0 frames_skipped=1655 audio_mixed=0 audio_skipped=1656 | mismatches=0 ok RESULT ok 
+vs0_sa1 rc 0 ROLLBACK remote_seats=000d delay=6 rollbacks=126 forced=0 resimulated_fields=756 | view: frames_recorded=0 frames_skipped=1655 audio_mixed=0 audio_skipped=1656 | mismatches=0 ok RESULT ok 
+vs2_sa1 rc 0 ROLLBACK remote_seats=000d delay=6 rollbacks=126 forced=0 resimulated_fields=756 | view: frames_recorded=0 frames_skipped=1655 audio_mixed=0 audio_skipped=1656 | mismatches=0 ok RESULT ok 
+view seat 0 vs 2: identical

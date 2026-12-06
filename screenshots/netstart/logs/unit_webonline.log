@@ -1,0 +1,85 @@
+
+ RUN  v3.2.7 /Users/joshuagross/Source/rush-2049-online-lanes/netstart/wt/web/online
+
+ ✓ test/wasm-game-timeline.test.ts (6 tests) 322ms
+ ✓ test/online-match-run.test.ts (1 test) 489ms
+   ✓ OnlineMatchRun > keeps the newest canonical tick of each step, spreads rollbacks over frames, and the peers agree on every hash  485ms
+stdout | test/screens-host.test.ts > LobbyScreensHost > ignores the room lobby actions while a started race counts down
+[online] lobby action 8 ignored: the race is counting down
+
+stdout | test/screens-host.test.ts > LobbyScreensHost > ignores the room lobby actions while a started race counts down
+[online] lobby action 7 ignored: the race is counting down
+
+stdout | test/screens-host.test.ts > LobbyScreensHost > ignores the room lobby actions while a started race counts down
+[online] lobby action 9 ignored: the race is counting down
+
+stdout | test/screens-host.test.ts > LobbyScreensHost > ignores the room lobby actions while a started race counts down
+[online] lobby action 12 ignored: the race is counting down
+
+stdout | test/screens-host.test.ts > LobbyScreensHost > ignores the room lobby actions while a started race counts down
+[online] lobby action 10 ignored: the race is counting down
+
+stdout | test/screens-host.test.ts > LobbyScreensHost > ignores the room lobby actions while a started race counts down
+[online] lobby action 13 ignored: the race is counting down
+
+stdout | test/screens-host.test.ts > LobbyScreensHost > a player who joins a racing room waits for the next race: no seat in it, START / READY ignored, CHANGE CAR runs
+[online] lobby action 7 ignored: the room is racing
+
+stdout | test/screens-host.test.ts > LobbyScreensHost > a player who joins a racing room waits for the next race: no seat in it, START / READY ignored, CHANGE CAR runs
+[online] lobby action 13 ignored: the room is racing
+
+stdout | test/screens-host.test.ts > LobbyScreensHost > a player who joins a racing room waits for the next race: no seat in it, START / READY ignored, CHANGE CAR runs
+[online] lobby action 12 ignored: the room is racing
+
+ ✓ test/lobby-client.test.ts (5 tests) 479ms
+ ✓ test/screens-host.test.ts (9 tests) 956ms
+ ✓ test/net-match.test.ts (8 tests) 1343ms
+   ✓ NetMatch > three peers over a 40 ms link agree on every canonical tick  347ms
+ ✓ test/e2e-lobby.test.ts (4 tests) 1467ms
+   ✓ 8 players > create, browse, join, ready and start give every player the same match  371ms
+   ✓ 16 players > create, browse, join, ready and start give every player the same match  731ms
+ ✓ test/leaderboard-client.test.ts (7 tests) 42ms
+ ✓ test/controls.test.ts (21 tests) 2477ms
+   ✓ the default controls are the old map > in a race: LocalPad, bit for bit  585ms
+   ✓ the default controls are the old map > in and out of races: game.c's pad_poll, bit for bit  743ms
+   ✓ a remapped run records what the defaults record > keys: Gas on G, Brake on B, steering on , and ., Wings on Shift, START on P  459ms
+   ✓ a remapped run records what the defaults record > gamepad: Gas on A, Select on RT, Brake on X, Reverse on LT  667ms
+ ✓ test/browser-online.test.ts (8 tests) 66ms
+ ✓ test/state-layout.test.ts (2 tests) 783ms
+   ✓ the C layout of online_link.h > matches the compiler for every field  769ms
+ ✓ test/records-layout.test.ts (2 tests) 788ms
+   ✓ the C layout of records_link.h > matches the compiler for every field  783ms
+ ✓ test/records-link-c.test.ts (1 test) 857ms
+   ✓ records_link.c: the mailbox between the records screens and their host  849ms
+ ✓ test/spectate-links.test.ts (3 tests) 2621ms
+   ✓ a spectator link to the timeline host > is answered as a spectator link, carries both ways, and follows the star to a new host  911ms
+   ✓ a spectator link to the timeline host > a watch offer for another match is not answered, nor one to a peer that is not the host  1661ms
+ ✓ test/net-stats.test.ts (6 tests) 21ms
+ ✓ test/export-signatures.test.ts (9 tests) 74ms
+ ✓ test/turn.test.ts (4 tests) 295ms
+ ✓ test/race-leave.test.ts (5 tests) 101ms
+ ✓ test/records-host.test.ts (7 tests) 77ms
+ ✓ test/spectate-snapshot.test.ts (3 tests) 13803ms
+   ✓ the spectator snapshot > turns another machine's start into the host's state at a kept tick  13789ms
+ ✓ test/real-match-module.test.ts (3 tests) 15670ms
+   ✓ the real Wasm match module > rolls back and re-simulates to identical hashes; other inputs give other hashes  8535ms
+   ✓ the real Wasm match module > two module instances with the same inputs agree on every hash  6179ms
+   ✓ the real Wasm match module > a battle's cars take the players' TEAM picks with TEAMS on, and wear those teams' colours  953ms
+ ✓ test/star-transport.test.ts (6 tests) 17996ms
+   ✓ StarTransport over the lobby signalling > hands a link's channel to its owner when asked (adoptChannel), and takes its state from it by link id  620ms
+   ✓ StarTransport over the lobby signalling > connects the host to 4 peers and carries datagrams both ways  589ms
+   ✓ StarTransport over the lobby signalling > moves to the new host when the lobby moves the host term  897ms
+   ✓ StarTransport over the lobby signalling > offers a new link when a peer with no working link asks ('restart'), unless the link is younger than RESTART_MIN_MS  1857ms
+   ✓ StarTransport over the lobby signalling > a signal whose connection operation never settles does not hold the signals after it  10659ms
+   ✓ StarTransport over the lobby signalling > offers a dead link again: a peer whose connection died gets a new one, and datagrams flow again  3314ms
+ ✓ test/snapshots.test.ts (5 tests) 28575ms
+   ✓ LinearMemorySnapshots > keeps older ticks as the pages that changed after them, and restores each exactly  18431ms
+   ✓ LinearMemorySnapshots > keeps the newest agreed hash tick and every kept tick after it, and goes back to it exactly  9932ms
+ ✓ test/leaderboard-ghost.test.ts (1 test) 34609ms
+   ✓ ghost racing with the real game > replays a run as a ghost on its car path tick by tick; the ghost leaves the player sim hash unchanged  34607ms
+
+ Test Files  23 passed (23)
+      Tests  126 passed (126)
+   Start at  15:38:02
+   Duration  35.55s (transform 2.93s, setup 0ms, collect 12.41s, tests 123.91s, environment 4ms, prepare 4.40s)
+

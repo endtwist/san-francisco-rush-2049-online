@@ -1,0 +1,59 @@
+[e2e 0.6 s] page0: WebGL renderer ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)
+[e2e 1.1 s] page1: WebGL renderer ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)
+page0: Failed to load resource: the server responded with a status of 409 (Conflict)
+page0: [records] name P0: Error: the name P0 belongs to another player
+page1: Failed to load resource: the server responded with a status of 409 (Conflict)
+page1: [records] name P1: Error: the name P1 belongs to another player
+page0: [online] host statics left out of snapshots: 3 ranges, 2861644 bytes
+page1: [online] host statics left out of snapshots: 3 ranges, 2861644 bytes
+page0: [screens] [online] screen ONLINE (field 497)
+page1: [screens] [online] screen ONLINE (field 495)
+[e2e 11.5 s] every page is on the ONLINE screen
+page0: Failed to load resource: the server responded with a status of 409 (Conflict)
+page0: [records] name P0AB: Error: the name P0AB belongs to another player
+[e2e 15.5 s] page0: NAME P0 -> P0AB
+page1: Failed to load resource: the server responded with a status of 409 (Conflict)
+page1: [records] name P1AB: Error: the name P1AB belongs to another player
+[e2e 19.4 s] page1: NAME P1 -> P1AB
+page0: [screens] [online] screen CREATE ROOM (field 1101)
+page0: [screens] [online] screen ROOM LOBBY (field 1251)
+[e2e 22.4 s] page0: room P0AB ROOM (S8FF9M), track 2, laps 1, max players 8, AI fill 1
+page1: [screens] [online] screen BROWSE ROOMS (field 1401)
+page1: [screens] [online] screen ROOM LOBBY (field 1419)
+[e2e 25.4 s] page1: in the room lobby (browse)
+[e2e 27.8 s] page1: joined and ready (seat 1)
+page0: [screens] [online] match mtqkmc2eat9x seat 0 of 8 (field 1613)
+page0: [online] match mtqkmc2eat9x: seat 0 of 8, host seat 0 (simulated in a worker)
+page1: [online] match mtqkmc2eat9x: seat 1 of 8, host seat 0 (simulated in a worker)
+page0: [online] CPU bench 32.8 ms
+page1: [online] CPU bench 30.8 ms
+page1: [screens] [online] match mtqkmc2eat9x seat 1 of 8 (field 1607)
+[e2e 28.6 s] page0: START RACE
+page0: [online] link to seat 1: connecting
+page1: [online] canonical start in 435 ms
+page1: [online] link to seat 0: connecting
+page0: [online] canonical start in 419 ms
+page1: [online] renderer warmed up before tick 0 in 931 ms (120 ticks, 1293 textures)
+page0: [online] renderer warmed up before tick 0 in 934 ms (120 ticks, 1269 textures)
+page0: [online] link to seat 1: open
+page1: [online] link to seat 0: open
+page1: [online] racing (5 ms after tick 0)
+page0: [online] racing (8 ms after tick 0)
+[e2e 33.4 s] every page is racing
+[e2e 54.3 s] page1: main thread held for 250 ms at tick 1206 (seat 1)
+[e2e 54.6 s] page1: running again
+[e2e 69.2 s] page1: main thread held for 250 ms at tick 2113 (seat 1)
+[e2e 69.4 s] page1: running again
+[e2e 77.6 s] page0 shot 900: {"tick":2157,"car":0,"crash":0,"wreck":0,"respawnEvent":0,"respawn":-1,"camera":2,"placeLocked":0,"place":3,"speed":202}
+[e2e 77.7 s] page1 shot 900: {"tick":2158,"car":1,"crash":0,"wreck":0,"respawnEvent":0,"respawn":-1,"camera":2,"placeLocked":0,"place":1,"speed":215}
+[e2e 77.7 s] name tags: page0 0 shots, page1 0 shots
+[e2e 77.7 s] mid-race frames captured
+[e2e 77.9 s] mid-race memory: {"rendererRssMB":[403,389],"perPage":[{"page":0,"jsHeapUsedMB":17,"jsHeapTotalMB":29,"jsHeapPreciseMB":602,"screensWasmMB":184,"matchWasmMB":184,"snapshotKeptMB":127,"snapshotSaves":955,"snapshotSaveMs":4848.099999636412,"snapshotRestores":832,"snapshotRestoreMs":1677.500000178814},{"page":1,"jsHeapUsedMB":12,"jsHeapTotalMB":29,"jsHeapPreciseMB":601,"screensWasmMB":184,"matchWasmMB":184,"snapshotKeptMB":127,"snapshotSaves":807,"snapshotSaveMs":4164.400000363588,"snapshotRestores":605,"snapshotRestoreMs":1252.5000005364418}]}
+[e2e 98.5 s] 20 s of racing: the hashes so far are compared (no results awaited)
+[e2e 104.7 s] freezes: [{"canonicalGapMaxMs":153,"simulatedGapMaxMs":95,"gaps":[],"hostChangeAfterMs":null},{"canonicalGapMaxMs":308,"simulatedGapMaxMs":139,"gaps":[],"hostChangeAfterMs":null}]
+[e2e 104.7 s] renderer warm-up before tick 0 (ms): 934 / 931; "connection lost" shown: 0x 0 ms / 0x 0 ms
+[e2e 104.7 s] page0 net stats: frame p50/p95 17/50 ms, work p95 17 ms, rollbacks 1322 (depth p50/p95 4/6), resim p95 12 ms, stall frames 0, freeze max 200 ms, canon lag p50/p95 0/0 t, behind p95 4 t, audio peak undefined ms (trims 18), jitter rms ft local/remote/ai 1.396/1.415/1.151, >2ft 128/130/373
+[e2e 104.7 s] page1 net stats: frame p50/p95 17/50 ms, work p95 17 ms, rollbacks 943 (depth p50/p95 6/10), resim p95 12 ms, stall frames 0, freeze max 266.7 ms, canon lag p50/p95 6/10 t, behind p95 6 t, audio peak undefined ms (trims 16), jitter rms ft local/remote/ai 1.818/1.794/1.412, >2ft 135/136/386
+[e2e 104.7 s] PASS: 128 hash ticks compared, 0 mismatches; rollbacks 1322 / 943, max depth 8 / 11; frames 3360 / 3474; over at  / 
+[e2e 104.9 s] no race end capture: page.evaluate: Target page, context or browser has been closed
+exit 0

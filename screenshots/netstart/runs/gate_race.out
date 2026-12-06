@@ -1,0 +1,71 @@
+[e2e 1.4 s] page0: WebGL renderer ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)
+page0: Failed to load resource: the server responded with a status of 409 (Conflict)
+page0: [records] name P0: Error: the name P0 belongs to another player
+page0: [online] host statics left out of snapshots: 3 ranges, 2861644 bytes
+[e2e 2.0 s] page1: WebGL renderer ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)
+page1: Failed to load resource: the server responded with a status of 409 (Conflict)
+page1: [records] name P1: Error: the name P1 belongs to another player
+page1: [online] host statics left out of snapshots: 3 ranges, 2861644 bytes
+page1: [screens] [online] screen ONLINE (field 407)
+page0: [screens] [online] screen ONLINE (field 515)
+[e2e 12.2 s] every page is on the ONLINE screen
+page0: Failed to load resource: the server responded with a status of 409 (Conflict)
+page0: [records] name P0AB: Error: the name P0AB belongs to another player
+[e2e 16.3 s] page0: NAME P0 -> P0AB
+page1: Failed to load resource: the server responded with a status of 409 (Conflict)
+page1: [records] name P1AB: Error: the name P1AB belongs to another player
+[e2e 20.4 s] page1: NAME P1 -> P1AB
+page0: [screens] [online] screen CREATE ROOM (field 1139)
+page0: [screens] [online] screen ROOM LOBBY (field 1315)
+[e2e 23.9 s] page0: room P0AB ROOM (JTWJ55), track 2, laps 1, max players 8, AI fill 1
+page1: [screens] [online] screen BROWSE ROOMS (field 1495)
+page1: [screens] [online] screen ROOM LOBBY (field 1515)
+[e2e 27.8 s] page1: in the room lobby (browse)
+[e2e 31.5 s] page1: joined and ready (seat 1)
+page1: [screens] [online] match mxzamxyg693w seat 1 of 8 (field 1791)
+page0: [online] match mxzamxyg693w: seat 0 of 8, host seat 0
+page1: [online] match mxzamxyg693w: seat 1 of 8, host seat 0
+page0: [screens] [online] match mxzamxyg693w seat 0 of 8 (field 1825)
+[e2e 32.5 s] page0: START RACE
+page0: [online] CPU bench 25.1 ms
+page1: [online] CPU bench 32.0 ms
+page1: [online] link conditioned: 40 ms + jitter 30 ms, loss 0
+page0: [online] link conditioned: 40 ms + jitter 30 ms, loss 0
+page1: [online] canonical start in 229 ms
+page0: [online] link to seat 1: connecting
+page1: [online] renderer warmed up before tick 0 in 116 ms (4 ticks, 655 textures)
+page1: [online] link to seat 0: connecting
+page0: [online] canonical start in 252 ms
+page0: [online] renderer warmed up before tick 0 in 146 ms (4 ticks, 636 textures)
+page0: [online] link to seat 1: open
+page1: [online] link to seat 0: open
+page0: [online] racing (4.5 ms after tick 0)
+page1: [online] racing (5.5 ms after tick 0)
+[e2e 37.4 s] every page is racing
+[e2e 66.1 s] page0 shot 900: {"tick":924,"car":0,"crash":0,"wreck":0,"respawnEvent":0,"respawn":-1,"camera":2,"placeLocked":0,"place":5,"speed":188,"nameTags":[{"player":1,"x":169,"y":97,"alpha":255,"depth":0,"distance":56}]}
+[e2e 66.3 s] page1 shot 900: {"tick":927,"car":1,"crash":0,"wreck":0,"respawnEvent":0,"respawn":-1,"camera":2,"placeLocked":0,"place":3,"speed":190,"nameTags":[]}
+[e2e 66.3 s] name tags: page0 1 shots, page1 0 shots
+[e2e 66.3 s] mid-race frames captured
+[e2e 67.9 s] mid-race memory: {"rendererRssMB":[392,400],"perPage":[{"page":0,"jsHeapUsedMB":10,"jsHeapTotalMB":29,"jsHeapPreciseMB":1080,"screensWasmMB":184,"matchWasmMB":221,"snapshotKeptMB":127,"snapshotSaves":713,"snapshotSaveMs":3114.599999964237,"snapshotRestores":571,"snapshotRestoreMs":948.0000002086163},{"page":1,"jsHeapUsedMB":13,"jsHeapTotalMB":29,"jsHeapPreciseMB":1077,"screensWasmMB":184,"matchWasmMB":221,"snapshotKeptMB":127,"snapshotSaves":728,"snapshotSaveMs":3147.0999998152256,"snapshotRestores":365,"snapshotRestoreMs":623.6999999284744}]}
+[e2e 99.6 s] page0 racing tick 3653 canonical 3644 rollbacks 1326 frames 3302 stalls 4 step 36357 ms (max 43, 13 ticks) draw 8805 ms, frame work p50/p95/p99 14/22.75/29.25 ms, frames recorded 1529 skipped 5560 | page1 racing tick 3685 canonical 3679 rollbacks 875 frames 3458 stalls 1 step 34795 ms (max 39, 12 ticks) draw 6314 ms, frame work p50/p95/p99 12.25/20.75/27 ms, frames recorded 1324 skipped 6250
+[e2e 100.8 s] zones (MB top/live/peak): page0 screens.sim 21.6/21.6/21.6 screens.view 41.5/24/75.9 match.sim 34.9/34.8/34.8 match.view 52.7/29.9/44.1 | page1 screens.sim 21.5/21.4/21.4 screens.view 36.5/23.6/75.7 match.sim 35/34.8/34.8 match.view 60.5/29.9/43.9
+[e2e 101.3 s] renderer RSS MB: 303 292
+[e2e 128.4 s] page0 racing tick 5438 canonical 5432 rollbacks 2035 frames 4803 stalls 4 step 56012 ms (max 54, 14 ticks) draw 12134 ms, frame work p50/p95/p99 14.25/24.5/32.75 ms, frames recorded 2132 skipped 8804 | page1 racing tick 5448 canonical 5441 rollbacks 1358 frames 4976 stalls 1 step 54191 ms (max 62, 15 ticks) draw 8702 ms, frame work p50/p95/p99 12.75/22.5/31.5 ms, frames recorded 1808 skipped 9924
+[e2e 128.7 s] zones (MB top/live/peak): page0 screens.sim 21.6/21.6/21.6 screens.view 41.5/24/75.9 match.sim 35.3/35.1/35.1 match.view 54.6/37.4/44.1 | page1 screens.sim 21.5/21.4/21.4 screens.view 36.5/23.6/75.7 match.sim 35.3/35.1/35.1 match.view 64.2/34.8/43.9
+[e2e 128.8 s] renderer RSS MB: 322 322
+page0: [online] race over at tick 6151: {"valid":1,"race_no":1,"count":8,"places":[{"seat":2,"kind":2,"name":"DRONE","time_ms":91044,"score":0},{"seat":1,"kind":1,"name":"P1AB","time_ms":92709,"score":0},{"seat":3,"kind":2,"name":"DRONE","time_ms":95275,"score":0},{"seat":4,"kind":2,"name":"DRONE","time_ms":98685,"score":0},{"seat":0,"kind":1,"name":"P0AB","time_ms":99174,"score":0},{"seat":7,"kind":2,"name":"DRONE","time_ms":102798,"score":0},{"seat":6,"kind":2,"name":"DRONE","time_ms":110632,"score":0},{"seat":5,"kind":2,"name":"DRONE","time_ms":111406,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0}],"circuit_races":0}
+page1: [online] race over at tick 6151: {"valid":1,"race_no":1,"count":8,"places":[{"seat":2,"kind":2,"name":"DRONE","time_ms":91044,"score":0},{"seat":1,"kind":1,"name":"P1AB","time_ms":92709,"score":0},{"seat":3,"kind":2,"name":"DRONE","time_ms":95275,"score":0},{"seat":4,"kind":2,"name":"DRONE","time_ms":98685,"score":0},{"seat":0,"kind":1,"name":"P0AB","time_ms":99174,"score":0},{"seat":7,"kind":2,"name":"DRONE","time_ms":102798,"score":0},{"seat":6,"kind":2,"name":"DRONE","time_ms":110632,"score":0},{"seat":5,"kind":2,"name":"DRONE","time_ms":111406,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0}],"circuit_races":0}
+page0: [online] link to seat 1: closed
+page1: [online] link to seat 0: closed - data channel closed
+page0: [screens] [online] screen ONLINE RESULTS (field 2111)
+page1: [screens] [online] screen ONLINE RESULTS (field 2081)
+[e2e 160.0 s] page0 screens tick 6338 canonical 6332 rollbacks 2237 frames 5570 stalls 8 step 63722 ms (max 54, 14 ticks) draw 14100 ms, frame work p50/p95/p99 14.25/24.5/33 ms, frames recorded 2470 skipped 9713 | page1 screens tick 6343 canonical 6332 rollbacks 1586 frames 5810 stalls 7 step 62282 ms (max 62, 15 ticks) draw 9720 ms, frame work p50/p95/p99 12.5/22.25/31.25 ms, frames recorded 2074 skipped 11598
+[e2e 160.0 s] zones (MB top/live/peak): page0 screens.sim 21.6/21.6/21.6 screens.view 41.5/23.4/75.9 | page1 screens.sim 21.5/21.5/21.5 screens.view 36.5/23.3/75.7
+[e2e 160.1 s] renderer RSS MB: 380 378
+[e2e 167.5 s] every page is on ONLINE RESULTS
+[e2e 168.1 s] freezes: [{"canonicalGapMaxMs":218,"simulatedGapMaxMs":203,"gaps":[],"hostChangeAfterMs":null},{"canonicalGapMaxMs":228,"simulatedGapMaxMs":185,"gaps":[],"hostChangeAfterMs":null}]
+[e2e 168.1 s] renderer warm-up before tick 0 (ms): 146 / 116; "connection lost" shown: 0x 0 ms / 0x 0 ms
+[e2e 168.1 s] page0 net stats: frame p50/p95 20/50 ms, work p95 25 ms, rollbacks 2237 (depth p50/p95 10/12), resim p95 17 ms, stall frames 8, freeze max 311.4 ms, canon lag p50/p95 0/0 t, behind p95 5 t, audio peak undefined ms (trims undefined), jitter rms ft local/remote/ai 4.02/4.233/3.65, >2ft 987/1049/3127
+[e2e 168.1 s] page1 net stats: frame p50/p95 20/50 ms, work p95 25 ms, rollbacks 1586 (depth p50/p95 16/24), resim p95 17 ms, stall frames 7, freeze max 371.7 ms, canon lag p50/p95 15/20 t, behind p95 15 t, audio peak undefined ms (trims undefined), jitter rms ft local/remote/ai 7.862/7.683/7.077, >2ft 2806/2948/7080
+[e2e 168.2 s] PASS: 211 hash ticks compared, 0 mismatches; rollbacks 2237 / 1586, max depth 19 / 27; frames 5570 / 5810; over at 6151 / 6151
+exit 0

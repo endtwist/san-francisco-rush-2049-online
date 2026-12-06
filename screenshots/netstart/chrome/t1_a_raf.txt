@@ -1,0 +1,2 @@
+17532:259: 1268 animation frames, 5749 ms (mean 4.5 ms), waiting on the GPU process 0 ms (0 %); 77 over 16 ms, 0 of them mostly waiting
+17516:259: 1257 animation frames, 5567 ms (mean 4.4 ms), waiting on the GPU process 0 ms (0 %); 74 over 16 ms, 0 of them mostly waiting

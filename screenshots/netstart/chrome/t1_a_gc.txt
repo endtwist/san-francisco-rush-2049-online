@@ -1,0 +1,40 @@
+17532:CrRendererMain: tasks 6797, over 16 ms 118, top 446.1 282.4 175.7 154.6 130.2 127.3
+   V8.GC_SCAVENGER: 32 x, 43.5 ms, max 5.0 ms
+   V8.GC_SCAVENGER_SCAVENGE: 32 x, 42.6 ms, max 5.0 ms
+   V8.GC_MARK_COMPACTOR: 4 x, 34.6 ms, max 16.9 ms
+   V8.GC_MC_MARK: 4 x, 22.7 ms, max 13.3 ms
+   V8.GC_SCAVENGER_SCAVENGE_PARALLEL_PHASE: 32 x, 20.5 ms, max 2.8 ms
+   V8.GCHandleGCRequest: 1 x, 17.2 ms, max 17.2 ms
+   V8.GC_SCAVENGER_SCAVENGE_PARALLEL: 36 x, 16.5 ms, max 2.7 ms
+   V8.GC_MC_MARK_FULL_CLOSURE_PARALLEL: 4 x, 15.7 ms, max 7.9 ms
+17532:Compositor: tasks 7188, over 16 ms 0, top 5.9 3.3 2.5 2.3 1.9 1.4
+17508:VizCompositorThread: tasks 7808, over 16 ms 2, top 16.6 16.0 6.7 3.6 3.2 1.7
+17508:CrGpuMain: tasks 83715, over 16 ms 202, top 1362.3 240.0 214.7 207.6 195.6 172.5
+17532:DedicatedWorker thread: tasks 4994, over 16 ms 305, top 896.7 412.2 347.5 185.3 125.5 89.3
+   V8.GC_MARK_COMPACTOR: 16 x, 60.7 ms, max 9.1 ms
+   V8.GC_MC_MARK: 16 x, 30.4 ms, max 7.1 ms
+   V8.GC_SCAVENGER: 49 x, 29.6 ms, max 5.2 ms
+   V8.GC_SCAVENGER_SCAVENGE: 49 x, 28.1 ms, max 4.5 ms
+   V8.GC_MC_MARK_FULL_CLOSURE_PARALLEL: 16 x, 27.5 ms, max 6.8 ms
+   V8.GC_MC_MARK_WEAK_CLOSURE_EPHEMERON_MARKING: 48 x, 17.2 ms, max 4.4 ms
+   V8.GC_SCAVENGER_SCAVENGE_PARALLEL_PHASE: 49 x, 16.2 ms, max 2.2 ms
+   V8.GC_MC_EVACUATE: 32 x, 15.0 ms, max 1.8 ms
+17516:CrRendererMain: tasks 5375, over 16 ms 111, top 461.0 403.1 134.0 128.7 118.0 111.4
+   V8.GC_SCAVENGER: 20 x, 49.7 ms, max 8.3 ms
+   V8.GC_SCAVENGER_SCAVENGE: 20 x, 49.2 ms, max 8.3 ms
+   V8.GC_SCAVENGER_SCAVENGE_PARALLEL_PHASE: 20 x, 21.1 ms, max 4.4 ms
+   V8.GC_SCAVENGER_SCAVENGE_PARALLEL: 20 x, 14.2 ms, max 2.9 ms
+   V8.GC_SCAVENGER_SCAVENGE_ROOTS: 20 x, 11.5 ms, max 2.0 ms
+   V8.GC_SCAVENGER_SCAVENGE_WEAK_GLOBAL_HANDLES_IDENTIFY: 20 x, 8.7 ms, max 3.9 ms
+   V8.GC_MC_INCREMENTAL: 18 x, 2.1 ms, max 0.4 ms
+   V8.GC_SCAVENGER_SCAVENGE_FINALIZE: 20 x, 1.9 ms, max 0.8 ms
+17516:Compositor: tasks 6888, over 16 ms 0, top 2.5 1.7 1.4 1.2 1.1 1.1
+17516:DedicatedWorker thread: tasks 4796, over 16 ms 302, top 845.1 530.0 178.4 124.3 91.1 84.1
+   V8.GC_MARK_COMPACTOR: 8 x, 29.0 ms, max 9.3 ms
+   V8.GC_SCAVENGER: 37 x, 19.5 ms, max 2.3 ms
+   V8.GC_SCAVENGER_SCAVENGE: 37 x, 18.8 ms, max 2.2 ms
+   V8.GC_MC_MARK: 8 x, 11.9 ms, max 4.1 ms
+   V8.GCHandleGCRequest: 1 x, 10.0 ms, max 10.0 ms
+   V8.GC_SCAVENGER_SCAVENGE_PARALLEL_PHASE: 37 x, 10.0 ms, max 1.1 ms
+   V8.GC_MC_MARK_FULL_CLOSURE_PARALLEL: 8 x, 8.7 ms, max 2.6 ms
+   V8.GC_SCAVENGER_SCAVENGE_PARALLEL: 38 x, 7.8 ms, max 1.0 ms

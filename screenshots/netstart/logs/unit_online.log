@@ -1,0 +1,63 @@
+
+ RUN  v3.2.7 /Users/joshuagross/Source/rush-2049-online-lanes/netstart/wt/online
+
+ ✓ test/netstats.test.ts (3 tests) 25ms
+ ✓ test/host-live.test.ts (3 tests) 81ms
+ ✓ test/server-unit.test.ts (40 tests) 237ms
+ ✓ test/revalidate.test.ts (5 tests) 311ms
+ ✓ test/leaderboards.test.ts (10 tests) 337ms
+ ✓ test/host-lost.test.ts (1 test) 433ms
+ ✓ test/protocol-unit.test.ts (40 tests) 619ms
+ ✓ test/host-term.test.ts (5 tests) 6ms
+ ✓ test/spectate.test.ts (12 tests) 146ms
+ ↓ test/revalidate-real.test.ts (1 test | 1 skipped)
+ ✓ test/racer-names.test.ts (9 tests) 1701ms
+   ✓ racer name lists > give only names the lobby takes as they are (upper-cased) and the game does not filter  403ms
+   ✓ randomRacerName > is an adjective + an animal, CamelCase, within the limit, never empty  1233ms
+ ✓ test/admin.test.ts (14 tests) 1351ms
+   ✓ scripts/invites.mjs --remote > creates, lists and revokes through the admin API  1314ms
+ ✓ test/integration.test.ts (7 tests) 1613ms
+   ✓ lobby flow with 16 players over HTTP > browse, create, join, ready, start, and signal to the host  310ms
+   ✓ lobby flow with 16 players over HTTP > rematch: when all seven vote, the next race starts with the new host and settings  824ms
+ ✓ test/invites.test.ts (20 tests) 4699ms
+   ✓ codes > are 192 random bits in 32 URL-safe characters, never repeated  423ms
+   ✓ the admin script (scripts/invites.mjs) on Redis > creates, lists and revokes through the REST API, reading the env file `vercel env pull` writes  4063ms
+ ✓ test/protocol-sim.test.ts (53 tests) 20421ms
+   ✓ 16-peer match over a lossy network > seed 2049: one canonical timeline through host drop, AI takeover, reconnect and a forced desync  3445ms
+   ✓ 16-peer match over a lossy network > seed 1: one canonical timeline through host drop, AI takeover, reconnect and a forced desync  2648ms
+   ✓ 16-peer match over a lossy network > seed 77: one canonical timeline through host drop, AI takeover, reconnect and a forced desync  2508ms
+   ✓ 16-peer match over a lossy network > seed 31337: one canonical timeline through host drop, AI takeover, reconnect and a forced desync  2416ms
+   ✓ 16-peer match over a lossy network > seed 424242: one canonical timeline through host drop, AI takeover, reconnect and a forced desync  1906ms
+   ✓ star with the lobby as the host arbiter (the browser setup) > seed 808: the host tab closes; the lobby moves the term, one timeline, its car to a drone  338ms
+   ✓ star with the lobby as the host arbiter (the browser setup) > seed 2049: the host freezes for 3 s and comes back as a peer of the new host  355ms
+   ✓ star with the lobby as the host arbiter (the browser setup) > seed 5: the host freezes for 3 s and comes back as a peer of the new host  415ms
+   ✓ star with the lobby as the host arbiter (the browser setup) > seed 2049: the survivor holding the most ticks links to the new host after the gather budget; no canonical tick changes  435ms
+   ✓ star with the lobby as the host arbiter (the browser setup) > seed 5: the survivor holding the most ticks links to the new host after the gather budget; no canonical tick changes  470ms
+stdout | test/leaderboards-real.test.ts > leaderboards with the real game > accepts a played race, rejects it with a changed time, an edited input or another build
+[leaderboards] 11216 ticks (race 184398 ms) verified in 9857 ms
+
+stdout | test/leaderboards-real.test.ts > leaderboards with the real game > verifies a stunt run (score) and races backward and mirrored on boards of their own
+[leaderboards] stunt: 18760 ticks, score 57, verified in 6513 ms
+
+stdout | test/leaderboards-real.test.ts > leaderboards with the real game > verifies a stunt run (score) and races backward and mirrored on boards of their own
+[leaderboards] track 2 backward: 17836 ticks, 294724 ms, verified in 10398 ms
+
+stdout | test/leaderboards-real.test.ts > leaderboards with the real game > verifies a stunt run (score) and races backward and mirrored on boards of their own
+[leaderboards] track 2 mirror: 18946 ticks, 313237 ms, verified in 13677 ms
+
+stdout | test/leaderboards-real.test.ts > leaderboards with the real game > verifies runs with what a fresh save has locked: TRACK 6 in PANTHER, STUNT 4 in VENOM
+[leaderboards] track 6, car 12: 27814 ticks, 461051 ms, verified in 22058 ms
+
+stdout | test/leaderboards-real.test.ts > leaderboards with the real game > verifies runs with what a fresh save has locked: TRACK 6 in PANTHER, STUNT 4 in VENOM
+[leaderboards] stunt 4, car 9: 18356 ticks, score 42, verified in 4914 ms
+
+ ✓ test/leaderboards-real.test.ts (3 tests) 176359ms
+   ✓ leaderboards with the real game > accepts a played race, rejects it with a changed time, an edited input or another build  43030ms
+   ✓ leaderboards with the real game > verifies a stunt run (score) and races backward and mirrored on boards of their own  67295ms
+   ✓ leaderboards with the real game > verifies runs with what a fresh save has locked: TRACK 6 in PANTHER, STUNT 4 in VENOM  66031ms
+
+ Test Files  15 passed | 1 skipped (16)
+      Tests  225 passed | 1 skipped (226)
+   Start at  15:35:02
+   Duration  178.01s (transform 2.77s, setup 0ms, collect 10.32s, tests 208.34s, environment 3ms, prepare 3.26s)
+

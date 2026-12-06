@@ -1,0 +1,51 @@
+[e2e 1.6 s] page0: WebGL renderer ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)
+[e2e 2.3 s] page1: WebGL renderer ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)
+page1: [online] host statics left out of snapshots: 3 ranges, 2861564 bytes
+page0: [online] host statics left out of snapshots: 3 ranges, 2861564 bytes
+page0: [screens] [online] screen ONLINE (field 379)
+page1: [screens] [online] screen ONLINE (field 375)
+[e2e 11.8 s] every page is on the ONLINE screen
+[e2e 15.9 s] page0: NAME P0 -> P0AB
+[e2e 19.8 s] page1: NAME P1 -> P1AB
+page0: [screens] [online] screen CREATE ROOM (field 995)
+page0: [screens] [online] screen ROOM LOBBY (field 1151)
+[e2e 23.0 s] page0: room P0AB ROOM (4RK7XP), track 2, laps 1, max players 8, AI fill 1
+page1: [screens] [online] screen BROWSE ROOMS (field 1323)
+page1: [screens] [online] screen ROOM LOBBY (field 1339)
+[e2e 26.3 s] page1: in the room lobby (browse)
+[e2e 29.2 s] page1: joined and ready (seat 1)
+page0: [screens] [online] match mq58in4nv9cq seat 0 of 8 (field 1555)
+page0: [online] match mq58in4nv9cq: seat 0 of 8, host seat 0 (simulated in a worker)
+page0: [online] CPU bench 24.5 ms
+[e2e 30.0 s] page0: START RACE
+page1: [screens] [online] match mq58in4nv9cq seat 1 of 8 (field 1599)
+page1: [online] match mq58in4nv9cq: seat 1 of 8, host seat 0 (simulated in a worker)
+page0: [online] link to seat 1: connecting
+page1: [online] CPU bench 27.5 ms
+page0: [online] canonical start in 423 ms
+page1: [online] link to seat 0: connecting
+page1: [online] canonical start in 464 ms
+page1: [online] renderer warmed up before tick 0 in 915 ms (120 ticks, 794 textures)
+page0: [online] renderer warmed up before tick 0 in 910 ms (120 ticks, 891 textures)
+page0: [online] link to seat 1: open
+page1: [online] link to seat 0: open
+page0: [online] racing (443 ms after tick 0)
+page1: [online] racing (459 ms after tick 0)
+[e2e 35.3 s] every page is racing
+[e2e 72.1 s] page1 shot 900: {"tick":958,"car":1,"crash":0,"wreck":0,"respawnEvent":0,"respawn":-1,"camera":2,"placeLocked":0,"place":3,"speed":196}
+[e2e 73.2 s] page0 shot 900: {"tick":987,"car":0,"crash":0,"wreck":0,"respawnEvent":0,"respawn":-1,"camera":2,"placeLocked":0,"place":5,"speed":183}
+[e2e 73.2 s] name tags: page0 0 shots, page1 0 shots
+[e2e 73.2 s] mid-race frames captured
+[e2e 77.7 s] mid-race memory: {"rendererRssMB":[414,417],"perPage":[{"page":0,"jsHeapUsedMB":12,"jsHeapTotalMB":25,"jsHeapPreciseMB":595,"screensWasmMB":184,"matchWasmMB":184,"snapshotKeptMB":126,"snapshotSaves":819,"snapshotSaveMs":5258.6999997496605,"snapshotRestores":650,"snapshotRestoreMs":1465.3999998867512},{"page":1,"jsHeapUsedMB":10,"jsHeapTotalMB":26,"jsHeapPreciseMB":600,"screensWasmMB":184,"matchWasmMB":184,"snapshotKeptMB":127,"snapshotSaves":745,"snapshotSaveMs":4575.400000065565,"snapshotRestores":561,"snapshotRestoreMs":1344.1000001728535}]}
+[e2e 108.3 s] page0 racing tick 4310 canonical 4306 rollbacks 1339 frames 3275 stalls 0 step 63738 ms (max 138, 19 ticks) draw 57635 ms, frame work p50/p95/p99 14/31/100.25 ms, frames recorded 2781 skipped 6252 | page1 racing tick 4315 canonical 4315 rollbacks 1066 frames 3944 stalls 2 step 57282 ms (max 85, 18 ticks) draw 11768 ms, frame work p50/p95/p99 2.75/8.25/12.75 ms, frames recorded 2943 skipped 6854
+[e2e 108.8 s] zones (MB top/live/peak): page0 screens.sim 21.5/21.4/21.4 screens.view 38.6/24/75.7 match.sim 0/0/0 match.view 31.1/13.4/21.9 | page1 screens.sim 21.5/21.4/21.4 screens.view 38.3/23.6/75.7 match.sim 0/0/0 match.view 27.6/11.4/22.6
+[e2e 109.0 s] renderer RSS MB: 380 372
+[e2e 115.1 s] chrome trace written
+[e2e 122.7 s] 45 s of racing: the hashes so far are compared (no results awaited)
+[e2e 124.7 s] freezes: [{"canonicalGapMaxMs":156,"simulatedGapMaxMs":143,"gaps":[],"hostChangeAfterMs":null},{"canonicalGapMaxMs":188,"simulatedGapMaxMs":100,"gaps":[],"hostChangeAfterMs":null}]
+[e2e 124.7 s] renderer warm-up before tick 0 (ms): 910 / 915; "connection lost" shown: 0x 0 ms / 0x 0 ms
+[e2e 124.7 s] page0 net stats: frame p50/p95 17/50 ms, work p95 33 ms, rollbacks 1705 (depth p50/p95 4/6), resim p95 12 ms, stall frames 0, freeze max 450 ms, canon lag p50/p95 0/0 t, behind p95 5 t, audio peak undefined ms (trims 34), jitter rms ft local/remote/ai 2.64/2.643/3.507, >2ft 229/231/640
+[e2e 124.7 s] page1 net stats: frame p50/p95 17/17 ms, work p95 8 ms, rollbacks 1384 (depth p50/p95 6/10), resim p95 12 ms, stall frames 2, freeze max 333.3 ms, canon lag p50/p95 6/10 t, behind p95 6 t, audio peak undefined ms (trims 33), jitter rms ft local/remote/ai 1.323/1.325/1.534, >2ft 124/127/427
+[e2e 124.7 s] PASS: 173 hash ticks compared, 0 mismatches; rollbacks 1705 / 1386, max depth 23 / 29; frames 4114 / 4856; over at  / 
+[e2e 124.7 s] no race end capture: page.evaluate: Target page, context or browser has been closed
+exit 0

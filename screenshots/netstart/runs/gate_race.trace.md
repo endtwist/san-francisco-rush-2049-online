@@ -1,0 +1,2 @@
+| run | page | part | frame p50/p95/p99/max ms | >20 / >33 ms | work p95/max | put p95/max | GC / long tasks | frames of a future tick | camera snaps >50 ft | picture held max ms | eye jit p95/max ft | eye >0.5/>1/>2 | eye path p95/max | eye path >0.5/>1/>2 | local path >1/>2 | remote path >1/>2 | step p50/p95/p99/max | rollbacks (p95/max, >12) | saves p95/max ms | window max | simLag max |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

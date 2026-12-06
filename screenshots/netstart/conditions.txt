@@ -1,0 +1,1 @@
+--delay 15 --jitter 10 --loss 0.005 --race-seconds 20 --stall-page 1 --stall-at 1200,2100 --stall-ms 250 --settings RUSH_AUDIO_CAPTURE=0,RUSH_NET_TRACE=1,RUSH_SLOW_DEVICE_BENCH_MS=1000

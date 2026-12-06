@@ -1,0 +1,46 @@
+[screens] [gl] WebKit / WebKit WebGL / OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))
+[screens] [gl] EXT_depth_clamp on
+[screens] [resources] /res
+[screens] [resources] data/: 6 cartridge ranges mapped (boot.bin + raw resources)
+[screens] [font] ROM font loaded: big 68 glyphs, small 68 glyphs
+[screens] [boot] option Online on (NEW, not original behaviour): MAIN MENU row 5 ONLINE opens the online screens (demo data)
+[screens] [boot] option Start at the title on (NEW, not original behaviour): no MIDWAY legal screen
+[screens] [boot] option Unlock all on (NEW, not original behaviour): every track, arena, car and car part available (the game's ALL CARS / ALL TRACKS / ALL PARTS); nothing of it is saved
+[screens] [pak] RUSH_PAK=none: no accessories
+[screens] [boot] online screens on (NEW, not original behaviour): MAIN MENU row 5 ONLINE, state 0x10000000
+[screens] [boot] gcb_boot_start(/res) = 0; script steps 0
+[audio] running
+Failed to load resource: the server responded with a status of 409 (Conflict)
+[records] name P1: Error: the name P1 belongs to another player
+[screens] [audio] running at 48000 Hz (gamecore mixer -> AudioWorklet)
+[online] host statics left out of snapshots: 3 ranges, 2861564 bytes
+[screens] [texture pack] /res/pack: 1177 textures, 2798 aliases
+[screens] [texture pack] /res/pack/local: 279 textures, 0 aliases
+[screens] [pack] /res/pack: 51 models
+[screens] [hle] front-end backdrop: wide picture /res/pack/local/wide/22E45E1165D53B7D.cover (3456x1760), covering
+[screens] [hle] front-end backdrop: wide picture /res/pack/local/wide/920128BA2FB668BC.cover (4032x1680), covering, the under-layers in its holes
+[screens] [online] screen ONLINE (field 381)
+Failed to load resource: the server responded with a status of 409 (Conflict)
+[records] name P1AB: Error: the name P1AB belongs to another player
+[screens] [online] screen BROWSE ROOMS (field 1343)
+[screens] [online] screen ROOM LOBBY (field 1361)
+[screens] [shot] /shots/lobby_joined_browse.png frame 1318 game field 1371
+[online] match ms9ng8i3ycxc: seat 1 of 8, host seat 0 (simulated in a worker)
+[online] CPU bench 32.6 ms
+[screens] [online] match ms9ng8i3ycxc seat 1 of 8 (field 1545)
+[sim] [sim] the match's simulating instance: no renderer
+[match] [gl] WebKit / WebKit WebGL / OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium))
+[match] [gl] EXT_depth_clamp on
+[match] [resources] /res
+[match] [font] ROM font loaded: big 68 glyphs, small 68 glyphs
+[online] link to seat 0: connecting
+[online] canonical start in 310 ms
+[match] [texture pack] /res/pack: 1177 textures, 2798 aliases
+[match] [texture pack] /res/pack/local: 279 textures, 0 aliases
+[match] [pack] /res/pack: 51 models
+[online] link to seat 0: open
+[online] renderer warmed up before tick 0 in 669 ms (120 ticks, 1304 textures)
+[online] racing (3 ms after tick 0)
+[sim] [audio] running at 48000 Hz (gamecore mixer -> AudioWorklet)
+[quality] frame work p75 20.3 ms for 10 s: high quality off from the next game
+[match] [shot] /shots/race.png frame 1979 game field 2852

@@ -1,0 +1,17 @@
+
+ RUN  v3.2.7 /Users/joshuagross/Source/rush-2049-online-lanes/netstart/wt/online
+
+stdout | test/native/native-match.test.ts > two native peers play a lobby match (race) through NetSession > lobby -> match start -> rollback match -> identical hashes and results -> finish
+NATIVE-RESULTS race=1 over=true {"over":true,"circuitRaces":0,"places":[{"seat":1,"kind":1,"timeMs":64904,"score":0},{"seat":0,"kind":1,"timeMs":71633,"score":0}]}
+
+stdout | test/native/native-match.test.ts > two native peers play a lobby match (race) through NetSession > lobby -> match start -> rollback match -> identical hashes and results -> finish
+NATIVE-MATCH race=1 ticks=4580 hashes=152 results=[{"seat":1,"kind":1,"timeMs":64904,"score":0},{"seat":0,"kind":1,"timeMs":71633,"score":0}] peer0: rollbacks=1366 maxDepth=6 resimulated=6548 tick_ms=2.45 resim_tick_ms=1.336 restore_ms=1.022 peer1: rollbacks=1349 maxDepth=10 resimulated=13206 tick_ms=2.458 resim_tick_ms=1.362 restore_ms=1.086
+
+ ✓ test/native/native-match.test.ts (1 test) 86586ms
+   ✓ two native peers play a lobby match (race) through NetSession > lobby -> match start -> rollback match -> identical hashes and results -> finish  86576ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  15:51:34
+   Duration  87.33s (transform 334ms, setup 0ms, collect 493ms, tests 86.59s, environment 0ms, prepare 49ms)
+

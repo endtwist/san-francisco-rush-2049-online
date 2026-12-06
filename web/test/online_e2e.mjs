@@ -1153,7 +1153,7 @@ try {
 
   // --chrome-trace S: a Chromium trace of every page and worker (GC, tasks, frames) from here (the race's start) for S s (<out>/chrome_trace.json)
   if (args['chrome-trace']) {
-    const cats = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'v8', 'v8.gc',
+    const cats = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'v8.gc',
                   'disabled-by-default-v8.gc', 'blink.user_timing', 'gpu', 'viz', 'cc'];
     await browser.startTracing(undefined, { path: path.join(out, 'chrome_trace.json'), categories: cats });
     setTimeout(() => browser.stopTracing().then(() => say('chrome trace written')).catch((e) => say(`chrome trace: ${e.message || e}`)),

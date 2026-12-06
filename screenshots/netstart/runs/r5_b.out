@@ -1,0 +1,66 @@
+[e2e 0.5 s] page0: WebGL renderer ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)
+page0: Failed to load resource: the server responded with a status of 409 (Conflict)
+page0: [records] name P0: Error: the name P0 belongs to another player
+page0: [online] host statics left out of snapshots: 3 ranges, 2861564 bytes
+[e2e 1.2 s] page1: WebGL renderer ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)
+page1: Failed to load resource: the server responded with a status of 409 (Conflict)
+page1: [records] name P1: Error: the name P1 belongs to another player
+page1: [online] host statics left out of snapshots: 3 ranges, 2861564 bytes
+page0: [screens] [online] screen ONLINE (field 335)
+page1: [screens] [online] screen ONLINE (field 375)
+[e2e 9.1 s] every page is on the ONLINE screen
+page0: Failed to load resource: the server responded with a status of 409 (Conflict)
+page0: [records] name P0AB: Error: the name P0AB belongs to another player
+[e2e 12.8 s] page0: NAME P0 -> P0AB
+page1: Failed to load resource: the server responded with a status of 409 (Conflict)
+page1: [records] name P1AB: Error: the name P1AB belongs to another player
+[e2e 16.9 s] page1: NAME P1 -> P1AB
+page0: [screens] [online] screen CREATE ROOM (field 999)
+page0: [screens] [online] screen ROOM LOBBY (field 1151)
+[e2e 20.0 s] page0: room P0AB ROOM (SG3J6Y), track 2, laps 1, max players 8, AI fill 1
+page1: [screens] [online] screen BROWSE ROOMS (field 1293)
+page1: [screens] [online] screen ROOM LOBBY (field 1311)
+[e2e 23.1 s] page1: in the room lobby (browse)
+[e2e 25.5 s] page1: joined and ready (seat 1)
+page0: [online] match mpp86zidhhfu: seat 0 of 8, host seat 0 (simulated in a worker)
+page1: [online] match mpp86zidhhfu: seat 1 of 8, host seat 0 (simulated in a worker)
+page0: [online] CPU bench 33.0 ms
+page1: [online] CPU bench 33.1 ms
+page0: [screens] [online] match mpp86zidhhfu seat 0 of 8 (field 1501)
+page1: [screens] [online] match mpp86zidhhfu seat 1 of 8 (field 1475)
+[e2e 26.0 s] page0: START RACE
+page0: [online] link to seat 1: connecting
+page1: [online] canonical start in 470 ms
+page1: [online] link to seat 0: connecting
+page0: [online] canonical start in 407 ms
+page1: [online] renderer warmed up before tick 0 in 735 ms (120 ticks, 1249 textures)
+page0: [online] renderer warmed up before tick 0 in 720 ms (120 ticks, 1209 textures)
+page0: [online] link to seat 1: open
+page1: [online] link to seat 0: open
+page1: [online] racing (4 ms after tick 0)
+page0: [online] racing (8 ms after tick 0)
+[e2e 30.8 s] every page is racing
+[e2e 52.3 s] page1: main thread held for 250 ms at tick 1232 (seat 1)
+[e2e 53.3 s] page1: running again
+[e2e 70.7 s] page1: main thread held for 250 ms at tick 2186 (seat 1)
+[e2e 72.9 s] page1: running again
+[e2e 106.6 s] page0 shot 900: {"tick":2563,"car":0,"crash":0,"wreck":0,"respawnEvent":0,"respawn":-1,"camera":2,"placeLocked":0,"place":3,"speed":221}
+[e2e 106.6 s] page1 shot 900: {"tick":2579,"car":1,"crash":0,"wreck":0,"respawnEvent":0,"respawn":-1,"camera":2,"placeLocked":0,"place":1,"speed":222}
+[e2e 106.6 s] name tags: page0 0 shots, page1 0 shots
+[e2e 106.6 s] mid-race frames captured
+[e2e 108.2 s] mid-race memory: {"rendererRssMB":[351,331],"perPage":[{"page":0,"jsHeapUsedMB":12,"jsHeapTotalMB":27,"jsHeapPreciseMB":599,"screensWasmMB":184,"matchWasmMB":184,"snapshotKeptMB":128,"snapshotSaves":1618,"snapshotSaveMs":10615.5,"snapshotRestores":1383,"snapshotRestoreMs":3770.4999994933605},{"page":1,"jsHeapUsedMB":10,"jsHeapTotalMB":27,"jsHeapPreciseMB":602,"screensWasmMB":184,"matchWasmMB":184,"snapshotKeptMB":128,"snapshotSaves":1342,"snapshotSaveMs":8907.5999994874,"snapshotRestores":1009,"snapshotRestoreMs":2806.4999999403954}]}
+[e2e 128.4 s] 20 s of racing: the hashes so far are compared (no results awaited)
+page0: [online] race over at tick 5789: {"valid":1,"race_no":1,"count":8,"places":[{"seat":2,"kind":2,"name":"DRONE","time_ms":91458,"score":0},{"seat":1,"kind":1,"name":"P1AB","time_ms":92617,"score":0},{"seat":0,"kind":1,"name":"P0AB","time_ms":93125,"score":0},{"seat":3,"kind":2,"name":"DRONE","time_ms":97161,"score":0},{"seat":6,"kind":2,"name":"DRONE","time_ms":101026,"score":0},{"seat":5,"kind":2,"name":"DRONE","time_ms":105088,"score":0},{"seat":4,"kind":2,"name":"DRONE","time_ms":105466,"score":0},{"seat":7,"kind":2,"name":"DRONE","time_ms":109160,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0}],"circuit_races":0}
+page1: [online] race over at tick 5789: {"valid":1,"race_no":1,"count":8,"places":[{"seat":2,"kind":2,"name":"DRONE","time_ms":91458,"score":0},{"seat":1,"kind":1,"name":"P1AB","time_ms":92617,"score":0},{"seat":0,"kind":1,"name":"P0AB","time_ms":93125,"score":0},{"seat":3,"kind":2,"name":"DRONE","time_ms":97161,"score":0},{"seat":6,"kind":2,"name":"DRONE","time_ms":101026,"score":0},{"seat":5,"kind":2,"name":"DRONE","time_ms":105088,"score":0},{"seat":4,"kind":2,"name":"DRONE","time_ms":105466,"score":0},{"seat":7,"kind":2,"name":"DRONE","time_ms":109160,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0},{"seat":0,"kind":0,"name":"","time_ms":0,"score":0}],"circuit_races":0}
+page0: [online] link to seat 1: closed
+page1: [online] link to seat 0: closed - data channel closed
+page0: [screens] [online] screen ONLINE RESULTS (field 1795)
+page1: [screens] [online] screen ONLINE RESULTS (field 1767)
+[e2e 147.1 s] freezes: [{"canonicalGapMaxMs":149,"simulatedGapMaxMs":99,"gaps":[],"hostChangeAfterMs":null},{"canonicalGapMaxMs":260,"simulatedGapMaxMs":199,"gaps":[],"hostChangeAfterMs":null}]
+[e2e 147.1 s] renderer warm-up before tick 0 (ms): 720 / 735; "connection lost" shown: 0x 0 ms / 0x 0 ms
+[e2e 147.1 s] page0 net stats: frame p50/p95 17/50 ms, work p95 33 ms, rollbacks 1763 (depth p50/p95 4/8), resim p95 17 ms, stall frames 0, freeze max 400 ms, canon lag p50/p95 0/0 t, behind p95 5 t, audio peak undefined ms (trims 22), jitter rms ft local/remote/ai 2.123/2.141/1.969, >2ft 282/286/786
+[e2e 147.1 s] page1 net stats: frame p50/p95 17/50 ms, work p95 33 ms, rollbacks 1375 (depth p50/p95 5/8), resim p95 17 ms, stall frames 24, freeze max 366.6 ms, canon lag p50/p95 5/10 t, behind p95 6 t, audio peak undefined ms (trims 27), jitter rms ft local/remote/ai 1.862/1.837/1.455, >2ft 203/205/448
+[e2e 147.1 s] FAIL: 189 hash ticks compared, 0 mismatches; rollbacks 1762 / 1375, max depth 9 / 14; frames 4553 / 4910; over at  / 5789
+[e2e 147.1 s]   the pages finished with different results
+[e2e 147.1 s]   the race ended at different ticks: , 5789
+exit 1

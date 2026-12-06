@@ -1,0 +1,6 @@
+19420:259: 2056 animation frames, 14217 ms (mean 6.9 ms), waiting on the GPU process 6734 ms (47 %); 530 over 16 ms, 319 of them mostly waiting
+   GLES2Implementation::GetIntegerv: 1330 calls (0.6 a frame), 5917 ms
+   GLES2Implementation::GetFloatv: 665 calls (0.3 a frame), 831 ms
+19410:259: 2096 animation frames, 14548 ms (mean 6.9 ms), waiting on the GPU process 7041 ms (48 %); 552 over 16 ms, 340 of them mostly waiting
+   GLES2Implementation::GetIntegerv: 1356 calls (0.6 a frame), 6180 ms
+   GLES2Implementation::GetFloatv: 678 calls (0.3 a frame), 882 ms
