@@ -1911,6 +1911,8 @@ def render_stage(clay=False):
                     c_ = bc_.default_value
                     bc_.default_value = (c_[0] * k_, c_[1] * k_ * 0.92, c_[2] * k_ * 0.88, 1)
                 if flag_ == '--road-dark':
+                    # (its sheen of the night sky down too -- GL's wet road is near-black between its reflections of the lights)
+                    b_.inputs['Specular IOR Level'].default_value *= float(os.environ.get('ROAD_SPEC', '1.0'))
                     for n_ in mt.node_tree.nodes:
                         if n_.type == 'MAP_RANGE' and b_.inputs['Roughness'].links and b_.inputs['Roughness'].links[0].from_node == n_:
                             n_.inputs['To Min'].default_value, n_.inputs['To Max'].default_value = 0.05, 0.22
@@ -1926,6 +1928,34 @@ def render_stage(clay=False):
                     if n_.type == 'BSDF_PRINCIPLED':
                         n_.inputs['Metallic'].default_value *= k_
                         n_.inputs['Specular IOR Level'].default_value *= k_
+    if '--piece-gain' in argv:
+        # (lane 7: each facade piece's wall at GL's value -- the game's per-vertex light, which varies piece by piece (68a1_000 in
+        # shadow at field 1381, 68a1_004 under the venue's light at 1429), measured from the references: a table {original piece:
+        # gain} keyed by the rebuilt object (tools/rebuild/piece_gain.json, from lum_check's region map per piece) scales the base colour of the piece's rebuild
+        # through an object attribute; 1 elsewhere. Lit panes and emission are not scaled)
+        tbl = json.load(open(opt('--piece-gain', '')))
+        for o in sc.objects:
+            if o.type == 'MESH':
+                o['lum_gain'] = float(tbl.get(o.name, 1.0))
+            elif o.type == 'LIGHT' and o.name.startswith('of_facade_wash') and 'of_' + str(o.get('replaces')) in tbl:
+                o.data.energy *= min(1.0, float(tbl['of_' + str(o.get('replaces'))]))   # (a dimmed piece's own wash dimmed with it)
+        for mt in bpy.data.materials:
+            if not (mt.use_nodes and mt.name.startswith(('of_fac', 'of_road', 'of_pavement', 'of_plaza', 'of_standin'))) or \
+                    any(t in mt.name for t in ('_lit', '_room', '_glow', '_blind', '_sign')):
+                continue
+            b_ = next((n_ for n_ in mt.node_tree.nodes if n_.type == 'BSDF_PRINCIPLED'), None)
+            if b_ is None:
+                continue
+            at_ = mt.node_tree.nodes.new('ShaderNodeAttribute'); at_.attribute_type = 'OBJECT'; at_.attribute_name = 'lum_gain'
+            mul_ = mt.node_tree.nodes.new('ShaderNodeMix'); mul_.data_type = 'RGBA'; mul_.blend_type = 'MULTIPLY'
+            mul_.inputs['Factor'].default_value = 1.0
+            bc_ = b_.inputs['Base Color']
+            if bc_.links:
+                mt.node_tree.links.new(bc_.links[0].from_socket, mul_.inputs[6])
+            else:
+                mul_.inputs[6].default_value = tuple(bc_.default_value)
+            mt.node_tree.links.new(at_.outputs['Fac'], mul_.inputs[7])
+            mt.node_tree.links.new(mul_.outputs[2], bc_)
     m_ = bpy.data.materials.get('of_fac1c_5c07b56ad05c8a36_banner')
     if m_ is not None and m_.use_nodes and os.environ.get('CHECKER_GLOW', '1') != '0':
         # (lane 7: the start line's checker drawn as the game draws it -- its texels under the start's warm vertex light (255, 213, 151),
@@ -1980,10 +2010,33 @@ def render_stage(clay=False):
             m_ = (min(tgt) / 6.25) ** 0.5
             tgt = [c_ + m_ - 6.25 * m_ * m_ for c_ in tgt]
         k_ = float(opt('--sky-gl', '1.0')) / (2 ** float(opt('--exposure', '0.3'))) / float(opt('--world-scale', '1.0'))
-        for nd in sc.world.node_tree.nodes:
+        nt_ = sc.world.node_tree
+        for nd in list(nt_.nodes):
             if nd.type == 'VALTORGB':
                 for el_ in nd.color_ramp.elements:
                     el_.color = (tgt[0] * k_, tgt[1] * k_, tgt[2] * k_, 1)
+                # (and brighter toward the start's heading -- GL's sky over the start (field 1150, heading +37 deg) reads 108 where
+                # it reads 31-38 down the stretch (headings -8 to -35): x (1 + SKY_GLOW * max(0, cos(heading - 37 deg))^10))
+                gain_ = float(os.environ.get('SKY_GLOW', '2.0'))
+                if gain_ > 0 and nd.outputs['Color'].links:
+                    tc_ = nt_.nodes.new('ShaderNodeTexCoord')
+                    dt_ = nt_.nodes.new('ShaderNodeVectorMath'); dt_.operation = 'DOT_PRODUCT'
+                    dt_.inputs[1].default_value = (0.801, -0.598, 0.0)
+                    nt_.links.new(tc_.outputs['Generated'], dt_.inputs[0])
+                    mx_ = nt_.nodes.new('ShaderNodeMath'); mx_.operation = 'MAXIMUM'; mx_.inputs[1].default_value = 0.0
+                    nt_.links.new(dt_.outputs['Value'], mx_.inputs[0])
+                    pw_ = nt_.nodes.new('ShaderNodeMath'); pw_.operation = 'POWER'; pw_.inputs[1].default_value = 10.0
+                    nt_.links.new(mx_.outputs[0], pw_.inputs[0])
+                    ma_ = nt_.nodes.new('ShaderNodeMath'); ma_.operation = 'MULTIPLY_ADD'
+                    ma_.inputs[1].default_value = gain_; ma_.inputs[2].default_value = 1.0
+                    nt_.links.new(pw_.outputs[0], ma_.inputs[0])
+                    sm_ = nt_.nodes.new('ShaderNodeMix'); sm_.data_type = 'RGBA'; sm_.blend_type = 'MULTIPLY'
+                    sm_.inputs['Factor'].default_value = 1.0
+                    outs_ = [l_.to_socket for l_ in nd.outputs['Color'].links]
+                    nt_.links.new(nd.outputs['Color'], sm_.inputs[6])
+                    nt_.links.new(ma_.outputs[0], sm_.inputs[7])
+                    for t_ in outs_:
+                        nt_.links.new(sm_.outputs[2], t_)
     if '--world-scale' in argv:   # (the night sky's light and its colour seen: the world's background scaled)
         ks = float(opt('--world-scale', '1.0'))
         if sc.world and sc.world.use_nodes:
@@ -2039,7 +2092,7 @@ def render_stage(clay=False):
         sc.cycles.samples = int(opt('--samples', '128'))
         sc.cycles.use_denoising = True
         sc.cycles.max_bounces = 6
-        sc.view_settings.view_transform = opt('--view', 'AgX')
+        sc.view_settings.view_transform = {'Khronos': 'Khronos PBR Neutral'}.get(opt('--view', 'AgX'), opt('--view', 'AgX'))
         try:
             sc.view_settings.look = 'AgX - Punchy' if sc.view_settings.view_transform == 'AgX' else 'None'
         except TypeError:
@@ -2064,7 +2117,7 @@ def glare(sc):
     g.inputs['Type'].default_value = 'Bloom'
     g.inputs['Threshold'].default_value = float(opt('--glare-threshold', '0.3'))
     g.inputs['Strength'].default_value = float(opt('--glare', '1.2'))
-    g.inputs['Size'].default_value = 0.7
+    g.inputs['Size'].default_value = float(opt('--glare-size', '0.7'))   # (lane 7: settable; 0.7 fogged the whole frame)
     out = ng.nodes.new('NodeGroupOutput')
     if not any(o.pass_index == UNLIT_PASS and not o.hide_render for o in sc.objects):
         ng.links.new(rl.outputs['Image'], g.inputs['Image'])

@@ -76,11 +76,33 @@ def _tower(rows, shop_lit, glazed=True):
     return els if glazed else [e for e in els if e[0] not in ('shop', 'win')]
 
 
+def flat_bays(els, lit_sides=True):
+    """(phase 1h lane 7) a bay house's bays as the game draws them: flat painted fronts, one row of windows per storey across the
+    bay's front and its two side lights, a sill band between storeys -- no projecting box, corbel or roof slab, no room behind the
+    pane (at field 1387 the projecting bays read as stepped blocks with black slabs, and the rooms' blue interiors as windows within
+    windows; GL shows one flat brown front with a lit middle row)"""
+    out = []
+    for e in els:
+        if e[0] != 'bay':
+            out.append(e)
+            continue
+        xl0, xl1, xr0, xr1, r0, r1, depth, rows, spand = e[1:10]
+        for a, b in rows:
+            out.append(('win', xl1 + 0.6, xr0 - 0.6, a, b, {'surround': 0.06, 'room': False}))
+            if lit_sides:
+                out.append(('win', xl0 + 0.5, xl1 - 0.4, a, b, {'surround': 0.04, 'room': False}))
+                out.append(('win', xr0 + 0.4, xr1 - 0.5, a, b, {'surround': 0.04, 'room': False}))
+        for a, b in spand:
+            out.append(('band', a, b, 0.08))
+    return out
+
+
 STRUCT = {
     0x24bf94243e9083f5: dict(BAY_COLOURS, elements=BAY_HOUSE),
     0x68a115d02371b4ec: dict(BAY_COLOURS, elements=BAY_HOUSE),
     0x6eec96ecd6d79fea: dict(BAY_COLOURS, elements=BAY_HOUSE),
-    0xc360b1a8164d6808: dict(BAY_COLOURS, elements=BAY_HOUSE),
+    # (phase 1h lane 7: B133 flat, as GL draws it at fields 1381-1387 -- one brown front, its windows in rows, no bay boxes)
+    0xc360b1a8164d6808: dict({k_: v_ for k_, v_ in BAY_COLOURS.items() if k_ != 'house'}, skip_prisms=True, elements=flat_bays(BAY_HOUSE)),
     # blue house: a double entry door in a raised surround at the foot, a shallow canted bay through two storeys on a corbel, a tall
     # top-storey light in an architrave, a cornice
     0x8b8345bfae5d6daa: {
@@ -97,8 +119,10 @@ STRUCT = {
         # each of the bay's three storeys -- the pack texture (64x128) draws them, lit in the middle storey's band with the bay: the
         # face read as two bays and a blank panel between where GL shows rows of windows right across B100)
         'elements': [('band', 0, 2, 0.12), ('pilaster', 9.5, 11.5, 0, 31, 0.1), ('door', 11.5, 21, 1, 30, {'entry': True, 'square': True}),
-                     ('bay', 7, 10, 22, 25, 40, 121, 0.75, [(42, 62), (70, 90), (96, 118)], [(62, 70), (90, 96)], {'corbel': 32, 'lights': 2}),
-                     ('win', 0.3, 2.4, 42, 62, {'surround': 0.05}), ('win', 0.3, 2.4, 70, 90, {'surround': 0.05}), ('win', 0.3, 2.4, 96, 118, {'surround': 0.05}),
+                     # (phase 1h lane 7: the bay flat -- flat_bays: B100 at field 1387 is one front with its windows in rows)
+                     *flat_bays([('bay', 7, 10, 22, 25, 40, 121, 0.75, [(42, 62), (70, 90), (96, 118)], [(62, 70), (90, 96)], {'corbel': 32, 'lights': 2})]),
+                     ('win', 0.3, 2.4, 42, 62, {'surround': 0.05, 'room': False}), ('win', 0.3, 2.4, 70, 90, {'surround': 0.05, 'room': False}),
+                     ('win', 0.3, 2.4, 96, 118, {'surround': 0.05, 'room': False}),
                      ('cornice', 121, 128, 0.55)]},
     0x50c6bc2ae14c4b7e: dict(ITAL, elements=[
         ('garage', 3, 13, 2, 20), ('door', 15, 17, 2, 26, {'panelled': True}), ('band', 21, 29, 0.14),
