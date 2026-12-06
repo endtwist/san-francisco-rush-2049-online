@@ -8,7 +8,7 @@
     423
    ],
    "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1150.jpg",
-   "seconds": 43.7,
+   "seconds": 40.8,
    "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1150.png"
   },
   "1381": {
@@ -19,7 +19,7 @@
     487
    ],
    "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1381.jpg",
-   "seconds": 42.7,
+   "seconds": 40.6,
    "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1381.png"
   },
   "1387": {
@@ -30,7 +30,7 @@
     493
    ],
    "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1387.jpg",
-   "seconds": 43.3,
+   "seconds": 41.3,
    "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1387.png"
   }
  },
@@ -56,17 +56,17 @@
  "views": {
   "front": {
    "file": "rebuild-assets/objects/B133/exports/B133_new_front.jpg",
-   "seconds": 34.3
+   "seconds": 30.1
   },
   "34": {
    "file": "rebuild-assets/objects/B133/exports/B133_new_34.jpg",
-   "seconds": 37.5
+   "seconds": 33.6
   }
  },
  "glb": {
   "file": "rebuild-assets/objects/B133/exports/B133_new.glb",
-  "bytes": 3014400,
-  "tris": 35870,
+  "bytes": 2819116,
+  "tris": 39482,
   "tex": 1024,
   "rotation_deg": 0.0,
   "origin_world": [

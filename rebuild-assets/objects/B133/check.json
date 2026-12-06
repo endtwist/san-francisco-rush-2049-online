@@ -4,8 +4,8 @@
   "closed": {
    "ok": true,
    "non_manifold_edges": {},
-   "parts": 36,
-   "shells": 2206
+   "parts": 39,
+   "shells": 2487
   },
   "walls": {
    "ok": true,
@@ -37,13 +37,8 @@
    "bad": []
   },
   "neighbours": {
-   "ok": false,
-   "penetrations": [
-    "B133_bands x n64_41711a7a961379d0_002: 22 crossing, 0 inside its box",
-    "B133_bands x n64_49e34e91ae84d792_002: 22 crossing, 0 inside its box",
-    "B133_bands x n64_707571ccecbb7523_002: 22 crossing, 0 inside its box",
-    "B133_bands x n64_e5e55af3a9b651dd_002: 22 crossing, 0 inside its box"
-   ],
+   "ok": true,
+   "penetrations": [],
    "feature_verts_under_ground": 0
   },
   "envelope": {
@@ -86,6 +81,6 @@
    "clearance_to_keepout_m": 4.18
   }
  },
- "pass": false,
- "tris": 35870
+ "pass": true,
+ "tris": 39482
 }

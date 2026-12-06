@@ -50,7 +50,37 @@ Notes:
 
 ## Status
 
-### B133 (c360, behind the chevron wall): v6, waiting for the cold review
+### B133 (c360, behind the chevron wall): v7, waiting for the cold review
+
+v6 failed, `objects-review/B133-v6/REVIEW.md`. What v7 changed:
+- Hoarding: the four lowest north courses stop flush on the chevron hoarding's board (`band_run`, `board_x`). Each end ring
+  is moved onto the board's slanted plane, 1.5 mm short of it on each side; the board's two faces are 4.2 mm apart. The
+  runoff stains run up to the same cut. check.py passes 9/9 with no exception added.
+- Night: the night brick and the GLB brick are separate. `brick` (west, back and east walls) is (104, 84, 40) at specular
+  0.12, and `brick_n` is (106, 98, 56) at 0.06. The GLB bakes both from `brick_glb` (94, 66, 40): export.py
+  `diffuse_from` can now bake a material no mesh uses (it is kept with use_fake_user). The glass IOR is 1.02.
+  The reviewer's boxes, rerun: `remaster-objs/scratch/v7/rb.py` (v6 boxes) and `scratch/v6/nf.py` (the north face).
+- West top storey: every light has a lit sheer drawn across it, so the panes glow evenly. North bays: the side-light
+  curtains are tied back.
+- f1150 is not solved (−51 %). In that frame the original's top-storey row reads as one lit band, wall columns included:
+  its 32 px texture minifies to a few pixels and the lit lights bleed over the dark wall. At f1381 the same wall measures
+  dark (21). Our Cycles render does not blur like that. Matching it needs a renderer-side LOD, or light on the wall itself.
+  This is an owner call.
+- Interiors:
+  - Curtains, side curtains and blinds bake their glow through their folds, weave and slats (`M.glow_tex`; `curtain` and
+    `blind` now have LampTint and GlowStrength nodes).
+  - The shades are linen with their own glow (`lit_piece(night=...)`), and the dark rooms' furniture is grained wood.
+  - Furniture is built in parts: a sofa or armchair on legs with a base, cushions and rolled arms; a bookcase carcass with
+    shelves and books; a dresser with drawers, knobs and legs; a side table with legs and an apron.
+  - Each lit room has a picture rail, the room walls' lamp falloff is stronger, and the door lites have glass in front of
+    the dark hall.
+- Trim:
+  - The 7.62 m seam has two dentil courses, the belt and the same course mirrored below it (parts `*_lo`).
+  - Bay belts start their dentils a whole block clear of the wall.
+  - Brick mortar is softer (moiré), and the entry reveal is darker, grimed stone.
+- export.py packs the GLB's normals as int8 (KHR_mesh_quantization, which three.js r147 reads). This saves about 0.5 MB and
+  pays for the furniture.
+
 
 v5 failed, `objects-review/B133-v5/REVIEW.md`. What v6 changed:
 - North face at night. The reviewer's polygons are in `brightness_f13*_northface.json`; I reran them on the current crops with

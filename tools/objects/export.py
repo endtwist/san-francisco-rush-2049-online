@@ -316,6 +316,82 @@ def bake_rgba(mat, tile, res):
     return out
 
 
+def quantize_normals(path):
+    """KHR_mesh_quantization on the GLB's normals: each NORMAL accessor rewritten as normalized signed bytes (x, y, z and a pad
+    byte: 4 bytes a vertex instead of 12), the rest of the binary chunk repacked as it was. three.js's GLTFLoader reads it;
+    the flat-shaded trim (many small boxes) made the normals a quarter of the file"""
+    import struct
+    import numpy as np
+    b = open(path, 'rb').read()
+    jl = struct.unpack('<I', b[12:16])[0]
+    j = json.loads(b[20:20 + jl])
+    bin0 = 20 + jl + 8
+    blob = b[bin0:bin0 + struct.unpack('<I', b[20 + jl:24 + jl])[0]]
+    acc, bvs = j['accessors'], j['bufferViews']
+    normals = {p_['attributes']['NORMAL'] for m in j['meshes'] for p_ in m['primitives'] if 'NORMAL' in p_['attributes']}
+    out, views = bytearray(), []
+    def put(data, **kw):
+        while len(out) % 4:
+            out.append(0)
+        views.append(dict(buffer=0, byteOffset=len(out), byteLength=len(data), **kw))
+        out.extend(data)
+        return len(views) - 1
+    remap = {}
+    for i, v in enumerate(bvs):
+        extra = {k: v[k] for k in ('byteStride', 'target') if k in v}
+        remap[i] = put(blob[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']], **extra)
+    for ai in normals:
+        a = acc[ai]
+        v = bvs[a['bufferView']]
+        off = v.get('byteOffset', 0) + a.get('byteOffset', 0)
+        n = np.frombuffer(blob, np.float32, a['count'] * 3, off).reshape(-1, 3)
+        q = np.zeros((a['count'], 4), np.int8)
+        q[:, :3] = np.clip(np.round(n * 127.0), -127, 127)
+        a['bufferView'] = put(q.tobytes(), byteStride=4, target=34962)
+        a['byteOffset'] = 0
+        a['componentType'] = 5120
+        a['normalized'] = True
+        a.pop('min', None)
+        a.pop('max', None)
+    for a in acc:
+        if a not in [acc[k] for k in normals] and 'bufferView' in a:
+            a['bufferView'] = remap[a['bufferView']]
+    for im in j.get('images', []):
+        if 'bufferView' in im:
+            im['bufferView'] = remap[im['bufferView']]
+    # drop the old normal views (now unreferenced) by rebuilding from the referenced ones only
+    used = sorted({a['bufferView'] for a in acc if 'bufferView' in a} | {im['bufferView'] for im in j.get('images', [])
+                                                                          if 'bufferView' in im})
+    final, newv, idx = bytearray(), [], {}
+    for k in used:
+        v = views[k]
+        while len(final) % 4:
+            final.append(0)
+        idx[k] = len(newv)
+        nv = dict(v, byteOffset=len(final))
+        newv.append(nv)
+        final.extend(out[v['byteOffset']:v['byteOffset'] + v['byteLength']])
+    for a in acc:
+        if 'bufferView' in a:
+            a['bufferView'] = idx[a['bufferView']]
+    for im in j.get('images', []):
+        if 'bufferView' in im:
+            im['bufferView'] = idx[im['bufferView']]
+    while len(final) % 4:
+        final.append(0)
+    j['bufferViews'] = newv
+    j['buffers'] = [dict(byteLength=len(final))]
+    for k in ('extensionsUsed', 'extensionsRequired'):
+        j[k] = sorted(set(j.get(k, [])) | {'KHR_mesh_quantization'})
+    js = json.dumps(j, separators=(',', ':')).encode()
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    total = 12 + 8 + len(js) + 8 + len(final)
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<III', 0x46546C67, 2, total))
+        f.write(struct.pack('<II', len(js), 0x4E4F534A) + js)
+        f.write(struct.pack('<II', len(final), 0x004E4942) + bytes(final))
+
+
 def glb():
     bpy.ops.wm.open_mainfile(filepath=BLEND)
     sc = bpy.context.scene
@@ -352,6 +428,10 @@ def glb():
         if tile > 0:
             r = int(g.get('bake_res') or (res if tile >= 2.0 else res // 2))
             tn = nt.nodes.new('ShaderNodeTexImage')
+            src_m = bpy.data.materials.get(g.get('diffuse_from') or '')
+            if g.get('diffuse_from') and g['diffuse_from'] not in base_maps and src_m is not None:
+                # a display material the meshes do not use (the GLB's look of a night-tuned material): bake it here
+                base_maps[g['diffuse_from']] = bake_tile(src_m, float(src_m.get('bake_tile', tile)), r)
             tn.image = base_maps.get(g.get('diffuse_from')) or (bake_rgba(m, tile, r) if g.get('alpha_tex') else bake_tile(m, tile, r))
             base_maps[m.name] = tn.image
             if g.get('glb_base_scale'):
@@ -445,7 +525,7 @@ def glb():
     for o in sc.objects:
         o.select_set(o.name in coll.objects)
     p = os.path.join(EXP, '%s_new.glb' % OID)
-    for q in (85, 75, 65, 55):      # (export_image_format JPEG keeps images that need alpha, the decals, as PNG)
+    for q in (85,):      # (export_image_format JPEG keeps images that need alpha, the decals, as PNG)
         for img in bpy.data.images:
             if img.name.endswith('_bake'):
                 img.file_format = 'JPEG'
@@ -455,6 +535,7 @@ def glb():
             bpy.ops.export_scene.gltf(export_jpeg_quality=q, **kw)
         except TypeError:
             bpy.ops.export_scene.gltf(**kw)
+        quantize_normals(p)
         if os.path.getsize(p) <= GLB_MAX:
             break
         log('glb too big at q', q, os.path.getsize(p))

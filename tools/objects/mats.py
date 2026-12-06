@@ -182,7 +182,7 @@ def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35, var=0.22, mottle=0.0, s
     br = b.n('ShaderNodeTexBrick', offset=0.5, offset_frequency=2, squash=1.0, squash_frequency=2)
     br.inputs['Scale'].default_value = 1.0
     br.inputs['Mortar Size'].default_value = 0.010
-    br.inputs['Mortar Smooth'].default_value = 0.15
+    br.inputs['Mortar Smooth'].default_value = 0.4      # a soft joint edge: the mips no longer beat against it (moire)
     br.inputs['Bias'].default_value = 0.0
     br.inputs['Brick Width'].default_value = 0.225
     br.inputs['Row Height'].default_value = 0.075
@@ -204,7 +204,7 @@ def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35, var=0.22, mottle=0.0, s
     b.l(c2, 'Result', b.bsdf, 'Base Color')
     rough = b.ramp(br, 'Fac', [(0.0, (0.55 - wet * 0.3,) * 3), (1.0, (0.92 - wet * 0.3,) * 3)])
     b.l(rough, 'Color', b.bsdf, 'Roughness')
-    b.bump(br, 'Fac', 0.35, 0.01)
+    b.bump(br, 'Fac', 0.22, 0.01)
     if spec is not None and 'Specular IOR Level' in b.bsdf.inputs:
         b.bsdf.inputs['Specular IOR Level'].default_value = spec
     _set(b.m, 4.5, 0.8 - wet * 0.3, base=c_brick)   # 20 bricks x 60 courses: a 4.5 m repeat, so a blank wall shows no 2 m beat
@@ -364,10 +364,20 @@ def blind(name, c, light, strength):
     wave = b.n('ShaderNodeTexWave', wave_type='BANDS', bands_direction='Y')
     wave.inputs['Scale'].default_value = 1.0 / 0.025 / 6.283 * 6.283
     b.l(b.co, 0, wave, 'Vector')
-    sl = b.ramp(wave, 'Fac', [(0.15, tuple(v * 0.45 for v in c)), (0.5, tuple(c))])
-    b.l(sl, 'Color', b.bsdf, 'Base Color')
-    b.l(sl, 'Color', b.bsdf, 'Emission Color')
-    b.bsdf.inputs['Emission Strength'].default_value = strength
+    sl0 = b.ramp(wave, 'Fac', [(0.15, tuple(v * 0.45 for v in c)), (0.5, tuple(c))])
+    weave = b.noise(1.0, 1.0, 0.5, stretch=(300.0, 40.0))      # the slats' fabric-tape grain
+    wv = b.ramp(weave, 'Fac', [(0.35, (0.88,) * 3), (0.65, (1.0,) * 3)])
+    sl = b.mul(sl0, 'Color', wv, 'Color')
+    b.l(sl, 'Result', b.bsdf, 'Base Color')
+    lt = b.n('ShaderNodeRGB')
+    lt.name = 'LampTint'
+    lt.outputs[0].default_value = tuple(light) + (1,)
+    lc = b.mul(sl, 'Result', lt, 0)
+    b.l(lc, 'Result', b.bsdf, 'Emission Color')
+    gs = b.n('ShaderNodeValue')
+    gs.name = 'GlowStrength'
+    gs.outputs[0].default_value = strength
+    b.l(gs, 0, b.bsdf, 'Emission Strength')
     b.bsdf.inputs['Roughness'].default_value = 0.6
     _set(b.m, 0.5, 0.6, emissive=tuple(v * l for v, l in zip(c, light)), emissive_strength=strength, base=c)
     return b.m
@@ -381,23 +391,39 @@ def curtain(name, c, strength=0.0, light=None):
     wave.inputs['Scale'].default_value = 12.0
     wave.inputs['Distortion'].default_value = 1.5
     b.l(b.co, 0, wave, 'Vector')
-    f = b.ramp(wave, 'Fac', [(0.0, tuple(v * 0.55 for v in c)), (1.0, tuple(c))])
-    b.l(f, 'Color', b.bsdf, 'Base Color')
+    f0 = b.ramp(wave, 'Fac', [(0.0, tuple(v * 0.55 for v in c)), (1.0, tuple(c))])
+    weave = b.noise(1.0, 1.0, 0.5, stretch=(260.0, 260.0))      # the cloth's weave, faint
+    wv = b.ramp(weave, 'Fac', [(0.35, (0.86,) * 3), (0.65, (1.0,) * 3)])
+    f = b.mul(f0, 'Color', wv, 'Color')
+    b.l(f, 'Result', b.bsdf, 'Base Color')
     if 'Sheen Weight' in b.bsdf.inputs:
         b.bsdf.inputs['Sheen Weight'].default_value = 0.5
     b.bsdf.inputs['Roughness'].default_value = 0.9
     if strength:
-        if light:
-            lt = b.n('ShaderNodeRGB')
-            lt.outputs[0].default_value = tuple(light) + (1,)
-            lc = b.mul(f, 'Color', lt, 0)
-            b.l(lc, 'Result', b.bsdf, 'Emission Color')
-        else:
-            b.l(f, 'Color', b.bsdf, 'Emission Color')
-        b.bsdf.inputs['Emission Strength'].default_value = strength
+        # 'LampTint' and 'GlowStrength' drive the glow: export.py sets them to the inspector's values and bakes an emission map,
+        # so the fabric's folds and weave show in the glow (v6: a flat emissive colour, a flat pale plane)
+        lt = b.n('ShaderNodeRGB')
+        lt.name = 'LampTint'
+        lt.outputs[0].default_value = tuple(light or (1.0, 1.0, 1.0)) + (1,)
+        lc = b.mul(f, 'Result', lt, 0)
+        b.l(lc, 'Result', b.bsdf, 'Emission Color')
+        gs = b.n('ShaderNodeValue')
+        gs.name = 'GlowStrength'
+        gs.outputs[0].default_value = strength
+        b.l(gs, 0, b.bsdf, 'Emission Strength')
     b.bump(wave, 'Fac', 0.4, 0.02)
     _set(b.m, 1.0, 0.9, emissive=c if strength else (0, 0, 0), emissive_strength=strength, base=c)
     return b.m
+
+
+def glow_tex(mat, glb_tint, glb_strength, res=128):
+    """export a self-lit material's glow as a baked emission map (its 'LampTint' / 'GlowStrength' nodes at the inspector's
+    values) instead of a flat emissive colour"""
+    g = dict(mat['gltf'].to_dict())
+    g.update(emit_tex=True, glb_tint=list(glb_tint), glb_strength=glb_strength, no_pbr=True, bake_res=res)
+    g.pop('emissive_glb', None)
+    mat['gltf'] = g
+    return mat
 
 
 def roof(name):
@@ -447,7 +473,7 @@ def membrane(name, c=(0.16, 0.152, 0.13), seam=(0.022, 0.02, 0.018), pitch=1.0):
     return b.m
 
 
-def lit_piece(name, c, pattern, glb_tint, glb_strength, c2=None):
+def lit_piece(name, c, pattern, glb_tint, glb_strength, c2=None, night=None):
     """a piece of furniture (or a picture) in a lit room: its own albedo pattern ('wood' grain, 'fabric' weave, 'leaf',
     'canvas' -- a painting's soft colour fields, 'mirror'), world-tiled (1 m). In the night scene the room's lamp lights it; in
     the inspector (no lamps) its emission bakes as the albedo under the lamp's colour (nodes 'LampTint', 'GlowStrength', set by
@@ -460,7 +486,7 @@ def lit_piece(name, c, pattern, glb_tint, glb_strength, c2=None):
         nz = b.noise(3.0, 6.0, 0.6, dist=1.5, stretch=(1.0, 14.0))
         alb = b.ramp(nz, 'Fac', [(0.35, tuple(c2)), (0.65, tuple(c))])
     elif pattern == 'fabric':
-        nz = b.noise(160.0, 3.0, 0.6)
+        nz = b.noise(70.0, 3.0, 0.6)          # the weave, coarse enough to survive the bake
         big = b.noise(4.0, 3.0, 0.5)
         a1 = b.ramp(nz, 'Fac', [(0.3, tuple(v * 0.8 for v in c)), (0.7, tuple(c))])
         a2 = b.ramp(big, 'Fac', [(0.3, (0.85,) * 3), (0.7, (1.05,) * 3)])
@@ -486,6 +512,9 @@ def lit_piece(name, c, pattern, glb_tint, glb_strength, c2=None):
     gs = b.n('ShaderNodeValue')
     gs.name = 'GlowStrength'
     gs.outputs[0].default_value = 0.0      # the night scene: lit by the room's lamp itself
+    if night:                              # ... unless it glows itself (a lamp shade): (colour, strength)
+        tint.outputs[0].default_value = tuple(night[0]) + (1,)
+        gs.outputs[0].default_value = night[1]
     b.l(gs, 0, b.bsdf, 'Emission Strength')
     _set(b.m, 1.0, 0.75, base=c)
     gl = dict(b.m['gltf'].to_dict())

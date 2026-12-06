@@ -203,8 +203,8 @@
    "closed": {
     "ok": true,
     "non_manifold_edges": {},
-    "parts": 36,
-    "shells": 2206
+    "parts": 39,
+    "shells": 2487
    },
    "walls": {
     "ok": true,
@@ -224,9 +224,18 @@
     "crossing_face_pairs": {}
    },
    "attached": {
-    "ok": true,
-    "floating": [],
-    "n_floating": 0,
+    "ok": false,
+    "floating": [
+     "B133_curtains#52@(25.28,-153.88,-17.26)",
+     "B133_curtains#53@(25.01,-154.16,-17.26)",
+     "B133_curtains#54@(25.01,-156.38,-17.26)",
+     "B133_curtains#55@(25.28,-156.66,-17.26)",
+     "B133_curtains#58@(25.28,-161.49,-17.26)",
+     "B133_curtains#59@(25.01,-161.77,-17.26)",
+     "B133_curtains#60@(25.01,-164.00,-17.26)",
+     "B133_curtains#61@(25.28,-164.27,-17.26)"
+    ],
+    "n_floating": 8,
     "buried": [],
     "n_buried": 0
    },
@@ -236,13 +245,8 @@
     "bad": []
    },
    "neighbours": {
-    "ok": false,
-    "penetrations": [
-     "B133_bands x n64_41711a7a961379d0_002: 22 crossing, 0 inside its box",
-     "B133_bands x n64_49e34e91ae84d792_002: 22 crossing, 0 inside its box",
-     "B133_bands x n64_707571ccecbb7523_002: 22 crossing, 0 inside its box",
-     "B133_bands x n64_e5e55af3a9b651dd_002: 22 crossing, 0 inside its box"
-    ],
+    "ok": true,
+    "penetrations": [],
     "feature_verts_under_ground": 0
    },
    "envelope": {
@@ -286,7 +290,7 @@
    }
   },
   "pass": false,
-  "tris": 35870
+  "tris": 39482
  },
  "export": {
   "inplace": {
@@ -298,7 +302,7 @@
      423
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1150.jpg",
-    "seconds": 43.7,
+    "seconds": 40.8,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1150.png"
    },
    "1381": {
@@ -309,7 +313,7 @@
      487
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1381.jpg",
-    "seconds": 42.7,
+    "seconds": 40.6,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1381.png"
    },
    "1387": {
@@ -320,7 +324,7 @@
      493
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1387.jpg",
-    "seconds": 43.3,
+    "seconds": 41.3,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1387.png"
    }
   },
@@ -346,17 +350,17 @@
   "views": {
    "front": {
     "file": "rebuild-assets/objects/B133/exports/B133_new_front.jpg",
-    "seconds": 34.3
+    "seconds": 30.1
    },
    "34": {
     "file": "rebuild-assets/objects/B133/exports/B133_new_34.jpg",
-    "seconds": 37.5
+    "seconds": 33.6
    }
   },
   "glb": {
    "file": "rebuild-assets/objects/B133/exports/B133_new.glb",
-   "bytes": 3014400,
-   "tris": 35870,
+   "bytes": 2819120,
+   "tris": 39482,
    "tex": 1024,
    "rotation_deg": 0.0,
    "origin_world": [
@@ -381,20 +385,20 @@
      ]
     },
     "ours": {
-     "mean": 0.01334254193911977,
-     "wall": 0.005489929157803225,
-     "lit": 0.11492633742160743,
+     "mean": 0.014460472110089216,
+     "wall": 0.006114218588889518,
+     "lit": 0.07173224223233789,
      "px": 5897,
      "wall_srgb": [
-      18.8,
-      14.4,
-      21.2
+      20.0,
+      16.1,
+      19.9
      ]
     },
     "ratio": {
-     "mean": 1.174,
-     "wall": 1.024,
-     "lit": 1.778
+     "mean": 1.272,
+     "wall": 1.14,
+     "lit": 1.11
     }
    },
    "west_cornice": {
@@ -410,20 +414,20 @@
      ]
     },
     "ours": {
-     "mean": 0.0063641969781503775,
-     "wall": 0.004857591304374287,
-     "lit": 0.014270828466607963,
+     "mean": 0.006386656679172948,
+     "wall": 0.004887541215961347,
+     "lit": 0.014371335979887153,
      "px": 3238,
      "wall_srgb": [
-      14.8,
-      13.2,
-      19.1
+      14.9,
+      13.3,
+      18.9
      ]
     },
     "ratio": {
-     "mean": 1.011,
-     "wall": 0.973,
-     "lit": 0.976
+     "mean": 1.015,
+     "wall": 0.979,
+     "lit": 0.983
     }
    },
    "north_face": {
@@ -439,20 +443,20 @@
      ]
     },
     "ours": {
-     "mean": 0.014572438142073757,
-     "wall": 0.00827901184667768,
-     "lit": 0.09401564827899259,
+     "mean": 0.014260769491439975,
+     "wall": 0.008178733594164668,
+     "lit": 0.0895517496103464,
      "px": 10530,
      "wall_srgb": [
-      23.2,
+      22.9,
       19.8,
-      24.5
+      23.0
      ]
     },
     "ratio": {
-     "mean": 1.041,
-     "wall": 1.054,
-     "lit": 1.057
+     "mean": 1.019,
+     "wall": 1.041,
+     "lit": 1.006
     }
    },
    "west_brick": {
@@ -468,20 +472,20 @@
      ]
     },
     "ours": {
-     "mean": 0.006037295286658285,
-     "wall": 0.005838735463671809,
-     "lit": 0.007080035879621424,
+     "mean": 0.007370887014459316,
+     "wall": 0.007124436191992574,
+     "lit": 0.008832523439987751,
      "px": 1714,
      "wall_srgb": [
-      21.9,
-      15.8,
-      20.1
+      24.4,
+      19.4,
+      16.9
      ]
     },
     "ratio": {
-     "mean": 0.189,
-     "wall": 0.315,
-     "lit": 0.054
+     "mean": 0.231,
+     "wall": 0.384,
+     "lit": 0.067
     }
    }
   },
@@ -499,20 +503,20 @@
      ]
     },
     "ours": {
-     "mean": 0.013398545723698769,
-     "wall": 0.00544795767666007,
-     "lit": 0.11495954348901939,
+     "mean": 0.014529841943593096,
+     "wall": 0.006141724556763575,
+     "lit": 0.07100617645765592,
      "px": 7585,
      "wall_srgb": [
-      18.8,
-      14.2,
-      21.3
+      20.1,
+      16.2,
+      19.9
      ]
     },
     "ratio": {
-     "mean": 1.007,
-     "wall": 0.937,
-     "lit": 1.549
+     "mean": 1.092,
+     "wall": 1.057,
+     "lit": 0.956
     }
    },
    "west_cornice": {
@@ -528,20 +532,20 @@
      ]
     },
     "ours": {
-     "mean": 0.006223364507494702,
-     "wall": 0.0047061331964220925,
-     "lit": 0.014216298912252817,
+     "mean": 0.006273336110319758,
+     "wall": 0.004770289290321711,
+     "lit": 0.014205812277984202,
      "px": 4133,
      "wall_srgb": [
       14.4,
-      12.9,
+      13.1,
       18.5
      ]
     },
     "ratio": {
-     "mean": 0.943,
-     "wall": 0.915,
-     "lit": 0.918
+     "mean": 0.951,
+     "wall": 0.927,
+     "lit": 0.917
     }
    },
    "north_face": {
@@ -557,20 +561,20 @@
      ]
     },
     "ours": {
-     "mean": 0.016704877999152584,
-     "wall": 0.008929051168642819,
-     "lit": 0.12226279456860048,
+     "mean": 0.01619334697205668,
+     "wall": 0.008792396485400193,
+     "lit": 0.11390616516581252,
      "px": 13456,
      "wall_srgb": [
-      24.6,
-      20.9,
-      25.4
+      24.2,
+      20.8,
+      23.6
      ]
     },
     "ratio": {
-     "mean": 1.26,
-     "wall": 1.152,
-     "lit": 1.385
+     "mean": 1.222,
+     "wall": 1.134,
+     "lit": 1.29
     }
    },
    "west_brick": {
@@ -586,20 +590,20 @@
      ]
     },
     "ours": {
-     "mean": 0.0060921967621400935,
-     "wall": 0.005876202694473212,
-     "lit": 0.0073457691786367844,
+     "mean": 0.007412418114268438,
+     "wall": 0.007126495423239693,
+     "lit": 0.009122720393661774,
      "px": 2095,
      "wall_srgb": [
-      21.9,
-      15.8,
-      20.5
+      24.3,
+      19.3,
+      17.2
      ]
     },
     "ratio": {
-     "mean": 0.169,
-     "wall": 0.265,
-     "lit": 0.056
+     "mean": 0.206,
+     "wall": 0.321,
+     "lit": 0.07
     }
    }
   }
@@ -614,7 +618,7 @@
   ],
   "source": "projected box"
  },
- "tris_new": 35870,
+ "tris_new": 39482,
  "acceptance": {
   "geometry_check": "fail",
   "crop_comparison": "pending review",
