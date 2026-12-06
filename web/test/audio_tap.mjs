@@ -56,3 +56,44 @@ export async function loudest(page, ms) {
   }
   return { state, maxRms: Number(max.toFixed(4)) };
 }
+
+/**
+ * The init script of a recording of the page's sound (page.addInitScript(audioRecord) before the page loads): every AudioWorkletNode
+ * (the mixer's: web/shell/audio-worklet.js) is also connected to a MediaStreamAudioDestinationNode of its context, whose stream a
+ * MediaRecorder records from the node's first connect. window.audioRecordings() stops the recorders and answers, per context,
+ * { startedAt (Date.now() when its recording began), base64 } (audio/webm).
+ */
+export function audioRecord() {
+  const recs = [];
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (dst, ...rest) {
+    if (this instanceof AudioWorkletNode) {
+      let r = recs.find((x) => x.ctx === this.context);
+      if (!r) {
+        const dest = this.context.createMediaStreamDestination();
+        const rec = new MediaRecorder(dest.stream, { mimeType: 'audio/webm' });
+        r = { ctx: this.context, dest, rec, chunks: [], startedAt: Date.now() };
+        rec.ondataavailable = (e) => { if (e.data.size) r.chunks.push(e.data); };
+        rec.start(1000);
+        recs.push(r);
+      }
+      connect.call(this, r.dest);
+    }
+    return connect.call(this, dst, ...rest);
+  };
+  window.audioRecordings = async () => {
+    const out = [];
+    for (const r of recs) {
+      if (r.rec.state !== 'inactive') {
+        const stopped = new Promise((res) => { r.rec.onstop = res; });
+        r.rec.stop();
+        await stopped;
+      }
+      const buf = new Uint8Array(await new Blob(r.chunks, { type: 'audio/webm' }).arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      out.push({ startedAt: r.startedAt, base64: btoa(bin) });
+    }
+    return out;
+  };
+}

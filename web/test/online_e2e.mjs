@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { packFiles, storePack } from './pack_store.mjs';
 import { checkInviteTaken, inviteCodeFor, openInvite } from './invite_link.mjs';
-import { audioTap, loudest } from './audio_tap.mjs';
+import { audioRecord, audioTap, loudest } from './audio_tap.mjs';
 import { useRemap } from './remap_keys.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
@@ -353,8 +353,12 @@ if (inviteCode) {
 
 const pages = [];
 const glRenderers = [];
+const recordings = [];   // --video 1: when each page's video (and sound) recording began (report.recordings)
 for (let i = 0; i < N; i++) {
-  const ctx = await (i === remotePage ? remoteBrowser : browser).newContext({ viewport: viewports[Math.min(i, viewports.length - 1)] });
+  // --video 1: each page's whole run recorded (Playwright's recordVideo, ~25 fps, no sound): <out>/video_page<i>/*.webm
+  const viewport = viewports[Math.min(i, viewports.length - 1)];
+  const recordVideo = args.video === '1' ? { recordVideo: { dir: path.join(out, `video_page${i}`), size: viewport } } : {};
+  const ctx = await (i === remotePage ? remoteBrowser : browser).newContext({ viewport, ...recordVideo });
   const page = await ctx.newPage();
   const log = [];
   page.on('console', (m) => {
@@ -376,6 +380,10 @@ for (let i = 0; i < N; i++) {
   // --pack DIR: the pack in every page's store (view only: the match must hash the same with it); --pack-pages 0,1 for some only
   if (args.pack && (!args['pack-pages'] || args['pack-pages'].split(',').map(Number).includes(i))) await storePack(page, webUrl, pack);
   if (sound) await page.addInitScript(audioTap, { gate: false });
+  // --video 1 with --sound 1: the page's sound recorded too (audio_tap.mjs audioRecord): <out>/audio_page<i>_<k>.webm, and in
+  // report.recordings the Date.now() its recording and the page's video began (their offset lines the two up)
+  if (sound && args.video === '1') await page.addInitScript(audioRecord);
+  recordings[i] = { videoStartedAt: Date.now() };
   if (clockSkews.has(i)) {
     await page.addInitScript((skew) => {
       const realNow = Date.now.bind(Date);
@@ -1691,6 +1699,19 @@ fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2))
 say(`${report.ok ? 'PASS' : 'FAIL'}: ${compared} hash ticks compared, ${mismatches.length} mismatches; rollbacks ${matches.map((m) => m.rollbacks).join(' / ')}, ` +
     `max depth ${matches.map((m) => m.maxRollbackDepth).join(' / ')}; frames ${matches.map((m) => m.frames).join(' / ')}; over at ${overTicks.join(' / ')}`);
 for (const f of report.failures) say('  ' + f);
+if (args.video === '1') {
+  if (sound) for (const p of pages) {
+    const recs = await p.page.evaluate(() => (window.audioRecordings ? window.audioRecordings() : [])).catch(() => []);
+    recordings[p.i].audio = recs.map((r, k) => {
+      const file = path.join(out, `audio_page${p.i}_${k}.webm`);
+      fs.writeFileSync(file, Buffer.from(r.base64, 'base64'));
+      return { file, startedAt: r.startedAt };
+    });
+  }
+  report.recordings = recordings;
+  fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
+  for (const p of pages) await p.ctx.close().catch(() => {});   // a context's close writes its video
+}
 await browser.close();
 if (remoteBrowser) await remoteBrowser.close().catch(() => {});
 process.exit(report.ok ? 0 : 1);
