@@ -910,15 +910,22 @@ static u32 edge_alpha(f32 y)
     if (y < -120.0f) return pp_f2i_u8(255.0f - (-120.0f - y) * 255.0f / 40.0f);
     return 255;
 }
-/* The pills' half widths at scale 1 and depth 300, in the game's x units (measured: BUTTON_S1 is the MAIN MENU's pill, BUTTON_S3
- * the OPTIONS screen's wide label pill), and where the spinning cursor and a pill's text sit in it, as on the MAIN MENU: the
- * cursor's centre PILL_CURSOR_INSET in from the pill's left end, the text centred in the space right of the cursor (from
- * PILL_TEXT_LEFT in to PILL_TEXT_RIGHT in from the right end), so the cursor never covers a letter. */
-#define PILL_S1_HALF       95.0f
-#define PILL_S3_HALF       131.5f
-#define PILL_CURSOR_INSET  17.5f
-#define PILL_TEXT_LEFT     32.0f
-#define PILL_TEXT_RIGHT    10.0f
+/* The pill models' extents at scale 1, in the game's x units (1/16 model unit; BUTTON_S1G1 x +-1599, BUTTON_S2G1 +-1919, BUTTON_S3G1
+ * +-2239, all 544 high: the N64 models and the remaster pack's glb alike): the half width to the tip of each round end, and the radius
+ * of that end. The spinning coin sits on the centre of the left end's round, where the ROM puts it on OPTIONS (options_menu_anim.c: the
+ * cursor at x -160 depth 225 beside the label pill at x -90 depth 300, (-90 - (140 - 17)) * 0.75 = -159.75), and a row's text
+ * stays clear of it. */
+#define PILL_S1_TIP        100.0f
+#define PILL_S2_TIP        120.0f
+#define PILL_S3_TIP        140.0f
+#define PILL_END_RADIUS    17.0f
+/* a row value's text stays this far inside its value pill's tips, on the flat of the pill or the inner part of its round ends */
+#define PILL_VALUE_INSET   12.0f
+/* the title pill (BUTTON_S2G1) has a stud inside each end: the title stays this far inside the pill's tips (the remaster's studs end 23
+ * units in, the N64's sooner) */
+#define TITLE_TEXT_INSET   26.0f
+/* the coin's x at the cursor's depth 225 (x and y scaled 225 / 300) for a pill at pill_x (depth 300) of tip half width `tip`, scaled */
+static f32 cursor_x(f32 pill_x, f32 tip, f32 scale) { return (pill_x - (tip - PILL_END_RADIUS) * scale) * 0.75f; }
 /* the lobby's and the results' rows under the table: the MAIN MENU's pill, a little wider (HROW_PILL_SCALE), 38.4 units high at
  * full height (the pill model is 544 units high, 1/16 unit each). Every count of rows keeps a gap between the pills (at least 6 px
  * at 1080 lines; NEW: the N64 layout's pills touched at four rows and overlapped at five): fewer rows keep the full height, more
@@ -937,9 +944,8 @@ static u32 edge_alpha(f32 y)
 #define HROW_PILL_SCALE 1.13f
 #define ROOM_CODE_Y     208                /* the room lobby's ROOM CODE line (screen y, under the rows) */
 #define ROW_OFF_ALPHA   0x60u              /* a row that is off (the lobby's during the race countdown): its pill and text this faded */
-#define HROW_PILL_HALF  (PILL_S1_HALF * HROW_PILL_SCALE)
 /* the x (depth 300) of the centre of a single pill's text: the pill's own centre (each screen's pills are wide enough that its longest
- * label still clears the cursor, PILL_TEXT_LEFT in from the pill's left end) */
+ * label still clears the coin on the round of its left end) */
 static f32 pill_text_x(f32 pill_x) { return pill_x; }
 static f32 g_rowy[MAXROWS], g_rowx[MAXROWS];
 static u32 g_rowa[MAXROWS];
@@ -977,8 +983,8 @@ static void update_pills(void)
         OnlineRec *r = REC(R_CURSOR);
         f32 ty = g_rowy[sel] * 0.75f, cy = r->xf.pos_y;
         f32 ny = g_snap ? ty : follow(&g_spd[1], cy, ty, 180.0f, 540.0f, 0);
-        /* inside the left end of the pill (depth 300), at the cursor's depth 225 (x and y scaled 225 / 300) */
-        obj_pos(R_CURSOR, (g_rowx[sel] - HROW_PILL_HALF + PILL_CURSOR_INSET) * 0.75f, ny, 225.0f);
+        /* on the round of the pill's left end, at the cursor's depth 225 */
+        obj_pos(R_CURSOR, cursor_x(g_rowx[sel], PILL_S1_TIP, HROW_PILL_SCALE), ny, 225.0f);
         obj_show(R_CURSOR, !g_pick && !off);
         return;
     }
@@ -1021,10 +1027,9 @@ static void update_pills(void)
     /* cursor follows the selected row, at depth 225 (y scaled 225 / 300), left of the pill */
     {
         OnlineRec *r = REC(R_CURSOR);
-        /* inside the left end of the selected pill (depth 300 -> depth 225 is x 0.75): a label + value row as on OPTIONS
-         * (label pill at x -90 -> -160), a single pill as on the MAIN MENU (PILL_CURSOR_INSET in, its text right of it) */
-        f32 cx = g_rows[sel].kind == 1 ? (g_rowx[sel] - 150.0f + 18.0f) * 0.75f - 1.0f
-                                       : (g_rowx[sel] - PILL_S3_HALF + PILL_CURSOR_INSET) * 0.75f;
+        /* on the round of the selected pill's left end: a label + value row's label pill or a single pill, both BUTTON_S3G1 (the
+         * label pill at x -90: the coin at x -160, as on OPTIONS) */
+        f32 cx = cursor_x(g_rowx[sel], PILL_S3_TIP, 1.0f);
         f32 ty = sely * 0.75f, cy = r->xf.pos_y;
         f32 ny = g_snap ? ty : follow(&g_spd[1], cy, ty, 180.0f, 540.0f, 0);
         obj_pos(R_CURSOR, cx, ny, 225.0f);
@@ -1082,6 +1087,7 @@ static void create_change(int row, int d)
     case CR_CATCHUP: g_cs.catch_up ^= 1; break;
     }
 }
+static const char ROOM_SUFFIX[] = " ROOM";
 /* a new room's name before the player types one: "<PLAYER NAME> ROOM", the name alone when that is longer than a room name may be
  * (online_link.h ONLINE_ROOM_NAME_MAX), "RACER ROOM" with no name yet */
 static void room_name_default(void)
@@ -1089,7 +1095,7 @@ static void room_name_default(void)
     const char *name = g_state.player_name;
 
     if (name[0] == 0) snprintf(g_cname, sizeof g_cname, "RACER ROOM");
-    else if (strlen(name) + strlen(" ROOM") <= ONLINE_ROOM_NAME_MAX) snprintf(g_cname, sizeof g_cname, "%s ROOM", name);
+    else if (strlen(name) + strlen(ROOM_SUFFIX) <= ONLINE_ROOM_NAME_MAX) snprintf(g_cname, sizeof g_cname, "%s%s", name, ROOM_SUFFIX);
     else snprintf(g_cname, sizeof g_cname, "%s", name);
 }
 static void create_open(int edit_room)
@@ -1417,36 +1423,71 @@ static void online_frame(void)
 }
 
 /* ---- text layer (UI element draw callback) --------------------------------- */
+/* `name` in `out` as it fits `width` pixels in the current font: whole (FIT_WHOLE); else, for a room name (`room`), without the " ROOM"
+ * of the default "<NAME> ROOM" (room_name_default; FIT_NO_SUFFIX); else its longest start that fits with "..." after it, cut between two
+ * letters, no space before the dots (FIT_CUT). `out` holds at least the name and the dots. */
+enum { FIT_WHOLE, FIT_NO_SUFFIX, FIT_CUT };
+static int fit_text(const char *name, s32 width, int room, char *out, size_t size)
+{
+    size_t n, suffix = strlen(ROOM_SUFFIX);
+
+    snprintf(out, size, "%s", name);
+    if (text_w(hstr(out)) <= width) return FIT_WHOLE;
+    n = strlen(out);
+    if (room && n > suffix && strcmp(out + n - suffix, ROOM_SUFFIX) == 0) {
+        out[n -= suffix] = 0;
+        if (text_w(hstr(out)) <= width) return FIT_NO_SUFFIX;
+    }
+    while (n > 0) {
+        out[--n] = 0;
+        while (n > 0 && out[n - 1] == ' ') out[--n] = 0;
+        if (n + sizeof "..." > size) continue;
+        memcpy(out + n, "...", sizeof "...");
+        if (text_w(hstr(out)) <= width) return FIT_CUT;
+        out[n] = 0;
+    }
+    return FIT_CUT;
+}
+/* the title on its pill; the room lobby's is the room's name, which stays between the pill's studs: in the title font when it fits
+ * (fit_text: whole, else without " ROOM"), else in the rows' font (whole, without " ROOM", or cut with "...") */
 static void draw_title(void)
 {
-    s32 x, y;
+    const OnlineRec *t = REC(R_TITLE);
+    const f32 inner[3] = { t->xf.pos_x + PILL_S2_TIP - TITLE_TEXT_INSET, t->xf.pos_y, t->xf.pos_z };
+    char text[ONLINE_ROOM_NAME + sizeof "..."];
+    s32 x, y, right, ry;
+
     depth(32320.0f);
-    proj(&REC(R_TITLE)->xf.pos_x, &x, &y);
-    font(13);
+    proj(inner, &right, &ry);
+    proj(&t->xf.pos_x, &x, &y);                /* the pill's own projection last: the label's y (title_pos_calc) is the pill face's */
     colour(1);
-    text_c(x, y, hstr(g_title));
+    font(13);
+    if (g_sc != SC_LOBBY) { text_c(x, y, hstr(g_title)); return; }
+    s32 width = 2 * (right - x);
+    if (fit_text(g_title, width, 1, text, sizeof text) == FIT_CUT) {
+        font(11);
+        fit_text(g_title, width, 1, text, sizeof text);
+    }
+    text_c(x, y, hstr(text));
 }
-/* row i's value from x: in the rows' font when it fits its pill (the value pill's right end, PILL_TEXT_RIGHT in), else in the small font
- * (a long room name, "<NAME> ROOM"), cut at the last letter that fits if even that is too wide */
+/* row i's value, in the rows' font, on its value pill (PILL_VALUE_INSET inside its tips): from x (the values' column) when it fits there,
+ * else as far right as fits; a long room name (fit_text: "<NAME> ROOM" without " ROOM", or cut with "...") the same way */
 static void draw_row_value(int i, s32 x, s32 y)
 {
     const OnlineRec *v = REC(R_VAL + i);
-    const f32 end[3] = { v->xf.pos_x + PILL_S1_HALF - PILL_TEXT_RIGHT, v->xf.pos_y, v->xf.pos_z };
-    char text[sizeof g_rows[i].value];
-    s32 right, ry, n;
+    const f32 tip_l[3] = { v->xf.pos_x - PILL_S1_TIP + PILL_VALUE_INSET, v->xf.pos_y, v->xf.pos_z };
+    const f32 tip_r[3] = { v->xf.pos_x + PILL_S1_TIP - PILL_VALUE_INSET, v->xf.pos_y, v->xf.pos_z };
+    char text[sizeof g_rows[i].value + sizeof "..."];
+    s32 left, right, ry;
 
     s16 ly = title_label_y;
     f32 lyf = title_label_yf;
-    proj(end, &right, &ry);
+    proj(tip_l, &left, &ry);
+    proj(tip_r, &right, &ry);
     title_label_y = ly; title_label_yf = lyf;   /* the value is drawn on the label's y */
-    n = snprintf(text, sizeof text, "%s", g_rows[i].value);
-    if (n > (s32)sizeof text - 1) n = (s32)sizeof text - 1;
-    if (text_w(hstr(text)) > right - x) {
-        font(12);
-        while (n > 0 && text_w(hstr(text)) > right - x) text[--n] = 0;
-    }
-    text_at(x, y, hstr(text));
-    font(11);
+    fit_text(g_rows[i].value, right - left, g_sc == SC_CREATE && i == CR_NAME, text, sizeof text);
+    s32 w = text_w(hstr(text));
+    text_at(x + w <= right ? x : right - w, y, hstr(text));
 }
 static void draw_rows(void)
 {
@@ -1495,23 +1536,10 @@ static const char *room_status_name(const OnlineRoomSummary *r)
     if (r->phase == ONLINE_PHASE_RACING) return "RACING";
     return r->players >= r->max_seats ? "FULL" : "OPEN";
 }
-/* a room's name as the ROOM column can show it in `width`: whole when it fits, else without its " ROOM" (the default "<NAME> ROOM"), else
- * cut at the last letter that fits */
-static const char *fit_room_name(const char *room_name, s32 width, char out[ONLINE_ROOM_NAME])
-{
-    size_t n = strlen(room_name), suffix = strlen(" ROOM");
-
-    snprintf(out, ONLINE_ROOM_NAME, "%s", room_name);
-    if (n >= ONLINE_ROOM_NAME) n = ONLINE_ROOM_NAME - 1;
-    if (text_w(hstr(out)) <= width) return out;
-    if (n > suffix && strcmp(out + n - suffix, " ROOM") == 0) out[n -= suffix] = 0;
-    while (n > 0 && text_w(hstr(out)) > width) out[--n] = 0;
-    return out;
-}
 static void draw_browse(void)
 {
     int n = g_state.room_count;
-    char b[64], t[24], name[ONLINE_ROOM_NAME];
+    char b[64], t[24], name[ONLINE_ROOM_NAME + sizeof "..."];
     /* filters */
     const s32 fy = 44;
     for (int k = 0; k < 2; k++) {
@@ -1552,7 +1580,8 @@ static void draw_browse(void)
         int lit = idx == g_bsel && !g_bfocus;
         s32 y = ty + r * rh + 6;
         colour(lit ? 0x16 : 1);
-        text_at(cx[0] + 3, y, hstr(fit_room_name(rm->name, cw[0] - 6, name)));
+        fit_text(rm->name, cw[0] - 6, 1, name, sizeof name);   /* whole, without " ROOM", or cut with "..." */
+        text_at(cx[0] + 3, y, hstr(name));
         text_at(cx[1] + 3, y, hstr(online_mode_name(rm->mode)));
         text_at(cx[2] + 3, y, hstr(track_name(rm->mode, rm->track, t, sizeof t)));
         snprintf(b, sizeof b, "%d/%d", rm->players, rm->max_seats); text_at(cx[3] + 3, y, hstr(b));
@@ -1595,8 +1624,8 @@ static void draw_lobby(void)
     font(12);
     /* a seat's columns in its cell: the number, the name, the car ("C13") and the status right-aligned at the cell's end; the car column
      * sits by the widest status the room can show now (RACING only while it races), so a name has every pixel left of it: 85 of the
-     * small font, where the random names' widest measured 79 (STORMYWOMBAT). A wider typed name is cut at the last letter that fits
-     * rather than drawn over the car. */
+     * small font, where the random names' widest measured 79 (STORMYWOMBAT). A wider typed name ends with "..." where it is cut rather
+     * than run over the car. */
     s32 status_w = text_w(hstr("READY"));
     if (text_w(hstr("HOST")) > status_w) status_w = text_w(hstr("HOST"));
     if (text_w(hstr("WAIT")) > status_w) status_w = text_w(hstr("WAIT"));
@@ -1636,10 +1665,8 @@ static void draw_lobby(void)
             snprintf(v, sizeof v, "C%d", seat->car + 1); text_r(x + car_right, y, hstr(v));
             break;
         case ONLINE_SEAT_HUMAN: {
-            char name[ONLINE_PLAYER_NAME];
-            int n = snprintf(name, sizeof name, "%s", seat->name);
-            if (n > (int)sizeof name - 1) n = (int)sizeof name - 1;
-            while (n > 0 && text_w(hstr(name)) > name_right - name_left) name[--n] = 0;
+            char name[ONLINE_PLAYER_NAME + sizeof "..."];
+            fit_text(seat->name, name_right - name_left, 0, name, sizeof name);   /* whole, or cut with "..." */
             colour(seat->is_you ? C_YELLOW : C_WHITE);
             text_at(x + name_left, y, hstr(name));
             snprintf(v, sizeof v, "C%d", seat->car + 1);
