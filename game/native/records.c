@@ -1356,6 +1356,8 @@ static void view_flush(OverrunView *v)
     u32 j = 0;
 
     view_encode(v, mine);
+    if (view_pass_active() && getenv("VIEW_PASS_CHECK") && memcmp(mine, v->snap, v->bytes) != 0)
+        fprintf(stderr, "view_pass: a view pass flushed an overrun view's changes (0x%08x, %u bytes)\n", v->at, v->bytes);
     while (j < v->bytes) {
         u32 run, k;
         if (mine[j] == v->snap[j]) {

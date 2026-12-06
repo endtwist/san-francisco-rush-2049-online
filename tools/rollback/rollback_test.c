@@ -44,10 +44,13 @@
  *   --sound-rate R  the peer runs' match clock at rate R for the sound (gcb_match_set_sound_rate: the sound side runs ahead of the fields);
  *                its hashes must still equal the reference's, and with --view a SOUND line gives the mixer's frames per new field (800 / R)
  *   --ref-sound-rate R  the same for the reference; --audio-out FILE (with --view) writes the reference's sound, float stereo at 48 kHz
+ *   --autopilot every seat's pad from the game's autopilot (full gas, gcb_autopilot_stick_car from the reference's state, recorded and
+ *               replayed by the peer runs): unlike the scripted driver, the cars finish the race, so the finish runs in the check
  *   --sfx-off   the game's sound effects off from the reference's start: the sounds that follow the simulation stop moving, so the music alone
  *                tells the sound's pitch and tempo (a measurement: the hashes are not the game's)
  *   RB_BUILD_AT_SUBMIT=1  with --view: every frame built when the game closes its display list, as the web's simulation worker does
  *                (=0: built at the gfx task's start, as it did before)
+ *   RB_OVERRUN_LOG=1  every array overrun the game made (OVERRUN lines: the array's address, the source line, the largest index)
  *   RB_RESIM_VIEW=1  re-simulates with the view on (debugging: tells a view pass that writes simulation state from a missed byte)
  * Prints SIZES, COSTS and one ROLLBACK line per peer run; exit 0 when every check holds. */
 #include "gcb.h"
@@ -122,6 +125,7 @@ typedef struct Options {
     double ref_sound_rate;                        /* --ref-sound-rate R: the reference's (two references' --hash-out and --dump-dir compared) */
     const char *audio_out;                        /* --audio-out FILE: with --view, the reference's sound (float stereo 48 kHz, raw) */
     int sfx_off;                                  /* --sfx-off: the game's sound effects off from the reference's start (the music alone moves) */
+    int autopilot;                                /* --autopilot: every seat on the game's autopilot (gas, the drone pilot's stick), so the race finishes */
 } Options;
 
 /* the test's own state lives outside the zones and the data sections: a restore never touches it */
@@ -140,6 +144,10 @@ typedef struct TestState {
     GcbRegion view_state_regions[4096];   /* view_state_swap's list: here, outside the statics the hash covers */
     uint64_t scramble_state;              /* sound_handles_scramble's generator */
     long sound_frames, sound_fields;      /* --view: the mixer's frames a peer run made in its new fields, and those fields */
+    Pad auto_pad[MAX_FIELDS + 1][MAX_SEATS];   /* --autopilot: each seat's pad of each field (by field - start), as the reference's state gave it */
+    long first_finish;                    /* the reference's first field after which a car had finished (-1: none) */
+    struct { uint32_t origin, max_index; unsigned line; long count, first_field; } overruns[256];   /* RB_OVERRUN_LOG=1: each array overrun */
+    int noverruns;
 } TestState;
 static TestState *T;
 
@@ -148,6 +156,27 @@ static double now_ms(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+
+/* RB_OVERRUN_LOG=1: every array access past its end the game makes (native/overrun.h overrun_note_hook: the original's overruns, which the
+ * overrun views carry out on the original's memory layout), by array and source line, printed at the end (OVERRUN lines): an overrun only
+ * a race of more than four humans makes is a table of the 16 seats left at the original's size */
+extern void (*overrun_note_hook)(const void *first, uint32_t array_origin, uint32_t index, unsigned line);
+static long current_field(void);
+static void overrun_note(const void *first, uint32_t origin, uint32_t index, unsigned line)
+{
+    (void)first;
+    for (int i = 0; i < T->noverruns; i++)
+        if (T->overruns[i].origin == origin && T->overruns[i].line == line) {
+            T->overruns[i].count++;
+            if (index > T->overruns[i].max_index) T->overruns[i].max_index = index;
+            return;
+        }
+    if (T->noverruns < 256) {
+        T->overruns[T->noverruns].origin = origin; T->overruns[T->noverruns].line = line; T->overruns[T->noverruns].max_index = index;
+        T->overruns[T->noverruns].count = 1; T->overruns[T->noverruns].first_field = current_field();
+        T->noverruns++;
+    }
 }
 
 static uint32_t mix32(uint32_t x)
@@ -159,6 +188,10 @@ static uint32_t mix32(uint32_t x)
 /* the scripted driver of a seat: holds gas, brakes now and then, steers in segments of 11..30 fields */
 static Pad input_for(int seat, long field)
 {
+    if (T->opt.autopilot) {
+        long i = field - T->start;
+        return T->auto_pad[i < 0 ? 0 : i > T->opt.fields ? T->opt.fields : i][seat];
+    }
     uint32_t key = T->opt.seed * 0x9E3779B9u ^ (uint32_t)seat * 0x85EBCA6Bu;
     long segment = 0, at = 0;
     for (;;) {   /* segment lengths from the key: walk to the segment of `field` (fields are few, the walk is short) */
@@ -423,6 +456,7 @@ static int parse(int argc, char **argv, Options *o)
         if (!strcmp(a, "--direct")) { o->direct = 1; continue; }
         if (!strcmp(a, "--unlock-all")) { o->unlock_all = 1; continue; }
         if (!strcmp(a, "--sfx-off")) { o->sfx_off = 1; continue; }
+        if (!strcmp(a, "--autopilot")) { o->autopilot = 1; continue; }
         if (!v) return -1;
         if (!strcmp(a, "--venue")) { o->venue = atoi(v); o->venue_given = 1; }
         else if (!strcmp(a, "--car")) o->car = atoi(v);
@@ -581,6 +615,7 @@ int main(int argc, char **argv)
         if (at_submit && at_submit[0] == '0') gcb_hle_set_build_on_record(1);   /* RB_BUILD_AT_SUBMIT=0: built at the gfx task's start */
     }
     gcb_pak_setup(NULL);
+    { const char *e = getenv("RB_OVERRUN_LOG"); if (e && e[0] == '1') overrun_note_hook = overrun_note; }
     GcbMatchConfig config;
     memset(&config, 0, sizeof config);
     config.mode = o->mode >= 0 ? o->mode : o->venue >= 6 && o->venue <= 13 ? GCB_MODE_BATTLE : o->venue >= 14 && o->venue <= 17 ? GCB_MODE_STUNT
@@ -645,8 +680,15 @@ int main(int argc, char **argv)
     FILE *sout = o->state_out ? fopen(o->state_out, "w") : NULL;
     FILE *aout = o->audio_out ? fopen(o->audio_out, "wb") : NULL;
     if (sout) race_state_write(sout, -1, 1);
+    T->first_finish = -1;
     for (long i = 1; i <= o->fields; i++) {
         Pad pads[MAX_SEATS];
+        if (o->autopilot)   /* the drone pilot's stick from the state now (a view pass: it changes nothing), full gas */
+            for (int s = 0; s < o->players; s++) {
+                Pad p = { 0x8000, gcb_autopilot_stick_car(gcb_player_car_of(s), 12), 0 };
+                T->auto_pad[i][s] = p;
+                if (i == 1) T->auto_pad[0][s] = p;
+            }
         for (int s = 0; s < o->players; s++) pads[s] = input_for(s, T->start + i);
         if (o->view_state_out || o->view_state_in) {   /* the file's buffers in the view zone: the sim zone holds only the game's */
             program_heap_view_enter();
@@ -659,6 +701,11 @@ int main(int argc, char **argv)
         T->tick_ms_total += now_ms() - t0;
         T->ticks++;
         T->ref_hash[i] = sim_hash();
+        if (T->first_finish < 0) {
+            int ncars = gcb_num_cars();
+            for (int c = 0; c < ncars; c++) { GcbCar car; gcb_car(c, &car); if (car.finished) { T->first_finish = T->start + i; break; } }
+            if (T->first_finish >= 0) printf("FIRST_FINISH field=%ld tick=%ld\n", T->first_finish, tick_of(T->first_finish));
+        }
         if (hout) fprintf(hout, "%ld %016llx\n", T->start + i, (unsigned long long)T->ref_hash[i]);
         if (o->dump_dir && T->start + i >= o->dump_from && T->start + i < o->dump_from + 4) {
             char path[1024];
@@ -728,6 +775,9 @@ int main(int argc, char **argv)
     printf("SIZES start_field=%ld state=%08x snapshot=%zu statics=%zu zone=%zu stacks_used=%zu | left out: view_statics=%zu stacks_dead=%zu view_zone=%zu\n",
            T->start, start_state, sz.statics + sz.zone + sz.stacks_used, sz.statics, sz.zone, sz.stacks_used, sz.view_statics, sz.stacks_dead,
            sz.view_zone);
+    for (int i = 0; i < T->noverruns; i++)
+        printf("OVERRUN array=0x%08x line=%u max_index=%u count=%ld first_field=%ld\n", T->overruns[i].origin, T->overruns[i].line,
+               T->overruns[i].max_index, T->overruns[i].count, T->overruns[i].first_field);
     printf("RESULT %s\n", failures ? "FAIL" : "ok");
     return failures ? 1 : 0;
 }

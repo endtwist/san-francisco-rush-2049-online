@@ -1987,6 +1987,9 @@ void boot_online_install(void)
 #include "render/scene_native.h"
 u8 boot_menu_remaster;
 extern int (*title_label_face)(const f32 *node, const f32 *gfx, f32 out[3]);
+extern s16 title_label_y;      /* title_pos_calc.c: the notes of the last pill label it placed (text_draw.c) */
+extern f32 title_label_yf;
+extern u8 title_label_back;
 static int is_pill_record(u16 id)
 {
     static const char *const names[] = { "BUTTONG1", "BUTTON_S0G1", "BUTTON_S1G1", "BUTTON_S2G1", "BUTTON_S3G1", "BUTTON_S4G1",
@@ -2032,6 +2035,14 @@ void boot_menu_remaster_set(int on)
 void boot_online_view_regions(void (*add)(void *user, const void *p, size_t n), void *user)
 {
     add(user, &boot_online_on, sizeof boot_online_on);
+    /* the remastered menus (boot_menu_remaster_set): this machine's look, set from the drawing instance's settings whenever they come (the
+     * web worker takes them from the page at its own time). In the match's state they split the peers: a page whose look reached its
+     * worker after the warm-up's return to the start kept 1 where the others had the start's 0 (8-page races, desync from tick 30) */
+    add(user, &boot_menu_remaster, sizeof boot_menu_remaster);
+    add(user, &title_label_face, sizeof title_label_face);
+    add(user, &title_label_y, sizeof title_label_y);
+    add(user, &title_label_yf, sizeof title_label_yf);
+    add(user, &title_label_back, sizeof title_label_back);
     add(user, &boot_online_match_start, sizeof boot_online_match_start);
     add(user, g_rec, sizeof g_rec);
     add(user, g_spd, sizeof g_spd);

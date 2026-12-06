@@ -61,15 +61,23 @@ static void call_hud_message(s32 a0, f32 a1, s32 a2, s32 a3, s32 s10, s32 s14, s
 {
     (void)pp_event_post(a0, a1, a2, a3, s10, (u32)s14, (u32)s18);
 }
-/* the split time `t` of `slot` as text: the eight bytes (two words, big-endian byte order) of the slot's row in road_walk_nodes[16..23] */
+/* NEW (the online version's 16 seats, race_seats.h): the split time texts of the human slots past the original's four. The original has a row
+ * for each of its four players in road_walk_nodes[16..23]; a fifth human's row, road_walk_nodes[24..25], would be the first words of
+ * snd_start_queue, the sound start commands that follow the array in memory (an 8-human online race wrote its finish times there: the
+ * sound queue corrupted at the first finish of a car in slot 4 or later, a different state on every peer that re-simulated it). Nothing
+ * reads the texts (the lap-time popup shows split_time[]); slots 0..3 keep the original's rows. */
+static s32 split_text_seats[RACE_SEATS - ORIGINAL_PORTS][2];
+
+/* the split time `t` of `slot` as text: the eight bytes (two words, big-endian byte order) of the slot's row in road_walk_nodes[16..23]
+ * (slots 0..3), else in split_text_seats */
 static void format_split_time(f32 t, s32 slot)
 {
-    s32 *word = &ARRAY_AT(road_walk_nodes, 16 + slot * 2);
+    s32 *word = slot >= ORIGINAL_PORTS ? ARRAY_AT(split_text_seats, slot - ORIGINAL_PORTS) : &ARRAY_AT(road_walk_nodes, 16 + slot * 2);
     u8 text[8];
     s32 k;
 
     for (k = 0; k < 8; k++)
-        text[k] = (u8)((u32)ARRAY_AT(road_walk_nodes, 16 + slot * 2 + k / 4) >> (24 - 8 * (k % 4)));
+        text[k] = (u8)((u32)word[k / 4] >> (24 - 8 * (k % 4)));
     pp_time_to_digits(t, text, 0x66);
     for (k = 0; k < 2; k++)
         word[k] = (s32)(((u32)text[4 * k] << 24) | ((u32)text[4 * k + 1] << 16) | ((u32)text[4 * k + 2] << 8) | text[4 * k + 3]);
