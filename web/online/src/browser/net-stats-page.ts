@@ -106,7 +106,9 @@ export class PageNetStats {
     if (local)
       for (const c of shown)
         if (c.cls === 'ai' && Math.hypot(c.x - local.x, c.y - local.y, c.z - local.z) > NEAR_FT) c.cls = 'far';
-    this.stats.cars(shown, nowMs, blend ? prevTick + (curTick - prevTick) * factor : curTick);
+    const shownTick = blend ? prevTick + (curTick - prevTick) * factor : curTick;
+    this.stats.shownTickAt(shownTick, nowMs, [curTick, prevTick, Math.round(factor * 1000) / 1000]);
+    this.stats.cars(shown, nowMs, shownTick);
   }
 
   private carsAt(tick: number): ShownCar[] | null {

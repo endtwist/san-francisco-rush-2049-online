@@ -53,12 +53,12 @@ const LINGER_MS = 3000;
  */
 export const MAX_INPUT_DELAY = 3;
 /**
- * The input delay a race starts with (ticks): the local pad reaches the local car one tick later, at any round trip. The host waits
- * for a late seat's input (maxLateTicksAdaptive) and the other peers predict it, so the round trip goes into their rollbacks (eased:
- * race/car_view_smooth.h), not into this player's controls. Only a seat whose inputs still reach the host past its wait raises its
- * delay, up to MAX_INPUT_DELAY.
+ * The input delay a race starts with (ticks): none, the local pad reaches the local car in the tick it is read, at any round trip. The
+ * host waits for a late seat's input (maxLateTicksAdaptive) and the other peers predict it, so the round trip goes into their rollbacks
+ * (eased: race/car_view_smooth.h), not into this player's controls. Only a seat whose inputs still reach the host past its wait raises
+ * its delay, up to MAX_INPUT_DELAY.
  */
-export const INPUT_DELAY = 1;
+export const INPUT_DELAY = 0;
 /** The slowest match clock (RUSH_MIN_RATE): 5 % slower than real time at most, a pitch the sound takes without notice. */
 const DEFAULT_MIN_RATE = 0.95;
 /** The renderer's warm-up before tick 0: up to this many of the race's first ticks, ending this long before tick 0 at the latest. */
@@ -249,9 +249,11 @@ export class WorkerMatch {
     console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat} (simulated in a worker)`);
     this.log.cpuBenchMs = await deviceBench(app, this.ctx.slowDeviceBenchMs);
     // the page's settings the instances take: RUSH_GHOSTING, RUSH_SOUND_TRACE=1 (development: the worker's game logs every sound it
-    // starts, gcb_match.c sound_trace) and RUSH_SMOOTH=0 (view only: the other cars drawn as simulated, race/car_view_smooth.h)
+    // starts, gcb_match.c sound_trace), RUSH_SMOOTH=0 (view only: the other cars drawn as simulated, race/car_view_smooth.h),
+    // RUSH_RECORD_AT_SUBMIT=0 (frames recorded at the gfx task's start, 2-3 ticks later: web_main.c) and RUSH_VIEW_EXTRAPOLATE /
+    // RUSH_VIEW_LEAD (ticks: how far the drawing may carry the newest frame on, and how far ahead it draws: Rush2049-Win/src/hle.c)
     const passed: Record<string, string> = {};
-    for (const key of ['RUSH_GHOSTING', 'RUSH_SOUND_TRACE', 'RUSH_SMOOTH', 'RUSH_RECORD_AT_SUBMIT', 'RUSH_VIEW_EXTRAPOLATE']) if (settings[key]) passed[key] = settings[key];
+    for (const key of ['RUSH_GHOSTING', 'RUSH_SOUND_TRACE', 'RUSH_SMOOTH', 'RUSH_RECORD_AT_SUBMIT', 'RUSH_VIEW_EXTRAPOLATE', 'RUSH_VIEW_LEAD']) if (settings[key]) passed[key] = settings[key];
     // the worker's instance and the drawing instance load side by side
     this.worker = new Worker('sim-worker.js');
     this.worker.onmessage = (e: MessageEvent<FromSim>) => this.onMessage(e.data);
@@ -662,6 +664,7 @@ export class WorkerMatch {
     m._web_free(p);
   }
 
+  private lastPutTick: number | null = null;
   /** The frames that came since the last display frame become the drawing instance's, in order. */
   private putPending() {
     const m = this.module!;
@@ -672,6 +675,8 @@ export class WorkerMatch {
       m._web_view_put_frame(p, f.bytes.byteLength);
       m._web_free(p);
       m._web_view_take_frame();
+      if (this.lastPutTick !== null) this.netStats?.stats.frameStepTicks.add(f.tick - this.lastPutTick);
+      this.lastPutTick = f.tick;
       this.framedCars.set(f.tick, f.cars);
       if (this.framedCars.size > FRAMES_KEPT) this.framedCars.delete(this.framedCars.keys().next().value as number);
       this.shownCarState = f.carState;

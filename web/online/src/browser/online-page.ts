@@ -768,7 +768,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           hostArbiter: 'lobby',
           // a peer whose inputs reach the host late schedules them further ahead (?RUSH_ADAPTIVE_DELAY=0: the request's fixed delay)
           adaptiveInputDelay: settings.RUSH_ADAPTIVE_DELAY !== '0',
-          // the pad one tick ahead at any round trip (?RUSH_INPUT_DELAY=N), not held at half the round trip (?RUSH_DELAY_RTT_FLOOR=1)
+          // the pad in the tick it is read at any round trip (?RUSH_INPUT_DELAY=N), not held at half the round trip (?RUSH_DELAY_RTT_FLOOR=1)
           inputDelay: Number(settings.RUSH_INPUT_DELAY ?? INPUT_DELAY),
           inputDelayRttFloor: settings.RUSH_DELAY_RTT_FLOOR === '1',
           // how far a peer predicts past its newest canonical tick before it holds (?RUSH_ROLLBACK_WINDOW=N): 8, the usual rollback cap; a

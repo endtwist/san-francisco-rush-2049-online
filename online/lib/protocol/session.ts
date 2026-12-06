@@ -1013,7 +1013,7 @@ export class NetSession {
   }
 
   private changeInputDelay(by: number, tick: number) {
-    this.cfg.inputDelay = Math.min(this.cfg.maxInputDelay, Math.max(1, this.cfg.inputDelay + by));
+    this.cfg.inputDelay = Math.min(this.cfg.maxInputDelay, Math.max(0, this.cfg.inputDelay + by));
     this.stats.inputDelayChanges++;
     // what is scheduled already went out with the old delay: count from the first tick the new delay schedules
     this.late = { recent: [], since: tick, settledFrom: Math.max(this.lastScheduled + 1, tick + 1) };

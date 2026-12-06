@@ -106,6 +106,7 @@ struct HleView {
     double arrivalLag;          /* the lag the draws use: it follows arrivalLagTarget at most ARRIVAL_LAG_SLEW of the time drawn */
     double arrivalLagTarget;
     double extrapolateTicks;    /* how far past the newest frame its time may be shown (RUSH_VIEW_EXTRAPOLATE, ticks; 0: held there) */
+    double viewLead;            /* the time shown this much later than the frames' arrival allows (RUSH_VIEW_LEAD, ticks): drawn ahead */
 
     char label[512];
 
@@ -195,9 +196,16 @@ static void built_free(Built *b)
 /* The lag the draws use moves towards that at most this share of the time between two draws: a change of the lag is the picture running
  * a little slower or faster (at most 10 %), never a jump back or forth of every car on screen */
 #define ARRIVAL_LAG_SLEW 0.1
-/* the default of HleView.extrapolateTicks: one tick, half the time between two of a race's frames (the game draws at 30 fields a second) */
-#define VIEW_EXTRAPOLATE_TICKS 1.0
-#define VIEW_BLEND_T_MAX 2.0   /* game/render/rdl.h RDL_BLEND_T_MAX: the blend's furthest factor */
+/* the default of HleView.extrapolateTicks: two ticks. The game draws a race's frame every two fields, and now and then (the game and sim
+ * threads' order changes) a frame shows its own field's state and the next one three fields later: with frames that come at an even
+ * pace, the one after such a gap is due a tick before it can come (measured: 14 holds of about two ticks in 30 s, each followed by a
+ * jump of every car, at 50 ms) */
+#define VIEW_EXTRAPOLATE_TICKS 2.0
+#define VIEW_BLEND_T_MAX 3.0
+/* the default of HleView.viewLead: one tick (measured at 50 ms and at 150 ms with 1 % loss: input to screen a tick sooner with no more
+ * jitter; at two ticks every frame was carried on and a turn's first tick drawn wrong: 351 car jumps over 2 ft in 30 s) */
+#define VIEW_LEAD_TICKS 1.0
+#define VIEW_FRAME_TICKS 2.0   /* the ticks between two of a race's frames (the game draws every other field) */   /* game/render/rdl.h RDL_BLEND_T_MAX: the blend's furthest factor */
 enum { MATCHED_TO_NEXT = 1, MATCHED_TO_PREVIOUS = 2 };
 
 static int blendable(const Built *p, const Built *b)
@@ -247,12 +255,17 @@ static void push(HleView *h, Built b)
     h->pairMatched = n > 0 && h->ringMatched[n - 1] == MATCHED_TO_NEXT;
 }
 
-/* The pair of kept frames the time shown (present tick less the arrival lag) lies in: the newest pair once it is past the newest frame,
- * the oldest before the oldest. */
+/* The game time a draw at present tick T shows: T less the frames' arrival lag and one frame interval (the newest frame is reached one
+ * game-frame interval after it came). The interval is the race's (VIEW_FRAME_TICKS), not the pair's own: the game's frames are two
+ * ticks apart, and now and then three then one (the game and sim threads' order), and a time measured from the pair's newer frame back
+ * by the pair's own span jumped two ticks forward at every such pair (measured: every 182 ticks, each car on screen a jump ahead). */
+static double shown_time(const HleView *h, double T) { return T - h->arrivalLag - VIEW_FRAME_TICKS + h->viewLead; }
+
+/* The pair of kept frames the time shown lies in: the newest pair once it is past the newest frame, the oldest before the oldest. */
 static void choose_pair(HleView *h, double present_tick)
 {
     if (h->nring < 2) return;
-    double t = present_tick - h->arrivalLag;
+    double t = shown_time(h, present_tick);
     int i = h->nring - 1;
     while (i > 1 && (double)h->ring[i - 1].tick > t) i--;
     if (h->curB.frame == h->ring[i].frame && h->prevB.frame == h->ring[i - 1].frame) return;
@@ -315,15 +328,14 @@ static int look_enabled(void)
     return !(e && strcmp(e, "0") == 0);
 }
 
-/* Blend factor for present time T (gcb ticks + accumulator fraction): the
- * newest frame is reached one game-frame interval after it was ended.
+/* Blend factor for present time T (gcb ticks + accumulator fraction): the time shown (shown_time) between the pair's frames.
  * Returns -1 for "no blend" (Swift nil). */
 static double factor_at(const HleView *h, int hasT, double T)
 {
     if (!h->interpEnabled || !hasT || !h->hasPrev || !h->hasCur) return -1;
     const Built *p = &h->prevB, *c = &h->curB;
     if (!p->blend || !c->blend || p->source != 1 || c->source != 1 || c->tick <= p->tick || p->session != c->session) return -1;
-    double k = (T - h->arrivalLag - (double)c->tick) / (double)(c->tick - p->tick);
+    double k = (shown_time(h, T) - (double)p->tick) / (double)(c->tick - p->tick);
     double most = 1 + h->extrapolateTicks / (double)(c->tick - p->tick);   /* past 1: the newer frame ahead of its time (hle_draw) */
     if (most > VIEW_BLEND_T_MAX) most = VIEW_BLEND_T_MAX;
     if (k < 0) k = 0;
@@ -377,10 +389,16 @@ HleView *hle_create(void)
     const char *e = getenv("RUSH_HLE_INTERP");
     h->interpEnabled = !(e && strcmp(e, "0") == 0);
     /* the newest frame drawn up to this many ticks ahead of its time while the next one is late: its transforms carried on along the
-     * last pair's motion, the picture moving on instead of holding still and then jumping (default 1 tick; RUSH_VIEW_EXTRAPOLATE=0: held) */
+     * last pair's motion, the picture moving on instead of holding still and then jumping (VIEW_EXTRAPOLATE_TICKS; RUSH_VIEW_EXTRAPOLATE=0: held) */
     e = getenv("RUSH_VIEW_EXTRAPOLATE");
     h->extrapolateTicks = e && *e ? atof(e) : VIEW_EXTRAPOLATE_TICKS;
     if (!(h->extrapolateTicks >= 0)) h->extrapolateTicks = 0;
+    /* the time shown up to this much ahead of what the frames in hand cover: the newest frame carried on (the extrapolation above) for
+     * part of every frame interval, the picture that much nearer the present (VIEW_LEAD_TICKS; RUSH_VIEW_LEAD=N) */
+    e = getenv("RUSH_VIEW_LEAD");
+    h->viewLead = e && *e ? atof(e) : VIEW_LEAD_TICKS;
+    if (!(h->viewLead >= 0)) h->viewLead = 0;
+    if (h->viewLead > h->extrapolateTicks) h->viewLead = h->extrapolateTicks;
     e = getenv("RUSH_HLE_TRACE");
     h->traceInterp = e && strcmp(e, "interp") == 0;
     h->trace1 = e && strcmp(e, "1") == 0;

@@ -153,6 +153,29 @@ export class NetStats {
    * this one; a car moved to a corrected place by a rollback moves off both. A frame showing no newer game time is left out.
    */
   readonly pathJitter: Record<Exclude<CarClass, 'far'>, Bins> = { local: new Bins(JITTER_EDGES), remote: new Bins(JITTER_EDGES), ai: new Bins(JITTER_EDGES) };
+  /**
+   * How unevenly the picture's game time moves (ticks): per display frame, the shown tick's step less the wall time's step at the tick
+   * rate. A held picture (the next game frame late) is about -1 and the catch-up after it +1; every car on screen jumps by that much of
+   * its motion (the wall-time jitter's cause when the paths themselves are smooth).
+   */
+  /** The ticks between two game frames the page put in turn (2: the game's 30 frames a second; 0 or less: a frame no newer). */
+  readonly frameStepTicks = new Bins([-1, 0, 1, 2, 3, 4, 6, 8]);
+  readonly shownTickError = new Bins([-2, -1, -0.5, -0.25, -0.1, 0.1, 0.25, 0.5, 1, 2]);
+  private shownClock: { tick: number; at: number } | null = null;
+  /** Diagnosis: the first 40 display frames whose shown tick moved over 1.5 ticks off the wall time, with the frame clock before and then. */
+  readonly shownJumps: unknown[] = [];
+  private lastClockSample: number[] = [];
+  shownTickAt(tick: number, nowMs: number, clockSample: number[] = []): void {
+    const l = this.shownClock;
+    this.shownClock = { tick, at: nowMs };
+    if (l && nowMs > l.at) {
+      const e = tick - l.tick - ((nowMs - l.at) * 60) / 1000;
+      this.shownTickError.add(e);
+      if (Math.abs(e) > 1.5 && this.shownJumps.length < 40)
+        this.shownJumps.push({ e: Math.round(e * 100) / 100, dtMs: Math.round(nowMs - l.at), before: this.lastClockSample, now: clockSample });
+    }
+    this.lastClockSample = clockSample;
+  }
   /** A local input's change to the first displayed frame at or past the tick it was scheduled for (ms; the simulation in a worker). */
   readonly inputToDisplayMs = new Bins([17, 25, 33, 50, 67, 83, 100, 117, 133, 150, 200, 300, 500]);
   /** How long after its tick's time a built frame reached the page (ms; the simulation in a worker). */
@@ -238,6 +261,7 @@ export class NetStats {
     this.lastShownAt = null;
     this.carTrail = [];
     this.pathTrail = [];
+    this.shownClock = null;
     this.captureGaps++;
   }
 
@@ -355,6 +379,9 @@ export class NetStats {
       link: this.link ? { ...this.link, everRelayed: this.linkRelayed, rttMs: this.linkRtt.toJSON() } : null,
       audio: this.audio ? { ...this.audio, queuedMaxMs: this.audioQueued.toJSON() } : null,
       jitterFt: { local: visible(this.jitter.local), remote: visible(this.jitter.remote), ai: visible(this.jitter.ai) },
+      shownTickError: this.shownTickError.toJSON(),
+      frameStepTicks: this.frameStepTicks.toJSON(),
+      shownJumps: this.shownJumps,
       pathJitterFt: { local: visible(this.pathJitter.local), remote: visible(this.pathJitter.remote), ai: visible(this.pathJitter.ai) },
       teleports: this.teleports,
       captureGaps: this.captureGaps,
