@@ -199,7 +199,9 @@ STRUCT = {
                          'wall_metal': 0.5, 'trim_metal': 0.6, 'collar_hue_shift': 0.061, 'collar_sat': 0.36, 'collar_glass_sat': 0.2, 'office_dim': 0.25, 'collar_glow': 1.8,
                          # (phase 1f: the collars' emission set so the square-on crop's lit band measures the texture's own band:
                          # hue 240, saturation 0.21 -> ours 239.7 / 0.20; AgX and the glass turn the emission's hue back ~22 degrees)
-                         'elements': _tower(((24, 38), (38, 56), (56, 70, 5, 27), (70, 86), (86, 98), (98, 112), (112, 124)), True)},
+                         # (lane 7: its entrance unlit -- the pack's art draws it a dark room with green lights (rows 0-24), GL dark
+                         # with green at fields 1150-1162; lit, it read a white-hot door, 228 against GL's 104)
+                         'elements': _tower(((24, 38), (38, 56), (56, 70, 5, 27), (70, 86), (86, 98), (98, 112), (112, 124)), False)},
     0xb38008d1b5954549: {'tower2049': True, 'wall_px': (0, 3, 0, 120), 'trim_px': (0, 4, 40, 80), 'wall_tex': ('metal_plate', 1.6), 'trim_tex': ('metal_plate', 1.0),
                          'wall_metal': 0.5, 'trim_metal': 0.6, 'floors': (0.01, 0.01), 'metal_floor': 0.012,
                          'collar_hue_shift': 0.072, 'collar_sat': 0.8, 'collar_glow': 0.8,

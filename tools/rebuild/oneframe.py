@@ -512,7 +512,9 @@ def slab_material(name, grey, slab):
 def road_material(paint, name='of_road'):
     """the road: the paint strip on the original's uv (its lines where its lines are) over real asphalt (Poly Haven asphalt_02 in
     world space: grain, normal), wet: low roughness, puddles where the noise lies low"""
-    m = pbr(name, 'asphalt_02', 4.0, (0.55, 0.56, 0.6), 0.28)
+    # (lane 7: darker and warmer, as GL draws the road -- its texels under the road's dark violet-brown vertex light (62, 51, 69); GL's
+    # road reads (31, 23, 20) at field 1150 where ours read light grey (42, 43, 46))
+    m = pbr(name, 'asphalt_02', 4.0, (0.36, 0.32, 0.31), 0.2)
     nt = m.node_tree
     b = nt.nodes['Principled BSDF']
     mul = next(n for n in nt.nodes if n.type == 'MIX')
@@ -530,7 +532,7 @@ def road_material(paint, name='of_road'):
     nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
     rr = nt.nodes.new('ShaderNodeMapRange')
     rr.inputs['From Min'].default_value, rr.inputs['From Max'].default_value = 0.45, 0.55
-    rr.inputs['To Min'].default_value, rr.inputs['To Max'].default_value = 0.14, 0.42
+    rr.inputs['To Min'].default_value, rr.inputs['To Max'].default_value = 0.07, 0.3   # (lane 7: wetter: GL's strong reflections)
     nt.links.new(nz.outputs['Fac'], rr.inputs['Value'])
     nt.links.new(rr.outputs['Result'], b.inputs['Roughness'])
     return m
@@ -789,6 +791,7 @@ CHEVRON_EMIT = '1.6'   # the chevron boards' emission strength (render's --chevr
 # dim, 1150 one in three lit, 1429 all lit, as GL does. A lit chevron's emission is CHEVRON_LIT, a dim one's CHEVRON_DIM of it
 CHEVRON_CHASE = (1379.5, 63.75)   # a reset field (the drop between 1378 and 1381), the period
 CHEVRON_LIT = float(os.environ.get('CHEVRON_LIT', '7.0'))   # (14 read white-hot: AgX takes a lit chevron to white; 8 keeps GL's yellow)
+CHEVRON_LIGHT = float(os.environ.get('CHEVRON_LIGHT', '1.0'))   # (lane 7: the board's area light on the street, scaled)
 CHEVRON_BASE = float(os.environ.get('CHEVRON_BASE', '2.0'))   # (the board's own texels, fullbright)
 CHEVRON_DIM = 0.04   # (0.02 still read as yellow strokes at 1387 where GL draws them dark olive)
 
@@ -1122,6 +1125,33 @@ def tex_array(d, key):
 
 
 PACK_TEX = os.path.join(C.ROOT, 'Rush2049-Mac', 'Resources', 'pack', 'textures')
+
+
+def pack_tex(d, key):
+    """(phase 1h lane 7) a STRUCT facade's texels as GL draws them -- the Dreamcast pack's texture where the pack replaces the key
+    (RUSH_HQ=1, the references and the players' default), else the original's: (tex, full). tex is the pack's art area-resampled
+    to the original's texel grid (the element lists and the mirrored period are in the original's texels; the game samples the
+    pack with the same texture coordinates), its alpha the original's; full the pack's art at its own size (None without a pack
+    texture), which lit_of reads so a narrow light is not averaged away"""
+    import oneframe_facade2 as F2
+    n = tex_array(d, key)
+    dk = F2.DRAWN_AS.get(key, key)
+    for nm in ('%016X' % dk, '%016x' % dk):
+        p = os.path.join(PACK_TEX, nm + '.png')
+        if os.path.exists(p):
+            full = F._image_rgb(p).astype(np.float32)
+            h, w = n.shape[:2]
+            H, W = full.shape[:2]
+            ys = (np.arange(H) * h) // H
+            xs = (np.arange(W) * w) // W
+            acc = np.zeros((h, w, 3), np.float64)
+            cnt = np.zeros((h, w, 1), np.float64)
+            np.add.at(acc, (ys[:, None], xs[None, :]), full)
+            np.add.at(cnt, (ys[:, None], xs[None, :]), 1)
+            out = n.copy()
+            out[..., :3] = (acc / np.maximum(cnt, 1)).astype(np.float32)
+            return out, full
+    return n, None
 
 
 def facade_src(d, key):
@@ -1820,11 +1850,19 @@ def render_stage(clay=False):
         fd = bpy.data.lights.new('of_context_fill', 'SUN')
         fd.energy = float(opt('--context-fill', '0.6'))
         fd.angle = math.radians(60)
-        fd.color = (0.85, 0.88, 1.0)
+        # (lane 7: white -- the facades carry the game's light colour themselves (F2.gl_tint), the street's warm (1, 0.88, 0.70))
+        fd.color = (1.0, 1.0, 1.0) if os.environ.get('GL_TINT', '1') != '0' else (0.85, 0.88, 1.0)
         fo = bpy.data.objects.new('of_context_fill', fd)
         cw = sc.camera.matrix_world
         fwd = (cw.to_3x3() @ Vector((0, 0, -1))).normalized()
         fo.rotation_euler = (fwd + Vector((0, 0, -0.8))).normalized().to_track_quat('-Z', 'Y').to_euler()
+        if '--fill-stretch' in argv:   # (phase 1h lane 7: the fill lights the stretch's own pieces only -- past v2's frame, where v2 has
+            # no lamps; v2's scene keeps its own street lamps, as field 1429 has them, unwashed by a sun over the camera)
+            fc = bpy.data.collections.new('of_context_stretch')
+            for ob in sc.objects:
+                if ob.type == 'MESH' and ob.get('stretch_only'):
+                    fc.objects.link(ob)
+            fo.light_linking.receiver_collection = fc
         sc.collection.objects.link(fo)
         # (and the ground alone -- v2's wet road past its frame and the stand-in -- a stronger even fill from above: its dark glossy
         # asphalt takes little of the first)
@@ -1840,6 +1878,67 @@ def render_stage(clay=False):
         go.rotation_euler = (fwd * 0.3 + Vector((0, 0, -1))).normalized().to_track_quat('-Z', 'Y').to_euler()
         go.light_linking.receiver_collection = gc
         sc.collection.objects.link(go)
+    for flag_, pre_ in (('--wash-scale', 'of_facade_wash'), ('--flood-scale', 'of_lamp_flood')):
+        if flag_ in argv:   # (lane 7: the facade washes / the street lamps' floods scaled, per frame region)
+            k_ = float(opt(flag_, '1.0'))
+            for o in sc.objects:
+                if o.type == 'LIGHT' and o.name.startswith(pre_):
+                    o.data.energy *= k_
+    if '--light-white' in argv:   # (lane 7: the washes and floods white -- the facades carry the game's warm light (F2.gl_tint))
+        for o in sc.objects:
+            if o.type == 'LIGHT' and o.name.startswith(('of_facade_wash', 'of_lamp_flood')):
+                o.data.color = (1.0, 1.0, 1.0)
+    for flag_, pres_ in (('--road-dark', ('of_road',)), ('--walk-dark', ('of_pavement', 'of_plaza'))):
+        if flag_ in argv:
+            # (lane 7: the street's ground at GL's value -- near-black glossy asphalt and a dark pavement: GL's road (31, 23, 20) and
+            # pavement at field 1150 where ours read mid-grey; their base colour scaled, the road wetter (its puddle roughness lower))
+            k_ = float(opt(flag_, '1.0'))
+            for mt in bpy.data.materials:
+                if not (mt.name.startswith(pres_) and mt.use_nodes):
+                    continue
+                b_ = next((n_ for n_ in mt.node_tree.nodes if n_.type == 'BSDF_PRINCIPLED'), None)
+                if b_ is None:
+                    continue
+                bc_ = b_.inputs['Base Color']
+                if bc_.links:
+                    src_ = bc_.links[0].from_socket
+                    mul_ = mt.node_tree.nodes.new('ShaderNodeMix'); mul_.data_type = 'RGBA'; mul_.blend_type = 'MULTIPLY'
+                    mul_.inputs['Factor'].default_value = 1.0
+                    mul_.inputs[7].default_value = (k_, k_ * 0.92, k_ * 0.88, 1)
+                    mt.node_tree.links.new(src_, mul_.inputs[6])
+                    mt.node_tree.links.new(mul_.outputs[2], bc_)
+                else:
+                    c_ = bc_.default_value
+                    bc_.default_value = (c_[0] * k_, c_[1] * k_ * 0.92, c_[2] * k_ * 0.88, 1)
+                if flag_ == '--road-dark':
+                    for n_ in mt.node_tree.nodes:
+                        if n_.type == 'MAP_RANGE' and b_.inputs['Roughness'].links and b_.inputs['Roughness'].links[0].from_node == n_:
+                            n_.inputs['To Min'].default_value, n_.inputs['To Max'].default_value = 0.05, 0.22
+                    if not b_.inputs['Roughness'].links:
+                        b_.inputs['Roughness'].default_value = min(b_.inputs['Roughness'].default_value, 0.15)
+    if '--glass-spec' in argv:
+        # (lane 7: the facades' unlit panes dark, as GL draws them -- their mirror of the night sky scaled: under the sky at GL's value
+        # they read pale blue-white, lit-looking, where GL's unlit windows are dark slate)
+        k_ = float(opt('--glass-spec', '1.0'))
+        for mt in bpy.data.materials:
+            if mt.use_nodes and mt.name.startswith('of_fac') and mt.name.endswith('_glass'):
+                for n_ in mt.node_tree.nodes:
+                    if n_.type == 'BSDF_PRINCIPLED':
+                        n_.inputs['Metallic'].default_value *= k_
+                        n_.inputs['Specular IOR Level'].default_value *= k_
+    m_ = bpy.data.materials.get('of_fac1c_5c07b56ad05c8a36_banner')
+    if m_ is not None and m_.use_nodes and os.environ.get('CHECKER_GLOW', '1') != '0':
+        # (lane 7: the start line's checker drawn as the game draws it -- its texels under the start's warm vertex light (255, 213, 151),
+        # bright enough to glow: GL's white squares bloom and light the road round them, ours read flat black and white)
+        b_ = next((n_ for n_ in m_.node_tree.nodes if n_.type == 'BSDF_PRINCIPLED'), None)
+        if b_ is not None and b_.inputs['Base Color'].links:
+            src_ = b_.inputs['Base Color'].links[0].from_socket
+            mul_ = m_.node_tree.nodes.new('ShaderNodeMix'); mul_.data_type = 'RGBA'; mul_.blend_type = 'MULTIPLY'
+            mul_.inputs['Factor'].default_value = 1.0
+            mul_.inputs[7].default_value = (1.0, 0.84, 0.59, 1)
+            m_.node_tree.links.new(src_, mul_.inputs[6])
+            m_.node_tree.links.new(mul_.outputs[2], b_.inputs['Emission Color'])
+            b_.inputs['Emission Strength'].default_value = float(os.environ.get('CHECKER_GLOW', '6.0'))
     if '--window-glow' in argv:   # (phase 1h lane 5: the lit windows' light against the night: the lit rooms and lit glass scaled)
         kg = float(opt('--window-glow', '1.0'))
         for m in bpy.data.materials:
@@ -1858,14 +1957,33 @@ def render_stage(clay=False):
             kc = CHEVRON_LIT
             nl_ = chevron_lit_count(CAM['field'])
             chevron_chase(bpy.data.materials['of_chevron'], nl_)
-            eff = 1.6 * 0.5 * max(nl_ / 3.0, CHEVRON_DIM)   # (the board's light on the road: half the old light at its lit share; it lit the dim strokes orange)
+            eff = CHEVRON_LIGHT * 1.6 * 0.5 * max(nl_ / 3.0, CHEVRON_DIM)   # (the board's light on the road: half the old light at its lit share; it lit the dim strokes orange)
         print('CHEVRON_EMIT', round(kc, 3), 'lit', chevron_lit_count(CAM['field']) if 'field' in CAM else '-')
         b_ = bpy.data.materials['of_chevron'].node_tree.nodes['Principled BSDF']
         was = b_.inputs['Emission Strength'].default_value
         b_.inputs['Emission Strength'].default_value = kc
+        for o in sc.objects:   # (lane 7: the boards light nothing diffusely -- the game's boards are fullbright, not lamps: GL's
+            # walls and road by them keep their own light, the road shows the boards only in its reflections)
+            if o.type == 'MESH' and any(sl.material and sl.material.name.startswith('of_chevron') for sl in o.material_slots):
+                o.visible_diffuse = False
         for o in sc.objects:
             if o.type == 'LIGHT' and o.name.startswith('of_chevron_light') and was > 0:
                 o.data.energy *= eff / was
+    if '--sky-gl' in argv and sc.world and sc.world.use_nodes:
+        # (lane 7: the night sky as GL draws it -- an even deep blue, its median sRGB (31, 34, 110) at every elevation in the
+        # references' sky (fields 1381-1429, skyfit.py), where v2b's ramp read violet with no green (34, 6, 102) and half GL's luma.
+        # The colour is set in the scene's linear light before the view: the frame's exposure and the world scale undone)
+        tgt = [((c_ / 255) / 12.92 if c_ <= 10 else ((c_ / 255 + 0.055) / 1.055) ** 2.4) for c_ in (31, 34, 110)]
+        if opt('--view', 'AgX').startswith('Khronos'):
+            # (Khronos PBR Neutral's toe takes min(r, g, b) - 6.25 min^2 off every channel below 0.08: the colour that leaves the view
+            # as tgt enters as tgt + that offset, its min channel m where tgt's min = 6.25 m^2)
+            m_ = (min(tgt) / 6.25) ** 0.5
+            tgt = [c_ + m_ - 6.25 * m_ * m_ for c_ in tgt]
+        k_ = float(opt('--sky-gl', '1.0')) / (2 ** float(opt('--exposure', '0.3'))) / float(opt('--world-scale', '1.0'))
+        for nd in sc.world.node_tree.nodes:
+            if nd.type == 'VALTORGB':
+                for el_ in nd.color_ramp.elements:
+                    el_.color = (tgt[0] * k_, tgt[1] * k_, tgt[2] * k_, 1)
     if '--world-scale' in argv:   # (the night sky's light and its colour seen: the world's background scaled)
         ks = float(opt('--world-scale', '1.0'))
         if sc.world and sc.world.use_nodes:
@@ -1921,9 +2039,9 @@ def render_stage(clay=False):
         sc.cycles.samples = int(opt('--samples', '128'))
         sc.cycles.use_denoising = True
         sc.cycles.max_bounces = 6
-        sc.view_settings.view_transform = 'AgX'
+        sc.view_settings.view_transform = opt('--view', 'AgX')
         try:
-            sc.view_settings.look = 'AgX - Punchy'
+            sc.view_settings.look = 'AgX - Punchy' if sc.view_settings.view_transform == 'AgX' else 'None'
         except TypeError:
             pass
         sc.view_settings.exposure = float(opt('--exposure', '0.3'))
@@ -3140,7 +3258,7 @@ def phase1b_buildings(sc, base_col, col, d):
         key = int(src['n64_tex'], 16)
         if key not in keys or key in F2.CABLECAR or src.name in dup or src.name in gobj:
             continue
-        tex = tex_array(d, key)
+        tex, ltex = pack_tex(d, key) if key in F2.STRUCT else (tex_array(d, key), None)
         seed = zlib.crc32(src.name.encode()) & 0xffff
         extra = {'stretch_only': 1} if src.get('stretch_only') else {}
         if key in F2.STRUCT:
@@ -3148,7 +3266,7 @@ def phase1b_buildings(sc, base_col, col, d):
                 mats_of[key] = F2.struct_materials('%016x' % key, tex, F2.STRUCT[key], pbr, ART, TEX)[:2]
             mats, kind = mats_of[key]
             res = F2.build('of_' + src.name, src, key, tex, eye, mats, seed=seed, street=street.get(src.name),
-                           outward=outward.get(src.name), room_ray=room_ray, roles=roles.get(src.name))
+                           outward=outward.get(src.name), room_ray=room_ray, roles=roles.get(src.name), lit_tex=ltex)
             if res:
                 ns = [Vector(v) for v in (outward.get(src.name) or []) if v is not None]
                 on = sum(ns, Vector()) if ns else Vector()
@@ -4162,11 +4280,11 @@ def build1():
     eye = camera()[0]
     for src in srcs:
         key = int(src['n64_tex'], 16)
-        tex = tex_array(d, key)
+        tex, ltex = pack_tex(d, key)
         mats, kind = F2.struct_materials('%016x' % key, tex, F2.STRUCT[key], pbr, ART, TEX)[:2]
         seed = zlib.crc32(src.name.encode()) & 0xffff
         res = F2.build('of_' + src.name, src, key, tex, eye, mats, seed=seed, street=street.get(src.name),
-                       outward=outward.get(src.name), room_ray=room_ray, roles=roles.get(src.name))
+                       outward=outward.get(src.name), room_ray=room_ray, roles=roles.get(src.name), lit_tex=ltex)
         print('BUILD1', src.name, 'roles', roles.get(src.name), 'result', None if not res else (len(res[0].polygons), res[1], len(res[2])))
         cols_ = []
         for old in [o for o in sc.objects if o.get('replaces') == src.name and o.get('facade_kind') and not o.get('banner')]:

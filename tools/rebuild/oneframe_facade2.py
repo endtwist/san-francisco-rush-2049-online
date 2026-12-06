@@ -70,9 +70,35 @@ HUE_FLOOR = {0x50c6bc2ae14c4b7e, 0x7e8693591d8c0e69, 0x34e389b39cea1786, 0xb171a
 # B133 (n64_c360b1a8164d6808_000, the near building over the chevron wall at fields 1381-1402) dark brown with warm yellow lights,
 # which is 24bf's palette (its texels' median (24,16,8) and lights (231,215,148)), not the dump's green (8,24,16); it is out of
 # HUE_FLOOR, at its texels' own dark value.)
-DRAWN_AS = {0x7e8693591d8c0e69: 0x50c6bc2ae14c4b7e, 0xc360b1a8164d6808: 0x24bf94243e9083f5}
+# (phase 1h lane 7: 7e86 out of it. GL draws the Dreamcast pack, and the pack's own 7e86 is the teal-green GL shows at field 1387
+# (pack median (22,33,38); x the street's warm light, green), where 50c6's pack texture reads grey-brown.)
+DRAWN_AS = {0xc360b1a8164d6808: 0x24bf94243e9083f5}
 HUE_FLOOR_WALL = 0.05
+GL_TINT_ON = os.environ.get('GL_TINT', '1') != '0'
 NIGHT_WALL, NIGHT_TRIM = 0.024, 0.03   # linear luminance: the night floors of an SF building's wall and trim (phase 1f)
+
+
+_GL_TINT = {}
+
+
+def gl_tint(key):
+    """(phase 1h lane 7) the colour the game lights a texture's pieces with: its triangles' vertex colours (SHADE, which the combiner
+    multiplies into the texel: tools/content/meshes/track4_mesh.json), the median of the lit ones (any channel >= 150) / 255. The SF
+    buildings' is the street's warm light (1, 0.88, 0.70); the glass towers' their own (b198 cyan, c8a0 blue). (1, 1, 1) where under a
+    quarter of the vertices are lit or the key has no triangles there"""
+    if not _GL_TINT:
+        here = os.path.dirname(os.path.abspath(__file__))
+        j = json.load(open(os.path.join(here, '..', 'content', 'meshes', 'track4_mesh.json')))
+        acc = {}
+        for t in j['triangles']:
+            if t['tex'] != 'SHADE':
+                acc.setdefault(int(t['tex'], 16), []).extend(c[:3] for c in t['c'])
+        for k, v in acc.items():
+            a_ = np.asarray(v, np.float32)
+            m_ = a_.max(1) >= 150
+            _GL_TINT[k] = np.median(a_[m_], 0) / 255 if m_.mean() >= 0.25 else np.ones(3, np.float32)
+        _GL_TINT[-1] = np.ones(3, np.float32)
+    return _GL_TINT.get(DRAWN_AS.get(key, key), _GL_TINT.get(key, np.ones(3, np.float32)))
 
 
 def _floor(lin, f):
@@ -461,6 +487,8 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
         px = px[(px @ LUM) > 0.03]
         vals, cnt = np.unique(np.round(px, 3), axis=0, return_counts=True)
         wall_c = vals[np.argmax(cnt)] if len(vals) else wall_c
+    gt_ = gl_tint(int(key, 16)) if GL_TINT_ON else np.ones(3)   # (lane 7: lit as the game lights it -- texel x its vertex colour)
+    wall_c, trim_c = np.asarray(wall_c)[:3] * gt_, np.asarray(trim_c)[:3] * gt_
     wf, tf = st.get('floors', (0.006, 0.02))
     wl0 = srgb2lin(wall_c) * np.asarray(st.get('wall_bias', (1.0, 1.0, 1.0)))
     wall_l, trim_l = _floor(wl0, wf), _floor(srgb2lin(trim_c), tf)
@@ -530,7 +558,7 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
     if st.get('ribbons'):
         g_ = tex[..., :3][((tex[..., 2] - tex[..., 0] > 0.08) | (tex[..., 1] - tex[..., 0] > 0.12)) & (lum > 0.25)]
         lits = g_ if len(g_) else lits
-    lc = srgb2lin(lits.mean(0)) if len(lits) else np.array([1.0, 0.8, 0.55])
+    lc = srgb2lin(lits.mean(0) * gt_) if len(lits) else np.array([1.0, 0.8, 0.55])
     for k_, (mul, warm, s) in enumerate(((1.0, 0.0, 3.0 * F.GLOW), (0.9, 0.2, 2.2 * F.GLOW), (0.75, -0.05, 1.5 * F.GLOW))):
         c = np.clip(lc / max(lc.max(), 1e-3) * mul + np.array([warm, warm * 0.4, -warm]), 0, 1)
         out.append(_emit(f'of_fac1b_{key}_lit{k_}', c, s, 0.3))
@@ -1696,7 +1724,7 @@ def _bay_on_foot(el, rect, vr, hull, world, room_ray, B, O, T):
     return el[:5] + (ra, rb) + tuple(el[7:])
 
 
-def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room_ray=None, roles=None):
+def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room_ray=None, roles=None, lit_tex=None):
     """the new face(s) for the piece ob from its spec: (mesh, windows, lights) or None. roles: per face (face_groups2 order) its role
     in its building (tools/rebuild/structures.py): the texture's features on street faces only"""
     st = STRUCT.get(key)
@@ -1722,7 +1750,11 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
     def lit_of(x0, x1, r0, r1):
         # (phase 1g: a window is lit where the texture's own texels are lit -- its panes' bright quarter -- and only there, no dice;
         # its brightness the texels', in the texture's own light colour (struct_materials))
-        lum_ = region(tex, x0, x1, r0, r1) @ LUM
+        if lit_tex is not None:   # (phase 1h lane 7: the pack's art at its own size, the rectangle scaled onto it)
+            sx_, sy_ = lit_tex.shape[1] / W, lit_tex.shape[0] / H
+            lum_ = region(lit_tex, x0 * sx_, x1 * sx_, r0 * sy_, r1 * sy_) @ LUM
+        else:
+            lum_ = region(tex, x0, x1, r0, r1) @ LUM
         if lum_.size == 0:
             return None
         hi_ = float(np.percentile(lum_, 90))
