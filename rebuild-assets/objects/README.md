@@ -50,7 +50,39 @@ Notes:
 
 ## Status
 
-### B133 (c360, behind the chevron wall): v4, waiting for the cold review
+### B133 (c360, behind the chevron wall): v5, waiting for the cold review
+
+v4 failed narrowly, `objects-review/B133-v4/REVIEW.md`. What v5 changed (`build_B133.py`):
+- Cornice dentils rebuilt. The v4 blocks stood flush on the frieze and faced the street in the same light as it, so with no
+  shadows in the inspector only their lit sides showed, as dashes and slivers. v5 has solid 10 x 15 x 12 cm blocks every 16 cm,
+  each sunk 7 mm into the frieze and the bed mould (no coplanar faces), and a corner block. Their faces use `trim_hi`; the
+  recess, the bed mould's soffit and the corona's soffit use `trim_shade` (`geo.sweep(edge_mats=...)`). Hood and belt dentils
+  are built the same way: 7 cm blocks at a 13 cm pitch. There is a modillion over every fourth block.
+- Belt "wrap onto the party wall": no band shell lies on the west face below 15.24 m (checked in the blend). The bands in
+  shot 25 are on the north wall's end panel (u 0-1.72 m, between the corner and the first bay's pier), and they end square at
+  the corner. Geometry unchanged.
+- Brick: albedo (94, 66, 40) on mortar (72, 64, 50), wet 0.12, specular level 0.22 (`mats.brick(spec=)`). Most of the night
+  blue came from the brick's specular reflection of the sky. Halving the blue albedo moved the pixel's blue by 2, and specular
+  0.5 -> 0.12 moved it by 11. Plain west brick in game, `west_brick`: ours (21.8, 15.8, 20.1) in f1381 and (22.0, 15.7, 20.5)
+  in f1387, against the reviewer's GL (22, 17, 19). Luminance is about 0.94 of the original's.
+  `west_storey6` wall is 0.97 / 0.88, `west_cornice` 0.97 / 0.90, `north_face` wall 0.97 / 1.03, and the lit panes 1.00 / 0.98
+  (litpanes).
+  lum.py now prints the wall pixels' mean sRGB; record `lum_regions.west_brick` is the plain brick between the west bays at
+  storey 6. Its GL side is not comparable (the camera mismatch below); use our colour against the reviewer's GL (22, 17, 19).
+- Runoff: two textures (dense fine, and sparse heavy in patches), periodic along u, each streak with its own length.
+  `runoff_runs` splits every ledge into stains with their own length, height, texture and density, and leaves about a
+  quarter of the stretches clean.
+- Lit-room furniture: `mats.lit_piece` (wood grain, fabric, leaf, a painting, a mirror) and `books(glb_tint=)`. These bake
+  an emission map of the albedo under a warm lamp tint for the GLB. The shades glow a saturated amber
+  (`emissive_glb_strength`, new in export.py).
+- Entry: a pair of deep-green panelled doors (stiles, rails, sunk raised panels, glazed lites, brass kick plates, knob,
+  escutcheon, thumb turn, mail slot), a stone step, and a cast-stone casing (jambs and head) on the wall. The sill band ends
+  inside the casing.
+- Roof: `mats.membrane`, a granulated cap sheet with 1 m laps and ponding stains, turned up the parapet's inner faces. The
+  coping is sheet metal and overhangs 5 cm inward and 3 cm over the back walls.
+- The back and east walls use the street brick (`brick_lot` was removed).
+
+v4 notes follow.
 
 v1 failed (wrong texture). v2 failed `objects-review/B133-v2/REVIEW.md`, v3 failed `objects-review/B133-v3/REVIEW.md`
 (lit windows neutral and identical, flat lit rooms, party-wall brick striping, trim returns on the party wall, thin wear).

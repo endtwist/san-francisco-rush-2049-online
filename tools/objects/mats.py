@@ -172,9 +172,10 @@ def _set(m, tile, rough, metal=0.0, alpha=1.0, emissive=(0, 0, 0), emissive_stre
                  'emissive_strength': emissive_strength, 'base': list(base) if base else None}
 
 
-def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35, var=0.22, mottle=0.0):
+def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35, var=0.22, mottle=0.0, spec=None):
     """running-bond common brick (215 x 65 mm, 10 mm joints), colour-varied (+-var brick to brick), struck mortar, rain
-    streaks, optional large-scale mottling (+-mottle: weathered patches, soot); wet at night"""
+    streaks, optional large-scale mottling (+-mottle: weathered patches, soot); wet at night. spec: the specular level
+    (Principled 'Specular IOR Level', 0.5 default): a dry, matte brick reflects less of the night sky's blue"""
     b = NB(name)
     b.tile = 4.5
     b.wallco()
@@ -204,6 +205,8 @@ def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35, var=0.22, mottle=0.0):
     rough = b.ramp(br, 'Fac', [(0.0, (0.55 - wet * 0.3,) * 3), (1.0, (0.92 - wet * 0.3,) * 3)])
     b.l(rough, 'Color', b.bsdf, 'Roughness')
     b.bump(br, 'Fac', 0.35, 0.01)
+    if spec is not None and 'Specular IOR Level' in b.bsdf.inputs:
+        b.bsdf.inputs['Specular IOR Level'].default_value = spec
     _set(b.m, 4.5, 0.8 - wet * 0.3, base=c_brick)   # 20 bricks x 60 courses: a 4.5 m repeat, so a blank wall shows no 2 m beat
     return b.m
 
@@ -410,6 +413,88 @@ def roof(name):
     return b.m
 
 
+def membrane(name, c=(0.16, 0.152, 0.13), seam=(0.022, 0.02, 0.018), pitch=1.0):
+    """a flat roof's granulated bitumen cap sheet (modified-bitumen roll roofing): mineral granules (fine speckle), the rolls'
+    laps every `pitch` m (a dark bitumen bleed line and a low ridge), weathered in broad patches and darker ponding stains.
+    Horizontal faces read (x, y): the laps run along x. Matte (granules), so the sky does not sheen on it"""
+    import math
+    b = NB(name)
+    b.tile = 6.0
+    b.wallco()
+    gran = b.noise(140.0, 2.0, 0.5)
+    g = b.ramp(gran, 'Fac', [(0.30, tuple(v * 0.78 for v in c)), (0.70, tuple(min(1, v * 1.18) for v in c))])
+    patch = b.noise(0.6, 4.0, 0.55)
+    pm = b.ramp(patch, 'Fac', [(0.30, (0.82,) * 3), (0.70, (1.08,) * 3)])
+    col = b.mul(g, 'Color', pm, 'Color')
+    pond = b.noise(0.9, 3.0, 0.5)
+    pd = b.ramp(pond, 'Fac', [(0.64, (1.0,) * 3), (0.70, (0.84,) * 3), (0.76, (0.92,) * 3)])
+    col = b.mul(col, 'Result', pd, 'Color')
+    sep = b.n('ShaderNodeSeparateXYZ')
+    b.l(b.co, 0, sep, 0)
+    fr = _math(b, 'FRACT', _math(b, 'DIVIDE', sep, pitch, ao='Y'))
+    lap = _math(b, 'LESS_THAN', fr, 0.018)              # the lap's edge: bitumen squeezed out
+    mx = b.n('ShaderNodeMix', data_type='RGBA')
+    b.l(lap, 0, mx, 'Factor')
+    b.l(col, 'Result', mx, 'A')
+    mx.inputs['B'].default_value = tuple(seam) + (1,)
+    b.l(mx, 'Result', b.bsdf, 'Base Color')
+    rr = b.ramp(lap, 0, [(0.0, (0.93,) * 3), (1.0, (0.55,) * 3)])
+    b.l(rr, 'Color', b.bsdf, 'Roughness')
+    ridge = _math(b, 'MULTIPLY', _math(b, 'LESS_THAN', fr, 0.06), 0.6)
+    h = _math(b, 'ADD', ridge, _math(b, 'MULTIPLY', gran, 0.4, ao='Fac'))
+    b.bump(h, 0, 0.25, 0.01)
+    _set(b.m, 6.0, 0.92, base=c)
+    return b.m
+
+
+def lit_piece(name, c, pattern, glb_tint, glb_strength, c2=None):
+    """a piece of furniture (or a picture) in a lit room: its own albedo pattern ('wood' grain, 'fabric' weave, 'leaf',
+    'canvas' -- a painting's soft colour fields, 'mirror'), world-tiled (1 m). In the night scene the room's lamp lights it; in
+    the inspector (no lamps) its emission bakes as the albedo under the lamp's colour (nodes 'LampTint', 'GlowStrength', set by
+    export.py), so it reads dim and lamp-lit with its grain or weave, not as a flat black silhouette"""
+    b = NB(name)
+    b.tile = 1.0
+    b.wallco()
+    c2 = c2 or tuple(v * 0.6 for v in c)
+    if pattern == 'wood':
+        nz = b.noise(3.0, 6.0, 0.6, dist=1.5, stretch=(1.0, 14.0))
+        alb = b.ramp(nz, 'Fac', [(0.35, tuple(c2)), (0.65, tuple(c))])
+    elif pattern == 'fabric':
+        nz = b.noise(160.0, 3.0, 0.6)
+        big = b.noise(4.0, 3.0, 0.5)
+        a1 = b.ramp(nz, 'Fac', [(0.3, tuple(v * 0.8 for v in c)), (0.7, tuple(c))])
+        a2 = b.ramp(big, 'Fac', [(0.3, (0.85,) * 3), (0.7, (1.05,) * 3)])
+        alb = b.mul(a1, 'Color', a2, 'Color')
+    elif pattern == 'leaf':
+        nz = b.noise(18.0, 6.0, 0.7)
+        alb = b.ramp(nz, 'Fac', [(0.35, tuple(c2)), (0.6, tuple(c)), (0.75, tuple(min(1, v * 1.5) for v in c))])
+    elif pattern == 'canvas':
+        nz = b.noise(3.0, 3.0, 0.5, dist=0.8)
+        alb = b.ramp(nz, 'Fac', [(0.30, srgb((60, 74, 58))), (0.45, srgb((150, 128, 84))), (0.58, srgb((176, 150, 104))),
+                                 (0.70, srgb((90, 104, 120)))])
+    else:   # mirror: the lit room reflected, soft and dim
+        nz = b.noise(2.0, 2.0, 0.4)
+        alb = b.ramp(nz, 'Fac', [(0.3, tuple(c2)), (0.7, tuple(c))])
+    out = (alb, 'Result') if pattern == 'fabric' else (alb, 'Color')
+    b.l(out[0], out[1], b.bsdf, 'Base Color')
+    b.bsdf.inputs['Roughness'].default_value = 0.15 if pattern == 'mirror' else 0.75
+    tint = b.n('ShaderNodeRGB')
+    tint.name = 'LampTint'
+    tint.outputs[0].default_value = tuple(glb_tint) + (1,)
+    lit = b.mul(out[0], out[1], tint, 0)
+    b.l(lit, 'Result', b.bsdf, 'Emission Color')
+    gs = b.n('ShaderNodeValue')
+    gs.name = 'GlowStrength'
+    gs.outputs[0].default_value = 0.0      # the night scene: lit by the room's lamp itself
+    b.l(gs, 0, b.bsdf, 'Emission Strength')
+    _set(b.m, 1.0, 0.75, base=c)
+    gl = dict(b.m['gltf'].to_dict())
+    gl.update(no_pbr=True, bake_res=64, emit_tex=True, glb_tint=list(glb_tint), glb_strength=glb_strength,
+              glb_base_scale=0.5)
+    b.m['gltf'] = gl
+    return b.m
+
+
 # ------------------------------------------------------------------ surfaces mapped by their own UVs (rooms, decals)
 # These read the mesh's UV map, not world coordinates: the build gives each face local UVs (a room's 0..1 across its width and
 # floor to ceiling; a decal's metres along and 0..1 down). gltf['uv_local'] tells export.py to bake them over the unit square
@@ -527,16 +612,18 @@ def room_surface(name, kind, paper, paper2, lamp, spot, radius, strength, glb_ti
     return b.m
 
 
-def decal(name, c, kind='soot', amount=0.6, seed=0.0):
+def decal(name, c, kind='soot', amount=0.6, seed=0.0, density=9.0, patchy=0.0):
     """weathering laid over a surface: an alpha-blended stain, UV u in metres along it, v 0 at its top edge -> 1 at its foot.
       soot    grime under a cornice: dense at the top, thinning down in soft irregular drips
-      runoff  rain runoff under a sill: narrow streaks of dirt washed down from the ledge, fading out
+      runoff  rain runoff under a sill: narrow streaks of dirt washed down from the ledge, fading out. density: streaks per
+              metre; patchy (0..1): a slow mask along the ledge leaves stretches with no streaks and others heavy, and each
+              streak runs its own length (the foot ragged), so a run of them reads as weather, not as a comb
     Node 'DecalAlpha' is the alpha: export.py bakes it into the colour image's alpha (PNG) for the GLB."""
     b = NB(name)
     tc, sep = _uv(b)
     mp = b.n('ShaderNodeMapping')
     if kind == 'runoff':
-        mp.inputs['Scale'].default_value = (9.0, 0.6, 1.0)
+        mp.inputs['Scale'].default_value = (density, 0.6, 1.0)
     else:
         mp.inputs['Scale'].default_value = (3.5, 0.9, 1.0)
     mp.inputs['Location'].default_value = (seed, 0.0, 0.0)
@@ -547,8 +634,42 @@ def decal(name, c, kind='soot', amount=0.6, seed=0.0):
     nz.inputs['Roughness'].default_value = 0.6
     b.l(mp, 0, nz, 'Vector')
     if kind == 'runoff':
+        import math
+
+        def ring_noise(per_m, z_src, z_scale, z_off, detail):
+            """3D noise periodic in u (period 1 m, the baked tile): u wrapped onto a circle, v (or a constant) as the third
+            axis -- the baked strip then repeats along a long ledge with no seam at each metre"""
+            ang = _math(b, 'MULTIPLY', sep, 2 * math.pi, ao='X')
+            R = per_m / (2 * math.pi)
+            cx = _math(b, 'MULTIPLY', _math(b, 'COSINE', ang), R)
+            cy = _math(b, 'MULTIPLY', _math(b, 'SINE', ang), R)
+            cz = _math(b, 'ADD', _math(b, 'MULTIPLY', z_src, z_scale, ao='Y'), z_off) if z_src is not None else None
+            comb = b.n('ShaderNodeCombineXYZ')
+            b.l(cx, 0, comb, 'X')
+            b.l(cy, 0, comb, 'Y')
+            if cz is not None:
+                b.l(cz, 0, comb, 'Z')
+            else:
+                comb.inputs['Z'].default_value = z_off
+            n_ = b.n('ShaderNodeTexNoise', noise_dimensions='3D')
+            n_.inputs['Scale'].default_value = 1.0
+            n_.inputs['Detail'].default_value = detail
+            n_.inputs['Roughness'].default_value = 0.6
+            b.l(comb, 0, n_, 'Vector')
+            return n_
+        nz = ring_noise(density, sep, 0.6, seed, 6.0)
         st = b.ramp(nz, 'Fac', [(0.40, (0.1,) * 3), (0.60, (1.0,) * 3)])
         fall = _math(b, 'POWER', _math(b, 'SUBTRACT', 1.0, sep, co='Y'), 1.2)
+        # each streak its own length: a fast noise along u alone sets where it ends (0.3 .. 1 of the decal)
+        ln = ring_noise(density * 1.3, None, 0.0, seed + 17.0, 2.0)
+        lenf = b.ramp(ln, 'Fac', [(0.32, (0.3,) * 3), (0.68, (1.0,) * 3)])
+        cut = _math(b, 'MULTIPLY', _math(b, 'SUBTRACT', lenf, sep, ao='Color', co='Y'), 4.0)
+        cut.use_clamp = True
+        fall = _math(b, 'MULTIPLY', fall, cut)
+        if patchy:
+            pm = ring_noise(2.2, None, 0.0, seed + 41.0, 2.0)
+            mask = b.ramp(pm, 'Fac', [(0.5 - 0.12 * patchy, (1.0 - patchy,) * 3), (0.5 + 0.08, (1.0,) * 3)])
+            fall = _math(b, 'MULTIPLY', fall, mask, co='Color')
     else:
         st = b.ramp(nz, 'Fac', [(0.30, (0.45,) * 3), (0.70, (1.0,) * 3)])
         # the drips: the stain's foot ragged, from the noise
@@ -575,8 +696,9 @@ def decal(name, c, kind='soot', amount=0.6, seed=0.0):
     return b.m
 
 
-def books(name):
-    """a shelf of book spines: narrow vertical bands (3-4 cm) of mixed dull cloth colours, dark gaps"""
+def books(name, glb_tint=None, glb_strength=0.0):
+    """a shelf of book spines: narrow vertical bands (3-4 cm) of mixed dull cloth colours, dark gaps. With glb_tint: in a lit
+    room, its emission bakes for the inspector as the spines under the lamp (as mats.lit_piece)"""
     b = NB(name)
     b.tile = 1.0
     b.wallco()
@@ -587,4 +709,17 @@ def books(name):
     b.l(r, 'Color', b.bsdf, 'Base Color')
     b.bsdf.inputs['Roughness'].default_value = 0.8
     _set(b.m, 1.0, 0.8, base=cols[0])
+    if glb_tint:
+        tint = b.n('ShaderNodeRGB')
+        tint.name = 'LampTint'
+        tint.outputs[0].default_value = tuple(glb_tint) + (1,)
+        lit = b.mul(r, 'Color', tint, 0)
+        b.l(lit, 'Result', b.bsdf, 'Emission Color')
+        gs = b.n('ShaderNodeValue')
+        gs.name = 'GlowStrength'
+        gs.outputs[0].default_value = 0.0
+        b.l(gs, 0, b.bsdf, 'Emission Strength')
+        gl = dict(b.m['gltf'].to_dict())
+        gl.update(emit_tex=True, glb_tint=list(glb_tint), glb_strength=glb_strength, glb_base_scale=0.5)
+        b.m['gltf'] = gl
     return b.m

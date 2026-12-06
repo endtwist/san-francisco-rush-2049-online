@@ -166,11 +166,17 @@ def ring(P, part, mat, F, u0, u1, z0, z1, fw, o0, o1):
         q(V['i', 0, j], V['i', 0, k], V['i', 1, k], V['i', 1, j])
 
 
-def sweep(P, part, mat, prof, path, cap_mats=None):
+def sweep(P, part, mat, prof, path, cap_mats=None, edge_mats=None):
     """extrude a closed profile [(o, z)] (o outward from the path's left-hand wall side) along a polyline path [(x, y)] on the
-    ground plane, mitred at the joints; o > 0 is to the LEFT of travel (walk with the building on your right). Both ends capped."""
+    ground plane, mitred at the joints; o > 0 is to the LEFT of travel (walk with the building on your right). Both ends capped.
+    edge_mats: {k: material} for the faces swept from profile edge k (prof[k] -> prof[k + 1]); the others take mat"""
     bm = P.bm(*part)
     mi = P.mat_index(part[0], mat)
+    n = len(prof)
+    emi = [P.mat_index(part[0], (edge_mats or {}).get(k, mat)) for k in range(n)]
+    if _area(prof) < 0:   # walk the profile CCW in (o, z): reversed, edge k becomes edge n - 2 - k (the closing edge stays)
+        prof = prof[::-1]
+        emi = [emi[n - 2 - k] for k in range(n - 1)] + [emi[n - 1]]
     pts = [Vector((x, y)) for x, y in path]
     dirs = [(pts[i + 1] - pts[i]).normalized() for i in range(len(pts) - 1)]
     rights = [Vector((-d.y, d.x)) for d in dirs]   # the outward side: left of travel
@@ -185,14 +191,11 @@ def sweep(P, part, mat, prof, path, cap_mats=None):
             m = (a + b).normalized()
             off = m / max(m.dot(a), 1e-3)
         rings.append([bm.verts.new((p.x + off.x * o, p.y + off.y * o, z)) for o, z in prof])
-    if _area(prof) < 0:   # profile CCW in (o, z)
-        rings = [r[::-1] for r in rings]
-    n = len(prof)
     for i in range(len(rings) - 1):
         a, b = rings[i], rings[i + 1]
         for k in range(n):
             j = (k + 1) % n
-            _face(bm, [a[k], a[j], b[j], b[k]], mi)
+            _face(bm, [a[k], a[j], b[j], b[k]], emi[k])
     _face(bm, rings[0], mi)
     _face(bm, rings[-1][::-1], mi)
 

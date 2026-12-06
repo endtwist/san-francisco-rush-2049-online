@@ -3,7 +3,7 @@ render, over world-space quads the record lists ('lum_regions': name -> four wor
 
 usage: python3.13 tools/objects/lum.py <id> [field ...]     (Pillow + numpy; writes rebuild-assets/objects/<id>/lum.json)
 Reports per region: mean linear luminance of the region (all pixels), of its darker 80 % (the wall) and of its brightest 5 %
-(lit windows), GL vs ours and the ratio."""
+(lit windows), GL vs ours and the ratio; and the mean sRGB colour of the wall pixels (the darker 80 %), to compare the hue."""
 import json
 import os
 import sys
@@ -25,12 +25,17 @@ def lum(img):
     return a @ np.array([0.2126, 0.7152, 0.0722])
 
 
-def stats(L, mask):
+def stats(L, mask, rgb=None):
     v = np.sort(L[mask])
     if v.size < 50:
         return None
     n = v.size
-    return dict(mean=float(v.mean()), wall=float(v[:int(n * 0.8)].mean()), lit=float(v[int(n * 0.95):].mean()), px=int(n))
+    out = dict(mean=float(v.mean()), wall=float(v[:int(n * 0.8)].mean()), lit=float(v[int(n * 0.95):].mean()), px=int(n))
+    if rgb is not None:
+        lm, cm = L[mask], rgb[mask]
+        wall = cm[lm <= v[int(n * 0.8) - 1]]
+        out['wall_srgb'] = [round(float(c), 1) for c in wall.mean(axis=0)]
+    return out
 
 
 def main():
@@ -43,7 +48,9 @@ def main():
         gl_p = os.path.join(C.GL_DIR, 'gl_f%06d.png' % f)
         if not os.path.exists(ours_p):
             continue
-        Lg, Lo = lum(Image.open(gl_p)), lum(Image.open(ours_p))
+        ig, io = Image.open(gl_p).convert('RGB'), Image.open(ours_p).convert('RGB')
+        Lg, Lo = lum(ig), lum(io)
+        Cg, Co = np.asarray(ig).astype(np.float64), np.asarray(io).astype(np.float64)
         mp = os.path.join(C.obj_dir(oid), 'renders', '%s_mask_f%d.png' % (oid, f))
         vis = np.asarray(Image.open(mp).convert('L')) > 128 if os.path.exists(mp) else np.ones(Lg.shape, bool)
         H, W = Lg.shape
@@ -58,12 +65,13 @@ def main():
             mk = (np.asarray(m) > 0) & vis
             for x0, y0, x1, y1 in rec.get('hud_boxes', [[1600, 20, 1920, 420], [1520, 380, 1880, 800], [0, 0, 260, 220]]):
                 mk[y0:y1, x0:x1] = False
-            sg, so = stats(Lg, mk), stats(Lo, mk)
+            sg, so = stats(Lg, mk, Cg), stats(Lo, mk, Co)
             if not sg or not so:
                 continue
             out[f][name] = dict(gl=sg, ours=so, ratio={k: round(so[k] / max(sg[k], 1e-6), 3) for k in ('mean', 'wall', 'lit')})
             print(f, name, 'px', sg['px'], ' '.join('%s %.4f/%.4f=%.2f' % (k, sg[k], so[k], so[k] / max(sg[k], 1e-6))
-                                                    for k in ('mean', 'wall', 'lit')))
+                                                    for k in ('mean', 'wall', 'lit')),
+                  ' wall sRGB GL %s ours %s' % (sg['wall_srgb'], so['wall_srgb']))
     with open(os.path.join(C.obj_dir(oid), 'lum.json'), 'w') as fh:
         json.dump(out, fh, indent=1)
 
