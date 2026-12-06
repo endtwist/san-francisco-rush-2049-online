@@ -50,7 +50,37 @@ Notes:
 
 ## Status
 
-### B133 (c360, behind the chevron wall): v7, waiting for the cold review
+### B133 (c360, behind the chevron wall): v7 failed review; v8 to do (handoff)
+
+v7 failed: `objects-review/B133-v7/REVIEW.md` (evidence in `bright/boxes_*.png`, `bright/cfg.json`, `insp*/`). The far view
+(f1150, -49 % west / -20 % north) and the lit colour are with the owner: change nothing for them. v8 is one commit with:
+1. Lit regions too bright against the reviewer's boxes (`bright/cfg.json`): main west face +20 %, west lit bay +9 %; f1381
+   lit bay +35 %, north face -16 %. The boxes measure whole bay regions, so glass area counts as well as per-pane luminance.
+   Levers: the west top-storey sheers (v7 drew them across every light, `side_sheer` in `build()`); `GAIN_OF['hi']`; the
+   north side-light curtains. Adapt `remaster-objs/scratch/v7/rb.py` to cfg.json's boxes and iterate with
+   `export.py --inplace` + `finish.py`.
+2. Brick aliasing: the east, south and party walls break into blotchy noise at mid distance (the party wall shows in game).
+   Every brick face uses `brick` / `brick_n` (GLB: `brick_glb`, 1024 px over a 4.5 m tile, with normal and roughness maps).
+   Suspects: the half-size normal map and the speck noise (`mats.brick`, `noise(40)`). Try a softer normal map or none on
+   the walls, and lower-frequency speck.
+3. Highlight slivers: pier edges and the sides of the cornice blocks go near-white at grazing angles. Bevel them, or give
+   them rougher or darker side faces (`trim_hi` sides; the piers' `brick_pier`).
+4. Door:
+   - The lite glass reads as black holes. It needs a reflection and a hint of a dim hall behind: `door_lite` (26, 30, 32)
+     plus the `glass` pane in `entry_doors`.
+   - The reviewer says the bottom panels use the glass material. Check the GLB's material per primitive for `doorpanels`
+     (the lower panel and the lite share that part) and make the panels wood.
+5. The NW corner trim ends: the north courses below 15.24 m end square at the corner with raw caps. Stop them on a
+   quoin or pier at the corner (north face u 0-0.45), or return them.
+6. Unlit rooms: their furniture glows faintly (18/255). `furn_wood` is `lit_piece(..., FURN_TINT, 0.35)`: set the GLB
+   strength to 0.
+7. Lamp poles, fittings and cords use `frame` (painted). Give them a metal material (`metal()`).
+8. A blue hairline along the top of the bay hood: probably the hood crown's top face catching the sky at grazing angles.
+   Give `hood_prof` edge 5 (the top) `trim_top`.
+9. The first west bay sits about 0.6 m further from the NW corner than in the original. Check `W_BAYS` (texture U 1 and 3,
+   `W_TILE`) against the original's UVs and move it.
+Rerun check.py (it was 9/9), export, lum, litpanes and finish, and the reviewer's boxes, then shoot and commit.
+
 
 v6 failed, `objects-review/B133-v6/REVIEW.md`. What v7 changed:
 - Hoarding: the four lowest north courses stop flush on the chevron hoarding's board (`band_run`, `board_x`). Each end ring
