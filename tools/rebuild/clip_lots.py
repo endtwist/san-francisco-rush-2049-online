@@ -75,6 +75,10 @@ def clip(objs, owners, log=print, mains=None, structs=None):
         mine = {sid for _, sid in owners.get(ob.name, [])}
         if not mine or ob.type != 'MESH':
             continue
+        if str(ob.get('facade_kind', '')).startswith('prop_banner') or ob.get('facade_kind') == 'banner':
+            # (phase 1h lane 8: a print is the original's flat board where the game draws it, never cut -- the POWER MUSIK fascia's
+            # first 11 m (u -0.58..0.52: "POWER") lay behind a neighbour's face here and was cut away, so it read "MUSIK KISUM REWOP")
+            continue
         mw = ob.matrix_world
         mi = mw.inverted()
         lo, hi = _box([mw @ v.co for v in ob.data.vertices]) if len(ob.data.vertices) else (None, None)

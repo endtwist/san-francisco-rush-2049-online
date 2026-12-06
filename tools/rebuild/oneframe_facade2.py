@@ -2930,9 +2930,11 @@ def prop1c(name, src, key, kind, tex, pbr, art, eye, me):
         # a cyan-lit strip along its top. The art in the original's own colours; the lit parts glow cyan
         im = original_art(key, tex)
         me.materials.append(art_material(f'of_fac1c_{k}_face', im, 0.35, 0.6 if kind == 'girder' else 0.0, 'green' if kind == 'girder' else None))
-        steel_rgb = (0.30, 0.29, 0.36) if kind == 'girder' else (0.04, 0.16, 0.17)
-        me.materials.append(flat_material(f'of_fac1c_{k}_steel', steel_rgb, 0.3, 0.85))
-        me.materials.append(flat_material(f'of_fac1c_{k}_cyan', (0.05, 0.5, 0.6), 0.2, 0.0, (0.15, 0.9, 1.0), 10.0))
+        # (phase 1h lane 8: bcdf at field 1150 is a thin dark beam with a fine cyan line in GL; the teal metal (0.04, 0.16, 0.17 at
+        # metallic 0.85) mirrored the sky into a bright teal box and the strip glowed at 10: dark steel, the line at 3)
+        steel_rgb = (0.30, 0.29, 0.36) if kind == 'girder' else (0.025, 0.035, 0.04)
+        me.materials.append(flat_material(f'of_fac1c_{k}_steel', steel_rgb, 0.3 if kind == 'girder' else 0.55, 0.85 if kind == 'girder' else 0.3))
+        me.materials.append(flat_material(f'of_fac1c_{k}_cyan', (0.05, 0.5, 0.6), 0.2, 0.0, (0.15, 0.9, 1.0), 10.0 if kind == 'girder' else 3.0))
         vs, fs = [], []
         for hz, r_, a0, a1, z0, z1, dpl, polys in _planes(me):
             nn = hz if hz.dot(eye - me.polygons[polys[0]].center) > 0 else -hz

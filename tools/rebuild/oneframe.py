@@ -2034,7 +2034,24 @@ def render_stage(clay=False):
                     sm_.inputs['Factor'].default_value = 1.0
                     outs_ = [l_.to_socket for l_ in nd.outputs['Color'].links]
                     nt_.links.new(nd.outputs['Color'], sm_.inputs[6])
-                    nt_.links.new(ma_.outputs[0], sm_.inputs[7])
+                    # (lane 8: and darker down the stretch's far end -- GL's sky reads 37 at 1381, 31 at 1429 and 14 at 1495 / 1600, whose
+                    # headings turn toward +y (the view's y: 0.15, 0.57, 0.91, 0.98): x (1 - SKY_DIM * max(0, y)^SKY_DIM_POW))
+                    dim_ = float(os.environ.get('SKY_DIM', '0.9'))
+                    dy_ = nt_.nodes.new('ShaderNodeVectorMath'); dy_.operation = 'DOT_PRODUCT'
+                    dy_.inputs[1].default_value = (0.0, 1.0, 0.0)
+                    nt_.links.new(tc_.outputs['Generated'], dy_.inputs[0])
+                    dm_ = nt_.nodes.new('ShaderNodeMath'); dm_.operation = 'MAXIMUM'; dm_.inputs[1].default_value = 0.0
+                    nt_.links.new(dy_.outputs['Value'], dm_.inputs[0])
+                    dp_ = nt_.nodes.new('ShaderNodeMath'); dp_.operation = 'POWER'
+                    dp_.inputs[1].default_value = float(os.environ.get('SKY_DIM_POW', '1.07'))
+                    nt_.links.new(dm_.outputs[0], dp_.inputs[0])
+                    da_ = nt_.nodes.new('ShaderNodeMath'); da_.operation = 'MULTIPLY_ADD'
+                    da_.inputs[1].default_value = -dim_; da_.inputs[2].default_value = 1.0
+                    nt_.links.new(dp_.outputs[0], da_.inputs[0])
+                    mm_ = nt_.nodes.new('ShaderNodeMath'); mm_.operation = 'MULTIPLY'
+                    nt_.links.new(ma_.outputs[0], mm_.inputs[0])
+                    nt_.links.new(da_.outputs[0], mm_.inputs[1])
+                    nt_.links.new(mm_.outputs[0], sm_.inputs[7])
                     for t_ in outs_:
                         nt_.links.new(sm_.outputs[2], t_)
     if '--world-scale' in argv:   # (the night sky's light and its colour seen: the world's background scaled)
@@ -2972,7 +2989,10 @@ def chainlink_fence(src, col):
 # (GREENFLAME is an intensity-alpha texture -- grey 17 everywhere, its flame in the alpha -- that the game colours green as it draws
 # it: the light is its alpha in the flame's green)
 ADDITIVE_OBJECTS = {0x0b719a62e1cd37a1: (1.6, (0.0, 1.0, 0.05))}   # the start rockets' GREENFLAME thrusters (lane 6: GL's green is (73,184,43) at 1150, saturated, its core (139,241,120); 1.6: between 1.0 (81,166,69) and 1.8 (116,193,105); AgX desaturates it, a negative tint gains nothing)
-GAME_DRAWN = {0xd096ff03d9a7be32}   # (phase 1h) the start lights: venue geometry shown as the game draws it
+ADDITIVE_OCCLUDE = float(os.environ.get('ADDITIVE_OCCLUDE', '0.85'))   # (lane 8) how much of what is behind the flame it hides
+GAME_DRAWN = {0xd096ff03d9a7be32, LAMP_SPRITE}   # (phase 1h) the start lights: venue geometry shown as the game draws it
+# (lane 8: and the street lamps -- the game's lamp is its sprite, a red-and-white striped post with its amber band glowing on the
+# pole; v2's steel masts and their separate amber sleeves are hidden (their lights kept: the pools on the road))
 
 
 FLAG_KEY = 0x5c07b56ad05c8a36
@@ -3070,6 +3090,13 @@ def additive_material(name, im, spec):
     em.inputs['Strength'].default_value = strength
     nt.links.new(mul.outputs['Result'], em.inputs['Color'])
     tr = nt.nodes.new('ShaderNodeBsdfTransparent')
+    # (phase 1h lane 8: the flame dims what is behind it by its alpha x ADDITIVE_OCCLUDE -- added onto the lit windows behind the
+    # thrusters at 1150 the beam showed rows of white panes where GL's beam reads clean saturated green)
+    occ = nt.nodes.new('ShaderNodeMath'); occ.operation = 'MULTIPLY_ADD'
+    nt.links.new(ti.outputs['Alpha'], occ.inputs[0])
+    occ.inputs[1].default_value = -ADDITIVE_OCCLUDE
+    occ.inputs[2].default_value = 1.0
+    nt.links.new(occ.outputs[0], tr.inputs['Color'])
     add = nt.nodes.new('ShaderNodeAddShader')
     nt.links.new(tr.outputs[0], add.inputs[0])
     nt.links.new(em.outputs[0], add.inputs[1])
@@ -3286,6 +3313,12 @@ def phase1b_buildings(sc, base_col, col, d):
             src['game_drawn'] = 1
             src.hide_render = bool(src.get('stretch_only'))
             gobj.add(src.name)
+    nl_ = 0
+    for o in bpy.data.objects:
+        if o.type == 'MESH' and o.name.startswith('of_lamp_'):
+            o.hide_render = True
+            nl_ += 1
+    print('GAME LAMPS sprites drawn', sum(1 for n in gobj if n[4:20] == '%016x' % LAMP_SPRITE), 'v2 lamp meshes hidden', nl_)
     print('GAME OBJECTS left to the game', len(gobj), sorted({n[4:20] for n in gobj}))
     cc_src = [o for o in base_col.objects if int(o['n64_tex'], 16) in F2.CABLECAR and o.name not in gobj]
     if cc_src:
