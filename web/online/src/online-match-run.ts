@@ -97,8 +97,8 @@ export interface OnlineMatchRunOptions {
   answerAtOnce?: boolean;
   /** NetMatch speculativeTicks: the newest frame built from a tick simulated past the target (0: none). */
   speculativeTicks?: number;
-  /** NetMatch resimBudgetMs: re-simulation ms per step on average before a rollback waits (absent: none waits). */
-  resimBudgetMs?: number;
+  /** NetMatch stepBudgetMs: the ticks a step may simulate, from their measured cost (absent: the tick counts alone). */
+  stepBudgetMs?: number;
   /** NetMatch timeSync: a peer that cannot keep up runs a little behind the clock instead. */
   timeSync?: boolean;
   /**
@@ -282,7 +282,7 @@ export class OnlineMatchRun {
       answerAtOnce: this.opts.answerAtOnce,
       timeSync: this.opts.timeSync,
       speculativeTicks: this.opts.speculativeTicks,
-      resimBudgetMs: this.opts.resimBudgetMs,
+      stepBudgetMs: this.opts.stepBudgetMs,
     });
   }
 

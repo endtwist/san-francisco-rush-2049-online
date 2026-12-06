@@ -69,8 +69,9 @@ const MAX_TICKS_PER_STEP = 48;
 const MAX_TICKS_WITH_FRAME = 48;
 /** NetMatch speculativeTicks (RUSH_SPECULATE): the newest frame shows the target's own state, a tick sooner (a tick simulated past it). */
 const SPECULATIVE_TICKS = 1;
-/** NetMatch resimBudgetMs (RUSH_RESIM_BUDGET_MS, 0: none): a worker step re-simulates ~5 ms on average; a costlier rollback waits a few steps. */
-const RESIM_BUDGET_MS = 5;
+/** NetMatch stepBudgetMs (RUSH_STEP_BUDGET_MS, 0: the tick counts alone): a worker step simulates what fits in ~12 ms, a deeper rollback
+ *  spreads over the steps after it (a loaded machine, ~2.5 ms a re-simulated tick, spreads like the 8-tick steps did). */
+const STEP_BUDGET_MS = 12;
 /** The slowest match clock (RUSH_MIN_RATE): 5 % slower than real time at most, a pitch the sound takes without notice. */
 const DEFAULT_MIN_RATE = 0.95;
 /** The renderer's warm-up before tick 0: up to this many of the race's first ticks, ending this long before tick 0 at the latest. */
@@ -246,7 +247,7 @@ export class WorkerMatch {
       maxTicksPerStep: Number(s.RUSH_MAX_TICKS_PER_FRAME || MAX_TICKS_PER_STEP),
       maxTicksWithFrame: Number(s.RUSH_MAX_TICKS_WITH_FRAME || MAX_TICKS_WITH_FRAME),
       speculativeTicks: Number(s.RUSH_SPECULATE ?? SPECULATIVE_TICKS),
-      resimBudgetMs: Number(s.RUSH_RESIM_BUDGET_MS ?? RESIM_BUDGET_MS),
+      stepBudgetMs: Number(s.RUSH_STEP_BUDGET_MS ?? STEP_BUDGET_MS),
       answerAtOnce: s.RUSH_NET_ANSWER_AT_ONCE !== '0',
       timeSync: s.RUSH_TIME_SYNC !== '0',
       minRate: Number(s.RUSH_MIN_RATE || DEFAULT_MIN_RATE),

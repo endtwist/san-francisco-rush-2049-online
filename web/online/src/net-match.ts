@@ -122,19 +122,18 @@ export interface NetMatchOptions {
    */
   speculativeTicks?: number;
   /**
-   * Re-simulation budget (ms of re-simulated ticks per step, on average; absent: no limit). A rollback that would cost more than the
-   * budget saved up waits (the step simulates on its predictions, the rollback stays pending and the next one joins it), at most
-   * MAX_ROLLBACK_DEFER steps. At a long round trip every canonical batch corrects a remote input, and re-simulating the whole window
-   * (30+ ticks) every step made the steps longer than a frame: the frames came late, the picture held and jumped. The local car is
-   * simulated on its own pad either way; the remote cars are corrected a few steps later, eased (race/car_view_smooth.h).
+   * Time budget of a step (ms; absent: the tick counts alone). The ticks a step may simulate are as many as fit in it at the measured cost
+   * of a re-simulated tick (its snapshot saves included), between STEP_MIN_TICKS and maxTicksPerStep, and the frame's step the same
+   * (maxTicksWithFrame). A machine that re-simulates fast takes a whole rollback (30+ ticks at 400 ms) in the step that builds the frame;
+   * a slow or loaded one spreads it over steps of about the budget instead of making one step several frames long.
    */
-  resimBudgetMs?: number;
+  stepBudgetMs?: number;
 }
 
-/** A rollback waits for the re-simulation budget at most this many steps (~100 ms). */
-const MAX_ROLLBACK_DEFER = 6;
-/** The budget saved up is at most this many steps' worth. */
-const RESIM_CREDIT_STEPS = 8;
+/** A step under a time budget may always simulate this many ticks. */
+const STEP_MIN_TICKS = 4;
+/** Of the step's budget, this much is kept for the ticks that build the frame (their recording costs ~3 ms). */
+const FRAME_RESERVE_MS = 3;
 /** The weight of the newest measure in the re-simulated tick's mean cost. */
 const RESIM_COST_WEIGHT = 1 / 16;
 
@@ -180,13 +179,11 @@ export class NetMatch {
   /** Speculative ticks simulated, and steps that went back from them. */
   speculated = 0;
   speculationsUndone = 0;
-  private readonly resimBudgetMs: number;
-  /** The re-simulation budget saved up (ms), a re-simulated tick's mean cost (ms), and the steps the pending rollback has waited. */
-  private resimCredit = 0;
+  private readonly stepBudgetMs: number;
+  /** A re-simulated tick's mean cost (ms, its snapshot saves included). */
   resimTickMs = 0.5;
-  private rollbackWaited = 0;
-  /** Rollbacks that waited for the budget (steps), and the most steps one waited. */
-  rollbacksDeferred = 0;
+  /** Steps whose ticks the time budget cut below what the session allowed. */
+  stepsCutByBudget = 0;
   /** The host frames' mean interval (ms) and the time of the last step. */
   private frameIntervalMs = TICK_MS;
   private lastStepAt: number | null = null;
@@ -226,7 +223,7 @@ export class NetMatch {
     this.answerAtOnce = opts.answerAtOnce ?? false;
     this.timeSync = opts.timeSync ?? false;
     this.speculativeTicks = Math.max(0, Math.min(1, opts.speculativeTicks ?? 0));
-    this.resimBudgetMs = opts.resimBudgetMs ?? Infinity;
+    this.stepBudgetMs = opts.stepBudgetMs ?? Infinity;
     // the timeline on the lobby server's clock (every machine's estimate of it): a peer's tick is right from its first step, before any
     // PONG, whatever its own clock reads (two players' clocks a second or two apart made the first PONG and the first CANON each move
     // the peer's tick by that much)
@@ -275,23 +272,9 @@ export class NetMatch {
     for (const pkt of s.update(now)) this.transport.send(pkt.to, pkt.bytes);
     const spec = this.speculatedFrom;
     const realBefore = this.realSimulatedTick;
-    // the re-simulation budget: a rollback that costs more than the budget saved up waits, a few steps at most (resimBudgetMs)
-    let takeRollback = s.rollbackPending;
-    if (takeRollback && Number.isFinite(this.resimBudgetMs)) {
-      this.resimCredit = Math.min(this.resimBudgetMs * RESIM_CREDIT_STEPS, this.resimCredit + this.resimBudgetMs);
-      const cost = (realBefore - s.pendingRollback! + 1) * this.resimTickMs;
-      if (cost > this.resimCredit && this.rollbackWaited < MAX_ROLLBACK_DEFER) {
-        takeRollback = false;
-        this.rollbackWaited++;
-        this.rollbacksDeferred++;
-      } else {
-        this.resimCredit = Math.max(0, this.resimCredit - cost);
-        this.rollbackWaited = 0;
-      }
-    } else if (Number.isFinite(this.resimBudgetMs)) this.resimCredit = Math.min(this.resimBudgetMs * RESIM_CREDIT_STEPS, this.resimCredit + this.resimBudgetMs);
-    // speculative ticks held and nothing new to simulate (no tick due, no rollback taken): the frame built from them stays as it is
-    if (spec !== null && !takeRollback && s.targetTickPeek(now) < spec) return this.finishStep(now, 0, null, false, false);
-    const rollback = takeRollback ? s.takeRollback() : null;
+    // speculative ticks held and nothing new to simulate (no tick due, no rollback): the frame built from them stays as it is
+    if (spec !== null && !s.rollbackPending && s.targetTickPeek(now) < spec) return this.finishStep(now, 0, null, false, false);
+    const rollback = s.takeRollback();
     let restoreTo = rollback;
     if (spec !== null) {
       this.speculatedFrom = null;
@@ -319,8 +302,15 @@ export class NetMatch {
       sessionTarget = this.game.simulatedTick;
     const held = s.stats.stalls !== stalls0;
     this.stepTicksAllowed = Math.round(this.maxTicksPerStep * scale);
+    let withFrame = Math.round(this.maxTicksWithFrame * scale);
+    if (Number.isFinite(this.stepBudgetMs)) {
+      const fit = Math.max(STEP_MIN_TICKS, Math.floor(((this.stepBudgetMs - FRAME_RESERVE_MS) * scale) / Math.max(this.resimTickMs, 0.05)));
+      if (fit < this.stepTicksAllowed && sessionTarget - from > fit) this.stepsCutByBudget++;
+      this.stepTicksAllowed = Math.min(this.stepTicksAllowed, fit);
+      withFrame = Math.min(withFrame, fit);
+    }
     let target = Math.min(sessionTarget, from + this.stepTicksAllowed);
-    const cutForFrame = target === sessionTarget && target - from > Math.round(this.maxTicksWithFrame * scale);
+    const cutForFrame = target === sessionTarget && target - from > withFrame;
     if (cutForFrame) target = sessionTarget - 2;
     this.stepReachesTarget = target === sessionTarget;
     const speculate = this.speculativeTicks > 0 && this.stepReachesTarget && !cutForFrame && target >= 0 && s.role !== 'gathering' ? this.speculativeTicks : 0;

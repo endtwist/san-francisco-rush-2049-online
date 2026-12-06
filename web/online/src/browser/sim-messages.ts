@@ -16,9 +16,9 @@ export interface SimRunSettings {
   snapshotEvery: number | 'frontier';
   maxTicksPerStep: number;
   maxTicksWithFrame: number;
-  /** NetMatch speculativeTicks (RUSH_SPECULATE), resimBudgetMs (RUSH_RESIM_BUDGET_MS; 0: no budget). */
+  /** NetMatch speculativeTicks (RUSH_SPECULATE), stepBudgetMs (RUSH_STEP_BUDGET_MS; 0: the tick counts alone). */
   speculativeTicks?: number;
-  resimBudgetMs?: number;
+  stepBudgetMs?: number;
   answerAtOnce: boolean;
   timeSync: boolean;
   /** The slowest the host runs the match's clock while a seat lags (ProtocolConfig.minRate; 1: never slower). */

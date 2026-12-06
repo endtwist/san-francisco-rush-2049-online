@@ -396,7 +396,7 @@ class SimCore extends WorkerInstance {
       answerAtOnce: s.answerAtOnce,
       timeSync: s.timeSync,
       speculativeTicks: s.speculativeTicks ?? 0,
-      resimBudgetMs: s.resimBudgetMs ? s.resimBudgetMs : undefined,
+      stepBudgetMs: s.stepBudgetMs ? s.stepBudgetMs : undefined,
       config: {
         hostArbiter: 'lobby',
         adaptiveInputDelay: s.adaptiveInputDelay,
@@ -782,7 +782,7 @@ class SimCore extends WorkerInstance {
         stallTicks: this.stallTicks,
         longSteps: this.longSteps,
         stats: { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing,
-                 speculated: run.net.speculated, speculationsUndone: run.net.speculationsUndone, rollbacksDeferred: run.net.rollbacksDeferred,
+                 speculated: run.net.speculated, speculationsUndone: run.net.speculationsUndone, stepsCutByBudget: run.net.stepsCutByBudget,
                  resimTickMs: Math.round(run.net.resimTickMs * 1000) / 1000, rollbackWindow: run.net.session.rollbackWindow,
                  maxLateTicks: run.net.session.cfg.maxLateTicks,
                  steps: this.steps, framesRecorded: v.frames, framesSkipped: v.skipped, audioMixed: v.audioMixed, audioSkipped: v.audioSkipped,
