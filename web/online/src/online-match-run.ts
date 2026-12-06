@@ -191,8 +191,17 @@ class WatchedTimeline implements GameTimeline {
   }
 }
 
-/** Kept ticks of the 'frontier' snapshots (each holds only the pages that changed after it: a few hundred KB). */
-const FRONTIER_RING = 24;
+/**
+ * Kept ticks of the 'frontier' snapshots (each holds only the pages that changed after it: a few hundred KB).
+ * The speculative tick (NetMatch speculativeTicks) keeps the target's state every step, so the ring fills a tick a step: it holds the kept
+ * ticks of the last ~2.5 s, longer than a hash verdict takes to come back at a 400 ms round trip (its hash tick must still be kept to become
+ * the agreed tick) and deeper than the deepest rollback (maxRollbackWindow). At 24 kept ticks a 400 ms peer's verdicts found their ticks gone
+ * (no agreed tick, so the ring stayed at 24), and a rollback deeper than the ring went back to the start (195 ticks re-simulated at tick
+ * 212). The kept ticks hold only the pages that changed after them (~340 KB each: ~54 MB at most, within MAX_UNDO_BYTES_FROM_AGREED).
+ */
+const FRONTIER_RING = 160;
+/** OnlineMatchRun.keepTick: the speculative tick's target is kept when the newest kept tick is this many ticks older or more. */
+const SPECULATION_KEEP_GAP = 4;
 
 export class OnlineMatchRun {
   /** The protocol session: made by startSession, once the machine is at its start (begin blocks the page for seconds). */
@@ -401,8 +410,10 @@ export class OnlineMatchRun {
    * catch-up that stops short of the newest canonical tick).
    */
   keepTick(tick: number): boolean {
-    if (this.netMatch && this.netMatch.keepForSpeculation === tick) return true;   // the next step goes back here from the speculative tick
     const newest = this.snapshots.newestKept;
+    // the next step goes back here from the speculative tick, unless a kept tick at most SPECULATION_KEEP_GAP - 1 ticks older is there to
+    // go back to (a restore and those few ticks simulated again cost less than a save every step, and the ring fills a quarter as fast)
+    if (this.netMatch && this.netMatch.keepForSpeculation === tick && (newest === null || tick - newest >= SPECULATION_KEEP_GAP)) return true;
     if (newest === null || tick - newest >= this.keepSpacing) return true;
     if (this.corrupted && this.corrupted.tick === tick) return true; // the forced desync's tick: no rollback goes back past it
     // a hash tick on canonical inputs: its state is final, and once its verdict is unanimous a desync re-syncs from it (a hash tick

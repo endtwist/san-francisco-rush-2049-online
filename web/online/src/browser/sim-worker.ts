@@ -474,6 +474,8 @@ class SimCore extends WorkerInstance {
     this.loop();
   }
 
+  /** The first steps that ended 30+ ticks behind the clock (diagnosis, in the logged stats). */
+  private readonly farBehind: Record<string, unknown>[] = [];
   /** Tests (the desync probe): the states taken at the first desync verdicts' ticks (the hashed bytes from `lo`). */
   private readonly probes = new Map<number, { lo: number; bytes: Uint8Array }>();
   private probe(tick: number) {
@@ -550,6 +552,10 @@ class SimCore extends WorkerInstance {
       stalled,
       behindTicks: round2(session.tickNow(now) - run.timeline.simulatedTick),
     };
+    // diagnosis: the first steps that ended 30 ticks or more behind the clock (what the session and the game said then)
+    if (sample.behindTicks >= 30 && this.farBehind.length < 20)
+      this.farBehind.push({ step: this.steps, tickNow: round2(session.tickNow(now)), simulated: run.timeline.simulatedTick, canonical: session.log.last,
+                            window: session.rollbackWindow, ticks: r.simulated, role: session.role, simLag: round2(session.simLagTicks) });
     this.countCost(stepMs, r.simulated);
     const at = nowPrecise();
     post({
@@ -784,7 +790,7 @@ class SimCore extends WorkerInstance {
         stats: { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing,
                  speculated: run.net.speculated, speculationsUndone: run.net.speculationsUndone, stepsCutByBudget: run.net.stepsCutByBudget,
                  resimTickMs: Math.round(run.net.resimTickMs * 1000) / 1000, rollbackWindow: run.net.session.rollbackWindow,
-                 maxLateTicks: run.net.session.cfg.maxLateTicks,
+                 maxLateTicks: run.net.session.cfg.maxLateTicks, farBehind: this.farBehind,
                  steps: this.steps, framesRecorded: v.frames, framesSkipped: v.skipped, audioMixed: v.audioMixed, audioSkipped: v.audioSkipped,
                  texHits: v.texHits, texMisses: v.texMisses, texResets: v.texResets, postRaceHidden: v.postRaceHidden, frameBuildMs: v.us / 1000, hashesNotHeld: run.net.hashesNotHeld,
                  desyncsSuperseded: run.net.desyncsSuperseded, desyncsDeferred: run.net.desyncsDeferred, soundFramesDropped: this.soundFramesDropped, datagramsDropped: this.datagramsDropped, clockStepsTaken: run.net.session.clockSteps, clockPongsRejected: run.net.session.clockRejected, agreedTick: snaps.agreedTick ?? -2, agreedPromotions: snaps.agreedPromotions,

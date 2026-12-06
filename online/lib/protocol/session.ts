@@ -446,11 +446,13 @@ export class NetSession {
   get rollbackWindow(): number {
     if (!this.cfg.adaptiveWindow) return this.cfg.rollbackWindow;
     if (this.canonLags.length === 0) {
-      // no lag measured yet (the race's first ticks): the host's log trails its clock by up to its wait for a seat's inputs, and a peer's
-      // first canonical tick comes about a round trip late. At the base window a 400 ms peer held once at the start (367 ms, tick 21).
+      // no lag measured yet (the race's first ticks): the host's log trails its clock by up to its wait for a seat's inputs; a peer's first
+      // canonical tick comes about a round trip late, a trip it may not have measured yet (no PONG yet at 400 ms by tick 20), so it
+      // predicts as far as it may until the first one comes (one re-simulation from the start then). At the base window a 400 ms peer held
+      // once at the start (367 ms, tick 21).
       const rtt = this.clock.rtt;
       const guess = this.role === 'host' ? this.cfg.maxLateTicks + WINDOW_MARGIN
-        : this.clock.synced && Number.isFinite(rtt) ? Math.ceil(rtt / TICK_MS) + 2 * WINDOW_MARGIN : 0;
+        : this.clock.synced && Number.isFinite(rtt) ? Math.ceil(rtt / TICK_MS) + 2 * WINDOW_MARGIN : this.cfg.maxRollbackWindow;
       return Math.min(this.cfg.maxRollbackWindow, Math.max(this.cfg.rollbackWindow, guess));
     }
     return this.adaptedWindow;
