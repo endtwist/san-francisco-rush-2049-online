@@ -1,1 +1,9 @@
 [pak] RUSH_PAK=none: no accessories
+REGIONS view=105 view_state=1502 sound_handles=213 voice_handles=154 (a NULL call counts each)
+FIRST_FINISH field=12238 tick=11456
+REFERENCE fields=13500 end_field=14281 state=02000000 cars=8 human_cars=8 frames_recorded=7130 audio_mixed=14278
+ROLLBACK remote_seats=00f7 delay=6 rollbacks=10855 forced=50 resimulated_fields=65430 | view: frames_recorded=0 frames_skipped=78929 audio_mixed=0 audio_skipped=78930 | mismatches=0 ok
+SOUND remote_seats=00f7 sound_rate=1.000 frames=0 new_fields=13500 frames_per_field=0.00
+COSTS snapshot_save_ms avg=2.022 max=207.506 restore_ms avg=1.741 max=126.140 sim_hash_ms avg=6.119 field_ms=8.192 resim_field_ms=2.445 (saves=92431 restores=10856)
+SIZES start_field=781 state=00200000 snapshot=34285260 statics=10129692 zone=24149744 stacks_used=5824 | left out: view_statics=4157441 stacks_dead=13625664 view_zone=26428416
+RESULT ok

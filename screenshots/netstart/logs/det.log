@@ -7,3 +7,5 @@ jitter_sa1 rc 0 ROLLBACK remote_seats=000d delay=6 rollbacks=126 forced=0 resimu
 vs0_sa1 rc 0 ROLLBACK remote_seats=000d delay=6 rollbacks=126 forced=0 resimulated_fields=756 | view: frames_recorded=0 frames_skipped=1655 audio_mixed=0 audio_skipped=1656 | mismatches=0 ok RESULT ok 
 vs2_sa1 rc 0 ROLLBACK remote_seats=000d delay=6 rollbacks=126 forced=0 resimulated_fields=756 | view: frames_recorded=0 frames_skipped=1655 audio_mixed=0 audio_skipped=1656 | mismatches=0 ok RESULT ok 
 view seat 0 vs 2: identical
+fin8_sa1 rc 0 ROLLBACK remote_seats=00f7 delay=6 rollbacks=10855 forced=50 resimulated_fields=65430 | view: frames_recorded=0 frames_skipped=78929 audio_mixed=0 audio_skipped=78930 | mismatches=0 ok RESULT ok 
+DETDONE

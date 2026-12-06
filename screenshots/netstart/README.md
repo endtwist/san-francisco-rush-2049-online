@@ -116,7 +116,7 @@ main-thread tasks over 16 ms 626 / 630 before, 118 / 111 after; main-thread mark
   mismatches, 0 desyncs.
 - Native (`logs/det.log`, `native/`; the racefix lane's binaries: no game, bridge or tool source differs): the online native match (net_game
   x2) passes; rollback_test race from the online start and the solo start 0 mismatches; `--host-view-jitter` 0 mismatches; view seat 0 and 2
-  identical hash files; 8 humans on the autopilot to the race's end (see det.log).
+  identical hash files; 8 humans on the autopilot to the race's end, 10855 rollbacks, 0 mismatches.
 - Replays: the match module and the game code are unchanged, so every leaderboard run validates as on racefix (no re-validation run).
 
 ## Not fixed / open
