@@ -1843,6 +1843,8 @@ def build(name, ob, key, tex, eye, mats, seed=0, street=None, outward=None, room
             if ztp - zhi < 7.0:   # (a foot so steep the house would not fit: from the lowest corner, as before)
                 zhi, ztp = zfoot, ztop
             els_f, pitch = bay_house_face(ztp - zhi, Wm, ntex=(umax - umin) / 2.0, vtiles=vmax - vmin)   # (the texture is half a bay, mirrored: a bay to two tiles)
+            if st.get('flat_bays'):   # (phase 1h lane 8: the bays flat, as GL draws B133: SP.flat_bays)
+                els_f = SP.flat_bays(els_f, lit_storeys=st.get('lit_storeys'))
             vat = lambda z_: (z_ - O.z - T.z * (umin + umax) / 2) / B.z
             vfoot, vtop = vat(zhi), vat(ztp)
             if zhi - zfoot > 0.3:   # (the garages down to the street at the low end, at most 1.6 m more)

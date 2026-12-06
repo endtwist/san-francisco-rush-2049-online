@@ -76,22 +76,35 @@ def _tower(rows, shop_lit, glazed=True):
     return els if glazed else [e for e in els if e[0] not in ('shop', 'win')]
 
 
-def flat_bays(els, lit_sides=True):
+LIT_ROWS, DARK_ROWS = (97, 113), (48, 64)   # (the bay house texture's lit top-storey lights and its dark lowest-storey lights)
+
+
+def flat_bays(els, lit_sides=True, lit_storeys=None):
     """(phase 1h lane 7) a bay house's bays as the game draws them: flat painted fronts, one row of windows per storey across the
     bay's front and its two side lights, a sill band between storeys -- no projecting box, corbel or roof slab, no room behind the
     pane (at field 1387 the projecting bays read as stepped blocks with black slabs, and the rooms' blue interiors as windows within
-    windows; GL shows one flat brown front with a lit middle row)"""
+    windows; GL shows one flat brown front with a lit middle row). lit_storeys (lane 8): per storey from the foot, 'all' (front and
+    side lights lit), 'front' (the front light lit, the side lights dark) or None (dark): the texture's lit or dark rows read for
+    each, as GL lights B133 (one continuous lit row across the middle, the row above it partly lit)"""
     out = []
     for e in els:
         if e[0] != 'bay':
             out.append(e)
             continue
         xl0, xl1, xr0, xr1, r0, r1, depth, rows, spand = e[1:10]
-        for a, b in rows:
-            out.append(('win', xl1 + 0.6, xr0 - 0.6, a, b, {'surround': 0.06, 'room': False}))
+        for k, row in enumerate(rows):
+            a, b = row[:2]
+            # (a storey refitted to the face (bay_house_face: (rows, the texture's own rows)) is lit from the texture's own rows)
+            lr = {'lit_rows': tuple(row[2:4])} if len(row) >= 4 else {}
+            ls = lr
+            if lit_storeys is not None:
+                p_ = lit_storeys[k] if k < len(lit_storeys) else None
+                lr = {'lit_rows': LIT_ROWS if p_ in ('all', 'front') else DARK_ROWS}
+                ls = {'lit_rows': LIT_ROWS if p_ == 'all' else DARK_ROWS}
+            out.append(('win', xl1 + 0.6, xr0 - 0.6, a, b, dict({'surround': 0.06, 'room': False}, **lr)))
             if lit_sides:
-                out.append(('win', xl0 + 0.5, xl1 - 0.4, a, b, {'surround': 0.04, 'room': False}))
-                out.append(('win', xr0 + 0.4, xr1 - 0.5, a, b, {'surround': 0.04, 'room': False}))
+                out.append(('win', xl0 + 0.5, xl1 - 0.4, a, b, dict({'surround': 0.04, 'room': False}, **ls)))
+                out.append(('win', xr0 + 0.4, xr1 - 0.5, a, b, dict({'surround': 0.04, 'room': False}, **ls)))
         for a, b in spand:
             out.append(('band', a, b, 0.08))
     return out
@@ -102,7 +115,10 @@ STRUCT = {
     0x68a115d02371b4ec: dict(BAY_COLOURS, elements=BAY_HOUSE),
     0x6eec96ecd6d79fea: dict(BAY_COLOURS, elements=BAY_HOUSE),
     # (phase 1h lane 7: B133 flat, as GL draws it at fields 1381-1387 -- one brown front, its windows in rows, no bay boxes)
-    0xc360b1a8164d6808: dict({k_: v_ for k_, v_ in BAY_COLOURS.items() if k_ != 'house'}, skip_prisms=True, elements=flat_bays(BAY_HOUSE)),
+    # (phase 1h lane 8: back on the bay-house path with its bays flat -- off it, only the foot tile (7.6 m, behind the chevron wall
+    # at 1387) carried features and the 15 m above was a plain dark sheet; GL draws storeys of windows and cornices to the top)
+    0xc360b1a8164d6808: dict(BAY_COLOURS, skip_prisms=True, flat_bays=True, elements=flat_bays(BAY_HOUSE),
+                               lit_storeys=[None, None, None, 'all', 'front', None]),
     # blue house: a double entry door in a raised surround at the foot, a shallow canted bay through two storeys on a corbel, a tall
     # top-storey light in an architrave, a cornice
     0x8b8345bfae5d6daa: {
