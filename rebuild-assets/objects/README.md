@@ -38,21 +38,27 @@ Notes:
 
 ## Status
 
-### B133 (c360, behind the chevron wall): rebuilt to its own texture, waiting for the cold review
+### B133 (c360, behind the chevron wall): v3, waiting for the cold review
 
-`tools/objects/build_B133.py` (its docstring and `record.json` have the reading of the texture). In short:
+v1 failed (wrong texture). v2 failed `objects-review/B133-v2/REVIEW.md`. v3 is `tools/objects/build_B133.py`; its
+docstring and `record.json` have the reading of the texture.
 - C360B1A8164D6808 is sampled mirrored in U and V. A bay sits on every odd U and a wall panel on every even U, giving
   three bays on the north wall and two on the west wall.
-- Six storeys of 3.81 m. Each bay is bowed (1.9 m front, 0.65 m out), with a sill and a dentil hood at every storey and
-  dark piers either side.
-- Maroon brick, with the texture's sill and head bands across the wall panels. The second storey's head band is a
-  dentilled belt, which is the texture's mid-height dentil band.
+- The windows are at the texture's own rows: 0.89, 3.93, 9.35, 12.44, 16.12 and 19.17 m, each 1.95 m tall. The storey
+  lines follow the bands between them, not an equal 3.81 m grid.
+- The bays are bowed, with a sill and a dentil hood at each storey, grey frames and rails, teal apron panels, and dark
+  piers either side.
+- Maroon brick between the bays, carrying the texture's bands, and a dentilled belt at 7.5 m (the texture's dentil band).
 - 0.75 m cornice.
-- Storeys 2, 3 and 6 are lit in every bay. Storey 6 is dimmer, as in GL.
-- The west wall is a party wall below B100's roof (15.24 m), with bays above it (coordinator decision).
-- No fire escapes, no shopfront.
+- Storeys 2, 3 and 6 are lit in every bay, warm yellow-green. Each lit room shows a pendant lamp with a glowing shade,
+  furniture against the back wall, and curtains tied back at the edges. Dark rooms have at most a part-drawn curtain or a
+  blind part-way down.
+- The glass has damped reflections (IOR 1.08, specular level 0.03), so unlit panes read dark, not as sky.
+- Weathering: mottled, streaked brick; dirty, chipped paint.
+- The GLB carries a glow colour for lit materials (`gltf.emissive_glb`), so they glow in the inspector.
+- The west wall is a party wall below B100's roof, with bays above it (owner decision; the reviewer has been told).
 
-check.py passes. lum.py is within ±15% on every region (record `lum_regions`).
+check.py passes. lum.py is within ±15% on every region.
 
 Camera caveat for anyone using lum.py or the crops: in f1381 and f1387 the GL captures and the camera files disagree
 around B133. GL's B133 roof line ends about 65 px short of where the projection puts the west wall's south end, and GL's

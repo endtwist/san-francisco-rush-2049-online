@@ -338,7 +338,12 @@ def glb():
         else:
             b.inputs['Base Color'].default_value = tuple(base) + (1,)
         es = g.get('emissive_strength', 0.0)
-        if es:
+        if g.get('emissive_glb'):
+            # the inspector has no scene light to speak of: a lit material carries its own glow colour for the GLB
+            # (linear, <= 1), so lit rooms and lamps read lit there as they do in the night scene
+            b.inputs['Emission Color'].default_value = tuple(g['emissive_glb']) + (1,)
+            b.inputs['Emission Strength'].default_value = 1.0
+        elif es:
             b.inputs['Emission Color'].default_value = tuple(g.get('emissive', (1, 1, 1))) + (1,)
             b.inputs['Emission Strength'].default_value = es
         if g.get('alpha', 1.0) < 1.0:

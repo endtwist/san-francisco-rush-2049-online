@@ -126,7 +126,7 @@
  },
  "style": {
   "name": "Edwardian bay-windowed brick apartment block (post-1906 San Francisco apartment house)",
-  "built_with": "maroon common brick; bowed sheet-metal bays (1.9 m front, faceted cheeks, 3.24 m at the wall, 0.65 m out) at the texture's bay centres, three on the north wall from the ground, two on the west wall above B100's roof; one-over-one sashes; a sill ledge and a dentil hood at every bay storey; dark brick piers either side of each bay; the texture's sill and head bands across the wall panels, the second storey's head band a dentilled belt (the texture's mid-height dentil band); 0.75 m dentilled, modillioned sheet-metal cornice on both textured walls; party wall below B100's roof on the west wall; plain lot-line brick to the back and east; flat roof inside a coped parapet; one recessed entry in the north wall's ground storey. No fire escapes, no shopfront."
+  "built_with": "maroon common brick, mottled and rain-streaked; bowed sheet-metal bays (1.9 m front, faceted cheeks, 3.24 m at the wall, 0.65 m out) at the texture's bay centres, three on the north wall from the ground, two on the west wall above B100's roof; grey bay frames and rails with teal apron panels; one-over-one sashes; a sill ledge and a dentil hood at every bay storey; dark brick piers; the texture's sill and head bands across the wall panels and a dentilled belt at 7.5 m (its dentil band); 0.75 m dentilled, modillioned cornice; party wall below B100's roof (owner decision); plain lot-line brick with coping to the back and east; one recessed entry. No fire escapes, no shopfront."
  },
  "references": [
   {
@@ -153,22 +153,23 @@
  ],
  "dimensions": {
   "footprint": "21.34 x 15.24 m (the original's faces); foot -37.41, top -14.55; footing 0.15 m below the pavement",
-  "storeys": "6 x 3.81 m (22.86 / 6)",
+  "storeys": "windows at the texture's rows: 0.89, 3.93, 9.35, 12.44, 16.12 (texture 16.13), 19.17 m, 1.95 m tall; storey lines on its bands",
   "windows": "lights 2.05 m tall, sill 0.70 m above the floor; front lights 0.84 x 2.05 (two either side of a 0.10 m mullion), cheek lights ~0.38 wide",
   "bays": "bowed: wall chord 3.24 m, front 1.90 m, 0.65 m out (spec 0.6-0.9); east end bay 2.30 m chord, 1.10 m front (the wall ends 1.26 m past its texture centre)",
   "cornice": "0.76 m tall, 0.75 m out (spec 0.4-0.8)",
-  "stage_set": "each bay room: the bay interior plus 0.25 m into the wall, 0.9 m deep behind the front light (0.4-0.6 m behind the cheeks); back wall, ceiling, curtains or a blind; a lamp in lit rooms",
+  "stage_set": "each bay room: the bay interior plus 0.25 m into the wall, 0.9 m behind the front light; back wall, ceiling, furniture against the back; lit rooms: a pendant lamp with a glowing shade (the point light under it), curtains tied back at the edges; dark rooms: at most a part-drawn curtain or a blind part-way down",
   "piers": "0.45 m wide, 0.12 m out, 0.13 m clear of the bay"
  },
  "materials": {
   "brick": "running-bond common brick, maroon (sRGB 88/56/56), from the texture wall (40,32,47) under the tint",
   "piers": "dark brick (42/36/33), texture (19,18,17)",
   "trim": "painted sheet metal (86/80/68): bands, hoods, dentils, cornice, coping; texture bands (64,63,57)",
-  "bays": "painted sheet metal, dark teal (32/47/46): texture aprons (8,40,41)",
+  "bays": "painted sheet metal: grey frames and rails (76/72/62), teal apron panels (36/62/50); texture greys 57-106, teal (8-16, 36-40, 41)",
   "frames": "painted timber (64/60/52); glass clear with a dirt film",
-  "rooms": "lit: wallpaper and ceilings self-lit at 2700-3000 K, curtains; dark: dark walls, some curtains or blinds"
+  "rooms": "lit: wallpaper and ceilings self-lit at 2700-3000 K, curtains; dark: dark walls, some curtains or blinds",
+  "glass": "clear, damped reflection (IOR 1.08, specular level 0.03) so unlit panes read dark, not as sky"
  },
- "lit_plan": "the texture's: storeys 2, 3 and 6 lit in every bay on both walls (north: 3 bays x 3 storeys; west: storey 6, both bays); storeys 1, 4, 5 dark. Lit brightness per storey follows GL (storey 6 at 0.35 of storeys 2-3, the tint darkening toward the top).",
+ "lit_plan": "the texture's: storeys 2, 3 and 6 lit in every bay on both walls (north: 3 bays x 3 storeys; west: storey 6, both bays). Colour: the texture's lit panes (151,169,135) under the tint, a warm yellow-green. Storey 6 at 0.35 of storeys 2-3, as GL measures.",
  "neighbours": {
   "8b83 (B100)": "kept as the original; stands against the west wall to 15.24 m: party wall below, bays only above (coordinator decision)",
   "24bf (east)": "stands against the east side to z -19.12 and 1.52 m north of the north wall: the east bay ends 0.16 m short of it",
@@ -180,8 +181,8 @@
    "closed": {
     "ok": true,
     "non_manifold_edges": {},
-    "parts": 18,
-    "shells": 1739
+    "parts": 24,
+    "shells": 2033
    },
    "walls": {
     "ok": true,
@@ -252,7 +253,7 @@
    }
   },
   "pass": true,
-  "tris": 29340
+  "tris": 33404
  },
  "export": {
   "inplace": {
@@ -264,7 +265,7 @@
      423
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1150.jpg",
-    "seconds": 49.0,
+    "seconds": 98.5,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1150.png"
    },
    "1381": {
@@ -275,7 +276,7 @@
      487
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1381.jpg",
-    "seconds": 49.9,
+    "seconds": 58.2,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1381.png"
    },
    "1387": {
@@ -286,7 +287,7 @@
      493
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1387.jpg",
-    "seconds": 70.2,
+    "seconds": 124.0,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1387.png"
    }
   },
@@ -312,17 +313,17 @@
   "views": {
    "front": {
     "file": "rebuild-assets/objects/B133/exports/B133_new_front.jpg",
-    "seconds": 39.3
+    "seconds": 43.6
    },
    "34": {
     "file": "rebuild-assets/objects/B133/exports/B133_new_34.jpg",
-    "seconds": 40.0
+    "seconds": 57.0
    }
   },
   "glb": {
    "file": "rebuild-assets/objects/B133/exports/B133_new.glb",
-   "bytes": 2673116,
-   "tris": 29340,
+   "bytes": 3013488,
+   "tris": 33404,
    "tex": 1024,
    "rotation_deg": 0.0,
    "origin_world": [
@@ -342,15 +343,15 @@
      "px": 5897
     },
     "ours": {
-     "mean": 0.01266449949067098,
-     "wall": 0.005726390415231372,
-     "lit": 0.06534881877092766,
+     "mean": 0.012740543631052325,
+     "wall": 0.005936409670479088,
+     "lit": 0.09309759964394258,
      "px": 5897
     },
     "ratio": {
-     "mean": 1.114,
-     "wall": 1.068,
-     "lit": 1.011
+     "mean": 1.121,
+     "wall": 1.107,
+     "lit": 1.44
     }
    },
    "west_cornice": {
@@ -361,15 +362,15 @@
      "px": 3238
     },
     "ours": {
-     "mean": 0.006327107117547807,
-     "wall": 0.005166619372356328,
-     "lit": 0.020131922719546586,
+     "mean": 0.006469838022889345,
+     "wall": 0.005567388539947794,
+     "lit": 0.011620946042122087,
      "px": 3238
     },
     "ratio": {
-     "mean": 1.005,
-     "wall": 1.035,
-     "lit": 1.377
+     "mean": 1.028,
+     "wall": 1.115,
+     "lit": 0.795
     }
    },
    "north_face": {
@@ -380,15 +381,15 @@
      "px": 10530
     },
     "ours": {
-     "mean": 0.013037512844392196,
-     "wall": 0.007363317553435432,
-     "lit": 0.08458407924350593,
+     "mean": 0.013500794659332965,
+     "wall": 0.007359510365268497,
+     "lit": 0.09241472565831246,
      "px": 10530
     },
     "ratio": {
-     "mean": 0.931,
+     "mean": 0.964,
      "wall": 0.937,
-     "lit": 0.951
+     "lit": 1.039
     }
    }
   },
@@ -401,15 +402,15 @@
      "px": 7585
     },
     "ours": {
-     "mean": 0.012610824827505425,
-     "wall": 0.0056737150310105,
-     "lit": 0.06588165095795885,
+     "mean": 0.012456272678727736,
+     "wall": 0.005807872070674162,
+     "lit": 0.09013906198327029,
      "px": 7585
     },
     "ratio": {
-     "mean": 0.948,
-     "wall": 0.976,
-     "lit": 0.887
+     "mean": 0.936,
+     "wall": 0.999,
+     "lit": 1.214
     }
    },
    "west_cornice": {
@@ -420,15 +421,15 @@
      "px": 4133
     },
     "ours": {
-     "mean": 0.006264822326622301,
-     "wall": 0.005048217076449877,
-     "lit": 0.02140205245135718,
+     "mean": 0.006242720534053333,
+     "wall": 0.0053102065594824634,
+     "lit": 0.011652610865513103,
      "px": 4133
     },
     "ratio": {
-     "mean": 0.949,
-     "wall": 0.981,
-     "lit": 1.381
+     "mean": 0.946,
+     "wall": 1.032,
+     "lit": 0.752
     }
    },
    "north_face": {
@@ -439,15 +440,15 @@
      "px": 13456
     },
     "ours": {
-     "mean": 0.014235386063312412,
-     "wall": 0.007864069970408893,
-     "lit": 0.09735680133375335,
+     "mean": 0.014519586789595912,
+     "wall": 0.007874288455632887,
+     "lit": 0.10180810881875844,
      "px": 13456
     },
     "ratio": {
-     "mean": 1.074,
-     "wall": 1.014,
-     "lit": 1.103
+     "mean": 1.095,
+     "wall": 1.016,
+     "lit": 1.153
     }
    }
   }
@@ -462,7 +463,7 @@
   ],
   "source": "projected box"
  },
- "tris_new": 29340,
+ "tris_new": 33404,
  "acceptance": {
   "geometry_check": "pass",
   "crop_comparison": "pending review",

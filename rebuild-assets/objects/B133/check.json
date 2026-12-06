@@ -4,8 +4,8 @@
   "closed": {
    "ok": true,
    "non_manifold_edges": {},
-   "parts": 18,
-   "shells": 1739
+   "parts": 24,
+   "shells": 2033
   },
   "walls": {
    "ok": true,
@@ -76,5 +76,5 @@
   }
  },
  "pass": true,
- "tris": 29340
+ "tris": 33404
 }

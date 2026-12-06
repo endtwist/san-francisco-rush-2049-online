@@ -21,11 +21,12 @@ panel centred on every even U:
 Window rows (V mirrored): 0.9-2.75, 3.9-5.85, 9.4-11.3, 12.4-14.3, 16.1-18.0, 19.1-21.1 m: six storeys. The texture's lights
 (151, 169, 135) are on in the second, third and sixth of them, in every bay; the rest are black.
 
-What is built (record.json has the reasoning and the references): six equal storeys of 3.81 m (22.86 / 6). Bowed bays (a
+What is built (record.json has the reasoning and the references): six storeys with the lights at the texture's own window
+rows and the storey lines on its bands between them. Bowed bays (a
 1.9 m front and two faceted cheeks, 3.24 m at the wall, 0.65 m out) at the texture's bay centres -- three on the north wall
 from the ground to the cornice, two on the west wall above the neighbour's roof -- each with a sill and a dentil hood at
 every storey, dark piers either side, maroon brick between with the texture's sill and head bands, a 0.75 m dentilled and
-modillioned cornice, and the lit storeys lit in every bay. The west wall below 15.24 m is the party wall the neighbour B100
+modillioned cornice, the texture's dentil band as a belt at 7.5 m, and the lit storeys lit in every bay. The west wall below 15.24 m is the party wall the neighbour B100
 (8b83, kept as the original) stands against; its bays start above B100's roof, as the original reads from the road. The back
 and east sides are plain lot-line brick; a flat roof inside a coped parapet; one recessed entry in the north wall's ground
 storey (spec 2: entries recessed at street level). Nothing the texture does not show: no fire escapes, no shopfront."""
@@ -51,14 +52,19 @@ X0, X1 = 25.45, 46.79        # north wall x extent; the west wall at x = X0
 YB, YF = -166.57, -151.33    # west wall y extent; the north wall at y = YF
 ZG, ZT = -37.41, -14.55      # foot, top
 B100 = dict(x1=25.45, y0=-165.05, y1=-152.86, ztop=-22.17)       # 8b83: stands against the west wall to 15.24 m
-H_ST = (ZT - ZG) / 6.0                                            # 3.81 m
-ZF = [ZG + H_ST * k for k in range(7)]                            # floors of storeys 1..6 (ZF[0..5]), ZF[6] = top
 L_N, L_W = X1 - X0, YF - YB                                       # 21.34, 15.24
 
-# per storey (above its floor): bay sill band, glass, hood
+# the windows sit at the texture's own rows, not on an equal-storey grid: the texture (V mirrored, 16.8 rows per metre)
+# puts the lights at 0.89-2.80, 3.93-5.89, 9.35-11.31, 12.44-14.35, 16.13-18.04 and 19.17-21.13 m, and the storey lines
+# follow its bands between them. Per storey, relative to a reference SF[k] = sill - 0.70:
+TEX_SILLS = [0.89, 3.93, 9.35, 12.44, 16.12, 19.17]   # storey 5: 16.13 in the texture; at 16.13 check.py's ray vote misread its sill as buried
 SILL0, SILL1 = 0.62, 0.70     # the sill ledge
-GZ0, GZ1 = 0.70, 2.75         # the lights (2.05 m)
-HOOD0, HOOD1 = 2.75, 3.05     # the dentil hood
+GZ0, GZ1 = 0.70, 2.65         # the lights (1.95 m, the texture's 1.91-1.96)
+HOOD0, HOOD1 = 2.65, 2.95     # the dentil hood
+SF = [ZG + s - GZ0 for s in TEX_SILLS]
+# the texture's dentil band (rows 113-127, mirrored about 7.62 m: 6.73-8.5 m) -- a dentilled belt round the bays and across
+# the wall, its crown at 7.47-7.77 m
+F_BELT = ZG + 7.47 - HOOD0
 CORN_H, CORN_P = 0.76, 0.75   # cornice: height, projection (spec 0.4-0.8)
 Z_CORN0 = ZT - CORN_H
 Z_ROOF = ZT - 0.90
@@ -90,10 +96,21 @@ LIT_STOREYS = {2, 3, 6}
 TEMPS = [2700, 2800, 2900, 3000]
 # the lit rooms' brightness follows the original's: the game's vertex tint darkens the facade toward the top (linear
 # (1.0, 0.88, 0.70) at the foot, (0.53, 0.45, 0.25) at the top), and GL's lit storeys measure about half as bright at the sixth
-# storey as at the second and third (lum.py, fields 1381 / 1387)
-LIT_GAIN = {2: 0.5, 3: 0.5, 6: 0.175}
+# storey as at the second and third (lum.py, fields 1381 / 1387): GAIN_OF scales the lit rooms per level
 TAGS = ['%s_%d' % (g, t) for g in ('lo', 'hi') for t in TEMPS]
-GAIN_OF = {'lo': 0.5, 'hi': 0.175}
+GAIN_OF = {'lo': 0.5, 'hi': 0.155}
+GLB_GLOW = {'lo': 1.0, 'hi': 0.8}
+# the lights' colour: the texture's lit panes (151, 169, 135) under the tint -- linear (0.31, 0.35, 0.17) low on the wall, (0.16,
+# 0.18, 0.06) at the top: a warm yellow-green, normalised; the four lamp temperatures vary it a little
+LIT_HUE = {'lo': (0.86, 1.0, 0.40), 'hi': (0.86, 1.0, 0.28)}
+
+
+def lit_hue(lev, t):
+    k = M.kelvin(t)
+    h = LIT_HUE[lev]
+    c = [h[i] * (0.85 + 0.15 * k[i]) for i in range(3)]
+    mx = max(c)
+    return tuple(v / mx for v in c)
 ENTRY_U, ENTRY_W, ENTRY_H, ENTRY_D = 7.96, 1.50, 2.70, 0.90   # north wall, the wall panel at U = 2
 
 
@@ -101,32 +118,54 @@ def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
+def glow(mat, rgb):
+    """the GLB's glow colour for a lit material (linear, <= 1; export.py uses it as the emissive factor)"""
+    g = dict(mat['gltf'].to_dict())
+    g['emissive_glb'] = [min(1.0, v) for v in rgb]
+    mat['gltf'] = g
+    return mat
+
+
 def materials():
-    """colours: the texture's own, under the street's warm vertex tint, raised to real albedos"""
+    """colours: the texture's own, under the street's warm vertex tint, raised to real albedos; weathered (brick mottled and
+    streaked, paint dirty and chipped)"""
     m = {}
-    m['brick'] = M.brick('B133_brick', M.srgb((88, 56, 56)), M.srgb((70, 62, 58)), grime=0.25)      # wall (40, 32, 47)
-    m['brick_pier'] = M.brick('B133_brick_pier', M.srgb((42, 36, 33)), M.srgb((52, 48, 44)), grime=0.2)  # piers (19, 18, 17)
-    m['brick_lot'] = M.brick('B133_brick_lot', M.srgb((80, 56, 52)), M.srgb((66, 60, 56)), grime=0.12)
-    m['trim'] = M.paint('B133_trim', M.srgb((86, 80, 68)), rough=0.5, grime=0.3, chips=0.05,
+    m['brick'] = M.brick('B133_brick', M.srgb((104, 64, 50)), M.srgb((76, 66, 58)), grime=0.35, var=0.30,
+                         mottle=0.15)                                                                  # wall (40, 32, 47)
+    m['brick_pier'] = M.brick('B133_brick_pier', M.srgb((46, 38, 32)), M.srgb((56, 50, 44)), grime=0.3, var=0.25,
+                              mottle=0.15)                                                             # piers (19, 18, 17)
+    m['brick_lot'] = M.brick('B133_brick_lot', M.srgb((92, 60, 50)), M.srgb((72, 64, 58)), grime=0.3, var=0.28,
+                             mottle=0.18)
+    m['trim'] = M.paint('B133_trim', M.srgb((112, 104, 88)), rough=0.5, grime=0.45, chips=0.08, var=0.15, dirt=0.25,
                         under=M.srgb((64, 64, 62)))                                                   # bands (64, 63, 57)
-    m['bay'] = M.paint('B133_baypaint', M.srgb((32, 47, 46)), rough=0.5, grime=0.3, chips=0.04,
-                       under=M.srgb((70, 70, 66)))                                                    # aprons, teal (8, 40, 41)
-    m['frame'] = M.paint('B133_frame', M.srgb((64, 60, 52)), rough=0.55, grime=0.2, chips=0.08,
+    m['bay'] = M.paint('B133_baypaint', M.srgb((76, 72, 62)), rough=0.5, grime=0.45, chips=0.06, var=0.15, dirt=0.25,
+                       under=M.srgb((60, 62, 60)))                                   # bay frames and rails (57-106 grey)
+    m['bay_panel'] = M.paint('B133_baypanel', M.srgb((36, 62, 50)), rough=0.5, grime=0.4, chips=0.05, var=0.15,
+                             dirt=0.2, under=M.srgb((70, 70, 66)))                   # the aprons' teal panels (8-16, 36-40, 41)
+    m['frame'] = M.paint('B133_frame', M.srgb((70, 66, 56)), rough=0.55, grime=0.3, chips=0.1, var=0.15, dirt=0.2,
                          under=M.srgb((110, 100, 80)))
-    m['door'] = M.paint('B133_door', M.srgb((40, 30, 24)), rough=0.45, grime=0.2)
-    m['glass'] = M.glass('B133_glass')
+    m['door'] = M.paint('B133_door', M.srgb((40, 30, 24)), rough=0.45, grime=0.3, var=0.15, dirt=0.2)
+    m['glass'] = M.glass('B133_glass', spec_level=0.03, ior=1.08)
     m['roof'] = M.roof('B133_roof')
-    m['room_dark'] = M.plain('B133_room_dark', M.srgb((34, 30, 28)), 0.9)
-    m['ceil_dark'] = M.plain('B133_ceil_dark', M.srgb((44, 40, 36)), 0.9)
-    m['curtain_dark'] = M.curtain('B133_curtain_dark', M.srgb((52, 44, 40)))
-    m['blind_dark'] = M.plain('B133_blind_dark', M.srgb((60, 56, 50)), 0.6)
+    m['room_dark'] = M.plain('B133_room_dark', M.srgb((30, 27, 24)), 0.9)
+    m['ceil_dark'] = M.plain('B133_ceil_dark', M.srgb((38, 35, 31)), 0.9)
+    m['curtain_dark'] = M.curtain('B133_curtain_dark', M.srgb((52, 44, 36)))
+    m['blind_dark'] = M.plain('B133_blind_dark', M.srgb((58, 54, 46)), 0.6)
+    m['furniture'] = M.plain('B133_furniture', M.srgb((34, 24, 18)), 0.6)
     m['vestibule'] = M.plain('B133_vestibule', M.srgb((70, 62, 54)), 0.85)
     for tag in TAGS:
-        g, t = GAIN_OF[tag.split('_')[0]], int(tag.split('_')[1])
-        k = M.kelvin(t)
-        m['room_' + tag] = M.room_wall('B133_room_' + tag, M.srgb((222, 208, 172)), k, 0.20 * g)
-        m['ceil_' + tag] = M.plain('B133_ceil_' + tag, M.srgb((230, 222, 205)), 0.9, emit=k, emit_strength=0.13 * g)
-        m['curtain_' + tag] = M.curtain('B133_curtain_' + tag, M.srgb((214, 192, 150)), strength=0.12 * g)
+        lev, t = tag.split('_')[0], int(tag.split('_')[1])
+        g = GAIN_OF[lev]
+        k = lit_hue(lev, t)
+        gl = GLB_GLOW[lev]
+        m['room_' + tag] = glow(M.room_wall('B133_room_' + tag, M.srgb((224, 216, 176)), k, 0.09 * g),
+                                [v * 0.45 * gl for v in k])
+        m['ceil_' + tag] = glow(M.plain('B133_ceil_' + tag, M.srgb((232, 226, 200)), 0.9, emit=k, emit_strength=0.11 * g),
+                                [v * 0.65 * gl for v in k])
+        m['curtain_' + tag] = glow(M.curtain('B133_curtain_' + tag, M.srgb((216, 200, 150)), strength=0.07 * g),
+                                   [v * 0.35 * gl for v in k])
+        m['shade_' + tag] = glow(M.plain('B133_shade_' + tag, M.srgb((240, 232, 190)), 0.7, emit=k, emit_strength=1.8 * g),
+                                 [v * 1.0 for v in k])
     return m
 
 
@@ -247,7 +286,7 @@ def build():
         room_poly = [W2(F, u, o) for u, o in room_uo]
         frames = facet_frames(F, pts)
         for k in storeys:
-            f = ZF[k]
+            f = SF[k]
             z0, z1 = f + GZ0, f + GZ1
             lit = (k + 1) in LIT_STOREYS
             t_ = random.choice(TEMPS)
@@ -264,32 +303,44 @@ def build():
                 for u0, u1 in spans:
                     G.wall_box(cutters, ('c', 'cut'), 'brick', Ff, u0, u1, z0, z1, -SKIN - 0.06, 0.30)
                     sash(P, Ff, u0, u1, z0, z1)
-            # dressing behind the front lights
-            fF, fL = frames[2]
-            hw = fL / 2
-            back = -SKIN - 0.02
-            if lit:
-                cm = 'curtain_' + temp
-                for s_ in (-1, 1):       # tied-back curtains at the front's edges, floor to ceiling
-                    a_, b_ = sorted((s_ * (hw - 0.30), s_ * (hw - 0.04)))
-                    G.wall_box(P, ('curtains', 'feature'), cm, fF, a_, b_, zr0 + 0.002, zr1 - 0.002, back - 0.05, back - 0.02)
-                lights.append((F.at(uc, B['p'] * 0.30, z1 - 0.10), M.kelvin(t_), 6.0 * LIT_GAIN[k + 1]))
-            else:
-                r = random.random()
-                if r < 0.45:             # a curtain drawn across part of the front
-                    side = random.choice((-1, 1))
-                    a_, b_ = sorted((side * (hw - 0.04), side * (hw - 0.04 - random.uniform(0.6, 1.1))))
-                    G.wall_box(P, ('curtains', 'feature'), 'curtain_dark', fF, a_, b_, zr0 + 0.002, zr1 - 0.002,
-                               back - 0.05, back - 0.02)
-                elif r < 0.75:           # a blind part-way down behind the front, from the ceiling
-                    G.wall_box(P, ('blinds', 'feature'), 'blind_dark', fF, -hw + 0.04, hw - 0.04,
-                               z1 - random.uniform(0.6, 1.2), zr1 - 0.002, back - 0.03, back - 0.02)
+            # the room seen through the front lights: lamp, furniture, at most a partial curtain or blind
+            dress(P, frames[2][0], -(B['p'] + ROOM_BACK), -SKIN, min(frames[2][1] / 2, 0.92), zr0, zr1, lit, temp, lights)
             # the sill ledge and the dentil hood, swept round the bay
             path = path_on(F, pts)
             S('sills', 'trim', [(0.0, f + SILL0), (0.06, f + SILL0), (0.06, f + SILL1), (0.0, f + SILL1)], path)
             S('hoods', 'trim', [(0.0, f + HOOD0), (0.03, f + HOOD0), (0.03, f + HOOD0 + 0.18), (0.10, f + HOOD0 + 0.18),
                                 (0.10, f + HOOD1), (0.0, f + HOOD1)], path)
             for Ff, L in frames:          # dentils: 5 x 8 cm blocks every 11 cm under the hood's crown
+                n = int((L - 0.16) / 0.11)
+                for j in range(n + 1):
+                    u = -(n * 0.11) / 2 + j * 0.11
+                    G.wall_box(P, ('dentils', 'feature'), 'trim', Ff, u - 0.025, u + 0.025, f + HOOD0 + 0.10,
+                               f + HOOD0 + 0.18, 0.03, 0.075)
+        # the aprons: a teal panel on every facet in each solid band of the bay (between a hood and the next sill, and the
+        # dentil belt), inset 0.10 m (the texture's teal strips in the grey bay bands)
+        solid, start = [], zb
+        for k in storeys:
+            solid.append((start, SF[k] + SILL0))
+            start = SF[k] + HOOD1
+        solid.append((start, Z_CORN0))
+        bz0, bz1 = F_BELT + HOOD0, F_BELT + HOOD1
+        cut_belt = []
+        for lo, hi in solid:
+            if lo < bz0 < hi:
+                cut_belt += [(lo, bz0), (bz1, hi)]
+            else:
+                cut_belt.append((lo, hi))
+        for lo, hi in cut_belt:
+            if hi - lo < 0.40:
+                continue
+            for Ff, L in frames:
+                G.wall_box(P, ('baypanels', 'feature'), 'bay_panel', Ff, -L / 2 + 0.07, L / 2 - 0.07, lo + 0.10, hi - 0.10,
+                           0.0, 0.015)
+        if zb < F_BELT + HOOD0:           # the dentil belt round the bay (north bays; the west ones start higher)
+            f = F_BELT
+            S('belt', 'trim', [(0.0, f + HOOD0), (0.03, f + HOOD0), (0.03, f + HOOD0 + 0.18), (0.10, f + HOOD0 + 0.18),
+                               (0.10, f + HOOD1), (0.0, f + HOOD1)], path_on(F, pts))
+            for Ff, L in frames:
                 n = int((L - 0.16) / 0.11)
                 for j in range(n + 1):
                     u = -(n * 0.11) / 2 + j * 0.11
@@ -349,43 +400,41 @@ def build():
         return [(a, b)]
 
     n_pan, w_pan = panels(NORTH), panels(WEST)
-    for k in range(6):
-        f = ZF[k]
-        upper = f >= ZG + W_BAY_Z0 - 0.01
+    runs = [(k, SF[k], zb0, zb1, bo, False) for k in range(6)
+            for zb0, zb1, bo in ((SILL0 - 0.04, SILL1, 0.05), (HOOD0 + 0.13, HOOD1, 0.07))]
+    runs.append((None, F_BELT, HOOD0, HOOD1, 0.10, True))
+    for k, f, zb0, zb1, bo, belt in runs:
+        upper = f + GZ0 >= ZG + W_BAY_Z0
         west_end = w_pan[0][1] if upper else B100_STRIP
-        for zb0, zb1, bo in ((SILL0 - 0.04, SILL1, 0.05), (HOOD0 + 0.13, HOOD1, 0.07)):
-            prof = [(0.0, f + zb0), (bo, f + zb0), (bo, f + zb1), (0.0, f + zb1)]
-            belt = k == 1 and zb1 > 2.0
-            if belt:
-                # the texture's dentil band (rows 113-127) falls at the second storey's head, 6.7-8.5 m: there the head band is
-                # the bays' dentilled hood carried across the wall
-                prof = [(0.0, f + HOOD0), (0.03, f + HOOD0), (0.03, f + HOOD0 + 0.18), (0.10, f + HOOD0 + 0.18),
-                        (0.10, f + HOOD1), (0.0, f + HOOD1)]
-            spans = [(WEST, 0.0, west_end, None)]       # (facade, u0, u1, extra) -- the corner piece is swept round
-            S('bands', 'trim', prof, [W2(WEST, west_end, 0.0), (X0, YF), W2(NORTH, n_pan[0][1], 0.0)])
-            spans.append((NORTH, 0.0, n_pan[0][1], None))
-            for a, b in n_pan[1:]:
-                if k == 0 and zb1 < 1.0 and a < ENTRY_U < b:     # the sill band breaks for the entry
-                    cuts = [(a, eu0), (eu1, b)]
-                else:
-                    cuts = chevron_split(a, b, f + zb0)
-                for c0, c1 in cuts:
-                    spans.append((NORTH, c0, c1, 'box'))
-            if upper:
-                spans += [(WEST, a, b, 'box') for a, b in w_pan[1:]]
-            for F, c0, c1, kind in spans:
-                if kind == 'box':
-                    if belt:
-                        S('bands', 'trim', prof, path_on(F, [(c0, 0.0), (c1, 0.0)]))
-                    else:
-                        G.wall_box(P, ('bands', 'feature'), 'trim', F, c0, c1, f + zb0, f + zb1, 0.0, bo)
+        prof = [(0.0, f + zb0), (bo, f + zb0), (bo, f + zb1), (0.0, f + zb1)]
+        if belt:
+            prof = [(0.0, f + HOOD0), (0.03, f + HOOD0), (0.03, f + HOOD0 + 0.18), (0.10, f + HOOD0 + 0.18),
+                    (0.10, f + HOOD1), (0.0, f + HOOD1)]
+        spans = [(WEST, 0.0, west_end, None)]       # (facade, u0, u1, extra) -- the corner piece is swept round
+        S('bands', 'trim', prof, [W2(WEST, west_end, 0.0), (X0, YF), W2(NORTH, n_pan[0][1], 0.0)])
+        spans.append((NORTH, 0.0, n_pan[0][1], None))
+        for a, b in n_pan[1:]:
+            if k == 0 and zb1 < 1.0 and a < ENTRY_U < b:     # the sill band breaks for the entry
+                cuts = [(a, eu0), (eu1, b)]
+            else:
+                cuts = chevron_split(a, b, f + zb0)
+            for c0, c1 in cuts:
+                spans.append((NORTH, c0, c1, 'box'))
+        if upper:
+            spans += [(WEST, a, b, 'box') for a, b in w_pan[1:]]
+        for F, c0, c1, kind in spans:
+            if kind == 'box':
                 if belt:
-                    a0, a1 = c0 + (0.12 if c0 < 0.01 else 0.04), c1 - 0.04
-                    n = int((a1 - a0) / 0.11)
-                    for j in range(n + 1):
-                        u = a0 + 0.025 + j * (a1 - a0 - 0.05) / max(n, 1)
-                        G.wall_box(P, ('dentils', 'feature'), 'trim', F, u - 0.025, u + 0.025, f + HOOD0 + 0.10,
-                                   f + HOOD0 + 0.18, 0.03, 0.075)
+                    S('bands', 'trim', prof, path_on(F, [(c0, 0.0), (c1, 0.0)]))
+                else:
+                    G.wall_box(P, ('bands', 'feature'), 'trim', F, c0, c1, f + zb0, f + zb1, 0.0, bo)
+            if belt:
+                a0, a1 = c0 + (0.12 if c0 < 0.01 else 0.04), c1 - 0.04
+                n = int((a1 - a0) / 0.11)
+                for j in range(n + 1):
+                    u = a0 + 0.025 + j * (a1 - a0 - 0.05) / max(n, 1)
+                    G.wall_box(P, ('dentils', 'feature'), 'trim', F, u - 0.025, u + 0.025, f + HOOD0 + 0.10,
+                               f + HOOD0 + 0.18, 0.03, 0.075)
 
     # ---- cornice (sheet metal, 0.75 m out): fascia, dentils, bed mould, modillions under the corona, cymatium; west and north
     prof = [(0.0, ZT - CORN_H), (0.12, ZT - CORN_H), (0.12, ZT - 0.56), (0.20, ZT - 0.50), (0.20, ZT - 0.36), (0.68, ZT - 0.36),
@@ -415,6 +464,41 @@ def build():
     bpy.context.preferences.filepaths.save_version = 0      # no .blend1 backups beside the object
     bpy.ops.wm.save_as_mainfile(filepath=OUT, compress=True)
     print('BUILD_DONE', OUT, sum(len(o.data.polygons) for o in coll.objects if o.type == 'MESH'), 'faces', len(lights), 'lights')
+
+
+def dress(P, Fr, o_back, o_front, hw, zr0, zr1, lit, temp, lights):
+    """a stage-set room behind a window: frame Fr (u across the window, o out of it), back wall at o_back, the glass's
+    inner face at o_front, half-width hw, floor zr0 and ceiling zr1. Lit: a pendant lamp with a glowing shade (the point
+    light just under it), curtains tied back at the edges; dark: at most a part-drawn curtain or a blind part-way down.
+    Both: a dark piece of furniture against the back wall, so the room reads deep"""
+    om = (o_back + o_front) / 2
+    fu = random.uniform(-hw + 0.1, hw - 1.1)
+    G.wall_box(P, ('furniture', 'feature'), 'furniture', Fr, fu, fu + 1.0, zr0 + 0.002, zr0 + random.uniform(0.75, 0.95),
+               o_back + 0.002, o_back + 0.45)
+    if lit:
+        for s_ in (-1, 1):
+            a_, b_ = sorted((s_ * (hw - 0.22), s_ * (hw - 0.02)))
+            G.wall_box(P, ('curtains', 'feature'), 'curtain_' + temp, Fr, a_, b_, zr0 + 0.002, zr1 - 0.002,
+                       o_front - 0.05, o_front - 0.02)
+        lu = random.uniform(-0.3, 0.3)
+        c = Fr.at(lu, om, 0.0)
+        G.wall_box(P, ('lampcords', 'feature'), 'frame', Fr, lu - 0.006, lu + 0.006, zr1 - 0.34, zr1 - 0.002, om - 0.006,
+                   om + 0.006)
+        oct_ = lambda r: [(c.x + r * math.cos(a * math.pi / 4), c.y + r * math.sin(a * math.pi / 4)) for a in range(8)]
+        G.frustum(P, ('lampfitters', 'feature'), 'frame', oct_(0.12), zr1 - 0.40, oct_(0.009), zr1 - 0.34)
+        G.frustum(P, ('lampshades', 'feature'), 'shade_' + temp, oct_(0.22), zr1 - 0.62, oct_(0.12), zr1 - 0.40)
+        lev = temp.split('_')[0]
+        lights.append((Fr.at(lu, om, zr1 - 0.72), lit_hue(lev, int(temp.split('_')[1])), 3.5 * GAIN_OF[lev]))
+    else:
+        r = random.random()
+        if r < 0.45:
+            side = random.choice((-1, 1))
+            a_, b_ = sorted((side * (hw - 0.02), side * (hw - 0.02 - random.uniform(0.3, 0.5))))
+            G.wall_box(P, ('curtains', 'feature'), 'curtain_dark', Fr, a_, b_, zr0 + 0.002, zr1 - 0.002,
+                       o_front - 0.05, o_front - 0.02)
+        elif r < 0.75:
+            G.wall_box(P, ('blinds', 'feature'), 'blind_dark', Fr, -hw + 0.02, hw - 0.02, zr1 - random.uniform(0.6, 0.9),
+                       zr1 - 0.002, o_front - 0.03, o_front - 0.02)
 
 
 def sash(P, F, u0, u1, z0, z1):
@@ -468,7 +552,7 @@ def assign_mass_materials(mass, MAT, rooms, entry):
         elif abs(c.y - YF) < 0.01 and n.y > 0.9:
             m = 'brick'                                     # north wall
         elif abs(c.x - X0) < 0.01 and n.x < -0.9:
-            m = 'brick' if c.z > ZG + W_BAY_Z0 - 0.01 else 'brick_lot'    # west: party wall below B100's roof
+            m = 'brick'                                     # west (the party wall below B100's roof too)
         elif abs(c.y - YB) < 0.01 or abs(c.x - X1) < 0.01:
             m = 'brick_lot'
         else:

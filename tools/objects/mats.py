@@ -130,8 +130,9 @@ def _set(m, tile, rough, metal=0.0, alpha=1.0, emissive=(0, 0, 0), emissive_stre
                  'emissive_strength': emissive_strength, 'base': list(base) if base else None}
 
 
-def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35):
-    """running-bond common brick (215 x 65 mm, 10 mm joints), colour-varied, struck mortar, rain streaks; wet at night"""
+def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35, var=0.22, mottle=0.0):
+    """running-bond common brick (215 x 65 mm, 10 mm joints), colour-varied (+-var brick to brick), struck mortar, rain
+    streaks, optional large-scale mottling (+-mottle: weathered patches, soot); wet at night"""
     b = NB(name)
     b.wallco()
     br = b.n('ShaderNodeTexBrick', offset=0.5, offset_frequency=2, squash=1.0, squash_frequency=2)
@@ -141,8 +142,8 @@ def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35):
     br.inputs['Bias'].default_value = 0.0
     br.inputs['Brick Width'].default_value = 0.225
     br.inputs['Row Height'].default_value = 0.075
-    lo = tuple(v * 0.78 for v in c_brick)
-    hi = tuple(min(1, v * 1.22) for v in c_brick)
+    lo = tuple(v * (1 - var) for v in c_brick)
+    hi = tuple(min(1, v * (1 + var)) for v in c_brick)
     br.inputs['Color1'].default_value = lo + (1,)
     br.inputs['Color2'].default_value = hi + (1,)
     br.inputs['Mortar'].default_value = tuple(c_mortar) + (1,)
@@ -152,6 +153,10 @@ def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35):
     c1 = b.mul(br, 'Color', sp, 'Color')
     st = b.streaks(grime)
     c2 = b.mul(c1, 'Result', st, 'Color')
+    if mottle:
+        big = b.noise(0.8, 4.0, 0.6)
+        mt = b.ramp(big, 'Fac', [(0.3, (1 - mottle,) * 3), (0.7, (1 + mottle * 0.5,) * 3)])
+        c2 = b.mul(c2, 'Result', mt, 'Color')
     b.l(c2, 'Result', b.bsdf, 'Base Color')
     rough = b.ramp(br, 'Fac', [(0.0, (0.55 - wet * 0.3,) * 3), (1.0, (0.92 - wet * 0.3,) * 3)])
     b.l(rough, 'Color', b.bsdf, 'Roughness')
@@ -202,14 +207,19 @@ def stone(name, c, rust_course=0.0, wet=0.3, grime=0.4, scale=3.0):
     return b.m
 
 
-def paint(name, c, rough=0.45, grime=0.35, chips=0.0, under=(0.05, 0.05, 0.05), metal=False):
-    """painted sheet metal or timber: satin paint, rain streaks, optional chips showing the substrate"""
+def paint(name, c, rough=0.45, grime=0.35, chips=0.0, under=(0.05, 0.05, 0.05), metal=False, var=0.09, dirt=0.0):
+    """painted sheet metal or timber: satin paint (+-var mottling), rain streaks, optional dirt in fine blotches (+-dirt) and
+    chips showing the substrate"""
     b = NB(name)
     b.wallco()
     nz = b.noise(6.0, 6.0, 0.6)
-    base = b.ramp(nz, 'Fac', [(0.3, tuple(v * 0.9 for v in c)), (0.7, tuple(min(1, v * 1.08) for v in c))])
+    base = b.ramp(nz, 'Fac', [(0.3, tuple(v * (1 - var) for v in c)), (0.7, tuple(min(1, v * (1 + var * 0.9)) for v in c))])
     st = b.streaks(grime)
     col = b.mul(base, 'Color', st, 'Color')
+    if dirt:
+        dn = b.noise(28.0, 8.0, 0.75)
+        dm = b.ramp(dn, 'Fac', [(0.35, (1 - dirt,) * 3), (0.65, (1.0,) * 3)])
+        col = b.mul(col, 'Result', dm, 'Color')
     out = col
     if chips:
         cn = b.noise(18.0, 10.0, 0.75)
@@ -246,11 +256,15 @@ def steel(name, c=(0.012, 0.012, 0.013), rust=0.25):
     return b.m
 
 
-def glass(name, tint=(0.9, 0.92, 0.9)):
+def glass(name, tint=(0.9, 0.92, 0.9), spec_level=None, ior=1.5):
+    """clear glass with a faint dirt film. spec_level < 0.5 and an ior near 1 damp the reflection (the transmission lobe's
+    Fresnel follows the IOR, not the specular level): old, dull panes that read dark at night instead of mirroring the sky"""
     b = NB(name)
     b.bsdf.inputs['Base Color'].default_value = tuple(tint) + (1,)
     b.bsdf.inputs['Roughness'].default_value = 0.02
-    b.bsdf.inputs['IOR'].default_value = 1.5
+    if spec_level is not None and 'Specular IOR Level' in b.bsdf.inputs:
+        b.bsdf.inputs['Specular IOR Level'].default_value = spec_level
+    b.bsdf.inputs['IOR'].default_value = ior
     b.bsdf.inputs['Transmission Weight'].default_value = 1.0
     nz = b.n('ShaderNodeTexNoise')
     nz.inputs['Scale'].default_value = 30.0
