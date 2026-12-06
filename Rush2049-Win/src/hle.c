@@ -196,11 +196,10 @@ static void built_free(Built *b)
 /* The lag the draws use moves towards that at most this share of the time between two draws: a change of the lag is the picture running
  * a little slower or faster (at most 10 %), never a jump back or forth of every car on screen */
 #define ARRIVAL_LAG_SLEW 0.1
-/* the default of HleView.extrapolateTicks: two ticks. The game draws a race's frame every two fields, and now and then (the game and sim
- * threads' order changes) a frame shows its own field's state and the next one three fields later: with frames that come at an even
- * pace, the one after such a gap is due a tick before it can come (measured: 14 holds of about two ticks in 30 s, each followed by a
- * jump of every car, at 50 ms) */
-#define VIEW_EXTRAPOLATE_TICKS 2.0
+/* the default of HleView.extrapolateTicks: three ticks, one of them the view's lead (VIEW_LEAD_TICKS), two the room for a frame that
+ * comes late (a peer's re-simulation after a rollback holds its frame back; at 250 ms and with four pages on one machine, frames two
+ * ticks late held the picture with one tick of room) */
+#define VIEW_EXTRAPOLATE_TICKS 3.0
 #define VIEW_BLEND_T_MAX 3.0
 /* the default of HleView.viewLead: one tick (measured at 50 ms and at 150 ms with 1 % loss: input to screen a tick sooner with no more
  * jitter; at two ticks every frame was carried on and a turn's first tick drawn wrong: 351 car jumps over 2 ft in 30 s) */

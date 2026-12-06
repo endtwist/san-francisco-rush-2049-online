@@ -25,6 +25,7 @@
 #include "native/types.h"          /* game_car (web_view_car_state) */
 #include "race/race_seats.h"       /* race_view_car */
 #include "race/race_spectate.h"    /* a spectator's watched car */
+#include "race/car_view_smooth.h"  /* the other cars eased after a rollback's correction: its stats */
 #include <emscripten/heap.h>        /* emscripten_resize_heap */
 #include "native/address_sort.h"   /* the holes in address order */
 #include "render/ghost_car.h"       /* the leaderboards' ghost car */
@@ -512,6 +513,16 @@ EMSCRIPTEN_KEEPALIVE void web_car_body_state(int car, unsigned out)
  * 4 f32 per car at out (16 cars' room); the number of cars, 0 when that tick is not among the last few. The net stats' jitter and
  * correction measures (web/online/src/net-stats.ts) */
 EMSCRIPTEN_KEEPALIVE int web_frame_cars(int tick, unsigned out) { return gcb_hle_frame_cars(tick, (float (*)[4])(uintptr_t)out); }
+
+/* what the easing of the other cars did in this match (race/car_view_smooth.h): car ticks drawn off their simulated pose, snaps past the
+ * snap distance, the largest offset in thousandths of a foot; 3 i32 at out */
+EMSCRIPTEN_KEEPALIVE void web_smooth_stats(unsigned out)
+{
+    CarViewSmoothStats s;
+    car_view_smooth_stats(&s);
+    int32_t *o = (int32_t *)(uintptr_t)out;
+    o[0] = (int32_t)s.eased_car_ticks; o[1] = (int32_t)s.snaps; o[2] = (int32_t)(s.max_offset_ft * 1000.0f);
+}
 
 /* ---- leaderboard runs (web/online/src/leaderboard-run.ts; web/README.md "Leaderboards") ----
  * A run for the boards is a match of one human seat from the direct start (gcb.h GcbMatchConfig.direct): single race, practice or stunt,

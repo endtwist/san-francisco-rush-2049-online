@@ -45,6 +45,7 @@ interface SimModule extends OnlineMatchModule, SpectatorModule {
   _web_snapshot_exclude(pairsPtr: number, count: number): number;
   _web_view_counts(outPtr: number): void;
   _web_car_bodies(outPtr: number): void;
+  _web_smooth_stats?(outPtr: number): void;
   _web_car_body_state(car: number, outPtr: number): void;
   _web_sim_take_frame(lenPtr: number): number;
   _web_sim_frame_bytes(outPtr: number): void;
@@ -343,6 +344,17 @@ class SimCore extends WorkerInstance {
   /** The local input's last value and its changes since the last step message (the input-to-display latency measure). */
   private lastPad = -1;
   private inputChanges: [number, number][] = [];
+  /** What the easing of the other cars did (race/car_view_smooth.h): car ticks drawn off their simulated pose, snaps, the largest offset. */
+  private smoothStats() {
+    const m = this.m;
+    if (!m._web_smooth_stats) return null;
+    const p = m._malloc(12);
+    m._web_smooth_stats(p);
+    const [easedCarTicks, snaps, maxOffsetMilliFt] = new Int32Array(m.HEAPU8.buffer, p, 3);
+    m._free(p);
+    return { easedCarTicks, snaps, maxOffsetFt: maxOffsetMilliFt / 1000 };
+  }
+
   /** The latency measure: how many ticks each posted frame's state is behind the simulation and behind the clock when it leaves
    *  (counts per whole tick, 0..15, the last one 15 and over). */
   private readonly frameAge = { behindSim: new Array<number>(16).fill(0), behindClock: new Array<number>(16).fill(0) };
@@ -755,6 +767,7 @@ class SimCore extends WorkerInstance {
                  ...this.frameBytes() },
         heavyFrames: this.heavySteps,
         frameAge: this.frameAge,
+        smooth: this.smoothStats(),
         spectators: this.spectators.summary(),
         buildBench: this.buildBench,
         cost: { all: { ...this.cost.all }, heavy: { ...this.cost.heavy },

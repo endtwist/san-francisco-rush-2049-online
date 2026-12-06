@@ -1595,7 +1595,7 @@ report.results = matches[0]?.results ?? null;
 report.perPage = logs.map((l) => ({
   page: l.page, name: l.name, phase: l.phase, where: l.where, seat: l.match?.seat, ticks: l.match?.ticks, ticksSimulated: l.match?.ticksSimulated,
   rollbacks: l.match?.rollbacks, maxRollbackDepth: l.match?.maxRollbackDepth, rollbackDepths: l.match?.rollbackDepths, frames: l.match?.frames,
-  beginMs: l.match?.beginMs, stats: l.match?.stats, cost: l.match?.cost, heavyFrames: l.match?.heavyFrames, buildBench: l.match?.buildBench, frameAge: l.match?.frameAge, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
+  beginMs: l.match?.beginMs, stats: l.match?.stats, cost: l.match?.cost, heavyFrames: l.match?.heavyFrames, buildBench: l.match?.buildBench, frameAge: l.match?.frameAge, smooth: l.match?.smooth, linkStates: l.match?.linkStates, memory: l.memory, audioFrames: l.audio?.frames,
   resultsOnScreens: l.results, connectionLost: l.match?.connectionLost, prewarmMs: l.match?.prewarmMs,
 }));
 // the "connection lost" notice: up at the end, or the player left, is a page that lost its race
