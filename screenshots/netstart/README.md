@@ -130,3 +130,7 @@ main-thread tasks over 16 ms 626 / 630 before, 118 / 111 after; main-thread mark
 - Local-car corrections from rollbacks (contacts with the remote car) still move the camera 1-2 ft a few times a race; the camera is not
   eased (car_view_smooth eases only the other cars).
 - The skipped unit test (`revalidate-real`) needs three match builds; the match module is unchanged here.
+
+## The performance gate
+
+`web/test/perf_gate.mjs` (load-independent figures: synchronous GL waits, thread CPU time, page allocation, full GCs, CPU long tasks, stale warm-up frames). Results, thresholds and verdicts: `gate/README.md` (before FAIL x3, after PASS x3).

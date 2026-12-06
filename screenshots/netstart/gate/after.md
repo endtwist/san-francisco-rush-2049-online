@@ -1,0 +1,7 @@
+| run | glBlockedMsPerFrame | cpuWorkP50Ms | cpuWorkP95Ms | cpuWorkP99Ms | allocMBps | jsHeapAllocMBps | buffersKeptMBps | fullGcPerMin | longTasks | longTasksWall | staleFrames | stepP95Ms | resimP95Ms | mismatches | load | pass |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| after1 | 0.04 | 7.18 | 14.73 | 22.74 | 6.95 | 6.95 | 0 | 5.94 | 0 | 2 | 0 | 46.2 | 17 | 0 | load before: 27.52 24.07 28.17; load after: 42.35 30.49 29.89 | PASS |
+| after2 | 0.04 | 6.72 | 15.36 | 26 | 8.61 | 8.51 | 0.1 | 8.71 | 0 | 31 | 0 | 51.8 | 17 | 0 | load before: 29.73 29.98 29.78; load after: 35.38 31.45 30.28 | PASS |
+| after3 | 0.05 | 7.33 | 14.27 | 19.09 | 8.31 | 8.31 | 0.1 | 7.82 | 0 | 2 | 0 | 39 | 17 | 0 | load before: 24.78 29.25 29.58; load after: 40.05 31.59 30.30 | PASS |
+
+Thresholds: glBlockedMsPerFrame <= 0.25 (no synchronous GL wait in a frame (after 0.04-0.05; before 25-51 ms a frame)); cpuWorkP95Ms <= 20 (the main thread's own work a frame, p95 (after 14.3-15.4; before 60-77)); cpuWorkP99Ms <= 35 (the same, p99 (after 19-26 on this loaded machine; before 104-159)); buffersKeptMBps <= 2 (no frame buffers left to the GC (after 0-0.1; before 21-32 MB/s)); allocMBps <= 12 (all page allocation incl. the JS heap (after 7-8.6; before 25-39 MB/s)); fullGcPerMin <= 15 (full collections a minute (after 6-8.7; before 42-66)); longTasks <= 1 (main-thread tasks with over 50 ms of CPU a race, the tests' own left out (after 0; before 0)); staleFrames <= 0 (no warm-up frame of a future tick at the start (after 0; before 3-16)); 0 mismatches.

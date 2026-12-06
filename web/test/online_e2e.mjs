@@ -330,6 +330,8 @@ async function workerSessions(cdp) {
   return workers;
 }
 
+/** --chrome-trace: settles once the trace is written (the browser stays open until then: a loaded machine takes a while to flush it). */
+let chromeTraceDone = null;
 const browser = await chromium.launch({
   headless: true,
   // --gl metal: the GPU (ANGLE on Metal) instead of SwiftShader
@@ -382,6 +384,41 @@ for (let i = 0; i < N; i++) {
   // --pack DIR: the pack in every page's store (view only: the match must hash the same with it); --pack-pages 0,1 for some only
   if (args.pack && (!args['pack-pages'] || args['pack-pages'].split(',').map(Number).includes(i))) await storePack(page, webUrl, pack);
   if (sound) await page.addInitScript(audioTap, { gate: false });
+  // --heap-usage S: the ArrayBuffer bytes the page takes from its workers' messages and those it transfers back (window.__rushChurn): what
+  // it keeps is left to its garbage collector (external memory, which drives full collections)
+  if (args['heap-usage']) await page.addInitScript(() => {
+    const churn = { received: 0, returned: 0 };
+    window.__rushChurn = churn;
+    const bytesIn = (v, depth = 0) => {
+      if (!v || typeof v !== 'object' || depth > 2) return 0;
+      if (v instanceof ArrayBuffer) return v.byteLength;
+      if (ArrayBuffer.isView(v)) return 0;   // a view's buffer counts where the buffer itself is listed (or not at all: a copy)
+      let n = 0;
+      for (const k of Object.keys(v)) n += bytesIn(v[k], depth + 1);
+      return n;
+    };
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (msg, transfer) {
+      const list = Array.isArray(transfer) ? transfer : transfer?.transfer;
+      if (list) for (const t of list) if (t instanceof ArrayBuffer) churn.returned += t.byteLength;
+      return post.call(this, msg, transfer);
+    };
+    const desc = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+    Object.defineProperty(Worker.prototype, 'onmessage', {
+      configurable: true,
+      get() { return desc.get.call(this); },
+      set(fn) {
+        desc.set.call(this, fn && ((e) => {
+          const d = e.data;
+          if (d && typeof d === 'object') {
+            if (d.bytes instanceof ArrayBuffer) churn.received += d.bytes.byteLength;
+            else churn.received += bytesIn(d);
+          }
+          return fn.call(this, e);
+        }));
+      },
+    });
+  });
   // --video 1 with --sound 1: the page's sound recorded too (audio_tap.mjs audioRecord): <out>/audio_page<i>_<k>.webm, and in
   // report.recordings the Date.now() its recording and the page's video began (their offset lines the two up)
   if (sound && args.video === '1') await page.addInitScript(audioRecord);
@@ -1152,15 +1189,36 @@ try {
   }
 
   // --chrome-trace S: a Chromium trace of every page and worker (GC, tasks, frames) from here (the race's start) for S s (<out>/chrome_trace.json)
+  // --chrome-trace-cats A,B,..: the trace's categories instead (web/test/perf_gate.mjs: toplevel,devtools.timeline,gpu,v8.gc)
   if (args['chrome-trace']) {
-    const cats = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'v8.gc',
-                  'disabled-by-default-v8.gc', 'blink.user_timing', 'gpu', 'viz', 'cc'];
+    const cats = args['chrome-trace-cats'] ? String(args['chrome-trace-cats']).split(',')
+      : ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'v8.gc',
+         'disabled-by-default-v8.gc', 'blink.user_timing', 'gpu', 'viz', 'cc'];
     await browser.startTracing(undefined, { path: path.join(out, 'chrome_trace.json'), categories: cats });
-    setTimeout(() => browser.stopTracing().then(() => say('chrome trace written')).catch((e) => say(`chrome trace: ${e.message || e}`)),
-      1000 * Number(args['chrome-trace']));
+    chromeTraceDone = new Promise((resolve) => setTimeout(() => browser.stopTracing().then(() => say('chrome trace written'))
+      .catch((e) => say(`chrome trace: ${e.message || e}`)).finally(resolve), 1000 * Number(args['chrome-trace'])));
   }
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', raceWaitS * 1000)));
   say('every page is racing');
+  // the race's start on each page's timeline (a user-timing mark: the Chromium trace's race window starts there)
+  if (args['chrome-trace']) await Promise.all(pages.map((p) => p.page.evaluate(() => performance.mark('rush-race')).catch(() => {})));
+  // --heap-usage S: each page's JS heap and ArrayBuffer backing stores (CDP Runtime.getHeapUsage) every 100 ms for S s of racing
+  // and the ArrayBuffer bytes it kept from its workers' messages so far (<out>/heap_usage.json: [ms, page, usedSize, kept bytes];
+  // web/test/perf_gate.mjs: the heap's rises plus the kept bytes' growth a second)
+  if (args['heap-usage']) {
+    const samples = [];
+    const t0Heap = Date.now();
+    const heapTimer = setInterval(() => {
+      if (Date.now() - t0Heap > 1000 * Number(args['heap-usage'])) {
+        clearInterval(heapTimer);
+        fs.writeFileSync(path.join(out, 'heap_usage.json'), JSON.stringify(samples));
+        return;
+      }
+      for (const p of pages)
+        Promise.all([p.cdp.send('Runtime.getHeapUsage'), p.page.evaluate(() => window.__rushChurn ?? null)])
+          .then(([h, c]) => samples.push([Date.now() - t0Heap, p.i, h.usedSize, c ? c.received - c.returned : null])).catch(() => {});
+    }, 100);
+  }
   if (teamPicks) {
     // the match request every page started from carries the picks, the same on every page
     const want = pages.map((p) => teamPicks[Math.min(p.i, teamPicks.length - 1)]);
@@ -1726,6 +1784,7 @@ if (args.video === '1') {
   fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
   for (const p of pages) await p.ctx.close().catch(() => {});   // a context's close writes its video
 }
+if (chromeTraceDone) await chromeTraceDone;
 await browser.close();
 if (remoteBrowser) await remoteBrowser.close().catch(() => {});
 process.exit(report.ok ? 0 : 1);

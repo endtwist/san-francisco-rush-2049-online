@@ -1,0 +1,6 @@
+/Users/joshuagross/Source/rush-2049-online-lanes/netstart/gate/after2_1: exit 1; load before: 29.73 29.98 29.78; load after: 35.38 31.45 30.28
+| run | glBlockedMsPerFrame | cpuWorkP50Ms | cpuWorkP95Ms | cpuWorkP99Ms | allocMBps | jsHeapAllocMBps | buffersKeptMBps | fullGcPerMin | longTasks | longTasksWall | staleFrames | stepP95Ms | resimP95Ms | mismatches | load | pass |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| after2_1 | 0.04 | 6.72 | 15.36 | 26 | 8.61 | 8.51 | 0.1 | 8.71 | 0 | 31 | 0 | 51.8 | 17 | 0 | load before: 29.73 29.98 29.78; load after: 35.38 31.45 30.28 | FAIL: cpuWorkP99Ms 26 > 16; allocMBps 8.61 > 8 |
+
+Thresholds: glBlockedMsPerFrame <= 0.1 (no synchronous GL wait in a frame); cpuWorkP99Ms <= 16 (the main thread's own work fits a 60 Hz frame); allocMBps <= 8 (no per-frame buffer churn (a new ~1 MB frame buffer 30 times a second is ~28 MB/s)); fullGcPerMin <= 15 (full collections no more often than the after build's (no external-memory pressure)); longTasks <= 1 (at most one main-thread task over 50 ms a race); staleFrames <= 0 (no warm-up frame of a future tick at the start); 0 mismatches.
