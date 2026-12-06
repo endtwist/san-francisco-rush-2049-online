@@ -29,9 +29,10 @@ export interface GameTimeline {
   advance(inputs: TickInputs): void;
   /**
    * Restore the state from before `tick` (the state after tick - 1), or from an older tick when that one was not kept:
-   * simulatedTick becomes tick - 1 or less, and NetMatch simulates the ticks between again.
+   * simulatedTick becomes tick - 1 or less, and NetMatch simulates the ticks between again. `speculative`: only speculative ticks are
+   * undone (NetMatchOptions.speculativeTicks), no rollback.
    */
-  rollbackTo(tick: number): void;
+  rollbackTo(tick: number, speculative?: boolean): void;
   /** The 64-bit state hash after `tick` (a tick the game simulated and still holds). */
   stateHash(tick: number): bigint;
   /** Throw the state away and start again from the match start (desync re-sync). */
@@ -113,7 +114,29 @@ export interface NetMatchOptions {
   /** A peer that cannot keep its simulation at the clock runs a little behind it instead (NetSession.simLagTicks, adapted each step);
    *  the host slows the match's clock while one does (ProtocolConfig.minRate, in `config`). */
   timeSync?: boolean;
+  /**
+   * After a step that reaches the session's target, simulate this many ticks more (0 or 1), the local seat on the pad held now and the
+   * others predicted, and go back from them at the next step. The game builds a frame of the state before each tick it simulates (its
+   * display list closes in the next field), so the newest frame shows the target's own state, a tick sooner, instead of the tick before
+   * it. What the frame shows is simulated, never extrapolated. The cost: the tick, and a restore of the target's kept state next step.
+   */
+  speculativeTicks?: number;
+  /**
+   * Re-simulation budget (ms of re-simulated ticks per step, on average; absent: no limit). A rollback that would cost more than the
+   * budget saved up waits (the step simulates on its predictions, the rollback stays pending and the next one joins it), at most
+   * MAX_ROLLBACK_DEFER steps. At a long round trip every canonical batch corrects a remote input, and re-simulating the whole window
+   * (30+ ticks) every step made the steps longer than a frame: the frames came late, the picture held and jumped. The local car is
+   * simulated on its own pad either way; the remote cars are corrected a few steps later, eased (race/car_view_smooth.h).
+   */
+  resimBudgetMs?: number;
 }
+
+/** A rollback waits for the re-simulation budget at most this many steps (~100 ms). */
+const MAX_ROLLBACK_DEFER = 6;
+/** The budget saved up is at most this many steps' worth. */
+const RESIM_CREDIT_STEPS = 8;
+/** The weight of the newest measure in the re-simulated tick's mean cost. */
+const RESIM_COST_WEIGHT = 1 / 16;
 
 /** Time sync: the lag grows this much (ticks) per step that ends behind the clock or held at the rollback window, and shrinks this much per
  *  step that keeps up; at most TIME_SYNC_MAX_LAG ticks. */
@@ -149,6 +172,21 @@ export class NetMatch {
   private readonly maxTicksWithFrame: number;
   private readonly answerAtOnce: boolean;
   private readonly timeSync: boolean;
+  private readonly speculativeTicks: number;
+  /** The first speculative tick the game holds (simulated past the last step's target), or null. */
+  private speculatedFrom: number | null = null;
+  /** The target whose state is kept for going back from the speculative ticks after it (OnlineMatchRun.keepTick), or null. */
+  keepForSpeculation: number | null = null;
+  /** Speculative ticks simulated, and steps that went back from them. */
+  speculated = 0;
+  speculationsUndone = 0;
+  private readonly resimBudgetMs: number;
+  /** The re-simulation budget saved up (ms), a re-simulated tick's mean cost (ms), and the steps the pending rollback has waited. */
+  private resimCredit = 0;
+  resimTickMs = 0.5;
+  private rollbackWaited = 0;
+  /** Rollbacks that waited for the budget (steps), and the most steps one waited. */
+  rollbacksDeferred = 0;
   /** The host frames' mean interval (ms) and the time of the last step. */
   private frameIntervalMs = TICK_MS;
   private lastStepAt: number | null = null;
@@ -177,6 +215,8 @@ export class NetMatch {
   private resync: DesyncRecord | null = null;
   /** Called with each desync record when it is found and again when its re-sync is done (the page logs it). */
   onDesync: ((d: DesyncRecord, phase: 'found' | 'recovered') => void) | null = null;
+  /** Tests (the desync probe): called for every desync verdict, this peer's or another's, before this peer re-syncs. */
+  onDesyncNotice: ((tick: number) => void) | null = null;
 
   constructor(opts: NetMatchOptions) {
     this.game = opts.game;
@@ -185,6 +225,8 @@ export class NetMatch {
     this.maxTicksWithFrame = opts.maxTicksWithFrame ?? Infinity;
     this.answerAtOnce = opts.answerAtOnce ?? false;
     this.timeSync = opts.timeSync ?? false;
+    this.speculativeTicks = Math.max(0, Math.min(1, opts.speculativeTicks ?? 0));
+    this.resimBudgetMs = opts.resimBudgetMs ?? Infinity;
     // the timeline on the lobby server's clock (every machine's estimate of it): a peer's tick is right from its first step, before any
     // PONG, whatever its own clock reads (two players' clocks a second or two apart made the first PONG and the first CANON each move
     // the peer's tick by that much)
@@ -217,12 +259,50 @@ export class NetMatch {
    * than that is spread over several frames (the ticks between the restored state and the rollback's tick are canonical, so
    * inputsFor gives their canonical records), and so is a catch-up.
    */
+  /** The newest tick simulated on the timeline's own inputs, the speculative ticks left out. */
+  get realSimulatedTick(): number {
+    return this.speculatedFrom !== null ? this.speculatedFrom - 1 : this.game.simulatedTick;
+  }
+
+  /** The game was moved outside a step (a re-sync, a probe): it holds no speculative tick to go back from. */
+  dropSpeculation(): void {
+    this.speculatedFrom = null;
+  }
+
   step(now: number): StepResult {
     const s = this.session;
     s.setLocalInput(this.game.readLocalPad(), now);
     for (const pkt of s.update(now)) this.transport.send(pkt.to, pkt.bytes);
-    const rollback = s.takeRollback();
-    if (rollback !== null && rollback <= this.game.simulatedTick) this.game.rollbackTo(rollback);
+    const spec = this.speculatedFrom;
+    const realBefore = this.realSimulatedTick;
+    // the re-simulation budget: a rollback that costs more than the budget saved up waits, a few steps at most (resimBudgetMs)
+    let takeRollback = s.rollbackPending;
+    if (takeRollback && Number.isFinite(this.resimBudgetMs)) {
+      this.resimCredit = Math.min(this.resimBudgetMs * RESIM_CREDIT_STEPS, this.resimCredit + this.resimBudgetMs);
+      const cost = (realBefore - s.pendingRollback! + 1) * this.resimTickMs;
+      if (cost > this.resimCredit && this.rollbackWaited < MAX_ROLLBACK_DEFER) {
+        takeRollback = false;
+        this.rollbackWaited++;
+        this.rollbacksDeferred++;
+      } else {
+        this.resimCredit = Math.max(0, this.resimCredit - cost);
+        this.rollbackWaited = 0;
+      }
+    } else if (Number.isFinite(this.resimBudgetMs)) this.resimCredit = Math.min(this.resimBudgetMs * RESIM_CREDIT_STEPS, this.resimCredit + this.resimBudgetMs);
+    // speculative ticks held and nothing new to simulate (no tick due, no rollback taken): the frame built from them stays as it is
+    if (spec !== null && !takeRollback && s.targetTickPeek(now) < spec) return this.finishStep(now, 0, null, false, false);
+    const rollback = takeRollback ? s.takeRollback() : null;
+    let restoreTo = rollback;
+    if (spec !== null) {
+      this.speculatedFrom = null;
+      s.undoSpeculation(spec);
+      if (restoreTo === null || spec < restoreTo) restoreTo = spec;
+    }
+    if (restoreTo !== null && restoreTo <= this.game.simulatedTick) {
+      const onlySpeculative = rollback === null;
+      if (onlySpeculative) this.speculationsUndone++;
+      this.game.rollbackTo(restoreTo, onlySpeculative);
+    }
     let simulated = 0;
     if (this.lastStepAt !== null)
       this.frameIntervalMs += (Math.min(now - this.lastStepAt, 1000) - this.frameIntervalMs) * FRAME_INTERVAL_WEIGHT;
@@ -242,17 +322,37 @@ export class NetMatch {
     let target = Math.min(sessionTarget, from + this.stepTicksAllowed);
     const cutForFrame = target === sessionTarget && target - from > Math.round(this.maxTicksWithFrame * scale);
     if (cutForFrame) target = sessionTarget - 2;
-    this.stepEnd = Math.max(from, target);
     this.stepReachesTarget = target === sessionTarget;
+    const speculate = this.speculativeTicks > 0 && this.stepReachesTarget && !cutForFrame && target >= 0 && s.role !== 'gathering' ? this.speculativeTicks : 0;
+    this.stepEnd = Math.max(from, target) + speculate;
+    this.keepForSpeculation = speculate ? target : null;
+    const resimTo = Math.min(target, realBefore);
+    let resimStart = resimTo > from ? performance.now() : 0;
     for (let t = from + 1; t <= target; t++) {
       this.game.advance(s.inputsFor(t));
       simulated++;
       if (this.resync && t === this.resync.tick) this.resyncPassed(t);
+      if (t === resimTo && resimStart) {   // the ticks simulated again (a rollback's, the speculative tick's): their mean cost
+        this.resimTickMs += ((performance.now() - resimStart) / (resimTo - from) - this.resimTickMs) * RESIM_COST_WEIGHT;
+        resimStart = 0;
+      }
     }
+    for (let k = 1; k <= speculate; k++) {
+      this.game.advance(s.speculativeInputsFor(target + k));
+      this.speculated++;
+    }
+    if (speculate) this.speculatedFrom = target + 1;
+    this.keepForSpeculation = null;
+    return this.finishStep(now, simulated, rollback, held, cutForFrame);
+  }
+
+  /** The rest of a step: the time sync, the re-sync's progress, the due hashes, the notices. */
+  private finishStep(now: number, simulated: number, rollback: number | null, held: boolean, cutForFrame: boolean): StepResult {
+    const s = this.session;
     // every role, the host too: the lag goes to the host with the inputs (the host's own counts there as well), and the host slows the
     // timeline clock for the largest (ProtocolConfig.minRate)
     if (this.timeSync) {
-      const behind = s.tickNow(now) - this.game.simulatedTick;
+      const behind = s.tickNow(now) - this.realSimulatedTick;
       // a step that re-simulated a rollback, or stopped two ticks short to build the frame in the next step (maxTicksWithFrame), is
       // behind by design, not for want of time: counting it put the view (and the player's own car) ever further behind the clock as
       // the rollbacks grew deeper with the round trip
@@ -262,7 +362,7 @@ export class NetMatch {
     } else s.simLagTicks = 0;
     if (this.resync) {
       this.resync.ticksResimulated += simulated;
-      if (this.game.simulatedTick >= this.resync.simulatedBefore) {
+      if (this.realSimulatedTick >= this.resync.simulatedBefore) {
         this.resync.recoveryMs = now - this.resync.foundAt;
         this.onDesync?.(this.resync, 'recovered');
         this.resync = null;
@@ -283,6 +383,7 @@ export class NetMatch {
         this.remember(this.majorities, n.tick, n.tally.majority);
         if (n.tally.minority.length === 0 && n.tally.agree.includes(s.seat)) this.game.hashAgreed?.(n.tick);
       }
+      if (n.type === 'desync') this.onDesyncNotice?.(n.tick);
       if (n.type === 'desync' && n.self) this.resyncFrom(n.tick, now);
     }
     return { simulated, rollback, notices };
@@ -306,7 +407,7 @@ export class NetMatch {
     const s = this.session;
     const own = this.reported.get(tick);
     const majority = this.majorities.get(tick);
-    const before = this.game.simulatedTick;
+    const before = this.realSimulatedTick;
     // a re-sync from the start that did not bring this peer back to the majority will not the next time either (it runs the same
     // ticks on the same inputs): re-simulating the whole race again at every hash tick only kept the view frozen and the game ever
     // further behind the clock. After one that failed, the next from the start waits RESYNC_FROM_START_BACKOFF_MS, doubling each time.
@@ -316,6 +417,7 @@ export class NetMatch {
       this.desyncsDeferred++;
       return;
     }
+    this.speculatedFrom = null;   // the game went back past them
     if (agreed !== null) s.rewindSim(agreed + 1);
     else {
       this.game.resetToStart();

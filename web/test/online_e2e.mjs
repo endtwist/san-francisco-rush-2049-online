@@ -213,6 +213,70 @@ const raceSeconds = Number(args['race-seconds'] || 0);
 // <out>/page<i><label>.cpuprofile (Chromium's DevTools format)
 // and each page's simulation worker's (page<i>_worker<label>.cpuprofile): a worker is a target of its own, reached through the page's
 // session (workerSessions)
+// ---- RUSH_DESYNC_PROBE=1: where the pages' states differ at a desync verdict's tick (web/online/src/browser/sim-worker.ts probe) ----
+// Each page's worker takes the state after the tick of each of its first desync verdicts (its own or another page's): the bytes the sim
+// hash covers and their 4 KB digests. Once every page has taken a tick (or 10 s after the first did), the pages whose digests differ
+// from the host's (page 0, else the largest group) are compared with it block by block: the differing bytes, and what the game holds
+// there (web_describe_address). report.probes; a line each.
+const probeOn = /(^|,)RUSH_DESYNC_PROBE=1(,|$)/.test(args.settings || '');
+const probeDone = new Set();
+const probeSeen = new Map();
+let probeBusy = false;
+async function compareProbes(final) {
+  const live = pages.filter((p) => !p.closed);
+  const all = await Promise.all(live.map((p) => p.page.evaluate(() => window.rushOnline.probes && window.rushOnline.probes()).catch(() => null)));
+  const ticks = new Set();
+  for (const m of all) for (const t of Object.keys(m || {})) ticks.add(Number(t));
+  for (const tick of [...ticks].sort((a, b) => a - b)) {
+    if (probeDone.has(tick)) continue;
+    if (!probeSeen.has(tick)) probeSeen.set(tick, Date.now());
+    const have = all.map((m, k) => (m && Array.isArray(m[tick]) ? k : -1)).filter((k) => k >= 0);
+    if (have.length < live.length && !final && Date.now() - probeSeen.get(tick) < 10000) continue;
+    probeDone.add(tick);
+    const key = (k) => all[k][tick].map((r) => `${r.start}:${r.digests.join(',')}`).join('|');
+    const groups = new Map();
+    for (const k of have) { const g = groups.get(key(k)) || []; g.push(k); groups.set(key(k), g); }
+    const entry = { tick, pages: have.map((k) => live[k].i), groups: [...groups.values()].map((g) => g.map((k) => live[k].i)), why: {}, diffs: [] };
+    for (let k = 0; k < live.length; k++) if (all[k] && typeof all[k][tick] === 'string') entry.why[live[k].i] = all[k][tick];
+    (report.probes ||= []).push(entry);
+    if (groups.size < 2) { say(`desync probe tick ${tick}: ${have.length} pages' states identical (groups ${JSON.stringify(entry.groups)})`); continue; }
+    const sorted = [...groups.values()].sort((a, b) => b.length - a.length);
+    const ref = (sorted.find((g) => g.some((k) => live[k].i === 0)) || sorted[0])[0];
+    for (const g of sorted) {
+      const k = g[0];
+      if (g.includes(ref)) continue;
+      const blocks = [];
+      all[ref][tick].forEach((r, ri) => {
+        const mine = all[k][tick][ri];
+        if (!mine || mine.start !== r.start) return;
+        r.digests.forEach((d, b) => { if (mine.digests[b] !== d && blocks.length < 64) blocks.push(r.start + b * 4096); });
+      });
+      const ask = (q, ranges) => live[q].page.evaluate(([t, rs]) => window.rushOnline.probeBytes(t, rs), [tick, ranges]).catch((e) => ({ bytes: [], what: [], error: String(e) }));
+      const ranges = blocks.map((a) => [a - (a % 4096) === a ? a : a, 4096]);
+      const [rb, mb] = await Promise.all([ask(ref, ranges), ask(k, ranges)]);
+      const runs = [];
+      blocks.forEach((a, bi) => {
+        const x = rb.bytes[bi] || [], y = mb.bytes[bi] || [];
+        for (let i = 0; i < Math.max(x.length, y.length); i++) {
+          if (x[i] === y[i]) continue;
+          const last = runs[runs.length - 1];
+          if (last && last.addr + last.len + 8 >= a + i) last.len = a + i - last.addr + 1;
+          else if (runs.length < 48) runs.push({ addr: a + i, len: 1 });
+        }
+      });
+      for (const r of runs) {
+        const off = (q) => { const bi = blocks.findIndex((a) => r.addr >= a && r.addr < a + 4096); const b = (q === ref ? rb : mb).bytes[bi] || []; const o = r.addr - blocks[bi]; return b.slice(o, o + Math.min(r.len, 32)).map((v) => v.toString(16).padStart(2, '0')).join(''); };
+        r.ref = off(ref); r.mine = off(k);
+      }
+      const what = await ask(k, runs.map((r) => [r.addr, 0]));
+      runs.forEach((r, i) => { r.what = what.what[i]; r.addr = '0x' + r.addr.toString(16); });
+      entry.diffs.push({ ref: live[ref].i, page: live[k].i, group: g.map((q) => live[q].i), blocks: blocks.length, runs });
+      say(`desync probe tick ${tick}: pages ${g.map((q) => live[q].i).join(',')} differ from page ${live[ref].i} in ${blocks.length} blocks: ` +
+        runs.slice(0, 12).map((r) => `${r.what} @${r.addr} (${r.len} B: ${r.ref} vs ${r.mine})`).join('; '));
+    }
+  }
+}
+
 async function profilePages(label) {
   const targets = pages.flatMap((p) => [{ i: p.i, name: `page${p.i}`, send: (m, q) => p.cdp.send(m, q) },
     ...[...(p.workers || [])].map((w) => ({ i: p.i, name: `page${p.i}_worker`, send: w.send }))]);
@@ -1296,6 +1360,12 @@ try {
   // --profile 1: each page's CPU profile for --profile-s seconds (default 8) mid-race (profilePages)
   await startProfile;
   if (args.profile) await profilePages('');
+  // RUSH_DESYNC_PROBE=1: the states the pages' workers took at the first desync verdicts' ticks, compared here as they come (compareProbes)
+  const probeTimer = probeOn ? setInterval(async () => {
+    if (probeBusy) return;
+    probeBusy = true;
+    try { await compareProbes(false); } catch (e) { say(`desync probe: ${e.message || e}`); } finally { probeBusy = false; }
+  }, 3000) : null;
   // the end, then ONLINE RESULTS (a progress line every 30 s)
   const progress = setInterval(async () => {
     const lines = [];
@@ -1328,6 +1398,7 @@ try {
     // --race-seconds S: the hashes are compared after S s of racing, the race still on (a battle the drone pilots never win by points)
     await sleep(raceSeconds * 1000);
     clearInterval(progress);
+    if (probeTimer) { clearInterval(probeTimer); while (probeBusy) await sleep(200); await compareProbes(true); }
     say(`${raceSeconds} s of racing: the hashes so far are compared (no results awaited)`);
   } else {
     try {
@@ -1335,6 +1406,7 @@ try {
       await raceEnd;
     } finally {
       clearInterval(progress);
+      if (probeTimer) clearInterval(probeTimer);
     }
     await Promise.all(live.map((p) => waitFor(p, 'ONLINE RESULTS', (s) => screenOf(s.where) === SC.RESULTS, 30000)));
     await sleep(1500);

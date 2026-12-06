@@ -16,6 +16,9 @@ export interface SimRunSettings {
   snapshotEvery: number | 'frontier';
   maxTicksPerStep: number;
   maxTicksWithFrame: number;
+  /** NetMatch speculativeTicks (RUSH_SPECULATE), resimBudgetMs (RUSH_RESIM_BUDGET_MS; 0: no budget). */
+  speculativeTicks?: number;
+  resimBudgetMs?: number;
   answerAtOnce: boolean;
   timeSync: boolean;
   /** The slowest the host runs the match's clock while a seat lags (ProtocolConfig.minRate; 1: never slower). */
@@ -34,6 +37,8 @@ export interface SimRunSettings {
   startGraceMs: number;
   autopilot: boolean;
   testDesyncTick: number | null;
+  /** Tests (RUSH_DESYNC_PROBE=1): at each of the first desync verdicts the state at its tick, for the test to compare between peers. */
+  desyncProbe?: boolean;
   /** RUSH_CAR_PROBE: every frame carries every car's body state (tests). */
   carProbe: boolean;
   /** Tests: the worker's own work is stretched to this many times its length (a CPU throttle's emulation: DevTools throttles pages,
@@ -87,6 +92,8 @@ export type ToSim =
   | { type: 'audio'; port: MessagePort; rate: number; sinc: boolean }
   | { type: 'audio-interp'; sinc: boolean }
   | { type: 'cut-network'; on: boolean }
+  /** Tests (the desync probe): bytes of the probed state at tick `tick` ([address, length] each), and what each address is. */
+  | { type: 'probe-bytes'; id: number; tick: number; ranges: [number, number][] }
   /** A spectator: its link to the timeline host is open (a first one, or a new host's): send the WATCH. */
   | { type: 'watch-hello' }
   /** A spectator: watch the next car in `direction` (+1 / -1). */
@@ -159,6 +166,9 @@ export type FromSim =
   /** A line of the game's for the page's console (the development sound trace: a worker's own console is not the page's). */
   | { type: 'print'; text: string }
   | { type: 'desync'; record: DesyncRecord; phase: 'found' | 'recovered' }
+  /** Tests (the desync probe): the state after hash tick `tick` taken (its 4 KB digests per snapshot range), or why not. */
+  | { type: 'probe'; tick: number; blocks: { start: number; digests: number[] }[] | null; why?: string }
+  | { type: 'probe-bytes'; id: number; bytes: (number[] | null)[]; what: string[] }
   /** A transferred channel's state (StarTransport.channelState). */
   | { type: 'link'; seat: number; linkId: number; state: 'open' | 'closed' }
   /** The venue's tables for the drawing instance, before the venue's first frame. */

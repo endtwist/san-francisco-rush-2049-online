@@ -95,6 +95,10 @@ export interface OnlineMatchRunOptions {
   maxTicksWithFrame?: number;
   /** NetMatch answerAtOnce: the host sends the canonical ticks as soon as an input arrives. */
   answerAtOnce?: boolean;
+  /** NetMatch speculativeTicks: the newest frame built from a tick simulated past the target (0: none). */
+  speculativeTicks?: number;
+  /** NetMatch resimBudgetMs: re-simulation ms per step on average before a rollback waits (absent: none waits). */
+  resimBudgetMs?: number;
   /** NetMatch timeSync: a peer that cannot keep up runs a little behind the clock instead. */
   timeSync?: boolean;
   /**
@@ -149,8 +153,8 @@ class WatchedTimeline implements GameTimeline {
     this.run.afterTick(inputs.tick);
     this.run.onTick?.(inputs.tick);
   }
-  rollbackTo(tick: number): void {
-    this.run.beforeRollback(tick, this.inner.simulatedTick);
+  rollbackTo(tick: number, speculative = false): void {
+    this.run.beforeRollback(tick, this.inner.simulatedTick, speculative);
     const restoreMs0 = this.run.snapshots.restoreMs;
     this.inner.rollbackTo(tick);
     this.run.stepCost.restoreMs += this.run.snapshots.restoreMs - restoreMs0;
@@ -277,6 +281,8 @@ export class OnlineMatchRun {
       maxTicksWithFrame: this.opts.maxTicksWithFrame,
       answerAtOnce: this.opts.answerAtOnce,
       timeSync: this.opts.timeSync,
+      speculativeTicks: this.opts.speculativeTicks,
+      resimBudgetMs: this.opts.resimBudgetMs,
     });
   }
 
@@ -395,6 +401,7 @@ export class OnlineMatchRun {
    * catch-up that stops short of the newest canonical tick).
    */
   keepTick(tick: number): boolean {
+    if (this.netMatch && this.netMatch.keepForSpeculation === tick) return true;   // the next step goes back here from the speculative tick
     const newest = this.snapshots.newestKept;
     if (newest === null || tick - newest >= this.keepSpacing) return true;
     if (this.corrupted && this.corrupted.tick === tick) return true; // the forced desync's tick: no rollback goes back past it
@@ -455,8 +462,8 @@ export class OnlineMatchRun {
     return { lo, bytes };
   }
 
-  private digestBlocks(): { start: number; digests: number[] }[] {
-    const { lo: base, bytes: mem } = this.hashedImage();
+  private digestBlocks(image = this.hashedImage()): { start: number; digests: number[] }[] {
+    const { lo: base, bytes: mem } = image;
     return this.snapshots.ranges().map(([lo, hi]) => {
       const digests: number[] = [];
       for (let b = lo; b < hi; b += 4096) {
@@ -467,6 +474,22 @@ export class OnlineMatchRun {
       }
       return { start: lo, digests };
     });
+  }
+
+  /**
+   * Tests (RUSH_DESYNC_PROBE: where peers' states differ, in the simulation worker): the state after hash tick `tick` as the sim hash
+   * covers it (the snapshot's ranges, the hash's holes zeroed) and its 4 KB digests. The game goes back to that state (a hash tick on
+   * canonical inputs is kept) and NetMatch simulates the ticks after it again. Null when the state there is not kept.
+   */
+  probeState(tick: number): { lo: number; bytes: Uint8Array; blocks: { start: number; digests: number[] }[] } | null {
+    if (!this.netMatch || this.timeline.simulatedTick < tick || this.snapshots.keptAtOrBefore(tick) !== tick) return null;
+    this.beforeRollback(tick + 1, this.timeline.simulatedTick);
+    this.timeline.rollbackTo(tick + 1);
+    this.netMatch.dropSpeculation();
+    this.netMatch.session.rewindSim(this.timeline.simulatedTick + 1);
+    if (this.timeline.simulatedTick !== tick) return null;
+    const image = this.hashedImage();
+    return { ...image, blocks: this.digestBlocks(image) };
   }
 
   /**
@@ -553,8 +576,8 @@ export class OnlineMatchRun {
   }
 
   /** @internal WatchedTimeline */
-  beforeRollback(tick: number, simulated: number): void {
-    this.rollbacks.push({ to: tick, depth: simulated - tick + 1 });
+  beforeRollback(tick: number, simulated: number, speculative = false): void {
+    if (!speculative) this.rollbacks.push({ to: tick, depth: simulated - tick + 1 });
     for (const t of [...this.hashes.keys()]) if (t >= tick) this.hashes.delete(t);
     if (this.overTick !== null && this.overTick >= tick) {
       this.overTick = null;

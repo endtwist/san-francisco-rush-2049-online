@@ -124,7 +124,7 @@ export interface SessionObserver {
  *  ticks raise the delay by a tick; ON_TIME_TICKS canonical ticks with none lower it by one. */
 const LATE_RAISE = 3;
 const LATE_WINDOW = 60;
-const ON_TIME_TICKS = 1800;
+const ON_TIME_TICKS = 600;
 
 /** Host: a seat's lag (its INPUTs) counts for the timeline clock's rate this long after it came. */
 const LAG_FRESH_MS = 1000;
@@ -135,6 +135,10 @@ const CONNECTED_MS = 300;
 /** Adaptive window: the samples it looks back over (about 2 s of canonical batches or inputs), and the margin past the largest. */
 const ADAPT_SAMPLES = 120;
 const WINDOW_MARGIN = 2;
+/** Host, adaptive window: until a seat's inputs have given this many lateness samples, the host waits for them as long as it may
+ *  (maxLateTicksAdaptive). A wait sized from no samples (maxLateTicks, 5 ticks) repeated the last input of every seat more than ~80 ms
+ *  away for the race's first inputs: each repeat corrected that player's own car, and three raised their input delay for good. */
+const LATE_WAIT_SETTLE_SAMPLES = 30;
 
 export class NetSession {
   readonly cfg: ProtocolConfig;
@@ -214,6 +218,7 @@ export class NetSession {
     this.cfg = { ...DEFAULT_CONFIG, ...opts.config };
     this.baseInputDelay = this.cfg.inputDelay;
     this.baseMaxLate = this.cfg.maxLateTicks;
+    if (this.cfg.adaptiveWindow) this.cfg.maxLateTicks = this.cfg.maxLateTicksAdaptive;   // no lateness measured yet (LATE_WAIT_SETTLE_SAMPLES)
     this.adaptedWindow = this.cfg.rollbackWindow;
     this.match = opts.match;
     this.timeline = { anchorClock: opts.match.startMs, anchorTick: 0, rate: 1 };
@@ -297,6 +302,19 @@ export class NetSession {
     return t;
   }
 
+  /** targetTick without counting a hold. */
+  targetTickPeek(now: number): number {
+    return Math.min(Math.floor(this.tickNow(now)), this.log.last + this.rollbackWindow);
+  }
+
+  /** Whether a rollback is waiting (takeRollback would return a tick), and its tick. */
+  get rollbackPending(): boolean {
+    return this.rollback !== null;
+  }
+  get pendingRollback(): number | null {
+    return this.rollback;
+  }
+
   /** Earliest tick whose simulation used wrong inputs (restore the state before it), or null. */
   takeRollback(): number | null {
     const r = this.rollback;
@@ -313,6 +331,21 @@ export class NetSession {
   /** Inputs (canonical or predicted) for tick t. Call in tick order after takeRollback(). */
   inputsFor(t: number): TickInputs {
     return this.predictor.inputsFor(t, (k) => this.localInputs.get(k) ?? this.ownLastCanon());
+  }
+
+  /**
+   * Inputs for a speculative tick past the ticks scheduled so far (NetMatch speculativeTicks): as inputsFor, the local seat's input the
+   * newest one scheduled (the pad held now). The game simulates it only to build the frame of the tick before it, and goes back from it
+   * at the next step (undoSpeculation).
+   */
+  speculativeInputsFor(t: number): TickInputs {
+    const held = this.localInputs.get(this.lastScheduled) ?? this.ownLastCanon();
+    return this.predictor.inputsFor(t, (k) => this.localInputs.get(k) ?? held);
+  }
+
+  /** The game went back from its speculative ticks to the state after tick - 1: their predictions are forgotten (a pending rollback stays). */
+  undoSpeculation(tick: number): void {
+    this.predictor.rewind(tick);
   }
 
   /** Hash ticks that are canonical and simulated but not yet reported. */
@@ -418,7 +451,8 @@ export class NetSession {
   private canonLags: number[] = [];
   private seatLateness = new Map<number, number[]>();
 
-  /** Peer, adaptive window: a CANON grew the log; the lag of its newest tick behind this peer's clock sets the window. */
+  /** Adaptive window: the log grew (a peer: a CANON; the host: ticks it finalised); the lag of its newest tick behind this machine's clock
+   *  sets the window. */
   private adaptWindow(now: number) {
     if (!this.cfg.adaptiveWindow) return;
     this.canonLags.push(this.tickNow(now) - this.log.last);
@@ -435,8 +469,11 @@ export class NetSession {
     l.push(Math.max(0, -lead));
     if (l.length > ADAPT_SAMPLES) l.shift();
     let worst = 0;
-    for (const v of this.seatLateness.values()) for (const x of v) if (x > worst) worst = x;
-    this.cfg.maxLateTicks = Math.min(this.cfg.maxLateTicksAdaptive, Math.max(this.baseMaxLate, Math.ceil(worst) + 1));
+    for (const v of this.seatLateness.values()) {
+      if (v.length < LATE_WAIT_SETTLE_SAMPLES) worst = Infinity;
+      for (const x of v) if (x > worst) worst = x;
+    }
+    this.cfg.maxLateTicks = Math.min(this.cfg.maxLateTicksAdaptive, Math.max(this.baseMaxLate, Math.ceil(worst) + WINDOW_MARGIN));
   }
 
   /** The tick this peer's simulation and view are at now, fractional: the timeline's tick less the time sync's lag (simLagTicks). */
@@ -718,7 +755,12 @@ export class NetSession {
     }
     this.updateRate(now);
     const hostTick = this.currentTick(now);
+    const lastBefore = this.log.last;
     if (hostTick >= 0) for (const rec of host.advance(hostTick)) this.confirmLocal(rec);
+    // the host predicts past its newest canonical tick too (its own car, the peers' inputs not in yet): its window follows how far its
+    // log trails its clock (the wait for the latest seat's input), as a peer's follows its canonical ticks' arrival. Held at the base
+    // window, a host 200 ms from a peer stalled every few frames (its own car's input to screen 18 ticks at 400 ms).
+    if (this.log.last > lastBefore) this.adaptWindow(now);
     for (const [s, l] of this.links) this.sendCanonTo(s, l, now);
 
     const iv = this.cfg.hashInterval;

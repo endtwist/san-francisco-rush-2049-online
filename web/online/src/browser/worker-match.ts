@@ -59,6 +59,18 @@ export const MAX_INPUT_DELAY = 3;
  * its delay, up to MAX_INPUT_DELAY.
  */
 export const INPUT_DELAY = 0;
+/**
+ * Ticks per worker step at most (per 60 Hz frame: NetMatch scales them for a slower worker), and in a step that builds the frame. The worker
+ * has its own thread: a step that re-simulates a deep rollback whole delays only its own next step, where spreading it over steps put the
+ * newest frame (the local car) a step or more behind for every rollback past 4 ticks (at 150 ms and over, nearly every step). A re-simulated
+ * tick costs ~0.3 ms (the view off), so a whole rollback window's (40) is ~13 ms.
+ */
+const MAX_TICKS_PER_STEP = 48;
+const MAX_TICKS_WITH_FRAME = 48;
+/** NetMatch speculativeTicks (RUSH_SPECULATE): the newest frame shows the target's own state, a tick sooner (a tick simulated past it). */
+const SPECULATIVE_TICKS = 1;
+/** NetMatch resimBudgetMs (RUSH_RESIM_BUDGET_MS, 0: none): a worker step re-simulates ~5 ms on average; a costlier rollback waits a few steps. */
+const RESIM_BUDGET_MS = 5;
 /** The slowest match clock (RUSH_MIN_RATE): 5 % slower than real time at most, a pitch the sound takes without notice. */
 const DEFAULT_MIN_RATE = 0.95;
 /** The renderer's warm-up before tick 0: up to this many of the race's first ticks, ending this long before tick 0 at the latest. */
@@ -180,6 +192,18 @@ export class WorkerMatch {
       leftRace: false,
     };
     ctx.page.matches.push(this.log);
+    if (ctx.settings.RUSH_DESYNC_PROBE === '1') {
+      // tests (the desync probe): the states the worker took at desync verdicts' ticks, for online_e2e to compare between the pages
+      Object.assign(ctx.page as unknown as Record<string, unknown>, {
+        probes: () => Object.fromEntries(this.probes),
+        probeBytes: (tick: number, ranges: [number, number][]) =>
+          new Promise((resolve) => {
+            const id = ++this.probeAsked;
+            this.probeAnswers.set(id, resolve);
+            this.post({ type: 'probe-bytes', id, tick, ranges });
+          }),
+      });
+    }
     const screens = ctx.screensCanvas;
     this.canvas = document.createElement('canvas');
     this.canvas.width = screens.width;
@@ -194,6 +218,11 @@ export class WorkerMatch {
       void this.close();
     });
   }
+
+  /** Tests (the desync probe): the worker's probes by tick (4 KB digests per range, or why there is none), and the answers awaited. */
+  private readonly probes = new Map<number, { start: number; digests: number[] }[] | string | null>();
+  private readonly probeAnswers = new Map<number, (v: unknown) => void>();
+  private probeAsked = 0;
 
   cutNetwork(on = true) {
     this.networkCut = on;
@@ -214,8 +243,10 @@ export class WorkerMatch {
     const s = this.ctx.settings;
     return {
       snapshotEvery: s.RUSH_SNAPSHOT_EVERY ? Number(s.RUSH_SNAPSHOT_EVERY) : 'frontier',
-      maxTicksPerStep: Number(s.RUSH_MAX_TICKS_PER_FRAME || 8),
-      maxTicksWithFrame: Number(s.RUSH_MAX_TICKS_WITH_FRAME || 4),
+      maxTicksPerStep: Number(s.RUSH_MAX_TICKS_PER_FRAME || MAX_TICKS_PER_STEP),
+      maxTicksWithFrame: Number(s.RUSH_MAX_TICKS_WITH_FRAME || MAX_TICKS_WITH_FRAME),
+      speculativeTicks: Number(s.RUSH_SPECULATE ?? SPECULATIVE_TICKS),
+      resimBudgetMs: Number(s.RUSH_RESIM_BUDGET_MS ?? RESIM_BUDGET_MS),
       answerAtOnce: s.RUSH_NET_ANSWER_AT_ONCE !== '0',
       timeSync: s.RUSH_TIME_SYNC !== '0',
       minRate: Number(s.RUSH_MIN_RATE || DEFAULT_MIN_RATE),
@@ -230,6 +261,7 @@ export class WorkerMatch {
       startGraceMs: Number(s.RUSH_START_GRACE_MS || 6000),
       autopilot: s.RUSH_ONLINE_AUTOPILOT === '1',
       testDesyncTick: s.RUSH_TEST_DESYNC_TICK ? Number(s.RUSH_TEST_DESYNC_TICK) : null,
+      desyncProbe: s.RUSH_DESYNC_PROBE === '1',
       carProbe: this.ctx.carProbeEvery > 0,
       slowdown: Number(s.RUSH_SIM_SLOWDOWN || 1),
       buildBenchFrom: s.RUSH_BUILD_BENCH ? Number(s.RUSH_BUILD_BENCH) : null,
@@ -596,6 +628,14 @@ export class WorkerMatch {
             (d.differences?.length ? d.differences.slice(0, 4).join('; ') : 'none found'));
         break;
       }
+      case 'probe':
+        this.probes.set(msg.tick, msg.blocks ?? msg.why ?? null);
+        console.log(`[online] desync probe at tick ${msg.tick}: ${msg.blocks ? `${msg.blocks.reduce((a, b) => a + b.digests.length, 0)} blocks` : msg.why}`);
+        break;
+      case 'probe-bytes':
+        this.probeAnswers.get(msg.id)?.({ bytes: msg.bytes, what: msg.what });
+        this.probeAnswers.delete(msg.id);
+        break;
       case 'rumble':
         break;
       case 'watch-ended':

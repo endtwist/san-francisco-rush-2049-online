@@ -66,6 +66,8 @@ const post = (m: FromSim, transfer: Transferable[] = []) => (self as unknown as 
 const VIEW_COUNTS = 9;
 const CAR_BODIES_COUNTS = 19;   // online-page.ts CAR_BODIES_COUNTS
 const AUDIO_PULL_FRAMES = 2048; // web_main.c WEB_AUDIO_FRAMES
+/** Tests (the desync probe): the states kept for the first so many desync verdicts. */
+const PROBES_KEPT = 3;
 const LOG_EVERY_STEPS = 30;
 const HEAVY_STEPS_KEPT = 400;
 const round2 = (x: number) => Math.round(x * 100) / 100;
@@ -393,6 +395,8 @@ class SimCore extends WorkerInstance {
       maxTicksWithFrame: s.maxTicksWithFrame,
       answerAtOnce: s.answerAtOnce,
       timeSync: s.timeSync,
+      speculativeTicks: s.speculativeTicks ?? 0,
+      resimBudgetMs: s.resimBudgetMs ? s.resimBudgetMs : undefined,
       config: {
         hostArbiter: 'lobby',
         adaptiveInputDelay: s.adaptiveInputDelay,
@@ -464,9 +468,30 @@ class SimCore extends WorkerInstance {
       canonArrived: (tick, lag) => this.canons.push([tick, lag]),
     };
     this.run.net.onDesync = (record, phase) => post({ type: 'desync', record: { ...record }, phase });
+    if (this.settings.desyncProbe) this.run.net.onDesyncNotice = (tick) => this.probe(tick);
     this.started = true;
     post({ type: 'started' });
     this.loop();
+  }
+
+  /** Tests (the desync probe): the states taken at the first desync verdicts' ticks (the hashed bytes from `lo`). */
+  private readonly probes = new Map<number, { lo: number; bytes: Uint8Array }>();
+  private probe(tick: number) {
+    if (this.probes.size >= PROBES_KEPT || this.probes.has(tick)) return;
+    const got = this.run.probeState(tick);
+    if (!got) {
+      post({ type: 'probe', tick, blocks: null, why: `the state after tick ${tick} is not kept (simulated ${this.run.timeline.simulatedTick})` });
+      return;
+    }
+    this.probes.set(tick, { lo: got.lo, bytes: got.bytes });
+    post({ type: 'probe', tick, blocks: got.blocks });
+  }
+
+  probeBytes(id: number, tick: number, ranges: [number, number][]) {
+    const p = this.probes.get(tick);
+    const bytes = ranges.map(([a, n]) =>
+      p && a >= p.lo && a < p.lo + p.bytes.length ? Array.from(p.bytes.subarray(a - p.lo, Math.min(a - p.lo + n, p.bytes.length))) : null);
+    post({ type: 'probe-bytes', id, bytes, what: ranges.map(([a]) => this.run.describeAddress(a)) });
   }
 
   /** One step, then the next at the session's next tick (at once while the simulation is behind the clock). */
@@ -757,6 +782,9 @@ class SimCore extends WorkerInstance {
         stallTicks: this.stallTicks,
         longSteps: this.longSteps,
         stats: { ...s, rttMs: run.net.session.rttMs, canonicalTick: run.net.session.log.last, resyncs: run.net.resyncs, ...this.timing,
+                 speculated: run.net.speculated, speculationsUndone: run.net.speculationsUndone, rollbacksDeferred: run.net.rollbacksDeferred,
+                 resimTickMs: Math.round(run.net.resimTickMs * 1000) / 1000, rollbackWindow: run.net.session.rollbackWindow,
+                 maxLateTicks: run.net.session.cfg.maxLateTicks,
                  steps: this.steps, framesRecorded: v.frames, framesSkipped: v.skipped, audioMixed: v.audioMixed, audioSkipped: v.audioSkipped,
                  texHits: v.texHits, texMisses: v.texMisses, texResets: v.texResets, postRaceHidden: v.postRaceHidden, frameBuildMs: v.us / 1000, hashesNotHeld: run.net.hashesNotHeld,
                  desyncsSuperseded: run.net.desyncsSuperseded, desyncsDeferred: run.net.desyncsDeferred, soundFramesDropped: this.soundFramesDropped, datagramsDropped: this.datagramsDropped, clockStepsTaken: run.net.session.clockSteps, clockPongsRejected: run.net.session.clockRejected, agreedTick: snaps.agreedTick ?? -2, agreedPromotions: snaps.agreedPromotions,
@@ -1112,6 +1140,9 @@ self.onmessage = (e: MessageEvent<ToSim>) => {
         break;
       case 'cut-network':
         core.cutNetwork(msg.on);
+        break;
+      case 'probe-bytes':
+        core.probeBytes(msg.id, msg.tick, msg.ranges);
         break;
       case 'stop':
         core.stop();
