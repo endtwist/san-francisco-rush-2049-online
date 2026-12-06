@@ -58,7 +58,7 @@ BAY_HOUSE = [('garage', 4.5, 27.5, 2, 23), ('pilaster', 2, 4.5, 0, 25, 0.12), ('
 # colour lifted to a value that reads under the street's light: the texture's walls are near-black, its trim highlights grey)
 BAY_COLOURS = {'house': 'bay', 'wall_px': (0, 3, 44, 110), 'trim_px': (0, 32, 115, 128), 'trim_pct': 85,
                'wall_tex': ('distressed_painted_planks', 1.6), 'trim_tex': ('painted_plaster_wall', 2.0), 'floors': (0.035, 0.03),
-               'trim_paint': (0.2, 0.185, 0.14), 'trim_from_tex': 0.19, 'garage_lift': 2.2}
+               'trim_paint': (0.2, 0.185, 0.14), 'trim_from_tex': 0.07, 'garage_lift': 2.2}   # (lane 8: 0.19 -> 0.07, GL's dark trim)
 
 # the Italianate fronts (50c6 teal, 7e86 maroon: one house type, each with its own openings), as phase 1 read them
 ITAL = {'wall_px': (3, 5, 36, 94), 'trim_px': (0, 16, 116, 126), 'wall_tex': ('painted_plaster_wall', 2.5), 'trim_tex': ('concrete_wall_003', 2.0)}
@@ -191,7 +191,7 @@ STRUCT = {
     # them in riveted rails and raised panels, a lamp over it whose light pools on the leaf (the bright patch the original paints there)
     0xca5a7d5f82036f7f: {
         'wall_px': (8, 24, 14, 50), 'trim_px': (3, 8, 20, 50), 'wall_tex': ('metal_plate', 1.2), 'trim_tex': ('metal_plate', 0.8),
-        'wall_metal': 0.35, 'trim_metal': 0.6, 'floors': (0.1, 0.1), 'wall_rough': 0.35,
+        'wall_metal': 0.0, 'trim_metal': 0.15, 'floors': (0.1, 0.1), 'wall_rough': 0.6,   # (lane 8: was 0.35 / 0.6 / 0.35 -- it mirrored the chevrons' yellow)
         'elements': [('pilaster', 3, 8, 2, 62, 0.24), ('box', 3, 61, 55, 62, 0.24), ('box', 3, 61, 2, 8, 0.16),
                      ('box', 8, 56, 11, 15, 0.07), ('box', 8, 56, 30, 34, 0.07), ('box', 8, 56, 50, 54, 0.09),
                      ('rivets', 8, 56, 12.5, 13.5, 0.03), ('rivets', 8, 56, 31.5, 32.5, 0.03), ('rivets', 8, 56, 51.5, 52.5, 0.03),

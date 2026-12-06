@@ -98,7 +98,14 @@ def gl_tint(key):
             m_ = a_.max(1) >= 150
             _GL_TINT[k] = np.median(a_[m_], 0) / 255 if m_.mean() >= 0.25 else np.ones(3, np.float32)
         _GL_TINT[-1] = np.ones(3, np.float32)
+    if key in GL_TINT_OVERRIDE:
+        return np.asarray(GL_TINT_OVERRIDE[key], np.float32)
     return _GL_TINT.get(DRAWN_AS.get(key, key), _GL_TINT.get(key, np.ones(3, np.float32)))
+
+
+# (phase 1h lane 8: ca5a's vertex colours are pure cyan (0, 255, 255) -- multiplied in, its olive steel read flat green with a green
+# lamp at 1387/1429, where GL draws it grey (60,61,46): the GL renderer does not draw that cyan into it. Its texels' own colour)
+GL_TINT_OVERRIDE = {0xca5a7d5f82036f7f: (1.0, 1.0, 1.0)}
 
 
 def _floor(lin, f):
@@ -533,6 +540,9 @@ def struct_materials(key, tex, st, pbr, art, tex_dir):
             vals, cnt = np.unique(np.round(cand, 3), axis=0, return_counts=True)
             tl_ = srgb2lin(vals[np.argmax(cnt)])
             tp = tl_ * (st['trim_from_tex'] / max(float(tl_ @ LUM), 1e-4))
+            # (phase 1h lane 8: lit as the game lights it, like the wall -- the texel's teal under the street's warm vertex light is
+            # GL's dark brown; untinted at 0.19 the trim read white-cream: the reviewer's "white-trimmed Victorians")
+            tp = tp * (gl_tint(int(key, 16)) if GL_TINT_ON else 1.0)
     if painted:   # (SF trim: painted, kept)
         trim = paint(f'of_fac1b_{key}_trim', tp, st.get('trim_rough', 0.42))
         trim_l = tp
