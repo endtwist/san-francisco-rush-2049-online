@@ -53,6 +53,8 @@ export interface SimRunSettings {
   /** Tests (RUSH_TEST_CLOCK_MS): this machine's wall clock (Date.now) runs this many ms off the true time, as two players' machines'
    *  clocks differ; the page's own Date.now is shifted by the test harness (web/test/online_e2e.mjs --clock-skew). 0: none. */
   clockSkewMs: number;
+  /** Tests (RUSH_NET_TRACE=1): every step carries its StepTrace (the page keeps them with its display frames: window.rushNetTrace). */
+  trace?: boolean;
 }
 
 export type ToSim =
@@ -92,6 +94,8 @@ export type ToSim =
   | { type: 'audio'; port: MessagePort; rate: number; sinc: boolean }
   | { type: 'audio-interp'; sinc: boolean }
   | { type: 'cut-network'; on: boolean }
+  /** A frame message's buffer, back for the worker's next frames once the page copied the frame out (WorkerInstance.framePool). */
+  | { type: 'frame-buffer'; buffer: ArrayBuffer }
   /** Tests (the desync probe): bytes of the probed state at tick `tick` ([address, length] each), and what each address is. */
   | { type: 'probe-bytes'; id: number; tick: number; ranges: [number, number][] }
   /** A spectator: its link to the timeline host is open (a first one, or a new host's): send the WATCH. */
@@ -118,6 +122,44 @@ export interface StepSample {
   rollbackDepth: number | null;
   stalled: boolean;
   behindTicks: number;
+  /** RUSH_NET_TRACE=1 only: the step in detail (StepTrace). */
+  trace?: StepTrace;
+}
+
+/**
+ * Tests (RUSH_NET_TRACE=1): one worker step in detail. Times are the wall clock at performance.now's resolution (wall-clock.ts), so the
+ * page lines them up with its display frames.
+ */
+export interface StepTrace {
+  /** When the step began, and its parts (ms): the protocol and the ticks (run.step), the frame's take and post. */
+  at: number;
+  stepMs: number;
+  postMs: number;
+  /** The newest tick simulated after the step, the newest canonical tick, the session's tick now (fractional). */
+  simulated: number;
+  canonical: number;
+  tickNow: number;
+  /** Ticks simulated, re-simulated, the rollback's depth (0: none), the snapshot saves and their time, the restores' time. */
+  ticks: number;
+  resimTicks: number;
+  depth: number;
+  saves: number;
+  saveMs: number;
+  restoreMs: number;
+  /** The ticks' own time less the saves (ms), the recording ticks' (their frame's build). */
+  tickMs: number;
+  recordedTickMs: number;
+  /** The session: its rollback window, the time sync's lag, the host's wait for late inputs (ticks), the round trip (ms), the clock offset. */
+  window: number;
+  simLag: number;
+  maxLate: number;
+  rttMs: number;
+  clockOffsetMs: number;
+  inputDelay: number;
+  /** The speculative tick paused, the steps' mean time (ms), the worker's module memory (MB). */
+  specPaused: boolean;
+  stepMean: number;
+  heapMB: number;
 }
 
 /** What the page follows of the session after each step (the "connection lost" notice, the race's end). */
@@ -148,7 +190,8 @@ export type FromSim =
   /** A datagram to send (the page owns the WebRTC star). */
   | { type: 'send'; to: number; bytes: Uint8Array }
   /** A built frame: web_sim_take_frame's message (the drawing instance takes it as it is), with the car bodies' counters. */
-  | { type: 'frame'; bytes: ArrayBuffer; warm: boolean; bodyCounts: Int32Array; carBodies: number[][] | null }
+  /** A built frame: its message is the first `length` bytes of `bytes`, a buffer of the worker's pool the page sends back ('frame-buffer'). */
+  | { type: 'frame'; bytes: ArrayBuffer; length: number; warm: boolean; bodyCounts: Int32Array; carBodies: number[][] | null }
   /** After every step: the clock, the session's state, the step's sample and the measurement hooks' events since the last. */
   | {
       type: 'step';

@@ -246,6 +246,9 @@ export function resultsReport(r: OnlineResults): RaceResults | undefined {
   };
 }
 
+/** /api/health requests the server clock's estimate takes the shortest of (LobbyScreensHost.measureServerClock). */
+const SERVER_CLOCK_SAMPLES = 5;
+
 export class LobbyScreensHost {
   readonly state: OnlineState = emptyState();
   /** The raw match request of the current race (for NetMatch), or null. */
@@ -347,13 +350,30 @@ export class LobbyScreensHost {
     return this.now() + this.serverOffsetMs;
   }
 
+  /**
+   * The lobby server's clock against this machine's, from /api/health: SERVER_CLOCK_SAMPLES requests, the one with the shortest round trip
+   * taken, its server time put at the middle of the trip. Every machine's tick 0 is the match's startAt on this estimate, and a peer's
+   * timeline clock starts from it until the host's PONGs come: one sample's error (the whole trip back, plus however long this page's
+   * thread took to take the answer, on a page still loading the game) moved a peer's clock by 2-3 ticks at its first PONG, in the countdown.
+   */
+  private async measureServerClock(): Promise<void> {
+    let best: { rtt: number; offset: number } | null = null;
+    for (let k = 0; k < SERVER_CLOCK_SAMPLES; k++) {
+      const t0 = this.now();
+      const health = await this.client.health();
+      const t1 = this.now();
+      const rtt = t1 - t0;
+      if (!best || rtt < best.rtt) best = { rtt, offset: health.time + rtt / 2 - t1 };
+    }
+    if (best) this.serverOffsetMs = best.offset;
+  }
+
   /** Open a session (a new one, or the token the client already holds) and publish the first state. */
   async connect(name: string): Promise<void> {
     this.state.connection = OnlineConnection.CONNECTING;
     this.publish();
     try {
-      const health = await this.client.health();
-      this.serverOffsetMs = health.time - this.now();
+      await this.measureServerClock();
       if (this.client.token) await this.client.getSession();
       else await this.client.createSession(name);
       this.state.player_name = this.client.name ?? name.toUpperCase(); // the game's font has no lower case

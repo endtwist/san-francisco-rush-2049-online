@@ -96,6 +96,15 @@ class WorkerInstance {
   protected bodiesPtr = 0;
   protected venue = -1;
   protected audioPort: MessagePort | null = null;
+  /**
+   * The frame messages' buffers the page sent back ('frame-buffer'): each frame is copied into one and transferred, and the page returns
+   * it once the frame is in its drawing instance. A new ArrayBuffer for every frame (~1 MB, 30 a second) was ~30 MB a second of
+   * buffers the page's and this worker's garbage collectors had to free: a full collection on the page about every second (5-18 ms,
+   * a dropped frame), driven by the external memory.
+   */
+  private framePool: ArrayBuffer[] = [];
+  /** Buffers the pool keeps at most (the page holds two frames, a few are in flight). */
+  private static readonly FRAME_POOL_MAX = 8;
   protected readonly timing = { stepMs: 0, stepMsMax: 0, ticksPerStepMax: 0, canonicalGapMaxMs: 0, simulatedGapMaxMs: 0, slowdownMs: 0,
                                 framesPosted: 0, frameBytesPosted: 0, frameMsPosted: 0,
                                 // while the match clock ran slower than real time: the wall time, the new ticks and the sound frames posted
@@ -166,7 +175,8 @@ class WorkerInstance {
     const p = m._web_sim_take_frame(this.lenPtr);
     if (!p) return;
     const len = new Uint32Array(m.HEAPU8.buffer, this.lenPtr, 1)[0];
-    const bytes = m.HEAPU8.slice(p, p + len).buffer;
+    const bytes = this.frameBuffer(len);
+    new Uint8Array(bytes, 0, len).set(m.HEAPU8.subarray(p, p + len));
     m._free(p);
     this.timing.framesPosted++;
     this.timing.frameBytesPosted += len;
@@ -176,7 +186,20 @@ class WorkerInstance {
     if (venue !== this.venue) this.postVenue(venue);
     m._web_car_bodies(this.bodiesPtr);
     const bodyCounts = new Int32Array(m.HEAPU8.buffer.slice(this.bodiesPtr, this.bodiesPtr + CAR_BODIES_COUNTS * 4));
-    post({ type: 'frame', bytes, warm, bodyCounts, carBodies: this.settings.carProbe ? this.carBodies() : null }, [bytes, bodyCounts.buffer]);
+    post({ type: 'frame', bytes, length: len, warm, bodyCounts, carBodies: this.settings.carProbe ? this.carBodies() : null }, [bytes, bodyCounts.buffer]);
+  }
+
+  /** A buffer of at least `len` bytes for a frame message: one the page sent back, or a new one with room to spare. */
+  private frameBuffer(len: number): ArrayBuffer {
+    for (let i = this.framePool.length - 1; i >= 0; i--)
+      if (this.framePool[i].byteLength >= len) return this.framePool.splice(i, 1)[0];
+    if (this.framePool.length) this.framePool.shift();   // too small for this frame: a bigger one replaces it
+    return new ArrayBuffer(Math.ceil((len * 1.25) / 65536) * 65536);
+  }
+
+  /** A frame message's buffer back from the page. */
+  returnFrameBuffer(buffer: ArrayBuffer) {
+    if (this.framePool.length < WorkerInstance.FRAME_POOL_MAX) this.framePool.push(buffer);
   }
 
   /** A frame of match tick `tick` went to the page (the latency measure's hook). */
@@ -455,6 +478,10 @@ class SimCore extends WorkerInstance {
         { firstTextures: false, deadlineMs },
       ),
     );
+    // the warm-up's last tick may have built a frame its loop did not take: it goes now, as a warm-up frame (drawn before tick 0 or only
+    // its textures kept). Taken by the race's first step instead, it was posted as a race frame: the race's first display frames showed
+    // the fly-in at tick ~113 before the camera jumped back to the race's start.
+    this.postFrame(true);
     post({ type: 'warmed', ticks: warm.ticks, textures: warm.textures, ms: Math.round(performance.now() - w0) });
   }
 
@@ -523,6 +550,7 @@ class SimCore extends WorkerInstance {
     const now = Date.now();
     const stalls0 = session.stats.stalls;
     const s0 = performance.now();
+    const traceAt = this.settings.trace ? nowPrecise() : 0;
     this.slowMark = performance.now();
     const r = run.step(now);
     this.lastStepTicks = r.simulated;
@@ -535,7 +563,9 @@ class SimCore extends WorkerInstance {
     this.trackGaps(now);
     for (const n of r.notices) this.notices.push(JSON.stringify(n, (_k, v) => (typeof v === 'bigint' ? v.toString(16) : v)));
     this.watchCrash(r.rollback !== null ? (run.rollbacks.length ? run.rollbacks[run.rollbacks.length - 1].depth : 0) : 0);
+    const p0 = performance.now();
     this.postFrame(false);
+    const postMs = performance.now() - p0;
     if (!this.networkCut) this.spectators.serve(this.run, (to, bytes) => this.sendRaw(to, bytes));
     this.followRate(session.timeline.rate);
     this.pumpAudio();
@@ -552,6 +582,15 @@ class SimCore extends WorkerInstance {
       stalled,
       behindTicks: round2(session.tickNow(now) - run.timeline.simulatedTick),
     };
+    if (this.settings.trace)
+      sample.trace = {
+        at: round2(traceAt), stepMs: round2(stepMs), postMs: round2(postMs), simulated: run.timeline.simulatedTick, canonical: session.log.last,
+        tickNow: round2(session.tickNow(now)), ticks: r.simulated, resimTicks: cost.resimTicks, depth: depth ?? 0, saves: cost.saves,
+        saveMs: round2(cost.saveMs), restoreMs: round2(cost.restoreMs), tickMs: round2(cost.tickMs), recordedTickMs: round2(cost.recordedTickMs),
+        window: session.rollbackWindow, simLag: round2(session.simLagTicks), maxLate: session.cfg.maxLateTicks, rttMs: round2(session.rttMs),
+        clockOffsetMs: round2(session.clockOffsetMs), inputDelay: session.cfg.inputDelay, specPaused: run.net.speculationPaused,
+        stepMean: round2(run.net.stepMsMean), heapMB: Math.round(this.m.HEAPU8.buffer.byteLength / 1048576),
+      };
     // diagnosis: the first steps that ended 30 ticks or more behind the clock (what the session and the game said then)
     if (sample.behindTicks >= 30 && this.farBehind.length < 20)
       this.farBehind.push({ step: this.steps, tickNow: round2(session.tickNow(now)), simulated: run.timeline.simulatedTick, canonical: session.log.last,
@@ -1148,6 +1187,9 @@ self.onmessage = (e: MessageEvent<ToSim>) => {
       case 'cut-network':
         core.cutNetwork(msg.on);
         break;
+      case 'frame-buffer':
+        core.returnFrameBuffer(msg.buffer);
+        break;
       case 'probe-bytes':
         core.probeBytes(msg.id, msg.tick, msg.ranges);
         break;
@@ -1191,6 +1233,9 @@ function watchMessage(w: WatchCore, msg: ToSim) {
       break;
     case 'audio-interp':
       w.setAudioInterp(msg.sinc);
+      break;
+    case 'frame-buffer':
+      w.returnFrameBuffer(msg.buffer);
       break;
     case 'stop':
       w.stop();

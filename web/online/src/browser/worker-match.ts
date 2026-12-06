@@ -29,7 +29,7 @@ import { RaceMenu, withoutPause, type RaceMenuState } from './race-menu.js';
 import type { LocalPad } from './local-pad.js';
 import type { AppModule, CarBodyCounts, MatchLog, PageState, RushApp } from './online-page.js';
 import { deviceBench } from './device-bench.js';
-import type { FromSim, SimClock, SimRunSettings, SimState, ToSim, VenueTables } from './sim-messages.js';
+import type { FromSim, SimClock, SimRunSettings, SimState, StepTrace, ToSim, VenueTables } from './sim-messages.js';
 import { WatchLink } from '../watch-link.js';
 import { SPECTATOR_LINK_BASE, isSpectatorLink } from '../../../../online/lib/protocol/spectate.js';
 
@@ -45,7 +45,24 @@ interface ViewModule extends AppModule {
 }
 
 /** Where things are in a frame message's header (web_frame_transfer.c W_*). */
-const HEADER = { tick: 5, carCount: 25, cars: 26, carState: 90 } as const;
+const HEADER = { tick: 5, eyes: 13, carCount: 25, cars: 26, carState: 90, texelsFlush: 99 } as const;
+
+/**
+ * Tests (RUSH_NET_TRACE=1, window.rushNetTrace): every display frame and every worker step of the race, for the start's and the frame
+ * pacing's measures (web/test/net_trace.mjs). A display frame is the row TRACE_FRAME_COLUMNS names; the steps are the worker's StepTrace.
+ */
+export const TRACE_FRAME_COLUMNS = ['at', 'intervalMs', 'workMs', 'putMs', 'putFrames', 'drawMs', 'cur', 'prev', 'factor', 'present',
+  'eyeX', 'eyeY', 'eyeZ', 'localX', 'localY', 'localZ', 'remoteX', 'remoteY', 'remoteZ', 'camera', 'jsHeapMB'] as const;
+export interface NetTrace {
+  columns: readonly string[];
+  frames: number[][];
+  steps: StepTrace[];
+  /** Main-thread tasks over 50 ms (PerformanceObserver 'longtask'): [start (wall ms), duration ms]. */
+  longTasks: number[][];
+  /** The tick 0's wall time (the session's clock: the worker's first step's tick at its time). */
+  tick0At: number | null;
+}
+const TRACE_FRAMES_MAX = 60 * 60 * 6;
 const LINGER_MS = 3000;
 /**
  * The input delay's ceiling (ticks): the local car answers its pad within this many ticks at any round trip; a longer trip is taken by
@@ -115,7 +132,9 @@ export interface WorkerMatchContext {
 
 /** A frame the worker built, as the page keeps it until it is drawn. */
 interface PendingFrame {
+  /** The message: the first `length` bytes of `bytes` (a buffer of the worker's pool, sent back once the frame is copied out). */
   bytes: ArrayBuffer;
+  length: number;
   tick: number;
   cars: Float32Array;
   carState: Int32Array;
@@ -139,6 +158,14 @@ export class WorkerMatch {
   /** The cars of the last frames handed to the drawing instance, by tick (the net stats' shown cars). */
   private readonly framedCars = new Map<number, Float32Array>();
   private shownCarState: Int32Array | null = null;
+  /** RUSH_NET_TRACE=1: the race's display frames and steps (window.rushNetTrace), and the eyes of the framed ticks (view 0's). */
+  private trace: NetTrace | null = null;
+  /** The warm-up's first frame (holdStartFrame), and the time (Date.now) past which a warm-up frame is no longer drawn. */
+  private startFrame: ArrayBuffer | null = null;
+  private warmUpDeadline = Infinity;
+  private readonly framedEyes = new Map<number, Float32Array>();
+  private tracePut = { ms: 0, frames: 0 };
+  private traceLastVsync: number | null = null;
   private bodyCountsNow: Int32Array | null = null;
   private bodyCounts: CarBodyCounts | null = null;
   private carBodiesNow: number[][] | null = null;
@@ -268,6 +295,7 @@ export class WorkerMatch {
       buildBenchFrom: s.RUSH_BUILD_BENCH ? Number(s.RUSH_BUILD_BENCH) : null,
       viewWarmup: s.RUSH_VIEW_WARMUP !== '0',
       clockSkewMs: Number(s.RUSH_TEST_CLOCK_MS || 0),
+      trace: s.RUSH_NET_TRACE === '1',
       conditions: Number(s.RUSH_NET_DELAY_MS || 0) > 0 || Number(s.RUSH_NET_JITTER_MS || 0) > 0 || Number(s.RUSH_NET_LOSS || 0) > 0
         ? { delayMs: Number(s.RUSH_NET_DELAY_MS || 0), jitterMs: Number(s.RUSH_NET_JITTER_MS || 0), loss: Number(s.RUSH_NET_LOSS || 0),
             seed: 2049 + this.log.seat }
@@ -371,10 +399,13 @@ export class WorkerMatch {
       // the race's fade-in (its first WARM_UP_TICKS): the renderer meets those textures here, not in the race (a slow machine's file
       // loads held its first frames 100-400 ms each), as long as there is time before tick 0
       const deadlineMs = request.startAt + host.localMinusServerMs - WARM_UP_MARGIN_MS;
+      this.warmUpDeadline = deadlineMs;
       this.post({ type: 'warm-up', maxTicks: WARM_UP_TICKS, deadlineMs });
       const w = await warmed;
+      this.warmUpDeadline = Infinity;
       this.log.prewarmMs = w.ms;
       console.log(`[online] renderer warmed up before tick 0 in ${w.ms} ms (${w.ticks} ticks, ${w.textures} textures)`);
+      this.holdStartFrame();
     }
     const linkDeadline = Date.now() + 15000;
     while (Date.now() < linkDeadline && !transport.remoteSeats().every((s) => transport.linkState(s) === 'open'))
@@ -405,6 +436,17 @@ export class WorkerMatch {
     };
     this.netStats = new PageNetStats(shown, transport, () => ({ role: this.state?.role ?? 'peer', hostSeat: this.state?.hostSeat ?? -1 }),
       settings.RUSH_NETSTATS === '1');
+    if (settings.RUSH_NET_TRACE === '1') {
+      const trace: NetTrace = { columns: TRACE_FRAME_COLUMNS, frames: [], steps: [], longTasks: [], tick0At: null };
+      this.trace = trace;
+      this.tracePut = { ms: 0, frames: 0 };
+      (window as unknown as { rushNetTrace: NetTrace }).rushNetTrace = trace;
+      try {
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) trace.longTasks.push([Math.round(wallAt(e.startTime)), Math.round(e.duration)]);
+        }).observe({ type: 'longtask', buffered: false });
+      } catch { /* no long task timing */ }
+    }
     this.canonicalChangedAt = Date.now();
     this.lastDatagramAt = Date.now();
     this.notice = new ConnectionLostNotice(document.body, () => void this.leave('connection lost'));
@@ -571,7 +613,7 @@ export class WorkerMatch {
     const from = this.state?.watchFrom ?? -1;
     if (!this.onScreen && from >= 0) {
       // the frames of the start (before the snapshot) are not shown; their textures are kept (each one's pixels come once)
-      for (const f of this.pending.filter((x) => x.tick <= from)) this.keepTexels(f.bytes);
+      for (const f of this.pending.filter((x) => x.tick <= from)) this.keepTexels(f);
       this.pending = this.pending.filter((x) => x.tick > from);
     }
     if (!this.onScreen && this.pending.length && from >= 0) {
@@ -595,7 +637,7 @@ export class WorkerMatch {
         if (!this.networkCut) this.sender?.send(msg.to, msg.bytes);
         break;
       case 'frame':
-        this.takeFrame(msg.bytes, msg.bodyCounts, msg.carBodies, msg.warm);
+        this.takeFrame(msg.bytes, msg.length, msg.bodyCounts, msg.carBodies, msg.warm);
         break;
       case 'step':
         this.onStep(msg);
@@ -652,6 +694,10 @@ export class WorkerMatch {
   private onStep(msg: Extract<FromSim, { type: 'step' }>) {
     this.clock = msg.clock;
     this.state = msg.state;
+    if (this.trace && msg.sample.trace) {
+      this.trace.steps.push(msg.sample.trace);
+      if (this.trace.tick0At === null && msg.clock.ticksPerMs > 0) this.trace.tick0At = msg.clock.at - msg.clock.tickAt / msg.clock.ticksPerMs;
+    }
     const stats = this.netStats?.stats;
     if (stats) {
       stats.simStep(msg.sample);
@@ -673,20 +719,34 @@ export class WorkerMatch {
   }
 
   /** A frame from the worker: kept for the next display frame (the newest two), or drawn now while warming up before tick 0. */
-  private takeFrame(bytes: ArrayBuffer, bodyCounts: Int32Array, carBodies: number[][] | null, warm: boolean) {
+  private takeFrame(bytes: ArrayBuffer, length: number, bodyCounts: Int32Array, carBodies: number[][] | null, warm: boolean) {
     const header = new Int32Array(bytes, 0, HEADER.carState + 9);
     const ncars = header[HEADER.carCount];
     const frame: PendingFrame = {
-      bytes, tick: header[HEADER.tick], cars: new Float32Array(bytes.slice(HEADER.cars * 4, (HEADER.cars + 4 * ncars) * 4)),
+      bytes, length, tick: header[HEADER.tick], cars: new Float32Array(bytes.slice(HEADER.cars * 4, (HEADER.cars + 4 * ncars) * 4)),
       carState: header.slice(HEADER.carState, HEADER.carState + 9), bodyCounts, carBodies,
     };
+    if (warm && !this.watch && !this.startFrame && frame.tick >= 0) {
+      // the race's first frame, kept to hold the screen from tick 0 until the race's own frames come (holdStartFrame); as a copy that
+      // asks no texel flush (the first message of a match flushes the store, which by then holds the whole warm-up's textures)
+      const copy = bytes.slice(0, length);
+      new Int32Array(copy, HEADER.texelsFlush * 4, 1)[0] = 0;
+      this.startFrame = copy;
+    }
+    if (warm && Date.now() >= this.warmUpDeadline) {
+      // past the warm-up's deadline (tick 0 less its margin): the frame is not drawn, only its textures kept, so the page is at tick 0
+      // on time. Drawing every warm-up frame however long it took held a loaded page's start 400-800 ms past tick 0, and the race then
+      // began with that much to catch up.
+      this.keepTexels(frame);
+      return;
+    }
     const c = this.clock;
     if (c && !warm && frame.tick >= 0) this.netStats?.stats.frameArrivalMs.add(nowPrecise() - (c.at + (frame.tick - c.tickAt) / c.ticksPerMs));
     this.pending.push(frame);
     if (this.pending.length > 2) {
       // not drawn, but its texels go to the drawing instance's store: the worker sends each texture's pixels once (web_frame_transfer.c)
       const dropped = this.pending.shift()!;
-      this.keepTexels(dropped.bytes);
+      this.keepTexels(dropped);
       this.timing.framesDropped++;
     }
     if (warm && this.module) {
@@ -696,13 +756,40 @@ export class WorkerMatch {
     }
   }
 
-  private keepTexels(bytes: ArrayBuffer) {
+  private keepTexels(f: PendingFrame) {
     const m = this.module;
-    if (!m) return;
-    const p = m._web_malloc(bytes.byteLength);
-    m.HEAPU8.set(new Uint8Array(bytes), p);
-    m._web_view_keep_texels(p, bytes.byteLength);
-    m._web_free(p);
+    if (m) {
+      const p = m._web_malloc(f.length);
+      m.HEAPU8.set(new Uint8Array(f.bytes, 0, f.length), p);
+      m._web_view_keep_texels(p, f.length);
+      m._web_free(p);
+    }
+    this.returnFrameBuffer(f);
+  }
+
+  /** A frame's message buffer back to the worker's pool (sim-worker.ts WorkerInstance.framePool), once the frame is copied out. */
+  private returnFrameBuffer(f: PendingFrame) {
+    if (!this.worker || f.bytes.byteLength === 0) return;
+    this.post({ type: 'frame-buffer', buffer: f.bytes }, [f.bytes]);
+  }
+
+  /**
+   * After the warm-up, before tick 0: the race's first frame (kept from the warm-up) becomes both frames of the drawing instance's pair,
+   * and is drawn. The warm-up's last frames (ticks 110-120 of the countdown's fly-in) were otherwise the pair the race's first display
+   * frames drew, until the race's own frames came: the camera showed the fly-in two seconds on, then jumped ~400 ft back to its start.
+   */
+  private holdStartFrame() {
+    const m = this.module, f = this.startFrame;
+    if (!m || !f) return;
+    for (let k = 0; k < 2; k++) {
+      const p = m._web_malloc(f.byteLength);
+      m.HEAPU8.set(new Uint8Array(f), p);
+      m._web_view_put_frame(p, f.byteLength);
+      m._web_free(p);
+      m._web_view_take_frame();
+    }
+    m._web_match_frame(0);
+    this.startFrame = null;
   }
 
   private lastPutTick: number | null = null;
@@ -711,20 +798,27 @@ export class WorkerMatch {
     const m = this.module!;
     const t0 = performance.now();
     for (const f of this.pending) {
-      const p = m._web_malloc(f.bytes.byteLength);
-      m.HEAPU8.set(new Uint8Array(f.bytes), p);
-      m._web_view_put_frame(p, f.bytes.byteLength);
+      const p = m._web_malloc(f.length);
+      m.HEAPU8.set(new Uint8Array(f.bytes, 0, f.length), p);
+      m._web_view_put_frame(p, f.length);
       m._web_free(p);
       m._web_view_take_frame();
       if (this.lastPutTick !== null) this.netStats?.stats.frameStepTicks.add(f.tick - this.lastPutTick);
       this.lastPutTick = f.tick;
       this.framedCars.set(f.tick, f.cars);
       if (this.framedCars.size > FRAMES_KEPT) this.framedCars.delete(this.framedCars.keys().next().value as number);
+      if (this.trace) {
+        this.framedEyes.set(f.tick, new Float32Array(f.bytes.slice(HEADER.eyes * 4, (HEADER.eyes + 3) * 4)));
+        if (this.framedEyes.size > FRAMES_KEPT) this.framedEyes.delete(this.framedEyes.keys().next().value as number);
+      }
       this.shownCarState = f.carState;
       this.bodyCountsNow = f.bodyCounts;
       this.carBodiesNow = f.carBodies;
       this.timing.framesPut++;
+      this.returnFrameBuffer(f);
     }
+    this.tracePut.ms += performance.now() - t0;
+    this.tracePut.frames += this.pending.length;
     this.pending = [];
     this.timing.putMs += performance.now() - t0;
   }
@@ -807,6 +901,7 @@ export class WorkerMatch {
       app.frameGovernor?.(workMs, this.lastFrameAt ? frameAt - this.lastFrameAt : 0);
       this.lastFrameAt = frameAt;
       this.measureDisplay(present);
+      if (this.trace) this.traceFrame(vsyncAt, workMs, drawMs, present);
       if (capturing) this.netStats?.stats.skipGap();   // a test's capture: the PNG it writes holds this frame, no player sees that
       this.netStats?.afterDisplayFrame(vsyncAt, workMs);
       if (this.netStats && (this.frames % 30 === 0 || this.state?.finished))
@@ -853,6 +948,38 @@ export class WorkerMatch {
     }
     this.present = { tick, at: now };
     return tick;
+  }
+
+  /** RUSH_NET_TRACE=1: the display frame just drawn (TRACE_FRAME_COLUMNS): its times, the frames it blends, the eye and cars it shows. */
+  private traceFrame(vsyncAt: number, workMs: number, drawMs: number, present: number) {
+    const m = this.module!, t = this.trace!;
+    const at = wallAt(vsyncAt);
+    const interval = this.traceLastVsync === null ? 0 : vsyncAt - this.traceLastVsync;
+    this.traceLastVsync = vsyncAt;
+    let cur = -1, prev = -1, factor = 1;
+    if (m._web_view_frame_clock) {
+      const p = m._web_malloc(32);
+      m._web_view_frame_clock(p);
+      [cur, prev, factor] = new Float64Array(m.HEAPU8.buffer, p, 3);
+      m._web_free(p);
+    }
+    // what the draw blends: the newer frame's values, towards the older's below factor 1 (hle.c), as the net stats' shown cars
+    const blend = (a: Float32Array | undefined, b: Float32Array | undefined, i: number) =>
+      a === undefined ? NaN : b !== undefined && factor !== 1 ? b[i] + (a[i] - b[i]) * factor : a[i];
+    const eyeA = this.framedEyes.get(cur), eyeB = prev >= 0 ? this.framedEyes.get(prev) : undefined;
+    const carsA = this.framedCars.get(cur), carsB = prev >= 0 ? this.framedCars.get(prev) : undefined;
+    const local = this.shownCarState ? this.shownCarState[0] : -1;
+    let remote = -1;
+    if (carsA) for (let i = 0; i < carsA.length / 4; i++) if (i !== local && carsA[4 * i + 3] === 2) { remote = i; break; }
+    const car = (i: number, c: number) => (i < 0 ? NaN : blend(carsA, carsB, 4 * i + c));
+    const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    const r = (x: number, k = 100) => Math.round(x * k) / k;
+    t.frames.push([r(at), r(interval), r(workMs), r(this.tracePut.ms), this.tracePut.frames, r(drawMs), cur, prev, r(factor, 1000), r(present, 1000),
+      r(blend(eyeA, eyeB, 0), 1000), r(blend(eyeA, eyeB, 1), 1000), r(blend(eyeA, eyeB, 2), 1000),
+      r(car(local, 0), 1000), r(car(local, 1), 1000), r(car(local, 2), 1000), r(car(remote, 0), 1000), r(car(remote, 1), 1000), r(car(remote, 2), 1000),
+      this.shownCarState ? this.shownCarState[5] : -1, mem ? r(mem.usedJSHeapSize / 1048576, 1000) : -1]);
+    this.tracePut = { ms: 0, frames: 0 };
+    if (t.frames.length > TRACE_FRAMES_MAX) t.frames.shift();
   }
 
   /** Where the picture just drawn is on the session's clock: how far behind now, and the local inputs it shows for the first time. */
