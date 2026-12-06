@@ -50,7 +50,36 @@ Notes:
 
 ## Status
 
-### B133 (c360, behind the chevron wall): v5, waiting for the cold review
+### B133 (c360, behind the chevron wall): v6, waiting for the cold review
+
+v5 failed, `objects-review/B133-v5/REVIEW.md`. What v6 changed:
+- North face at night. The reviewer's polygons are in `brightness_f13*_northface.json`; I reran them on the current crops with
+  `remaster-objs/scratch/v6/nf.py`. v5: mean 0.77 / 0.67, unlit 0.86 / 0.82, unlit sRGB (27, 21, 26) against the original's
+  (28, 25, 25). On this oblique face the pixels are mostly the bays, not the brick: dark glass reflecting the purple sky,
+  blue-grey paint, and side lights covered by drawn curtains (1.2 % lit pixels against the original's 3.4-7 %).
+  v6 changes:
+  - The north bays' side-light curtains are tied back. The west bays keep v5's drawn curtains; their storey passes.
+  - Bay paint, frames and panels are warmer, more neutral and rougher.
+  - Glass IOR 1.04 (was 1.08).
+  - Unlit rooms are dim plaster rather than black.
+  - The north wall and its piers have their own neutral, matte brick (`brick_n`, `brick_pier_n`).
+  Result: mean 1.03 (f1387) / 0.88 (f1381), unlit 0.91 / 0.85, unlit sRGB (28, 23, 25). The west face is unchanged:
+  `west_brick` (22, 16, 20), `west_storey6` wall 1.03 / 0.94, lit panes 1.01 / 0.99.
+- Dentils run continuously round each canted angle of the bays (`bay_dentils`). Each angle has a corner block on its
+  bisector, and each facet is filled evenly from one corner block to the next.
+- String courses run edge to edge. The v5 break at the chevron hoarding (x 43.11) is gone. **check.py now fails
+  `neighbours` on exactly this:** the four lowest north courses cross the hoarding's board, an original game piece in four
+  coincident frames, where it meets the wall at a slant (22 crossings each). The runoff stains stop at the board. The two
+  ways out are an explicit exception for these pairs, or a notch at the board. This needs the owner's decision.
+- Door brass is metallic 1 (`metal()`). The entry recess is cast stone (`M.stone`), and its floor is the step's stone.
+- Bands and bay sills have a weathered wash: the top slopes 3 cm on the bands and 1.2 cm on the sills to the front, and is
+  grimed (`trim_top`). The trim's roughness is 0.68. In v5 the flat, trim-coloured top caught the inspector's key light as a
+  bright line.
+- `brick_n` and `brick_pier_n` are tuned for the night scene only. They stand in for the game's per-face light: the same
+  texture reads (28, 25, 25) on the north face and (22, 17, 19) on the west. The GLB shows the one street brick
+  (export.py `diffuse_from` / `pbr_from`).
+- Lit-room colour is unchanged (the original's, pending the owner's call on 2700-3000 K).
+
 
 v4 failed narrowly, `objects-review/B133-v4/REVIEW.md`. What v5 changed (`build_B133.py`):
 - Cornice dentils rebuilt. The v4 blocks stood flush on the frieze and faced the street in the same light as it, so with no

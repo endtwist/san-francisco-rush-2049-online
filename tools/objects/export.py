@@ -337,6 +337,8 @@ def glb():
     # export materials: a baked image (tiled) or constants
     used = {m for o in coll.objects if o.type == 'MESH' for m in o.data.materials if m}
     exp_mat, tile_of, keep_uv = {}, {}, set()
+    base_maps = {}    # material name -> base colour image; gltf['diffuse_from'] shows another material's in the GLB
+    pbr_maps = {}     # material name -> (roughness, normal) images; gltf['pbr_from'] reuses another material's (same pattern)
     for m in sorted(used, key=lambda x: x.name):
         tile = float(m.get('bake_tile', 0.0))
         g = dict(m.get('gltf', {}).to_dict()) if m.get('gltf') is not None else {}
@@ -350,7 +352,8 @@ def glb():
         if tile > 0:
             r = int(g.get('bake_res') or (res if tile >= 2.0 else res // 2))
             tn = nt.nodes.new('ShaderNodeTexImage')
-            tn.image = bake_rgba(m, tile, r) if g.get('alpha_tex') else bake_tile(m, tile, r)
+            tn.image = base_maps.get(g.get('diffuse_from')) or (bake_rgba(m, tile, r) if g.get('alpha_tex') else bake_tile(m, tile, r))
+            base_maps[m.name] = tn.image
             if g.get('glb_base_scale'):
                 # a self-lit surface (a lit room) in the inspector: its albedo darkened, so the inspector's own blue-white
                 # key and sky light on it do not wash out the lamp's glow (the emission map carries the look)
@@ -375,10 +378,12 @@ def glb():
             # that was the white model (roughness 0 and an all-zero normal map in the GLB)
             if '--no-pbr-maps' not in argv and not g.get('no_pbr'):
                 tr = nt.nodes.new('ShaderNodeTexImage')
-                tr.image = bake_tile(m, tile, r // 4, 'ROUGHNESS')
+                src = pbr_maps.get(g.get('pbr_from'))
+                tr.image = src[0] if src else bake_tile(m, tile, r // 4, 'ROUGHNESS')
                 nt.links.new(tr.outputs['Color'], b.inputs['Roughness'])
                 tnm = nt.nodes.new('ShaderNodeTexImage')
-                tnm.image = bake_tile(m, tile, r // 2, 'NORMAL')
+                tnm.image = src[1] if src else bake_tile(m, tile, r // 2, 'NORMAL')
+                pbr_maps[m.name] = (tr.image, tnm.image)
                 nm = nt.nodes.new('ShaderNodeNormalMap')
                 nt.links.new(tnm.outputs['Color'], nm.inputs['Color'])
                 nt.links.new(nm.outputs['Normal'], b.inputs['Normal'])

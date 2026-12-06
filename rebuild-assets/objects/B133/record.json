@@ -204,7 +204,7 @@
     "ok": true,
     "non_manifold_edges": {},
     "parts": 36,
-    "shells": 1999
+    "shells": 2206
    },
    "walls": {
     "ok": true,
@@ -236,8 +236,13 @@
     "bad": []
    },
    "neighbours": {
-    "ok": true,
-    "penetrations": [],
+    "ok": false,
+    "penetrations": [
+     "B133_bands x n64_41711a7a961379d0_002: 22 crossing, 0 inside its box",
+     "B133_bands x n64_49e34e91ae84d792_002: 22 crossing, 0 inside its box",
+     "B133_bands x n64_707571ccecbb7523_002: 22 crossing, 0 inside its box",
+     "B133_bands x n64_e5e55af3a9b651dd_002: 22 crossing, 0 inside its box"
+    ],
     "feature_verts_under_ground": 0
    },
    "envelope": {
@@ -280,8 +285,8 @@
     "clearance_to_keepout_m": 4.18
    }
   },
-  "pass": true,
-  "tris": 33386
+  "pass": false,
+  "tris": 35870
  },
  "export": {
   "inplace": {
@@ -293,7 +298,7 @@
      423
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1150.jpg",
-    "seconds": 51.4,
+    "seconds": 43.7,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1150.png"
    },
    "1381": {
@@ -304,7 +309,7 @@
      487
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1381.jpg",
-    "seconds": 47.7,
+    "seconds": 42.7,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1381.png"
    },
    "1387": {
@@ -315,7 +320,7 @@
      493
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1387.jpg",
-    "seconds": 47.4,
+    "seconds": 43.3,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1387.png"
    }
   },
@@ -341,17 +346,17 @@
   "views": {
    "front": {
     "file": "rebuild-assets/objects/B133/exports/B133_new_front.jpg",
-    "seconds": 36.6
+    "seconds": 34.3
    },
    "34": {
     "file": "rebuild-assets/objects/B133/exports/B133_new_34.jpg",
-    "seconds": 40.8
+    "seconds": 37.5
    }
   },
   "glb": {
    "file": "rebuild-assets/objects/B133/exports/B133_new.glb",
-   "bytes": 2896196,
-   "tris": 33386,
+   "bytes": 3014400,
+   "tris": 35870,
    "tex": 1024,
    "rotation_deg": 0.0,
    "origin_world": [
@@ -376,20 +381,20 @@
      ]
     },
     "ours": {
-     "mean": 0.013060819756770306,
-     "wall": 0.00518767555592154,
-     "lit": 0.11467575407594796,
+     "mean": 0.01334254193911977,
+     "wall": 0.005489929157803225,
+     "lit": 0.11492633742160743,
      "px": 5897,
      "wall_srgb": [
-      18.3,
-      13.6,
-      21.0
+      18.8,
+      14.4,
+      21.2
      ]
     },
     "ratio": {
-     "mean": 1.149,
-     "wall": 0.968,
-     "lit": 1.774
+     "mean": 1.174,
+     "wall": 1.024,
+     "lit": 1.778
     }
    },
    "west_cornice": {
@@ -405,20 +410,20 @@
      ]
     },
     "ours": {
-     "mean": 0.006363055138377834,
-     "wall": 0.004823716090761576,
-     "lit": 0.014521637637351219,
+     "mean": 0.0063641969781503775,
+     "wall": 0.004857591304374287,
+     "lit": 0.014270828466607963,
      "px": 3238,
      "wall_srgb": [
-      14.7,
-      13.0,
-      19.6
+      14.8,
+      13.2,
+      19.1
      ]
     },
     "ratio": {
      "mean": 1.011,
-     "wall": 0.966,
-     "lit": 0.993
+     "wall": 0.973,
+     "lit": 0.976
     }
    },
    "north_face": {
@@ -434,20 +439,20 @@
      ]
     },
     "ours": {
-     "mean": 0.011135233182563221,
-     "wall": 0.007626906533780804,
-     "lit": 0.039812141993488544,
+     "mean": 0.014572438142073757,
+     "wall": 0.00827901184667768,
+     "lit": 0.09401564827899259,
      "px": 10530,
      "wall_srgb": [
-      22.5,
-      18.1,
-      27.4
+      23.2,
+      19.8,
+      24.5
      ]
     },
     "ratio": {
-     "mean": 0.795,
-     "wall": 0.971,
-     "lit": 0.447
+     "mean": 1.041,
+     "wall": 1.054,
+     "lit": 1.057
     }
    },
    "west_brick": {
@@ -463,20 +468,20 @@
      ]
     },
     "ours": {
-     "mean": 0.006063140181549262,
-     "wall": 0.005849399018507947,
-     "lit": 0.007230639494097316,
+     "mean": 0.006037295286658285,
+     "wall": 0.005838735463671809,
+     "lit": 0.007080035879621424,
      "px": 1714,
      "wall_srgb": [
-      21.8,
+      21.9,
       15.8,
       20.1
      ]
     },
     "ratio": {
-     "mean": 0.19,
+     "mean": 0.189,
      "wall": 0.315,
-     "lit": 0.055
+     "lit": 0.054
     }
    }
   },
@@ -494,20 +499,20 @@
      ]
     },
     "ours": {
-     "mean": 0.013076837629817243,
-     "wall": 0.005103343465662304,
-     "lit": 0.11524781561163974,
+     "mean": 0.013398545723698769,
+     "wall": 0.00544795767666007,
+     "lit": 0.11495954348901939,
      "px": 7585,
      "wall_srgb": [
-      18.1,
-      13.4,
-      21.0
+      18.8,
+      14.2,
+      21.3
      ]
     },
     "ratio": {
-     "mean": 0.983,
-     "wall": 0.878,
-     "lit": 1.552
+     "mean": 1.007,
+     "wall": 0.937,
+     "lit": 1.549
     }
    },
    "west_cornice": {
@@ -523,20 +528,20 @@
      ]
     },
     "ours": {
-     "mean": 0.006192169586748043,
-     "wall": 0.0046546096888116836,
-     "lit": 0.014254710714688347,
+     "mean": 0.006223364507494702,
+     "wall": 0.0047061331964220925,
+     "lit": 0.014216298912252817,
      "px": 4133,
      "wall_srgb": [
-      14.2,
-      12.7,
-      19.0
+      14.4,
+      12.9,
+      18.5
      ]
     },
     "ratio": {
-     "mean": 0.938,
-     "wall": 0.905,
-     "lit": 0.92
+     "mean": 0.943,
+     "wall": 0.915,
+     "lit": 0.918
     }
    },
    "north_face": {
@@ -552,20 +557,20 @@
      ]
     },
     "ours": {
-     "mean": 0.01182689087875908,
-     "wall": 0.007973939163782206,
-     "lit": 0.04522012629465495,
+     "mean": 0.016704877999152584,
+     "wall": 0.008929051168642819,
+     "lit": 0.12226279456860048,
      "px": 13456,
      "wall_srgb": [
-      23.4,
-      18.7,
-      27.7
+      24.6,
+      20.9,
+      25.4
      ]
     },
     "ratio": {
-     "mean": 0.892,
-     "wall": 1.029,
-     "lit": 0.512
+     "mean": 1.26,
+     "wall": 1.152,
+     "lit": 1.385
     }
    },
    "west_brick": {
@@ -581,19 +586,19 @@
      ]
     },
     "ours": {
-     "mean": 0.0060693659312089894,
-     "wall": 0.0058496174313859015,
-     "lit": 0.007358507548896898,
+     "mean": 0.0060921967621400935,
+     "wall": 0.005876202694473212,
+     "lit": 0.0073457691786367844,
      "px": 2095,
      "wall_srgb": [
-      22.0,
-      15.7,
+      21.9,
+      15.8,
       20.5
      ]
     },
     "ratio": {
      "mean": 0.169,
-     "wall": 0.264,
+     "wall": 0.265,
      "lit": 0.056
     }
    }
@@ -609,13 +614,13 @@
   ],
   "source": "projected box"
  },
- "tris_new": 33386,
+ "tris_new": 35870,
  "acceptance": {
-  "geometry_check": "pass",
+  "geometry_check": "fail",
   "crop_comparison": "pending review",
   "reference_check": "pending review",
   "cold_review": "FAIL (2026-12-05: objects-review/B133/REVIEW.md)",
-  "status": "pending review"
+  "status": "failing geometry check"
  },
  "ours_crops": [
   {
