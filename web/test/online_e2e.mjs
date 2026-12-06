@@ -70,7 +70,9 @@ const linkCutMs = Number(args['link-cut-ms'] || 12000);
 // --stall-page I --stall-at T --stall-ms MS: page I's main thread is held for MS ms once it reaches tick T (a frozen tab), then it
 // runs on; every page must still finish with equal hashes and results
 const stallPage = args['stall-page'] !== undefined ? Number(args['stall-page']) : -1;
-const stallAt = Number(args['stall-at'] || 1500);
+// --stall-at T1,T2,..: a stall at each of those ticks in turn (a page busy now and then: a tab switch, a GC, another app)
+const stallAts = String(args['stall-at'] || 1500).split(',').map(Number);
+const stallAt = stallAts[0];
 const stallMs = Number(args['stall-ms'] || 3000);
 // --cut-page I --cut-at T: page I loses its network once it reaches tick T (its browser context goes offline and its datagrams stop
 // both ways, window.rushOnline.cutNetwork). The other pages must finish the race (with page 0 cut, the host term moves); page I must
@@ -1149,6 +1151,14 @@ try {
     say('the countdown: the lobby keys were pressed on every page, nothing acted');
   }
 
+  // --chrome-trace S: a Chromium trace of every page and worker (GC, tasks, frames) from here (the race's start) for S s (<out>/chrome_trace.json)
+  if (args['chrome-trace']) {
+    const cats = ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'v8', 'v8.gc',
+                  'disabled-by-default-v8.gc', 'blink.user_timing', 'gpu', 'viz', 'cc'];
+    await browser.startTracing(undefined, { path: path.join(out, 'chrome_trace.json'), categories: cats });
+    setTimeout(() => browser.stopTracing().then(() => say('chrome trace written')).catch((e) => say(`chrome trace: ${e.message || e}`)),
+      1000 * Number(args['chrome-trace']));
+  }
   await Promise.all(pages.map((p) => waitFor(p, 'the race', (s) => s.phase === 'racing', raceWaitS * 1000)));
   say('every page is racing');
   if (teamPicks) {
@@ -1242,9 +1252,9 @@ try {
     await victim.page.evaluate(() => window.rushOnline.cutNetwork(false));
     say(`page${linkCutPage}: link back`);
   }
-  if (stallPage >= 0 && stallPage < pages.length) {
+  if (stallPage >= 0 && stallPage < pages.length) for (const stallTick of stallAts) {
     const victim = pages[stallPage];
-    const at = await waitFor(victim, `tick ${stallAt}`, (s) => s.last && s.last.ticks >= stallAt, 300000);
+    const at = await waitFor(victim, `tick ${stallTick}`, (s) => s.last && s.last.ticks >= stallTick, 300000);
     say(`page${stallPage}: main thread held for ${stallMs} ms at tick ${at.last.ticks} (seat ${at.last.seat}${at.last.hostSeat === at.last.seat ? ', the host' : ''})`);
     report.stalledAtMs = Date.now();
     await victim.page.evaluate((ms) => { const end = Date.now() + ms; while (Date.now() < end); }, stallMs);
@@ -1518,6 +1528,10 @@ for (const p of pages.filter((x) => !x.closed)) {
   const audio = await p.page.evaluate(() => window.rushAudio).catch(() => null);
   const audioStats = await p.page.evaluate(() => window.rushAudioStats).catch(() => null);
   logs.push({ page: p.i, yourPlace: s?.yourPlace, match: s?.last ?? null, phase: s?.phase, where: s?.where, name: s?.name, results: s?.lobby?.results ?? null, memory: mem, audio, audioStats });
+  // RUSH_NET_TRACE=1: every display frame and worker step of the race (worker-match.ts NetTrace; web/test/net_trace.mjs reads it)
+  const netTrace = await p.page.evaluate(() => (window.rushNetTrace ? JSON.stringify(window.rushNetTrace) : null))
+    .catch((e) => { say(`page${p.i}: no net trace (${e.message || e})`); return null; });
+  if (netTrace) fs.writeFileSync(path.join(out, `page${p.i}_trace.json`), netTrace);
   fs.writeFileSync(path.join(out, `page${p.i}.log`), p.log.join('\n') + '\n');
   // every racing car's body drawn in every frame of view 0 (render/ghost_car.h ghosting_cars_counts)
   const bodies = await p.page.evaluate(() => window.rushOnline && window.rushOnline.carBodies()).catch(() => null);
@@ -1558,7 +1572,7 @@ const left = pages.find((p) => p.leftLog);
 const expectLogs = N - (closed ? 1 : 0);
 if (matches.length !== expectLogs) report.failures.push(`${expectLogs - matches.length} page(s) have no match log`);
 report.closedPage = closed ? { page: closed.i, seat: closed.seat, atTick: closeAt } : null;
-report.stalledPage = stallPage >= 0 ? { page: stallPage, atTick: stallAt, ms: stallMs } : null;
+report.stalledPage = stallPage >= 0 ? { page: stallPage, atTick: stallAt, atTicks: stallAts, ms: stallMs } : null;
 if (closed && matches[0]?.results) {   // the closed (or left) page's seat: its car in the results, driven by a drone from the takeover, listed as DNF
   const r = matches[0].results;
   const places = r.places.slice(0, r.count);
