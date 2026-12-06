@@ -1,0 +1,16 @@
+unit online rc 0       Tests  225 passed | 1 skipped (226)
+unit web/online rc 0       Tests  126 passed (126)
+revalidate rc 0  "ok": true
+native build rc 0
+native match rc 0       Tests  1 passed (1)
+final_race_sa10 rc 0 ROLLBACK remote_seats=0001 delay=8 rollbacks=63 forced=17 resimulated_fields=504 | view: frames_recorded=0 frames_skipped=1403 audio_mixed=0 audio_skipped=1404 | mismatches=0 ok ROLLBACK remote_seats=0002 delay=8 rollbacks=56 forced=17 resimulated_fields=448 | view: frames_recorded=0 frames_skipped=1348 audio_mixed=0 audio_skipped=1348 | mismatches=0 ok RESULT ok 
+final_jitter_sa10 rc 0 ROLLBACK remote_seats=000d delay=6 rollbacks=126 forced=0 resimulated_fields=756 | view: frames_recorded=0 frames_skipped=1655 audio_mixed=0 audio_skipped=1656 | mismatches=0 ok RESULT ok 
+final_vs0_sa10 rc 0 ROLLBACK remote_seats=000d delay=6 rollbacks=126 forced=0 resimulated_fields=756 | view: frames_recorded=0 frames_skipped=1655 audio_mixed=0 audio_skipped=1656 | mismatches=0 ok RESULT ok 
+final_vs2_sa10 rc 0 ROLLBACK remote_seats=000d delay=6 rollbacks=126 forced=0 resimulated_fields=756 | view: frames_recorded=0 frames_skipped=1655 audio_mixed=0 audio_skipped=1656 | mismatches=0 ok RESULT ok 
+view seat 0 vs 2: identical
+sound sa10: [sound] tick 19 id 75 owner 0 play;[sound] tick 79 id 76 owner 0 play;[sound] tick 139 id 77 owner 0 play;[sound] tick 199 id 78 owner 0 play;
+final_p1_av: [e2e 102.9 s] PASS: 0 hash ticks compared, 0 mismatches; rollbacks 1576, max depth 1; frames 4351; over at 4439
+final_p2_av: [e2e 162.3 s] PASS: 242 hash ticks compared, 0 mismatches; rollbacks 1426 / 1709, max depth 12 / 19; frames 6801 / 6805; over at 7093 / 7093
+final_p2_pagepath: [e2e 120.6 s] FAIL: 159 hash ticks compared, 0 mismatches; rollbacks 1222 / 849, max depth 23 / 40; frames 3046 / 3245; over at 4593 / 4593
+final_fin8_sa10 rc 0 ROLLBACK remote_seats=00f7 delay=6 rollbacks=10970 forced=48 resimulated_fields=66108 | view: frames_recorded=0 frames_skipped=79607 audio_mixed=0 audio_skipped=79608 | mismatches=0 ok RESULT ok 
+FINALDONE

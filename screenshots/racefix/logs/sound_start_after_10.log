@@ -1,0 +1,57 @@
+[pak] RUSH_PAK=none: no accessories
+[sound] tick 2 id 100 owner 2 voice
+[sound] tick 15 id 98 owner 7 voice
+[sound] tick 19 id 75 owner 0 play
+[sound] tick 66 id 99 owner 4 voice
+[sound] tick 71 id 98 owner 7 voice
+[sound] tick 75 id 99 owner 6 voice
+[sound] tick 79 id 76 owner 0 play
+[sound] tick 97 id 98 owner 5 voice
+[sound] tick 100 id 98 owner 1 voice
+[sound] tick 120 id 99 owner 3 voice
+[sound] tick 126 id 98 owner 2 voice
+[sound] tick 135 id 100 owner 7 voice
+[sound] tick 137 id 98 owner 5 voice
+[sound] tick 139 id 77 owner 0 play
+[sound] tick 144 id 99 owner 1 voice
+[sound] tick 167 id 100 owner 6 voice
+[sound] tick 170 id 98 owner 4 voice
+[sound] tick 181 id 100 owner 5 voice
+[sound] tick 190 id 98 owner 2 voice
+[sound] tick 199 id 78 owner 0 play
+[sound] tick 200 id 36 owner 0 play
+[sound] tick 254 id 36 owner 0 play
+[sound] tick 2 id 100 owner 2 voice resim
+[sound] tick 15 id 98 owner 7 voice resim
+[sound] tick 19 id 75 owner 0 play resim
+[sound] tick 66 id 99 owner 4 voice resim
+[sound] tick 66 id 99 owner 4 voice resim
+[sound] tick 71 id 98 owner 7 voice resim
+[sound] tick 75 id 99 owner 6 voice resim
+[sound] tick 79 id 76 owner 0 play resim
+[sound] tick 97 id 98 owner 5 voice resim
+[sound] tick 97 id 98 owner 5 voice resim
+[sound] tick 100 id 98 owner 1 voice resim
+[sound] tick 120 id 99 owner 3 voice resim
+[sound] tick 126 id 98 owner 2 voice resim
+[sound] tick 135 id 100 owner 7 voice resim
+[sound] tick 137 id 98 owner 5 voice resim
+[sound] tick 135 id 100 owner 7 voice resim
+[sound] tick 137 id 98 owner 5 voice resim
+[sound] tick 139 id 77 owner 0 play resim
+[sound] tick 144 id 99 owner 1 voice resim
+[sound] tick 167 id 100 owner 6 voice resim
+[sound] tick 170 id 98 owner 4 voice resim
+[sound] tick 181 id 100 owner 5 voice resim
+[sound] tick 190 id 98 owner 2 voice resim
+[sound] tick 190 id 98 owner 2 voice resim
+[sound] tick 199 id 78 owner 0 play resim
+[sound] tick 200 id 36 owner 0 play resim
+[sound] tick 254 id 36 owner 0 play resim
+REGIONS view=105 view_state=1502 sound_handles=213 voice_handles=161 (a NULL call counts each)
+REFERENCE fields=300 end_field=1090 state=00400000 cars=8 human_cars=1 frames_recorded=535 audio_mixed=1087
+ROLLBACK remote_seats=0001 delay=6 rollbacks=14 forced=0 resimulated_fields=84 | view: frames_recorded=0 frames_skipped=383 audio_mixed=0 audio_skipped=384 | mismatches=0 ok
+SOUND remote_seats=0001 sound_rate=1.000 frames=0 new_fields=300 frames_per_field=0.00
+COSTS snapshot_save_ms avg=0.770 max=2.322 restore_ms avg=0.695 max=0.855 sim_hash_ms avg=1.874 field_ms=2.349 resim_field_ms=0.896 (saves=685 restores=15)
+SIZES start_field=790 state=00200000 snapshot=34282428 statics=10129692 zone=24146912 stacks_used=5824 | left out: view_statics=4157441 stacks_dead=13625664 view_zone=32782704
+RESULT ok

@@ -1,0 +1,100 @@
+{
+ "buildA": "44210b4f2881d283",
+ "buildB": "03baad7c8b315778",
+ "runs": [
+  {
+   "setup": {
+    "mode": "race",
+    "track": 0,
+    "direction": "forward",
+    "car": 2,
+    "paint": -1,
+    "seed": 8265
+   },
+   "ticks": 11216,
+   "result": {
+    "overTick": 11215,
+    "timeMs": 184398,
+    "bestLapMs": 60053,
+    "laps": 3,
+    "stuntScore": 0
+   },
+   "posted": 201,
+   "runId": "run3e558a34fbb33dba"
+  },
+  {
+   "setup": {
+    "mode": "race",
+    "track": 3,
+    "direction": "backward",
+    "car": 5,
+    "paint": -1,
+    "seed": 119
+   },
+   "ticks": 25128,
+   "result": {
+    "overTick": 25127,
+    "timeMs": 416256,
+    "bestLapMs": 127883,
+    "laps": 3,
+    "stuntScore": 0
+   },
+   "posted": 201,
+   "runId": "run8a90f8276c587681"
+  },
+  {
+   "setup": {
+    "mode": "stunt",
+    "track": 1,
+    "direction": "forward",
+    "car": 2,
+    "paint": -1,
+    "seed": 20823
+   },
+   "ticks": 18422,
+   "result": {
+    "overTick": 18421,
+    "timeMs": -1,
+    "bestLapMs": -1,
+    "laps": 0,
+    "stuntScore": 105
+   },
+   "posted": 201,
+   "runId": "run8f0f9df4deb7929a"
+  }
+ ],
+ "revalidateSteps": [
+  {
+   "buildId": "03baad7c8b315778",
+   "runs": 3,
+   "checked": 3,
+   "valid": 3,
+   "carried": 3,
+   "flagged": [],
+   "remaining": 0,
+   "done": true,
+   "replayedNow": 3,
+   "stepMs": 10183
+  }
+ ],
+ "flagged": [],
+ "validBuilds": {
+  "race-time.t1.forward": [
+   "44210b4f2881d283",
+   "03baad7c8b315778"
+  ],
+  "race-lap.t1.forward": [
+   "44210b4f2881d283",
+   "03baad7c8b315778"
+  ],
+  "race-time.t4.backward": [
+   "44210b4f2881d283",
+   "03baad7c8b315778"
+  ],
+  "stunt.a2": [
+   "44210b4f2881d283",
+   "03baad7c8b315778"
+  ]
+ },
+ "ok": true
+}

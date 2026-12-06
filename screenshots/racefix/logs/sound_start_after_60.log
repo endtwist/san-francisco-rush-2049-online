@@ -1,0 +1,50 @@
+[pak] RUSH_PAK=none: no accessories
+[sound] tick 16 id 99 owner 4 voice
+[sound] tick 21 id 98 owner 7 voice
+[sound] tick 25 id 99 owner 6 voice
+[sound] tick 29 id 76 owner 0 play
+[sound] tick 47 id 98 owner 5 voice
+[sound] tick 50 id 98 owner 1 voice
+[sound] tick 70 id 99 owner 3 voice
+[sound] tick 76 id 98 owner 2 voice
+[sound] tick 85 id 100 owner 7 voice
+[sound] tick 87 id 98 owner 5 voice
+[sound] tick 89 id 77 owner 0 play
+[sound] tick 94 id 99 owner 1 voice
+[sound] tick 117 id 100 owner 6 voice
+[sound] tick 120 id 98 owner 4 voice
+[sound] tick 131 id 100 owner 5 voice
+[sound] tick 140 id 98 owner 2 voice
+[sound] tick 149 id 78 owner 0 play
+[sound] tick 150 id 36 owner 0 play
+[sound] tick 190 id 36 owner 0 play
+[sound] tick 16 id 99 owner 4 voice resim
+[sound] tick 21 id 98 owner 7 voice resim
+[sound] tick 25 id 99 owner 6 voice resim
+[sound] tick 29 id 76 owner 0 play resim
+[sound] tick 29 id 76 owner 0 play resim
+[sound] tick 47 id 98 owner 5 voice resim
+[sound] tick 47 id 98 owner 5 voice resim
+[sound] tick 50 id 98 owner 1 voice resim
+[sound] tick 70 id 99 owner 3 voice resim
+[sound] tick 76 id 98 owner 2 voice resim
+[sound] tick 85 id 100 owner 7 voice resim
+[sound] tick 85 id 100 owner 7 voice resim
+[sound] tick 87 id 98 owner 5 voice resim
+[sound] tick 89 id 77 owner 0 play resim
+[sound] tick 94 id 99 owner 1 voice resim
+[sound] tick 94 id 99 owner 1 voice resim
+[sound] tick 117 id 100 owner 6 voice resim
+[sound] tick 120 id 98 owner 4 voice resim
+[sound] tick 131 id 100 owner 5 voice resim
+[sound] tick 140 id 98 owner 2 voice resim
+[sound] tick 149 id 78 owner 0 play resim
+[sound] tick 150 id 36 owner 0 play resim
+[sound] tick 190 id 36 owner 0 play resim
+REGIONS view=105 view_state=1502 sound_handles=213 voice_handles=161 (a NULL call counts each)
+REFERENCE fields=300 end_field=1140 state=00400000 cars=8 human_cars=1 frames_recorded=560 audio_mixed=1137
+ROLLBACK remote_seats=0001 delay=6 rollbacks=14 forced=0 resimulated_fields=84 | view: frames_recorded=0 frames_skipped=383 audio_mixed=0 audio_skipped=384 | mismatches=0 ok
+SOUND remote_seats=0001 sound_rate=1.000 frames=0 new_fields=300 frames_per_field=0.00
+COSTS snapshot_save_ms avg=0.920 max=3.972 restore_ms avg=0.731 max=1.443 sim_hash_ms avg=1.920 field_ms=2.781 resim_field_ms=0.856 (saves=685 restores=15)
+SIZES start_field=840 state=00200000 snapshot=34282428 statics=10129692 zone=24146912 stacks_used=5824 | left out: view_statics=4157441 stacks_dead=13625664 view_zone=32786032
+RESULT ok
