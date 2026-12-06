@@ -26,10 +26,21 @@ rows and the storey lines on its bands between them. Bowed bays (a
 1.9 m front and two faceted cheeks, 3.24 m at the wall, 0.65 m out) at the texture's bay centres -- three on the north wall
 from the ground to the cornice, two on the west wall above the neighbour's roof -- each with a sill and a dentil hood at
 every storey, dark piers either side, maroon brick between with the texture's sill and head bands, a 0.75 m dentilled and
-modillioned cornice, the texture's dentil band as a belt at 7.5 m, and the lit storeys lit in every bay. The west wall below 15.24 m is the party wall the neighbour B100
-(8b83, kept as the original) stands against; its bays start above B100's roof, as the original reads from the road. The back
-and east sides are plain lot-line brick; a flat roof inside a coped parapet; one recessed entry in the north wall's ground
-storey (spec 2: entries recessed at street level). Nothing the texture does not show: no fire escapes, no shopfront."""
+modillioned cornice, the texture's dentil band as a belt at 7.5 m, and the lit storeys lit in every bay. The west wall below
+15.24 m is the party wall the neighbour B100 (8b83, kept as the original) stands against: plain brick, no windows, and the
+bands stop square at the corner (no returns onto it); its bays start above B100's roof. The back and east sides are plain
+lot-line brick; a flat roof inside a coped parapet; one recessed entry in the north wall's ground storey (spec 2: entries
+recessed at street level).
+
+v4 (the third review's defects): every lit room is its own (make_looks): lamp warmth 2500-3200 K, brightness x0.75-1.25,
+a pendant, floor lamp or table lamp, its wallpaper (stripe, trellis, plain, with or without a dark wainscot), two pieces of
+furniture in silhouette (sofa, armchair, bookcase, dresser, plant) and a picture or mirror, and its curtains (tied back,
+half drawn, a sheer drawn across, a blind, none). The room's walls, ceiling and floor are lamp-lit (mats.room_surface: an
+inverse-square pool round the lamp, the floor darker). The glow is amber in the night scene (the original's lit panes under
+the game's vertex tint) and a warm pale yellow in the inspector, never G > R. Weathering: rain runoff under every sill and
+sill band, soot under the cornice (alpha decals). The brick's streaks come in patches (no regular stripe at distance) and
+its noise is periodic on the baked tile (mats.NB.noise), so the tile repeats with no seam.
+Nothing the texture does not show: no fire escapes, no shopfront."""
 import math
 import os
 import random
@@ -93,24 +104,60 @@ CHEV_U, CHEV_Z = 43.11 - X0, -31.26  # the chevron hoarding (41711 & co.) meets 
 
 # lit plan: the texture's lights are on in storeys 2, 3 and 6 (1-based), every bay, both walls
 LIT_STOREYS = {2, 3, 6}
-TEMPS = [2700, 2800, 2900, 3000]
-# the lit rooms' brightness follows the original's: the game's vertex tint darkens the facade toward the top (linear
-# (1.0, 0.88, 0.70) at the foot, (0.53, 0.45, 0.25) at the top), and GL's lit storeys measure about half as bright at the sixth
-# storey as at the second and third (lum.py, fields 1381 / 1387): GAIN_OF scales the lit rooms per level
-TAGS = ['%s_%d' % (g, t) for g in ('lo', 'hi') for t in TEMPS]
+# brightness per level: the game's vertex tint darkens the facade toward the top (linear (1.0, 0.88, 0.70) at the foot,
+# (0.53, 0.45, 0.25) at the top), and GL's lit storeys measure about a third as bright at the sixth storey as at the second
+# and third (lum.py, fields 1381 / 1387): GAIN_OF scales the night scene's lit rooms per level
 GAIN_OF = {'lo': 0.5, 'hi': 0.155}
-GLB_GLOW = {'lo': 1.0, 'hi': 0.8}
-# the lights' colour: the texture's lit panes (151, 169, 135) under the tint -- linear (0.31, 0.35, 0.17) low on the wall, (0.16,
-# 0.18, 0.06) at the top: a warm yellow-green, normalised; the four lamp temperatures vary it a little
-LIT_HUE = {'lo': (0.86, 1.0, 0.40), 'hi': (0.86, 1.0, 0.28)}
+NIGHT_GLOW = 2.2            # the night scene's room glow at gain 1 (Cycles emission strength)
+GLB_GLOW = 1.75              # the inspector's (the GLB's emission map, before its ACES tone mapping)
+
+# each lit room is its own: lamp warmth, brightness, which lamp, wallpaper, curtains and furniture vary from window to window.
+# The glow's colour (linear, R = 1) by lamp temperature. In the night scene it matches the original's lit panes under the game's
+# warm vertex tint: amber, about (1, 0.8, 0.17) -- GL's top-storey panes measure sRGB (70, 67, 28) to (114, 101, 46). In the
+# inspector (no tint, ACES) it keeps the texture's pale yellow-green look, (151, 169, 135) on (172, 177, 133) shown, but with
+# red at least green: a warm pale yellow. Never G > R.
+NIGHT_RGB = {2500: (1.0, 0.76, 0.06), 2700: (1.0, 0.82, 0.08), 2850: (1.0, 0.86, 0.10), 3000: (1.0, 0.90, 0.12),
+             3200: (1.0, 0.94, 0.14)}    # blue held low: the glass and the frames add the night sky's blue on top
+GLB_RGB = {2500: (1.0, 0.97, 0.28), 2700: (1.0, 0.98, 0.31), 2850: (1.0, 0.985, 0.34), 3000: (1.0, 0.99, 0.37),
+           3200: (1.0, 0.995, 0.40)}    # saturated: the inspector's ACES tone mapping and its blue sky light pale it
+# wallpapers: (paper, second colour, pattern, dado height as a fraction of the room)
+PAPERS = [((222, 206, 168), (190, 170, 130), 'stripe', 0.0),     # cream stripe
+          ((214, 190, 140), (176, 150, 104), 'damask', 0.0),     # ochre damask
+          ((200, 196, 156), (150, 140, 104), 'plain', 0.34),     # sage, dark wainscot
+          ((222, 190, 168), (186, 146, 126), 'stripe', 0.0),     # rose stripe
+          ((232, 222, 194), (204, 188, 150), 'plain', 0.0),      # warm white
+          ((206, 174, 122), (160, 128, 88), 'damask', 0.34)]     # gold damask, wainscot
+FURNITURE = [('sofa', 'picture'), ('bookcase', 'armchair'), ('dresser', 'mirror'), ('plant', 'sofa'), ('bookcase', 'picture'),
+             ('armchair', 'plant'), ('dresser', 'picture'), ('sofa', 'bookcase')]
 
 
-def lit_hue(lev, t):
-    k = M.kelvin(t)
-    h = LIT_HUE[lev]
-    c = [h[i] * (0.85 + 0.15 * k[i]) for i in range(3)]
-    mx = max(c)
-    return tuple(v / mx for v in c)
+def make_looks(n):
+    """n lit rooms' looks, every one different: shuffled cycles over the lamps, papers, gains, curtains and furniture"""
+    rnd = random.Random(1331)
+    temps = [2500, 2700, 2850, 3000, 3200]
+    kinds = ['pendant', 'floor', 'table']
+    gains = [0.80, 1.18, 0.92, 1.05, 0.86, 1.25, 0.98, 1.10, 0.75, 1.0, 1.14]
+    curtains = ['open', 'half', 'sheer', 'blind', 'open', 'none', 'half']
+    order = [list(range(len(PAPERS))), list(range(len(FURNITURE)))]
+    for o in order:
+        rnd.shuffle(o)
+    looks = []
+    for i in range(n):
+        pap = PAPERS[order[0][i % len(PAPERS)]]
+        kind = kinds[(i + i // 3) % 3]
+        looks.append(dict(i=i, temp=temps[(i * 2 + i // 5) % 5], gain=gains[i % len(gains)], kind=kind,
+                          lamp_u=rnd.uniform(0.38, 0.62) if kind == 'pendant' else rnd.choice((0.22, 0.78)) if kind == 'floor'
+                          else rnd.uniform(0.3, 0.7),
+                          paper=pap, curtain=curtains[(i * 3) % len(curtains)],
+                          furniture=FURNITURE[order[1][i % len(FURNITURE)]], seed=rnd.uniform(0, 10)))
+    return looks
+
+
+def norm(c):
+    m = max(c)
+    return tuple(v / m for v in c)
+
+
 ENTRY_U, ENTRY_W, ENTRY_H, ENTRY_D = 7.96, 1.50, 2.70, 0.90   # north wall, the wall panel at U = 2
 
 
@@ -126,9 +173,19 @@ def glow(mat, rgb):
     return mat
 
 
-def materials():
+def bake_opts(mat, **kw):
+    """export options for a material (export.py: bake_res, no_pbr): small or unseen surfaces bake small, so the GLB stays
+    under its 3 MB"""
+    g = dict(mat['gltf'].to_dict())
+    g.update(kw)
+    mat['gltf'] = g
+    return mat
+
+
+def materials(looks):
     """colours: the texture's own, under the street's warm vertex tint, raised to real albedos; weathered (brick mottled and
-    streaked, paint dirty and chipped)"""
+    streaked, paint dirty and chipped, runoff under the sills, soot under the cornice). Each lit room gets its own wall,
+    ceiling, floor, curtain and lamp-shade materials from its look"""
     m = {}
     m['brick'] = M.brick('B133_brick', M.srgb((104, 64, 50)), M.srgb((76, 66, 58)), grime=0.35, var=0.30,
                          mottle=0.15)                                                                  # wall (40, 32, 47)
@@ -151,21 +208,71 @@ def materials():
     m['ceil_dark'] = M.plain('B133_ceil_dark', M.srgb((38, 35, 31)), 0.9)
     m['curtain_dark'] = M.curtain('B133_curtain_dark', M.srgb((52, 44, 36)))
     m['blind_dark'] = M.plain('B133_blind_dark', M.srgb((58, 54, 46)), 0.6)
-    m['furniture'] = M.plain('B133_furniture', M.srgb((34, 24, 18)), 0.6)
+    m['furn_wood'] = M.plain('B133_furn_wood', M.srgb((46, 30, 20)), 0.5)
+    m['furn_red'] = M.plain('B133_furn_red', M.srgb((70, 26, 22)), 0.8, sheen=0.4)
+    m['furn_green'] = M.plain('B133_furn_green', M.srgb((34, 48, 32)), 0.8, sheen=0.4)
+    m['furn_books'] = M.books('B133_furn_books')
+    m['furn_leaf'] = M.plain('B133_furn_leaf', M.srgb((28, 46, 22)), 0.7)
+    m['furn_canvas'] = glow(M.plain('B133_furn_canvas', M.srgb((150, 120, 84)), 0.8), [0.10, 0.08, 0.04])   # catches the lamp
+    m['mirror'] = M.plain('B133_mirror', M.srgb((60, 60, 58)), 0.08)
     m['vestibule'] = M.plain('B133_vestibule', M.srgb((70, 62, 54)), 0.85)
-    for tag in TAGS:
-        lev, t = tag.split('_')[0], int(tag.split('_')[1])
-        g = GAIN_OF[lev]
-        k = lit_hue(lev, t)
-        gl = GLB_GLOW[lev]
-        m['room_' + tag] = glow(M.room_wall('B133_room_' + tag, M.srgb((224, 216, 176)), k, 0.09 * g),
-                                [v * 0.45 * gl for v in k])
-        m['ceil_' + tag] = glow(M.plain('B133_ceil_' + tag, M.srgb((232, 226, 200)), 0.9, emit=k, emit_strength=0.11 * g),
-                                [v * 0.65 * gl for v in k])
-        m['curtain_' + tag] = glow(M.curtain('B133_curtain_' + tag, M.srgb((216, 200, 150)), strength=0.07 * g),
-                                   [v * 0.35 * gl for v in k])
-        m['shade_' + tag] = glow(M.plain('B133_shade_' + tag, M.srgb((240, 232, 190)), 0.7, emit=k, emit_strength=1.8 * g),
-                                 [v * 1.0 for v in k])
+    m['soot'] = M.decal('B133_soot', M.srgb((18, 15, 13)), 'soot', amount=1.0)
+    m['runoff'] = M.decal('B133_runoff', M.srgb((24, 22, 18)), 'runoff', amount=1.0)
+    for L in looks:
+        i, g = L['i'], L['gain']
+        paper, paper2, pattern, dado = L['paper']
+        pl, pl2 = M.srgb(paper), M.srgb(paper2)
+        # a surface's lamp colour: the glow colour over the square root of its albedo, so the glow lands on the target and
+        # the surface's own tone still partly shows. Fabric, shades and the point light take the glow colour itself
+        def lamp(alb, table):
+            return norm([c / max(a_, 1e-3) ** 0.5 for c, a_ in zip(table[L['temp']], alb)])
+        night, glb = NIGHT_RGB[L['temp']], GLB_RGB[L['temp']]
+        c_ceil, c_floor = M.srgb((236, 230, 212)), M.srgb((70, 46, 30))
+        ns, gs = NIGHT_GLOW * g, GLB_GLOW * (0.85 + 0.3 * (g - 0.75) / 0.5)
+        u, kind = L['lamp_u'], L['kind']
+        # the lamp's spot on each surface, and its reach: a pendant lights the ceiling and the upper wall round it, a floor
+        # lamp a pool on the wall at one side, a table lamp a low pool over the furniture
+        wall_spot, wall_r = {'pendant': ((u, 0.86), 1.05), 'floor': ((u, 0.62), 0.75), 'table': ((u, 0.40), 0.65)}[kind]
+        ceil_spot, ceil_r, ceil_k = {'pendant': ((u, 0.55), 0.55, 1.4), 'floor': ((u, 0.25), 0.9, 0.55),
+                                     'table': ((u, 0.2), 1.2, 0.35)}[kind]
+        floor_spot = (u, 0.45 if kind == 'pendant' else 0.2)
+        lev = 'hi' if L['level'] == 'hi' else 'lo'
+        k = GAIN_OF[lev]
+        m['rwall_%d' % i] = M.room_surface('B133_rwall_%02d' % i, 'wall', pl, pl2, lamp(pl, NIGHT_RGB), wall_spot, wall_r,
+                                           ns * k, lamp(pl, GLB_RGB), gs,
+                                           size=(3.0, 2.5), ambient=0.16, pattern=pattern, dado=dado, seed=L['seed'])
+        m['rceil_%d' % i] = M.room_surface('B133_rceil_%02d' % i, 'ceil', c_ceil, M.srgb((220, 212, 190)),
+                                           lamp(c_ceil, NIGHT_RGB), ceil_spot, ceil_r, ns * k * ceil_k, lamp(c_ceil, GLB_RGB),
+                                           gs * ceil_k, size=(3.0, 0.8),
+                                           ambient=0.12)
+        m['rfloor_%d' % i] = M.room_surface('B133_rfloor_%02d' % i, 'floor', c_floor, M.srgb((56, 36, 24)),
+                                            lamp(c_floor, NIGHT_RGB), floor_spot, 0.9, ns * k * 0.6, lamp(c_floor, GLB_RGB),
+                                            gs * 0.5, size=(3.0, 0.8),
+                                            ambient=0.2, pattern='boards')
+        # lit fabric and blinds glow with the lamp behind them (translucent) and stay dark to the street's light: a low albedo,
+        # or the night sky lights a cream curtain pale blue-grey (v4's first render)
+        sheer = L['curtain'] == 'sheer'
+        fglb = (glb[0], glb[1] * 0.99, glb[2] * 0.6)     # seen through the glass, whose sheen adds the inspector's sky blue
+        fab = M.srgb((214, 186, 130) if not sheer else (236, 214, 160))
+        cs = NIGHT_GLOW * g * k * (0.42 if sheer else 0.30)
+        m['curtain_%d' % i] = glow(M.curtain('B133_curtain_%02d' % i, tuple(v * 0.3 for v in fab), strength=cs / 0.3,
+                                             light=night), [v * min(0.9, (0.55 if sheer else 0.35) * gs) for v in fglb])
+        # the side lights' curtains: drawn, the lamp further off -- dimmer
+        m['scurtain_%d' % i] = glow(M.curtain('B133_scurtain_%02d' % i, tuple(v * 0.3 for v in M.srgb((214, 186, 130))),
+                                              strength=NIGHT_GLOW * g * k * 0.14 / 0.3, light=night),
+                                    [v * min(0.9, 0.22 * gs) for v in fglb])
+        m['blind_%d' % i] = glow(M.plain('B133_blind_%02d' % i, tuple(v * 0.3 for v in M.srgb((226, 214, 180))), 0.6, emit=night,
+                                         emit_strength=NIGHT_GLOW * g * k * 0.18), [v * min(0.9, 0.5 * gs) for v in fglb])
+        m['shade_%d' % i] = glow(M.plain('B133_shade_%02d' % i, M.srgb((96, 88, 64)), 0.7, emit=night,
+                                         emit_strength=1.8 * g * k), [v * 0.95 for v in glb])
+        L['night'], L['glb'] = night, glb
+        for key in ('curtain_%d' % i, 'scurtain_%d' % i, 'rceil_%d' % i, 'rfloor_%d' % i):
+            bake_opts(m[key], bake_res=64, no_pbr=True)
+    bake_opts(m['furn_books'], bake_res=128, no_pbr=True)
+    bake_opts(m['roof'], bake_res=256, no_pbr=True)            # the roof deck: nobody sees it from the track
+    bake_opts(m['brick_lot'], bake_res=512)                    # the back and east lot-line walls
+    for key in ('soot', 'runoff'):
+        bake_opts(m[key], bake_res=128)
     return m
 
 
@@ -251,20 +358,27 @@ def build():
     sc.collection.children.link(coll)
     ctx = bpy.data.collections.new(OID + '_context')
     sc.collection.children.link(ctx)
-    MAT = materials()
+    bays = [(NORTH, uc, B, ZG - 0.15, range(6)) for uc, B in N_BAY_SPEC]
+    bays += [(WEST, uc, B, ZG + W_BAY_Z0 + 0.05, range(4, 6)) for uc, B in W_BAY_SPEC]
+    lit_rooms = [(bi, k) for bi, bay in enumerate(bays) for k in bay[4] if (k + 1) in LIT_STOREYS]
+    looks = make_looks(len(lit_rooms))
+    look_of = {}
+    for L, (bi, k) in zip(looks, lit_rooms):
+        L['level'] = 'hi' if k + 1 == 6 else 'lo'
+        look_of[(bi, k)] = L
+    MAT = materials(looks)
     P = G.Parts(OID, coll)
     base = G.Parts(OID + 'cut', coll)
     add = G.Parts(OID + 'add', coll)
     cutters = G.Parts(OID + 'cutters', coll)
-    rooms = []       # bay rooms, for the materials
+    rooms = []       # bay rooms, for the materials and their UVs
     lights = []
+    decals = []      # (part, facade, u0, u1, z0, z1): the stains, for their UVs
 
     # ---- the mass (a 0.15 m footing below the pavement) to the roof deck, the parapet unioned on
     G.prism(base, ('mass', 'wall'), 'brick', [(X0, YB), (X1, YB), (X1, YF), (X0, YF)], ZG - 0.15, Z_ROOF)
     G.hring(add, ('add', 'wall'), 'brick', X0, X1, YB, YF, 0.30, Z_ROOF - 0.10, ZT - 0.06)
 
-    bays = [(NORTH, uc, B, ZG - 0.15, range(6)) for uc, B in N_BAY_SPEC]
-    bays += [(WEST, uc, B, ZG + W_BAY_Z0 + 0.05, range(4, 6)) for uc, B in W_BAY_SPEC]
     for F, uc, B, zb, _ in bays:
         pts = bay_outline(uc, B)
         poly = [W2(F, pts[0][0], -0.05)] + [W2(F, u, o) for u, o in pts] + [W2(F, pts[-1][0], -0.05)]
@@ -279,7 +393,7 @@ def build():
 
     # ---- each bay, each storey: the lights cut through the skin, the room behind, frames, glass, dressing, sill, hood
     S = lambda part, mat, prof, path: G.sweep(P, (part, 'feature'), mat, prof, path)
-    for F, uc, B, zb, storeys in bays:
+    for bi, (F, uc, B, zb, storeys) in enumerate(bays):
         pts = bay_outline(uc, B)
         inner = inner_outline(pts, SKIN)
         room_uo = [(inner[0][0], -ROOM_BACK)] + inner + [(inner[-1][0], -ROOM_BACK)]
@@ -289,11 +403,11 @@ def build():
             f = SF[k]
             z0, z1 = f + GZ0, f + GZ1
             lit = (k + 1) in LIT_STOREYS
-            t_ = random.choice(TEMPS)
-            temp = '%s_%d' % ('hi' if k + 1 == 6 else 'lo', t_)
+            look = look_of.get((bi, k))
             zr0, zr1 = z0 - 0.25, z1 + 0.30
             G.prism(cutters, ('c', 'cut'), 'brick', room_poly, zr0, zr1)
-            rooms.append(dict(z0=zr0 - 0.002, z1=zr1 + 0.002, lit=lit, temp=temp,
+            rooms.append(dict(z0=zr0 - 0.002, z1=zr1 + 0.002, lit=lit, look=look, F=F, u0=inner[0][0], u1=inner[-1][0],
+                              o0=-ROOM_BACK, o1=B['p'] - SKIN, zr0=zr0, zr1=zr1,
                               inner=[W2(F, u, o) for u, o in [(inner[0][0], -ROOM_BACK - 0.01)] + inner +
                                      [(inner[-1][0], -ROOM_BACK - 0.01)]]))
             for i, (Ff, L) in enumerate(frames):
@@ -304,7 +418,28 @@ def build():
                     G.wall_box(cutters, ('c', 'cut'), 'brick', Ff, u0, u1, z0, z1, -SKIN - 0.06, 0.30)
                     sash(P, Ff, u0, u1, z0, z1)
             # the room seen through the front lights: lamp, furniture, at most a partial curtain or blind
-            dress(P, frames[2][0], -(B['p'] + ROOM_BACK), -SKIN, min(frames[2][1] / 2, 0.92), zr0, zr1, lit, temp, lights)
+            # (the lamp's u in the room's 0..1 across maps onto the front frame: the room spans inner[0] .. inner[-1])
+            dress(P, frames[2][0], -(B['p'] + ROOM_BACK), -SKIN, min(frames[2][1] / 2, 0.92), zr0, zr1, look, lights,
+                  (inner[0][0] - uc, inner[-1][0] - uc))
+            # the bay's side lights of a lit room: drawn curtains (lit from behind) over most of each, as bay rooms have --
+            # the side lights look into the room's dim corners, and with them all open the lit storey glowed half again as
+            # bright as the original's narrower lights over the wall (lum.py west_storey6, v4's first render)
+            if look is not None:
+                for fi, (Ff, L) in enumerate(frames):
+                    if fi == 2:
+                        continue
+                    cov = random.uniform(0.8, 1.0)
+                    a0, a1 = -L / 2 + 0.06, L / 2 - 0.06
+                    a0, a1 = (a1 - (a1 - a0) * cov, a1) if fi < 2 else (a0, a0 + (a1 - a0) * cov)
+                    G.wall_box(P, ('curtains', 'feature'), 'scurtain_%d' % look['i'], Ff, a0, a1, z0 + 0.02, z1 - 0.02,
+                               -SKIN - 0.035, -SKIN - 0.008)
+            # rain runoff below the sill on every facet, over the apron panel (0.015 m proud), down to the hood below
+            below = SF[k - 1] + HOOD1 if k > storeys[0] else zb
+            h = min(random.uniform(0.55, 0.9), f + SILL0 - below - 0.03)
+            if h > 0.2:
+                for Ff, L in frames:
+                    decals.append(('decal_runoff', Ff, -L / 2 + 0.03, L / 2 - 0.03, f + SILL0 - h, f + SILL0 - 0.003,
+                                   0.016, 0.022))
             # the sill ledge and the dentil hood, swept round the bay
             path = path_on(F, pts)
             S('sills', 'trim', [(0.0, f + SILL0), (0.06, f + SILL0), (0.06, f + SILL1), (0.0, f + SILL1)], path)
@@ -336,6 +471,9 @@ def build():
             for Ff, L in frames:
                 G.wall_box(P, ('baypanels', 'feature'), 'bay_panel', Ff, -L / 2 + 0.07, L / 2 - 0.07, lo + 0.10, hi - 0.10,
                            0.0, 0.015)
+        for Ff, L in frames:              # soot under the cornice, over the top apron panel (0.015 m proud)
+            decals.append(('decal_soot', Ff, -L / 2 + 0.03, L / 2 - 0.03, SF[5] + HOOD1 + 0.004, Z_CORN0 - 0.003,
+                           0.016, 0.022))
         if zb < F_BELT + HOOD0:           # the dentil belt round the bay (north bays; the west ones start higher)
             f = F_BELT
             S('belt', 'trim', [(0.0, f + HOOD0), (0.03, f + HOOD0), (0.03, f + HOOD0 + 0.18), (0.10, f + HOOD0 + 0.18),
@@ -405,13 +543,19 @@ def build():
     runs.append((None, F_BELT, HOOD0, HOOD1, 0.10, True))
     for k, f, zb0, zb1, bo, belt in runs:
         upper = f + GZ0 >= ZG + W_BAY_Z0
-        west_end = w_pan[0][1] if upper else B100_STRIP
         prof = [(0.0, f + zb0), (bo, f + zb0), (bo, f + zb1), (0.0, f + zb1)]
         if belt:
             prof = [(0.0, f + HOOD0), (0.03, f + HOOD0), (0.03, f + HOOD0 + 0.18), (0.10, f + HOOD0 + 0.18),
                     (0.10, f + HOOD1), (0.0, f + HOOD1)]
-        spans = [(WEST, 0.0, west_end, None)]       # (facade, u0, u1, extra) -- the corner piece is swept round
-        S('bands', 'trim', prof, [W2(WEST, west_end, 0.0), (X0, YF), W2(NORTH, n_pan[0][1], 0.0)])
+        if upper:
+            # above B100's roof the band turns the corner and runs on along the west wall (the corner piece is swept round)
+            west_end = w_pan[0][1]
+            spans = [(WEST, 0.0, west_end, None)]       # (facade, u0, u1, extra)
+            S('bands', 'trim', prof, [W2(WEST, west_end, 0.0), (X0, YF), W2(NORTH, n_pan[0][1], 0.0)])
+        else:
+            # below it the west wall is B100's party wall (owner decision): the band stops square at the corner, no return
+            spans = []
+            S('bands', 'trim', prof, [(X0, YF), W2(NORTH, n_pan[0][1], 0.0)])
         spans.append((NORTH, 0.0, n_pan[0][1], None))
         for a, b in n_pan[1:]:
             if k == 0 and zb1 < 1.0 and a < ENTRY_U < b:     # the sill band breaks for the entry
@@ -428,6 +572,13 @@ def build():
                     S('bands', 'trim', prof, path_on(F, [(c0, 0.0), (c1, 0.0)]))
                 else:
                     G.wall_box(P, ('bands', 'feature'), 'trim', F, c0, c1, f + zb0, f + zb1, 0.0, bo)
+            if not belt and zb0 < 1.0:
+                # rain runoff from the sill band down the brick, to the band below
+                floor_ = max([ZG + 0.05] + [SF[j] + HOOD1 for j in range(6) if SF[j] + HOOD1 < f + zb0] +
+                             ([F_BELT + HOOD1] if F_BELT + HOOD1 < f + zb0 else []))
+                h = min(random.uniform(0.45, 0.8), f + zb0 - floor_ - 0.03)
+                if h > 0.2:
+                    decals.append(('decal_runoff', F, c0 + 0.02, c1 - 0.02, f + zb0 - h, f + zb0 - 0.003, 0.001, 0.007))
             if belt:
                 a0, a1 = c0 + (0.12 if c0 < 0.01 else 0.04), c1 - 0.04
                 n = int((a1 - a0) / 0.11)
@@ -451,14 +602,28 @@ def build():
             u += 0.12
     G.hring(P, ('coping', 'feature'), 'trim', X0, X1, YB, YF, 0.30, ZT - 0.06, ZT)
 
+    # ---- soot under the cornice: on the brick panels down to the top head band, on the piers' faces 1.4 m down
+    top_band = SF[5] + HOOD1
+    for F, pans in ((NORTH, n_pan), (WEST, w_pan)):
+        for a, b in pans:
+            decals.append(('decal_soot', F, a + 0.005, b - 0.005, top_band + 0.004, Z_CORN0 - 0.003, 0.001, 0.007))
+    for F, u0, u1 in piers:
+        decals.append(('decal_soot', F, u0 + 0.004, u1 - 0.004, Z_CORN0 - 1.4, Z_CORN0 - 0.003, PIER_P + 0.001,
+                       PIER_P + 0.007))
+    for part, F, u0, u1, z0, z1, o0, o1 in decals:
+        G.wall_box(P, (part, 'feature'), part.split('_')[1], F, u0, u1, z0, z1, o0, o1)
+
     P.finish(MAT)
-    assign_mass_materials(mass, MAT, rooms, entry)
+    assign_mass_materials(mass, MAT, rooms, entry, looks)
     add_lights(coll, lights)
     context_pieces(ctx)
     for o in list(coll.objects):
         if o.name.startswith(OID + 'cut') or o.name.startswith(OID + 'add'):
             bpy.data.objects.remove(o)
     uv_world(coll)
+    uv_rooms(mass, rooms)
+    for part in ('decal_soot', 'decal_runoff'):
+        uv_decals(bpy.data.objects[OID + '_' + part], [d for d in decals if d[0] == part])
     sc['oid'] = OID
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     bpy.context.preferences.filepaths.save_version = 0      # no .blend1 backups beside the object
@@ -466,30 +631,19 @@ def build():
     print('BUILD_DONE', OUT, sum(len(o.data.polygons) for o in coll.objects if o.type == 'MESH'), 'faces', len(lights), 'lights')
 
 
-def dress(P, Fr, o_back, o_front, hw, zr0, zr1, lit, temp, lights):
-    """a stage-set room behind a window: frame Fr (u across the window, o out of it), back wall at o_back, the glass's
-    inner face at o_front, half-width hw, floor zr0 and ceiling zr1. Lit: a pendant lamp with a glowing shade (the point
-    light just under it), curtains tied back at the edges; dark: at most a part-drawn curtain or a blind part-way down.
-    Both: a dark piece of furniture against the back wall, so the room reads deep"""
-    om = (o_back + o_front) / 2
-    fu = random.uniform(-hw + 0.1, hw - 1.1)
-    G.wall_box(P, ('furniture', 'feature'), 'furniture', Fr, fu, fu + 1.0, zr0 + 0.002, zr0 + random.uniform(0.75, 0.95),
-               o_back + 0.002, o_back + 0.45)
-    if lit:
-        for s_ in (-1, 1):
-            a_, b_ = sorted((s_ * (hw - 0.22), s_ * (hw - 0.02)))
-            G.wall_box(P, ('curtains', 'feature'), 'curtain_' + temp, Fr, a_, b_, zr0 + 0.002, zr1 - 0.002,
-                       o_front - 0.05, o_front - 0.02)
-        lu = random.uniform(-0.3, 0.3)
-        c = Fr.at(lu, om, 0.0)
-        G.wall_box(P, ('lampcords', 'feature'), 'frame', Fr, lu - 0.006, lu + 0.006, zr1 - 0.34, zr1 - 0.002, om - 0.006,
-                   om + 0.006)
-        oct_ = lambda r: [(c.x + r * math.cos(a * math.pi / 4), c.y + r * math.sin(a * math.pi / 4)) for a in range(8)]
-        G.frustum(P, ('lampfitters', 'feature'), 'frame', oct_(0.12), zr1 - 0.40, oct_(0.009), zr1 - 0.34)
-        G.frustum(P, ('lampshades', 'feature'), 'shade_' + temp, oct_(0.22), zr1 - 0.62, oct_(0.12), zr1 - 0.40)
-        lev = temp.split('_')[0]
-        lights.append((Fr.at(lu, om, zr1 - 0.72), lit_hue(lev, int(temp.split('_')[1])), 3.5 * GAIN_OF[lev]))
-    else:
+def dress(P, Fr, o_back, o_front, hw, zr0, zr1, look, lights, room_u):
+    """a stage-set room behind a window: frame Fr (u across the window, o out of it), back wall at o_back, the glass's inner
+    face at o_front, the front lights' half-width hw, floor zr0 and ceiling zr1; the room spans room_u (u) at the back wall.
+    Lit (look given): its lamp (a pendant, a floor lamp or a table lamp, the point light just under its glowing shade), two
+    pieces of furniture against the back wall and a picture or mirror on it, and its curtains (tied back, half drawn, a sheer
+    drawn across, a blind part way down, or none). Dark: a dark piece of furniture, at most a part-drawn curtain or a blind."""
+    def box(part, mat, u0, u1, z0, z1, o0, o1):
+        G.wall_box(P, (part, 'feature'), mat, Fr, u0, u1, zr0 + z0, zr0 + z1, o_back + o0, o_back + o1)
+
+    ra, rb = room_u[0] + 0.30, room_u[1] - 0.30          # the back wall clear of the bay's cheeks
+    if look is None:
+        fu = random.uniform(ra, rb - 1.0)
+        box('furniture', 'furn_wood', fu, fu + 1.0, 0.002, random.uniform(0.75, 0.95), 0.002, 0.45)
         r = random.random()
         if r < 0.45:
             side = random.choice((-1, 1))
@@ -499,6 +653,131 @@ def dress(P, Fr, o_back, o_front, hw, zr0, zr1, lit, temp, lights):
         elif r < 0.75:
             G.wall_box(P, ('blinds', 'feature'), 'blind_dark', Fr, -hw + 0.02, hw - 0.02, zr1 - random.uniform(0.6, 0.9),
                        zr1 - 0.002, o_front - 0.03, o_front - 0.02)
+        return
+    i, kind, g = look['i'], look['kind'], look['gain'] * GAIN_OF[look['level']]
+    rnd = random.Random(7000 + i)
+    lu = room_u[0] + look['lamp_u'] * (room_u[1] - room_u[0])
+    om = (o_back + o_front) / 2
+    oct_ = lambda c, r: [(c.x + r * math.cos(a * math.pi / 4), c.y + r * math.sin(a * math.pi / 4)) for a in range(8)]
+    def fru(part, mat, uc, oc, r0, z0, r1, z1):
+        c_ = Fr.at(uc, o_back + oc, 0.0)
+        G.frustum(P, (part, 'feature'), mat, oct_(c_, r0), zr0 + z0, oct_(c_, r1), zr0 + z1)
+
+    busy = []
+    if kind == 'pendant':
+        c = Fr.at(lu, om, 0.0)
+        G.wall_box(P, ('lampcords', 'feature'), 'frame', Fr, lu - 0.006, lu + 0.006, zr1 - 0.34, zr1 - 0.002, om - 0.006,
+                   om + 0.006)
+        G.frustum(P, ('lampfitters', 'feature'), 'frame', oct_(c, 0.12), zr1 - 0.40, oct_(c, 0.009), zr1 - 0.34)
+        G.frustum(P, ('lampshades', 'feature'), 'shade_%d' % i, oct_(c, 0.22), zr1 - 0.62, oct_(c, 0.12), zr1 - 0.40)
+        lights.append((Fr.at(lu, om, zr1 - 0.72), look['night'], 3.5 * g))
+    elif kind == 'floor':
+        lu = min(max(lu, ra + 0.2), rb - 0.2)
+        ol = 0.30
+        c = Fr.at(lu, o_back + ol, 0.0)
+        box('lampbases', 'frame', lu - 0.15, lu + 0.15, 0.002, 0.032, ol - 0.15, ol + 0.15)
+        box('lamppoles', 'frame', lu - 0.015, lu + 0.015, 0.034, 1.448, ol - 0.015, ol + 0.015)
+        G.frustum(P, ('lampfitters', 'feature'), 'frame', oct_(c, 0.015), zr0 + 1.448, oct_(c, 0.14), zr0 + 1.75)
+        G.frustum(P, ('lampshades', 'feature'), 'shade_%d' % i, oct_(c, 0.22), zr0 + 1.45, oct_(c, 0.14), zr0 + 1.75)
+        lights.append((Fr.at(lu, o_back + ol + 0.08, zr0 + 1.40), look['night'], 2.6 * g))
+        busy.append((lu - 0.3, lu + 0.3))
+    else:
+        lu = min(max(lu, ra + 0.27), rb - 0.27)
+        box('furniture', 'furn_wood', lu - 0.25, lu + 0.25, 0.002, 0.62, 0.002, 0.40)
+        c = Fr.at(lu, o_back + 0.2, 0.0)
+        G.frustum(P, ('lampbases', 'feature'), 'frame', oct_(c, 0.07), zr0 + 0.622, oct_(c, 0.03), zr0 + 0.90)
+        G.frustum(P, ('lampfitters', 'feature'), 'frame', oct_(c, 0.03), zr0 + 0.90, oct_(c, 0.11), zr0 + 1.12)
+        G.frustum(P, ('lampshades', 'feature'), 'shade_%d' % i, oct_(c, 0.18), zr0 + 0.902, oct_(c, 0.11), zr0 + 1.12)
+        lights.append((Fr.at(lu, o_back + 0.30, zr0 + 0.86), look['night'], 2.0 * g))
+        busy.append((lu - 0.27, lu + 0.27))
+    # the free stretches of the back wall, widest first
+    free = [(ra, rb)]
+    for a, b in busy:
+        nxt = []
+        for x0, x1 in free:
+            if b <= x0 or a >= x1:
+                nxt.append((x0, x1))
+                continue
+            if a - x0 > 0.05:
+                nxt.append((x0, a - 0.03))
+            if x1 - b > 0.05:
+                nxt.append((b + 0.03, x1))
+        free = nxt
+    free.sort(key=lambda ab: ab[0] - ab[1])
+    width = {'sofa': 1.5, 'armchair': 0.99, 'bookcase': 0.9, 'dresser': 1.1, 'plant': 0.5}
+    placed = []
+    for name in [n for n in look['furniture'] if n in width]:
+        for k_, (x0, x1) in enumerate(free):
+            w = width[name]
+            if name == 'sofa':
+                w = min(1.9, x1 - x0 - 0.1)
+                if w < 1.1:
+                    name, w = 'armchair', 0.99
+            if x1 - x0 < w:
+                continue
+            u0 = rnd.uniform(x0, x1 - w)
+            furniture(box, fru, name, u0, w, i)
+            placed.append((name, u0, w))
+            free[k_] = (x0, u0 - 0.03) if (u0 - x0) > (x1 - u0 - w) else (u0 + w + 0.03, x1)
+            break
+    for name in [n for n in look['furniture'] if n in ('picture', 'mirror')]:
+        over = [p_ for p_ in placed if p_[0] == 'dresser']
+        if name == 'mirror' and over:
+            _, u0, w = over[0]
+            box('furniture', 'furn_wood', u0 + 0.25, u0 + w - 0.25, 1.0, 1.75, 0.002, 0.035)
+            box('furniture', 'mirror', u0 + 0.30, u0 + w - 0.30, 1.05, 1.70, 0.037, 0.042)
+        else:
+            # on a clear stretch of wall, or over a low piece (not over the bookcase or a floor lamp's shade)
+            spots = [(x0, x1) for x0, x1 in free if x1 - x0 >= 0.7] + \
+                    [(u0, u0 + w) for n_, u0, w in placed if n_ in ('sofa', 'armchair', 'dresser', 'plant') and w >= 0.6]
+            if not spots:
+                continue
+            x0, x1 = spots[0]
+            pu = rnd.uniform(x0, x1 - 0.6)
+            box('furniture', 'furn_wood', pu, pu + 0.6, 1.35, 1.82, 0.002, 0.03)
+            box('furniture', 'furn_canvas', pu + 0.05, pu + 0.55, 1.40, 1.77, 0.032, 0.036)
+    # curtains / blind
+    cm, st = 'curtain_%d' % i, look['curtain']
+    zc0, zc1 = zr0 + 0.002, zr1 - 0.002
+    if st in ('open', 'half'):
+        for s_ in (-1, 1):
+            a_, b_ = sorted((s_ * (hw - 0.22), s_ * (hw - 0.02)))
+            if st == 'half' and s_ == (1 if i % 2 else -1):
+                a_, b_ = sorted((s_ * (hw - 0.02), s_ * 0.08))
+            G.wall_box(P, ('curtains', 'feature'), cm, Fr, a_, b_, zc0, zc1, o_front - 0.05, o_front - 0.02)
+    elif st == 'sheer':
+        G.wall_box(P, ('curtains', 'feature'), cm, Fr, -hw + 0.02, hw - 0.02, zc0, zc1, o_front - 0.045, o_front - 0.035)
+    elif st == 'blind':
+        G.wall_box(P, ('blinds', 'feature'), 'blind_%d' % i, Fr, -hw + 0.02, hw - 0.02,
+                   zr1 - rnd.uniform(0.9, 1.3), zc1, o_front - 0.03, o_front - 0.02)
+
+
+def furniture(box, fru, name, u0, w, i):
+    """a piece against the back wall (box(part, mat, u0, u1, z0, z1, o0, o1) in room terms: z above the floor, o out from
+    the back wall), in silhouettes that read from the street: a sofa's back and arms, a chair, a bookcase's shelves of books,
+    a dresser, a potted plant"""
+    up = ('furn_red', 'furn_green')[i % 2]
+    if name in ('sofa', 'armchair'):
+        hb = 0.85 if name == 'sofa' else 1.0
+        a0, a1 = u0 + 0.12, u0 + w - 0.12
+        box('furniture', up, a0, a1, 0.002, 0.42, 0.152, 0.55)                 # seat
+        box('furniture', up, a0, a1, 0.002, hb, 0.002, 0.148)                  # back
+        box('furniture', up, u0, a0 - 0.003, 0.002, 0.62, 0.002, 0.55)          # arms
+        box('furniture', up, a1 + 0.003, u0 + w, 0.002, 0.62, 0.002, 0.55)
+    elif name == 'bookcase':
+        box('furniture', 'furn_wood', u0, u0 + w, 0.002, 1.95, 0.002, 0.30)
+        box('furniture', 'furn_wood', u0 - 0.03, u0 + w + 0.03, 1.953, 2.02, 0.002, 0.33)     # its cornice
+        for z in (0.12, 0.58, 1.04, 1.50):
+            box('furniture', 'furn_books', u0 + 0.05, u0 + w - 0.05, z, z + 0.34, 0.302, 0.32)
+    elif name == 'dresser':
+        box('furniture', 'furn_wood', u0, u0 + w, 0.10, 0.85, 0.002, 0.45)
+        for x in (u0 + 0.04, u0 + w - 0.10):                                   # legs
+            box('furniture', 'furn_wood', x, x + 0.06, 0.002, 0.098, 0.04, 0.10)
+    elif name == 'plant':
+        uc = u0 + 0.25
+        fru('furniture', 'furn_wood', uc, 0.24, 0.11, 0.002, 0.15, 0.34)          # pot
+        fru('furniture', 'furn_leaf', uc, 0.24, 0.15, 0.342, 0.23, 0.80)          # foliage
+        fru('furniture', 'furn_leaf', uc, 0.24, 0.23, 0.803, 0.06, 1.30)
 
 
 def sash(P, F, u0, u1, z0, z1):
@@ -513,10 +792,10 @@ def sash(P, F, u0, u1, z0, z1):
     G.wall_box(P, ('glass', 'feature'), 'glass', F, ui0, ui1, zm + 0.03, z1 - 0.057, gz - 0.003, gz + 0.003)
 
 
-def assign_mass_materials(mass, MAT, rooms, entry):
+def assign_mass_materials(mass, MAT, rooms, entry, looks):
     me = mass.data
     names = ['brick', 'brick_lot', 'bay', 'roof', 'room_dark', 'ceil_dark', 'vestibule', 'door'] + \
-        ['room_' + t for t in TAGS] + ['ceil_' + t for t in TAGS]
+        ['%s_%d' % (k, L['i']) for L in looks for k in ('rwall', 'rceil', 'rfloor')]
     me.materials.clear()
     for n in names:
         me.materials.append(MAT[n])
@@ -535,7 +814,7 @@ def assign_mass_materials(mass, MAT, rooms, entry):
         if r is not None:
             ceil = n.z < -0.5
             if r['lit']:
-                m = ('ceil_' if ceil else 'room_') + r['temp']
+                m = '%s_%d' % ('rceil' if ceil else 'rfloor' if n.z > 0.5 else 'rwall', r['look']['i'])
             else:
                 m = 'ceil_dark' if ceil else 'room_dark'
             poly.material_index = idx[m]
@@ -558,6 +837,59 @@ def assign_mass_materials(mass, MAT, rooms, entry):
         else:
             m = 'brick'
         poly.material_index = idx[m]
+
+
+def room_of(rooms, c):
+    for r in rooms:
+        if r['z0'] <= c.z <= r['z1'] and _inside_poly((c.x, c.y), r['inner']):
+            return r
+    return None
+
+
+def uv_rooms(mass, rooms):
+    """the lit rooms' faces get the room's own UVs (mats.room_surface): walls u 0..1 across the room, v floor -> ceiling;
+    ceiling and floor u across, v back wall -> window"""
+    me = mass.data
+    uv = me.uv_layers[0]
+    for poly in me.polygons:
+        r = room_of(rooms, poly.center)
+        if r is None or not r['lit']:
+            continue
+        F = r['F']
+        flat = abs(poly.normal.z) > 0.5
+        for li in poly.loop_indices:
+            v = me.vertices[me.loops[li].vertex_index].co
+            d = Vector((v.x, v.y, 0.0)) - F.p0
+            u01 = (d.dot(F.t) - r['u0']) / (r['u1'] - r['u0'])
+            if flat:
+                uv.data[li].uv = (u01, (d.dot(F.n) - r['o0']) / (r['o1'] - r['o0']))
+            else:
+                uv.data[li].uv = (u01, (v.z - r['zr0']) / (r['zr1'] - r['zr0']))
+
+
+def uv_decals(obj, recs):
+    """each stain's UVs: u in metres along it (from a per-stain offset, so neighbours do not repeat), v 0 at its top -> 1 at
+    its foot"""
+    me = obj.data
+    uv = me.uv_layers[0]
+    rnd = random.Random(4242)
+    offs = [rnd.uniform(0, 1) for _ in recs]
+    for poly in me.polygons:
+        c = poly.center
+        best = None
+        for k, (_, F, u0, u1, z0, z1, o0, o1) in enumerate(recs):
+            d = Vector((c.x, c.y, 0.0)) - F.p0
+            u, o = d.dot(F.t), d.dot(F.n)
+            if u0 - 1e-3 <= u <= u1 + 1e-3 and z0 - 1e-3 <= c.z <= z1 + 1e-3 and o0 - 1e-3 <= o <= o1 + 1e-3:
+                best = k
+                break
+        if best is None:
+            continue
+        _, F, u0, u1, z0, z1, o0, o1 = recs[best]
+        for li in poly.loop_indices:
+            v = me.vertices[me.loops[li].vertex_index].co
+            d = Vector((v.x, v.y, 0.0)) - F.p0
+            uv.data[li].uv = (d.dot(F.t) - u0 + offs[best], (z1 - v.z) / (z1 - z0))
 
 
 def _inside_poly(pt, poly):

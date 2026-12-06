@@ -30,6 +30,7 @@ class NB:
         self.m.use_nodes = True
         self.nt = self.m.node_tree
         self.nt.nodes.clear()
+        self.tile = None    # a world-tiled material's repeat (m): its noise is made periodic on it (noise())
         self.out = self.n('ShaderNodeOutputMaterial')
         self.bsdf = self.n('ShaderNodeBsdfPrincipled')
         self.l(self.bsdf, 0, self.out, 'Surface')
@@ -76,14 +77,49 @@ class NB:
         self.sepz = sep
         return comb
 
-    def noise(self, scale, detail=6.0, rough=0.6, co=None, dist=0.0):
-        nz = self.n('ShaderNodeTexNoise', noise_dimensions='2D')
-        nz.inputs['Scale'].default_value = scale
+    def noise(self, scale, detail=6.0, rough=0.6, co=None, dist=0.0, stretch=(1.0, 1.0)):
+        """noise over the wall coordinates (scaled by stretch along u and v). On a world-tiled material (self.tile) it is
+        periodic on the tile: (u, v) wrapped onto a torus in 4D -- (Ru cos, Ru sin) of 2 pi u / T and (Rv cos, Rv sin) of
+        2 pi v / T -- so the baked tile repeats with no seam (plain 2D noise left a line at every tile edge on a blank wall)"""
+        import math
+        if self.tile and co is None:
+            T = self.tile
+            nz = self.n('ShaderNodeTexNoise', noise_dimensions='4D')
+            sep = self.n('ShaderNodeSeparateXYZ')
+            self.l(self.co, 0, sep, 0)
+            comb = self.n('ShaderNodeCombineXYZ')
+            outs = []
+            for axis, k in (('X', stretch[0]), ('Y', stretch[1])):
+                ang = self.n('ShaderNodeMath', operation='MULTIPLY')
+                self.l(sep, axis, ang, 0)
+                ang.inputs[1].default_value = 2 * math.pi / T
+                R = scale * k * T / (2 * math.pi)
+                for op in ('COSINE', 'SINE'):
+                    f = self.n('ShaderNodeMath', operation=op)
+                    self.l(ang, 0, f, 0)
+                    r = self.n('ShaderNodeMath', operation='MULTIPLY')
+                    self.l(f, 0, r, 0)
+                    r.inputs[1].default_value = R
+                    outs.append(r)
+            for r, inp in zip(outs[:3], ('X', 'Y', 'Z')):
+                self.l(r, 0, comb, inp)
+            self.l(comb, 0, nz, 'Vector')
+            self.l(outs[3], 0, nz, 'W')
+            nz.inputs['Scale'].default_value = 1.0
+        else:
+            nz = self.n('ShaderNodeTexNoise', noise_dimensions='2D')
+            nz.inputs['Scale'].default_value = scale
+            src = co or self.co
+            if stretch != (1.0, 1.0):
+                mp = self.n('ShaderNodeMapping')
+                mp.inputs['Scale'].default_value = (stretch[0], stretch[1], 1.0)
+                self.l(src, 0, mp, 'Vector')
+                src = mp
+            self.l(src, 0, nz, 'Vector')
         nz.inputs['Detail'].default_value = detail
         nz.inputs['Roughness'].default_value = rough
         if 'Distortion' in nz.inputs:
             nz.inputs['Distortion'].default_value = dist
-        self.l(co or self.co, 0, nz, 'Vector')
         return nz
 
     def ramp(self, src, so, stops):
@@ -107,12 +143,18 @@ class NB:
         return mx
 
     def streaks(self, strength):
-        """weather: vertical rain streaks and a darker, wetter band toward the foot (0..1 multiplier as a colour)"""
-        stretch = self.n('ShaderNodeMapping')
-        stretch.inputs['Scale'].default_value = (3.0, 0.12, 1.0)
-        self.l(self.co, 0, stretch, 'Vector')
-        nz = self.noise(2.5, 4.0, 0.55, co=stretch)
-        r = self.ramp(nz, 'Fac', [(0.35, (1.0, 1.0, 1.0)), (0.75, (1.0 - strength,) * 3)])
+        """weather: vertical rain streaks (a 0..1 multiplier, output 'Result'). They come in patches (a large-scale mask) at
+        irregular widths (distorted noise), so a big blank wall does not read as a regular vertical stripe pattern from a
+        distance (B133 v3's party wall did: a streak every 13 cm at full strength everywhere, a corduroy at 20-30 m)"""
+        nz = self.noise(2.0, 5.0, 0.6, dist=0.6, stretch=(1.6, 0.10))
+        line = self.ramp(nz, 'Fac', [(0.45, (0.0,) * 3), (0.78, (1.0,) * 3)])
+        patch = self.noise(0.35, 2.0, 0.5)
+        pm = self.ramp(patch, 'Fac', [(0.42, (0.0,) * 3), (0.62, (1.0,) * 3)])
+        amt = self.mul(line, 'Color', pm, 'Color')
+        r = self.n('ShaderNodeMix', data_type='RGBA')
+        self.l(amt, 'Result', r, 'Factor')
+        r.inputs['A'].default_value = (1.0, 1.0, 1.0, 1.0)
+        r.inputs['B'].default_value = (1.0 - strength * 0.7,) * 3 + (1.0,)
         return r
 
     def bump(self, height_src, hs, strength, dist=0.02):
@@ -134,6 +176,7 @@ def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35, var=0.22, mottle=0.0):
     """running-bond common brick (215 x 65 mm, 10 mm joints), colour-varied (+-var brick to brick), struck mortar, rain
     streaks, optional large-scale mottling (+-mottle: weathered patches, soot); wet at night"""
     b = NB(name)
+    b.tile = 4.5
     b.wallco()
     br = b.n('ShaderNodeTexBrick', offset=0.5, offset_frequency=2, squash=1.0, squash_frequency=2)
     br.inputs['Scale'].default_value = 1.0
@@ -152,7 +195,7 @@ def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35, var=0.22, mottle=0.0):
     sp = b.ramp(speck, 'Fac', [(0.3, (0.85, 0.85, 0.85)), (0.7, (1.1, 1.1, 1.1))])
     c1 = b.mul(br, 'Color', sp, 'Color')
     st = b.streaks(grime)
-    c2 = b.mul(c1, 'Result', st, 'Color')
+    c2 = b.mul(c1, 'Result', st, 'Result')
     if mottle:
         big = b.noise(0.8, 4.0, 0.6)
         mt = b.ramp(big, 'Fac', [(0.3, (1 - mottle,) * 3), (0.7, (1 + mottle * 0.5,) * 3)])
@@ -161,13 +204,14 @@ def brick(name, c_brick, c_mortar, wet=0.35, grime=0.35, var=0.22, mottle=0.0):
     rough = b.ramp(br, 'Fac', [(0.0, (0.55 - wet * 0.3,) * 3), (1.0, (0.92 - wet * 0.3,) * 3)])
     b.l(rough, 'Color', b.bsdf, 'Roughness')
     b.bump(br, 'Fac', 0.35, 0.01)
-    _set(b.m, 2.25, 0.8 - wet * 0.3, base=c_brick)
+    _set(b.m, 4.5, 0.8 - wet * 0.3, base=c_brick)   # 20 bricks x 60 courses: a 4.5 m repeat, so a blank wall shows no 2 m beat
     return b.m
 
 
 def stone(name, c, rust_course=0.0, wet=0.3, grime=0.4, scale=3.0):
     """cast stone / sandstone: fine grain, soft mottling, weather streaks; optional rusticated courses (joint every rust_course m)"""
     b = NB(name)
+    b.tile = 2.0 if not rust_course else rust_course * 4
     b.wallco()
     nz = b.noise(scale, 8.0, 0.65)
     mott = b.ramp(nz, 'Fac', [(0.3, tuple(v * 0.82 for v in c)), (0.7, tuple(min(1, v * 1.12) for v in c))])
@@ -175,7 +219,7 @@ def stone(name, c, rust_course=0.0, wet=0.3, grime=0.4, scale=3.0):
     gr = b.ramp(grain, 'Fac', [(0.3, (0.9,) * 3), (0.7, (1.06,) * 3)])
     c1 = b.mul(mott, 'Color', gr, 'Color')
     st = b.streaks(grime)
-    c2 = b.mul(c1, 'Result', st, 'Color')
+    c2 = b.mul(c1, 'Result', st, 'Result')
     col_out, height = c2, None
     if rust_course:
         # horizontal V-joints every rust_course metres (rusticated base)
@@ -211,11 +255,12 @@ def paint(name, c, rough=0.45, grime=0.35, chips=0.0, under=(0.05, 0.05, 0.05), 
     """painted sheet metal or timber: satin paint (+-var mottling), rain streaks, optional dirt in fine blotches (+-dirt) and
     chips showing the substrate"""
     b = NB(name)
+    b.tile = 1.5
     b.wallco()
     nz = b.noise(6.0, 6.0, 0.6)
     base = b.ramp(nz, 'Fac', [(0.3, tuple(v * (1 - var) for v in c)), (0.7, tuple(min(1, v * (1 + var * 0.9)) for v in c))])
     st = b.streaks(grime)
-    col = b.mul(base, 'Color', st, 'Color')
+    col = b.mul(base, 'Color', st, 'Result')
     if dirt:
         dn = b.noise(28.0, 8.0, 0.75)
         dm = b.ramp(dn, 'Fac', [(0.35, (1 - dirt,) * 3), (0.65, (1.0,) * 3)])
@@ -241,6 +286,7 @@ def paint(name, c, rough=0.45, grime=0.35, chips=0.0, under=(0.05, 0.05, 0.05), 
 def steel(name, c=(0.012, 0.012, 0.013), rust=0.25):
     """black-painted steel with rust bleeding at edges and fixings"""
     b = NB(name)
+    b.tile = 1.0
     b.wallco()
     nz = b.noise(9.0, 8.0, 0.7)
     rmask = b.ramp(nz, 'Fac', [(1.0 - rust - 0.05, (0, 0, 0)), (1.0 - rust + 0.1, (1, 1, 1))])
@@ -324,8 +370,8 @@ def blind(name, c, light, strength):
     return b.m
 
 
-def curtain(name, c, strength=0.0):
-    """gathered fabric: vertical folds, faintly glowing when the room behind is lit"""
+def curtain(name, c, strength=0.0, light=None):
+    """gathered fabric: vertical folds, faintly glowing when the room behind is lit (in the lamp's colour, light, if given)"""
     b = NB(name)
     b.wallco()
     wave = b.n('ShaderNodeTexWave', wave_type='BANDS', bands_direction='X')
@@ -338,7 +384,13 @@ def curtain(name, c, strength=0.0):
         b.bsdf.inputs['Sheen Weight'].default_value = 0.5
     b.bsdf.inputs['Roughness'].default_value = 0.9
     if strength:
-        b.l(f, 'Color', b.bsdf, 'Emission Color')
+        if light:
+            lt = b.n('ShaderNodeRGB')
+            lt.outputs[0].default_value = tuple(light) + (1,)
+            lc = b.mul(f, 'Color', lt, 0)
+            b.l(lc, 'Result', b.bsdf, 'Emission Color')
+        else:
+            b.l(f, 'Color', b.bsdf, 'Emission Color')
         b.bsdf.inputs['Emission Strength'].default_value = strength
     b.bump(wave, 'Fac', 0.4, 0.02)
     _set(b.m, 1.0, 0.9, emissive=c if strength else (0, 0, 0), emissive_strength=strength, base=c)
@@ -347,6 +399,7 @@ def curtain(name, c, strength=0.0):
 
 def roof(name):
     b = NB(name)
+    b.tile = 2.0
     b.wallco()
     nz = b.noise(25.0, 8.0, 0.75)
     r = b.ramp(nz, 'Fac', [(0.3, (0.018, 0.018, 0.02)), (0.7, (0.05, 0.048, 0.045))])
@@ -354,4 +407,184 @@ def roof(name):
     b.bsdf.inputs['Roughness'].default_value = 0.6
     b.bump(nz, 'Fac', 0.3, 0.01)
     _set(b.m, 2.0, 0.6, base=(0.03, 0.03, 0.03))
+    return b.m
+
+
+# ------------------------------------------------------------------ surfaces mapped by their own UVs (rooms, decals)
+# These read the mesh's UV map, not world coordinates: the build gives each face local UVs (a room's 0..1 across its width and
+# floor to ceiling; a decal's metres along and 0..1 down). gltf['uv_local'] tells export.py to bake them over the unit square
+# and keep the UVs as they are.
+def _uv(b):
+    tc = b.n('ShaderNodeTexCoord')
+    sep = b.n('ShaderNodeSeparateXYZ')
+    b.l(tc, 'UV', sep, 0)
+    return tc, sep
+
+
+def _math(b, op, a, c=None, ao=0, co=0):
+    m = b.n('ShaderNodeMath', operation=op)
+    if isinstance(a, (int, float)):
+        m.inputs[0].default_value = a
+    else:
+        b.l(a, ao, m, 0)
+    if c is not None:
+        if isinstance(c, (int, float)):
+            m.inputs[1].default_value = c
+        else:
+            b.l(c, co, m, 1)
+    return m
+
+
+def room_surface(name, kind, paper, paper2, lamp, spot, radius, strength, glb_tint, glb_strength, size=(3.0, 2.6),
+                 ambient=0.18, pattern='plain', dado=0.0, seed=0.0):
+    """a lit room's wall, ceiling or floor, self-lit by its lamp: albedo (wallpaper, plaster or boards) times the lamp's colour
+    times an inverse-square falloff from the lamp's spot, so the room reads lamp-lit and deep (bright round the lamp, darker
+    toward the corners and the floor), not as one even panel.
+      kind     'wall' (u across the room, v floor -> ceiling), 'ceil' or 'floor' (u across, v back -> window)
+      spot     the lamp's spot in UV (u, v); radius in metres; size the surface in metres (u, v)
+      pattern  'plain', 'stripe', 'damask' or 'boards'; dado: a darker wainscot below this v (walls)
+    Nodes 'LampTint' (RGB) and 'GlowStrength' (value) drive the emission; export.py sets them to gltf['glb_tint'] and
+    ['glb_strength'] when it bakes the emission map for the GLB (the inspector has no scene light)."""
+    b = NB(name)
+    tc, sep = _uv(b)
+    W, H = size
+    # albedo
+    if pattern == 'stripe':
+        wv = b.n('ShaderNodeTexWave', wave_type='BANDS', bands_direction='X')
+        wv.inputs['Scale'].default_value = W / 0.16 / 3.0
+        wv.inputs['Distortion'].default_value = 0.0
+        b.l(tc, 'UV', wv, 'Vector')
+        alb = b.ramp(wv, 'Fac', [(0.35, tuple(paper2)), (0.40, tuple(paper)), (0.9, tuple(paper))])
+    elif pattern == 'damask':
+        # a trellis paper: two diagonal band patterns crossed, fine lines of the second colour on the ground
+        waves = []
+        for sx in (1.0, -1.0):
+            mp = b.n('ShaderNodeMapping')
+            mp.inputs['Scale'].default_value = (sx * W / 0.22, H / 0.22, 1.0)
+            mp.inputs['Location'].default_value = (seed, 0.0, 0.0)
+            b.l(tc, 'UV', mp, 'Vector')
+            wv = b.n('ShaderNodeTexWave', wave_type='BANDS', bands_direction='DIAGONAL', wave_profile='SAW')
+            wv.inputs['Scale'].default_value = 1.0 / 1.414
+            b.l(mp, 0, wv, 'Vector')
+            waves.append(wv)
+        lat = _math(b, 'MINIMUM', waves[0], waves[1], ao='Fac', co='Fac')
+        alb = b.ramp(lat, 0, [(0.08, tuple(paper2)), (0.16, tuple(paper))])
+    elif pattern == 'boards':
+        mp = b.n('ShaderNodeMapping')
+        mp.inputs['Scale'].default_value = (W / 0.9, H / 0.12, 1.0)
+        b.l(tc, 'UV', mp, 'Vector')
+        br = b.n('ShaderNodeTexBrick', offset=0.37, offset_frequency=1, squash=1.0, squash_frequency=1)
+        br.inputs['Scale'].default_value = 1.0
+        br.inputs['Brick Width'].default_value = 1.0
+        br.inputs['Row Height'].default_value = 1.0
+        br.inputs['Mortar Size'].default_value = 0.03
+        br.inputs['Color1'].default_value = tuple(paper) + (1,)
+        br.inputs['Color2'].default_value = tuple(paper2) + (1,)
+        br.inputs['Mortar'].default_value = tuple(v * 0.5 for v in paper) + (1,)
+        b.l(mp, 0, br, 'Vector')
+        alb = br
+    else:
+        nz = b.n('ShaderNodeTexNoise')
+        nz.inputs['Scale'].default_value = 6.0
+        b.l(tc, 'UV', nz, 'Vector')
+        alb = b.ramp(nz, 'Fac', [(0.3, tuple(v * 0.92 for v in paper)), (0.7, tuple(paper))])
+    alb_out = (alb, 'Color')
+    if dado and kind == 'wall':
+        step = _math(b, 'LESS_THAN', sep, dado, ao='Y')
+        mx = b.n('ShaderNodeMix', data_type='RGBA')
+        b.l(step, 0, mx, 'Factor')
+        b.l(alb, 'Color', mx, 'A')
+        mx.inputs['B'].default_value = tuple(v * 0.55 for v in paper2) + (1,)
+        alb_out = (mx, 'Result')
+    b.l(alb_out[0], alb_out[1], b.bsdf, 'Base Color')
+    b.bsdf.inputs['Roughness'].default_value = 0.85
+    # falloff: ambient + (1 - ambient) / (1 + (d / r)^2), d in metres from the spot
+    du = _math(b, 'MULTIPLY', _math(b, 'SUBTRACT', sep, spot[0], ao='X'), W)
+    dv = _math(b, 'MULTIPLY', _math(b, 'SUBTRACT', sep, spot[1], ao='Y'), H)
+    d2 = _math(b, 'ADD', _math(b, 'MULTIPLY', du, du), _math(b, 'MULTIPLY', dv, dv))
+    q = _math(b, 'ADD', _math(b, 'DIVIDE', d2, radius * radius), 1.0)
+    f = _math(b, 'ADD', _math(b, 'MULTIPLY', _math(b, 'DIVIDE', 1.0, q), 1.0 - ambient), ambient)
+    if kind == 'wall':      # the lower wall lies in the furniture's and the sill's shadow
+        f = _math(b, 'MULTIPLY', f, _math(b, 'ADD', _math(b, 'MULTIPLY', sep, 0.45, ao='Y'), 0.55))
+    tint = b.n('ShaderNodeRGB')
+    tint.name = 'LampTint'
+    tint.outputs[0].default_value = tuple(lamp) + (1,)
+    lit = b.mul(alb_out[0], alb_out[1], tint, 0)
+    fc = b.n('ShaderNodeMix', data_type='RGBA', blend_type='MULTIPLY')
+    fc.inputs['Factor'].default_value = 1.0
+    b.l(lit, 'Result', fc, 'A')
+    b.l(f, 0, fc, 'B')
+    b.l(fc, 'Result', b.bsdf, 'Emission Color')
+    gs = b.n('ShaderNodeValue')
+    gs.name = 'GlowStrength'
+    gs.outputs[0].default_value = strength
+    b.l(gs, 0, b.bsdf, 'Emission Strength')
+    _set(b.m, 1.0, 0.85, emissive=tuple(lamp), emissive_strength=strength, base=paper)
+    g = dict(b.m['gltf'].to_dict())
+    g.update(uv_local=True, no_pbr=True, bake_res=128, emit_tex=True, glb_tint=list(glb_tint), glb_strength=glb_strength,
+             glb_base_scale=0.3)
+    b.m['gltf'] = g
+    return b.m
+
+
+def decal(name, c, kind='soot', amount=0.6, seed=0.0):
+    """weathering laid over a surface: an alpha-blended stain, UV u in metres along it, v 0 at its top edge -> 1 at its foot.
+      soot    grime under a cornice: dense at the top, thinning down in soft irregular drips
+      runoff  rain runoff under a sill: narrow streaks of dirt washed down from the ledge, fading out
+    Node 'DecalAlpha' is the alpha: export.py bakes it into the colour image's alpha (PNG) for the GLB."""
+    b = NB(name)
+    tc, sep = _uv(b)
+    mp = b.n('ShaderNodeMapping')
+    if kind == 'runoff':
+        mp.inputs['Scale'].default_value = (9.0, 0.6, 1.0)
+    else:
+        mp.inputs['Scale'].default_value = (3.5, 0.9, 1.0)
+    mp.inputs['Location'].default_value = (seed, 0.0, 0.0)
+    b.l(tc, 'UV', mp, 'Vector')
+    nz = b.n('ShaderNodeTexNoise', noise_dimensions='2D')
+    nz.inputs['Scale'].default_value = 1.0
+    nz.inputs['Detail'].default_value = 6.0
+    nz.inputs['Roughness'].default_value = 0.6
+    b.l(mp, 0, nz, 'Vector')
+    if kind == 'runoff':
+        st = b.ramp(nz, 'Fac', [(0.40, (0.1,) * 3), (0.60, (1.0,) * 3)])
+        fall = _math(b, 'POWER', _math(b, 'SUBTRACT', 1.0, sep, co='Y'), 1.2)
+    else:
+        st = b.ramp(nz, 'Fac', [(0.30, (0.45,) * 3), (0.70, (1.0,) * 3)])
+        # the drips: the stain's foot ragged, from the noise
+        fall = _math(b, 'POWER', _math(b, 'SUBTRACT', 1.0, sep, co='Y'), 1.4)
+    edge = b.n('ShaderNodeMapRange')       # soft at the decal's top and side edges? only the foot fades; the top is under trim
+    b.l(sep, 'Y', edge, 'Value')
+    edge.inputs['From Min'].default_value = 0.0
+    edge.inputs['From Max'].default_value = 0.04
+    a = _math(b, 'MULTIPLY', _math(b, 'MULTIPLY', fall, st), edge, co='Result')
+    a = _math(b, 'MULTIPLY', a, amount)
+    a.name = 'DecalAlpha'
+    b.bsdf.inputs['Base Color'].default_value = tuple(c) + (1,)
+    b.l(a, 0, b.bsdf, 'Alpha')
+    b.bsdf.inputs['Roughness'].default_value = 0.8
+    try:
+        b.m.surface_render_method = 'BLENDED'
+    except Exception:
+        b.m.blend_method = 'BLEND'
+    b.m.use_backface_culling = True
+    _set(b.m, 1.0, 0.8, base=c)
+    g = dict(b.m['gltf'].to_dict())
+    g.update(uv_local=True, no_pbr=True, bake_res=256, alpha_tex=True)
+    b.m['gltf'] = g
+    return b.m
+
+
+def books(name):
+    """a shelf of book spines: narrow vertical bands (3-4 cm) of mixed dull cloth colours, dark gaps"""
+    b = NB(name)
+    b.tile = 1.0
+    b.wallco()
+    nz = b.noise(1.0, 0.0, 0.5, stretch=(28.0, 0.02))
+    cols = [srgb(c) for c in ((70, 24, 20), (30, 44, 30), (28, 30, 52), (96, 80, 52), (52, 34, 22), (120, 108, 84))]
+    r = b.ramp(nz, 'Fac', [(0.30 + 0.08 * k, c) for k, c in enumerate(cols)])
+    r.color_ramp.interpolation = 'CONSTANT'
+    b.l(r, 'Color', b.bsdf, 'Base Color')
+    b.bsdf.inputs['Roughness'].default_value = 0.8
+    _set(b.m, 1.0, 0.8, base=cols[0])
     return b.m

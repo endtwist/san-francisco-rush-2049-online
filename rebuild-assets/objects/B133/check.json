@@ -4,8 +4,8 @@
   "closed": {
    "ok": true,
    "non_manifold_edges": {},
-   "parts": 24,
-   "shells": 2033
+   "parts": 28,
+   "shells": 2291
   },
   "walls": {
    "ok": true,
@@ -73,8 +73,14 @@
     0.753,
     0
    ]
+  },
+  "drivable": {
+   "ok": true,
+   "intruding_verts": 0,
+   "clearance_to_course_m": 3.91,
+   "clearance_to_keepout_m": 4.18
   }
  },
  "pass": true,
- "tris": 33404
+ "tris": 36520
 }

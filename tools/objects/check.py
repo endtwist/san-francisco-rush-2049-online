@@ -12,7 +12,11 @@ and exits 1 when any test fails. Tests:
   lights        every light is in open air: not inside any part's closed volume and >= 2 cm from every surface
   self          no part intersects itself (triangle pairs of a part that cross, other than ones sharing a vertex)
   neighbours    no part penetrates a neighbouring original piece (> 2 cm), or the ground plane beyond the footing
-  envelope      the object stays within the original's faces + 1.0 m outward (street-face projections) and its height"""
+  envelope      the object stays within the original's faces + 1.0 m outward (street-face projections) and its height
+  drivable      no vertex inside the space the game's cars and chase camera use (tools/rebuild/keepout.py: the track's own
+                road / collision resource -- the drivable course, 1.2 m beside it, up to the camera's eye); reports the clearance
+                from the object's lowest 4 m to the course and to the keep-out space (the course and its margin, less the cells
+                touching a game wall)"""
 import json
 import math
 import os
@@ -376,6 +380,36 @@ if orig:
                hi=[round(c, 3) for c in hi], beyond_lo=out_lo, beyond_hi=out_hi)
     ok = max(out_lo[:2] + out_hi[:2]) <= 1.0 and out_hi[2] <= 0.01 and out_lo[2] <= MAX_SINK + 0.01
     result('envelope', ok, **env)
+
+# ---- drivable: the keep-out space from the game's road / collision resource
+try:
+    import numpy as np
+    sys.path.insert(0, os.path.join(C.WT, 'tools', 'rebuild'))
+    import keepout as KO
+    O = C._layout_origin()
+    K = KO.KeepOut()
+    pts = np.array([(O[0] - v.co.x / C.FT, O[1] + v.co.z / C.FT, O[2] - v.co.y / C.FT) for bm in BMS.values() for v in bm.verts])
+    hit = K.intrudes(pts)
+    # clearance in plan from the object's lowest 4 m to the course and to its margin (cells within 30 m)
+    low = pts[pts[:, 1] < pts[:, 1].min() + 4.0 / C.FT]
+    gi = ((low[:, 0] - K.x0) / KO.CELL).astype(int)
+    gj = ((low[:, 2] - K.z0) / KO.CELL).astype(int)
+    R30 = int(30 / C.FT)
+    i0, i1 = max(gi.min() - R30, 0), min(gi.max() + R30, K.nx)
+    j0, j1 = max(gj.min() - R30, 0), min(gj.max() + R30, K.nz)
+
+    def clear(mask):
+        jj, ii = np.nonzero(mask[j0:j1, i0:i1])
+        if not len(ii):
+            return None
+        cx = K.x0 + (ii + i0 + 0.5) * KO.CELL
+        cz = K.z0 + (jj + j0 + 0.5) * KO.CELL
+        d = np.sqrt((low[:, 0:1] - cx[None]) ** 2 + (low[:, 2:3] - cz[None]) ** 2).min()
+        return round(float(d) * C.FT, 2)
+    result('drivable', not hit.any(), intruding_verts=int(hit.sum()), clearance_to_course_m=clear(K.course),
+           clearance_to_keepout_m=clear(np.isfinite(K.hi)))
+except Exception as ex:      # the road resource or numpy missing: say so, do not pass silently
+    result('drivable', False, error=repr(ex))
 
 R['tris'] = sum(sum(len(f.verts) - 2 for f in bm.faces) for bm in BMS.values())
 os.makedirs(os.path.dirname(REPORT), exist_ok=True)

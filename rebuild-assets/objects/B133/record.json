@@ -181,8 +181,8 @@
    "closed": {
     "ok": true,
     "non_manifold_edges": {},
-    "parts": 24,
-    "shells": 2033
+    "parts": 28,
+    "shells": 2291
    },
    "walls": {
     "ok": true,
@@ -250,10 +250,16 @@
      0.753,
      0
     ]
+   },
+   "drivable": {
+    "ok": true,
+    "intruding_verts": 0,
+    "clearance_to_course_m": 3.91,
+    "clearance_to_keepout_m": 4.18
    }
   },
   "pass": true,
-  "tris": 33404
+  "tris": 36520
  },
  "export": {
   "inplace": {
@@ -265,7 +271,7 @@
      423
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1150.jpg",
-    "seconds": 98.5,
+    "seconds": 46.6,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1150.png"
    },
    "1381": {
@@ -276,7 +282,7 @@
      487
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1381.jpg",
-    "seconds": 58.2,
+    "seconds": 48.3,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1381.png"
    },
    "1387": {
@@ -287,7 +293,7 @@
      493
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1387.jpg",
-    "seconds": 124.0,
+    "seconds": 52.4,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1387.png"
    }
   },
@@ -313,17 +319,17 @@
   "views": {
    "front": {
     "file": "rebuild-assets/objects/B133/exports/B133_new_front.jpg",
-    "seconds": 43.6
+    "seconds": 33.3
    },
    "34": {
     "file": "rebuild-assets/objects/B133/exports/B133_new_34.jpg",
-    "seconds": 57.0
+    "seconds": 40.3
    }
   },
   "glb": {
    "file": "rebuild-assets/objects/B133/exports/B133_new.glb",
-   "bytes": 3013488,
-   "tris": 33404,
+   "bytes": 3082372,
+   "tris": 36520,
    "tex": 1024,
    "rotation_deg": 0.0,
    "origin_world": [
@@ -343,15 +349,15 @@
      "px": 5897
     },
     "ours": {
-     "mean": 0.012740543631052325,
-     "wall": 0.005936409670479088,
-     "lit": 0.09309759964394258,
+     "mean": 0.013487188162183073,
+     "wall": 0.005874548062488381,
+     "lit": 0.11385282003087478,
      "px": 5897
     },
     "ratio": {
-     "mean": 1.121,
-     "wall": 1.107,
-     "lit": 1.44
+     "mean": 1.186,
+     "wall": 1.096,
+     "lit": 1.761
     }
    },
    "west_cornice": {
@@ -362,15 +368,15 @@
      "px": 3238
     },
     "ours": {
-     "mean": 0.006469838022889345,
-     "wall": 0.005567388539947794,
-     "lit": 0.011620946042122087,
+     "mean": 0.006369806578445602,
+     "wall": 0.005084852678008744,
+     "lit": 0.013379707942595215,
      "px": 3238
     },
     "ratio": {
-     "mean": 1.028,
-     "wall": 1.115,
-     "lit": 0.795
+     "mean": 1.012,
+     "wall": 1.018,
+     "lit": 0.915
     }
    },
    "north_face": {
@@ -381,15 +387,15 @@
      "px": 10530
     },
     "ours": {
-     "mean": 0.013500794659332965,
-     "wall": 0.007359510365268497,
-     "lit": 0.09241472565831246,
+     "mean": 0.011201970832302488,
+     "wall": 0.0076186293893347485,
+     "lit": 0.039663626748544734,
      "px": 10530
     },
     "ratio": {
-     "mean": 0.964,
-     "wall": 0.937,
-     "lit": 1.039
+     "mean": 0.8,
+     "wall": 0.97,
+     "lit": 0.446
     }
    }
   },
@@ -402,15 +408,15 @@
      "px": 7585
     },
     "ours": {
-     "mean": 0.012456272678727736,
-     "wall": 0.005807872070674162,
-     "lit": 0.09013906198327029,
+     "mean": 0.013500937504401045,
+     "wall": 0.005755722357465269,
+     "lit": 0.11508256360568918,
      "px": 7585
     },
     "ratio": {
-     "mean": 0.936,
-     "wall": 0.999,
-     "lit": 1.214
+     "mean": 1.014,
+     "wall": 0.99,
+     "lit": 1.55
     }
    },
    "west_cornice": {
@@ -421,15 +427,15 @@
      "px": 4133
     },
     "ours": {
-     "mean": 0.006242720534053333,
-     "wall": 0.0053102065594824634,
-     "lit": 0.011652610865513103,
+     "mean": 0.005926668371771005,
+     "wall": 0.004691308050878704,
+     "lit": 0.012534381257639157,
      "px": 4133
     },
     "ratio": {
-     "mean": 0.946,
-     "wall": 1.032,
-     "lit": 0.752
+     "mean": 0.898,
+     "wall": 0.912,
+     "lit": 0.809
     }
    },
    "north_face": {
@@ -440,15 +446,15 @@
      "px": 13456
     },
     "ours": {
-     "mean": 0.014519586789595912,
-     "wall": 0.007874288455632887,
-     "lit": 0.10180810881875844,
+     "mean": 0.01198477494103312,
+     "wall": 0.008062795187106696,
+     "lit": 0.045016847322386144,
      "px": 13456
     },
     "ratio": {
-     "mean": 1.095,
-     "wall": 1.016,
-     "lit": 1.153
+     "mean": 0.904,
+     "wall": 1.04,
+     "lit": 0.51
     }
    }
   }
@@ -463,7 +469,7 @@
   ],
   "source": "projected box"
  },
- "tris_new": 33404,
+ "tris_new": 36520,
  "acceptance": {
   "geometry_check": "pass",
   "crop_comparison": "pending review",
@@ -535,5 +541,40 @@
    1280,
    300
   ]
- ]
+ ],
+ "lit_panes": [
+  {
+   "field": 1381,
+   "name": "west_s6_bay1",
+   "gl": [
+    1279,
+    119,
+    1301,
+    138
+   ],
+   "ours": [
+    1328,
+    111,
+    1351,
+    135
+   ]
+  },
+  {
+   "field": 1381,
+   "name": "west_s6_bay2",
+   "gl": [
+    1404,
+    109,
+    1424,
+    128
+   ],
+   "ours": [
+    1459,
+    101,
+    1478,
+    126
+   ]
+  }
+ ],
+ "lit_panes_note": "the west wall top storey front lights (the panes the third review measured in game): GL and the projection disagree by ~50 px here, so each pane has its own box per image (tools/objects/litpanes.py)"
 }

@@ -7,13 +7,15 @@
 //   nw, ne, sw, se      from that corner, a little above street level
 //   n, s, e, w          square on to that side
 //   <view>_zoom         closer, at the upper storeys
-// No views given: default nw n w nw_zoom.
+//   name=px,py,pz@tx,ty,tz   an exact camera: position and target in the inspector's frame (metres from the object's origin)
+// No views given: default nw n w nw_zoom.  SHOT_GPU=metal renders on the GPU (Metal) instead of SwiftShader.
 import { createRequire } from 'module';
 const require = createRequire(process.env.PLAYWRIGHT_DIR ? process.env.PLAYWRIGHT_DIR + '/' : import.meta.url);
 const { chromium } = require('playwright');
 const [id, out, ...asked] = process.argv.slice(2);
 const views = asked.length ? asked : ['default', 'nw', 'n', 'w', 'nw_zoom'];
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ args: process.env.SHOT_GPU === 'metal' ? ['--use-angle=metal', '--enable-gpu']
+  : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1800, height: 1000 }, deviceScaleFactor: 1 });
 const logs = [];
 page.on('console', m => logs.push(m.type() + ': ' + m.text()));
@@ -22,7 +24,17 @@ await page.waitForTimeout(8000);
 await page.screenshot({ path: `${out}/${id}_page.png` });
 const DIRS = { nw: [-1, -1], ne: [1, -1], sw: [-1, 1], se: [1, 1], n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
 for (const v of views) {
-  if (v !== 'default') {
+  let name = v;
+  if (v.includes('=')) {
+    const [nm, spec] = v.split('=');
+    const [pos, tgt] = spec.split('@').map(t => t.split(',').map(Number));
+    name = nm;
+    await page.evaluate(([pos, tgt]) => {
+      CAM.position.set(...pos);
+      CTL.forEach(cc => { cc.target.set(...tgt); cc.update(); });
+    }, [pos, tgt]);
+    await page.waitForTimeout(2500);
+  } else if (v !== 'default') {
     const zoom = v.endsWith('_zoom');
     const d = DIRS[v.replace('_zoom', '')];
     if (!d) { console.log('unknown view', v); continue; }
@@ -42,7 +54,7 @@ for (const v of views) {
   }
   for (const sel of ['#vOld', '#vNew']) {
     const el = await page.$(sel);
-    if (el) await el.screenshot({ path: `${out}/${id}_${sel.slice(1)}${v === 'default' ? '' : '_' + v}.png` });
+    if (el) await el.screenshot({ path: `${out}/${id}_${sel.slice(1)}${name === 'default' ? '' : '_' + name}.png` });
   }
 }
 console.log(logs.filter(l => /error|warn/i.test(l)).slice(0, 10).join('\n'));

@@ -261,7 +261,7 @@ def bake_tile(mat, tile, res, kind='DIFFUSE'):
     me.materials.append(mat)
     o = bpy.data.objects.new('bake_plane', me)
     sc.collection.objects.link(o)
-    img = bpy.data.images.new('%s_%s_bake' % (mat.name, kind.lower()), res, res, is_data=(kind != 'DIFFUSE'))
+    img = bpy.data.images.new('%s_%s_bake' % (mat.name, kind.lower()), res, res, is_data=(kind not in ('DIFFUSE', 'EMIT')))
     nt = mat.node_tree
     tn = nt.nodes.new('ShaderNodeTexImage')
     tn.image = img
@@ -286,6 +286,36 @@ def bake_tile(mat, tile, res, kind='DIFFUSE'):
     return img
 
 
+def bake_emit(mat, tile, res, tint, strength):
+    """the GLB's emission map of a self-lit surface (mats.room_surface): its 'LampTint' and 'GlowStrength' nodes set to the
+    GLB's values (the inspector's glow, not the night scene's), baked as Emit"""
+    nt = mat.node_tree
+    nt.nodes['LampTint'].outputs[0].default_value = tuple(tint) + (1,)
+    nt.nodes['GlowStrength'].outputs[0].default_value = strength
+    return bake_tile(mat, tile, res, 'EMIT')
+
+
+def bake_rgba(mat, tile, res):
+    """a decal (mats.decal): its colour with its 'DecalAlpha' baked into the alpha channel, as a PNG"""
+    col = bake_tile(mat, tile, res)
+    nt = mat.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    lk = nt.links.new(nt.nodes['DecalAlpha'].outputs[0], bsdf.inputs['Emission Color'])
+    es = bsdf.inputs['Emission Strength'].default_value
+    bsdf.inputs['Emission Strength'].default_value = 1.0
+    a = bake_tile(mat, tile, res, 'EMIT')
+    nt.links.remove(lk)
+    bsdf.inputs['Emission Strength'].default_value = es
+    px = list(col.pixels)
+    ap = a.pixels[:]
+    px[3::4] = ap[0::4]
+    out = bpy.data.images.new('%s_decal' % mat.name, res, res, alpha=True)
+    out.pixels = px
+    out.file_format = 'PNG'
+    out.pack()
+    return out
+
+
 def glb():
     bpy.ops.wm.open_mainfile(filepath=BLEND)
     sc = bpy.context.scene
@@ -306,7 +336,7 @@ def glb():
     res = int(opt('--tex', '1024'))
     # export materials: a baked image (tiled) or constants
     used = {m for o in coll.objects if o.type == 'MESH' for m in o.data.materials if m}
-    exp_mat, tile_of = {}, {}
+    exp_mat, tile_of, keep_uv = {}, {}, set()
     for m in sorted(used, key=lambda x: x.name):
         tile = float(m.get('bake_tile', 0.0))
         g = dict(m.get('gltf', {}).to_dict()) if m.get('gltf') is not None else {}
@@ -318,14 +348,32 @@ def glb():
         b.inputs['Metallic'].default_value = g.get('metallic', 0.0)
         base = g.get('base') or [0.5, 0.5, 0.5]
         if tile > 0:
-            r = res if tile >= 2.0 else res // 2
+            r = int(g.get('bake_res') or (res if tile >= 2.0 else res // 2))
             tn = nt.nodes.new('ShaderNodeTexImage')
-            tn.image = bake_tile(m, tile, r)
+            tn.image = bake_rgba(m, tile, r) if g.get('alpha_tex') else bake_tile(m, tile, r)
+            if g.get('glb_base_scale'):
+                # a self-lit surface (a lit room) in the inspector: its albedo darkened, so the inspector's own blue-white
+                # key and sky light on it do not wash out the lamp's glow (the emission map carries the look)
+                import numpy as np
+                im = tn.image
+                px = np.empty(len(im.pixels), np.float32)
+                im.pixels.foreach_get(px)
+                px.reshape(-1, 4)[:, :3] *= g['glb_base_scale']
+                im.pixels.foreach_set(px)
+                im.update()
+                im.pack()
             nt.links.new(tn.outputs['Color'], b.inputs['Base Color'])
+            if g.get('alpha_tex'):
+                nt.links.new(tn.outputs['Alpha'], b.inputs['Alpha'])
+                try:
+                    em.surface_render_method = 'BLENDED'
+                except Exception:
+                    em.blend_method = 'BLEND'
+                em.use_backface_culling = True
             # roughness at a quarter, normal at half size (the GLB stays under 3 MB). The bakes are already Non-Color
             # (bake_tile: is_data): setting a generated image's colour space again regenerates it and wipes the bake --
             # that was the white model (roughness 0 and an all-zero normal map in the GLB)
-            if '--no-pbr-maps' not in argv:
+            if '--no-pbr-maps' not in argv and not g.get('no_pbr'):
                 tr = nt.nodes.new('ShaderNodeTexImage')
                 tr.image = bake_tile(m, tile, r // 4, 'ROUGHNESS')
                 nt.links.new(tr.outputs['Color'], b.inputs['Roughness'])
@@ -334,11 +382,21 @@ def glb():
                 nm = nt.nodes.new('ShaderNodeNormalMap')
                 nt.links.new(tnm.outputs['Color'], nm.inputs['Color'])
                 nt.links.new(nm.outputs['Normal'], b.inputs['Normal'])
-            tile_of[em.name] = tile
+            if g.get('uv_local'):            # the room and decal surfaces keep their own UVs
+                keep_uv.add(em.name)
+            else:
+                tile_of[em.name] = tile
         else:
             b.inputs['Base Color'].default_value = tuple(base) + (1,)
         es = g.get('emissive_strength', 0.0)
-        if g.get('emissive_glb'):
+        if g.get('emit_tex') and tile > 0:
+            te = nt.nodes.new('ShaderNodeTexImage')
+            # baked at half strength and played back at 2 (KHR_materials_emissive_strength), so the bright spot round the
+            # lamp does not clip in the 8-bit map
+            te.image = bake_emit(m, tile, int(g.get('bake_res') or 128), g['glb_tint'], g['glb_strength'] / 2.0)
+            nt.links.new(te.outputs['Color'], b.inputs['Emission Color'])
+            b.inputs['Emission Strength'].default_value = 2.0
+        elif g.get('emissive_glb'):
             # the inspector has no scene light to speak of: a lit material carries its own glow colour for the GLB
             # (linear, <= 1), so lit rooms and lamps read lit there as they do in the night scene
             b.inputs['Emission Color'].default_value = tuple(g['emissive_glb']) + (1,)
@@ -364,6 +422,8 @@ def glb():
         for poly in me.polygons:
             m = me.materials[poly.material_index]
             t = tile_of.get(m.name if m else '', 0.0)
+            if m and m.name in keep_uv:
+                continue
             for li in poly.loop_indices:
                 if t:
                     uv.data[li].uv = (uv.data[li].uv[0] / t, uv.data[li].uv[1] / t)
@@ -380,7 +440,7 @@ def glb():
     for o in sc.objects:
         o.select_set(o.name in coll.objects)
     p = os.path.join(EXP, '%s_new.glb' % OID)
-    for q in (85, 75, 65, 55):
+    for q in (85, 75, 65, 55):      # (export_image_format JPEG keeps images that need alpha, the decals, as PNG)
         for img in bpy.data.images:
             if img.name.endswith('_bake'):
                 img.file_format = 'JPEG'
