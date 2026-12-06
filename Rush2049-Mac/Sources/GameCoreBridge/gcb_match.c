@@ -7,6 +7,7 @@
 #include "race/race_seats.h"   /* race_seat_drone_request: the game's own drone AI takes a seat's car */
 #include "race/race_spectate.h"   /* a spectator's watched car */
 #include "race/match_start.h"  /* the direct start */
+#include "race/car_view_smooth.h"   /* the other cars eased after a rollback's correction (view only) */
 #include "native/view_pass.h"  /* every peer's view passes read the heap without changing it */
 #include "native/snd.h"        /* the development trace of the sounds started */
 
@@ -160,6 +161,7 @@ int gcb_match_begin(const char *resources_dir, const GcbMatchConfig *config, con
     }
     view_seat_apply();
     view_pass_isolation = 1;
+    { const char *e = getenv("RUSH_SMOOTH"); car_view_smooth_enable(!(e && strcmp(e, "0") == 0)); }
     if (gcb_boot_start(resources_dir) != 0) return -1;
     long race_field = -1;   /* tick 0 is start_after fields after the race's first frame, in both starts */
     while (race_field < 0 || boot_field() < race_field + g_host.config.start_after) {
@@ -277,6 +279,7 @@ int gcb_match_advance(const GcbTickInputs *ti)
     int resim = ti->tick <= g_host.highest;
     sound_lead_take(ti->tick, resim);
     gcb_set_resimulating(resim);
+    car_view_smooth_tick(ti->tick, resim);
     gcb_hle_set_record_tick(ti->tick);   /* the frame this tick builds, if any, carries its tick (draw-time interpolation) */
     GcbViewCounts before, after;
     gcb_view_counts(&before);

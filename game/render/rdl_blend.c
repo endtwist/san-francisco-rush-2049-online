@@ -452,7 +452,9 @@ void rdl_blend_verts(const RdlBlendFrame *a, const RdlBlendFrame *b, float t, ui
 {
     if (!b) return;
     if (st) { st->verts = b->nverts; st->verts_blended = st->verts_rect = st->verts_unmatched = st->verts_snapped = 0; }
-    int exact_b = !a || !(t < 1.f) || t != t;
+    /* t in [0, 1) between A and B; t = 1 is B as built; t in (1, RDL_BLEND_T_MAX] carries the transforms on past B, away from A (the newest
+     * frame drawn ahead of its time until the next one comes: the view's extrapolation, hle.c) */
+    int exact_b = !a || t == 1.f || !(t <= RDL_BLEND_T_MAX) || t != t;
     /* per B state: blended MV / MVP for this t (0 = draw B exact) */
     float (*mv)[4][4] = NULL, (*mvp)[4][4] = NULL;
     uint8_t *use = NULL;

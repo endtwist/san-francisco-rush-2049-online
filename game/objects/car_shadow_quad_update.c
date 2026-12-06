@@ -16,6 +16,7 @@
 #include "native/track_b5.h"
 #include "native/ptr_placeholders.h"
 #include "native/array_bounds.h"
+#include "race/car_view_smooth.h"
 void poly_record_free(s32 record);
 void poly_record_set(s32 record, s32 count, const Vec3 *positions, u16 parameter, const u32 *color, u16 flags, s32 indexed);
 
@@ -76,6 +77,7 @@ void car_shadow_quad_update(CarSlot *v, s16 op)
         quad[i][0] = *tp[0];
         quad[i][1] = (*tp[1] - wd[whl]) + offset;
         quad[i][2] = *tp[2];
+        car_view_smooth_point(car, quad[i], quad[i]);   /* NEW (online): under the car where it is drawn (race/car_view_smooth.h) */
     }
     if (gc->flags & 16)
         body = 13;

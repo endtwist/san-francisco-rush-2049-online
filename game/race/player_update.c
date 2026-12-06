@@ -25,6 +25,7 @@
 #include "native/array_bounds.h"
 #include "race/race_seats.h"
 #include "native/view_pass.h"
+#include "race/car_view_smooth.h"
 
 void CheckCameraView(void);
 void init_view3(CarData *gc);
@@ -248,4 +249,8 @@ void CheckCameraView(void)
         mat3_copy(&rec->dr_uvs_tilt_00, obj->m);
     }
     remote_humans_place();
+    /* NEW (online): the cars no view of this machine follows eased onto their path after a rollback's correction (race/car_view_smooth.h) */
+    view_pass_enter();
+    car_view_smooth_apply();
+    view_pass_leave();
 }

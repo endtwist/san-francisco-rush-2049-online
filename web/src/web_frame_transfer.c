@@ -1,7 +1,7 @@
 /* web/src/web_frame_transfer.c — an online match split over two instances of the app (web/online/src/browser/sim-worker.ts):
  *
- *   the simulating instance (RUSH_MATCH_INSTANCE=sim, in a Worker: no window, no renderer) runs the match and builds every frame at its
- *   gfx task's start (gcb_hle_set_build_on_record); web_sim_take_frame packs the newest built frame with what the renderer reads of the
+ *   the simulating instance (RUSH_MATCH_INSTANCE=sim, in a Worker: no window, no renderer) runs the match and builds every frame when
+ *   the game closes its display list (gcb_hle_set_build_on_record, gcb_hle_set_record_at_submit); web_sim_take_frame packs the newest built frame with what the renderer reads of the
  *   game into one message the page carries over as bytes;
  *   the drawing instance (RUSH_MATCH_INSTANCE=view, on the page's canvas: no game of its own) takes it (web_view_put_frame) as the frame
  *   its own bridge built (gcb_hle_put_built) and draws it as the match instance draws its own frames (web_match_frame).

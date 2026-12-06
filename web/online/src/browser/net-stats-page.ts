@@ -94,7 +94,8 @@ export class PageNetStats {
     const cur = this.carsAt(curTick);
     if (!cur) return;
     this.stats.blend(factor);
-    const blend = factor < 1 && prevTick >= 0 ? this.carsAt(prevTick) : null;
+    // factor below 1: between the two frames; above 1: the newer frame carried on past its time (hle.c extrapolation)
+    const blend = factor !== 1 && prevTick >= 0 ? this.carsAt(prevTick) : null;
     const shown: ShownCar[] = cur.map((c, i) => {
       const p = blend && blend[i] ? blend[i] : null;
       const at = (k: 'x' | 'y' | 'z') => (p ? p[k] + (c[k] - p[k]) * factor : c[k]);
@@ -105,7 +106,7 @@ export class PageNetStats {
     if (local)
       for (const c of shown)
         if (c.cls === 'ai' && Math.hypot(c.x - local.x, c.y - local.y, c.z - local.z) > NEAR_FT) c.cls = 'far';
-    this.stats.cars(shown, nowMs);
+    this.stats.cars(shown, nowMs, blend ? prevTick + (curTick - prevTick) * factor : curTick);
   }
 
   private carsAt(tick: number): ShownCar[] | null {

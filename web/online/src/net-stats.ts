@@ -147,6 +147,12 @@ export class NetStats {
   /** Wall time between frames that showed a newer game frame (ms): a long one is a visible freeze. */
   readonly shownGap = new Bins(MS_EDGES);
   readonly jitter: Record<Exclude<CarClass, 'far'>, Bins> = { local: new Bins(JITTER_EDGES), remote: new Bins(JITTER_EDGES), ai: new Bins(JITTER_EDGES) };
+  /**
+   * The same deviation measured along the game time the frames show (the shown tick) instead of the wall time: what a car's path itself
+   * does on screen. A frame held or shown late moves every car off its wall-time path (jitter above, the local car's too) but not off
+   * this one; a car moved to a corrected place by a rollback moves off both. A frame showing no newer game time is left out.
+   */
+  readonly pathJitter: Record<Exclude<CarClass, 'far'>, Bins> = { local: new Bins(JITTER_EDGES), remote: new Bins(JITTER_EDGES), ai: new Bins(JITTER_EDGES) };
   /** A local input's change to the first displayed frame at or past the tick it was scheduled for (ms; the simulation in a worker). */
   readonly inputToDisplayMs = new Bins([17, 25, 33, 50, 67, 83, 100, 117, 133, 150, 200, 300, 500]);
   /** How long after its tick's time a built frame reached the page (ms; the simulation in a worker). */
@@ -169,6 +175,8 @@ export class NetStats {
   /** Display frames drawn, and those drawn between two game frames (the draw-time interpolation). */
   drawnFrames = 0;
   blendedFrames = 0;
+  /** Frames drawn past the newest game frame (its transforms carried on: the next frame was late). */
+  extrapolatedFrames = 0;
   link: LinkSample | null = null;
   linkRelayed = false;
   readonly linkRtt = new Bins([10, 20, 30, 40, 50, 60, 80, 100, 150, 200, 300]);
@@ -183,6 +191,7 @@ export class NetStats {
   private lastShownTick = -1;
   /** Per car: the last two on-screen positions and their times. */
   private carTrail: { x: number; y: number; z: number; t: number }[][] = [];
+  private pathTrail: { x: number; y: number; z: number; t: number }[][] = [];
 
   /** A display frame that also stepped the simulation (the match simulated on the page): both halves. */
   frame(f: FrameSample): void {
@@ -228,6 +237,7 @@ export class NetStats {
   skipGap(): void {
     this.lastShownAt = null;
     this.carTrail = [];
+    this.pathTrail = [];
     this.captureGaps++;
   }
 
@@ -259,6 +269,7 @@ export class NetStats {
   blend(factor: number): void {
     this.drawnFrames++;
     if (factor < 1) this.blendedFrames++;
+    if (factor > 1) this.extrapolatedFrames++;
   }
 
   setInputDelay(ticks: number): void {
@@ -282,27 +293,34 @@ export class NetStats {
    * displayed frame differs from the step before it, scaled to this frame's interval (constant velocity: 0; a car that holds still for a
    * frame and then jumps two, or snaps to a corrected place, shows the size of that jump).
    */
-  cars(shown: ShownCar[], nowMs: number): void {
+  cars(shown: ShownCar[], nowMs: number, shownTick?: number): void {
     for (let i = 0; i < shown.length; i++) {
       const c = shown[i];
-      const trail = (this.carTrail[i] ||= []);
-      trail.push({ x: c.x, y: c.y, z: c.z, t: nowMs });
-      if (trail.length > 3) trail.shift();
-      if (trail.length < 3) continue;
-      const [a, b, p] = trail;
-      const dt0 = b.t - a.t, dt1 = p.t - b.t;
-      if (dt0 <= 0 || dt1 <= 0) continue;
-      const k = dt1 / dt0;
-      const step = Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z);
-      if (step > TELEPORT_FT) {
-        this.teleports++;
-        trail.splice(0, 2);
-        continue;
-      }
-      if (c.cls === 'far') continue;
-      const ex = p.x - b.x - (b.x - a.x) * k, ey = p.y - b.y - (b.y - a.y) * k, ez = p.z - b.z - (b.z - a.z) * k;
-      this.jitter[c.cls].add(Math.hypot(ex, ey, ez));
+      this.trailStep((this.carTrail[i] ||= []), c, nowMs, this.jitter, true);
+      if (shownTick !== undefined) this.trailStep((this.pathTrail[i] ||= []), c, shownTick, this.pathJitter, false);
     }
+  }
+
+  /** One car's step on a trail with time t: its deviation from the constant-velocity path of the two steps before into `bins`. */
+  private trailStep(trail: { x: number; y: number; z: number; t: number }[], c: ShownCar, t: number,
+                    bins: Record<Exclude<CarClass, 'far'>, Bins>, countTeleports: boolean) {
+    if (trail.length && t <= trail[trail.length - 1].t) return;   // no newer time (the path trail: the same game time shown again)
+    trail.push({ x: c.x, y: c.y, z: c.z, t });
+    if (trail.length > 3) trail.shift();
+    if (trail.length < 3) return;
+    const [a, b, p] = trail;
+    const dt0 = b.t - a.t, dt1 = p.t - b.t;
+    if (dt0 <= 0 || dt1 <= 0) return;
+    const k = dt1 / dt0;
+    const step = Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z);
+    if (step > TELEPORT_FT) {
+      if (countTeleports) this.teleports++;
+      trail.splice(0, 2);
+      return;
+    }
+    if (c.cls === 'far') return;
+    const ex = p.x - b.x - (b.x - a.x) * k, ey = p.y - b.y - (b.y - a.y) * k, ez = p.z - b.z - (b.z - a.z) * k;
+    bins[c.cls].add(Math.hypot(ex, ey, ez));
   }
 
   /** The compact record of the race (a few KB). */
@@ -327,6 +345,7 @@ export class NetStats {
       freezes: this.freezes.slice(0, 200),
       freezeCount: this.freezes.length,
       blendedFrames: this.blendedFrames,
+      extrapolatedFrames: this.extrapolatedFrames,
       drawnFrames: this.drawnFrames,
       inputDelay: this.inputDelay,
       inputDelayChanges: this.inputDelayChanges,
@@ -336,6 +355,7 @@ export class NetStats {
       link: this.link ? { ...this.link, everRelayed: this.linkRelayed, rttMs: this.linkRtt.toJSON() } : null,
       audio: this.audio ? { ...this.audio, queuedMaxMs: this.audioQueued.toJSON() } : null,
       jitterFt: { local: visible(this.jitter.local), remote: visible(this.jitter.remote), ai: visible(this.jitter.ai) },
+      pathJitterFt: { local: visible(this.pathJitter.local), remote: visible(this.pathJitter.remote), ai: visible(this.pathJitter.ai) },
       teleports: this.teleports,
       captureGaps: this.captureGaps,
       inputToDisplayMs: this.inputToDisplayMs.toJSON(),

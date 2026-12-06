@@ -52,6 +52,13 @@ const LINGER_MS = 3000;
  * deeper rollbacks (the adaptive window) and the host's longer wait for the late input, not by a later car.
  */
 export const MAX_INPUT_DELAY = 3;
+/**
+ * The input delay a race starts with (ticks): the local pad reaches the local car one tick later, at any round trip. The host waits
+ * for a late seat's input (maxLateTicksAdaptive) and the other peers predict it, so the round trip goes into their rollbacks (eased:
+ * race/car_view_smooth.h), not into this player's controls. Only a seat whose inputs still reach the host past its wait raises its
+ * delay, up to MAX_INPUT_DELAY.
+ */
+export const INPUT_DELAY = 1;
 /** The slowest match clock (RUSH_MIN_RATE): 5 % slower than real time at most, a pitch the sound takes without notice. */
 const DEFAULT_MIN_RATE = 0.95;
 /** The renderer's warm-up before tick 0: up to this many of the race's first ticks, ending this long before tick 0 at the latest. */
@@ -213,6 +220,8 @@ export class WorkerMatch {
       timeSync: s.RUSH_TIME_SYNC !== '0',
       minRate: Number(s.RUSH_MIN_RATE || DEFAULT_MIN_RATE),
       adaptiveInputDelay: s.RUSH_ADAPTIVE_DELAY !== '0',
+      inputDelay: Number(s.RUSH_INPUT_DELAY ?? INPUT_DELAY),
+      inputDelayRttFloor: s.RUSH_DELAY_RTT_FLOOR === '1',
       rollbackWindow: Number(s.RUSH_ROLLBACK_WINDOW || 8),
       adaptiveWindow: s.RUSH_ADAPTIVE_WINDOW !== '0',
       maxInputDelay: Number(s.RUSH_MAX_INPUT_DELAY || MAX_INPUT_DELAY),
@@ -239,10 +248,10 @@ export class WorkerMatch {
     const seat = this.log.seat;
     console.log(`[online] match ${request.matchId}: seat ${seat} of ${request.seatCount}, host seat ${request.hostSeat} (simulated in a worker)`);
     this.log.cpuBenchMs = await deviceBench(app, this.ctx.slowDeviceBenchMs);
-    // the page's settings the instances take: RUSH_GHOSTING, and RUSH_SOUND_TRACE=1 (development: the worker's game logs every sound it
-    // starts, gcb_match.c sound_trace)
+    // the page's settings the instances take: RUSH_GHOSTING, RUSH_SOUND_TRACE=1 (development: the worker's game logs every sound it
+    // starts, gcb_match.c sound_trace) and RUSH_SMOOTH=0 (view only: the other cars drawn as simulated, race/car_view_smooth.h)
     const passed: Record<string, string> = {};
-    for (const key of ['RUSH_GHOSTING', 'RUSH_SOUND_TRACE']) if (settings[key]) passed[key] = settings[key];
+    for (const key of ['RUSH_GHOSTING', 'RUSH_SOUND_TRACE', 'RUSH_SMOOTH', 'RUSH_RECORD_AT_SUBMIT', 'RUSH_VIEW_EXTRAPOLATE']) if (settings[key]) passed[key] = settings[key];
     // the worker's instance and the drawing instance load side by side
     this.worker = new Worker('sim-worker.js');
     this.worker.onmessage = (e: MessageEvent<FromSim>) => this.onMessage(e.data);
@@ -260,6 +269,10 @@ export class WorkerMatch {
     })) as ViewModule;
     this.module = m;
     await ready;
+    // a key goes to the worker as it is pressed or let go, not at the next display frame (up to a frame sooner on the car; a gamepad,
+    // which has no events, is read every display frame as before)
+    window.addEventListener('keydown', this.padNow);
+    window.addEventListener('keyup', this.padNow);
     // the transport first: its signalling runs while the worker's canonical start runs
     const players: SeatPlayer[] = request.seats
       .filter((s) => (s.kind === 'human' || s.kind === 'parked') && s.playerId)
@@ -805,7 +818,7 @@ export class WorkerMatch {
     const [cur, prev, factor] = new Float64Array(m.HEAPU8.buffer, p, 3);
     m._web_free(p);
     if (cur < 0) return;
-    const shown = prev >= 0 && factor < 1 ? prev + (cur - prev) * factor : cur;
+    const shown = prev >= 0 && factor !== 1 ? prev + (cur - prev) * factor : cur;
     stats.displayBehindTicks.add(present - shown);
     const at = nowPrecise();
     while (this.inputChanges.length && this.inputChanges[0][1] <= shown) stats.inputToDisplayMs.add(at - this.inputChanges.shift()![0]);
@@ -1006,9 +1019,16 @@ export class WorkerMatch {
     this.stopped = null;
   }
 
+  /** The local pad to the worker now (a key's press or release: frame() sends it every display frame too). */
+  private readonly padNow = () => {
+    if (!this.closed && this.worker) this.post({ type: 'pad', input: withoutPause(this.ctx.pad.read()), coast: !!this.menu?.isOpen });
+  };
+
   private async close() {
     if (this.closed) return;
     this.closed = true;
+    window.removeEventListener('keydown', this.padNow);
+    window.removeEventListener('keyup', this.padNow);
     await this.stopWorker();
     this.sendNetStats();
     this.netStats?.dispose();

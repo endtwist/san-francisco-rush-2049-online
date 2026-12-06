@@ -75,7 +75,8 @@ float app_race_time(void);
  * (update_game_data copies Car.clock to CarData.time when the frame is made), in ticks; -1 when no car is racing */
 uint32_t app_sim_ticks(void);
 long app_frame_state_tick(void);
-/* where the newest frame shows car i (CarData.pos: its position dead-reckoned to the frame's time by update_game_data); 0 when no such car */
+/* where the newest frame shows car i (CarData.pos: its position dead-reckoned to the frame's time by update_game_data, or, for a car eased
+ * after a rollback's correction, where it is drawn: race/car_view_smooth.h); 0 when no such car */
 int app_car_shown_pos(int i, float out[3]);
 int app_laps_to_win(void);
 void app_set_laps_to_win(int n);

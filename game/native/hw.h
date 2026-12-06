@@ -39,6 +39,10 @@ typedef struct HwDevices {
     void *user;
 } HwDevices;
 void hw_devices_set(const HwDevices *d);
+/* NEW: the game closed a frame's display list and is about to hand its graphics task to the scheduler (frame_task_submit): a host may
+ * record the frame here, the scheduler's start of the task (sp_task) comes one to three fields later. NULL: none. View only: the hook
+ * must not change the machine's state. */
+extern void (*hw_gfx_task_submitted)(const OSScTask *task);
 
 /* ---- the video interface */
 void osCreateViManager(OSPri pri);

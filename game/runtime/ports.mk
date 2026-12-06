@@ -678,6 +678,7 @@ PP_PROD_SRCS := \
   camera/race_slot_configs_assign.c \
   race/race_seats.c \
   race/race_spectate.c \
+  race/car_view_smooth.c \
   race/match_start.c \
   race/view_state.c \
   render/ghost_car.c \

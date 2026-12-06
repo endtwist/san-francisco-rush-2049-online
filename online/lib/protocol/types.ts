@@ -88,6 +88,12 @@ export interface ProtocolConfig {
    */
   adaptiveInputDelay: boolean;
   maxInputDelay: number;
+  /**
+   * With adaptiveInputDelay: the delay is at least half the round trip to the host (true), or only what the host's substitutions ask
+   * for (false: the input goes at once and reaches the host within its wait for a late seat, maxLateTicksAdaptive; the other peers
+   * predict it and correct by rollback, and the local car answers its pad sooner at any round trip).
+   */
+  inputDelayRttFloor: boolean;
   /** The host waits until its own tick reaches T + maxLateTicks for missing inputs, then repeats last. */
   maxLateTicks: number;
   /** A peer never predicts more than this many ticks past its last canonical tick (it stalls instead). */
@@ -153,6 +159,7 @@ export const DEFAULT_CONFIG: ProtocolConfig = {
   inputDelay: 2,
   adaptiveInputDelay: false,
   maxInputDelay: 8,
+  inputDelayRttFloor: true,
   maxLateTicks: 5,
   rollbackWindow: 10,
   adaptiveWindow: false,

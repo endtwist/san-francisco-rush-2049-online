@@ -985,7 +985,7 @@ export class NetSession {
     // the floor: half the round trip to the host, so an input reaches it before its tick (not within the host's grace after it, which
     // holds that tick back for everyone)
     const rtt = this.clock.rtt;
-    if (this.clock.synced && Number.isFinite(rtt)) {
+    if (this.cfg.inputDelayRttFloor && this.clock.synced && Number.isFinite(rtt)) {
       const floor = Math.min(
         this.cfg.maxInputDelay,
         Math.max(this.baseInputDelay, Math.ceil(rtt / 2 / TICK_MS)),

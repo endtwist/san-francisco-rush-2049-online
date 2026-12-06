@@ -50,6 +50,8 @@ static void stat(HwStat what)
 /* an audio task's command list goes to the host mixer (audio_task_hand_off, from osSpTaskStartGo), which counts it here */
 static void audio_task_stat(void) { stat(HW_STAT_AUDIO_TASK); }
 
+void (*hw_gfx_task_submitted)(const OSScTask *task);
+
 void hw_devices_set(const HwDevices *d)
 {
     if (d) s_dev = *d; else memset(&s_dev, 0, sizeof s_dev);

@@ -406,6 +406,8 @@ void     rdl_blend_match(const RdlBlendFrame *a, RdlBlendFrame *b, const RdlBlen
 /* B's vertices at time t as packed RDLF vertex records (40 B each, layout of
  * rdl_pack.c), out must hold rdl_blend_nverts(b) * 40 bytes. */
 void     rdl_blend_verts(const RdlBlendFrame *a, const RdlBlendFrame *b, float t, uint8_t *out, RdlBlendStats *st);
+/* the largest t rdl_blend_verts takes: past 1 it extrapolates (B's transforms carried on away from A's), past this it draws B as built */
+#define RDL_BLEND_T_MAX 2.0f
 /* Why B's matched state i is drawn unblended (diagnostics): 0 blended, -1
  * unmatched, else one of: */
 enum { RDL_SNAP_2D = 1, RDL_SNAP_FORCED, RDL_SNAP_PROJ_SHAPE, RDL_SNAP_MV_NOT_TRS, RDL_SNAP_MOVE, RDL_SNAP_ROT,

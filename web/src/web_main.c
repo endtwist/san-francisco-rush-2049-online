@@ -349,6 +349,9 @@ int main(void)
     const char *mi = getenv("RUSH_MATCH_INSTANCE");
     if (mi && !strcmp(mi, "sim")) {
         gcb_hle_set_build_on_record(1);
+        /* the frame as soon as the game closes it (RUSH_RECORD_AT_SUBMIT=0: at the gfx task's start, 2-3 ticks later) */
+        const char *at_submit = getenv("RUSH_RECORD_AT_SUBMIT");
+        gcb_hle_set_record_at_submit(!(at_submit && !strcmp(at_submit, "0")));
         fprintf(stderr, "[sim] the match's simulating instance: no renderer\n");
         EM_ASM({ if (Module.webReady) Module.webReady(); });
         return 0;

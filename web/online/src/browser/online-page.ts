@@ -46,7 +46,7 @@ import { RecordsHost } from '../records-host.js';
 import { WasmRecordsPort, type RecordsModuleExports } from '../wasm-records-port.js';
 import { BoardRuns, type BoardRunLog } from './records-run.js';
 import type { SoloApp, SoloModule } from './solo-session.js';
-import { MAX_INPUT_DELAY, WorkerMatch } from './worker-match.js';
+import { INPUT_DELAY, MAX_INPUT_DELAY, WorkerMatch } from './worker-match.js';
 import { SpectatorService } from '../spectator-service.js';
 import { isSpectatorLink } from '../../../../online/lib/protocol/spectate.js';
 import { RoomInviteButton, takeRoomLink } from './room-invite.js';
@@ -681,9 +681,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       const m = await app.createInstance({
         canvas: this.canvas,
         // the page settings it takes: RUSH_GHOSTING (view only: how a car in its grace period after a re-placement is drawn,
-        // render/ghost_car.h) and RUSH_SOUND_TRACE=1 (development: every sound the game starts on the console, gcb_match.c sound_trace)
+        // render/ghost_car.h), RUSH_SOUND_TRACE=1 (development: every sound the game starts on the console, gcb_match.c sound_trace) and
+        // RUSH_SMOOTH=0 (view only: the other cars drawn as simulated, not eased after a rollback's correction: race/car_view_smooth.h)
         env: { RUSH_MATCH_INSTANCE: '1',
-               ...Object.fromEntries(['RUSH_GHOSTING', 'RUSH_SOUND_TRACE'].filter((k) => settings[k]).map((k) => [k, settings[k]])) },
+               ...Object.fromEntries(['RUSH_GHOSTING', 'RUSH_SOUND_TRACE', 'RUSH_SMOOTH'].filter((k) => settings[k]).map((k) => [k, settings[k]])) },
         label: 'match',
         pak: false,
         inheritSettings: false,
@@ -767,6 +768,9 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
           hostArbiter: 'lobby',
           // a peer whose inputs reach the host late schedules them further ahead (?RUSH_ADAPTIVE_DELAY=0: the request's fixed delay)
           adaptiveInputDelay: settings.RUSH_ADAPTIVE_DELAY !== '0',
+          // the pad one tick ahead at any round trip (?RUSH_INPUT_DELAY=N), not held at half the round trip (?RUSH_DELAY_RTT_FLOOR=1)
+          inputDelay: Number(settings.RUSH_INPUT_DELAY ?? INPUT_DELAY),
+          inputDelayRttFloor: settings.RUSH_DELAY_RTT_FLOOR === '1',
           // how far a peer predicts past its newest canonical tick before it holds (?RUSH_ROLLBACK_WINDOW=N): 8, the usual rollback cap; a
           // slow peer stays within it by the time sync (timeSync) rather than by predicting deeper
           rollbackWindow: Number(settings.RUSH_ROLLBACK_WINDOW || 8),

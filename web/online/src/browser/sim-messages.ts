@@ -21,6 +21,10 @@ export interface SimRunSettings {
   /** The slowest the host runs the match's clock while a seat lags (ProtocolConfig.minRate; 1: never slower). */
   minRate: number;
   adaptiveInputDelay: boolean;
+  /** The local input's delay at the start (RUSH_INPUT_DELAY; ProtocolConfig.inputDelay) and whether it is held at half the round trip
+   *  (RUSH_DELAY_RTT_FLOOR=1; ProtocolConfig.inputDelayRttFloor). */
+  inputDelay: number;
+  inputDelayRttFloor: boolean;
   rollbackWindow: number;
   /** ProtocolConfig.adaptiveWindow (RUSH_ADAPTIVE_WINDOW=0: off) and the input delay's ceiling (RUSH_MAX_INPUT_DELAY). */
   adaptiveWindow: boolean;

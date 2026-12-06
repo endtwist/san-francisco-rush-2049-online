@@ -83,7 +83,7 @@ export interface DatagramSender {
 }
 
 export interface NetMatchOptions {
-  /** The lobby's match request (its inputDelay, when present, becomes the session's). */
+  /** The lobby's match request (its inputDelay, when present, becomes the session's, unless config sets one: the pages do). */
   request: MatchRequestLike & { inputDelay?: number };
   seat: number;
   game: GameTimeline;

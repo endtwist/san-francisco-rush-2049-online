@@ -122,6 +122,8 @@ void *gcb_hle_snapshot(void);              /* the pages the frame reads, recorde
  * gcb_hle_take_built hands over the newest built frame: its draws (0: no frame newer than the last one taken), the packed blob (free
  * with gcb_hle_free) and its interpolation copy (gcb_hle_blend_free). */
 void gcb_hle_set_build_on_record(int on);
+/* record (and build) each frame when the game closes its display list, not when the scheduler starts its task 1-3 fields later (gcb.c) */
+void gcb_hle_set_record_at_submit(int on);
 /* tests: the newest frame built n times now, summed over the builds into out: each part's ms (object map, interpretation, blob and
  * interpolation copy, interpretation without textures), then the interpretation's texture lookups, those found by state, in the memo,
  * in the texture cache, decoded, the frame's textures, its TMEM loads and its draws; the builds made */

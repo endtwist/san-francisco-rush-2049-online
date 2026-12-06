@@ -22,6 +22,7 @@
 #include "native/gbi.h"
 #include "native/gfx3d.h"
 #include "native/service_queues.h"
+#include "native/hw.h"
 void pp_text_cmd_queue_replay(s32 arg);
 GfxCmd *pp_ui_dl_end(void);
 
@@ -84,6 +85,8 @@ void frame_task_submit(void)
     record->reply_queue = service_queue(SERVICE_QUEUE_FRAME_REQUEST);
     record->reply_msg = &record->reply_kind;
     record->framebuffer = record->next_framebuffer;
+    if (hw_gfx_task_submitted != NULL)   /* NEW: the host may record the finished frame now (native/hw.h) */
+        hw_gfx_task_submitted(record);
     osStopThread(sched.thread);
     taskcount = (s16)(taskcount + 1);
     osStartThread(sched.thread);

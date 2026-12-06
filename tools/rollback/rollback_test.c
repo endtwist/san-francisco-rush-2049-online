@@ -46,6 +46,8 @@
  *   --ref-sound-rate R  the same for the reference; --audio-out FILE (with --view) writes the reference's sound, float stereo at 48 kHz
  *   --sfx-off   the game's sound effects off from the reference's start: the sounds that follow the simulation stop moving, so the music alone
  *                tells the sound's pitch and tempo (a measurement: the hashes are not the game's)
+ *   RB_BUILD_AT_SUBMIT=1  with --view: every frame built when the game closes its display list, as the web's simulation worker does
+ *                (=0: built at the gfx task's start, as it did before)
  *   RB_RESIM_VIEW=1  re-simulates with the view on (debugging: tells a view pass that writes simulation state from a missed byte)
  * Prints SIZES, COSTS and one ROLLBACK line per peer run; exit 0 when every check holds. */
 #include "gcb.h"
@@ -572,6 +574,11 @@ int main(int argc, char **argv)
         program_heap_view_enter();
         gcb_audio_init(48000.0, 0);
         program_heap_view_leave();
+        /* RB_BUILD_AT_SUBMIT=1: the frames built as the web's simulation worker builds them, when the game closes each display list
+         * (gcb_hle_set_record_at_submit with gcb_hle_set_build_on_record): the hashes must not change */
+        const char *at_submit = getenv("RB_BUILD_AT_SUBMIT");
+        if (at_submit && at_submit[0] == '1') { gcb_hle_set_build_on_record(1); gcb_hle_set_record_at_submit(1); }
+        if (at_submit && at_submit[0] == '0') gcb_hle_set_build_on_record(1);   /* RB_BUILD_AT_SUBMIT=0: built at the gfx task's start */
     }
     gcb_pak_setup(NULL);
     GcbMatchConfig config;

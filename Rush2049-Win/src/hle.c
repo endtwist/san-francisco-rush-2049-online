@@ -105,6 +105,7 @@ struct HleView {
     double lastPresentTick;
     double arrivalLag;          /* the lag the draws use: it follows arrivalLagTarget at most ARRIVAL_LAG_SLEW of the time drawn */
     double arrivalLagTarget;
+    double extrapolateTicks;    /* how far past the newest frame its time may be shown (RUSH_VIEW_EXTRAPOLATE, ticks; 0: held there) */
 
     char label[512];
 
@@ -194,6 +195,9 @@ static void built_free(Built *b)
 /* The lag the draws use moves towards that at most this share of the time between two draws: a change of the lag is the picture running
  * a little slower or faster (at most 10 %), never a jump back or forth of every car on screen */
 #define ARRIVAL_LAG_SLEW 0.1
+/* the default of HleView.extrapolateTicks: one tick, half the time between two of a race's frames (the game draws at 30 fields a second) */
+#define VIEW_EXTRAPOLATE_TICKS 1.0
+#define VIEW_BLEND_T_MAX 2.0   /* game/render/rdl.h RDL_BLEND_T_MAX: the blend's furthest factor */
 enum { MATCHED_TO_NEXT = 1, MATCHED_TO_PREVIOUS = 2 };
 
 static int blendable(const Built *p, const Built *b)
@@ -320,8 +324,10 @@ static double factor_at(const HleView *h, int hasT, double T)
     const Built *p = &h->prevB, *c = &h->curB;
     if (!p->blend || !c->blend || p->source != 1 || c->source != 1 || c->tick <= p->tick || p->session != c->session) return -1;
     double k = (T - h->arrivalLag - (double)c->tick) / (double)(c->tick - p->tick);
+    double most = 1 + h->extrapolateTicks / (double)(c->tick - p->tick);   /* past 1: the newer frame ahead of its time (hle_draw) */
+    if (most > VIEW_BLEND_T_MAX) most = VIEW_BLEND_T_MAX;
     if (k < 0) k = 0;
-    if (k > 1) k = 1;
+    if (k > most) k = most;
     return k;
 }
 
@@ -370,6 +376,11 @@ HleView *hle_create(void)
         fprintf(stderr, "[pack] %s: %d models\n", remaster_pack_dir(), h->rhle.models.packCount);
     const char *e = getenv("RUSH_HLE_INTERP");
     h->interpEnabled = !(e && strcmp(e, "0") == 0);
+    /* the newest frame drawn up to this many ticks ahead of its time while the next one is late: its transforms carried on along the
+     * last pair's motion, the picture moving on instead of holding still and then jumping (default 1 tick; RUSH_VIEW_EXTRAPOLATE=0: held) */
+    e = getenv("RUSH_VIEW_EXTRAPOLATE");
+    h->extrapolateTicks = e && *e ? atof(e) : VIEW_EXTRAPOLATE_TICKS;
+    if (!(h->extrapolateTicks >= 0)) h->extrapolateTicks = 0;
     e = getenv("RUSH_HLE_TRACE");
     h->traceInterp = e && strcmp(e, "interp") == 0;
     h->trace1 = e && strcmp(e, "1") == 0;
@@ -670,6 +681,33 @@ void hle_draw(HleView *h, int width, int height, int has_tick, double present_ti
             if (verts && n != (size_t)f->nverts * HLE_VERTEX_STRIDE) verts = NULL;
         }
         if (!verts) f = h->curB.frame;   /* no blend after all: the newer frame as built */
+    } else if (k > 1 && h->prevB.frame && h->curB.frame) {
+        /* Past the newest frame (the next one is late): the newest frame's own draw list, its transforms carried on past it along the
+         * pair's motion (its copy matched against the frame before it, as previous_positions matches it; a newer frame takes the copy
+         * back when it comes). */
+        f = h->curB.frame;
+        int i = ring_index(h, &h->curB);
+        size_t n = (size_t)gcb_hle_blend_nverts(h->curB.blend) * HLE_VERTEX_STRIDE;
+        if (i >= 0 && h->ringMatched[i] != MATCHED_TO_NEXT && blendable(&h->prevB, &h->curB) && n == (size_t)f->nverts * HLE_VERTEX_STRIDE && n) {
+            GcbBlendStats st;
+            memset(&st, 0, sizeof st);
+            if (h->ringMatched[i] != MATCHED_TO_PREVIOUS) { gcb_hle_blend_match(h->prevB.blend, h->curB.blend, &st); h->ringMatched[i] = MATCHED_TO_PREVIOUS; }
+            if (h->vbufLen != n) {
+                uint8_t *nb = realloc(h->vbuf, n);
+                if (nb) { h->vbuf = nb; h->vbufLen = n; }
+            }
+            if (h->vbuf && h->vbufLen == n && gcb_hle_blend_verts(h->prevB.blend, h->curB.blend, (float)k, h->vbuf, n, &st) >= 0) {
+                verts = h->vbuf;
+                h->lastFactor = k;
+                h->blendStats.verts_blended = st.verts_blended;
+                const HleFrame *of = h->prevB.frame;
+                if (of->nviewEyes == f->nviewEyes && of->mirrored == f->mirrored) {
+                    for (int v = 0; v < f->nviewEyes; v++)
+                        for (int c = 0; c < 3; c++) h->rhle.forest.shownEyes[v][c] = of->viewEyes[v][c] + (f->viewEyes[v][c] - of->viewEyes[v][c]) * (float)k;
+                    h->rhle.forest.nshownEyes = f->nviewEyes;
+                }
+            }
+        }
     }
     if (h->traceInterp) {
         h->encodes++;

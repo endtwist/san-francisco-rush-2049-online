@@ -563,7 +563,11 @@ void heap_sync(Heap *h)
 
 Block *heap_block_create(Heap *h, u32 pos, Block *next, Block *prev, u32 size, int used, void *owner, s32 tag)
 {
+    /* the header's record is the simulation's even when a view pass made the block (a resource load the view asked for): its address
+     * goes into the simulation's state (dropped[] below), so it must not depend on what this machine's view allocated before */
+    view_pass_sim_scope_enter();
     Block *n = calloc(1, sizeof *n);
+    view_pass_sim_scope_leave();
 
     if (n == NULL) pp_fault("heap_block_create: out of host memory", pos);
     if (pos + HEAP_HEADER_BYTES > heap_end_pos(h)) pp_fault("heap_block_create: header past the arena", pos);

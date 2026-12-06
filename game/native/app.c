@@ -9,6 +9,7 @@
 #include "native/types.h"
 #include "native/layout.h"
 #include "native/app.h"
+#include "race/car_view_smooth.h"
 #include "native/gfx3d.h"
 #include "native/loaders/nl_gen.h"
 #include "race/race_seats.h"
@@ -143,6 +144,8 @@ int app_car_shown_pos(int i, float out[3])
 {
     if (i < 0 || i >= GAME_CAR_COUNT)
         return 0;
+    if (car_view_smooth_drawn_pos(i, out))   /* eased after a rollback's correction (race/car_view_smooth.h) */
+        return 1;
     for (int k = 0; k < 3; k++)
         out[k] = game_car[i].pos[k];
     return 1;

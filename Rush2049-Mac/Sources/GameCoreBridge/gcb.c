@@ -11,6 +11,8 @@
 #include "native/pool_peaks.h"    /* the scene node and sound pool peaks (gcb_pool_peaks) */
 #include "native/view_pass.h"     /* the view passes' record cache: a view region */
 #include "race/view_state.h"       /* the state of this machine's views: left out of the sim hash */
+#include "race/car_view_smooth.h"   /* the other cars eased after a rollback's correction: a view region */
+#include "native/hw.h"   /* hw_gfx_task_submitted: a frame recorded when the game closes it */
 #include "race/match_start.h"   /* match_race_load: the match seed at the race load */
 #include "boot/online_link.h"   /* the ONLINE screens' statics: view regions */
 #include "gcb_records.h"         /* the online records: their statics are view regions too */
@@ -341,26 +343,47 @@ static int online_post_race_hidden(void)
     int mode = app_game_mode();   /* game/race/match_start.h MATCH_GAME_*: 0 race, 3 circuit, 4 stunt, 6 battle */
     return gcb_match_online() && (mode == 0 || mode == 3 || mode == 4 || mode == 6) && (app_game_state() & GAME_STATE_AFTER_RACE) != 0;
 }
-static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
+/* Where a frame is recorded. The scheduler starts a graphics task (bh_sp) one to three fields after the game closed its display list,
+ * when the frame buffer it draws into is free: the frame recorded there showed a state about three ticks old. With
+ * gcb_hle_set_record_at_submit the frame is recorded when the game closes the list (frame_task_submit, native/hw.h hw_gfx_task_submitted):
+ * the same display list, read two or three ticks sooner. The scheduler's start of a task recorded that way records nothing. */
+static int g_record_at_submit;
+static const struct OSScTask *g_recorded_at_submit;   /* the task recorded at its submission whose start is still to come */
+void gcb_hle_set_record_at_submit(int on) { g_record_at_submit = on != 0; }
+/* records the frame of graphics task `sc_task` (a view pass's work: nothing the simulation holds changes); 0 when this field draws nothing */
+static int record_frame(const struct OSScTask *sc_task)
 {
-    (void)u;
-    if (type != 1) return;
-    if (g_resimulating || g_frames_off) { g_view_frames_skipped++; return; }   /* a re-simulated field is never drawn (rollback, above) */
-    if (online_post_race_hidden()) { g_view_frames_skipped++; g_view_post_race_hidden++; return; }
+    if (g_resimulating || g_frames_off) { g_view_frames_skipped++; return 0; }   /* a re-simulated field is never drawn (rollback, above) */
+    if (online_post_race_hidden()) { g_view_frames_skipped++; g_view_post_race_hidden++; return 0; }
     g_view_frames_recorded++;
     uint32_t task = gfx_rsp_task_word(sc_task);   /* the OSTask of the frame's record as the RSP addresses it: the renderer reads the task there */
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     view_scope_enter();
+    view_pass_enter();   /* the build reads the game's records as a view pass does: a record it would make goes to the view's cache */
     pthread_mutex_lock(&g_bm);
     (void)gfx_page_index_begin();   /* the state does not change while the frame's pages are read */
     hle_boot_record(task);   /* on this thread: the state is the boot thread's */
     gfx_page_index_end();
     g_boot_task = task; g_boot_gfx++;
     pthread_mutex_unlock(&g_bm);
+    view_pass_leave();
     view_scope_leave();
     clock_gettime(CLOCK_MONOTONIC, &t1);
     g_view_build_us += (long long)(t1.tv_sec - t0.tv_sec) * 1000000 + (t1.tv_nsec - t0.tv_nsec) / 1000;
+    return 1;
+}
+static void bh_gfx_submitted(const struct OSScTask *sc_task)
+{
+    if (!g_record_at_submit) return;
+    g_recorded_at_submit = record_frame(sc_task) ? sc_task : NULL;
+}
+static void bh_sp(void *u, const struct OSScTask *sc_task, u32 type)
+{
+    (void)u;
+    if (type != 1) return;
+    if (sc_task == g_recorded_at_submit) { g_recorded_at_submit = NULL; return; }   /* recorded already, when the game closed it */
+    (void)record_frame(sc_task);
 }
 static void *boot_thread(void *arg)
 {
@@ -373,6 +396,7 @@ static void *boot_thread(void *arg)
     memset(&cfg, 0, sizeof cfg);
     cfg.resources = g_boot_dir;
     cfg.hooks.retrace = bh_retrace; cfg.hooks.pad = bh_pad; cfg.hooks.sp_task = bh_sp;
+    hw_gfx_task_submitted = bh_gfx_submitted;
     g_boot_rc = boot_run(&cfg);
 #if PLATFORM_FIBERS
     return NULL;   /* fiber mode: the machine is suspended at its first field wait, not done */
@@ -848,24 +872,37 @@ static struct { long tick[FRAME_CARS_KEPT]; int ncars[FRAME_CARS_KEPT]; float po
 void gcb_hle_set_build_on_record(int on) { g_build_on_record = on != 0; }
 void gcb_hle_set_record_tick(long tick) { g_built_ticks.recording = tick; }
 long gcb_hle_built_tick(void) { return g_built_ticks.taken; }
-void gcb_hle_note_frame_cars(long tick)
+/* every car where the frame recorded last shows it, read when it was recorded (hle_boot_record): the state the picture holds. Read
+ * after the field instead, the cars were a tick further on whenever the simulation stepped between the record and the field's end (it
+ * does now and then, the threads' order), and the net stats saw every car on screen jump a tick: a jitter of the measure, not of the
+ * picture (view state) */
+static struct { int valid, n; float pos[16][4]; } g_recorded_cars;
+static void recorded_cars_take(void)
 {
-    int k = g_frame_cars.next;
-    g_frame_cars.next = (k + 1) % FRAME_CARS_KEPT;
     int n = gcb_num_cars();
     if (n > 16) n = 16;
-    g_frame_cars.tick[k] = tick;
-    g_frame_cars.ncars[k] = n;
+    g_recorded_cars.n = n;
     view_pass_enter();   /* a host query: read as a view pass reads (gcb_autopilot_stick_car) */
-    for (int i = 0; i < n; i++) {   /* where the frame shows each car (its dead-reckoned position), the frame's own time */
+    for (int i = 0; i < n; i++) {   /* where the frame shows each car (its dead-reckoned position, or where it is drawn eased) */
         GcbCar c;
         gcb_car(i, &c);
         float shown[3];
         if (app_car_shown_pos(i, shown)) memcpy(c.pos, shown, sizeof shown);
-        memcpy(g_frame_cars.pos[k][i], c.pos, sizeof c.pos);
-        g_frame_cars.pos[k][i][3] = (float)c.kind;
+        memcpy(g_recorded_cars.pos[i], c.pos, sizeof c.pos);
+        g_recorded_cars.pos[i][3] = (float)c.kind;
     }
     view_pass_leave();
+    g_recorded_cars.valid = 1;
+}
+void gcb_hle_note_frame_cars(long tick)
+{
+    int k = g_frame_cars.next;
+    g_frame_cars.next = (k + 1) % FRAME_CARS_KEPT;
+    if (!g_recorded_cars.valid) recorded_cars_take();   /* no frame recorded since the last note: the cars now */
+    g_frame_cars.tick[k] = tick;
+    g_frame_cars.ncars[k] = g_recorded_cars.n;
+    memcpy(g_frame_cars.pos[k], g_recorded_cars.pos, sizeof g_recorded_cars.pos);
+    g_recorded_cars.valid = 0;
 }
 int gcb_hle_frame_cars(long tick, float out[16][4])
 {
@@ -1007,6 +1044,7 @@ int gcb_hle_build_bench(int n, double ms[GCB_BUILD_BENCH_FIELDS])
 
 static void hle_boot_record(uint32_t task)
 {
+    recorded_cars_take();
     if (g_build_on_record) { hle_boot_build(task); return; }
     HleSnap *s = hle_record(rdl_mem_new(fill_live, NULL), task);
     HleSnap *old = g_boot_snap;
@@ -1463,6 +1501,7 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_built, sizeof g_built);
     region_add(&l, &g_built_ticks, sizeof g_built_ticks);
     region_add(&l, &g_frame_cars, sizeof g_frame_cars);
+    region_add(&l, &g_recorded_cars, sizeof g_recorded_cars);
     region_add(&l, &g_tex_cache, sizeof g_tex_cache);
     region_add(&l, &g_build_on_record, sizeof g_build_on_record);
     region_add(&l, &g_boot_task, sizeof g_boot_task);
@@ -1475,6 +1514,8 @@ int gcb_view_regions(GcbRegion *out, int max)
     region_add(&l, &g_view_post_race_hidden, sizeof g_view_post_race_hidden);
     region_add(&l, &g_view_build_us, sizeof g_view_build_us);
     region_add(&l, &g_resimulating, sizeof g_resimulating);
+    region_add(&l, &g_record_at_submit, sizeof g_record_at_submit);
+    region_add(&l, &g_recorded_at_submit, sizeof g_recorded_at_submit);
     region_add(&l, &g_frames_off, sizeof g_frames_off);
     region_add(&l, car_update_save, sizeof car_update_save);
     {   /* the view detail (gcb_set_view_detail): this machine's high-quality choice */
@@ -1507,6 +1548,8 @@ int gcb_view_regions(GcbRegion *out, int max)
     {   /* the view seat: this machine's choice of the player it watches (race_seats.h race_view_seat_set) */
         const void *p; size_t n;
         race_view_seat_region(&p, &n);
+        region_add(&l, p, n);
+        car_view_smooth_region(&p, &n);   /* the other cars' drawn offsets (race/car_view_smooth.h) */
         region_add(&l, p, n);
     }
     /* the ONLINE screens, their mailbox, the demo lobby and the bridge's hand-over: this machine's player, room, seat and timing */

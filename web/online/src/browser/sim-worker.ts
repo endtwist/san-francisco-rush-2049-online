@@ -168,12 +168,16 @@ class WorkerInstance {
     this.timing.framesPosted++;
     this.timing.frameBytesPosted += len;
     this.timing.frameMsPosted += performance.now() - t0;
+    if (!warm) this.framePosted(new Int32Array(bytes, 5 * 4, 1)[0]);   // web_frame_transfer.c W_TICK
     const venue = new Int32Array(bytes, 8 * 4, 1)[0];   // web_frame_transfer.c W_VENUE
     if (venue !== this.venue) this.postVenue(venue);
     m._web_car_bodies(this.bodiesPtr);
     const bodyCounts = new Int32Array(m.HEAPU8.buffer.slice(this.bodiesPtr, this.bodiesPtr + CAR_BODIES_COUNTS * 4));
     post({ type: 'frame', bytes, warm, bodyCounts, carBodies: this.settings.carProbe ? this.carBodies() : null }, [bytes, bodyCounts.buffer]);
   }
+
+  /** A frame of match tick `tick` went to the page (the latency measure's hook). */
+  protected framePosted(_tick: number) {}
 
   protected postVenue(venue: number) {
     const m = this.m;
@@ -339,6 +343,15 @@ class SimCore extends WorkerInstance {
   /** The local input's last value and its changes since the last step message (the input-to-display latency measure). */
   private lastPad = -1;
   private inputChanges: [number, number][] = [];
+  /** The latency measure: how many ticks each posted frame's state is behind the simulation and behind the clock when it leaves
+   *  (counts per whole tick, 0..15, the last one 15 and over). */
+  private readonly frameAge = { behindSim: new Array<number>(16).fill(0), behindClock: new Array<number>(16).fill(0) };
+  protected override framePosted(tick: number) {
+    if (tick < 0 || !this.run) return;
+    const bin = (d: number) => Math.max(0, Math.min(15, Math.floor(d)));
+    this.frameAge.behindSim[bin(this.run.timeline.simulatedTick - tick)]++;
+    this.frameAge.behindClock[bin(this.run.net.session.tickNow(Date.now()) - tick)]++;
+  }
   private notePad(input: number): number {
     if (input !== this.lastPad && this.started) {
       const session = this.run.net.session;
@@ -371,6 +384,8 @@ class SimCore extends WorkerInstance {
       config: {
         hostArbiter: 'lobby',
         adaptiveInputDelay: s.adaptiveInputDelay,
+        inputDelay: s.inputDelay,
+        inputDelayRttFloor: s.inputDelayRttFloor,
         rollbackWindow: s.rollbackWindow,
         adaptiveWindow: s.adaptiveWindow,
         maxInputDelay: s.maxInputDelay,
@@ -652,6 +667,7 @@ class SimCore extends WorkerInstance {
     console.log(`[sim] local car crashes (tick canonical rollback-depth speed-before speed-after), respawns ${this.crashWatch.respawns}: ` +
       this.crashes.map((c) => `${c.tick}/${c.canonical}/${c.rollbackDepth}/${c.speedBefore}/${c.speedAfter}`).join(' '));
     console.log(`[sim] steps held at the rollback window (ticks): ${this.stallTicks.join(' ')}`);
+    console.log(`[sim] posted frames' age (ticks 0..15+): behind the simulation ${this.frameAge.behindSim.join(' ')}; behind the clock ${this.frameAge.behindClock.join(' ')}`);
     console.log(`[sim] steps over 50 ms (tick:ms): ${this.longSteps.map(([t, ms]) => `${t}:${ms}`).join(' ')}`);
     this.stopped = true;
     this.run?.dispose();
@@ -738,6 +754,7 @@ class SimCore extends WorkerInstance {
                  snapshotDeltaBytes: snaps.deltaBytes, snapshotLastPieces: snaps.lastSavePieces, simHeapBytes: this.m.HEAPU8.buffer.byteLength,
                  ...this.frameBytes() },
         heavyFrames: this.heavySteps,
+        frameAge: this.frameAge,
         spectators: this.spectators.summary(),
         buildBench: this.buildBench,
         cost: { all: { ...this.cost.all }, heavy: { ...this.cost.heavy },
