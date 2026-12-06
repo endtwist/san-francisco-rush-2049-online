@@ -2,7 +2,7 @@
 
 usage:
   Blender --background --factory-startup --python tools/objects/export.py -- <id> [--glb] [--views] [--inplace] [--fields 1381,1387]
-          [--samples N] [--fast]
+          [--samples N] [--fast] [--no-pbr-maps]
 (no step flags: all three.) Writes into rebuild-assets/objects/<id>/ (exports/ and renders/) and copies the review files to the
 viewer's data/glb and data/img:
   <id>_new.glb          base centre at the origin, +Y up, metres, uncompressed; procedural materials baked to JPEG tiles (<=1024)
@@ -282,6 +282,7 @@ def bake_tile(mat, tile, res, kind='DIFFUSE'):
     nt.nodes.remove(tn)
     bpy.data.objects.remove(o)
     img.file_format = 'JPEG'
+    img.pack()          # keep the baked pixels with the image (a generated image can be regenerated and lose them)
     return img
 
 
@@ -321,15 +322,15 @@ def glb():
             tn = nt.nodes.new('ShaderNodeTexImage')
             tn.image = bake_tile(m, tile, r)
             nt.links.new(tn.outputs['Color'], b.inputs['Base Color'])
-            # roughness at a quarter, normal at half size (the GLB stays under 3 MB)
-            if '--pbr-maps' in argv:     # off by default: with these the inspector drew the whole model white (to debug)
+            # roughness at a quarter, normal at half size (the GLB stays under 3 MB). The bakes are already Non-Color
+            # (bake_tile: is_data): setting a generated image's colour space again regenerates it and wipes the bake --
+            # that was the white model (roughness 0 and an all-zero normal map in the GLB)
+            if '--no-pbr-maps' not in argv:
                 tr = nt.nodes.new('ShaderNodeTexImage')
                 tr.image = bake_tile(m, tile, r // 4, 'ROUGHNESS')
-                tr.image.colorspace_settings.name = 'Non-Color'
                 nt.links.new(tr.outputs['Color'], b.inputs['Roughness'])
                 tnm = nt.nodes.new('ShaderNodeTexImage')
                 tnm.image = bake_tile(m, tile, r // 2, 'NORMAL')
-                tnm.image.colorspace_settings.name = 'Non-Color'
                 nm = nt.nodes.new('ShaderNodeNormalMap')
                 nt.links.new(tnm.outputs['Color'], nm.inputs['Color'])
                 nt.links.new(nm.outputs['Normal'], b.inputs['Normal'])
@@ -378,8 +379,8 @@ def glb():
         for img in bpy.data.images:
             if img.name.endswith('_bake'):
                 img.file_format = 'JPEG'
-        kw = dict(filepath=p, export_format='GLB', use_selection=True, export_yup=True, export_apply=True, export_tangents=True,
-                  export_lights=True, export_image_format='JPEG', export_draco_mesh_compression_enable=False)
+        kw = dict(filepath=p, export_format='GLB', use_selection=True, export_yup=True, export_apply=True, export_tangents=False,
+                  export_lights=False, export_image_format='JPEG', export_draco_mesh_compression_enable=False)
         try:
             bpy.ops.export_scene.gltf(export_jpeg_quality=q, **kw)
         except TypeError:

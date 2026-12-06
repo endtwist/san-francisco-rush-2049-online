@@ -4,19 +4,19 @@
   "closed": {
    "ok": true,
    "non_manifold_edges": {},
-   "parts": 25,
-   "shells": 1997
+   "parts": 18,
+   "shells": 1739
   },
   "walls": {
    "ok": true,
-   "worst_deg": 0.005,
+   "worst_deg": 0.002,
    "faces_over_1deg": 0
   },
   "grounded": {
    "ok": true,
    "max_gap": 0.0,
    "max_sink": 0.1595,
-   "samples": 148,
+   "samples": 218,
    "no_ground": 0,
    "no_ground_at": []
   },
@@ -33,7 +33,7 @@
   },
   "lights": {
    "ok": true,
-   "lights": 16,
+   "lights": 11,
    "bad": []
   },
   "neighbours": {
@@ -54,27 +54,27 @@
     -14.545
    ],
    "lo": [
-    24.59,
+    24.7,
     -166.57,
     -37.56
    ],
    "hi": [
     46.79,
-    -150.47,
+    -150.58,
     -14.55
    ],
    "beyond_lo": [
-    0.861,
+    0.751,
     0,
     0.155
    ],
    "beyond_hi": [
     0.003,
-    0.863,
+    0.753,
     0
    ]
   }
  },
  "pass": true,
- "tris": 30026
+ "tris": 29340
 }

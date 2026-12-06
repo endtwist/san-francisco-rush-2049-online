@@ -26,43 +26,38 @@ Notes:
 - `mats.py` holds the procedural PBR materials, each with the tile size the export bakes it at.
 - `common.py` holds paths, cameras, projection and objects.json I/O.
 - The GLB is written in the `_old.glb` frame: objects.json `origin_blender_m` is the origin, glTF +X is Blender +X,
-  and −Z is Blender +Y, not turned. Tiled materials are baked to JPEG base colour. `--pbr-maps` adds baked roughness and
-  normal maps, but with it on the inspector drew the whole model white. That is still to debug, so it is off.
+  and −Z is Blender +Y, not turned. Tiled materials are baked to JPEG base colour, roughness (quarter size) and normal
+  (half size) maps (`--no-pbr-maps` leaves the last two out). No tangents (three.js derives them) and no lights in the GLB.
+- The white model was the PBR bake: `export.py` set the colour space on the freshly baked roughness and normal images,
+  and on a generated image that regenerates it and wipes the bake. The GLB then carried roughness 0 (a magenta
+  packed image, G = 0) and an all-zero normal map. The bakes are created Non-Color and packed now. The room lamps also
+  went into the GLB as punctual lights; they are left out.
+- `shot.mjs <id> <outdir> [views]` sets the shared camera to named views (`default`, `nw`, `n`, `w`, `se`, `nw_zoom`,
+  `w_zoom`, ...). The inspector's own default view looks from the south-east, at the original's untextured back.
 - The views render the object alone in the camera. The rest of the scene stays in for shadows and bounce light.
 
 ## Status
 
-### B133 (c360, behind the chevron wall): FAILED cold review. Rebuild it.
+### B133 (c360, behind the chevron wall): rebuilt to its own texture, waiting for the cold review
 
-The review is at `~/Downloads/rush-rebuild-review/objects-review/B133/REVIEW.md`. The pilot I built
-(`tools/objects/build_B133.py`) followed the wrong texture.
-- `oneframe_facade2.DRAWN_AS` maps c360 to 24BF (a canted bay and a fire escape), but the original model is drawn with
-  **C360B1A8164D6808** (32×128).
-- That texture gives **6 equal storeys of 3.81 m**, one bowed bay with a dentil hood per tile, on **both** faces.
-- Dark piers, dark maroon walls.
-- **3 of the 6 storeys are lit in every bay**, pale yellow-green: three full-width bands.
-- No fire escapes, no shopfront, no string course. The bay pattern runs down to the ground.
+`tools/objects/build_B133.py` (its docstring and `record.json` have the reading of the texture). In short:
+- C360B1A8164D6808 is sampled mirrored in U and V. A bay sits on every odd U and a wall panel on every even U, giving
+  three bays on the north wall and two on the west wall.
+- Six storeys of 3.81 m. Each bay is bowed (1.9 m front, 0.65 m out), with a sill and a dentil hood at every storey and
+  dark piers either side.
+- Maroon brick, with the texture's sill and head bands across the wall panels. The second storey's head band is a
+  dentilled belt, which is the texture's mid-height dentil band.
+- 0.75 m cornice.
+- Storeys 2, 3 and 6 are lit in every bay. Storey 6 is dimmer, as in GL.
+- The west wall is a party wall below B100's roof (15.24 m), with bays above it (coordinator decision).
+- No fire escapes, no shopfront.
 
-The rebuild must follow the review's list:
-- 6 × 3.81 m storeys, with bays on both faces.
-- The three lit storeys.
-- Cornice ≤ 0.8 m out, and the belt trimmed at the corner.
-- Remove the features the texture doesn't show.
-- Warm night colour, with dark unlit glass (the front was +36–45% too bright and blue).
-- Window rooms 0.5–1 m deep. The bay rooms are 1.5–4 m today.
-- Every face carrying its real material.
+check.py passes. lum.py is within ±15% on every region (record `lum_regions`).
 
-Already fixed in this tree:
-- The pale "pier strips" and cream patches were facade faces the material pass took for window reveals: a pocket's
-  outer bound included the wall plane.
-- The reveals are masonry now.
-- The service door has a surround.
-- The GLB is in the `_old.glb` frame. The old export turned the model 180°, which is why the reviewer saw the facades on
-  the opposite corner.
-
-**Owner decision needed:** the west face is the one with B100 (8b83) standing against it, up to 15.24 m. Bays down to
-the ground there would overlap B100. Either the west face carries bays only above B100's roof (the original's texture
-is hidden behind B100 there), or B100 changes.
+Camera caveat for anyone using lum.py or the crops: in f1381 and f1387 the GL captures and the camera files disagree
+around B133. GL's B133 roof line ends about 65 px short of where the projection puts the west wall's south end, and GL's
+north wall reads wider. The lum regions keep to the north 10.7 m of the west wall, where both agree, and the oblique
+north wall is one indicative region.
 
 ### Next in line (hold until B133 passes)
 

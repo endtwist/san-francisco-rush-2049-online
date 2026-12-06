@@ -2,13 +2,13 @@
  "id": "B133",
  "category": "building",
  "front": [
+  -1,
   0,
-  1,
   0
  ],
  "side": [
-  -1,
   0,
+  1,
   0
  ],
  "glb_origin_world": [
@@ -28,70 +28,70 @@
   1387
  ],
  "lum_regions": {
-  "left_storey6": [
+  "west_storey6": [
    [
     25.45,
-    -166.57,
-    -18.5
+    -162.0,
+    -17.409999999999997
    ],
    [
     25.45,
     -151.33,
-    -18.5
+    -17.409999999999997
    ],
    [
     25.45,
     -151.33,
-    -15.8
+    -15.559999999999995
    ],
    [
     25.45,
-    -166.57,
-    -15.8
+    -162.0,
+    -15.559999999999995
    ]
   ],
-  "left_cornice": [
+  "west_cornice": [
    [
     25.45,
-    -166.57,
-    -15.8
+    -162.0,
+    -15.559999999999995
    ],
    [
     25.45,
     -151.33,
-    -15.8
+    -15.559999999999995
    ],
    [
     25.45,
     -151.33,
-    -14.55
+    -14.549999999999997
    ],
    [
     25.45,
-    -166.57,
-    -14.55
+    -162.0,
+    -14.549999999999997
    ]
   ],
-  "front_upper": [
+  "north_face": [
    [
     25.45,
     -151.33,
-    -25.0
+    -31.209999999999997
    ],
    [
     46.79,
     -151.33,
-    -25.0
+    -31.209999999999997
    ],
    [
     46.79,
     -151.33,
-    -15.8
+    -15.559999999999995
    ],
    [
     25.45,
     -151.33,
-    -15.8
+    -15.559999999999995
    ]
   ]
  },
@@ -107,7 +107,7 @@
    -14.55
   ]
  ],
- "name": "near brown brick apartment block behind the chevron wall (fields 1381-1399)",
+ "name": "bay-windowed brick apartment block behind the chevron wall (fields 1150, 1381-1399)",
  "source": {
   "pieces": [
    "n64_c360b1a8164d6808_001 (base.blend; the export lane's n64_c360b1a8164d6808_000)"
@@ -115,18 +115,18 @@
   "keys": [
    "c360b1a8164d6808"
   ],
-  "drawn_with": "24BF94243E9083F5 (Dreamcast pack; tools/rebuild/oneframe_facade2.py DRAWN_AS)",
-  "vertex_tint": "(255, 224, 178) at the top, black at the foot (track4_mesh.json triangles of the key)",
+  "drawn_with": "C360B1A8164D6808 (its own key, Dreamcast pack, 32x128), sampled MIRRORED in U and V (viewer data/glb/B133_old.glb). DRAWN_AS / palette remaps not used.",
+  "vertex_tint": "linear (1.0, 0.88, 0.70) at the foot, (0.53, 0.45, 0.25) at the top (B133_old.glb vertex colours)",
   "faces": {
-   "left (west, -X)": "x 25.45, y -166.57..-151.33 (15.24 m), texture U 3.97 -> -0.04 (4.0 tiles)",
-   "front (north, +Y)": "y -151.33, x 25.45..46.79 (21.34 m), texture U 3.97 -> -1.31 (5.3 tiles)"
+   "west (-X)": "x 25.45, y -166.57..-151.33 (15.24 m), U -0.035 (north) -> 3.969 (south): 4.0 tiles",
+   "north (+Y)": "y -151.33, x 25.45..46.79 (21.34 m), U 3.969 (west) -> -1.311 (east): 5.28 tiles"
   },
-  "height": "z -37.41..-14.55 (22.86 m), texture V 1 -> -2 (3 tiles of 7.62 m)"
+  "height": "z -37.41..-14.55 (22.86 m), V 1.004 -> -2.0: 3 tiles of 7.62 m, the middle one flipped",
+  "texture_read": "one tile = half a bay column, two storeys: bay lights in columns 17-32 (narrow side light, mullion, front), dark pier 14-17, maroon wall 0-13 (no window); grey sill/head bands across bays and wall; dark teal bay aprons; dentil band rows 113-127 (at the top: the cornice; mirrored, also at 6.7-8.5 m). Mirrored pairs: a bay on every odd U, a plain wall panel on every even U. Window rows 0.9-2.75, 3.9-5.85, 9.4-11.3, 12.4-14.3, 16.1-18.0, 19.1-21.1 m; lit (151,169,135) in the 2nd, 3rd and 6th."
  },
  "style": {
-  "name": "Edwardian (post-1906 brick apartment hotel)",
-  "read_from_texture": "one 64x128 tile = a canted bay (front light, two canted side lights) running up the tile, a fire escape beside it (diagonal stair and rails at the tile's right), olive-brown wall with belt courses, a lit light behind cream slatted blinds at the tile's top and the bay's three lights pale-lit at its foot; repeated 3x up and 4-5x along, mirrored in pairs",
-  "built_with": "brown common brick; rusticated cast-stone shop storey with two bronze shopfronts and a recessed glazed entry; five canted galvanized-iron bays, corbelled out over the shop storey (the one over the chevron wall's junction a storey higher) and rising to the cornice; balcony-and-ladder fire escapes in the gaps; one-over-one double-hung sashes (2:1) with cast-stone sills and lintels; bracketed sheet-metal cornice on both street faces; party wall below the neighbour's roof on the west face, punched windows above it; plain lot-line brick to the back and east; flat tar roof inside a coped parapet"
+  "name": "Edwardian bay-windowed brick apartment block (post-1906 San Francisco apartment house)",
+  "built_with": "maroon common brick; bowed sheet-metal bays (1.9 m front, faceted cheeks, 3.24 m at the wall, 0.65 m out) at the texture's bay centres, three on the north wall from the ground, two on the west wall above B100's roof; one-over-one sashes; a sill ledge and a dentil hood at every bay storey; dark brick piers either side of each bay; the texture's sill and head bands across the wall panels, the second storey's head band a dentilled belt (the texture's mid-height dentil band); 0.75 m dentilled, modillioned sheet-metal cornice on both textured walls; party wall below B100's roof on the west wall; plain lot-line brick to the back and east; flat roof inside a coped parapet; one recessed entry in the north wall's ground storey. No fire escapes, no shopfront."
  },
  "references": [
   {
@@ -152,28 +152,27 @@
   }
  ],
  "dimensions": {
-  "footprint": "21.34 x 15.24 m (the original's faces); foot -37.41, parapet top -14.55; footing 0.15 m below the pavement",
-  "storeys": "shop storey 4.60 m (spec 4.5-5.5), five residential storeys 3.45 m (spec 3.3-3.8), 1.01 m parapet zone",
-  "windows": "0.92 x 1.85 m (2:1) sashes, sill 0.80 m above the floor; canted side lights 0.50 x 1.85; gap windows 0.85 x 2.05",
-  "bays": "2.40 m at the wall, 1.20 m front, 0.60 m out (spec 0.6-0.9), one per texture tile on the front (4.04 m centres)",
-  "cornice": "1.25 m tall, 0.86 m out (spec 0.4-0.8 + cymatium), modillions every 0.55 m",
-  "stage_set": "each window: 18 cm reveal, a room 0.75 m deep behind it (bays: the bay's interior + 0.5 m), back wall, ceiling, blind or curtains, a lamp in lit rooms",
-  "fire_escapes": "1.40 x 0.85 m balconies at each storey 2-6, 1.0 m rails, ladders through alternating hatches, a drop ladder under the lowest"
+  "footprint": "21.34 x 15.24 m (the original's faces); foot -37.41, top -14.55; footing 0.15 m below the pavement",
+  "storeys": "6 x 3.81 m (22.86 / 6)",
+  "windows": "lights 2.05 m tall, sill 0.70 m above the floor; front lights 0.84 x 2.05 (two either side of a 0.10 m mullion), cheek lights ~0.38 wide",
+  "bays": "bowed: wall chord 3.24 m, front 1.90 m, 0.65 m out (spec 0.6-0.9); east end bay 2.30 m chord, 1.10 m front (the wall ends 1.26 m past its texture centre)",
+  "cornice": "0.76 m tall, 0.75 m out (spec 0.4-0.8)",
+  "stage_set": "each bay room: the bay interior plus 0.25 m into the wall, 0.9 m deep behind the front light (0.4-0.6 m behind the cheeks); back wall, ceiling, curtains or a blind; a lamp in lit rooms",
+  "piers": "0.45 m wide, 0.12 m out, 0.13 m clear of the bay"
  },
  "materials": {
-  "brick": "running-bond common brick 215x65 mm, 10 mm joints, brown (sRGB 110/81/59 mean, from the texture's wall under the tint, raised to a brick's albedo), colour-varied, rain streaks, wet roughness",
-  "cast stone": "sills, lintels, plinth, corbels, coping; rusticated shop storey with 0.38 m V-joints",
-  "sheet metal": "cornice, belt, brackets, painted tan-brown with chips showing grey primer",
-  "bays": "galvanized iron painted olive-brown, chipped",
-  "frames": "painted timber, dark brown; glass: clear with a faint dirt film",
-  "steel": "fire escapes, black paint with rust",
-  "rooms": "wallpaper back walls and ceilings, lamp-lit at 2600-3000 K where lit; cream slatted blinds (amber, the texture's top light) or curtains"
+  "brick": "running-bond common brick, maroon (sRGB 88/56/56), from the texture wall (40,32,47) under the tint",
+  "piers": "dark brick (42/36/33), texture (19,18,17)",
+  "trim": "painted sheet metal (86/80/68): bands, hoods, dentils, cornice, coping; texture bands (64,63,57)",
+  "bays": "painted sheet metal, dark teal (32/47/46): texture aprons (8,40,41)",
+  "frames": "painted timber (64/60/52); glass clear with a dirt film",
+  "rooms": "lit: wallpaper and ceilings self-lit at 2700-3000 K, curtains; dark: dark walls, some curtains or blinds"
  },
- "lit_plan": "as GL shows it: mostly dark; the top row lit on the west face (two windows, one per mirrored texture pair); on the front one amber bay front in storeys 5 and 6, two bays and one gap window in storey 4, one bay in storey 3; one shop lit low",
+ "lit_plan": "the texture's: storeys 2, 3 and 6 lit in every bay on both walls (north: 3 bays x 3 storeys; west: storey 6, both bays); storeys 1, 4, 5 dark. Lit brightness per storey follows GL (storey 6 at 0.35 of storeys 2-3, the tint darkening toward the top).",
  "neighbours": {
-  "8b83 (B100)": "stands against the west face to z -22.17: the face is party wall below it, windows only above (storeys 5-6)",
-  "24bf (east)": "stands against the east side to z -19.12",
-  "chevron wall": "meets the front at x 43.11 (top -31.27): low trims stop at x 42.95, the bay over it corbels from storey 3"
+  "8b83 (B100)": "kept as the original; stands against the west wall to 15.24 m: party wall below, bays only above (coordinator decision)",
+  "24bf (east)": "stands against the east side to z -19.12 and 1.52 m north of the north wall: the east bay ends 0.16 m short of it",
+  "chevron hoarding": "meets the north wall at x 43.11 up to 6.15 m: bands below its top stop either side"
  },
  "check": {
   "id": "B133",
@@ -181,19 +180,19 @@
    "closed": {
     "ok": true,
     "non_manifold_edges": {},
-    "parts": 25,
-    "shells": 1995
+    "parts": 18,
+    "shells": 1739
    },
    "walls": {
     "ok": true,
-    "worst_deg": 0.005,
+    "worst_deg": 0.002,
     "faces_over_1deg": 0
    },
    "grounded": {
     "ok": true,
     "max_gap": 0.0,
     "max_sink": 0.1595,
-    "samples": 148,
+    "samples": 218,
     "no_ground": 0,
     "no_ground_at": []
    },
@@ -210,7 +209,7 @@
    },
    "lights": {
     "ok": true,
-    "lights": 16,
+    "lights": 11,
     "bad": []
    },
    "neighbours": {
@@ -231,63 +230,63 @@
      -14.545
     ],
     "lo": [
-     24.59,
+     24.7,
      -166.57,
      -37.56
     ],
     "hi": [
      46.79,
-     -150.47,
+     -150.58,
      -14.55
     ],
     "beyond_lo": [
-     0.861,
+     0.751,
      0,
      0.155
     ],
     "beyond_hi": [
      0.003,
-     0.863,
+     0.753,
      0
     ]
    }
   },
   "pass": true,
-  "tris": 29982
+  "tris": 29340
  },
  "export": {
   "inplace": {
    "1150": {
     "box": [
-     599,
+     600,
      234,
-     777,
+     776,
      423
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1150.jpg",
-    "seconds": 76.6,
+    "seconds": 49.0,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1150.png"
    },
    "1381": {
     "box": [
-     1167,
-     26,
-     1572,
+     1168,
+     27,
+     1571,
      487
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1381.jpg",
-    "seconds": 64.3,
+    "seconds": 49.9,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1381.png"
    },
    "1387": {
     "box": [
-     1215,
+     1217,
      0,
-     1692,
+     1691,
      493
     ],
     "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1387.jpg",
-    "seconds": 89.1,
+    "seconds": 70.2,
     "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1387.png"
    }
   },
@@ -300,155 +299,155 @@
   ],
   "bbox": [
    [
-    24.59000015258789,
+    24.700000762939453,
     -166.57000732421875,
     -37.560001373291016
    ],
    [
     46.790000915527344,
-    -150.47000122070312,
+    -150.5800018310547,
     -14.550000190734863
    ]
   ],
   "views": {
    "front": {
     "file": "rebuild-assets/objects/B133/exports/B133_new_front.jpg",
-    "seconds": 35.2
+    "seconds": 39.3
    },
    "34": {
     "file": "rebuild-assets/objects/B133/exports/B133_new_34.jpg",
-    "seconds": 29.6
+    "seconds": 40.0
    }
   },
   "glb": {
    "file": "rebuild-assets/objects/B133/exports/B133_new.glb",
-   "bytes": 2798312,
-   "tris": 29982,
+   "bytes": 2673116,
+   "tris": 29340,
    "tex": 1024,
-   "rotation_deg": 180.0,
+   "rotation_deg": 0.0,
    "origin_world": [
-    36.119998931884766,
-    -158.9499969482422,
-    -37.40999984741211
+    36.11899948120117,
+    -158.9530029296875,
+    -37.404998779296875
    ]
   }
  },
  "brightness": {
   "1381": {
-   "left_storey6": {
+   "west_storey6": {
     "gl": {
-     "mean": 0.03193232520392716,
-     "wall": 0.010318235914269338,
-     "lit": 0.23240098756965175,
-     "px": 12259
+     "mean": 0.011369421301099856,
+     "wall": 0.005361377277948239,
+     "lit": 0.06465059289273598,
+     "px": 5897
     },
     "ours": {
-     "mean": 0.016216035895802408,
-     "wall": 0.007361051888342009,
-     "lit": 0.14414258794336454,
-     "px": 12259
+     "mean": 0.01266449949067098,
+     "wall": 0.005726390415231372,
+     "lit": 0.06534881877092766,
+     "px": 5897
     },
     "ratio": {
-     "mean": 0.508,
-     "wall": 0.713,
-     "lit": 0.62
+     "mean": 1.114,
+     "wall": 1.068,
+     "lit": 1.011
     }
    },
-   "left_cornice": {
+   "west_cornice": {
     "gl": {
-     "mean": 0.010907487730821563,
-     "wall": 0.005472682115271604,
-     "lit": 0.06305830335113802,
-     "px": 5741
+     "mean": 0.006294477488282319,
+     "wall": 0.004993311562395312,
+     "lit": 0.014621935946793448,
+     "px": 3238
     },
     "ours": {
-     "mean": 0.010697832170788846,
-     "wall": 0.009717891895226809,
-     "lit": 0.01687079909097742,
-     "px": 5741
+     "mean": 0.006327107117547807,
+     "wall": 0.005166619372356328,
+     "lit": 0.020131922719546586,
+     "px": 3238
     },
     "ratio": {
-     "mean": 0.981,
-     "wall": 1.776,
-     "lit": 0.268
+     "mean": 1.005,
+     "wall": 1.035,
+     "lit": 1.377
     }
    },
-   "front_upper": {
+   "north_face": {
     "gl": {
-     "mean": 0.012814158547731018,
-     "wall": 0.006412592542146722,
-     "lit": 0.07379992062686799,
-     "px": 7201
+     "mean": 0.013999117898473386,
+     "wall": 0.00785666210992005,
+     "lit": 0.08897529061589092,
+     "px": 10530
     },
     "ours": {
-     "mean": 0.013522717718484402,
-     "wall": 0.005827597949206454,
-     "lit": 0.13382021628582025,
-     "px": 7201
+     "mean": 0.013037512844392196,
+     "wall": 0.007363317553435432,
+     "lit": 0.08458407924350593,
+     "px": 10530
     },
     "ratio": {
-     "mean": 1.055,
-     "wall": 0.909,
-     "lit": 1.813
+     "mean": 0.931,
+     "wall": 0.937,
+     "lit": 0.951
     }
    }
   },
   "1387": {
-   "left_storey6": {
+   "west_storey6": {
     "gl": {
-     "mean": 0.02140126074103116,
-     "wall": 0.008562486451270432,
-     "lit": 0.1393626913324928,
-     "px": 12317
+     "mean": 0.01330832706392182,
+     "wall": 0.005811800529174127,
+     "lit": 0.0742368843418769,
+     "px": 7585
     },
     "ours": {
-     "mean": 0.017459031479411705,
-     "wall": 0.0072635677557328525,
-     "lit": 0.14383729774247625,
-     "px": 12317
+     "mean": 0.012610824827505425,
+     "wall": 0.0056737150310105,
+     "lit": 0.06588165095795885,
+     "px": 7585
     },
     "ratio": {
-     "mean": 0.816,
-     "wall": 0.848,
-     "lit": 1.032
+     "mean": 0.948,
+     "wall": 0.976,
+     "lit": 0.887
     }
    },
-   "left_cornice": {
+   "west_cornice": {
     "gl": {
-     "mean": 0.008911453771151975,
-     "wall": 0.00477476411977116,
-     "lit": 0.06603746216238862,
-     "px": 6459
+     "mean": 0.006598576399884927,
+     "wall": 0.005145983154493212,
+     "lit": 0.015493266078033394,
+     "px": 4133
     },
     "ours": {
-     "mean": 0.010502411491433373,
-     "wall": 0.009557931177168886,
-     "lit": 0.015497169432604114,
-     "px": 6459
+     "mean": 0.006264822326622301,
+     "wall": 0.005048217076449877,
+     "lit": 0.02140205245135718,
+     "px": 4133
     },
     "ratio": {
-     "mean": 1.179,
-     "wall": 2.002,
-     "lit": 0.235
+     "mean": 0.949,
+     "wall": 0.981,
+     "lit": 1.381
     }
    },
-   "front_upper": {
+   "north_face": {
     "gl": {
-     "mean": 0.011623887037312701,
-     "wall": 0.00659964997911013,
-     "lit": 0.0620859752598105,
-     "px": 9461
+     "mean": 0.013255510930281355,
+     "wall": 0.007751989917368118,
+     "lit": 0.08827194521740724,
+     "px": 13456
     },
     "ours": {
-     "mean": 0.013998737704274152,
-     "wall": 0.005983920509619515,
-     "lit": 0.13928694025581767,
-     "px": 9461
+     "mean": 0.014235386063312412,
+     "wall": 0.007864069970408893,
+     "lit": 0.09735680133375335,
+     "px": 13456
     },
     "ratio": {
-     "mean": 1.204,
-     "wall": 0.907,
-     "lit": 2.243
+     "mean": 1.074,
+     "wall": 1.014,
+     "lit": 1.103
     }
    }
   }
@@ -463,13 +462,13 @@
   ],
   "source": "projected box"
  },
- "tris_new": 29982,
+ "tris_new": 29340,
  "acceptance": {
   "geometry_check": "pass",
   "crop_comparison": "pending review",
   "reference_check": "pending review",
   "cold_review": "FAIL (2026-12-05: objects-review/B133/REVIEW.md)",
-  "status": "failed cold review: rebuild to the C360 texture (README.md)"
+  "status": "pending review"
  },
  "ours_crops": [
   {
@@ -502,5 +501,38 @@
    ],
    "img": "img/B133_ours_f1150.jpg"
   }
+ ],
+ "lum_regions_note": "world quads on the wall planes. West wall: above ~20 m, where the original B100 (8b83) does not hide it in fields 1381/1387, and only its north 10.7 m (y > -162.0). North wall: one region above the chevron hoarding (6.2-21.85 m). The GL captures and the camera files disagree here: in GL the west wall reads narrower and the north wall wider than the camera projection puts them (GL roof line ends at x ~1470 in f1381 where the projection has 1537; the north wall reaches ~40 px further left), so the oblique north wall's region is indicative only; the head-on west wall is the reliable one. hud_boxes adds the street lamp head GL draws in front of the north wall (f1381, f1387).",
+ "hud_boxes": [
+  [
+   1600,
+   20,
+   1920,
+   420
+  ],
+  [
+   1520,
+   380,
+   1880,
+   800
+  ],
+  [
+   0,
+   0,
+   260,
+   220
+  ],
+  [
+   1300,
+   235,
+   1345,
+   280
+  ],
+  [
+   1235,
+   255,
+   1280,
+   300
+  ]
  ]
 }
