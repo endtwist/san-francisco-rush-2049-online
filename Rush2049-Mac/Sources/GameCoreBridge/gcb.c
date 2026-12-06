@@ -1388,6 +1388,7 @@ void gcb_car_wreck(int i, GcbWreck *o)
 
 float gcb_race_time(void) { return app_race_time(); }
 int   gcb_laps_to_win(void) { return app_laps_to_win(); }
+float gcb_race_length(void) { return app_race_length(); }
 void  gcb_set_laps_to_win(int n) { app_set_laps_to_win(n); }
 int   gcb_num_checkpoints(void) { return app_num_checkpoints(); }
 void  gcb_checkpoint(int i, float p[3]) { app_checkpoint(i, p); }

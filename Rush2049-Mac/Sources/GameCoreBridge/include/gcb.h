@@ -69,6 +69,7 @@ void  gcb_road_clear_caches(void);
 /* race globals */
 float gcb_race_time(void);      /* record[player]+4 or race clock */
 int   gcb_laps_to_win(void);
+float gcb_race_length(void);   /* the race's length along the road: a car's race distance (GcbCar.raceDist) at its finish */
 void  gcb_set_laps_to_win(int n);
 int   gcb_num_checkpoints(void);
 void  gcb_checkpoint(int i, float pos[3]);

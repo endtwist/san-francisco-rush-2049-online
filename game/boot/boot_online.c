@@ -1743,10 +1743,14 @@ static void draw_results(void)
             colour(you ? C_YELLOW : human ? C_WHITE : C_GREY); text_at(x + 40, y, hstr(res->places[p].name));
             s32 ms = res->places[p].time_ms;
             if (by_points) { snprintf(b, sizeof b, "%d", (int)res->places[p].score); text_r(x + 149, y, hstr(b)); continue; }
-            /* a car still racing when the last human finished has no time: "DNF" is a player's who left or dropped, a drone shows "-" */
+            /* "DNF": a player who left or dropped; a drone still racing when the last human finished has its projected time
+             * (gcb_online_match.c projected_time_ms), "-" only when it never moved. The times in the game's results font (font 3, as the
+             * original's standings draw them: fe10_ptres.c), whose digits are evenly spaced: font 12's are not ("3:20.10 8") */
             if (ms < 0) snprintf(b, sizeof b, human ? "DNF" : "-");
             else snprintf(b, sizeof b, "%d:%02d.%03d", ms / 60000, (ms / 1000) % 60, ms % 1000);
+            if (ms >= 0) font(3);
             text_r(x + 149, y, hstr(b));
+            if (ms >= 0) font(12);
         }
     }
     int mode = room()->settings.mode;

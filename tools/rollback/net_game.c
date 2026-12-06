@@ -153,7 +153,7 @@ int main(int argc, char **argv)
     match.mode = ONLINE_MODE_RACE;
     match.laps = 1;
     match.seed = 2049;
-    int start_after = 60, hash_interval = 30, view_seat = -1;
+    int start_after = -1, hash_interval = 30, view_seat = -1;   /* start_after -1: the online match's own (gcb_match_config_from_online) */
     const char *local_name = NULL;
     for (int i = 4; i + 1 < argc; i += 2) {
         const char *a = argv[i], *v = argv[i + 1];
@@ -208,7 +208,7 @@ int main(int argc, char **argv)
     }
     GcbMatchConfig config;
     if (gcb_match_config_from_online(&match, &config) != 0) { fprintf(stderr, "net_game: the match start cannot build this match\n"); return 2; }
-    config.start_after = start_after;
+    if (start_after > 0) config.start_after = start_after;
     config.hash_interval = hash_interval;
     gcb_set_view_scope(program_heap_view_enter, program_heap_view_leave);
     GcbSnapshotOps ops;

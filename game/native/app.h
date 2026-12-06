@@ -79,6 +79,9 @@ long app_frame_state_tick(void);
  * after a rollback's correction, where it is drawn: race/car_view_smooth.h); 0 when no such car */
 int app_car_shown_pos(int i, float out[3]);
 int app_laps_to_win(void);
+/* NEW: the race's length along the road (race.c race_distance: CarData.distance at the finish line on the last lap): the first lap's
+ * length and lap_length for each lap after it */
+float app_race_length(void);
 void app_set_laps_to_win(int n);
 void app_set_random_seed(uint32_t state);   /* the game's generator (seed.state, game/math/rand.c): the online match seed */
 int app_num_checkpoints(void);

@@ -152,6 +152,7 @@ int app_car_shown_pos(int i, float out[3])
 }
 
 int app_laps_to_win(void) { return total_laps; }
+float app_race_length(void) { return total_laps > 0 ? lap1_length + (f32)(total_laps - 1) * lap_length : 0.0f; }
 
 void app_set_laps_to_win(int n) { total_laps = (s16)n; }
 void app_set_random_seed(uint32_t state) { seed.state = (s32)state; }

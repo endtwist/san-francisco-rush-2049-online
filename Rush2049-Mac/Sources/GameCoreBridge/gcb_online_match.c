@@ -55,7 +55,10 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
     out->laps = m->laps;
     out->ai_level = m->ai_level;
     out->catch_up = m->catch_up;
-    out->start_after = 60;
+    /* tick 0 is the race's first frame's next field: the game's countdown (3.5 s from the race's first frame, race_state.c pre_go: "3", "2",
+     * "1" with their calls, then GO) runs in the ticks every peer draws and mixes. At 60 (one second in) the start state held its first
+     * second: the "3" and its call never played and the "3" showed half a second */
+    out->start_after = 1;
     out->hash_interval = 30;
     switch (m->mode) {
     case ONLINE_MODE_RACE:
@@ -96,7 +99,8 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
 }
 
 /* one result row per car in the order of the mode's results screen (game/frontend/results_sort.c): a race or circuit by race place (times in
- * ms, -1: not finished; a drone's row has its AI seat); battle by kills, then the team's kills (score: the kills); stunt by stunt score (score:
+ * ms, -1: a human's seat that did not finish, its player gone; a drone's row has its AI seat, and a time though it may still be racing:
+ * projected_time_ms); battle by kills, then the team's kills (score: the kills); stunt by stunt score (score:
  * the points). A circuit race's score is the series points of its place (gcb_circuit_points). In battle and stunt every car is a human's. */
 typedef struct { int car, seat, key, key2; } ResultRow;
 
@@ -105,6 +109,22 @@ static int row_before(const ResultRow *a, const ResultRow *b, int by_place)
     if (by_place) return a->key < b->key;
     if (a->key != b->key) return a->key > b->key;
     return a->key2 > b->key2;
+}
+
+/* NEW (online only): the time a car still racing when the race ends (its last human finished) is given, projected from its own pace. The
+ * original never times such a car: its race results table lists the human players only (game/frontend/fe10_ptres.c: num_humans rows,
+ * "DNF" for one short of the laps), and the race ends once every human has finished and slowed (race_all_finished_check), the drones
+ * still on the road. Online the results list every car, so each drone still racing finishes at the race time now (T, race_clock: 0 at GO,
+ * the clock the finish times are on) times the race's length over the distance it has covered (D / d: its average speed so far, kept to the
+ * line). Read at the race's end tick, which is canonical (online-match-run.ts: the results are taken from that tick's state), so every peer
+ * projects the same times. All the cars still racing share T, so the times fall in the order of their distances (the order of their
+ * places), and each is later than T, so later than every real finish; a car that has covered no distance has no time (-1). */
+static int32_t projected_time_ms(const GcbCar *car)
+{
+    float t = gcb_race_time(), length = gcb_race_length(), d = car->raceDist;
+    if (!(t > 0.0f) || !(length > 0.0f) || !(d > 0.0f)) return -1;
+    float at = d < length ? t * (length / d) : t;
+    return (int32_t)(at * 1000.0f + 0.5f);
 }
 
 static int match_results(const OnlineMatch *m, OnlineResults *out);
@@ -159,7 +179,11 @@ static int match_results(const OnlineMatch *m, OnlineResults *out)
         out->places[k].kind = human[row[k].car] ? ONLINE_SEAT_HUMAN : ONLINE_SEAT_AI;
         if (human[row[k].car]) memcpy(out->places[k].name, m->seats[s].name, sizeof out->places[k].name);
         else memcpy(out->places[k].name, "DRONE", 6);
-        out->places[k].time_ms = by_place && car.finished ? (int32_t)(car.finishTime * 1000.0f + 0.5f) : -1;
+        out->places[k].time_ms = !by_place ? -1 : car.finished ? (int32_t)(car.finishTime * 1000.0f + 0.5f) :
+                                 human[row[k].car] ? -1 : projected_time_ms(&car);
+        /* a projection never goes before the row above it (two cars still racing whose places and distances are a tick apart) */
+        if (by_place && !car.finished && out->places[k].time_ms >= 0 && k > 0 && out->places[k].time_ms <= out->places[k - 1].time_ms)
+            out->places[k].time_ms = out->places[k - 1].time_ms + 1;
         out->places[k].score = mode == ONLINE_MODE_CIRCUIT ? gcb_circuit_points(row[k].car) : by_place ? 0 : row[k].key;
     }
     out->count = n;
