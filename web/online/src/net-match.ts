@@ -240,7 +240,8 @@ export class NetMatch {
     const held = s.stats.stalls !== stalls0;
     this.stepTicksAllowed = Math.round(this.maxTicksPerStep * scale);
     let target = Math.min(sessionTarget, from + this.stepTicksAllowed);
-    if (target === sessionTarget && target - from > Math.round(this.maxTicksWithFrame * scale)) target = sessionTarget - 2;
+    const cutForFrame = target === sessionTarget && target - from > Math.round(this.maxTicksWithFrame * scale);
+    if (cutForFrame) target = sessionTarget - 2;
     this.stepEnd = Math.max(from, target);
     this.stepReachesTarget = target === sessionTarget;
     for (let t = from + 1; t <= target; t++) {
@@ -252,7 +253,11 @@ export class NetMatch {
     // timeline clock for the largest (ProtocolConfig.minRate)
     if (this.timeSync) {
       const behind = s.tickNow(now) - this.game.simulatedTick;
-      if (held || behind > TIME_SYNC_BEHIND) s.simLagTicks = Math.min(TIME_SYNC_MAX_LAG, s.simLagTicks + TIME_SYNC_RAISE);
+      // a step that re-simulated a rollback, or stopped two ticks short to build the frame in the next step (maxTicksWithFrame), is
+      // behind by design, not for want of time: counting it put the view (and the player's own car) ever further behind the clock as
+      // the rollbacks grew deeper with the round trip
+      if (held || (behind > TIME_SYNC_BEHIND && rollback === null && !cutForFrame))
+        s.simLagTicks = Math.min(TIME_SYNC_MAX_LAG, s.simLagTicks + TIME_SYNC_RAISE);
       else s.simLagTicks = Math.max(0, s.simLagTicks - TIME_SYNC_EASE);
     } else s.simLagTicks = 0;
     if (this.resync) {
