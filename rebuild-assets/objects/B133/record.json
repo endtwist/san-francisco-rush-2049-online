@@ -468,8 +468,8 @@
   "geometry_check": "pass",
   "crop_comparison": "pending review",
   "reference_check": "pending review",
-  "cold_review": "pending",
-  "status": "pending review"
+  "cold_review": "FAIL (2026-12-05: objects-review/B133/REVIEW.md)",
+  "status": "failed cold review: rebuild to the C360 texture (README.md)"
  },
  "ours_crops": [
   {

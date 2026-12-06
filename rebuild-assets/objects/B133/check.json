@@ -5,7 +5,7 @@
    "ok": true,
    "non_manifold_edges": {},
    "parts": 25,
-   "shells": 1995
+   "shells": 1997
   },
   "walls": {
    "ok": true,
@@ -76,5 +76,5 @@
   }
  },
  "pass": true,
- "tris": 29982
+ "tris": 30026
 }

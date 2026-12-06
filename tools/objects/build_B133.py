@@ -205,7 +205,7 @@ def build():
             G.wall_box(cutters, ('c', 'cut'), 'brick', F, u0 - widen, u1 + widen, z0 - down, z1 + up,
                        o_face - reveal - room, o_face - reveal)
         pockets.append(dict(F=F, u0=u0 - widen - 0.002, u1=u1 + widen + 0.002, z0=z0 - down - 0.002, z1=z1 + up + 0.002,
-                            o0=o_face - reveal - room - 0.002, o1=o_face + 0.002, reveal_o=o_face - reveal + 0.001,
+                            o0=o_face - reveal - room - 0.002, o1=o_face - 0.001, reveal_o=o_face - reveal + 0.001,
                             kind=kind, lit=lit))
 
     def window(F, uc, w, z0, z1, lit, kind='sash', o_face=0.0, sill=True, lintel=True, blinds_dark=False, temp=None,
@@ -273,7 +273,7 @@ def build():
     # recessed entry (1.5 m vestibule) with a glazed double door and transom
     eu0, eu1, ez1 = 8.15, 11.15, ZG + 3.30
     G.wall_box(cutters, ('c', 'cut'), 'brick', FRONT, eu0, eu1, ZG + 0.02, ez1, -1.5, 0.3)
-    pockets.append(dict(F=FRONT, u0=eu0 - 0.002, u1=eu1 + 0.002, z0=ZG, z1=ez1 + 0.002, o0=-1.502, o1=0.302, reveal_o=9,
+    pockets.append(dict(F=FRONT, u0=eu0 - 0.002, u1=eu1 + 0.002, z0=ZG, z1=ez1 + 0.002, o0=-1.502, o1=-0.001, reveal_o=9,
                         kind='entry', lit=None))
     G.ring(P, ('door', 'feature'), 'door', FRONT, eu0 + 0.25, eu1 - 0.25, ZG + 0.02 + 0.002, ez1 - 0.002, 0.10, -1.50 + 0.002, -1.40)
     du0, du1 = eu0 + 0.352, eu1 - 0.352
@@ -288,9 +288,11 @@ def build():
     # service door behind the chevron wall
     sd = 19.6
     G.wall_box(cutters, ('c', 'cut'), 'brick', FRONT, sd - 0.55, sd + 0.55, ZG + 0.02, ZG + 2.35, -0.25, 0.3)
-    pockets.append(dict(F=FRONT, u0=sd - 0.552, u1=sd + 0.552, z0=ZG, z1=ZG + 2.352, o0=-0.252, o1=0.302, reveal_o=9,
+    pockets.append(dict(F=FRONT, u0=sd - 0.552, u1=sd + 0.552, z0=ZG, z1=ZG + 2.352, o0=-0.252, o1=-0.001, reveal_o=9,
                         kind='entry', lit=None))
     G.wall_box(P, ('door', 'feature'), 'steel', FRONT, sd - 0.548, sd + 0.548, ZG + 0.022, ZG + 2.348, -0.25 + 0.001, -0.20)
+    G.ring(P, ('frames', 'feature'), 'stone', FRONT, sd - 0.75, sd + 0.75, ZG + 0.002, ZG + 2.60, 0.198, 0.0, 0.06)   # its stone surround
+    G.wall_box(P, ('sills', 'feature'), 'stone', FRONT, sd - 0.85, sd + 0.85, ZG + 2.602, ZG + 2.85, 0.0, 0.09)
 
     # ---- front: bays and the gap windows, storeys 2-6
     for k in range(2, 7):
@@ -492,7 +494,7 @@ def assign_mass_materials(mass, MAT, pockets):
             elif kind == 'bay' and not _inside_poly((c.x, c.y), p['inner_g']):
                 m = 'bay'
             elif p['reveal_o'] is not None and o > p['reveal_o']:
-                m = 'reveal'
+                m = 'stone' if kind == 'shop' else 'brick'     # the reveal: the wall's own masonry
             else:
                 if kind == 'shop':
                     m = ('shop_lit' if abs(n.z) < 0.5 else 'shop_ceil') if lit else ('room_dark' if abs(n.z) < 0.5 else 'ceil_dark')

@@ -56,23 +56,23 @@
  "views": {
   "front": {
    "file": "rebuild-assets/objects/B133/exports/B133_new_front.jpg",
-   "seconds": 35.2
+   "seconds": 92.4
   },
   "34": {
    "file": "rebuild-assets/objects/B133/exports/B133_new_34.jpg",
-   "seconds": 29.6
+   "seconds": 66.6
   }
  },
  "glb": {
   "file": "rebuild-assets/objects/B133/exports/B133_new.glb",
-  "bytes": 2798312,
-  "tris": 29982,
+  "bytes": 3339116,
+  "tris": 30026,
   "tex": 1024,
-  "rotation_deg": 180.0,
+  "rotation_deg": 0.0,
   "origin_world": [
-   36.119998931884766,
-   -158.9499969482422,
-   -37.40999984741211
+   36.11899948120117,
+   -158.9530029296875,
+   -37.404998779296875
   ]
  }
 }

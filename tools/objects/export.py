@@ -208,8 +208,20 @@ def mask_pass(sc, coll, f):
 def views():
     bpy.ops.wm.open_mainfile(filepath=C.SCENE_BLEND)
     sc = bpy.context.scene
+    # the object alone in the camera, lit by the scene as it stands: the rest of the scene stays for shadows and bounce
+    # (hidden from camera rays only), so the street lamps' pools fall where the scene's walls let them -- hiding it would
+    # flood the facade with lamp light the chevron wall and the neighbours block
+    ob = REC.get('original_bbox')
     for o in sc.objects:
-        if o.type in ('MESH', 'CURVES', 'CURVE', 'FONT', 'EMPTY') and o.type != 'LIGHT':
+        if o.type in ('MESH', 'CURVES', 'CURVE', 'FONT'):
+            o.visible_camera = False
+            if ob:
+                bb = [o.matrix_world @ Vector(c) for c in o.bound_box]
+                lo_ = [min(v[i] for v in bb) for i in range(3)]
+                hi_ = [max(v[i] for v in bb) for i in range(3)]
+                if all(abs(lo_[i] - ob[0][i]) < 0.5 and abs(hi_[i] - ob[1][i]) < 0.5 for i in range(3)):
+                    o.hide_render = True          # the original piece and its old rebuild
+        if o.name in scene_hide_names():
             o.hide_render = True
     coll = append_object(sc)
     for o in coll.objects:
@@ -238,7 +250,7 @@ def views():
 
 
 # ------------------------------------------------------------------ the GLB
-def bake_tile(mat, tile, res):
+def bake_tile(mat, tile, res, kind='DIFFUSE'):
     """bake a procedural material's colour onto a res x res image over a tile x tile m wall patch (y = 0, facing -Y)"""
     sc = bpy.context.scene
     me = bpy.data.meshes.new('bake_plane')
@@ -249,7 +261,7 @@ def bake_tile(mat, tile, res):
     me.materials.append(mat)
     o = bpy.data.objects.new('bake_plane', me)
     sc.collection.objects.link(o)
-    img = bpy.data.images.new('%s_bake' % mat.name, res, res)
+    img = bpy.data.images.new('%s_%s_bake' % (mat.name, kind.lower()), res, res, is_data=(kind != 'DIFFUSE'))
     nt = mat.node_tree
     tn = nt.nodes.new('ShaderNodeTexImage')
     tn.image = img
@@ -264,7 +276,9 @@ def bake_tile(mat, tile, res):
     sc.render.bake.use_pass_indirect = False
     sc.render.bake.use_pass_color = True
     sc.render.bake.margin = 0
-    bpy.ops.object.bake(type='DIFFUSE')
+    if kind == 'NORMAL':
+        sc.render.bake.normal_space = 'TANGENT'
+    bpy.ops.object.bake(type=kind)
     nt.nodes.remove(tn)
     bpy.data.objects.remove(o)
     img.file_format = 'JPEG'
@@ -303,10 +317,22 @@ def glb():
         b.inputs['Metallic'].default_value = g.get('metallic', 0.0)
         base = g.get('base') or [0.5, 0.5, 0.5]
         if tile > 0:
-            img = bake_tile(m, tile, res if tile >= 1.0 else res // 2)
+            r = res if tile >= 2.0 else res // 2
             tn = nt.nodes.new('ShaderNodeTexImage')
-            tn.image = img
+            tn.image = bake_tile(m, tile, r)
             nt.links.new(tn.outputs['Color'], b.inputs['Base Color'])
+            # roughness at a quarter, normal at half size (the GLB stays under 3 MB)
+            if '--pbr-maps' in argv:     # off by default: with these the inspector drew the whole model white (to debug)
+                tr = nt.nodes.new('ShaderNodeTexImage')
+                tr.image = bake_tile(m, tile, r // 4, 'ROUGHNESS')
+                tr.image.colorspace_settings.name = 'Non-Color'
+                nt.links.new(tr.outputs['Color'], b.inputs['Roughness'])
+                tnm = nt.nodes.new('ShaderNodeTexImage')
+                tnm.image = bake_tile(m, tile, r // 2, 'NORMAL')
+                tnm.image.colorspace_settings.name = 'Non-Color'
+                nm = nt.nodes.new('ShaderNodeNormalMap')
+                nt.links.new(tnm.outputs['Color'], nm.inputs['Color'])
+                nt.links.new(nm.outputs['Normal'], b.inputs['Normal'])
             tile_of[em.name] = tile
         else:
             b.inputs['Base Color'].default_value = tuple(base) + (1,)
@@ -337,16 +363,11 @@ def glb():
                     uv.data[li].uv = (uv.data[li].uv[0] / t, uv.data[li].uv[1] / t)
                 else:
                     uv.data[li].uv = (0.5, 0.5)
-    # place: the original's base centre at the origin, its front to glTF +Z (Blender -Y)
-    org = Vector(REC['glb_origin_world'])
-    front = Vector(REC.get('front', (0, 1, 0)))
+    # place: exactly the _old.glb's frame (objects.json origin_blender_m; glTF +X = Blender +X, -Z = Blender +Y, not turned),
+    # so the inspector's shared camera shows like faces side by side
+    e = C.objects_entry(OID) or {}
+    org = Vector(e.get('origin_blender_m') or REC['glb_origin_world'])
     R = Matrix.Identity(4)
-    # explicit: we want R @ front == (0, -1, 0)
-    for cand in (0, math.pi / 2, math.pi, -math.pi / 2):
-        Rc = Matrix.Rotation(cand, 4, 'Z')
-        if (Rc.to_3x3() @ front - Vector((0, -1, 0))).length < 1e-3:
-            R = Rc
-            break
     M = R @ Matrix.Translation(-org)
     for o in coll.objects:
         o.matrix_world = M @ o.matrix_world
@@ -357,7 +378,7 @@ def glb():
         for img in bpy.data.images:
             if img.name.endswith('_bake'):
                 img.file_format = 'JPEG'
-        kw = dict(filepath=p, export_format='GLB', use_selection=True, export_yup=True, export_apply=True,
+        kw = dict(filepath=p, export_format='GLB', use_selection=True, export_yup=True, export_apply=True, export_tangents=True,
                   export_lights=True, export_image_format='JPEG', export_draco_mesh_compression_enable=False)
         try:
             bpy.ops.export_scene.gltf(export_jpeg_quality=q, **kw)
