@@ -364,7 +364,10 @@ static void start_boot(void)
     G.state = G_BOOT;
     G.lastTick = now_s();
     if (G.quickStart) {
-        gcb_boot_quickstart(g_venues[G.selectedVenue].index, G.selectedCar);
+        /* RUSH_PLAYERS=2: the quick start through PLAYERS = 2 (a split-screen race; pad 2 is the second port's, the second gamepad on the web) */
+        const char *np = env("RUSH_PLAYERS");
+        if (np && atoi(np) == 2) gcb_boot_quickstart_players(g_venues[G.selectedVenue].index, G.selectedCar, 2);
+        else gcb_boot_quickstart(g_venues[G.selectedVenue].index, G.selectedCar);
         G.aiEnabled = !env_is("RUSH_AI", "0");
         gcb_set_ai_enabled(G.aiEnabled);
         fprintf(stderr, "[boot] quick start: %s, car %d: the game's own menus driven by pad presses\n", g_venues[G.selectedVenue].name, G.selectedCar);

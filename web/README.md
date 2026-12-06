@@ -78,6 +78,7 @@ Settings come from the URL query. They are the other hosts' environment variable
 |---|---|
 | *(none)* | the game's own power-on boot |
 | `RUSH_VENUE=track1&RUSH_CAR=2` | quick start: the game's menus driven to that venue and car |
+| `RUSH_PLAYERS=2` | with `RUSH_VENUE`: the quick start through PLAYERS = 2, a split-screen race (player 2 is the second gamepad) |
 | `RUSH_FIXEDSTEP=1` | one field per display frame (reproducible runs) |
 | `RUSH_SHOT=600:title.png,1500:race.png` | capture those display frames (downloaded; `window.rushShots` in automation) |
 | `RUSH_WINDOW_SIZE=1500x940` | the drawing size (default 640x480) |

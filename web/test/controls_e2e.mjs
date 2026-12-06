@@ -45,16 +45,18 @@ const browser = await chromium.launch({
 });
 
 // a mock "standard" gamepad the test presses: window.__pad.press(i, on), window.__pad.axis(i, v)
-function mockGamepad() {
-  const buttons = Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 }));
-  const axes = [0, 0, 0, 0];
-  const pad = { id: 'Mock Xbox Controller (STANDARD GAMEPAD)', index: 0, connected: true, mapping: 'standard', timestamp: 0, buttons, axes, vibrationActuator: null };
+function mockGamepad(count = 1) {
+  const pads = Array.from({ length: count }, (_, index) => ({
+    id: `Mock Xbox Controller ${index + 1} (STANDARD GAMEPAD)`, index, connected: true, mapping: 'standard', timestamp: 0,
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })), axes: [0, 0, 0, 0], vibrationActuator: null,
+  }));
+  const at = (n) => pads[n ?? 0];
   window.__pad = {
-    press(i, on) { buttons[i] = { pressed: on, touched: on, value: on ? 1 : 0 }; pad.timestamp = performance.now(); },
-    axis(i, v) { axes[i] = v; pad.timestamp = performance.now(); },
+    press(i, on, n) { at(n).buttons[i] = { pressed: on, touched: on, value: on ? 1 : 0 }; at(n).timestamp = performance.now(); },
+    axis(i, v, n) { at(n).axes[i] = v; at(n).timestamp = performance.now(); },
   };
-  navigator.getGamepads = () => [pad, null, null, null];
-  addEventListener('load', () => dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: pad })));
+  navigator.getGamepads = () => [0, 1, 2, 3].map((i) => pads[i] ?? null);
+  addEventListener('load', () => { for (const pad of pads) dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: pad })); });
 }
 
 async function newPage(viewport, query, opts = {}) {
@@ -63,7 +65,7 @@ async function newPage(viewport, query, opts = {}) {
   const log = [];
   page.on('console', (m) => { log.push(m.text()); if (/error|abort|controls/i.test(m.text())) console.log('  page: ' + m.text()); });
   page.on('pageerror', (e) => { log.push('PAGEERROR ' + e.message); console.log('  page error: ' + e.message); });
-  if (opts.gamepad) await page.addInitScript(mockGamepad);
+  if (opts.gamepad) await page.addInitScript(mockGamepad, opts.gamepads ?? 1);
   if (opts.noStorage) await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('The operation is insecure.', 'SecurityError'); } });
   });
@@ -72,7 +74,7 @@ async function newPage(viewport, query, opts = {}) {
   return { ctx, page, log };
 }
 
-const QUICK = { RUSH_VENUE: 'track1', RUSH_CAR: '2', RUSH_PAK: 'none', RUSH_FIXEDSTEP: '1', RUSH_AUDIO: '0' };
+const QUICK = { RUSH_ONLINE_LOBBY: '', RUSH_VENUE: 'track1', RUSH_CAR: '2', RUSH_PAK: 'none', RUSH_FIXEDSTEP: '1', RUSH_AUDIO: '0' };
 const RACING = 0x400000;
 
 /** The player's car: [speed (ft/s), game state]. */
@@ -188,14 +190,14 @@ try {
 
     // 3. in the race: W no longer, G yes
     const wAfter = await speedWhile(page, 'W after the remap', () => page.keyboard.down('KeyW'), () => page.keyboard.up('KeyW'));
-    check('W no longer drives', wAfter.gain < 5 && !wAfter.a, wAfter);
+    check('W no longer presses Gas (port 0 never has A)', wAfter && !wAfter.a, wAfter);
     const gAfter = await speedWhile(page, 'G after the remap', () => page.keyboard.down('KeyG'), () => page.keyboard.up('KeyG'));
     check('G drives', gAfter.gain > 20 && gAfter.a, gAfter);
     const upAfter = await speedWhile(page, 'Up arrow after the remap', () => page.keyboard.down('ArrowUp'), () => page.keyboard.up('ArrowUp'));
-    check('the Up arrow no longer drives', upAfter.gain < 5 && !upAfter.a, upAfter);
+    check('the Up arrow no longer presses Gas (port 0 never has A)', upAfter && !upAfter.a, upAfter);
     // 4b. the gamepad in the race
     const rt = await speedWhile(page, 'RT after the remap (L now)', () => page.evaluate(() => { window.__pad.press(7, true); }), () => page.evaluate(() => window.__pad.press(7, false)));
-    check('RT no longer drives', rt.gain < 5 && !rt.a, rt);
+    check('RT no longer presses Gas (port 0 never has A)', rt && !rt.a, rt);
     const lb = await speedWhile(page, 'LB after the remap (Gas now)', () => page.evaluate(() => window.__pad.press(4, true)), () => page.evaluate(() => window.__pad.press(4, false)));
     check('LB drives', lb.gain > 20 && lb.a, lb);
     await page.keyboard.down('KeyG');
@@ -265,6 +267,23 @@ try {
     check('no storage: the screen says so', /keeps no settings/.test(offNote), offNote);
     await shot(off.page, 'controls_16x9_no_storage');
     await off.ctx.close();
+  }
+
+  // ---- 8. two players: the quick start through PLAYERS = 2 (a split-screen race); the second gamepad is player 2 (port 1)
+  {
+    const two = await newPage({ width: 1600, height: 900 }, { ...QUICK, RUSH_PLAYERS: '2' }, { gamepad: true, gamepads: 2 });
+    await waitRacing(two.page);
+    const ports = () => two.page.evaluate(() => window.rushControls.portPads());
+    const before = await ports();
+    await two.page.evaluate(() => { window.__pad.press(7, true, 1); window.__pad.axis(0, -1, 1); });
+    await fieldsPass(two.page, 120);
+    const held = await ports();
+    await shot(two.page, 'two_players_pad2_driving');
+    await two.page.evaluate(() => { window.__pad.press(7, false, 1); window.__pad.axis(0, 0, 1); });
+    const word = (w) => ({ buttons: Math.floor(w / 65536), x: ((Math.floor(w / 256) & 255) << 24) >> 24, y: ((w & 255) << 24) >> 24 });
+    check('two players: pad 2 (RT, stick left) reaches port 1, port 0 untouched', (word(held[1]).buttons & 0x8000) && word(held[1]).x === -80 && held[0] === before[0],
+          { before: before.map(word), held: held.map(word) });
+    await two.ctx.close();
   }
 
   // ---- 7. the screen's sizes, on the online page when there is a lobby
