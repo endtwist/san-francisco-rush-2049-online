@@ -251,11 +251,6 @@ export class NetMatch {
     for (const pkt of this.session.update(now)) this.transport.send(pkt.to, pkt.bytes);
   }
 
-  /**
-   * One host frame. At most maxTicksPerStep ticks are simulated, the re-simulated ones of a rollback included: a rollback deeper
-   * than that is spread over several frames (the ticks between the restored state and the rollback's tick are canonical, so
-   * inputsFor gives their canonical records), and so is a catch-up.
-   */
   /** The newest tick simulated on the timeline's own inputs, the speculative ticks left out. */
   get realSimulatedTick(): number {
     return this.speculatedFrom !== null ? this.speculatedFrom - 1 : this.game.simulatedTick;
@@ -266,6 +261,11 @@ export class NetMatch {
     this.speculatedFrom = null;
   }
 
+  /**
+   * One host frame. At most maxTicksPerStep ticks are simulated, the re-simulated ones of a rollback included: a rollback deeper
+   * than that is spread over several frames (the ticks between the restored state and the rollback's tick are canonical, so
+   * inputsFor gives their canonical records), and so is a catch-up.
+   */
   step(now: number): StepResult {
     const s = this.session;
     s.setLocalInput(this.game.readLocalPad(), now);
