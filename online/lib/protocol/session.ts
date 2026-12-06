@@ -444,7 +444,16 @@ export class NetSession {
 
   /** How far past the newest canonical tick this peer predicts now (ticks): ProtocolConfig.adaptiveWindow. */
   get rollbackWindow(): number {
-    return this.cfg.adaptiveWindow ? this.adaptedWindow : this.cfg.rollbackWindow;
+    if (!this.cfg.adaptiveWindow) return this.cfg.rollbackWindow;
+    if (this.canonLags.length === 0) {
+      // no lag measured yet (the race's first ticks): the host's log trails its clock by up to its wait for a seat's inputs, and a peer's
+      // first canonical tick comes about a round trip late. At the base window a 400 ms peer held once at the start (367 ms, tick 21).
+      const rtt = this.clock.rtt;
+      const guess = this.role === 'host' ? this.cfg.maxLateTicks + WINDOW_MARGIN
+        : this.clock.synced && Number.isFinite(rtt) ? Math.ceil(rtt / TICK_MS) + 2 * WINDOW_MARGIN : 0;
+      return Math.min(this.cfg.maxRollbackWindow, Math.max(this.cfg.rollbackWindow, guess));
+    }
+    return this.adaptedWindow;
   }
   private adaptedWindow = 0;
   /** Peer: how far behind its clock each recent canonical tick arrived (ticks). Host: each seat's recent input lateness (ticks). */
