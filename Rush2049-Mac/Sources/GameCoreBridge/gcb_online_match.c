@@ -55,10 +55,13 @@ int gcb_match_config_from_online(const OnlineMatch *m, GcbMatchConfig *out)
     out->laps = m->laps;
     out->ai_level = m->ai_level;
     out->catch_up = m->catch_up;
-    /* tick 0 is the race's first frame's next field: the game's countdown (3.5 s from the race's first frame, race_state.c pre_go: "3", "2",
-     * "1" with their calls, then GO) runs in the ticks every peer draws and mixes. At 60 (one second in) the start state held its first
-     * second: the "3" and its call never played and the "3" showed half a second */
-    out->start_after = 1;
+    /* tick 0 is ten fields (1/6 s) after the race's first frame: the game's countdown (3.5 s from the race's first frame, race_state.c pre_go:
+     * the intro camera, "3", "2", "1" with their calls, then GO) runs in the ticks every peer draws and mixes, "3" from the first frame and
+     * its call at tick 20. At 60 (one second in) the start state held its first second: the "3" and its call never played and the "3"
+     * showed half a second. Ten, not 1: the race clock (-3.5 s at the race's first frame) then stands where it stood on every tick at 60,
+     * modulo the 10 fields in which the frames drawn every other field and the blink's 24 steps a second (render/ghost_car.h GHOSTING_BLINK)
+     * repeat; at 1 or 2 a grace period's blink put a body on screen for a single field (online_e2e's short runs, 4 of 5 races) */
+    out->start_after = 10;
     out->hash_interval = 30;
     switch (m->mode) {
     case ONLINE_MODE_RACE:
