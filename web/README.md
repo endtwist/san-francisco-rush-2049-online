@@ -14,11 +14,20 @@ the Wasm linear memory.
   GL_DEPTH_CLAMP comes from `EXT_depth_clamp` where the browser has it. Without it, the shaders clamp the depth themselves
   (`RUSH_DEPTH_CLAMP_IN_SHADER`).
 - **Audio:** an AudioWorklet (`shell/audio-worklet.js`) plays what the page pulls from the MusyX mixer ring after every frame.
-- **Input:**
-  - the keyboard map of the Windows app (`Rush2049-Win/src/game.c`, through SDL's keyboard);
-  - the first Gamepad API pad with the `standard` mapping (`shell/shell.js` → `HostGamepad`): A/B = A/B, triggers = gas/brake,
-    LB/RB = L/R, Y = Z, X = C-left, right stick = C buttons, Start, D-pad, left stick = analog stick;
-  - rumble through `vibrationActuator`.
+- **Input:** the player's controls (`online/src/browser/controls.ts`, bundled in `online-page.js`, which the page loads before the
+  game starts): keys and "standard" Gamepad API pads to the N64 pad of each of the four console ports. The game's screens read them
+  per field through `Module.webPadsPoll` / `webPad` (`Rush2049-Win/src/game.c` `page_pads_poll`); a race or a board run reads player
+  1's through `LocalPad`. Without `online-page.js` the game keeps the Windows app's map (`game.c` `pad_poll`, SDL's keyboard, and the
+  first pad through `web_set_gamepad`). The defaults are that map, bit for bit (`online/test/controls.test.ts`):
+  - keys: arrows / WASD steer, up / W gas and down / S brake in a race (the D-pad outside one), X = A, Escape / Backspace = B,
+    Space / Z = Z, Q / E (R) = L / R, I J K L = C buttons, Return = START;
+  - gamepad: A/B = A/B, triggers = gas/brake, LB/RB = L/R, Y = Z, X = C-left, right stick = C buttons, Start, D-pad, left stick =
+    analog stick;
+  - players: the connected standard pads in index order are players 1-4 (ports 0-3); player 1 has the default keys, players 2-4 the
+    keys bound to them on the CONTROLS screen;
+  - rumble through `vibrationActuator` (the first pad).
+  Remapping changes only how a device becomes a pad: the pad words the game, an online race and a recorded run see are the same
+  format, so a run played with remapped keys records what the same presses record under the defaults.
 - **Resources:** `Rush2049-Mac/Resources` (`data`, `textures`, `ui`), packed into `build/rush2049.data` by Emscripten's file
   packager. With `--use-preload-cache`, the bundle is fetched once and then read from IndexedDB. No ROM is involved.
 - **Controller Pak:** `/pak` on IDBFS (IndexedDB). It is loaded before power-on and saved whenever the game writes the pak.
@@ -69,6 +78,7 @@ Settings come from the URL query. They are the other hosts' environment variable
 |---|---|
 | *(none)* | the game's own power-on boot |
 | `RUSH_VENUE=track1&RUSH_CAR=2` | quick start: the game's menus driven to that venue and car |
+| `RUSH_PLAYERS=2` | with `RUSH_VENUE`: the quick start through PLAYERS = 2, a split-screen race (player 2 is the second gamepad) |
 | `RUSH_FIXEDSTEP=1` | one field per display frame (reproducible runs) |
 | `RUSH_SHOT=600:title.png,1500:race.png` | capture those display frames (downloaded; `window.rushShots` in automation) |
 | `RUSH_WINDOW_SIZE=1500x940` | the drawing size (default 640x480) |
@@ -80,8 +90,8 @@ Settings come from the URL query. They are the other hosts' environment variable
 | `RUSH_GATE=1` / `RUSH_GATE=0` | the start gate ("Press any key to start") shown / skipped. Default: shown, except under automation (`navigator.webdriver`), where it passes at once |
 | `RUSH_PACK=0`, `RUSH_HQ=1` / `0` | the built-in remaster pack off; high quality on / off. They override the settings panel's Graphics choice (Enhanced: pack and high quality, the default; Original: neither) |
 
-Keys: arrows / WASD steer (gas and brake in a race), Return = START, X = A, Escape = B, Space / Z = Z, Q / E = L / R,
-I J K L = C buttons.
+Keys (the defaults; the CONTROLS screen changes them): arrows / WASD steer (gas and brake in a race), Return = START, X = A,
+Escape = B, Space / Z = Z, Q / E = L / R, I J K L = C buttons.
 
 Headless frames, using Chromium through Playwright (installed under `/tmp/online-tools/pw`, pinned to 1.49.1):
 
@@ -105,8 +115,12 @@ the game, with no game logic:
 - **Touch-only devices** get a note that the game needs a keyboard or a gamepad before anything downloads; "Continue anyway"
   or a connected gamepad goes on.
 - **Settings** (the gear in the corner, shown while the pointer moves): Graphics (Enhanced / Original, kept in this browser,
-  applied on restart), fullscreen, the controls.
-- **Controls help:** F1, and shown on its own for the first three visits. The glyphs are Kenney's Input Prompts (CC0), in
+  applied on restart), fullscreen, the controls, and **Customize**: the CONTROLS screen (`online/src/browser/controls-screen.ts`).
+  P1-P4; click a key or button (or +), then press the new key, gamepad button or stick direction (Esc cancels); a key or button
+  another control has is named, with Swap / Cancel; x removes one; up to four keys and four buttons per control; Reset to defaults
+  per player. Kept in this browser (localStorage `rush2049-controls`; without storage, until the page closes, and the screen says
+  so). The game gets the neutral pad while the screen is up. Check: `node web/test/controls_e2e.mjs`.
+- **Controls help:** F1, and shown on its own for the first three visits; it shows player 1's current controls. The glyphs are Kenney's Input Prompts (CC0), in
   `shell/prompts.svg`, written by `tools/input_prompts.py` from the pack's zip.
 - **Old invite links:** online play is public, so the page has no invite prompt; a link from the invite-only preview (`?invite=`,
   `#invite=`) opens the page, and the code is dropped from the address bar at once.

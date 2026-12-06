@@ -104,6 +104,8 @@ export interface ReadyOptions {
   ready?: boolean;
   car?: number;
   colour?: number;
+  /** Battle: the TEAM row's team (0-3; -1 none). */
+  team?: number;
 }
 
 export type SettingsPatch = Partial<RoomSettings> & {

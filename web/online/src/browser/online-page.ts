@@ -54,6 +54,7 @@ import { RoomInviteButton, takeRoomLink } from './room-invite.js';
 import { SLOW_DEVICE_BENCH_MS, deviceBench } from './device-bench.js';
 export { startRollbackTest } from './rollback-test-page.js';
 export { startLeaderboardPage } from './leaderboard-page.js';
+export { installControls } from './controls-screen.js';
 
 /** The app module as the page sees it (web/build.sh app exports). */
 export type AppModule = ScreensModuleExports &
@@ -74,6 +75,8 @@ export type AppModule = ScreensModuleExports &
     _web_online_create_mode(): number;
     _web_online_create_minutes(): number;
     _web_online_create_max(): number;
+    _web_online_car_row_kind(): number;
+    _web_online_car_team(): number;
     _web_snapshot_exclude(pairsPtr: number, count: number): number;
     _web_heap_zone(zone: number, outPtr: number): void;
     _web_view_counts(outPtr: number): void;
@@ -151,6 +154,9 @@ export interface PageState {
   createMode: number;
   /** The MINUTES the CREATE ROOM screen shows (a battle or stunt room's). */
   createMinutes: number;
+  /** The game's car select (CHANGE CAR): the kind of the row under the cursor (10: TEAM), -1 while it is not on screen; the player's team (0-3). */
+  carRowKind: number;
+  carTeam: number;
   /** The game's state word (0x10: the MAIN MENU). */
   gameState: number;
   /** The screens' instance's field counter (a test holds a key until the game has run fields with it down, and up). */
@@ -310,6 +316,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     createMax: 0,
     createMode: 0,
     createMinutes: 0,
+    carRowKind: -1,
+    carTeam: 0,
     matches: [],
     captureNext: (name) => pendingCaptures.push(name),
     shotCar: (name) => shotCars[name] ?? null,
@@ -351,7 +359,7 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     .catch(() => null);
   const leaderboards = new LeaderboardClient(lobbyUrl, identity);
   const recordsPort = new WasmRecordsPort(screens);
-  const pad = new LocalPad(window);
+  const pad = new LocalPad();
   let padModule: SoloModule | null = null;
   let padTicks = 0;
   const boardRuns: BoardRuns = new BoardRuns({
@@ -361,9 +369,10 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
     buildId,
     pad: (m) => {
       if (settings.RUSH_ONLINE_AUTOPILOT !== '1') return pad.read();
-      // tests: RUSH_ONLINE_AUTOPILOT_DELAY=N holds the board run's car on the grid for N ticks (its ghost is then ahead, in view)
+      // tests: RUSH_ONLINE_AUTOPILOT_DELAY=N gives the board run's first N ticks the player's own pad (no key held: the car waits on the
+      // grid, its ghost then ahead, in view; a key held: the player drives those ticks), then the drone pilot drives
       if (m !== padModule) [padModule, padTicks] = [m, 0];
-      return padTicks++ < Number(settings.RUSH_ONLINE_AUTOPILOT_DELAY || 0) ? 0 : autopilotPad(m._gcb_web_autopilot_stick(0));
+      return padTicks++ < Number(settings.RUSH_ONLINE_AUTOPILOT_DELAY || 0) ? pad.read() : autopilotPad(m._gcb_web_autopilot_stick(0));
     },
     autopilot: settings.RUSH_ONLINE_AUTOPILOT === '1',
     fastTicks: Number(settings.RUSH_LB_TICKS_PER_FRAME || 0),
@@ -468,6 +477,8 @@ export async function startOnlinePage(app: RushApp): Promise<void> {
       page.createMax = screens._web_online_create_max();
       page.createMode = screens._web_online_create_mode();
       page.createMinutes = screens._web_online_create_minutes();
+      page.carRowKind = screens._web_online_car_row_kind();
+      page.carTeam = screens._web_online_car_team();
       page.name = host.state.player_name;
       records.pump();
       page.recordsWhere = recordsPort.where();

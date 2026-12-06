@@ -373,7 +373,10 @@ static void option_param(s32 p, s32 d)
     pp_profile_car_part_set(profile_of(p), (u8)(car & 0xFF), 4, (s8)value);
 }
 
-/* team 0..3, stepped again while every other player has the same team */
+/* team 0..3, stepped again while every other player has the same team.
+ * NEW (online): with no other player in the car select the step is taken once. The original shows this row only in BATTLE, which its
+ * SELECT MODE offers with two players or more, so some other player always ends the loop; the ONLINE screens open the battle car select
+ * for the one local player (game/boot/boot_online.c car_change_open, num_humans 1), where the original's loop never ends (the page hangs). */
 static void option_team(s32 p, s32 d)
 {
     s8 *t = &team_table[p];
@@ -397,7 +400,7 @@ static void option_team(s32 p, s32 d)
         for (q = 0; q < humans; q++)
             if (q != p && ARRAY_AT(team_table, q) != *t)
                 same = 0;
-    } while (same == 1);
+    } while (same == 1 && humans > 1);
 }
 
 /* the engine-sound option 0..9: the old sound is freed, the new one (sound 0x1A + value) started */

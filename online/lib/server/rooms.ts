@@ -49,6 +49,7 @@ export const MIN_SEATS = 2;
 export const MAX_SEATS = 16;
 export const MAX_CAR = 31;
 export const MAX_COLOUR = 15;
+export const MAX_TEAM = 3; // battle teams 0-3: BLUE, RED, YELLOW, GREEN
 
 export interface RoomSettings {
   mode: Mode;
@@ -84,6 +85,8 @@ export interface Member {
   rematch: boolean;
   car: number;
   colour: number;
+  /** Battle: the team picked in CHANGE CAR's TEAM row (0-3), -1 none (game/boot/online_link.h online_battle_team). */
+  team: number;
   joinedAt: number;
 }
 
@@ -94,6 +97,7 @@ export interface MatchSeat {
   name?: string;
   car?: number;
   colour?: number;
+  team?: number;
 }
 
 /** What every peer needs to build the identical start state. */
@@ -234,6 +238,7 @@ export function mergeSettings(base: RoomSettings, patch: Record<string, unknown>
   if (patch.minutes !== undefined) s.minutes = int(patch.minutes, 1, 15, 'minutes');
   if (!m.ai) s.aiFill = false; // owner Q4: AI fill only in race and circuit
   if (s.mode !== 'battle') s.teams = false;
+  if (!m.ai) s.catchUp = DEFAULT_SETTINGS.catchUp; // the drones' catch-up: race and circuit only (the game runs it nowhere else)
   return s;
 }
 
@@ -481,6 +486,7 @@ export async function createRoom(
         rematch: false,
         car: 0,
         colour: 0,
+        team: -1,
         joinedAt: now,
       },
     ],
@@ -532,6 +538,7 @@ export async function joinRoom(
       rematch: false,
       car: 0,
       colour: 0,
+      team: -1,
       joinedAt: ctx.now(),
     });
   });
@@ -614,12 +621,14 @@ export async function setReady(
   const ready = body.ready === undefined ? true : bool(body.ready, 'ready');
   const car = body.car === undefined ? undefined : int(body.car, 0, MAX_CAR, 'car');
   const colour = body.colour === undefined ? undefined : int(body.colour, 0, MAX_COLOUR, 'colour');
+  const team = body.team === undefined ? undefined : int(body.team, -1, MAX_TEAM, 'team');
   const { room } = await mutate(ctx, id, (r) => {
     const m = memberOf(r, s.playerId);
     m.ready = ready;
     if (!ready) m.rematch = false;
     if (car !== undefined) m.car = car;
     if (colour !== undefined) m.colour = colour;
+    if (team !== undefined) m.team = team;
   });
   return room!;
 }
@@ -663,7 +672,15 @@ function buildMatch(ctx: Ctx, r: Room): MatchRequest {
   for (let seat = 0; seat < st.maxSeats; seat++) {
     const m = r.members.find((x) => x.seat === seat);
     if (m)
-      seats.push({ seat, kind: 'human', playerId: m.playerId, name: m.name, car: m.car, colour: m.colour });
+      seats.push({
+        seat,
+        kind: 'human',
+        playerId: m.playerId,
+        name: m.name,
+        car: m.car,
+        colour: m.colour,
+        team: m.team ?? -1,
+      });
     else seats.push({ seat, kind: ai ? 'ai' : 'empty' });
   }
   const hostSeat = memberOf(r, r.hostId).seat;

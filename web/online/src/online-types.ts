@@ -104,6 +104,8 @@ export interface OnlineSeat {
   ready: number;
   is_host: number;
   is_you: number;
+  /** Battle: the team the player picked in CHANGE CAR's TEAM row (0 BLUE, 1 RED, 2 YELLOW, 3 GREEN), -1 none. */
+  team: number;
 }
 
 export interface OnlineRoomState {
@@ -193,6 +195,8 @@ export interface OnlineAction {
   settings: OnlineSettings;
   text: string;
   room_id: string;
+  /** CHANGE_CAR: the TEAM row's team (0-3), -1 none. */
+  team: number;
 }
 
 /** The host side of the contract: what the game's screens read and post (in Wasm: the gcb exports). */
@@ -238,7 +242,7 @@ export function zeroSettings(): OnlineSettings {
   };
 }
 export function emptySeat(kind: OnlineSeatKind = OnlineSeatKind.OPEN): OnlineSeat {
-  return { kind, player_id: '', name: '', car: 0, colour: 0, ready: 0, is_host: 0, is_you: 0 };
+  return { kind, player_id: '', name: '', car: 0, colour: 0, ready: 0, is_host: 0, is_you: 0, team: -1 };
 }
 export function emptyRoomSummary(): OnlineRoomSummary {
   return {
@@ -341,5 +345,6 @@ export function emptyAction(kind: OnlineActionKind = OnlineActionKind.NONE): Onl
     settings: zeroSettings(),
     text: '',
     room_id: '',
+    team: -1,
   };
 }

@@ -81,6 +81,7 @@ typedef struct {
     int32_t ready;
     int32_t is_host;
     int32_t is_you;
+    int32_t team;             /* NEW: battle: the team the player picked in CHANGE CAR's TEAM row (0 BLUE, 1 RED, 2 YELLOW, 3 GREEN), -1 none */
 } OnlineSeat;
 
 /* the room the player is in */
@@ -161,7 +162,7 @@ typedef enum {
     ONLINE_ACT_QUICK,         /* filter_mode / filter_region (-1: any) */
     ONLINE_ACT_READY,         /* value: 1 ready, 0 not ready */
     ONLINE_ACT_LEAVE,
-    ONLINE_ACT_CHANGE_CAR,    /* value: car, value2: colour */
+    ONLINE_ACT_CHANGE_CAR,    /* value: car, value2: colour, team: the TEAM row's team (0-3; -1 none) */
     ONLINE_ACT_KICK,          /* value: seat */
     ONLINE_ACT_HAND_HOST,     /* value: seat */
     ONLINE_ACT_SETTINGS,      /* settings, text: room name, is_private (host, in the lobby) */
@@ -180,6 +181,7 @@ typedef struct {
     OnlineSettings settings;
     char    text[ONLINE_ROOM_NAME];
     char    room_id[ONLINE_ID_LEN];
+    int32_t team;             /* NEW: CHANGE_CAR's team */
 } OnlineAction;
 
 /* ---- the host side ---------------------------------------------------------------------------------------------- */
@@ -214,8 +216,20 @@ void online_link_reset(void);
 int  online_screens_where(void);
 /* the place (0 = first) ONLINE RESULTS gives this player in the last results ("YOU FINISHED ..."); -1 when none */
 int  online_screens_your_place(void);
+/* NEW: the game's car select (CHANGE CAR) for the web host's end-to-end test: the kind of the row under player 1's cursor
+ * (frontend/fe10_carfns1.c fe_car_row_ok: 10 the battle's TEAM), -1 while the car select is not on screen; the team player 1 has (0-3) */
+int  online_screens_car_row_kind(void);
+int  online_screens_car_team(void);
 /* the settings the CREATE ROOM / ROOM SETTINGS screen shows now */
 void online_screens_create_settings(OnlineSettings *out);
+
+/* NEW: the battle team of the human seat `seat` of seats[0..count) (a room's or a match's: the same answer from either, from the
+ * seats alone, so every peer builds the same match). TEAMS on (teams 1): the team the seat's player picked (OnlineSeat.team); a player
+ * with no pick takes the two-team default by human order (0, 1, 0, ..); when every player is on one team that default holds for all (a
+ * battle of teams needs two). TEAMS off: every player on a team of his own by human order (0, 1, 2, 3, 0, ..), the pick not counted.
+ * -1 for a seat that is not human. online_link.c */
+#define ONLINE_TEAMS 4
+int  online_battle_team(const OnlineSeat *seats, int count, int teams, int seat);
 
 /* the demo provider (online_demo.c): made-up rooms and players, no network. online_demo_install() publishes its
  * first state and registers its pump. */
