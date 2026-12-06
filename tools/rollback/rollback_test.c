@@ -50,7 +50,8 @@
  *                tells the sound's pitch and tempo (a measurement: the hashes are not the game's)
  *   RB_BUILD_AT_SUBMIT=1  with --view: every frame built when the game closes its display list, as the web's simulation worker does
  *                (=0: built at the gfx task's start, as it did before)
- *   RB_OVERRUN_LOG=1  every array overrun the game made (OVERRUN lines: the array's address, the source line, the largest index)
+ *   RB_OVERRUN_LOG=1  every array overrun the game made (OVERRUN lines: the array's address, the source line, the largest index); its hook
+ *                is a static the sim hash covers, so compare --hash-out files only between runs with the same setting
  *   RB_RESIM_VIEW=1  re-simulates with the view on (debugging: tells a view pass that writes simulation state from a missed byte)
  * Prints SIZES, COSTS and one ROLLBACK line per peer run; exit 0 when every check holds. */
 #include "gcb.h"
