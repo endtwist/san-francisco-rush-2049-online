@@ -130,6 +130,15 @@ export interface NetMatchOptions {
   stepBudgetMs?: number;
 }
 
+/**
+ * The speculative tick needs headroom (its save and restore cost ~2.5 ms a step): it pauses while the steps' mean time is over
+ * SPECULATE_OFF_MS and resumes under SPECULATE_ON_MS. Eight pages on one machine (each step 14-17 ms with it) drew at 15 fps with it on;
+ * a slow machine then gets the frame a tick later instead of steps longer than its frames.
+ */
+const SPECULATE_OFF_MS = 10;
+const SPECULATE_ON_MS = 7;
+/** The weight of the newest step in the steps' mean time. */
+const STEP_COST_WEIGHT = 1 / 32;
 /** A step under a time budget may always simulate this many ticks. */
 const STEP_MIN_TICKS = 4;
 /** Of the step's budget, this much is kept for the ticks that build the frame (their recording costs ~3 ms). */
@@ -184,6 +193,10 @@ export class NetMatch {
   resimTickMs = 0.5;
   /** Steps whose ticks the time budget cut below what the session allowed. */
   stepsCutByBudget = 0;
+  /** The steps' mean time (ms), whether the speculative tick is paused for it, and the steps it was. */
+  stepMsMean = 0;
+  speculationPaused = false;
+  speculationPausedSteps = 0;
   /** The host frames' mean interval (ms) and the time of the last step. */
   private frameIntervalMs = TICK_MS;
   private lastStepAt: number | null = null;
@@ -267,6 +280,16 @@ export class NetMatch {
    * inputsFor gives their canonical records), and so is a catch-up.
    */
   step(now: number): StepResult {
+    const t0 = performance.now();
+    const r = this.stepAt(now);
+    this.stepMsMean += (performance.now() - t0 - this.stepMsMean) * STEP_COST_WEIGHT;
+    if (this.stepMsMean > SPECULATE_OFF_MS) this.speculationPaused = true;
+    else if (this.stepMsMean < SPECULATE_ON_MS) this.speculationPaused = false;
+    if (this.speculationPaused) this.speculationPausedSteps++;
+    return r;
+  }
+
+  private stepAt(now: number): StepResult {
     const s = this.session;
     s.setLocalInput(this.game.readLocalPad(), now);
     for (const pkt of s.update(now)) this.transport.send(pkt.to, pkt.bytes);
@@ -313,7 +336,7 @@ export class NetMatch {
     const cutForFrame = target === sessionTarget && target - from > withFrame;
     if (cutForFrame) target = sessionTarget - 2;
     this.stepReachesTarget = target === sessionTarget;
-    const speculate = this.speculativeTicks > 0 && this.stepReachesTarget && !cutForFrame && target >= 0 && s.role !== 'gathering' ? this.speculativeTicks : 0;
+    const speculate = this.speculativeTicks > 0 && !this.speculationPaused && this.stepReachesTarget && !cutForFrame && target >= 0 && s.role !== 'gathering' ? this.speculativeTicks : 0;
     this.stepEnd = Math.max(from, target) + speculate;
     this.keepForSpeculation = speculate ? target : null;
     const resimTo = Math.min(target, realBefore);
