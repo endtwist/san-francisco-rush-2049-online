@@ -192,14 +192,14 @@ class WatchedTimeline implements GameTimeline {
 }
 
 /**
- * Kept ticks of the 'frontier' snapshots (each holds only the pages that changed after it: a few hundred KB).
- * The speculative tick (NetMatch speculativeTicks) keeps the target's state every step, so the ring fills a tick a step: it holds the kept
- * ticks of the last ~2.5 s, longer than a hash verdict takes to come back at a 400 ms round trip (its hash tick must still be kept to become
- * the agreed tick) and deeper than the deepest rollback (maxRollbackWindow). At 24 kept ticks a 400 ms peer's verdicts found their ticks gone
- * (no agreed tick, so the ring stayed at 24), and a rollback deeper than the ring went back to the start (195 ticks re-simulated at tick
- * 212). The kept ticks hold only the pages that changed after them (~340 KB each: ~54 MB at most, within MAX_UNDO_BYTES_FROM_AGREED).
+ * Kept ticks of the 'frontier' snapshots (each holds only the pages that changed after it: a few hundred KB). The ring keeps at least this
+ * many (and every kept tick from the agreed one on). The speculative tick and the newest canonical tick of each step keep about a tick a
+ * step, so the ring must reach past the deepest rollback (maxRollbackWindow, 40): at 24, a 400 ms peer's rollback deeper than the ring went
+ * back to the start (195 ticks re-simulated at tick 212). At 160 the workers held ~80 MB more of undo buffers at every round trip and their
+ * steps stalled up to 65 ms (frames 100-250 ms late at 50 ms). Early hash verdicts at 400 ms may find their tick gone: a desync re-sync there
+ * goes back to the start.
  */
-const FRONTIER_RING = 160;
+const FRONTIER_RING = 64;
 /** OnlineMatchRun.keepTick: the speculative tick's target is kept when the newest kept tick is this many ticks older or more. */
 const SPECULATION_KEEP_GAP = 4;
 
