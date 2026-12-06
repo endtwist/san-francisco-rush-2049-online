@@ -10,3 +10,7 @@ rebuild-assets/oneframe/phase1e/** filter=lfs diff=lfs merge=lfs -text
 rebuild-assets/oneframe/phase1f/** filter=lfs diff=lfs merge=lfs -text
 rebuild-assets/oneframe/phase1g/** filter=lfs diff=lfs merge=lfs -text
 rebuild-assets/oneframe/phase1h/** filter=lfs diff=lfs merge=lfs -text
+rebuild-assets/objects/**/*.blend filter=lfs diff=lfs merge=lfs -text
+rebuild-assets/objects/**/*.glb filter=lfs diff=lfs merge=lfs -text
+rebuild-assets/objects/**/*.jpg filter=lfs diff=lfs merge=lfs -text
+rebuild-assets/objects/**/*.png filter=lfs diff=lfs merge=lfs -text

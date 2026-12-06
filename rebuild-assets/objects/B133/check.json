@@ -1,0 +1,80 @@
+{
+ "id": "B133",
+ "tests": {
+  "closed": {
+   "ok": true,
+   "non_manifold_edges": {},
+   "parts": 25,
+   "shells": 1995
+  },
+  "walls": {
+   "ok": true,
+   "worst_deg": 0.005,
+   "faces_over_1deg": 0
+  },
+  "grounded": {
+   "ok": true,
+   "max_gap": 0.0,
+   "max_sink": 0.1595,
+   "samples": 148,
+   "no_ground": 0,
+   "no_ground_at": []
+  },
+  "self": {
+   "ok": true,
+   "crossing_face_pairs": {}
+  },
+  "attached": {
+   "ok": true,
+   "floating": [],
+   "n_floating": 0,
+   "buried": [],
+   "n_buried": 0
+  },
+  "lights": {
+   "ok": true,
+   "lights": 16,
+   "bad": []
+  },
+  "neighbours": {
+   "ok": true,
+   "penetrations": [],
+   "feature_verts_under_ground": 0
+  },
+  "envelope": {
+   "ok": true,
+   "original_lo": [
+    25.451,
+    -166.573,
+    -37.405
+   ],
+   "original_hi": [
+    46.787,
+    -151.333,
+    -14.545
+   ],
+   "lo": [
+    24.59,
+    -166.57,
+    -37.56
+   ],
+   "hi": [
+    46.79,
+    -150.47,
+    -14.55
+   ],
+   "beyond_lo": [
+    0.861,
+    0,
+    0.155
+   ],
+   "beyond_hi": [
+    0.003,
+    0.863,
+    0
+   ]
+  }
+ },
+ "pass": true,
+ "tris": 29982
+}

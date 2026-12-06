@@ -1,0 +1,78 @@
+{
+ "inplace": {
+  "1150": {
+   "box": [
+    599,
+    234,
+    777,
+    423
+   ],
+   "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1150.jpg",
+   "seconds": 76.6,
+   "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1150.png"
+  },
+  "1381": {
+   "box": [
+    1167,
+    26,
+    1572,
+    487
+   ],
+   "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1381.jpg",
+   "seconds": 64.3,
+   "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1381.png"
+  },
+  "1387": {
+   "box": [
+    1215,
+    0,
+    1692,
+    493
+   ],
+   "render": "rebuild-assets/objects/B133/renders/B133_inplace_f1387.jpg",
+   "seconds": 89.1,
+   "mask": "rebuild-assets/objects/B133/renders/B133_mask_f1387.png"
+  }
+ },
+ "scene_hidden": [
+  "n64_c360b1a8164d6808_000",
+  "n64_c360b1a8164d6808_001",
+  "of_n64_c360b1a8164d6808_000",
+  "of_n64_c360b1a8164d6808_001",
+  "of_facade_spill_532"
+ ],
+ "bbox": [
+  [
+   24.59000015258789,
+   -166.57000732421875,
+   -37.560001373291016
+  ],
+  [
+   46.790000915527344,
+   -150.47000122070312,
+   -14.550000190734863
+  ]
+ ],
+ "views": {
+  "front": {
+   "file": "rebuild-assets/objects/B133/exports/B133_new_front.jpg",
+   "seconds": 35.2
+  },
+  "34": {
+   "file": "rebuild-assets/objects/B133/exports/B133_new_34.jpg",
+   "seconds": 29.6
+  }
+ },
+ "glb": {
+  "file": "rebuild-assets/objects/B133/exports/B133_new.glb",
+  "bytes": 2798312,
+  "tris": 29982,
+  "tex": 1024,
+  "rotation_deg": 180.0,
+  "origin_world": [
+   36.119998931884766,
+   -158.9499969482422,
+   -37.40999984741211
+  ]
+ }
+}
