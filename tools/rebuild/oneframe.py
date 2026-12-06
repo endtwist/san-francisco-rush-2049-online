@@ -280,21 +280,9 @@ def save_png(name, rgba):
     return im
 
 
-def make_textures():
-    """the new textures this frame needs, drawn here (ours: no texel of the original's): the road's paint strip (laid out by the
-    original's u: its lines where its lines are), a chain-link panel, the chevron board's light strip"""
-    rng = np.random.default_rng(1429)
-    # chain link: diamond mesh of wire, transparent between; a post and a bottom rail as the original's panel has them
-    W, H = 256, 512
-    yy, xx = np.mgrid[0:H, 0:W] / 20.0
-    wire = (np.abs(((xx + yy) % 1.0) - 0.5) > 0.44) | (np.abs(((xx - yy) % 1.0) - 0.5) > 0.44)
-    a = np.zeros((H, W, 4), np.float32)
-    a[..., :3] = 0.8
-    a[..., 3] = wire.astype(np.float32)
-    a[:, :10, 3] = 1; a[:, :10, :3] = 0.55                                     # the post
-    a[:12, :, 3] = 1; a[:12, :, :3] = 0.55                                     # the top rail
-    a[-12:, :, 3] = 1; a[-12:, :, :3] = 0.55                                    # the bottom rail
-    fence = save_png('of_chainlink', a)
+def chevron_textures(rng=None):
+    """the chevron board's cell textures (albedo, emission)"""
+    rng = rng or np.random.default_rng(7)
     # the chevron board, one cell (one chevron, its full height): a dark steel panel framed by seams, a bold "<" of LEDs (a dot
     # grid, the stroke's edges soft), a thin inner line of the same light
     N = 256
@@ -310,15 +298,47 @@ def make_textures():
     # (phase 1h lane 6: the board in the game's colours, from 4171's own texels: an olive panel (its commonest texels, 49,49,8) and
     # olive-yellow chevrons (its lit stroke, 189,181,66 -- not orange), the unlit stroke a dim olive as the texture draws its other
     # chevrons)
-    panel = 0.08 + 0.01 * rng.random((N, N))
+    panel = 0.17 + 0.015 * rng.random((N, N))   # (4171's commonest texels, 49,49,8: the board reads olive, not black)
     a[..., 0] = panel; a[..., 1] = panel; a[..., 2] = panel * 0.2
     a[seam, :3] = 0.015
     col = np.array([1.0, 0.96, 0.35])
-    a[..., :3] = np.maximum(a[..., :3], led[..., None] * col * 0.25)
+    a[..., :3] = np.maximum(a[..., :3], led[..., None] * np.array([0.45, 0.45, 0.1]) * 0.75)   # (the unlit stroke: 49e3's dark olive)
     chev = save_png('of_chevron', a)
     em = np.ones((N, N, 4), np.float32)
     em[..., :3] = led[..., None] * col
     chev_e = save_png('of_chevron_emit', em)
+    return chev, chev_e
+
+
+def chevron_retexture():
+    """(phase 1h lane 6) the scene's of_chevron (made by the v2 base stage) takes this code's board textures: the olive board"""
+    m = bpy.data.materials.get('of_chevron')
+    if not m:
+        return
+    chev, chev_e = chevron_textures()
+    for n in m.node_tree.nodes:
+        if n.type == 'TEX_IMAGE' and n.image:
+            n.image = chev_e if n.image.name.startswith('of_chevron_emit') else chev
+            n.image.pack()
+    print('CHEVRON_RETEXTURE', chev.name, chev_e.name)
+
+
+def make_textures():
+    """the new textures this frame needs, drawn here (ours: no texel of the original's): the road's paint strip (laid out by the
+    original's u: its lines where its lines are), a chain-link panel, the chevron board's light strip"""
+    rng = np.random.default_rng(1429)
+    # chain link: diamond mesh of wire, transparent between; a post and a bottom rail as the original's panel has them
+    W, H = 256, 512
+    yy, xx = np.mgrid[0:H, 0:W] / 20.0
+    wire = (np.abs(((xx + yy) % 1.0) - 0.5) > 0.44) | (np.abs(((xx - yy) % 1.0) - 0.5) > 0.44)
+    a = np.zeros((H, W, 4), np.float32)
+    a[..., :3] = 0.8
+    a[..., 3] = wire.astype(np.float32)
+    a[:, :10, 3] = 1; a[:, :10, :3] = 0.55                                     # the post
+    a[:12, :, 3] = 1; a[:12, :, :3] = 0.55                                     # the top rail
+    a[-12:, :, 3] = 1; a[-12:, :, :3] = 0.55                                    # the bottom rail
+    fence = save_png('of_chainlink', a)
+    chev, chev_e = chevron_textures(rng)
     return fence, chev, chev_e
 
 
@@ -768,8 +788,9 @@ CHEVRON_EMIT = '1.6'   # the chevron boards' emission strength (render's --chevr
 # chevrons' pixel count builds up and falls at 1189, 1252, 1315, 1381 and 1444), the same for every board: field 1387 shows them all
 # dim, 1150 one in three lit, 1429 all lit, as GL does. A lit chevron's emission is CHEVRON_LIT, a dim one's CHEVRON_DIM of it
 CHEVRON_CHASE = (1379.5, 63.75)   # a reset field (the drop between 1378 and 1381), the period
-CHEVRON_LIT = 14.0
-CHEVRON_DIM = 0.02
+CHEVRON_LIT = float(os.environ.get('CHEVRON_LIT', '7.0'))   # (14 read white-hot: AgX takes a lit chevron to white; 8 keeps GL's yellow)
+CHEVRON_BASE = float(os.environ.get('CHEVRON_BASE', '2.0'))   # (the board's own texels, fullbright)
+CHEVRON_DIM = 0.04   # (0.02 still read as yellow strokes at 1387 where GL draws them dark olive)
 
 
 def chevron_lit_count(field):
@@ -798,11 +819,22 @@ def chevron_chase(m, nlit):
     j = math_('FLOOR', math_('MULTIPLY', t, 3.0))
     lit = math_('GREATER_THAN', j, 2.5 - nlit)
     k = math_('MULTIPLY_ADD', lit, 1.0 - CHEVRON_DIM, CHEVRON_DIM)
-    mu = nt.nodes.new('ShaderNodeMix'); mu.data_type = 'RGBA'; mu.blend_type = 'MULTIPLY'
-    mu.inputs['Factor'].default_value = 1.0
-    nt.links.new(te.outputs['Color'], mu.inputs[6])
-    nt.links.new(k, mu.inputs[7])
-    nt.links.new(mu.outputs[2], b.inputs['Emission Color'])
+    # (the game draws the board fullbright -- its vertex colours white, its texels as they are: GL's panel olive and its dim
+    # chevrons olive at 1387, never black under the night -- so the board is light, not lit: the board's texels (the albedo
+    # image) at CHEVRON_BASE, its lit chevrons' light added at CHEVRON_LIT)
+    ta = next(n for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image and n.image is not te.image)
+    lit_c = nt.nodes.new('ShaderNodeMix'); lit_c.data_type = 'RGBA'; lit_c.blend_type = 'MULTIPLY'
+    lit_c.inputs['Factor'].default_value = 1.0
+    nt.links.new(te.outputs['Color'], lit_c.inputs[6])
+    nt.links.new(lit, lit_c.inputs[7])
+    em1 = nt.nodes.new('ShaderNodeEmission'); em1.inputs['Strength'].default_value = CHEVRON_BASE
+    nt.links.new(ta.outputs['Color'], em1.inputs['Color'])
+    em2 = nt.nodes.new('ShaderNodeEmission'); em2.inputs['Strength'].default_value = CHEVRON_LIT
+    nt.links.new(lit_c.outputs[2], em2.inputs['Color'])
+    ad = nt.nodes.new('ShaderNodeAddShader')
+    nt.links.new(em1.outputs[0], ad.inputs[0]); nt.links.new(em2.outputs[0], ad.inputs[1])
+    out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL')
+    nt.links.new(ad.outputs[0], out.inputs['Surface'])
 
 
 def chevron_light(ob, col, eye=None):
@@ -1826,7 +1858,7 @@ def render_stage(clay=False):
             kc = CHEVRON_LIT
             nl_ = chevron_lit_count(CAM['field'])
             chevron_chase(bpy.data.materials['of_chevron'], nl_)
-            eff = kc * max(nl_ / 3.0, CHEVRON_DIM)   # (the board's light on the road: its lit share)
+            eff = 1.6 * 0.5 * max(nl_ / 3.0, CHEVRON_DIM)   # (the board's light on the road: half the old light at its lit share; it lit the dim strokes orange)
         print('CHEVRON_EMIT', round(kc, 3), 'lit', chevron_lit_count(CAM['field']) if 'field' in CAM else '-')
         b_ = bpy.data.materials['of_chevron'].node_tree.nodes['Principled BSDF']
         was = b_.inputs['Emission Strength'].default_value
@@ -2282,6 +2314,7 @@ def append_stretch(base_col, keys):
 
 
 VENUE_MESH = os.path.join(HERE, '..', 'content', 'meshes', 'track4_mesh.json')
+VENUE_CHEVRON_VSCALE = 2.0   # (lane 6: GL 1150 draws this board's chevrons about twice ours along it (its lit one ~130 px, ours ~70))
 CHEVRON_REACH = 150.0   # m: the venue's chevron boards this close to one of the drive frames' cameras
 
 
@@ -2339,7 +2372,7 @@ def venue_chevrons(base_col, col):
         runs.setdefault(find(i), []).append(tris[i])
     n = 0
     for run in runs.values():
-        me = mesh_from('of_n64_41711a7a961379d0_v%03d' % n, [t['p'] for t in run], [t['uv'] for t in run], (512, 4096))
+        me = mesh_from('of_n64_41711a7a961379d0_v%03d' % n, [t['p'] for t in run], [t['uv'] for t in run], (512, 4096 * VENUE_CHEVRON_VSCALE))
         me.materials.append(bpy.data.materials['of_chevron'])
         ob = bpy.data.objects.new(me.name, me)
         ob['n64_tex'] = '%016x' % 0x41711a7a961379d0
@@ -2892,6 +2925,7 @@ def phase1b_buildings(sc, base_col, col, d):
     added = append_stretch(base_col, keys)
     standin_ground(base_col, col, keys, d)
     far_skyline(base_col, col, d)
+    chevron_retexture()
     venue_chevrons(base_col, col)
     F2.STREET_EYES[:] = [Vector(S.b(r2_to_game(json.load(open(f_))['eye']))) for f_ in sorted(glob.glob(os.path.join(HERE, 'oneframe_camera_f*.json')))]
     # (v2's facades and the props it built as facades: replaced)
