@@ -138,7 +138,7 @@ static int targets_make(HleBackdrop *b, int width, int height)
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
     GLint prev = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
+    prev = gl_state_framebuffer();
     glGenFramebuffers(1, &b->fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, b->fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, b->art, 0);
@@ -269,9 +269,9 @@ void hle_backdrop_prepare(HleRenderer *r, HleFrame *f, int width, int height, co
     /* the background's draws alone, at 4:3, into the picture */
     GLint prevFbo = 0, vp[4] = { 0 };
     GLfloat cc[4] = { 0 };
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
-    glGetIntegerv(GL_VIEWPORT, vp);
-    glGetFloatv(GL_COLOR_CLEAR_VALUE, cc);
+    prevFbo = gl_state_framebuffer();
+    gl_state_viewport_now(vp);
+    gl_state_clear_color_now(cc);
     GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, b->fbo);
     glViewport(0, 0, pw, height);

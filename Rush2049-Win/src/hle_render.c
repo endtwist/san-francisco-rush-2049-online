@@ -1219,7 +1219,7 @@ int hle_target_begin(HleRenderer *r, int width, int height)
 {
     r->samples = 1;
     if (!r->config.highQuality) { if (r->msaaFbo) target_free(r); return 0; }
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &g_target_prev_fbo);
+    g_target_prev_fbo = gl_state_framebuffer();
     if (r->targetW != width || r->targetH != height || !r->msaaFbo) {
         target_free(r);
         if (!target_make(r, width, height)) return 0;
@@ -1251,9 +1251,9 @@ uint8_t *hle_renderer_render(HleRenderer *r, HleFrame *f, int width, int height)
 {
     GLint prevFbo = 0, vp[4] = { 0 };
     GLfloat cc[4] = { 0 };
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
-    glGetIntegerv(GL_VIEWPORT, vp);
-    glGetFloatv(GL_COLOR_CLEAR_VALUE, cc);
+    prevFbo = gl_state_framebuffer();
+    gl_state_viewport_now(vp);
+    gl_state_clear_color_now(cc);
     GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
 
     GLuint fbo = 0, color = 0, depth = 0;

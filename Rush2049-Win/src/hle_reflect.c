@@ -214,7 +214,7 @@ static int env_setup(HleRenderer *r)
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, n, n);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
     GLint prev = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
+    prev = gl_state_framebuffer();
     glGenFramebuffers(1, &e->fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, e->fbo);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, e->depthStencil);
@@ -262,9 +262,9 @@ void hle_env_update(HleRenderer *r, HleFrame *f, const uint8_t *verts, int faces
     /* the caller's state, put back at the end */
     GLint prevFbo = 0, vp[4] = { 0 };
     GLfloat cc[4] = { 0 };
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
-    glGetIntegerv(GL_VIEWPORT, vp);
-    glGetFloatv(GL_COLOR_CLEAR_VALUE, cc);
+    prevFbo = gl_state_framebuffer();
+    gl_state_viewport_now(vp);
+    gl_state_clear_color_now(cc);
     GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST), cull = glIsEnabled(GL_CULL_FACE);
 
     glBindFramebuffer(GL_FRAMEBUFFER, e->fbo);

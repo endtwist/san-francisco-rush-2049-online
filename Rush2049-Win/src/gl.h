@@ -170,6 +170,26 @@ RUSH_GL_FUNCS(RUSH_GL_DECL)
 /* Load every entry point above; 0 ok, -1 (and a message on stderr) if any is missing. */
 int gl_load(void);
 
+/* The state the renderer's passes save and restore around themselves (the draw framebuffer, the viewport, the clear colour), kept
+ * here as it is set: reading it back with glGetIntegerv / glGetFloatv is a synchronous round trip in a browser (WebGL in Chromium
+ * waits for the GPU process to run every command before it, which waits for the GPU while it presents: a draw blocked up to a whole
+ * GPU frame on each one, every frame). Every glBindFramebuffer, glViewport and glClearColor of the code that includes this header
+ * goes through these (the macros below); the first read of a value not set yet asks GL once. */
+void gl_state_bind_framebuffer(GLenum target, GLuint framebuffer);
+void gl_state_viewport(GLint x, GLint y, GLsizei width, GLsizei height);
+void gl_state_clear_color(GLfloat r, GLfloat g, GLfloat b, GLfloat a);
+/* GL_DRAW_FRAMEBUFFER_BINDING (= GL_FRAMEBUFFER_BINDING), GL_VIEWPORT, GL_COLOR_CLEAR_VALUE now */
+GLint gl_state_framebuffer(void);
+void gl_state_viewport_now(GLint out[4]);
+void gl_state_clear_color_now(GLfloat out[4]);
+
+#ifndef RUSH_GL_IMPL
+#undef glBindFramebuffer
+#define glBindFramebuffer(target, framebuffer) gl_state_bind_framebuffer((target), (framebuffer))
+#define glViewport(x, y, width, height) gl_state_viewport((x), (y), (width), (height))
+#define glClearColor(r, g, b, a) gl_state_clear_color((r), (g), (b), (a))
+#endif
+
 /* The lines every shader starts with (the sources have no #version line): GLSL 330 core by default; the web host sets
  * "#version 300 es" with precision qualifiers, plus RUSH_DEPTH_CLAMP_IN_SHADER when the browser lacks EXT_depth_clamp. */
 extern const char *gl_shader_prelude;

@@ -939,8 +939,8 @@ int hle_look_draw(HleLook *L, HleRenderer *r, HleFrame *f, const uint8_t *verts,
     float n64VP[16];
     if (!fit_view_projection(L, f, cur, n64VP)) return 0;
     GLint outFbo = 0, vp0[4];
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &outFbo);
-    glGetIntegerv(GL_VIEWPORT, vp0);
+    outFbo = gl_state_framebuffer();
+    gl_state_viewport_now(vp0);
     if (!make_targets(L, W, H)) { glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)outFbo); return 0; }
     L->frameNumber++;
     Venue v = venue_preset(in->venue);

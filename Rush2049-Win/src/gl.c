@@ -37,6 +37,74 @@ int gl_load(void)
 }
 #endif
 
+/* ---- the state the passes save and restore (gl.h gl_state_*) ---- */
+static struct {
+    int haveFramebuffer, haveViewport, haveClear;
+    GLint framebuffer;
+    GLint viewport[4];
+    GLfloat clear[4];
+} g_state;
+
+void gl_state_bind_framebuffer(GLenum target, GLuint framebuffer)
+{
+#ifdef __EMSCRIPTEN__
+    glBindFramebuffer(target, framebuffer);
+#else
+    rgl_glBindFramebuffer(target, framebuffer);
+#endif
+    if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) {
+        g_state.framebuffer = (GLint)framebuffer;
+        g_state.haveFramebuffer = 1;
+    }
+}
+
+void gl_state_viewport(GLint x, GLint y, GLsizei width, GLsizei height)
+{
+    glViewport(x, y, width, height);
+    g_state.viewport[0] = x;
+    g_state.viewport[1] = y;
+    g_state.viewport[2] = width;
+    g_state.viewport[3] = height;
+    g_state.haveViewport = 1;
+}
+
+void gl_state_clear_color(GLfloat r, GLfloat g, GLfloat b, GLfloat a)
+{
+    glClearColor(r, g, b, a);
+    g_state.clear[0] = r;
+    g_state.clear[1] = g;
+    g_state.clear[2] = b;
+    g_state.clear[3] = a;
+    g_state.haveClear = 1;
+}
+
+GLint gl_state_framebuffer(void)
+{
+    if (!g_state.haveFramebuffer) {
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &g_state.framebuffer);
+        g_state.haveFramebuffer = 1;
+    }
+    return g_state.framebuffer;
+}
+
+void gl_state_viewport_now(GLint out[4])
+{
+    if (!g_state.haveViewport) {
+        glGetIntegerv(GL_VIEWPORT, g_state.viewport);
+        g_state.haveViewport = 1;
+    }
+    for (int i = 0; i < 4; i++) out[i] = g_state.viewport[i];
+}
+
+void gl_state_clear_color_now(GLfloat out[4])
+{
+    if (!g_state.haveClear) {
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, g_state.clear);
+        g_state.haveClear = 1;
+    }
+    for (int i = 0; i < 4; i++) out[i] = g_state.clear[i];
+}
+
 static GLuint compile(const char *what, GLenum type, const char *src)
 {
     GLuint s = rgl_glCreateShader(type);
