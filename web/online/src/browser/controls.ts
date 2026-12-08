@@ -123,8 +123,9 @@ const BUTTON_BITS: Partial<Record<ActionId, number>> = {
 };
 
 /**
- * An input, as a string: 'key:<KeyboardEvent.code>' (a key), 'button:<index>' (a "standard" gamepad's button), 'axis:<index>+' or
- * 'axis:<index>-' (one half of a gamepad axis; axes 0..3 = left x, left y, right x, right y, down positive).
+ * An input, as a string: 'key:<KeyboardEvent.code>' (a key), 'button:<index>' (a gamepad's button, 0..31: a "standard" gamepad's, or
+ * one made standard by connectedPads), 'axis:<index>+' or 'axis:<index>-' (one half of a gamepad axis, 0..15; axes 0..3 = left x,
+ * left y, right x, right y, down positive).
  */
 export type Input = string;
 export type Device = 'keys' | 'pad';
@@ -213,7 +214,7 @@ export const RESERVED_KEYS = new Set(['F1', 'Tab', 'F5', 'F11', 'F12', 'MetaLeft
 export function validInput(input: unknown): input is Input {
   if (typeof input !== 'string') return false;
   if (input.startsWith('key:')) return input.length > 4 && input.length < 40 && !RESERVED_KEYS.has(input.slice(4));
-  return /^button:(\d|1\d)$/.test(input) || /^axis:[0-3][+-]$/.test(input);
+  return /^button:([12]?\d|3[01])$/.test(input) || /^axis:(\d|1[0-5])[+-]$/.test(input);
 }
 
 // ---- reading devices into a pad
@@ -535,11 +536,135 @@ export class Controls {
 
 // ---- the page's devices
 
-/** The connected "standard" gamepads in index order: players 1..4. */
+/**
+ * Gamepads without a "standard" mapping. Browsers list such a pad's raw HID controls, each in its own order: Firefox in the report's
+ * order, Chrome by usage (X 0, Y 1, ..., hat 9). What holds in every browser:
+ *  - a hat switch is an axis: directions 0..7 (up, up-right, ..., up-left) spread over -1..1, and centred beyond 1 (1.286; Firefox
+ *    reads 0 until the hat first moves). An axis seen beyond +-1.05 is a hat from then on; a pad's known hat axis counts from the start.
+ *  - a trigger on an axis rests at -1: an axis first seen at -0.9 or below reads (v + 1) / 2, so it rests at 0 and pulls to +1.
+ * Such a pad becomes a "standard" one: its buttons in the browser's order (a generic pad's order is close to the standard one: face
+ * buttons, shoulders, triggers, select / start, stick presses), its hat on the D-pad (12..15), its other axes in order (the first
+ * two the left stick, the next two the right stick). Whatever lands in the wrong place is rebound on the CONTROLS screen, which reads
+ * every button and axis.
+ *
+ * Known pads get their own buttons' places:
+ *  - Nintendo Switch Online N64 controller (057e:2019; Firefox and Safari id '057e-2019-...', Chrome '... Vendor: 057e Product: 2019').
+ *    Measured on the pad, the same in Firefox and in the HID report (button index -> N64): 0 B, 1 A, 2 C-up, 3 C-left, 4 L, 5 R, 6 Z,
+ *    7 C-down, 8 C-right, 9 START, 10 ZR; Firefox axes 0 hat, 1 X, 2 Y (down +), 3 / 4 unused; the stick reaches 0.65..0.72 at full tilt (down and left the least).
+ */
+interface KnownPad {
+  /** Standard index for a raw button index. */
+  buttons: Record<number, number>;
+  /** Raw button index -> right stick direction ([axis 2 or 3, -1 / +1]): the N64's C buttons, where the standard defaults read them. */
+  rightStick?: Record<number, [number, number]>;
+  /** The hat's axis before it first moves (Firefox reads it 0 until then), by the browser's id form. */
+  hatAxis?: (id: string) => number | undefined;
+  /** Stick: dead zone and full tilt, as fractions of the axis. */
+  stick?: { dead: number; full: number };
+}
+const KNOWN_PADS: { id: RegExp; pad: KnownPad }[] = [
+  {
+    id: /^0*57e-0*2019-|Vendor: 057e Product: 2019/i,
+    pad: {
+      buttons: { 0: 1, 1: 0, 4: 4, 5: 5, 6: 3, 9: 9, 10: 10 },
+      rightStick: { 2: [3, -1], 7: [3, 1], 3: [2, -1], 8: [2, 1] },
+      hatAxis: (id) => (/^0*57e-/i.test(id) ? 0 : undefined),
+      stick: { dead: 0.06, full: 0.65 },
+    },
+  },
+];
+/** A raw pad's stick dead zone (its resting noise), and how far a hat's centred value lies outside the axis. */
+const RAW_STICK_DEAD = 0.06;
+const HAT_SEEN = 1.05;
+
+export interface PadDevice extends PadLike {
+  id: string;
+  index: number;
+  connected: boolean;
+  mapping: string;
+  vibrationActuator?: unknown;
+}
+
+/** What has been seen of one raw pad: its hat axes and its trigger axes. */
+export interface RawPadState {
+  hats: Set<number>;
+  triggers: Set<number> | null;
+}
+const rawPadStates = new Map<string, RawPadState>();
+export function rawPadState(pad: PadDevice): RawPadState {
+  const key = pad.index + '|' + pad.id;
+  let st = rawPadStates.get(key);
+  if (!st) {
+    st = { hats: new Set(), triggers: null };
+    const known = KNOWN_PADS.find((k) => k.id.test(pad.id))?.pad;
+    const hat = known?.hatAxis?.(pad.id);
+    if (hat !== undefined) st.hats.add(hat);
+    rawPadStates.set(key, st);
+  }
+  return st;
+}
+
+function deadZone(v: number, dead: number, full = 1): number {
+  const m = Math.abs(v);
+  if (m <= dead) return 0;
+  return Math.sign(v) * Math.min(1, (m - dead) / (full - dead));
+}
+
+/** A hat axis's directions: up, right, down, left. */
+function hatDirections(v: number): [boolean, boolean, boolean, boolean] {
+  if (Math.abs(v) > HAT_SEEN) return [false, false, false, false];
+  const dir = Math.round((v + 1) * 3.5);
+  if (dir < 0 || dir > 7 || Math.abs((v + 1) * 3.5 - dir) > 0.25) return [false, false, false, false];
+  return [dir === 7 || dir <= 1, dir >= 1 && dir <= 3, dir >= 3 && dir <= 5, dir >= 5];
+}
+
+/** A pad without a "standard" mapping as a "standard" one (see above). `state` is what has been seen of it, updated here. */
+export function rawAsStandard(pad: PadDevice, state: RawPadState = rawPadState(pad)): PadDevice {
+  pad.axes.forEach((v, i) => {
+    if (Math.abs(v) > HAT_SEEN) state.hats.add(i);
+  });
+  if (!state.triggers) state.triggers = new Set(pad.axes.flatMap((v, i) => (v <= -0.9 && !state.hats.has(i) ? [i] : [])));
+  const known = KNOWN_PADS.find((k) => k.id.test(pad.id))?.pad;
+  const pressed = (i: number) => !!pad.buttons[i]?.pressed;
+  const buttons = Array.from({ length: Math.max(17, known ? 0 : pad.buttons.length) }, (_, i) => {
+    if (known) return { pressed: false, value: 0 };
+    const b = pad.buttons[i];
+    return { pressed: !!b?.pressed, value: b ? b.value : 0 };
+  });
+  const press = (i: number) => (buttons[i] = { pressed: true, value: 1 });
+  if (known) for (const [from, to] of Object.entries(known.buttons)) if (pressed(Number(from))) press(to);
+  const sticks: number[] = [];
+  let up = false, right = false, down = false, left = false;
+  pad.axes.forEach((v, i) => {
+    if (state.hats.has(i)) {
+      const [u, r, d, l] = hatDirections(v);
+      up ||= u;
+      right ||= r;
+      down ||= d;
+      left ||= l;
+    } else if (state.triggers!.has(i)) sticks.push(Math.max(0, Math.min(1, (v + 1) / 2)));
+    else sticks.push(deadZone(v, known?.stick?.dead ?? RAW_STICK_DEAD, known?.stick?.full ?? 1));
+  });
+  if (up) press(12);
+  if (down) press(13);
+  if (left) press(14);
+  if (right) press(15);
+  let axes = sticks;
+  if (known?.rightStick) {
+    axes = [sticks[0] ?? 0, sticks[1] ?? 0, 0, 0];
+    for (const [from, [axis, sign]] of Object.entries(known.rightStick)) if (pressed(Number(from))) axes[axis] += sign;
+  }
+  return { id: pad.id, index: pad.index, connected: true, mapping: 'standard', buttons, axes, vibrationActuator: pad.vibrationActuator };
+}
+
+/** The connected gamepads, every one, in index order: players 1..4. One without a "standard" mapping is made one (rawAsStandard). */
 export function connectedPads(): (Gamepad | null)[] {
   const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
-  const standard = pads.filter((p): p is Gamepad => !!p && p.connected && p.mapping === 'standard').sort((a, b) => a.index - b.index);
-  return Array.from({ length: PLAYERS }, (_, i) => standard[i] ?? null);
+  const usable = pads
+    .filter((p): p is Gamepad => !!p && p.connected)
+    .sort((a, b) => a.index - b.index)
+    .map((p) => (p.mapping === 'standard' ? p : (rawAsStandard(p as unknown as PadDevice) as unknown as Gamepad)));
+  return Array.from({ length: PLAYERS }, (_, i) => usable[i] ?? null);
 }
 
 function editable(target: EventTarget | null): boolean {
@@ -588,7 +713,8 @@ export interface PageControls {
 }
 
 export function pageControls(): PageControls {
-  const g = globalThis as unknown as { RushControls?: PageControls };
+  const g = globalThis as unknown as { RushControls?: PageControls; RushConnectedPads?: typeof connectedPads };
+  g.RushConnectedPads = connectedPads;   // web/shell/shell.js's host gamepad reads the same pads
   if (!g.RushControls) {
     const keys = new HeldKeys();
     g.RushControls = {

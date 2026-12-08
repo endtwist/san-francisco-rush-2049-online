@@ -428,6 +428,8 @@
   const STANDARD_TO_HOST = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [9, 6], [12, 7], [13, 8], [14, 9], [15, 10]];
   let gamepadIndex = -1;
   function firstStandardPad() {
+    // once the controls are installed: their pads, which include the ones they map to "standard" (the Switch Online N64 pad)
+    if (window.RushConnectedPads) return window.RushConnectedPads().find(Boolean) || null;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const p of pads) if (p && p.connected && p.mapping === 'standard') return p;
     return null;

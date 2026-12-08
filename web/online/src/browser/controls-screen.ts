@@ -245,7 +245,7 @@ export class ControlsScreen {
       if (buttons[i] && !base.buttons[i]) return this.captured('button:' + i);
       if (!buttons[i]) base.buttons[i] = false;
     }
-    for (let i = 0; i < Math.min(axes.length, 4); i++) {
+    for (let i = 0; i < Math.min(axes.length, 16); i++) {
       const v = axes[i];
       if (Math.abs(v) > 0.6 && Math.abs(base.axes[i] ?? 0) < 0.3) return this.captured(`axis:${i}${v < 0 ? '-' : '+'}`);
       if (Math.abs(v) < 0.3) base.axes[i] = 0;
