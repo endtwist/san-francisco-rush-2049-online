@@ -7,7 +7,9 @@ import {
   Controls,
   defaultControls,
   N64,
+  rawAsStandard,
   PadReader,
+  type PadDevice,
   STORAGE_KEY,
   type ActionId,
   type DeviceState,
@@ -423,5 +425,77 @@ describe('a remapped run records what the defaults record', () => {
         expect(pb).toBe(pa);
       }
     }
+  });
+});
+
+// Pads without a "standard" mapping (controls.ts rawAsStandard). The N64 values are the ones measured on a Switch Online N64 pad in
+// Firefox (macOS): buttons 0 B, 1 A, 2 C-up, 3 C-left, 4 L, 5 R, 6 Z, 7 C-down, 8 C-right, 9 START, 10 ZR; axes 0 hat (0 until it first
+// moves, then 1.286 centred), 1 X, 2 Y; rest X 0.03 / Y -0.028, full up Y -0.722, full right X 0.709.
+describe('gamepads without a standard mapping', () => {
+  const hat = (dir: number) => (dir === 8 ? 1.286 : -1 + (2 * dir) / 7);
+  const down = (p: PadLike) => p.buttons.flatMap((b, i) => (b?.pressed ? [i] : []));
+  const buttons = (n: number, pressed: number[]) => Array.from({ length: n }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 }));
+
+  describe('Switch Online N64 pad, Firefox', () => {
+    const fresh = () => ({ hats: new Set([0]), triggers: null });
+    const raw = (pressed: number[], h = 8, x = 0.03, y = -0.028, hatAxis = h === -1 ? 0 : hat(h)): PadDevice => ({
+      id: '057e-2019-N64 Controller', index: 0, connected: true, mapping: '', buttons: buttons(16, pressed), axes: [hatAxis, x, y, 0, 0],
+    });
+    it('maps each button where the standard defaults read that N64 control', () => {
+      const st = fresh();
+      expect(down(rawAsStandard(raw([1]), st))).toEqual([0]);   // A
+      expect(down(rawAsStandard(raw([0]), st))).toEqual([1]);   // B
+      expect(down(rawAsStandard(raw([6]), st))).toEqual([3]);   // Z
+      expect(down(rawAsStandard(raw([4, 5]), st))).toEqual([4, 5]);   // L, R
+      expect(down(rawAsStandard(raw([9]), st))).toEqual([9]);   // START
+      expect(rawAsStandard(raw([2]), st).axes.slice(2)).toEqual([0, -1]);   // C-up
+      expect(rawAsStandard(raw([7]), st).axes.slice(2)).toEqual([0, 1]);   // C-down
+      expect(rawAsStandard(raw([3]), st).axes.slice(2)).toEqual([-1, 0]);   // C-left
+      expect(rawAsStandard(raw([8]), st).axes.slice(2)).toEqual([1, 0]);   // C-right
+    });
+    it('reads axis 0 as the D-pad from the start (0 before it first moves), diagonals included', () => {
+      const st = fresh();
+      expect(down(rawAsStandard(raw([], -1), st))).toEqual([]);   // Firefox's 0 before the hat first moves
+      expect(rawAsStandard(raw([], -1), st).axes.slice(0, 2)).toEqual([0, 0]);
+      expect(down(rawAsStandard(raw([], 0), st))).toEqual([12]);
+      expect(down(rawAsStandard(raw([], 2), st))).toEqual([15]);
+      expect(down(rawAsStandard(raw([], 4), st))).toEqual([13]);
+      expect(down(rawAsStandard(raw([], 6), st))).toEqual([14]);
+      expect(down(rawAsStandard(raw([], 1), st))).toEqual([12, 15]);
+      expect(down(rawAsStandard(raw([], 8), st))).toEqual([]);
+    });
+    it('reads axes 1 / 2 as the stick, centred at rest and full range at full tilt', () => {
+      const st = fresh();
+      expect(rawAsStandard(raw([]), st).axes.slice(0, 2)).toEqual([0, 0]);
+      expect(rawAsStandard(raw([], 8, 0.026, -0.722), st).axes[1]).toBe(-1);
+      expect(rawAsStandard(raw([], 8, 0.709, -0.027), st).axes[0]).toBe(1);
+      expect(rawAsStandard(raw([], 8, -0.662, -0.019), st).axes[0]).toBe(-1);
+      expect(rawAsStandard(raw([], 8, 0.025, 0.65), st).axes[1]).toBe(1);
+    });
+    it('drives the game as a standard pad does: A is A, the stick steers', () => {
+      const pad = new PadReader().read(defaultControls(0), { keys: { has: () => false }, pad: rawAsStandard(raw([1], 8, 0.709, -0.027), fresh()) }, true);
+      const std = new PadReader().read(defaultControls(0), { keys: { has: () => false }, pad: { buttons: [{ pressed: true, value: 1 }], axes: [1, 0, 0, 0] } }, true);
+      expect(pad).toBe(std);
+    });
+  });
+
+  it('Chrome lists the N64 pad by usage: X 0, Y 1, hat 9', () => {
+    const st = { hats: new Set<number>(), triggers: null };
+    const axes = [0.03, -0.722, 0, 0, -0.28, 0, 0, 0, 0, hat(8)];
+    const p = rawAsStandard({ id: 'N64 Controller (Vendor: 057e Product: 2019)', index: 0, connected: true, mapping: '', buttons: buttons(16, []), axes }, st);
+    expect(p.axes.slice(0, 2)).toEqual([0, -1]);
+    axes[9] = hat(6);
+    expect(down(rawAsStandard({ id: 'N64 Controller (Vendor: 057e Product: 2019)', index: 0, connected: true, mapping: '', buttons: buttons(16, []), axes }, st))).toEqual([14]);
+  });
+
+  it('any other pad: buttons in order, its hat on the D-pad once seen, trigger axes from 0, the other axes in order', () => {
+    const st = { hats: new Set<number>(), triggers: null };
+    const pad = (pressed: number[], axes: number[]): PadDevice => ({ id: 'Some Pad (Vendor: 1234 Product: 5678)', index: 1, connected: true, mapping: '', buttons: buttons(12, pressed), axes });
+    // axes: X, Y, a trigger resting at -1, Rx, Ry, the hat (centred)
+    const first = rawAsStandard(pad([], [0.01, -0.02, -1, 0, 0, 1.286]), st);
+    expect(first.axes).toEqual([0, 0, 0, 0, 0]);
+    expect(down(rawAsStandard(pad([0, 9], [0, 0, -1, 0, 0, hat(4)]), st))).toEqual([0, 9, 13]);
+    expect(rawAsStandard(pad([], [0, 0, 1, 0.8, 0, 1.286]), st).axes).toEqual([0, 0, 1, expect.closeTo(0.79, 2), 0]);
+    expect(rawAsStandard(pad([11], [0, 0, -1, 0, 0, 1.286]), st).buttons[11]?.pressed).toBe(true);
   });
 });

@@ -32,6 +32,11 @@ double now_s(void);
 unsigned char *png_load(const char *path, int *w, int *h);
 unsigned char *png_decode(const unsigned char *data, size_t len, int *w, int *h);
 unsigned char *png_load_gray(const char *path, int *w, int *h);
+/* The same decode in strips of `strip_rows` RGBA8 rows (the last strip may be shorter), read and inflated from the file a piece at a
+ * time: nothing larger than a strip is allocated (a 4032x1680 picture whole is 27 MB, which a fragmented heap may not have in one
+ * piece). fn(ctx, w, h, y0, rows, rgba) gets every strip in order, top first; returning 0 stops. 1: the whole picture went to fn. */
+typedef int (*PngStripFn)(void *ctx, int w, int h, int y0, int rows, const unsigned char *rgba);
+int png_load_strips(const char *path, int strip_rows, PngStripFn fn, void *ctx);
 /* RGBA8 (top row first) -> PNG file; 0 ok */
 int png_write(const char *path, int w, int h, const unsigned char *rgba);
 

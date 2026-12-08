@@ -261,6 +261,121 @@ unsigned char *png_load(const char *path, int *w, int *h)
     return px;
 }
 
+/* one decoded row (filter byte stripped, unfiltered against `prev`, or none for the first) -> RGBA8 */
+static void png_row_rgba(int ct, const unsigned char *pal, const unsigned char *s, uint32_t w, unsigned char *o)
+{
+    for (uint32_t x = 0; x < w; x++, o += 4) {
+        switch (ct) {
+        case 0: o[0] = o[1] = o[2] = s[x]; o[3] = 255; break;
+        case 4: o[0] = o[1] = o[2] = s[2 * x]; o[3] = s[2 * x + 1]; break;
+        case 2: o[0] = s[3 * x]; o[1] = s[3 * x + 1]; o[2] = s[3 * x + 2]; o[3] = 255; break;
+        case 3: memcpy(o, pal + 4 * s[x], 4); break;
+        default: memcpy(o, s + 4 * x, 4); break;
+        }
+    }
+}
+
+static void png_unfilter(unsigned char *cur, const unsigned char *prev, size_t stride, int chans, int f)
+{
+    for (size_t x = 0; x < stride; x++) {
+        int a = x >= (size_t)chans ? cur[x - chans] : 0;
+        int b = prev ? prev[x] : 0;
+        int cc = (prev && x >= (size_t)chans) ? prev[x - chans] : 0;
+        switch (f) {
+        case 1: cur[x] = (unsigned char)(cur[x] + a); break;
+        case 2: cur[x] = (unsigned char)(cur[x] + b); break;
+        case 3: cur[x] = (unsigned char)(cur[x] + ((a + b) >> 1)); break;
+        case 4: cur[x] = (unsigned char)(cur[x] + paeth(a, b, cc)); break;
+        default: break;
+        }
+    }
+}
+
+int png_load_strips(const char *path, int strip_rows, PngStripFn fn, void *ctx)
+{
+    static const unsigned char sig[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+    enum { PIECE = 64 * 1024 };
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    unsigned char head[8];
+    if (fread(head, 1, 8, f) != 8 || memcmp(head, sig, 8)) { fclose(f); return 0; }
+    if (strip_rows < 1) strip_rows = 1;
+    uint32_t w = 0, h = 0, y = 0;
+    int bd = 0, ct = 0, il = 0, chans = 0, ok = 0, started = 0, stop = 0;
+    unsigned char pal[256 * 4];
+    memset(pal, 255, sizeof pal);
+    size_t stride = 0, have = 0;   /* have: bytes of the current row (filter byte first) inflated so far */
+    unsigned char *in = NULL, *rowa = NULL, *rowb = NULL, *strip = NULL;
+    z_stream z;
+    memset(&z, 0, sizeof z);
+    while (!stop && fread(head, 1, 8, f) == 8) {
+        uint32_t n = be32(head);
+        const unsigned char *t = head + 4;
+        if (!memcmp(t, "IHDR", 4) && n >= 13) {
+            unsigned char c[13];
+            if (fread(c, 1, 13, f) != 13) break;
+            w = be32(c); h = be32(c + 4); bd = c[8]; ct = c[9]; il = c[12];
+            if (fseek(f, (long)(n - 13 + 4), SEEK_CUR)) break;
+        } else if ((!memcmp(t, "PLTE", 4) || !memcmp(t, "tRNS", 4)) && n <= 1024) {
+            unsigned char c[1024];
+            if (fread(c, 1, n, f) != n) break;
+            if (t[0] == 'P') for (uint32_t i = 0; i < n / 3 && i < 256; i++) memcpy(pal + 4 * i, c + 3 * i, 3);
+            else if (ct == 3) for (uint32_t i = 0; i < n && i < 256; i++) pal[4 * i + 3] = c[i];
+            if (fseek(f, 4, SEEK_CUR)) break;
+        } else if (!memcmp(t, "IDAT", 4)) {
+            if (!started) {
+                chans = ct == 0 ? 1 : ct == 2 ? 3 : ct == 3 ? 1 : ct == 4 ? 2 : ct == 6 ? 4 : 0;
+                if (!w || !h || bd != 8 || !chans || il != 0) {
+                    if (w && (bd != 8 || il)) fprintf(stderr, "[png] unsupported PNG (bit depth %d, colour type %d, interlace %d)\n", bd, ct, il);
+                    break;
+                }
+                stride = (size_t)w * chans;
+                in = (unsigned char *)malloc(PIECE);
+                rowa = (unsigned char *)malloc(stride + 1);
+                rowb = (unsigned char *)malloc(stride + 1);
+                strip = (unsigned char *)malloc((size_t)w * 4 * (size_t)strip_rows);
+                if (!in || !rowa || !rowb || !strip || inflateInit(&z) != Z_OK) break;
+                started = 1;
+            }
+            uint32_t left = n;
+            while (left && !stop) {
+                uInt piece = left < PIECE ? left : PIECE;
+                if (fread(in, 1, piece, f) != piece) { stop = 1; break; }
+                left -= piece;
+                z.next_in = in;
+                z.avail_in = piece;
+                int pending = 0;   /* the last inflate filled the row: zlib may hold more output with no input left */
+                while ((z.avail_in || pending) && y < h) {
+                    z.next_out = rowa + have;
+                    z.avail_out = (uInt)(stride + 1 - have);
+                    int r = inflate(&z, Z_NO_FLUSH);
+                    if (r == Z_BUF_ERROR && !z.avail_in) break;   /* no progress: wants the next piece */
+                    if (r != Z_OK && r != Z_STREAM_END) { stop = 1; break; }
+                    pending = z.avail_out == 0;
+                    have = stride + 1 - z.avail_out;
+                    if (have < stride + 1) { if (r == Z_STREAM_END) break; continue; }
+                    png_unfilter(rowa + 1, y ? rowb + 1 : NULL, stride, chans, rowa[0]);
+                    int in_strip = (int)(y % (uint32_t)strip_rows);
+                    png_row_rgba(ct, pal, rowa + 1, w, strip + (size_t)in_strip * w * 4);
+                    y++;
+                    if (in_strip == strip_rows - 1 || y == h) {
+                        if (!fn(ctx, (int)w, (int)h, (int)(y - 1 - in_strip), in_strip + 1, strip)) { stop = 1; break; }
+                    }
+                    unsigned char *sw = rowa; rowa = rowb; rowb = sw;
+                    have = 0;
+                }
+            }
+            if (!stop && fseek(f, 4, SEEK_CUR)) break;
+            if (y == h) { ok = 1; break; }
+        } else if (!memcmp(t, "IEND", 4)) break;
+        else if (fseek(f, (long)n + 4, SEEK_CUR)) break;
+    }
+    if (started) inflateEnd(&z);
+    free(in); free(rowa); free(rowb); free(strip);
+    fclose(f);
+    return ok;
+}
+
 unsigned char *png_load_gray(const char *path, int *w, int *h)
 {
     unsigned char *rgba = png_load(path, w, h);

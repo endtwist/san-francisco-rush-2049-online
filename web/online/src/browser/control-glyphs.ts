@@ -134,7 +134,7 @@ export function glyphOf(input: Input): Glyph {
     return { symbol, name: keyName(code), wide: WIDE_KEYS.has(code) };
   }
   if (isAxis(input)) {
-    const [symbol, name] = AXIS_GLYPHS[input.slice(5)] ?? [null, input];
+    const [symbol, name] = AXIS_GLYPHS[input.slice(5)] ?? [null, 'Axis ' + input.slice(5)];
     return { symbol, name };
   }
   const index = Number(input.slice(7));
