@@ -64,6 +64,8 @@ u8 *pp_text_strcpy(u8 *destination, const u8 *source);
 void fe_rec_draw(void);
 void fe_rec_records_draw(void);
 int records_online_page_input(void);   /* records_online.c (NEW) */
+int records_online_open(void);
+int records_link_has_host(void);   /* records_link.c (NEW) */
 
 /* the rows of the records_rows table by their role */
 enum {
@@ -552,6 +554,33 @@ void fe_rec_setup(void)
     records_entered = 1;
 }
 
+/* the records and totals of every profile (the default cars' and every note's on the paks) into the tables: the record pages of the
+ * page's first row; 0 when a profile does not load */
+static int all_records_load(void)
+{
+    s32 i;
+    ProfileRef *n;
+
+    records_tables_clear();
+    for (i = 0; i != 4; i++) {
+        stats_totals_accumulate(&default_car[i]);
+        pp_records_merge_player(&default_car[i]);
+    }
+    for (n = note_first(); n != NULL; n = n->slot->link) {
+        if (n->slot->next != NULL) {           /* the profile's data is loaded */
+            stats_totals_accumulate(n);
+            pp_records_merge_player(n);
+        } else {
+            if (pp_profile_load(n) == 0)
+                return 0;
+            stats_totals_accumulate(n);
+            pp_records_merge_player(n);
+            pp_pak_note_image_release(n);
+        }
+    }
+    return 1;
+}
+
 /* ROM: 0x8039338C */
 /* the records page's row selection moves to the row above (or wraps) until an enabled one is found; the note follows the row */
 static s32 row_step_back_no_move(s32 row)
@@ -737,28 +766,8 @@ void fe_rec_records_input(void)
                 return;
             }
         }
-        records_tables_clear();
-        {
-            s32 i;
-            ProfileRef *n;
-
-            for (i = 0; i != 4; i++) {
-                stats_totals_accumulate(&default_car[i]);
-                pp_records_merge_player(&default_car[i]);
-            }
-            for (n = note_first(); n != NULL; n = n->slot->link) {
-                if (n->slot->next != NULL) {           /* the profile's data is loaded */
-                    stats_totals_accumulate(n);
-                    pp_records_merge_player(n);
-                } else {
-                    if (pp_profile_load(n) == 0)
-                        return;
-                    stats_totals_accumulate(n);
-                    pp_records_merge_player(n);
-                    pp_pak_note_image_release(n);
-                }
-            }
-        }
+        if (!all_records_load())
+            return;
         fe_rec_page(1);
         return;
     }
@@ -780,8 +789,15 @@ void fe_rec_records_input(void)
 /* ROM: 0x80394058 */
 void fe_rec_screen(void)
 {
-    if (records_entered == 0)
+    if (records_entered == 0) {
         fe_rec_setup();
+        /* NEW: with a records host (the web build's online page) RECORDS opens on the online board, over every record's pages
+         * (records_online.c); R shows the pak's */
+        if (records_link_has_host() && all_records_load()) {
+            fe_rec_page(1);
+            records_online_open();
+        }
+    }
     fe_rec_pak_counts();
     fe_rec_rows();
     if (!((s32)ARRAY_AT(pak_port_notes, ctl).port_note_count > 0)) {

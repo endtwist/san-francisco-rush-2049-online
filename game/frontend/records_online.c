@@ -2,8 +2,9 @@
  * records_online — the online leaderboards inside the game's own records screens (NEW, not original behaviour;
  * references/front-end-screens.md "Online records"). The boards come from a host through records_link.h.
  *
- * RECORDS (fe10_ptrec.c fe_rec_screen, fe10_ptpg.c fe_records_page), on the record pages: R switches between the
- * Controller Pak's records (the original page) and the online board of the selected track. Online:
+ * RECORDS (fe10_ptrec.c fe_rec_screen, fe10_ptpg.c fe_records_page) opens on the online board (records_online_open): the
+ * record pages of every record on the paks, online. R switches between the Controller Pak's records (the original page) and the
+ * online board of the selected track; B on the online board leaves RECORDS. Online:
  *   - the TRACK row steps over the tracks that have boards (race tracks 1-6, stunt arenas 1-4);
  *   - the second row (BOARD) steps over the track's boards: race time and best lap, forward, mirrored and backward; a
  *     stunt arena has its score board;
@@ -24,6 +25,8 @@
 #include <stdio.h>
 
 void fe_rec_page_kind(void);                 /* fe10_ptrec.c */
+void fe_rec_leave(void);
+void pp_set_next_game_state(s32 arg0);
 void pp_ui_box_move_record(const UiBox *box, s32 x1, s32 y1, s32 x2, s32 y2);   /* frontend/ui_box_move.c */
 void menu_input_sound_leftright(s32 arg0);
 void menu_input_sound_updown(s32 arg0);
@@ -160,6 +163,16 @@ static void enter_online(void)
     ask_board();
 }
 
+/* RECORDS opens on the online board (fe_rec_screen, with the record pages of every record open): 1 when a host is installed */
+int records_online_open(void)
+{
+    if (!records_link_has_host())
+        return 0;
+    refresh();
+    enter_online();
+    return 1;
+}
+
 /* ---- RECORDS: input ------------------------------------------------------------------------------------------ */
 int records_online_active(void) { return view.active && records_link_has_host(); }
 
@@ -244,8 +257,12 @@ int records_online_page_input(void)
             return 1;
         }
     }
-    if (edge & (BUTTON_B | BUTTON_START))
-        return 0;                                   /* leave the record pages as the original does */
+    if (edge & (BUTTON_B | BUTTON_START)) {         /* the online board is where RECORDS opens: B leaves RECORDS (MAIN MENU) */
+        pp_menu_input_sound_play((s32)edge);
+        fe_rec_leave();
+        pp_set_next_game_state(0x10);
+        return 1;
+    }
     if (repeat & BUTTON_UP) {
         menu_input_sound_updown((s32)repeat);
         curt = curt == 0 ? 1 : 0;
