@@ -173,6 +173,19 @@ static int program_ready(HleBackdrop *b)
     return 1;
 }
 
+/* png_load_strips -> the bound texture: its storage at the first strip, then each strip in place */
+typedef struct { int w, h, made; } WideUpload;
+static int wide_strip(void *ctx, int w, int h, int y0, int rows, const unsigned char *rgba)
+{
+    WideUpload *up = (WideUpload *)ctx;
+    if (!up->made) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        up->w = w; up->h = h; up->made = 1;
+    }
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, w, rows, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    return 1;
+}
+
 /* the wide picture of the background whose draws are b->keep: <pack>/local/wide/<KEY>.png for the first of their textures' keys
  * that has one, loaded once per key (0: none). Only the picture's own draws (keep 1) count, not the layers under it (keep 2): the
  * menus' glow quads are the same on every screen that has them, and the track-select picture would find the main menu's. */
@@ -191,20 +204,25 @@ static void wide_lookup(HleRenderer *r, const HleFrame *f, HleBackdrop *b)
         if (b->keep[i] != 1 || f->draws[i].tex[0] < 0 || f->draws[i].tex[0] >= f->ntex) continue;
         char path[1200];
         snprintf(path, sizeof path, "%s/wide/%016llX.png", root, (unsigned long long)f->tex[f->draws[i].tex[0]].key);
-        int w = 0, h = 0;
-        unsigned char *px = png_load(path, &w, &h);
-        if (!px) continue;
+        /* in strips straight into the texture: the picture whole (27 MB at 4032x1680) is never in memory, so a heap left fragmented
+         * by a race need not have it in one piece (it did not: program_heap's zone exhausted on leaving a race, and the page aborted) */
+        WideUpload up = { 0, 0, 0 };
         glGenTextures(1, &b->wide);
         glBindTexture(GL_TEXTURE_2D, b->wide);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        if (!png_load_strips(path, 64, wide_strip, &up)) {
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glDeleteTextures(1, &b->wide);
+            b->wide = 0;
+            continue;
+        }
+        int w = up.w, h = up.h;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glGenerateMipmap(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, 0);
-        free(px);
         b->wideAspect = (float)w / (float)h;
         b->wideW = w; b->wideH = h;
         b->cover = 0;
